@@ -1,0 +1,114 @@
+[
+  {
+    "op": "state"
+  },
+  {
+    "op": "watch"
+  },
+  {
+    "op": "plan",
+    "boards": [
+      {
+        "board": "80000000a515000f",
+        "session": 3,
+        "targets": [
+          {
+            "port": 2,
+            "generation": 7,
+            "ecid": "00020000a5150009"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "op": "restore",
+    "boards": [
+      {
+        "board": "80000000a515000f",
+        "session": 3,
+        "targets": [
+          {
+            "port": 2,
+            "generation": 7,
+            "ecid": "00020000a5150009"
+          }
+        ]
+      }
+    ],
+    "latest": true
+  },
+  {
+    "op": "revive",
+    "boards": [
+      {
+        "board": "80000000a515000f",
+        "session": 3,
+        "targets": [
+          {
+            "port": 2,
+            "generation": 7,
+            "ecid": "00020000a5150009"
+          }
+        ]
+      }
+    ],
+    "latest": false
+  },
+  {
+    "op": "dfu",
+    "board": "80000000a515000f",
+    "port": 2
+  },
+  {
+    "op": "reboot",
+    "board": "80000000a515000f",
+    "port": 2
+  },
+  {
+    "op": "power",
+    "board": "80000000a515000f",
+    "port": 2,
+    "on": true
+  },
+  {
+    "op": "rename",
+    "board": "80000000a515000f",
+    "name": "Bench A"
+  },
+  {
+    "op": "brightness",
+    "board": "80000000a515000f",
+    "percent": 50
+  },
+  {
+    "op": "update",
+    "board": "80000000a515000f",
+    "bytes": 518144
+  },
+  {
+    "op": "sharing",
+    "enabled": true
+  },
+  {
+    "op": "download",
+    "model": "MacBookAir10,1",
+    "build": "26B131"
+  },
+  {
+    "op": "releases",
+    "model": "MacBookAir10,1"
+  },
+  {
+    "op": "import",
+    "name": "UniversalMac_27.2.1_26B131_Restore.ipsw",
+    "bytes": 19000000000
+  },
+  {
+    "op": "remove",
+    "image": "26B131-UniversalMac_27.2.1_26B131_Restore.ipsw"
+  },
+  {
+    "op": "catalog"
+  }
+]
