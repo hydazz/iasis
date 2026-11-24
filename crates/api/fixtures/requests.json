@@ -72,6 +72,12 @@
     "on": true
   },
   {
+    "op": "debug_usb",
+    "board": "80000000a515000f",
+    "port": 1,
+    "on": true
+  },
+  {
     "op": "rename",
     "board": "80000000a515000f",
     "name": "Bench A"
