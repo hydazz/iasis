@@ -201,6 +201,7 @@ fn run_batch(
         Some(_) => None,
         None => Some(Store::open(
             home.cache.join("images"),
+            &home.state,
             Network::default(),
             changes,
         )?),
