@@ -1,6 +1,6 @@
 {
   "version": "0.2.0",
-  "boards": [
+  "hubs": [
     {
       "serial": "80000000a515000f",
       "name": "Bench A",
@@ -235,7 +235,7 @@
           "needs": null
         }
       ],
-      "notice": "the board did not accept the restore request"
+      "notice": "the hub did not accept the restore request"
     },
     {
       "serial": "a0000000a5150010",
@@ -562,7 +562,7 @@
     "problem": "no route to the internet",
     "ports": [
       {
-        "board": "80000000a515000f",
+        "hub": "80000000a515000f",
         "port": 2,
         "active": true,
         "problem": "DHCP failed"
