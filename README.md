@@ -148,7 +148,7 @@ target/release/iasis images add /path/to/UniversalMac.ipsw
 target/release/iasis images remove UniversalMac_27.2.1_26B131_Restore.ipsw
 ```
 
-Removing one that is still downloading stops the download. An unlisted build can be used until the catalog lists a signed release of the same version or newer. Images live in the agent's cache directory, `~/Library/Caches/com.hydaz.Iasis` on macOS and `/var/cache/iasis` on Linux, which the system may clear; the agent then downloads an image again when a restore needs it. `images add` sends the archive to the agent, which keeps it once every member's checksum matches. A Mac image is about 26 GB and an iPad image about 11 GB.
+Removing one that is still downloading stops the download. An unlisted build can be used until the catalog lists a signed release of the same version or newer. Images live in the agent's cache directory, `~/Library/Caches/com.hydaz.Iasis` on macOS and `/var/cache/iasis` on Linux, which the system may clear; the agent then downloads an image again when a restore needs it. On macOS, a release Finder has already downloaded to `~/Library/iTunes` is cloned from there instead, once its SHA-256 matches. `images add` sends the archive to the agent, which keeps it once every member's checksum matches. A Mac image is about 26 GB and an iPad image about 11 GB.
 
 While an image is being fetched for a target, its port pulses purple, the OLED labels it `IMG`, and `iasis` shows the percentage.
 
