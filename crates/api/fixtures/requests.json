@@ -7,9 +7,9 @@
   },
   {
     "op": "plan",
-    "boards": [
+    "hubs": [
       {
-        "board": "80000000a515000f",
+        "hub": "80000000a515000f",
         "session": 3,
         "targets": [
           {
@@ -23,9 +23,9 @@
   },
   {
     "op": "restore",
-    "boards": [
+    "hubs": [
       {
-        "board": "80000000a515000f",
+        "hub": "80000000a515000f",
         "session": 3,
         "targets": [
           {
@@ -40,9 +40,9 @@
   },
   {
     "op": "revive",
-    "boards": [
+    "hubs": [
       {
-        "board": "80000000a515000f",
+        "hub": "80000000a515000f",
         "session": 3,
         "targets": [
           {
@@ -57,39 +57,39 @@
   },
   {
     "op": "dfu",
-    "board": "80000000a515000f",
+    "hub": "80000000a515000f",
     "port": 2
   },
   {
     "op": "reboot",
-    "board": "80000000a515000f",
+    "hub": "80000000a515000f",
     "port": 2
   },
   {
     "op": "power",
-    "board": "80000000a515000f",
+    "hub": "80000000a515000f",
     "port": 2,
     "on": true
   },
   {
     "op": "debug_usb",
-    "board": "80000000a515000f",
+    "hub": "80000000a515000f",
     "port": 1,
     "on": true
   },
   {
     "op": "rename",
-    "board": "80000000a515000f",
+    "hub": "80000000a515000f",
     "name": "Bench A"
   },
   {
     "op": "brightness",
-    "board": "80000000a515000f",
+    "hub": "80000000a515000f",
     "percent": 50
   },
   {
     "op": "update",
-    "board": "80000000a515000f",
+    "hub": "80000000a515000f",
     "bytes": 518144
   },
   {

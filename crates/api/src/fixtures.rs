@@ -175,7 +175,7 @@ fn state() -> State {
             ..port(5)
         },
     ];
-    // The other modes and colours, on a second board.
+    // The other modes and colours, on a second hub.
     let more = modes
         .iter()
         .enumerate()
@@ -192,8 +192,8 @@ fn state() -> State {
         .collect();
     State {
         version: "0.2.0".into(),
-        boards: vec![
-            BoardView {
+        hubs: vec![
+            HubView {
                 serial: "80000000a515000f".into(),
                 name: "Bench A".into(),
                 session: Some(3),
@@ -212,9 +212,9 @@ fn state() -> State {
                 restores: true,
                 brightness: 50,
                 ports,
-                notice: Some("the board did not accept the restore request".into()),
+                notice: Some("the hub did not accept the restore request".into()),
             },
-            BoardView {
+            HubView {
                 serial: "a0000000a5150010".into(),
                 name: "Bench B".into(),
                 session: Some(1),
@@ -223,17 +223,17 @@ fn state() -> State {
                 host: true,
                 ports: more,
                 notice: None,
-                ..BoardView::unreadable(String::new(), String::new())
+                ..HubView::unreadable(String::new(), String::new())
             },
-            BoardView::unreadable("e0000000a5150014".into(), "not attended".into()),
-            BoardView {
+            HubView::unreadable("e0000000a5150014".into(), "not attended".into()),
+            HubView {
                 firmware: "0.1.0".into(),
                 update: Some(FirmwareUpdate {
                     version: "0.2.0".into(),
                     required: true,
                 }),
                 notice: None,
-                ..BoardView::unreadable("50000000a515000c".into(), String::new())
+                ..HubView::unreadable("50000000a515000c".into(), String::new())
             },
         ],
         submitted: vec![
@@ -282,7 +282,7 @@ fn state() -> State {
             enabled: true,
             problem: Some("no route to the internet".into()),
             ports: vec![SharingPort {
-                board: "80000000a515000f".into(),
+                hub: "80000000a515000f".into(),
                 port: 2,
                 active: true,
                 problem: Some("DHCP failed".into()),
@@ -304,7 +304,7 @@ fn state() -> State {
 
 fn selection() -> Selection {
     Selection {
-        board: "80000000a515000f".into(),
+        hub: "80000000a515000f".into(),
         session: 3,
         targets: vec![Target {
             port: Port::ALL[1],
@@ -315,49 +315,49 @@ fn selection() -> Selection {
 }
 
 fn requests() -> Vec<Request> {
-    let board = || "80000000a515000f".to_owned();
+    let hub = || "80000000a515000f".to_owned();
     vec![
         Request::State,
         Request::Watch,
         Request::Plan {
-            boards: vec![selection()],
+            hubs: vec![selection()],
         },
         Request::Restore {
-            boards: vec![selection()],
+            hubs: vec![selection()],
             latest: true,
         },
         Request::Revive {
-            boards: vec![selection()],
+            hubs: vec![selection()],
             latest: false,
         },
         Request::Dfu {
-            board: board(),
+            hub: hub(),
             port: 2,
         },
         Request::Reboot {
-            board: board(),
+            hub: hub(),
             port: 2,
         },
         Request::Power {
-            board: board(),
+            hub: hub(),
             port: 2,
             on: true,
         },
         Request::DebugUsb {
-            board: board(),
+            hub: hub(),
             port: 1,
             on: true,
         },
         Request::Rename {
-            board: board(),
+            hub: hub(),
             name: "Bench A".into(),
         },
         Request::Brightness {
-            board: board(),
+            hub: hub(),
             percent: 50,
         },
         Request::Update {
-            board: board(),
+            hub: hub(),
             bytes: Some(518_144),
         },
         Request::Sharing { enabled: true },
@@ -398,7 +398,7 @@ fn release() -> Release {
 fn replies() -> Vec<Reply> {
     vec![
         Reply::Ok,
-        Reply::Error("the board has reconnected".into()),
+        Reply::Error("the hub has reconnected".into()),
         Reply::Catalog(vec![CatalogModel {
             identifier: "MacBookAir10,1".into(),
             name: "MacBook Air (M1, 2020)".into(),
@@ -406,7 +406,7 @@ fn replies() -> Vec<Reply> {
         Reply::Releases(vec![release()]),
         Reply::Plan(vec![
             Planned {
-                board: "80000000a515000f".into(),
+                hub: "80000000a515000f".into(),
                 port: 2,
                 offer: Some(Offer {
                     latest: Some(release()),
@@ -419,7 +419,7 @@ fn replies() -> Vec<Reply> {
                 }),
             },
             Planned {
-                board: "80000000a515000f".into(),
+                hub: "80000000a515000f".into(),
                 port: 3,
                 offer: None,
             },
