@@ -19,7 +19,6 @@ fn ending(operation: Operation, phase: RestorePhase) -> Ending {
         ecid: Some("00100000a5150007".into()),
         phase,
         message: "Restore finished".into(),
-        log_directory: Some("/var/cache/iasis/restores/00100000a5150007-1".into()),
     }
 }
 
