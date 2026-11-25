@@ -456,6 +456,10 @@ pub struct Image {
     pub ready: bool,
     /// Why it could not be fetched.
     pub error: Option<String>,
+    /// The archive's file, once it is in the store.
+    pub path: Option<String>,
+    /// A restore is reading it, so `remove` refuses it.
+    pub in_use: bool,
 }
 
 /// A download under way.
