@@ -69,8 +69,7 @@
             "operation": "restore",
             "ecid": "00100000a5150007",
             "phase": "Reported",
-            "message": "Restore finished",
-            "log_directory": "/var/cache/iasis/restores/00100000a5150007-1"
+            "message": "Restore finished"
           }
         },
         {
@@ -114,8 +113,7 @@
             "operation": "revive",
             "ecid": "00100000a5150007",
             "phase": "Failed",
-            "message": "Restore finished",
-            "log_directory": "/var/cache/iasis/restores/00100000a5150007-1"
+            "message": "Restore finished"
           }
         },
         {
@@ -505,8 +503,7 @@
       "operation": "restore",
       "ecid": "00100000a5150007",
       "phase": "Reported",
-      "message": "Restore finished",
-      "log_directory": "/var/cache/iasis/restores/00100000a5150007-1"
+      "message": "Restore finished"
     },
     null
   ],
