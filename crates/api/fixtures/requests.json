@@ -57,13 +57,35 @@
   },
   {
     "op": "dfu",
-    "hub": "80000000a515000f",
-    "port": 2
+    "hubs": [
+      {
+        "hub": "80000000a515000f",
+        "session": 3,
+        "targets": [
+          {
+            "port": 2,
+            "generation": 7,
+            "ecid": "00020000a5150009"
+          }
+        ]
+      }
+    ]
   },
   {
     "op": "reboot",
-    "hub": "80000000a515000f",
-    "port": 2
+    "hubs": [
+      {
+        "hub": "80000000a515000f",
+        "session": 3,
+        "targets": [
+          {
+            "port": 2,
+            "generation": 7,
+            "ecid": "00020000a5150009"
+          }
+        ]
+      }
+    ]
   },
   {
     "op": "power",
@@ -125,5 +147,9 @@
   },
   {
     "op": "catalog"
+  },
+  {
+    "op": "diagnostics",
+    "hub": "80000000a515000f"
   }
 ]
