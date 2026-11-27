@@ -36,7 +36,15 @@
         ]
       }
     ],
-    "latest": true
+    "latest": true,
+    "after": {
+      "shutdown_macs": true,
+      "setup": {
+        "language": "en-AU",
+        "locale": "en_AU",
+        "enroll": true
+      }
+    }
   },
   {
     "op": "revive",
@@ -86,6 +94,27 @@
         ]
       }
     ]
+  },
+  {
+    "op": "advance_setup",
+    "hubs": [
+      {
+        "hub": "80000000a515000f",
+        "session": 3,
+        "targets": [
+          {
+            "port": 2,
+            "generation": 7,
+            "ecid": "00020000a5150009"
+          }
+        ]
+      }
+    ],
+    "setup": {
+      "language": "en-AU",
+      "locale": "en_AU",
+      "enroll": true
+    }
   },
   {
     "op": "power",
