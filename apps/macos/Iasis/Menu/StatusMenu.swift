@@ -198,7 +198,6 @@ private final class DeviceMenu: NSObject {
         self.browser = browser
         self.showDevices = showDevices
         super.init()
-        item.image = NSImage(systemSymbolName: "\(device.port.number).circle", accessibilityDescription: nil)
         let submenu = NSMenu()
         submenu.autoenablesItems = false
         for command in [openDevice, .separator(), dfu, restart, .separator(), revive, restore, advanceSetup] {
@@ -209,6 +208,9 @@ private final class DeviceMenu: NSObject {
             submenu.addItem(command)
         }
         item.submenu = submenu
+        if #available(macOS 27, *) {
+            item.preferredImageVisibility = .visible
+        }
         update(device)
     }
 
@@ -221,9 +223,17 @@ private final class DeviceMenu: NSObject {
     }
 
     func update(_ device: Device?) {
+        let previousHue = shown?.port.light.hue ?? .off
         shown = attachment(device)
+        let hue = shown?.port.light.hue ?? .off
+        if item.image == nil || hue != previousHue {
+            let tint = NSImage.SymbolConfiguration(paletteColors: [hue == .off ? .secondaryLabelColor : hue.color])
+            item.image = NSImage(systemSymbolName: hue.symbol(forPort: id.port), accessibilityDescription: "Port \(id.port)")?
+                .withSymbolConfiguration(tint.applying(.preferringMonochrome()))
+        }
         if let shown {
             item.title = shown.shortName
+            item.setAccessibilityLabel("Port \(id.port), \(shown.shortName)")
             item.subtitle = shown.menuSubtitle
         } else {
             item.subtitle = "Disconnected"

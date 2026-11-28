@@ -43,9 +43,9 @@ struct PortBadge: View {
     let light: AgentState.Light
 
     var body: some View {
-        Image(systemName: light.hue == .off ? "\(number).circle" : "\(number).circle.fill")
+        Image(systemName: light.hue.symbol(forPort: number))
             .imageScale(.large)
-            .foregroundStyle(light.style)
+            .foregroundStyle(Color(nsColor: light.hue.color))
             .symbolEffect(.pulse, options: .repeating, isActive: light.pulse && !reduceMotion)
             .accessibilityLabel("Port \(number)")
     }
@@ -162,16 +162,20 @@ struct ActivityMark: View {
     }
 }
 
-extension AgentState.Light {
-    var style: AnyShapeStyle {
-        switch hue {
-        case .red: AnyShapeStyle(.red)
-        case .green: AnyShapeStyle(.green)
-        case .blue: AnyShapeStyle(.blue)
-        case .amber: AnyShapeStyle(.orange)
-        case .purple: AnyShapeStyle(.purple)
-        case .white: AnyShapeStyle(.secondary)
-        case .off: AnyShapeStyle(.tertiary)
+extension AgentState.Hue {
+    func symbol(forPort number: Int) -> String {
+        self == .off ? "\(number).circle" : "\(number).circle.fill"
+    }
+
+    var color: NSColor {
+        switch self {
+        case .red: .systemRed
+        case .green: .systemGreen
+        case .blue: .systemBlue
+        case .amber: .systemOrange
+        case .purple: .systemPurple
+        case .white: .secondaryLabelColor
+        case .off: .tertiaryLabelColor
         }
     }
 }
