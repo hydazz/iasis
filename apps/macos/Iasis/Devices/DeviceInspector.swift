@@ -96,8 +96,8 @@ private extension AgentState.Port {
         case .recovery: "Recovery"
         case .kis: "Debug USB"
         case .portDfu: "Port DFU"
-        case .restored: "Restore Mode"
-        case .normal: "Normal Mode"
+        case .restore: "Restore"
+        case .booted: "Booted"
         case nil: nil
         }
     }

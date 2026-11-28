@@ -117,7 +117,7 @@ fn state() -> State {
         AppleMode::Recovery,
         AppleMode::Kis,
         AppleMode::KisDfu,
-        AppleMode::Restored,
+        AppleMode::Restore,
     ];
     let ports = vec![
         working,
@@ -169,7 +169,7 @@ fn state() -> State {
         },
         PortView {
             usb: Some(Usb::Absent),
-            mode: Some(AppleMode::Normal),
+            mode: Some(AppleMode::Booted),
             identification: Some(Identification::Identifying),
             waiting_for_power: true,
             powered: false,

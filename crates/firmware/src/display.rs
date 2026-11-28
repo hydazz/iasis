@@ -280,7 +280,7 @@ pub fn label(port: &PortStatus) -> &'static str {
         match port.observed.map(|seen| seen.usb) {
             Some(Usb::Apple(AppleMode::Dfu | AppleMode::KisDfu)) => return "DFU",
             Some(Usb::Apple(AppleMode::Recovery)) => return "REC",
-            Some(Usb::Apple(AppleMode::Restored)) => return "RSTR",
+            Some(Usb::Apple(AppleMode::Restore)) => return "RSTR",
             _ => {}
         }
         match port.request.map(|request| request.action) {
@@ -922,7 +922,7 @@ mod tests {
         });
         assert!(view(&status, &button, 0).connected);
         // The host still sees the running system while the target restarts.
-        status.ports[0].observed = seen(AppleMode::Normal);
+        status.ports[0].observed = seen(AppleMode::Booted);
         assert_eq!(label(&status.ports[0]), "DFU?");
         assert_eq!(
             view(&status, &button, 0).lines,
@@ -946,7 +946,7 @@ mod tests {
         status.ports[0].fetch = None;
         status.ports[0].observed = seen(AppleMode::Recovery);
         assert_eq!(label(&status.ports[0]), "REC");
-        status.ports[0].observed = seen(AppleMode::Normal);
+        status.ports[0].observed = seen(AppleMode::Booted);
         assert_eq!(label(&status.ports[0]), "RDY");
         status.ports[0].request = Some(Request {
             action: PortAction::Reboot,
