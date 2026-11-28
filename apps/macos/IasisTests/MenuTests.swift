@@ -187,8 +187,11 @@ struct MenuTests {
         let menu = status.menu
         status.menuNeedsUpdate(menu)
         let mac = try #require(menu.item(withTitle: "MacBook Air"))
-        let two = NSImage(systemSymbolName: "2.circle", accessibilityDescription: nil)?.accessibilityDescription
-        #expect(mac.image?.accessibilityDescription == two)
+        #expect(mac.image?.accessibilityDescription == "Port 2")
+        #expect(mac.accessibilityLabel() == "Port 2, MacBook Air")
+        if #available(macOS 27, *) {
+            #expect(mac.preferredImageVisibility == .visible)
+        }
         #expect(mac.subtitle == "DFU")
         let submenu = try #require(mac.submenu)
         let open = try #require(submenu.item(withTitle: "Open Device"))
@@ -204,6 +207,7 @@ struct MenuTests {
 
     @Test func progressAndCommandsUpdateInPlaceWhileTracking() async throws {
         var state = try Fixtures.state
+        state.hubs[0].ports[1].light.hue = .purple
         let (model, agent) = try await started(state)
         let status = StatusMenu(browser: DeviceBrowser(model: model), showDevices: {}, showSettings: {})
         let menu = status.menu
@@ -213,8 +217,12 @@ struct MenuTests {
         let restart = try #require(submenu.item(withTitle: "Restart"))
         let download = try #require(menu.item(withTitle: "Downloading iPadOS 27.2.1"))
         #expect(!restart.isEnabled)
+        let portTwo = try #require(menu.item(withTitle: "MacBook Air")?.image?.tiffRepresentation)
+        let portThree = try #require(row.image?.tiffRepresentation)
+        #expect(portTwo != portThree)
         status.menuWillOpen(menu)
         state.hubs[0].ports[2].run?.steps[0].progress?.percent = 84
+        state.hubs[0].ports[2].light.hue = .amber
         state.hubs[0].ports[2].reboot = true
         state.images.fetch?.done = 8_000_000_000
         let next = state
@@ -224,6 +232,7 @@ struct MenuTests {
             row.subtitle == "Restoring" && restart.isEnabled && download.subtitle == "73%"
         }
         #expect(menu.item(withTitle: "iPad") === row)
+        #expect(row.image?.symbolConfiguration == NSImage.SymbolConfiguration(paletteColors: [.systemOrange]).applying(.preferringMonochrome()))
         #expect(row.submenu === submenu)
         #expect(submenu.item(withTitle: "Restart") === restart)
         #expect(menu.item(withTitle: "Downloading iPadOS 27.2.1") === download)
