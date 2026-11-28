@@ -2,6 +2,8 @@
 
 The main board connects five target USB-C ports to a host and controls their power and DFU signalling. It has a USB-C power input, a charging supply for each port and a socket for the optional [CM5 carrier](../cm5/README.md).
 
+On host power, all five targets share a current limit set by the host’s USB-C advertisement. If their combined load in recovery or restore exceeds it, connect a supply to the board’s charging input or disconnect some targets before retrying. Default USB power, including A-to-C, requires the charging input to power targets. [Port power limits](../../../crates/firmware/README.md#port-power).
+
 <img src="board.png" alt="Iasis main PCB, top side" width="400">
 
 ## Fabrication files
