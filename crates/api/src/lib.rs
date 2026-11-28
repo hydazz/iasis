@@ -294,7 +294,7 @@ pub struct HubView {
     /// The negotiated rate between the host and the hub.
     pub upstream_mbps: Option<u16>,
     pub supply: Supply,
-    /// Advice for a restore or revive on this hub's attached devices.
+    /// An active shared limiter on a host-powered target supply.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub restore_power_warning: Option<String>,
     /// What the power supply gives the targets and what the ports have
