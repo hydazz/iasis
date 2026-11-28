@@ -1,8 +1,4 @@
-//! The host agent.
-//!
-//! It attends every hub, keeps the restore images, runs the restores the
-//! hubs and its clients ask for, and tells clients what it sees on a local
-//! socket. Requests and replies are JSON, one to a line.
+//! Host service for hub sessions, restore jobs and the local client socket.
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -40,26 +36,21 @@ use crate::{
     watch::Watch,
 };
 
-/// A hub whose session could not be taken is tried again this often
-/// while it stays attached.
+/// Retry interval for a hub claimed by another session.
 const RETRY: Duration = Duration::from_secs(2);
-/// How often the agent looks for software the host has gained or lost.
 const PREREQUISITES: Duration = Duration::from_secs(5);
-/// A UF2 file of IasisOS, whose flash is 2 MB, is at most twice that.
+/// Each 512-byte UF2 block carries 256 bytes of the 2 MB flash image.
 const UF2_BYTES: u64 = 4 << 20;
 
 pub struct Options {
-    /// Attend one hub instead of every hub.
     pub serial: Option<u64>,
 }
 
-/// A hub the agent has seen: its sessions, one at a time, and the jobs that
-/// outlive them.
+/// A physical hub can reconnect while its jobs are still running.
 pub(crate) struct Attendance {
     pub(crate) work: Arc<Work>,
     link: Mutex<Option<Arc<Link>>>,
     notice: Mutex<Option<String>>,
-    /// What a hub on another protocol says of itself.
     outdated: Mutex<Option<iasis_protocol::Info>>,
     present: AtomicBool,
 }
@@ -75,7 +66,6 @@ impl Attendance {
         }
     }
 
-    /// The hub's session, while it lasts.
     pub(crate) fn link(&self) -> Option<Arc<Link>> {
         self.link
             .lock()
@@ -93,28 +83,25 @@ pub struct Agent {
     models: Arc<Models>,
     engine: RestoreEngine,
     hubs: Mutex<BTreeMap<u64, Arc<Attendance>>>,
-    /// Targets are reserved for jobs under this, every hub's at once.
+    /// Held across all hubs while reserving targets for a batch.
     reserving: Mutex<()>,
     inventory: Arc<Inventory>,
-    /// Advances whenever anything a client is shown, or a worker waits on,
-    /// changes.
+    /// Wake clients and workers when their snapshot may have changed.
     changes: Arc<Watch>,
 }
 
-/// The selected targets a hub's status shows ready to restore.
 fn restore_targets(status: &iasis_protocol::Status, selected: &[Target]) -> Result<Vec<Target>> {
     for target in selected {
         ensure!(
             status.gesture_mask(iasis_protocol::Gesture::Restore) & (1 << target.port.index()) != 0,
-            "port {} has no ready target",
+            "There's no device ready to restore on port {}",
             target.port.number()
         );
     }
     targets(status, selected)
 }
 
-/// The selected targets as a hub's status shows them: each named once, on
-/// the attachment and with the ECID the client saw.
+/// Resolve each selection to the session, generation and ECID the client saw.
 fn targets(status: &iasis_protocol::Status, selected: &[Target]) -> Result<Vec<Target>> {
     let mut targets: Vec<Target> = Vec::new();
     for target in selected {
@@ -122,11 +109,11 @@ fn targets(status: &iasis_protocol::Status, selected: &[Target]) -> Result<Vec<T
         let number = port.number();
         ensure!(
             !targets.iter().any(|other| other.port == port),
-            "port {number} is named twice"
+            "Port {number} is selected twice"
         );
         ensure!(
             target.generation == status.ports[port.index()].generation,
-            "the device on port {number} changed"
+            "The connection on port {number} changed. Check the device and select it again."
         );
         // A port holds a restarting device's ECID before its new attachment
         // learns it again.
@@ -134,7 +121,7 @@ fn targets(status: &iasis_protocol::Status, selected: &[Target]) -> Result<Vec<T
             target.ecid.is_none_or(|id| status.ports[port.index()]
                 .ecid
                 .is_none_or(|known| known == id)),
-            "the device on port {number} is not the one selected"
+            "A different device is on port {number}. Check your selection."
         );
         targets.push(*target);
     }
@@ -165,12 +152,14 @@ fn reserve(
 }
 
 fn setup_target(link: &Link, target: &Target, models: &Models) -> Result<u64> {
-    let (status, snapshot) = link.sample().context("the hub has not been read")?;
+    let (status, snapshot) = link
+        .sample()
+        .context("The agent is waiting for the hub's status")?;
     let port = &status.ports[target.port.index()];
     let ecid = target.ecid.context("missing ECID")?;
     ensure!(
         link.alive() && port.generation == target.generation && port.ecid == target.ecid,
-        "the attachment on port {} changed",
+        "The connection on port {} changed. Check your selection.",
         target.port.number()
     );
     ensure!(
@@ -180,7 +169,7 @@ fn setup_target(link: &Link, target: &Target, models: &Models) -> Result<u64> {
             snapshot.target(target.port),
             models,
         ),
-        "port {} needs an idle iPhone or iPad in normal USB mode",
+        "Setup needs an idle iPhone or iPad running iOS or iPadOS on port {}",
         target.port.number()
     );
     Ok(ecid)
@@ -189,8 +178,7 @@ fn setup_target(link: &Link, target: &Target, models: &Models) -> Result<u64> {
 impl Agent {
     pub fn new() -> Result<Arc<Self>> {
         let home = Home::locate()?;
-        // The store and the engine clear what a stopped agent left in their
-        // directories, which must not be a running one's.
+        // Acquire the agent lock before cleaning up files a previous process left behind.
         socket::vacant(&home)?;
         let changes = Arc::<Watch>::default();
         let supervision = Arc::new(crate::supervision::Supervision::open(&home.supervision()));
@@ -246,9 +234,8 @@ impl Agent {
                         None => {
                             let mut view = HubView::unreadable(
                                 format!("{serial:016x}"),
-                                notice.unwrap_or_else(|| "not attended".into()),
+                                notice.unwrap_or_else(|| "Waiting for the agent to connect".into()),
                             );
-                            // A hub on another protocol waits for the build carried here.
                             if let Some(info) = *hub.outdated.lock().unwrap()
                                 && let Some(carried) = update::carried()
                             {
@@ -273,7 +260,6 @@ impl Agent {
         }
     }
 
-    /// Give every hub's host session up, for an agent that is stopping.
     pub fn release(&self) {
         for hub in self.hubs.lock().unwrap().values() {
             if let Some(link) = &*hub.link.lock().unwrap() {
@@ -292,7 +278,9 @@ impl Agent {
             .filter(|hub| hub.present.load(Ordering::Relaxed))
             .cloned()
             .with_context(|| format!("hub {serial:016x} is not attached"))?;
-        let link = hub.link().context("the hub is not attended")?;
+        let link = hub
+            .link()
+            .context("The agent is not connected to this hub")?;
         Ok((hub, link))
     }
 
@@ -302,13 +290,11 @@ impl Agent {
             .ok()
             .context("ports are numbered 1 to 5")?;
         let mapping = matches!(action, PortAction::MapDebugUsb | PortAction::UnmapDebugUsb);
-        // A client's own Debug USB command settles the attachment, so the
-        // agent leaves it as the client set it.
+        // A manual Debug USB setting takes precedence for the rest of this attachment.
         if mapping && let Some(status) = link.status() {
             link.presenting(port, status.ports[port.index()].generation);
         }
         let result = link.command(port, action)?;
-        // The target's reply shows its pins once it has mapped them.
         ensure!(
             !mapping || result == CommandResult::Complete,
             "the target did not confirm its Debug USB mapping"
@@ -316,9 +302,7 @@ impl Agent {
         Ok(())
     }
 
-    /// Send DFU or a reboot to each selected target, once every one is
-    /// checked against its hub and takes the signal now. A refusal names
-    /// each target that does not.
+    /// Validate every target before sending the first signal.
     fn signal(&self, selections: &[Selection], action: PortAction) -> Result<()> {
         ensure!(!selections.is_empty(), "no ports selected");
         let _reserving = self.reserving.lock().unwrap();
@@ -332,7 +316,7 @@ impl Agent {
                 !checked
                     .iter()
                     .any(|(_, other, _)| Arc::ptr_eq(other, &link)),
-                "a hub is named twice"
+                "The same hub is selected twice"
             );
             for target in &targets {
                 hub.work.ports.lock().unwrap()[target.port.index()].require_idle(target.port)?;
@@ -353,7 +337,7 @@ impl Agent {
                 }
             }
         }
-        ensure!(failed.is_empty(), "{}", failed.join("; "));
+        ensure!(failed.is_empty(), "{}", failed.join("\n"));
         Ok(())
     }
 
@@ -370,7 +354,7 @@ impl Agent {
             for target in &group.targets {
                 ensure!(
                     named.insert((serial, target.port.number())),
-                    "a port is named twice"
+                    "The same port is selected twice"
                 );
             }
         }
@@ -393,7 +377,10 @@ impl Agent {
         let link = {
             let _reserving = self.reserving.lock().unwrap();
             let (hub, link) = self.hub(&group.hub)?;
-            ensure!(link.session() == group.session, "the hub has reconnected");
+            ensure!(
+                link.session() == group.session,
+                "The hub reconnected. Select the devices again."
+            );
             setup_target(&link, &target, &self.models)?;
             let mut slots = hub.work.ports.lock().unwrap();
             let slot = &mut slots[target.port.index()];
@@ -424,10 +411,7 @@ impl Agent {
         Ok(())
     }
 
-    /// A selection checked against its hub as the hub is now: the session,
-    /// each attachment and ECID the client saw, and whether each target
-    /// `takes` what is asked of it. A refusal names each target that does
-    /// not, by its port and device, with the reason.
+    /// Refuse stale selections and collect reasons for every unavailable target.
     fn checked(
         &self,
         selection: &Selection,
@@ -436,9 +420,11 @@ impl Agent {
         let (hub, link) = self.hub(&selection.hub)?;
         ensure!(
             selection.session == link.session(),
-            "the hub has reconnected"
+            "The hub reconnected. Select the devices again."
         );
-        let (status, snapshot) = link.sample().context("the hub has not been read yet")?;
+        let (status, snapshot) = link
+            .sample()
+            .context("The agent is waiting for the hub's status")?;
         let targets = targets(&status, &selection.targets)?;
         let host = view::Host {
             store: &self.store,
@@ -471,20 +457,20 @@ impl Agent {
         Ok((hub, link, targets))
     }
 
-    /// What the hub reports and what the host finds on its USB, read now.
     fn diagnostics(&self, serial: &str) -> Result<Diagnostics> {
         let (_, link) = self.hub(serial)?;
         let (status, snapshot) = link.observe()?;
         Ok(view::diagnostics(link.hub().serial(), status, &snapshot))
     }
 
-    /// What the store and the catalog offer each target. A target whose
-    /// model this host has not learned has no offer until it is in DFU.
+    /// An unidentified target has no image offer until its model is known.
     fn plan(&self, selections: &[Selection]) -> Result<Vec<Planned>> {
         let mut planned = Vec::new();
         for selection in selections {
             let (_, link) = self.hub(&selection.hub)?;
-            let status = link.status().context("the hub has not been read yet")?;
+            let status = link
+                .status()
+                .context("The agent is waiting for the hub's status")?;
             for target in &selection.targets {
                 let ecid = target.ecid.or(status.ports[target.port.index()].ecid);
                 let hardware = ecid
@@ -500,9 +486,7 @@ impl Agent {
         Ok(planned)
     }
 
-    /// Start a job for each selected target. Every selection is checked
-    /// against its hub before any target is reserved, so a stale one starts
-    /// nothing.
+    /// Check the entire selection before reserving a target.
     fn restore(
         &self,
         selections: &[Selection],
@@ -518,10 +502,12 @@ impl Agent {
                 !checked
                     .iter()
                     .any(|(other, _): &(Arc<Attendance>, _)| Arc::ptr_eq(other, &hub)),
-                "a hub is named twice"
+                "The same hub is selected twice"
             );
             // The hub offers a restore once it holds the host's report of it.
-            let status = link.status().context("the hub has not been read yet")?;
+            let status = link
+                .status()
+                .context("The agent is waiting for the hub's status")?;
             let targets = restore_targets(&status, &selection.targets)?;
             checked.push((hub, targets));
         }
@@ -536,8 +522,7 @@ impl Agent {
         )
     }
 
-    /// Reserve every target on every hub, or none, and start a job for each.
-    /// A gate puts every launch behind one erase the hub confirms.
+    /// Reserve the batch atomically. Button jobs share one erase confirmation.
     fn start_jobs(
         &self,
         hubs: Vec<(Arc<Attendance>, Vec<Target>)>,
@@ -582,8 +567,7 @@ impl Agent {
         Ok(all)
     }
 
-    /// Start the jobs a Restore hold on the hub asks for, behind one erase
-    /// the hub confirms once they have reached their launch.
+    /// Prepare every selected target before asking the hub to confirm erasure.
     fn hold(&self, hub: &Arc<Attendance>, targets: Vec<Target>) -> Result<()> {
         let (gate, tickets) = Gate::new(targets.len());
         let ask = job::Ask {
@@ -597,7 +581,7 @@ impl Agent {
             let ready = confirming.gathered();
             let verdict = hub
                 .link()
-                .context("the hub is not attended")
+                .context("The agent is not connected to this hub")
                 .and_then(|link| job::confirm_erase(&link, &ready))
                 .map_err(|error| format!("{error:#}"));
             if let Err(error) = &verdict {
@@ -611,19 +595,22 @@ impl Agent {
         Ok(())
     }
 
-    /// Write IasisOS to a hub that is not restoring. The hub leaves USB
-    /// while it is written and is attended again when it returns.
+    /// Wait for the hub to re-enumerate before opening a new session.
     fn update(&self, serial: &str, bytes: Option<u64>, payload: &mut dyn Read) -> Result<()> {
         let image = match bytes {
             Some(bytes) => {
                 ensure!(bytes <= UF2_BYTES, "the file is too large to be IasisOS");
                 let mut uf2 = Vec::new();
                 payload.take(bytes).read_to_end(&mut uf2)?;
-                ensure!(uf2.len() as u64 == bytes, "the file ended early");
+                ensure!(
+                    uf2.len() as u64 == bytes,
+                    "The upload ended before the complete file arrived"
+                );
                 update::Image::parse(&uf2)?
             }
             None => update::Image::parse(
-                update::bundled().context("these tools carry no IasisOS; send its UF2 file")?,
+                update::bundled()
+                    .context("This agent has no bundled IasisOS. Supply a UF2 file.")?,
             )?,
         };
         let serial = parse_serial(serial).map_err(anyhow::Error::msg)?;
@@ -644,10 +631,13 @@ impl Agent {
                     .unwrap()
                     .iter()
                     .any(job::PortSlot::busy);
-            ensure!(!restoring, "the hub has an active operation");
+            ensure!(
+                !restoring,
+                "Wait for the current operation to finish before updating IasisOS"
+            );
         }
-        // An attended hub is asked through its session's claim. One on another
-        // build has none, and one in its ROM is not asked at all.
+        // A live session already owns the USB claim. A hub in the boot ROM needs no reboot
+        // command.
         let asked = match &link {
             Some(link) => Some(link.hub().enter_bootloader()),
             None => crate::hubs(self.inventory.devices(), Some(serial))
@@ -655,7 +645,7 @@ impl Agent {
                 .map(|device| Hub::open(&device).and_then(|hub| hub.enter_bootloader())),
         };
         if let Some(asked) = asked {
-            asked.context("asking IasisOS to restart into its ROM")?;
+            asked.context("restarting the hub in its bootloader")?;
         }
         update::write(serial, &image, &self.inventory)?;
         log::info!("Hub {serial:016x}: IasisOS written");
@@ -757,7 +747,6 @@ impl Agent {
                 };
             }
         };
-        // Whatever the request did, a watching client looks again.
         self.changes.changed();
         match result {
             Ok(()) => Reply::Ok,
@@ -765,8 +754,7 @@ impl Agent {
         }
     }
 
-    /// Hold one hub's host session until the hub or the session is lost,
-    /// and answer the Restore holds made on it.
+    /// Serve button requests for the lifetime of this hub session.
     fn attend(&self, device: &DeviceInfo, hub: &Arc<Attendance>) -> Result<()> {
         let link = Arc::new(Link::open(
             device,
@@ -774,9 +762,8 @@ impl Agent {
             self.models.clone(),
             self.inventory.clone(),
         )?);
-        log::info!("Hub {:016x}: attending", link.hub().serial());
+        log::info!("Connected to hub {:016x}", link.hub().serial());
         *hub.link.lock().unwrap() = Some(link.clone());
-        // Whatever kept an earlier attempt from the hub is over.
         *hub.notice.lock().unwrap() = None;
         *hub.outdated.lock().unwrap() = None;
         self.changes.changed();
@@ -799,8 +786,7 @@ impl Agent {
         result
     }
 
-    /// Ask each silent target that is reached only through Debug USB to show
-    /// itself there, once per attachment, so it is named like any other.
+    /// Try Debug USB once per attachment on devices that rely on it for identification.
     fn present(&self) {
         loop {
             let seen = self.changes.count();
@@ -835,9 +821,7 @@ impl Agent {
         }
     }
 
-    /// Look for software the host has gained or lost, such as Apple's
-    /// service on Windows, and have each hub decide again what its
-    /// targets allow.
+    /// A newly available host service can enable actions on an existing attachment.
     fn follow_prerequisites(&self) {
         crate::native::mux::probe();
         let mut missing = crate::native::mux::missing();
@@ -863,8 +847,7 @@ impl Agent {
         }
     }
 
-    /// Attend hubs as they come and go. Returns only on a failure that
-    /// leaves the agent without its socket.
+    /// Watch USB arrivals and departures for as long as the agent socket is available.
     pub fn run(self: &Arc<Self>, options: &Options) -> Result<()> {
         socket::serve(self.clone())?;
         #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -902,7 +885,6 @@ impl Agent {
         }
         let mut attendants: BTreeMap<u64, Attendant> = BTreeMap::new();
         let mut errors: BTreeMap<u64, String> = BTreeMap::new();
-        // The enumeration each hub's last attendant held, and when it ended.
         let mut ended: BTreeMap<u64, (nusb::DeviceId, Instant)> = BTreeMap::new();
         loop {
             let seen = self.changes.count();
@@ -929,9 +911,8 @@ impl Agent {
                             _ => None,
                         },
                     ),
-                    Err(_) => ("attendant panicked".into(), None),
+                    Err(_) => ("Hub monitor thread panicked".into(), None),
                 };
-                // Say it again after a session that had been working.
                 if errors.get(&serial) != Some(&message)
                     || started.elapsed() > Duration::from_secs(5)
                 {
@@ -961,8 +942,7 @@ impl Agent {
                 if attendants.contains_key(&serial) {
                     continue;
                 }
-                // A hub that has just enumerated is attended at once. The
-                // one an attendant gave up on is tried again after a while.
+                // New enumerations bypass the retry delay for an existing hub.
                 if let Some((id, at)) = ended.get(&serial)
                     && *id == device.id()
                     && at.elapsed() < RETRY
@@ -978,7 +958,6 @@ impl Agent {
                     let done = done.clone();
                     move || {
                         let result = agent.attend(&device, &hub);
-                        // Marked before the loop above is woken to collect it.
                         done.store(true, Ordering::Release);
                         agent.changes.changed();
                         result
@@ -1007,21 +986,15 @@ impl Agent {
     }
 }
 
-/// The thread holding one hub's session.
 struct Attendant {
     thread: JoinHandle<Result<()>>,
     started: Instant,
-    /// The enumeration of the hub it attends.
     device: nusb::DeviceId,
-    /// Set as its last act, so the agent's loop never waits on an attendant
-    /// that has already said it ended.
+    /// Publish completion before waking the thread that joins this attendant.
     done: Arc<AtomicBool>,
 }
 
-/// Who the agent serves on Linux, decided from each client's credentials as
-/// the kernel took them at connect: root, the agent's own user and group
-/// (`iasis` for the service), and whoever polkit admits, by default the
-/// person signed in at the computer.
+/// Authorise Linux clients using the kernel's peer credentials and local polkit policy.
 #[cfg(target_os = "linux")]
 mod access {
     use std::{
@@ -1051,12 +1024,10 @@ mod access {
         }
     }
 
-    /// Root, the agent's user, or a member of the agent's group.
     fn member(uid: u32, groups: &[u32], (agent_uid, agent_gid): (u32, u32)) -> bool {
         uid == 0 || uid == agent_uid || groups.contains(&agent_gid)
     }
 
-    /// The client's primary and supplementary groups.
     fn groups(stream: &UnixStream) -> io::Result<Vec<u32>> {
         let mut groups: Vec<libc::gid_t> = vec![0; 64];
         loop {
@@ -1085,7 +1056,7 @@ mod access {
         }
     }
 
-    /// Whether polkit lets the client's process use the agent without asking.
+    /// Check polkit without opening an authentication prompt.
     fn at_the_computer(pid: i32, uid: u32) -> bool {
         let Some(start) = start_time(pid) else {
             return false;
@@ -1100,8 +1071,7 @@ mod access {
             .is_ok_and(|status| status.success())
     }
 
-    /// When the process started, in clock ticks since boot, which tells it
-    /// from a later process given the same ID.
+    /// Pair start time with PID to distinguish a reused process ID.
     fn start_time(pid: i32) -> Option<u64> {
         let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
         parse_start_time(&stat)
@@ -1153,11 +1123,8 @@ mod socket {
     #[cfg(windows)]
     use uds_windows::{UnixListener, UnixStream};
 
-    /// Listen for clients. A client can erase the targets. On macOS the
-    /// socket is the agent's user's alone. On Linux, where the agent is a
-    /// system service, any local user can connect and the agent serves only
-    /// those `access` admits. On Windows the socket's access list admits
-    /// Administrators and whoever is signed in at the computer.
+    /// On Linux, authorise the peer after accepting the connection. macOS and Windows
+    /// restrict the socket itself.
     pub fn serve(agent: Arc<Agent>) -> Result<()> {
         let path = agent.home.socket();
         vacant(&agent.home)?;
@@ -1177,7 +1144,6 @@ mod socket {
                             let _ = send(&mut stream, &Reply::Error(refusal));
                             return;
                         }
-                        // A client that goes away ends its own thread.
                         let _ = converse(
                             stream,
                             &agent.changes,
@@ -1216,9 +1182,8 @@ mod socket {
         Ok(())
     }
 
-    /// The agent's account and the system, and to read and write but not
-    /// to delete or replace it, Administrators and whoever is signed in at
-    /// the computer.
+    /// Administrators and the console user can use the service's socket but cannot replace
+    /// it.
     #[cfg(windows)]
     fn open_to_clients(path: &Path) -> Result<()> {
         crate::acl::set(
@@ -1234,8 +1199,6 @@ mod socket {
         Ok(())
     }
 
-    /// Answer a client's requests. One that asks to watch is sent the
-    /// state as it changes for as long as it stays.
     fn converse(
         mut stream: UnixStream,
         changes: &Watch,
@@ -1257,8 +1220,7 @@ mod socket {
                     let mut payload = (&mut reader).take(request.payload());
                     let reply = handle(request, &mut submitted, &mut payload);
                     send(&mut stream, &reply)?;
-                    // What is left of a refused upload cannot be told from
-                    // the next request.
+                    // An unread payload has no delimiter separating it from the next request.
                     if payload.limit() > 0 {
                         return Ok(());
                     }
@@ -1269,8 +1231,7 @@ mod socket {
                 )?,
             }
         }
-        // A watching client sends nothing more, so this thread's read ends
-        // when the client leaves. The state is written beside it.
+        // Once a watch starts, EOF is the only client message the reader needs.
         let gone = AtomicBool::new(false);
         thread::scope(|scope| {
             let writer = scope.spawn(|| {
@@ -1286,8 +1247,7 @@ mod socket {
         })
     }
 
-    /// Send the state now and again whenever it changes, until the work the
-    /// client submitted has ended or the client has gone.
+    /// Stream changes until the client disconnects or all its submitted jobs finish.
     fn watch(
         stream: &mut UnixStream,
         submitted: &[PortWork],
@@ -1321,13 +1281,13 @@ mod socket {
         Ok(())
     }
 
-    /// A connection to the running agent.
     pub struct Client {
         reader: BufReader<UnixStream>,
     }
 
     impl Client {
-        /// Connect to the running agent, or say how it runs here.
+        /// Connect to the local service and report platform-specific startup instructions on
+        /// failure.
         pub fn connect(home: &Home) -> Result<Self> {
             let path = home.socket();
             match UnixStream::connect(&path) {
@@ -1341,15 +1301,15 @@ mod socket {
                     ) =>
                 {
                     let start = if std::env::var_os("IASIS_HOME").is_some() {
-                        "run iasisd with the same IASIS_HOME"
+                        "Run iasisd with the same IASIS_HOME."
                     } else if cfg!(target_os = "macos") {
-                        "open the Iasis app, which runs it as a login item"
+                        "Open the Iasis app and allow its background activity in Login Items."
                     } else if cfg!(target_os = "linux") {
-                        "start its service with `sudo systemctl start iasisd`"
+                        "Run `sudo systemctl start iasisd` to start the service."
                     } else {
-                        "start its service with `sc start iasisd` as an administrator"
+                        "Run `sc.exe start iasisd` as an administrator to start the service."
                     };
-                    bail!("iasisd is not running at {}; {start}", path.display())
+                    bail!("No agent is listening at {}. {start}", path.display())
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
                     if cfg!(windows) {
@@ -1370,7 +1330,6 @@ mod socket {
             self.receive()
         }
 
-        /// The next reply that arrives before `deadline`.
         pub fn receive_by(&mut self, deadline: Instant) -> Result<Option<Reply>> {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
@@ -1394,7 +1353,6 @@ mod socket {
             }
         }
 
-        /// The next reply: after `Watch`, the next change of state.
         pub fn receive(&mut self) -> Result<Reply> {
             let mut line = String::new();
             ensure!(
@@ -1412,7 +1370,6 @@ mod socket {
             }
         }
 
-        /// Make a request that either works or says why not.
         pub fn request(&mut self, request: &Request) -> Result<()> {
             match self.ask(request)? {
                 Reply::Error(error) => bail!(error),
@@ -1420,7 +1377,7 @@ mod socket {
             }
         }
 
-        /// Make a request whose payload follows it, from `source`.
+        /// Write the payload immediately after the request line.
         pub fn upload(&mut self, request: &Request, source: &mut impl Read) -> Result<()> {
             let mut line = serde_json::to_vec(request)?;
             line.push(b'\n');
@@ -1428,11 +1385,11 @@ mod socket {
             let sent = stream
                 .write_all(&line)
                 .and_then(|()| std::io::copy(&mut source.take(request.payload()), stream));
-            // An agent that refuses the upload says why before it closes.
+            // Prefer the agent's reason for rejecting an upload over a broken-pipe error.
             match (self.receive(), sent) {
                 (Ok(Reply::Error(error)), _) => bail!(error),
                 (Ok(_), Ok(sent)) if sent == request.payload() => Ok(()),
-                (Ok(_), Ok(_)) => bail!("the file ended early"),
+                (Ok(_), Ok(_)) => bail!("The upload ended before the complete file arrived"),
                 (Ok(_), Err(error)) => Err(error.into()),
                 (Err(error), Ok(_)) => Err(error),
                 (Err(_), Err(error)) => Err(error).context("sending to the agent"),
@@ -1463,7 +1420,6 @@ mod socket {
         watch(&mut server, &submitted, &changes, &gone, || {
             let mut state = State::default();
             frame += 1;
-            // Each frame changes what the next one shows.
             changes.changed();
             match frame {
                 1 => state.hubs.push(HubView::unreadable(
@@ -1638,7 +1594,7 @@ mod tests {
         assert!(restore_targets(&status, &[selected]).is_ok());
         status.ports[0].ecid = Some(43);
         assert!(restore_targets(&status, &[selected]).is_err());
-        // A new attachment learns its ECID after a client has seen it held.
+        // A client can select a restarting device before the new generation learns its ECID.
         status.ports[0].ecid = None;
         assert!(restore_targets(&status, &[selected]).is_ok());
         status.ports[0].generation = 8;

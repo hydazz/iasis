@@ -1,5 +1,3 @@
-//! Overall restore progress at the last worker observation.
-
 use chrono::{DateTime, Utc};
 use iasis_api::Progress;
 use std::time::Duration;

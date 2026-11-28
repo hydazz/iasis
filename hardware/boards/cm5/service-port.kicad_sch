@@ -5,7 +5,7 @@
 	(uuid "e77b2b0e-d5ad-4e95-92e5-f9b3fbfcaf1a")
 	(paper "A4")
 	(title_block
-		(title "Service port — USB 2 Type-C device port and RPIBOOT button")
+		(title "USB 2 service port and RPIBOOT button")
 		(date "2026-10-24")
 		(rev "${VERSION}")
 	)
@@ -1935,7 +1935,7 @@
 		)
 		(uuid "81be40b6-1cef-43f4-aaf0-e1ed35048450")
 	)
-	(text "J501 is the CM5 OTG port as a USB 2 device. Rd on CC1 and CC2 asks the host for VBUS, which stays\nisolated from the board supplies: the side link powers the board. Hold SW501 while the CM5 powers up to boot it for rpiboot."
+	(text "J501 connects the CM5 as a USB 2 device. Rd on CC1 and CC2 requests host VBUS, isolated from the supplies.\nThe side link powers the carrier. Hold SW501 during power-up to start rpiboot."
 		(exclude_from_sim no)
 		(at 25.4 182.88 0)
 		(effects
@@ -1946,7 +1946,7 @@
 		)
 		(uuid "99244f55-9682-4d85-8292-52b0da7aeac4")
 	)
-	(text "Service port — USB 2 Type-C device port and RPIBOOT button"
+	(text "USB 2 service port and RPIBOOT button"
 		(exclude_from_sim no)
 		(at 25.4 20.32 0)
 		(effects

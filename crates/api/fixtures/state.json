@@ -265,7 +265,7 @@
           "needs": null
         }
       ],
-      "notice": "the hub did not accept the restore request"
+      "notice": "The hub declined the restore request"
     },
     {
       "serial": "a0e012192cdfdb67",
@@ -275,7 +275,7 @@
       "update": null,
       "upstream_mbps": null,
       "supply": "host",
-      "restore_power_warning": "The shared host-power limiter is active.",
+      "restore_power_warning": "The hub has reached its shared USB power limit. Connect a power supply to the hub or disconnect some devices.",
       "pool": null,
       "host": true,
       "restores": false,
@@ -483,7 +483,7 @@
       "restores": false,
       "brightness": 0,
       "ports": [],
-      "notice": "not attended"
+      "notice": "Waiting for the agent to connect"
     },
     {
       "serial": "5c19e0f2a7d4b368",
@@ -560,7 +560,7 @@
           "iPad (10th generation)"
         ],
         "ready": false,
-        "error": "the download stopped",
+        "error": "The image download stopped",
         "path": null,
         "fetched": true,
         "in_use": false
@@ -576,7 +576,7 @@
   },
   "sharing": {
     "enabled": true,
-    "problem": "no route to the internet",
+    "problem": "No route to the internet",
     "ports": [
       {
         "hub": "817a23bd502453b4",
@@ -589,20 +589,20 @@
   "supervision": {
     "name": "Iasis on bench",
     "certificate": "MIIBszCCAVmgAwIBAgIIb3Vy",
-    "problem": "supervision.pem: unusable supervision identity: no certificate"
+    "problem": "supervision.pem contains no supervision certificate"
   },
   "missing": [
     {
       "id": "apple-devices",
       "name": "Apple Devices",
       "url": "https://apps.microsoft.com/detail/9NP83LWLPZ9K",
-      "reason": "Restoring or reviving a running iPhone or iPad needs Apple Devices."
+      "reason": "Install Apple Devices and sign in to Windows to restore or revive a running iPhone or iPad."
     },
     {
       "id": "usbmuxd",
       "name": "usbmuxd",
       "url": null,
-      "reason": "The system usbmuxd stopped answering, so restores can't reach their targets. Restart it with `sudo systemctl restart usbmuxd`."
+      "reason": "Restores can't reach devices because usbmuxd isn't responding. Run `sudo systemctl restart usbmuxd`."
     }
   ]
 }

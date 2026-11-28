@@ -128,20 +128,18 @@ fn configuration_applied(response: &Dictionary, setup_finished: bool) -> Result<
                 && flag("AwaitDeviceConfigured") == Some(true)
                 && flag("DeviceConfigured") == Some(false)))
     {
-        return Err(
-            OnDevice("Waiting for the device management service to finish configuration.").into(),
-        );
+        return Err(OnDevice("Device management is still configuring this device.").into());
     }
     ensure!(applied || !setup_finished, FINISHED);
     ensure!(
         applied || flag("CloudConfigurationUIComplete") != Some(true),
-        OnDevice("The enrollment screens are complete. Check device management on the device.")
+        OnDevice("The enrollment screens are complete. Check the device's management profile.")
     );
     Ok(applied)
 }
 
 const FINISHED: OnDevice =
-    OnDevice("Setup Assistant has finished. Check device management on the device.");
+    OnDevice("Setup Assistant has finished. Check the device's management profile.");
 
 pub(super) fn enroll(session: &Session) -> Result<()> {
     let config = MobileConfig::open(session)?;

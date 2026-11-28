@@ -46,10 +46,8 @@ impl AppleDevice {
         }
     }
 
-    /// What an Apple device's descriptors say, as RestoreKit reads its IDs
-    /// and serial: its mode, and the ECID, chip and board its serial carries.
-    /// A running system or restore OS also names its model by its product
-    /// name and release number.
+    /// Decode Apple USB descriptors. DFU and recovery serials carry the ECID, chip and board
+    /// IDs.
     pub(crate) fn from_usb(
         vendor: u16,
         product: u16,
@@ -88,8 +86,8 @@ impl AppleDevice {
     }
 }
 
-/// The model identifier a running system or restore OS gives as its product
-/// name and release number in BCD: "MacBook Air" and 10.01 for MacBookAir10,1.
+/// Running devices encode the model suffix in BCD, e.g. MacBook Air 10.01 is
+/// `MacBookAir10,1`.
 fn product_type(name: &str, release: u16) -> Option<String> {
     let family: String = name.chars().filter(|c| *c != ' ').collect();
     let decimal = |byte: u16| {
@@ -104,7 +102,6 @@ fn product_type(name: &str, release: u16) -> Option<String> {
         .then(|| format!("{family}{major},{minor}"))
 }
 
-/// The mode as a table or log line names it.
 pub fn mode_name(mode: AppleMode) -> &'static str {
     match mode {
         AppleMode::Dfu => "DFU",
@@ -119,13 +116,13 @@ pub fn mode_name(mode: AppleMode) -> &'static str {
 
 #[derive(Debug, Error, Eq, PartialEq)]
 pub enum SelectionError {
-    #[error("no Apple target is enumerated on port {0}")]
+    #[error("No Apple device detected on port {0}")]
     Missing(u8),
-    #[error("port {0} does not have a verified ECID")]
+    #[error("Iasis couldn't verify the device's ECID on port {0}")]
     IdentityMissing(u8),
-    #[error("multiple Apple targets or duplicate ECIDs prevent selection on port {0}")]
+    #[error("Multiple Apple devices or duplicate ECIDs on port {0}. Check the connected devices.")]
     Ambiguous(u8),
-    #[error("port {0} is in Port DFU; wait for the target's ordinary DFU identity")]
+    #[error("The device on port {0} is in Port DFU. Wait for it to switch to DFU.")]
     PortDfu(u8),
 }
 
@@ -149,8 +146,7 @@ pub enum Observation {
 }
 
 impl TargetTracker {
-    /// Pin exactly one verified target. A later observation cannot change the
-    /// selected ECID or follow a target moved to another connector.
+    /// Pin the ECID to its connector. A device that moves must be selected again.
     pub fn pin(hub_serial: u64, snapshot: &Snapshot, port: Port) -> Result<Self, SelectionError> {
         let Some(device) = snapshot.target(port).and_then(|d| d.apple.as_ref()) else {
             return Err(
@@ -214,7 +210,6 @@ fn targets(devices: &[UsbDevice]) -> Vec<&AppleDevice> {
         .collect()
 }
 
-/// The connectors with a device that carries this ECID.
 fn matching_ports(snapshot: &Snapshot, ecid: u64) -> Vec<Port> {
     snapshot
         .ports
@@ -228,10 +223,7 @@ fn matching_ports(snapshot: &Snapshot, ecid: u64) -> Vec<Port> {
         .collect()
 }
 
-/// Name each masked port's target from what its descriptors leave out: the
-/// identity of one on Apple Debug USB, read over KIS, and the ECID of a running
-/// system without it in its serial, read from its BOS or, on macOS, from what
-/// it reported to `remoted`.
+/// Fill gaps in USB descriptors using KIS, BOS or macOS RemoteXPC discovery.
 pub(crate) fn query(snapshot: &mut Snapshot, mask: u8) {
     crate::native::identify(snapshot, mask);
 }
@@ -325,7 +317,6 @@ pub(crate) mod tests {
                 Some(0x001809893c20c01e)
             )
         );
-        // DFU and recovery give the chip, not the model.
         assert_eq!(
             read(
                 0x1227,

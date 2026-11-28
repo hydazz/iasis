@@ -34,12 +34,9 @@ fn completion_at(seconds: f64) -> DateTime<Utc> {
     (Utc::now() + TimeDelta::seconds(seconds.max(1.0).round() as i64)).trunc_subsecs(0)
 }
 
-/// Checked local archive. Apple authorizes the restore when the engine
-/// requests a signing ticket for the connected target.
+/// Apple checks signing for the target when the worker requests its ticket.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PreparedIpsw {
-    /// Where the archive is. The image store's index names it by its file
-    /// within the store's own directories, and sets this as it opens them.
     #[serde(skip)]
     path: PathBuf,
     bytes: u64,
@@ -48,7 +45,6 @@ pub struct PreparedIpsw {
     pub product_version: String,
     pub build_version: String,
     pub product_types: Vec<String>,
-    /// Chip and board IDs the archive can erase and install.
     erase_hardware: HashSet<(u32, u32)>,
 }
 
@@ -58,13 +54,11 @@ impl PreparedIpsw {
         Self::read(path.as_ref(), true)
     }
 
-    /// Describe an archive the image store wrote and checked. The store is
-    /// its only writer, so its file stamp stands for that content.
+    /// Reuse the verification stamp only for files still owned by the image store.
     pub(crate) fn open_stored(path: &Path) -> Result<Self> {
         Self::read(path, false)
     }
 
-    /// The archive, with every member's CRC verified when `check_members`.
     fn read(path: &Path, check_members: bool) -> Result<Self> {
         let path = std::path::absolute(path).context("opening IPSW path")?;
         let file = File::open(&path).context("opening IPSW")?;
@@ -172,7 +166,6 @@ impl PreparedIpsw {
         &self.path
     }
 
-    /// Name where the archive is, for one described without its place.
     pub(crate) fn place(&mut self, path: PathBuf) {
         self.path = path;
     }
@@ -185,8 +178,7 @@ impl PreparedIpsw {
         self.erase_hardware.contains(&(chip, board))
     }
 
-    /// Whether the archive restores this model: by the chip and board a DFU
-    /// descriptor gives, or else by its product type.
+    /// Match chip and board when available, falling back to the product type.
     pub(crate) fn restores(&self, model: &DeviceModel) -> bool {
         match (model.hardware(), model.identifier()) {
             (Some((chip, board)), _) => self.erases(chip, board),
@@ -195,7 +187,6 @@ impl PreparedIpsw {
         }
     }
 
-    /// Version and build in an order where a later release is greater.
     pub fn release(&self) -> (Vec<u32>, &str) {
         let version = self
             .product_version
@@ -205,7 +196,6 @@ impl PreparedIpsw {
         (version, &self.build_version)
     }
 
-    /// The file is still the one that was checked.
     pub fn check_unchanged(&self) -> Result<()> {
         let metadata = fs::metadata(&self.path).context("checking prepared IPSW")?;
         let stamp = FileStamp::read(&metadata)?;
@@ -250,8 +240,8 @@ fn manifest_id(value: &plist::Value) -> Option<u32> {
 pub enum RestoreState {
     Starting,
     Running,
-    /// The restore service reported completion and the process exited zero.
-    /// This does not prove a booted OS or independently verify erased data.
+    /// The restore service reported completion and the worker exited successfully. Boot and
+    /// erase verification are separate outcomes.
     RestoreReported,
     Unconfirmed,
     TransportLost,
@@ -279,31 +269,22 @@ pub struct RestoreStatus {
     pub exit_code: Option<i32>,
 }
 
-/// How long a worker's records may lag its exit: what it wrote before it
-/// exited is in the pipe by then.
+/// Allow buffered records to drain after the worker exits.
 const RECORDS_AFTER_EXIT: Duration = Duration::from_secs(2);
 
-/// Restores and revives targets in DFU, over ordinary USB or Apple Debug USB,
-/// each with RestoreKit in a worker process of this executable.
-///
-/// One engine owns the active ECID set, so no target runs twice.
+/// Run each restore in its own process. Reserve the ECID until the worker finishes.
 #[derive(Clone)]
 pub struct RestoreEngine {
-    /// The executable the workers run.
     program: PathBuf,
-    /// Where each worker has a directory of its own while it runs.
     scratch: PathBuf,
     supervision: Arc<Supervision>,
     active: Arc<Mutex<HashSet<u64>>>,
     history: Arc<History>,
-    /// Advances whenever a job's status changes.
     changes: Arc<Watch>,
 }
 
 impl RestoreEngine {
-    /// The host's engine, with its workers' directories in `scratch`. A
-    /// directory there outlives its worker only when the agent stopped
-    /// first, and goes now.
+    /// Remove scratch directories left by a previous agent before accepting new work.
     pub fn for_host(
         scratch: impl Into<PathBuf>,
         timings: PathBuf,
@@ -326,7 +307,6 @@ impl RestoreEngine {
             supervision,
             history: Arc::new(History::open(timings)),
             changes,
-            // An executable that cannot name itself fails each worker's start.
             ..Self::with(crate::native::program().unwrap_or_default(), scratch)
         }
     }
@@ -342,7 +322,6 @@ impl RestoreEngine {
         }
     }
 
-    /// Whether a restore starts from a target in this USB mode.
     pub fn starts_from(mode: AppleMode) -> bool {
         matches!(
             mode,
@@ -350,11 +329,8 @@ impl RestoreEngine {
         )
     }
 
-    /// Take a running iPhone or iPad into recovery through the host's
-    /// usbmuxd. Since iOS 14.5 this needs the host paired with the device:
-    /// by its user's Trust, or as its supervisor with a supervision identity
-    /// the device lists.
-    /// Returns false while the device is not yet visible to usbmuxd.
+    /// Request recovery through usbmuxd. The host must be trusted or supervised. Return false
+    /// while the device is still enumerating.
     pub fn request_recovery(&self, ecid: u64) -> Result<bool> {
         let supervisor = self.supervision.supervisor()?;
         match restorekit::recovery::enter(ecid, supervisor.as_deref()) {
@@ -374,9 +350,7 @@ impl RestoreEngine {
         self.history.timing(hardware, operation, mac, start)
     }
 
-    /// Start a worker that restores or revives the target with this ECID,
-    /// verified in `mode`, from `ipsw`, and leaves it to `after`. The worker
-    /// runs to its end whatever becomes of the returned handle.
+    /// Start the selected worker. Dropping the handle leaves the restore running.
     pub(crate) fn start(
         &self,
         ipsw: &PreparedIpsw,
@@ -387,11 +361,11 @@ impl RestoreEngine {
     ) -> Result<Worker> {
         ensure!(
             ecid != 0,
-            "ECID zero means automatic selection and is not allowed"
+            "A verified device ECID is required to start a restore"
         );
         ensure!(
             Self::starts_from(mode),
-            "RestoreKit does not restore a target in {mode:?}"
+            "The device is in {mode:?}. Put it in DFU or recovery to start a restore."
         );
         ipsw.check_unchanged()?;
         fs::create_dir_all(&self.scratch).context("creating the restore scratch directory")?;
@@ -428,8 +402,7 @@ impl RestoreEngine {
                 let (state, message) = run_worker(command, &status, &changes, &history, timing)
                     .unwrap_or_else(|error| (RestoreState::Failed, format!("{error:#}")));
                 log::info!("{ecid:016x}: {message}");
-                // The worker's scratch is of no use once its job ends, and the
-                // target is free for another as its end is told.
+                // Release the ECID and scratch directory before publishing the result.
                 drop(directory);
                 active.lock().unwrap().remove(&ecid);
                 let mut status = status.lock().unwrap();
@@ -452,7 +425,6 @@ impl RestoreEngine {
     }
 }
 
-/// One target's worker, as its records and its exit describe it.
 #[derive(Clone)]
 pub struct Worker(Arc<Mutex<RestoreStatus>>);
 
@@ -462,10 +434,8 @@ impl Worker {
     }
 }
 
-/// Run a worker to its exit, and say how its job ended. It is in a process
-/// group, or on Windows a job object, that goes with this process, and it
-/// stops when its stdin from this process closes. Its records give the job's
-/// progress and outcome; its stderr goes to the log.
+/// Keep the worker in a process group or Windows job object. Its stdin closes when the agent
+/// exits.
 fn run_worker(
     mut command: Command,
     status: &Arc<Mutex<RestoreStatus>>,
@@ -494,7 +464,6 @@ fn run_worker(
         status.state = RestoreState::Running;
     }
     changes.changed();
-    // Held open for the worker's life.
     let _stdin = child.stdin().take();
     let stdout = child.stdout().take().context("opening restore progress")?;
     let stderr = child.stderr().take().context("opening the restore log")?;
@@ -511,7 +480,7 @@ fn run_worker(
         });
     }
     let exit = child.wait().context("waiting for the restore outcome")?;
-    // A record written before the exit is read before the exit counts.
+    // Drain pending records before interpreting the exit code.
     let _ = records.recv_timeout(RECORDS_AFTER_EXIT);
     status.lock().unwrap().exit_code = exit.code();
     Ok(match terminal.lock().unwrap().take() {
@@ -543,14 +512,13 @@ fn run_worker(
             log::warn!("{ecid:016x}: restore process exited without a result ({exit})");
             (
                 RestoreState::Unconfirmed,
-                "The device did not confirm the restore outcome".into(),
+                "The restore process ended without a confirmed result. Check the device before trying again."
+                    .into(),
             )
         }
     })
 }
 
-/// Apply a worker's records to its job as they come, keeping the one that
-/// ends it.
 fn follow_records(
     input: impl Read,
     status: &Mutex<RestoreStatus>,
@@ -640,8 +608,7 @@ fn finishing_deadline(forecast: DateTime<Utc>, observed: DateTime<Utc>) -> DateT
     forecast.max(observed.trunc_subsecs(0).min(forecast) + allowance)
 }
 
-/// Send each line of a worker's stderr to the log under its target's ECID,
-/// at the level the worker logged it at.
+/// Tag each child diagnostic with its target ECID.
 fn log_lines(input: impl Read, ecid: u64) {
     let mut input = BufReader::new(input);
     let mut line = Vec::new();
@@ -682,13 +649,11 @@ mod tests {
         </dict></array>
         </dict></plist>"#;
 
-    /// An engine with this program in place of the executable's own worker.
     #[cfg(unix)]
     fn native(program: impl Into<PathBuf>, scratch: impl Into<PathBuf>) -> RestoreEngine {
         RestoreEngine::with(program.into(), scratch)
     }
 
-    /// Wait for every worker's directory to go once its job has ended.
     #[cfg(unix)]
     fn cleared(scratch: &Path) {
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -731,8 +696,7 @@ mod tests {
             .unwrap();
         bytes[offset] ^= 1;
         fs::write(&path, bytes).unwrap();
-        // On Windows the stamp is only the modification time, and a write
-        // this soon after the check can keep it.
+        // A fast rewrite can preserve mtime on Windows, where it is the only file stamp.
         File::options()
             .write(true)
             .open(&path)
@@ -781,12 +745,10 @@ mod tests {
         let restoring: Vec<_> = images.iter().map(|image| image.restores(&model)).collect();
         assert_eq!(restoring, [false, false, false, false, true]);
         assert!(images[3].restores(&DeviceModel::of(None, Some((0x8103, 0)))));
-        // A mode that gives no chip and board is matched by product type.
         let kind = images[4].product_types[0].clone();
         assert!(images[4].restores(&DeviceModel::of(Some(&kind), None)));
         assert!(!images[4].restores(&DeviceModel::of(Some("Mac99,9"), None)));
         assert!(!images[4].restores(&DeviceModel::of(None, None)));
-        // Chip and board decide where both are known.
         assert!(!images[4].restores(&DeviceModel::of(Some(&kind), Some((0x8027, 0x22)))));
     }
 
@@ -834,9 +796,8 @@ mod tests {
     }
 
     #[cfg(unix)]
-    /// Write an executable script. A child writes it: Linux refuses to run a
-    /// file that is open for writing, and another test's fork would inherit
-    /// such a descriptor from this process until it execs.
+    /// Use a child process to write the executable. Concurrent forks can inherit an open
+    /// writer and cause ETXTBSY on Linux.
     fn executable_named(temp: &Path, name: &str, body: &str) -> PathBuf {
         let path = temp.join(name);
         let mut writer = Command::new("sh")
@@ -852,7 +813,6 @@ mod tests {
         path
     }
 
-    /// Wait for a worker's end.
     #[cfg(unix)]
     fn finish(worker: &Worker) -> RestoreStatus {
         let deadline = Instant::now() + Duration::from_secs(15);
@@ -1121,15 +1081,27 @@ esac
                 RestoreState::RestoreReported,
                 "Restore completed",
             ),
-            ("diagnostic", RestoreState::Unconfirmed, "did not confirm"),
-            ("exit", RestoreState::Unconfirmed, "did not confirm"),
+            (
+                "diagnostic",
+                RestoreState::Unconfirmed,
+                "without a confirmed result",
+            ),
+            (
+                "exit",
+                RestoreState::Unconfirmed,
+                "without a confirmed result",
+            ),
             ("dropped", RestoreState::TransportLost, "USB disconnected"),
             (
                 "failed",
                 RestoreState::Failed,
                 "Unable to discover device mode",
             ),
-            ("silent", RestoreState::Unconfirmed, "did not confirm"),
+            (
+                "silent",
+                RestoreState::Unconfirmed,
+                "without a confirmed result",
+            ),
         ] {
             let mut cmd = Command::new(&program);
             cmd.arg(arg);
@@ -1195,8 +1167,7 @@ esac
     #[cfg(unix)]
     fn a_job_ends_at_its_workers_exit_while_another_process_holds_its_output() {
         let temp = tempfile::tempdir().unwrap();
-        // A child of the worker keeps the worker's stdout open, as a
-        // multiplexer it started would.
+        // Simulate a worker child inheriting its parent's stdout.
         let program = executable(temp.path(), &format!("echo '{FINISHED}'; sleep 30 &"));
         let status = Arc::new(Mutex::new(RestoreStatus {
             operation: Operation::Restore,

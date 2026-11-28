@@ -5,12 +5,12 @@
 	(uuid "2ba9d856-ca02-489d-9200-a60c7e9c0522")
 	(paper "A4")
 	(title_block
-		(title "Target port — one circuit used five times")
+		(title "Repeated target port")
 		(date "2026-10-19")
 		(rev "${VERSION}")
 	)
 	(lib_symbols)
-	(text "Only per-port signals cross this page.\n3V3_AON, 5V_LOGIC, HOST_TARGET_5V and HV_CHARGE\nare explicit common rails inside their circuit sheets."
+	(text "3V3_AON, 5V_LOGIC, HOST_TARGET_5V and HV_CHARGE are shared across ports.\nAll sheet pins carry port-specific signals."
 		(exclude_from_sim no)
 		(at 66.04 124.46 0)
 		(effects
@@ -21,7 +21,7 @@
 		)
 		(uuid "317cbb12-dd61-4a0a-b27a-0c69e997de1b")
 	)
-	(text "Target port — one circuit used five times"
+	(text "Repeated target port"
 		(exclude_from_sim no)
 		(at 25.4 20.32 0)
 		(effects

@@ -26,7 +26,6 @@ struct DeviceTests {
         #expect(devices[1].symbol == "laptopcomputer")
         #expect(devices[0].symbol == nil)
 
-        // Progress, a new attachment and another device leave the row where it was.
         state.hubs[0].ports[2].run?.steps[0].progress?.percent = 44
         state.hubs[0].ports[3].generation += 1
         state.hubs[0].ports[3].ecid = "0000000000001234"
@@ -77,7 +76,6 @@ struct DeviceTests {
     @Test func aRestartingDeviceKeepsItsNameAndSaysSo() throws {
         var state = try Fixtures.state
         var port = state.hubs[0].ports[3]
-        // The agent holds the identity while the device is away.
         port.device = "MacBook Neo"
         port.hint = .restarting
         port.dfu = false
@@ -94,7 +92,6 @@ struct DeviceTests {
             #expect(device.isPresent && device.appearsInStatusMenu)
             #expect(DeviceActions([device]).restore == nil)
         }
-        // Without a held device, an empty port is not a row to select.
         port.device = nil
         port.occupied = false
         port.hint = nil
@@ -112,7 +109,6 @@ struct DeviceTests {
             state.hubs[0].ports[1].mode = mode
             #expect(state.devices[1].state == name)
         }
-        // A booted device needs no word beside its name.
         state.hubs[0].ports[1].mode = .booted
         #expect(state.devices[1].note == nil)
     }
@@ -133,7 +129,6 @@ struct DeviceTests {
         let device = { (state: AgentState, port: Int) in state.devices[port - 1] }
         #expect(device(state, 1).note == nil && device(state, 1).mark == .none)
         #expect(device(state, 2).note == Note("DFU"))
-        // A running operation shows its progress, not the mode it passes through.
         #expect(device(state, 3).note == nil)
         #expect(device(state, 3).mark == .progress(0.43))
         #expect(device(state, 3).activity == "Restoring 43%")
@@ -141,7 +136,6 @@ struct DeviceTests {
         state.hubs[0].ports[4].enabled = false
         #expect(device(state, 5).note == Note("Protection tripped", alert: true))
 
-        // Success leaves no mark; what fell short keeps one.
         #expect(device(state, 4).mark == .none)
         state.hubs[0].ports[3].run?.steps[0].state = .failed
         #expect(device(state, 4).mark == .failed)
@@ -320,10 +314,8 @@ struct DeviceTests {
             RestoreSelection(hub: "817a23bd502453b4", session: 9, targets: targets),
         ]
         #expect(confirmation.hubs == hubs)
-        // With nothing to choose between, there is one way to go on.
         #expect(confirmation.choices == [.init(title: "Restore", latest: false)])
 
-        // One device that cannot be restored withholds the erase from all.
         #expect(DeviceActions(state.devices.filter { [3, 4].contains($0.port.number) }).restore == nil)
         state.hubs[1].session = nil
         #expect(DeviceActions(state.devices.filter { [2, 4].contains($0.port.number) }).restore == nil)
@@ -341,7 +333,6 @@ struct DeviceTests {
         let newest = release("27.2.1", "26B131")
         let older = release("26.6", "25G80")
 
-        // The newest is in the store, or nothing is: no question.
         confirmation.planned = [
             .init(hub: hub, port: 2, offer: .init(latest: newest, held: newest)),
             .init(hub: hub, port: 4, offer: .init(latest: newest)),
@@ -350,19 +341,16 @@ struct DeviceTests {
         #expect(confirmation.message.contains("Port 2: MacBook Air (13-inch, M5) · macOS 27.2.1\n"))
         #expect(confirmation.message.hasSuffix("Port 4: Unknown Device · macOS 27.2.1, 25.6 GB to download"))
 
-        // An older image in the store is a choice against the newest release.
         confirmation.planned[0].offer = .init(latest: newest, held: older)
         #expect(confirmation.choices == [
-            .init(title: "Download macOS 27.2.1", latest: true),
-            .init(title: "Use macOS 26.6", latest: false),
+            .init(title: "Download macOS 27.2.1 and Restore", latest: true),
+            .init(title: "Restore with macOS 26.6", latest: false),
         ])
-        #expect(confirmation.message.contains("macOS 26.6 downloaded, macOS 27.2.1 available (25.6 GB)"))
-        // A build is compared as a number too, and a newer image in the store is no choice.
+        #expect(confirmation.message.contains("macOS 26.6 on this Mac, macOS 27.2.1 available (25.6 GB)"))
+        // Numeric build ordering matters when the OS versions match.
         #expect(AgentState.Offer(latest: release("27.2.1", "26B131"), held: release("27.2.1", "26B99")).newer != nil)
         #expect(AgentState.Offer(latest: older, held: newest).newer == nil)
 
-        // The catalog unreachable: the image in the store serves, and a
-        // device with none cannot be restored.
         confirmation.planned[0].offer = .init(held: older, problem: "no route")
         confirmation.planned[1].offer = nil
         #expect(confirmation.choices.map(\.title) == ["Restore"])
@@ -370,6 +358,7 @@ struct DeviceTests {
         confirmation.planned[1].offer = .init(problem: "asking the image catalog: no route")
         #expect(confirmation.choices.isEmpty)
         #expect(confirmation.title == "Cannot Restore 2 Devices")
+        #expect(confirmation.message.hasPrefix("Iasis needs a compatible image"))
         #expect(confirmation.message.hasSuffix("asking the image catalog: no route"))
     }
 

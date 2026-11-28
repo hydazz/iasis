@@ -1,5 +1,3 @@
-//! The tools carry the IasisOS image named by `IASIS_OS_UF2`, when it is set.
-
 use std::{env, fs, path::PathBuf};
 
 fn main() {

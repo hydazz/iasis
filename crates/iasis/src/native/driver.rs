@@ -1,9 +1,5 @@
-//! Windows: WinUSB on Macs in restore mode. Each time a Mac enters restore
-//! mode Windows gives it Apple's driver, which libusb cannot open, and only
-//! an administrator can bind WinUSB in its place. The agent's own account is
-//! not one, so the `iasis-winusb` service, as LocalSystem, runs RestoreKit's
-//! watcher while the agent serves usbmuxd for a restore, and only then: while
-//! Apple's usbmuxd runs, restores go through it and Apple's drivers.
+//! Bind WinUSB for Mac restore mode only while the agent owns usbmuxd. Changing the driver
+//! requires LocalSystem, so a separate service performs the binding.
 
 use std::{
     error::Error,
@@ -29,12 +25,10 @@ use windows_service::{
 };
 
 const NAME: &str = "iasis-winusb";
-/// The agent, which serves usbmuxd for its restores.
 const AGENT: &str = "iasisd.exe";
 
 define_windows_service!(entry, run);
 
-/// Serve as the `iasis-winusb` service until the service manager stops it.
 pub(crate) fn serve() -> Result<(), Box<dyn Error>> {
     crate::logging::system();
     service_dispatcher::start(NAME, entry)?;
@@ -78,10 +72,8 @@ fn run(_: Vec<OsString>) {
     report(ServiceState::Stopped);
 }
 
-/// While the agent serves usbmuxd for a restore, run RestoreKit's watcher
-/// with the agent as its owner, so it stops with the agent; once anything
-/// else holds the port, Apple's usbmuxd included, or nothing does, stop it,
-/// and bind nothing.
+/// Stop the driver watcher as soon as the agent releases usbmuxd. Apple's service needs its
+/// own drivers.
 fn watch() {
     let liveness = std::env::temp_dir().join("iasis-winusb.live");
     // A watcher only runs while this file exists.
@@ -110,7 +102,9 @@ fn watch() {
                 Err(error) => log::error!("{}: {error}", liveness.display()),
             },
             None if running => {
-                log::info!("no longer binding WinUSB: {AGENT} serves no usbmuxd");
+                log::info!(
+                    "Stopped binding WinUSB because the private USB multiplexer is no longer running for {AGENT}"
+                );
                 let _ = fs::remove_file(&liveness);
             }
             _ => {}

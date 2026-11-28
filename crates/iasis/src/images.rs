@@ -1,16 +1,5 @@
-//! The host's restore images.
-//!
-//! The store holds IPSW archives, each restoring the models its manifest
-//! names. A restore asks the catalog what Apple signs for its device, then
-//! takes the newest image in the store that is still signed or has the
-//! newest release fetched. Any signed release can be fetched ahead of time.
-//! An image stays until it is removed, or until a restore finds that Apple
-//! no longer signs it; one a restore is reading goes when that restore ends.
-//! Fetched archives live in the host's cache, which the system may clear:
-//! the store then fetches them again. Archives added from a file and the
-//! store's index live with the host's state. The store owns both
-//! directories: its index names each archive by its file there, and it
-//! takes in any archive it finds there unlisted once every member checks.
+//! IPSW storage and signed-release selection. Downloads can be fetched again if evicted.
+//! Imported images live with the agent's persistent state.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -30,22 +19,19 @@ use sha2::{Digest, Sha256};
 use crate::{identity::models::DeviceModel, restore::PreparedIpsw, watch::Watch};
 
 const CATALOG: &str = "https://api.ipsw.me";
-/// The most a catalog answer may hold: every model's every release is 7 MB.
+/// Leave room for the catalog of all devices and releases.
 const CATALOG_BYTES: u64 = 64 << 20;
-/// The hosts Apple serves restore images from.
 const IMAGE_HOSTS: [&str; 3] = [
     "updates.cdn-apple.com",
     "secure-appldnld.apple.com",
     "appldnld.apple.com",
 ];
-/// How long a model's listing serves before the catalog is asked again.
 const LISTING: Duration = Duration::from_secs(600);
-/// The name an archive arriving from a client has until it is checked.
+/// Verify uploads before publishing them under their requested name.
 const IMPORTING: &str = ".import-";
-/// How often the store looks for fetched archives the system has cleared.
+/// Detect files removed by the OS cache cleaner.
 const CLEARED: Duration = Duration::from_secs(60);
 
-/// A release as the catalog lists it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Firmware {
     pub version: String,
@@ -56,7 +42,7 @@ pub struct Firmware {
 }
 
 impl Firmware {
-    /// The archive's file name, from an address on one of Apple's hosts.
+    /// Accept archive names only from Apple's download hosts.
     fn file_name(&self) -> Result<&str> {
         let rest = self
             .url
@@ -65,7 +51,7 @@ impl Firmware {
         let (host, path) = rest.split_once('/').context("image address has no path")?;
         ensure!(
             IMAGE_HOSTS.contains(&host),
-            "image address is not one of Apple's: {host}"
+            "The image URL points outside Apple's servers ({host})"
         );
         let name = path.rsplit('/').next().unwrap_or_default();
         ensure!(
@@ -79,13 +65,11 @@ impl Firmware {
         Ok(name)
     }
 
-    /// The last part of the address, which names the archive in the store.
     fn name(&self) -> &str {
         self.url.rsplit('/').next().unwrap_or_default()
     }
 }
 
-/// A device model and the chips and boards it is built on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Device {
     pub identifier: String,
@@ -93,16 +77,13 @@ pub struct Device {
     pub hardware: Vec<(u32, u32)>,
 }
 
-/// Where releases are listed and fetched from.
 pub trait Catalog: Send + Sync + 'static {
     fn devices(&self) -> Result<Vec<Device>>;
-    /// The models Apple signs a release for.
     fn signed_models(&self) -> Result<BTreeSet<String>>;
     /// The releases Apple signs for a model, newest first.
     fn releases(&self, identifier: &str) -> Result<Vec<Firmware>>;
-    /// Complete `part` with the release's archive, checked against its
-    /// published SHA-256. `progress` takes the bytes in hand, and ends the
-    /// fetch by failing.
+    /// Write and verify the archive against its published SHA-256. A progress callback error
+    /// cancels the download.
     fn fetch(
         &self,
         firmware: &Firmware,
@@ -111,7 +92,6 @@ pub trait Catalog: Send + Sync + 'static {
     ) -> Result<()>;
 }
 
-/// ipsw.me for the listings, Apple's servers for the archives.
 pub struct Network {
     listings: reqwest::blocking::Client,
     archives: reqwest::blocking::Client,
@@ -119,7 +99,7 @@ pub struct Network {
 
 impl Network {
     pub fn new() -> Result<Self> {
-        // `timeout` bounds the wait for an answer and each read of its body.
+        // Bound each read separately so a slow transfer can still finish.
         let client = |timeout| {
             reqwest::blocking::Client::builder()
                 .user_agent(concat!("iasis/", env!("CARGO_PKG_VERSION")))
@@ -130,7 +110,7 @@ impl Network {
         };
         Ok(Self {
             listings: client(Duration::from_secs(30))?,
-            // An archive takes as long as it takes, unless it stalls.
+            // Apply a stall timeout even when the archive takes hours to download.
             archives: client(Duration::from_secs(60))?,
         })
     }
@@ -165,7 +145,6 @@ struct Listing {
     firmwares: Vec<ListedFirmware>,
 }
 
-/// Every model's releases, of which only whether Apple signs each is read.
 #[derive(Deserialize)]
 struct Signing {
     devices: BTreeMap<String, SignedReleases>,
@@ -189,7 +168,7 @@ impl Network {
             .get(format!("{CATALOG}/{path}"))
             .send()
             .and_then(reqwest::blocking::Response::error_for_status)
-            .context("asking the image catalog")?;
+            .context("contacting the image catalog")?;
         let mut text = String::new();
         response
             .take(CATALOG_BYTES + 1)
@@ -203,9 +182,8 @@ impl Network {
     }
 }
 
-/// The releases Apple signs, in the catalog's order: newest first. An older
-/// one with no digest to check its archive against is left out. The newest
-/// is never passed over for an older one.
+/// Preserve catalog order. Missing digests exclude older builds, but must never silently
+/// downgrade the newest release.
 fn signed(listing: Listing) -> Result<Vec<Firmware>> {
     let mut releases = Vec::new();
     for listed in listing.firmwares.into_iter().filter(|listed| listed.signed) {
@@ -248,8 +226,7 @@ impl Catalog for Network {
             .collect())
     }
 
-    /// Only ipsw.me's older listing says of every model at once whether
-    /// Apple signs a release for it.
+    /// Only the older ipsw.me endpoint lists signing status across all models.
     fn signed_models(&self) -> Result<BTreeSet<String>> {
         let listing: Signing = self.json("v2.1/firmwares.json/condensed")?;
         Ok(listing
@@ -286,7 +263,7 @@ impl Catalog for Network {
         let mut buffer = vec![0; 1 << 20];
         let mut digest = Sha256::new();
         let mut have = 0;
-        // Take up an earlier attempt where it stopped.
+        // Resume a partial download at the last byte written.
         let kept = file.metadata()?.len();
         if kept > firmware.bytes {
             file.set_len(0)?;
@@ -305,7 +282,7 @@ impl Catalog for Network {
                 .get(&firmware.url)
                 .header(reqwest::header::RANGE, format!("bytes={have}-"))
                 .send()
-                .context("asking for the image")?;
+                .context("requesting the image download")?;
             match response.status().as_u16() {
                 206 => {}
                 200 => {
@@ -314,7 +291,7 @@ impl Catalog for Network {
                     digest = Sha256::new();
                     have = 0;
                 }
-                status => bail!("the image server answered {status}"),
+                status => bail!("The image server returned HTTP {status}"),
             }
             loop {
                 let count = response.read(&mut buffer).context("receiving the image")?;
@@ -331,7 +308,7 @@ impl Catalog for Network {
         }
         ensure!(
             have == firmware.bytes,
-            "the image ended at {have} of {} bytes",
+            "The download ended after {have} of {} bytes",
             firmware.bytes
         );
         file.sync_all()?;
@@ -346,19 +323,15 @@ impl Catalog for Network {
     }
 }
 
-/// An archive in the store.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Image {
-    /// Its file in the store's directory for it, which names it.
     pub name: String,
     #[serde(flatten)]
     pub ipsw: PreparedIpsw,
-    /// Fetched from the catalog into the cache, as opposed to added from a
-    /// file and kept with the host's state.
+    /// Catalog downloads can be evicted. Imported archives live in persistent storage.
     pub fetched: bool,
 }
 
-/// The store's name for an archive: its file's.
 fn file_id(path: &Path) -> &str {
     path.file_name()
         .and_then(|name| name.to_str())
@@ -377,9 +350,7 @@ impl Image {
             .any(|kind| kind == identifier)
     }
 
-    /// Whether this is the archive of a release listed for a model: the file
-    /// the store fetched for it, or one of that build that restores the
-    /// model. Archives for different models share a build number.
+    /// A build number alone cannot identify an IPSW. Distinct hardware families can share it.
     fn is(&self, identifier: &str, firmware: &Firmware) -> bool {
         (self.fetched && self.id() == firmware.name())
             || (self.ipsw.build_version == firmware.build && self.covers(identifier))
@@ -400,28 +371,23 @@ impl Image {
     }
 }
 
-/// A release to fetch, with the model it was listed for.
 struct Download {
     identifier: String,
     name: String,
     firmware: Firmware,
-    /// Why the fetch failed. It is tried again when it is next asked for.
+    /// Keep the error visible until the next request retries the download.
     error: Option<String>,
-    /// Restores waiting for it. A download that no restore waits for and
-    /// nobody asked for by name is given up.
+    /// Cancel when the last restore stops waiting, unless the user explicitly requested this
+    /// download.
     waiting: usize,
     asked: bool,
 }
 
-/// What a restore of some hardware installs.
 enum Pick {
-    /// An image the store holds.
     Held(Lease),
-    /// A release the store fetches first.
     Fetch(Wanted),
 }
 
-/// A release a restore waits for, and the hardware it is for.
 #[derive(Clone)]
 struct Wanted {
     device: Device,
@@ -431,21 +397,17 @@ struct Wanted {
 }
 
 impl Wanted {
-    /// The store's id for the archive, as the image list names it.
     fn id(&self) -> &str {
         self.firmware.name()
     }
 }
 
-/// Where a wanted release stands.
 enum Poll {
     Ready(Lease),
-    /// Its download, once it has begun.
     Coming(Option<Fetch>),
 }
 
-/// A restore image that Apple's own tools downloaded, by its file name and
-/// size: Finder keeps them in folders under `~/Library/iTunes`.
+/// Finder stores its own IPSW downloads under `~/Library/iTunes`.
 fn apple_copy(name: &str, bytes: u64) -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     let folders: Vec<PathBuf> = std::env::home_dir()
@@ -467,7 +429,6 @@ fn apple_copy(name: &str, bytes: u64) -> Option<PathBuf> {
         .find(|path| fs::metadata(path).is_ok_and(|file| file.is_file() && file.len() == bytes))
 }
 
-/// The system a product type runs, for the families the store keeps.
 pub(crate) fn system(product_type: &str) -> Option<&'static str> {
     let families = [
         ("iPhone", "iOS"),
@@ -493,32 +454,24 @@ struct Saved {
 #[derive(Default)]
 struct State {
     saved: Saved,
-    /// Releases to fetch, in the order they were asked for.
     downloads: Vec<Download>,
     fetch: Option<Fetch>,
-    /// Images a restore is reading, by how many.
     leased: BTreeMap<String, usize>,
-    /// Leased images that are removed once their last lease ends.
+    /// Delete after the last reader releases the archive.
     removing: BTreeSet<String>,
-    /// What the catalog last listed for each model, and when.
     listings: BTreeMap<String, (Instant, Vec<Firmware>)>,
-    /// The models the catalog last said Apple signs a release for, and when.
     signing: Option<(Instant, BTreeSet<String>)>,
     devices_asked: Option<Instant>,
     stop: bool,
 }
 
-/// What a restore of one model has to choose from.
 struct Survey<'a> {
-    /// The images that restore the hardware, newest first, without those
-    /// the catalog shows Apple no longer signs.
+    /// Matching local images, newest first, excluding known unsigned downloads.
     held: Vec<&'a Image>,
-    /// Fetched images Apple no longer signs for the model.
     lapsed: Vec<&'a Image>,
 }
 
 impl State {
-    /// The images a restore can take: all but those being removed.
     fn images(&self) -> impl Iterator<Item = &Image> {
         self.saved
             .images
@@ -530,8 +483,7 @@ impl State {
         self.images().any(|image| image.is(identifier, firmware))
     }
 
-    /// Keep the image of a release that is waiting for its removal: a later
-    /// request for it outweighs the removal, and its file is here, checked.
+    /// A new request can reclaim a leased image marked for deletion.
     fn keep(&mut self, identifier: &str, firmware: &Firmware) {
         let wanted: Vec<String> = self
             .saved
@@ -541,12 +493,11 @@ impl State {
             .map(|image| image.id().to_owned())
             .collect();
         for id in wanted {
-            log::info!("{id} is wanted again; it stays");
+            log::info!("Keeping {id} after a new request");
             self.removing.remove(&id);
         }
     }
 
-    /// The next release to fetch.
     fn next(&self) -> Option<&Download> {
         self.downloads
             .iter()
@@ -559,9 +510,8 @@ impl State {
             .any(|download| download.firmware == *firmware && download.error.is_none())
     }
 
-    /// Sort the images that erase this hardware by what `signed` says of
-    /// them. An image added from a file is never taken for a lapsed one: the
-    /// catalog may not list it at all.
+    /// The catalog can omit imported builds. An absent listing is insufficient to discard a
+    /// local import.
     fn survey(&self, chip: u32, board: u32, signed: Option<&[Firmware]>) -> Survey<'_> {
         let fits = self.images().filter(|image| image.ipsw.erases(chip, board));
         let (lapsed, mut held): (Vec<_>, Vec<_>) = fits.partition(|image| {
@@ -578,16 +528,13 @@ impl State {
 }
 
 struct Inner {
-    /// Fetched archives, in the host's cache.
     cache: PathBuf,
-    /// Archives added from a file and the index, with the host's state.
     kept: PathBuf,
     catalog: Box<dyn Catalog>,
     state: Mutex<State>,
     changed: Condvar,
-    /// Advances whenever the store shows something new.
     changes: Arc<Watch>,
-    /// Held by whoever asks the catalog for a model the saved list lacks.
+    /// Serialise refreshes for an uncached model.
     asking: Mutex<()>,
     _lock: File,
 }
@@ -597,12 +544,10 @@ impl Inner {
         self.state.lock().unwrap()
     }
 
-    /// The directory of the fetched images, or of those added from a file.
     fn dir(&self, fetched: bool) -> &Path {
         if fetched { &self.cache } else { &self.kept }
     }
 
-    /// List an archive in the index, once.
     fn index(&self, state: &mut State, image: Image) {
         state.removing.remove(&image.name);
         if !state
@@ -616,8 +561,7 @@ impl Inner {
         }
     }
 
-    /// Take in each archive the store's directories hold that its index does
-    /// not list, once every member checks, and delete one that does not.
+    /// Verify unindexed archives before adopting them. Delete a file if verification fails.
     fn adopt(&self) {
         for fetched in [true, false] {
             let Ok(entries) = fs::read_dir(self.dir(fetched)) else {
@@ -641,7 +585,7 @@ impl Inner {
                 {
                     continue;
                 }
-                log::info!("Checking {}, which the store does not list", path.display());
+                log::info!("Checking unindexed image {}", path.display());
                 match PreparedIpsw::open(&path) {
                     Ok(ipsw) => {
                         let image = Image {
@@ -652,7 +596,7 @@ impl Inner {
                         self.index(&mut self.lock(), image);
                     }
                     Err(error) => {
-                        log::warn!("{}: {error:#}; deleting it", path.display());
+                        log::warn!("Removing invalid image {} ({error:#})", path.display());
                         fs::remove_file(&path).ok();
                     }
                 }
@@ -686,7 +630,6 @@ impl Inner {
             .retain(|image| !paths.iter().any(|path| path == image.ipsw.path()));
     }
 
-    /// The catalog's models of the families `system` names.
     fn devices(&self) -> Result<Vec<Device>> {
         let mut devices = self.catalog.devices()?;
         devices.retain(|device| system(&device.identifier).is_some());
@@ -696,22 +639,20 @@ impl Inner {
         Ok(devices)
     }
 
-    /// Forget the images whose files are gone, as when the system clears its
-    /// caches. Whether any were.
+    /// Reconcile the index with files evicted by the OS. Return whether the index changed.
     fn forget_cleared(&self, state: &mut State) -> bool {
         let held = state.saved.images.len();
         state.saved.images.retain(|image| {
             let here = image.ipsw.path().is_file();
             if !here {
-                log::info!("{} is gone", image.ipsw.path().display());
+                log::info!("Image no longer on disk: {}", image.ipsw.path().display());
             }
             here
         });
         state.saved.images.len() != held
     }
 
-    /// Fetch each release that is asked for, one at a time, and look for
-    /// images the system has cleared in between.
+    /// Process one download at a time and reconcile the cache between jobs.
     fn work(&self) {
         self.adopt();
         if self.lock().saved.devices.is_empty() {
@@ -732,7 +673,6 @@ impl Inner {
                 if self.forget_cleared(&mut state) {
                     self.save(&state);
                 }
-                // One the store took in from its directory is here.
                 let held: Vec<Firmware> = state
                     .downloads
                     .iter()
@@ -758,8 +698,6 @@ impl Inner {
                     .downloads
                     .retain(|download| download.firmware != firmware),
                 Err(error) => {
-                    // A fetch given up because its release was removed left
-                    // nothing to mark.
                     let error = format!("{error:#}");
                     for download in &mut state.downloads {
                         if download.firmware == firmware {
@@ -782,7 +720,6 @@ impl Inner {
         fs::create_dir_all(&self.cache)?;
         let path = self.cache.join(name);
         let part = self.cache.join(format!("{name}.part"));
-        // An earlier release's partial download is of no further use.
         for entry in fs::read_dir(&self.cache)?.flatten() {
             let other = entry.path();
             if other.extension().is_some_and(|ext| ext == "part") && other != part {
@@ -811,7 +748,7 @@ impl Inner {
             }
             reported = Instant::now();
             let mut state = self.lock();
-            ensure!(state.fetching(firmware), "the image is no longer wanted");
+            ensure!(state.fetching(firmware), "The image download was cancelled");
             state.fetch = Some(Fetch {
                 done,
                 ..fetch.clone()
@@ -820,9 +757,7 @@ impl Inner {
             self.changes.changed();
             Ok(())
         };
-        // A copy Apple's own tools downloaded is checked like the rest of a
-        // partial download, and then needs none. Copying clones it where the
-        // file system can.
+        // A filesystem clone of Finder's download still needs the catalog checksum.
         let copied = apple_copy(name, firmware.bytes).filter(|copy| {
             log::info!("Copying {}", copy.display());
             fs::copy(copy, &part)
@@ -860,7 +795,7 @@ impl Inner {
     }
 }
 
-/// Keeps an image from being cleared away while a restore reads it.
+/// Keep the IPSW available until the restore drops its lease.
 pub struct Lease {
     inner: Arc<Inner>,
     image: PreparedIpsw,
@@ -887,7 +822,6 @@ impl Drop for Lease {
             *count -= 1;
             if *count == 0 {
                 state.leased.remove(id);
-                // A removal waits for the last restore reading the image.
                 if state.removing.remove(id) {
                     let paths = paths_of(&state, id);
                     self.inner.drop_files(&mut state, &paths);
@@ -898,7 +832,6 @@ impl Drop for Lease {
     }
 }
 
-/// The files of the images with this id.
 fn paths_of(state: &State, id: &str) -> Vec<PathBuf> {
     state
         .saved
@@ -909,8 +842,7 @@ fn paths_of(state: &State, id: &str) -> Vec<PathBuf> {
         .collect()
 }
 
-/// A restore's wait for a download. When the last one ends, a download
-/// nobody asked for by name is given up; others go on.
+/// Dropping the last waiter cancels downloads requested only by restores.
 struct Interest {
     inner: Arc<Inner>,
     firmware: Firmware,
@@ -926,7 +858,7 @@ impl Drop for Interest {
             .find(|download| download.firmware == *firmware)
         {
             download.waiting = download.waiting.saturating_sub(1);
-            // A failed one stays, to say why, until it is asked for again.
+            // Keep failed downloads visible until explicitly retried.
             if download.waiting == 0 && !download.asked && download.error.is_none() {
                 state
                     .downloads
@@ -943,8 +875,8 @@ impl Drop for Interest {
 pub struct Store(Arc<Inner>);
 
 impl Store {
-    /// Open the store, which one process holds at a time: fetched archives
-    /// in `cache`, and those added from a file and the index in `kept`.
+    /// Open an exclusive store. Downloads belong in the cache, imported images and the index
+    /// in persistent storage.
     pub fn open(
         cache: impl Into<PathBuf>,
         kept: impl Into<PathBuf>,
@@ -960,8 +892,7 @@ impl Store {
         lock.try_lock()
             .ok()
             .context("another Iasis process holds the image store")?;
-        // What a stopped agent left unfinished: an archive a client was
-        // still sending, a download.
+        // Discard unfinished uploads left by a stopped agent.
         for (dir, unfinished) in [(&kept, IMPORTING), (&cache, "")] {
             for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
                 let name = entry.file_name();
@@ -973,13 +904,12 @@ impl Store {
                 }
             }
         }
-        // An index this version cannot read gives way to what the
-        // directories hold, which the store takes in again.
+        // The archive directories can rebuild an unreadable index.
         let index = kept.join("index.json");
         let mut saved: Saved = match fs::read(&index) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|error| {
                 log::warn!(
-                    "{}: {error}; the store lists its archives again",
+                    "Rebuilding image index {} after a read error ({error})",
                     index.display()
                 );
                 Saved::default()
@@ -993,8 +923,7 @@ impl Store {
             let dir = if image.fetched { &cache } else { &kept };
             image.ipsw.place(dir.join(&image.name));
         }
-        // An image whose file is not as the store left it is checked again
-        // as one the index does not list.
+        // Revalidate archives modified outside the store.
         let listed = saved.images.len();
         saved
             .images
@@ -1039,7 +968,7 @@ impl Store {
                 .find(|device| device.identifier == identifier);
             device.map_or_else(|| identifier.to_owned(), |device| device.name.clone())
         };
-        // The system may have cleared an image since the store last looked.
+        // The OS can evict cached files while the agent is running.
         let here = state.images().filter(|image| image.ipsw.path().is_file());
         let held = here.map(|image| {
             let mut models = Vec::new();
@@ -1107,11 +1036,10 @@ impl Store {
             .map(|device| device.name.clone())
     }
 
-    /// The catalog's models that Apple signs a release for.
     pub fn catalog(&self) -> Result<Vec<CatalogModel>> {
         let signed = self.signed_models()?;
         let mut devices = self.0.lock().saved.devices.clone();
-        // A model newer than the saved list is in a fresh one.
+        // A newly released model may be missing from the cached catalog.
         let unlisted = signed.iter().any(|identifier| {
             system(identifier).is_some()
                 && !devices
@@ -1142,8 +1070,6 @@ impl Store {
         Ok(models)
     }
 
-    /// The catalog's entry for a model, from a fresh list when the saved one
-    /// lacks it.
     fn device(&self, identifier: &str) -> Result<Device> {
         let known = |devices: &[Device]| {
             devices
@@ -1155,12 +1081,11 @@ impl Store {
         match listed {
             Some(device) => Ok(device),
             None => known(&self.0.devices()?)
-                .with_context(|| format!("the catalog lists no model {identifier}")),
+                .with_context(|| format!("The catalog has no entry for model {identifier}")),
         }
     }
 
-    /// The releases Apple signs for a model, newest first. A listing serves
-    /// for a while, so that what a restore was offered is what it gets.
+    /// Cache signed releases briefly so a confirmed plan and its restore see the same offers.
     pub fn releases(&self, identifier: &str) -> Result<Vec<Release>> {
         let device = self.device(identifier)?;
         let os = system(&device.identifier).unwrap_or_default();
@@ -1190,8 +1115,6 @@ impl Store {
         Ok(releases)
     }
 
-    /// Fetch a release Apple signs for a model: its newest, or the one of
-    /// this build.
     pub fn download(&self, identifier: &str, build: Option<&str>) -> Result<()> {
         let device = self.device(identifier)?;
         let mut releases = self.signed(&device.identifier)?.into_iter();
@@ -1200,15 +1123,15 @@ impl Store {
             Some(build) => releases.find(|release| release.build.eq_ignore_ascii_case(build)),
         };
         let firmware = firmware.with_context(|| match build {
-            Some(build) => format!("Apple signs no build {build} for {}", device.name),
-            None => format!("Apple signs no release for {}", device.name),
+            Some(build) => format!("Apple isn't signing build {build} for {}", device.name),
+            None => format!("Apple isn't signing a release for {}", device.name),
         })?;
         self.want(&device, firmware, true);
         Ok(())
     }
 
-    /// Queue a release unless it is here, and try it again if it failed:
-    /// by name when `asked`, else for a restore that waits for it.
+    /// Queue or retry a release. Explicit downloads survive cancellation of the jobs waiting
+    /// for them.
     fn want(&self, device: &Device, firmware: Firmware, asked: bool) {
         let mut state = self.0.lock();
         state.keep(&device.identifier, &firmware);
@@ -1242,7 +1165,6 @@ impl Store {
         self.0.changes.changed();
     }
 
-    /// The model built on this chip and board.
     pub fn model_for(&self, chip: u32, board: u32) -> Result<Device> {
         let known = |devices: &[Device]| {
             devices
@@ -1251,15 +1173,14 @@ impl Store {
                 .cloned()
         };
         let unknown = || format!("no known model has CPID:{chip:04X} BDID:{board:02X}");
-        // One caller asks for a fresh list and the rest wait for it.
+        // Let concurrent callers share one catalog refresh.
         let _asking = self.0.asking.lock().unwrap();
         {
             let mut state = self.0.lock();
             if let Some(device) = known(&state.saved.devices) {
                 return Ok(device);
             }
-            // A model newer than the saved list needs a fresh one, which a
-            // chip no list has does not get asked for on every look.
+            // Throttle catalog refreshes for unknown chip IDs.
             let recently = state
                 .devices_asked
                 .is_some_and(|at| at.elapsed() < Duration::from_secs(600));
@@ -1269,8 +1190,6 @@ impl Store {
         known(&self.0.devices()?).with_context(unknown)
     }
 
-    /// The chip and board a model's images are filed under: its own, or the
-    /// catalog's for its product type.
     pub(crate) fn hardware_for(&self, model: &DeviceModel) -> Result<(u32, u32)> {
         if let Some(hardware) = model.hardware() {
             return Ok(hardware);
@@ -1287,21 +1206,18 @@ impl Store {
         let saved = known(&self.0.lock().saved.devices);
         match saved {
             Some(hardware) => Ok(hardware),
-            None => {
-                known(&self.0.devices()?).with_context(|| format!("no known model is {identifier}"))
-            }
+            None => known(&self.0.devices()?)
+                .with_context(|| format!("Unknown device model {identifier}")),
         }
     }
 
-    /// What Apple signs for this hardware's model, or why that is not known.
-    /// A model the catalog does not list has only the images in the store.
+    /// An unlisted model can still use a matching local IPSW.
     fn listed(&self, chip: u32, board: u32) -> Result<(Device, Vec<Firmware>)> {
         let device = self.model_for(chip, board)?;
         let releases = self.signed(&device.identifier)?;
         Ok((device, releases))
     }
 
-    /// What a restore of this hardware can install now.
     pub fn offer(&self, chip: u32, board: u32) -> Offer {
         let listed = self.listed(chip, board);
         let signed = listed
@@ -1325,11 +1241,8 @@ impl Store {
         }
     }
 
-    /// The image to restore this hardware with: the newest in the store
-    /// that Apple still signs, or with `latest` the newest release Apple
-    /// signs, which the store may have to fetch first. A fetched image Apple
-    /// no longer signs is deleted. When the catalog cannot be asked, the
-    /// newest image in the store serves.
+    /// Prefer the newest eligible local image unless `latest` requests a newer signed
+    /// release. Fall back to a matching local image when the catalog is unreachable.
     fn pick(&self, chip: u32, board: u32, latest: bool) -> Result<Pick> {
         let listed = self.listed(chip, board);
         let mut state = self.0.lock();
@@ -1371,7 +1284,7 @@ impl Store {
         let firmware = releases
             .into_iter()
             .next()
-            .with_context(|| format!("Apple signs no release for {}", device.name))?;
+            .with_context(|| format!("Apple isn't signing a release for {}", device.name))?;
         Ok(Pick::Fetch(Wanted {
             device,
             firmware,
@@ -1380,8 +1293,6 @@ impl Store {
         }))
     }
 
-    /// Wait for a wanted release: queue it unless it is here, and try it
-    /// again if it failed.
     fn queue(&self, wanted: &Wanted) -> Interest {
         self.want(&wanted.device, wanted.firmware.clone(), false);
         Interest {
@@ -1390,9 +1301,8 @@ impl Store {
         }
     }
 
-    /// Where a wanted release stands: its archive once it is here, its
-    /// download while it comes, or why it will not come. A failure stays
-    /// until the release is asked for again.
+    /// Return the requested archive, its download progress or the error from its last
+    /// attempt.
     fn poll(&self, wanted: &Wanted) -> Result<Poll> {
         let Wanted {
             device,
@@ -1407,7 +1317,7 @@ impl Store {
         if let Some(image) = here {
             ensure!(
                 image.ipsw.erases(*chip, *board),
-                "the image for {} does not cover this device",
+                "The image for {} doesn't support this device",
                 device.name
             );
             let image = image.ipsw.clone();
@@ -1421,7 +1331,6 @@ impl Store {
         if let Some(error) = &download.error {
             bail!("{}: {error}", device.name);
         }
-        // Another archive's download is not this one's progress.
         Ok(Poll::Coming(
             state
                 .fetch
@@ -1430,10 +1339,8 @@ impl Store {
         ))
     }
 
-    /// The image to restore this hardware with, as `pick` chooses it,
-    /// waiting for its download. `waiting` hears of the image the wait is
-    /// for and its download, at least every second, and ends the wait by
-    /// failing.
+    /// Wait for the chosen IPSW. The callback receives progress at least once a second and
+    /// can cancel the wait.
     pub fn obtain(
         &self,
         chip: u32,
@@ -1452,8 +1359,6 @@ impl Store {
                 Poll::Ready(ipsw) => return Ok(ipsw),
                 Poll::Coming(fetch) => waiting(wanted.id(), fetch.as_ref())?,
             }
-            // The download, the store and whatever `waiting` watches all
-            // advance this count.
             seen = self
                 .0
                 .changes
@@ -1472,9 +1377,7 @@ impl Store {
         }
     }
 
-    /// Receive an archive of `bytes` bytes named `name`, check every member
-    /// and publish it in the store. Until it is whole and checked it is a
-    /// hidden file that the store neither lists nor keeps.
+    /// Publish an imported IPSW only after all members pass checksum verification.
     pub fn import(&self, name: &str, source: &mut dyn Read, bytes: u64) -> Result<PreparedIpsw> {
         ensure!(
             !name.is_empty()
@@ -1520,8 +1423,7 @@ impl Store {
         Ok(ipsw)
     }
 
-    /// Delete an image, or cancel its download. An image a restore is
-    /// reading goes when the last such restore ends.
+    /// Cancel a download or remove an image after its last restore finishes.
     pub fn remove(&self, id: &str) -> Result<()> {
         let mut state = self.0.lock();
         let held = paths_of(&state, id);
@@ -1534,7 +1436,7 @@ impl Store {
             "the store has no image {id}"
         );
         if state.leased.contains_key(id) {
-            log::info!("{id} goes once the restores reading it end");
+            log::info!("Removing {id} after the restores using it finish");
             state.removing.insert(id.to_owned());
         } else {
             self.0.drop_files(&mut state, &held);
@@ -1545,8 +1447,7 @@ impl Store {
 }
 
 impl Store {
-    /// Stop the worker once it is idle, which frees the store for another
-    /// process.
+    /// Wait for the idle worker to stop before reopening the store.
     pub fn close(&self) {
         self.0.lock().stop = true;
         self.0.changed.notify_all();
@@ -1559,7 +1460,6 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use zip::{ZipWriter, write::SimpleFileOptions};
 
-    /// A store with its cache and its kept files under `root`.
     fn open(root: &Path, catalog: impl Catalog) -> Result<Store> {
         Store::open(
             root.join("cache"),
@@ -1576,8 +1476,7 @@ mod tests {
         store.import(name, &mut file, bytes)
     }
 
-    /// What the store directory holds besides its index and lock. The
-    /// store's thread may be replacing the index at any moment.
+    /// Index writes may leave a temporary file while the worker is running.
     fn files(dir: &Path) -> Vec<String> {
         let mut names: Vec<String> = fs::read_dir(dir)
             .unwrap()
@@ -1597,7 +1496,6 @@ mod tests {
         let store = open(&dir, Shelf::new()).unwrap();
         let whole = fs::read(&local).unwrap();
         let cut = &whole[..whole.len() / 2];
-        // A client that stops sending, or sends a broken archive.
         let error = store
             .import("Mini.ipsw", &mut &cut[..], whole.len() as u64)
             .unwrap_err();
@@ -1632,7 +1530,6 @@ mod tests {
         }
     }
 
-    /// An archive of one build that restores these models.
     fn archive(path: &Path, version: &str, build: &str, models: &[&str]) {
         let kinds: String = models
             .iter()
@@ -1670,18 +1567,12 @@ mod tests {
         zip.finish().unwrap();
     }
 
-    /// A catalog of three models and a T2 bridge. Each archive is written
-    /// when fetched.
     struct Shelf {
-        /// Each model's signed releases, newest first, as version and build.
         releases: Mutex<BTreeMap<String, Vec<(String, String)>>>,
-        /// Models whose releases come in one archive.
         shared: Mutex<Vec<&'static str>>,
         fetches: AtomicUsize,
         fail: Mutex<Option<String>>,
-        /// A fetch goes on until its progress is refused.
         slow: AtomicBool,
-        /// The catalog does not answer.
         offline: AtomicBool,
     }
 
@@ -1700,7 +1591,6 @@ mod tests {
             Arc::new(shelf)
         }
 
-        /// Sign these releases for a model, newest first, and no others.
         fn sign(&self, model: &str, releases: &[(&str, &str)]) {
             let releases = releases
                 .iter()
@@ -1759,7 +1649,7 @@ mod tests {
                     ),
                     version: version.clone(),
                     build: build.clone(),
-                    // The archive's models stand in for its digest.
+                    // The fixture uses its model list as the archive fingerprint.
                     sha256: models.clone(),
                     bytes: 1,
                 })
@@ -1800,7 +1690,6 @@ mod tests {
         ready.map(|image| image.build).collect()
     }
 
-    /// A store whose listings are asked for afresh each time.
     fn relist(store: &Store) {
         let mut state = store.0.lock();
         state.listings.clear();
@@ -1877,11 +1766,9 @@ mod tests {
         };
         let releases = signed(listing(&format!(r#""{digest}""#))).unwrap();
         let builds: Vec<&str> = releases.iter().map(|r| r.build.as_str()).collect();
-        // An older release without a digest cannot be checked, so is not offered.
         assert_eq!(builds, ["26B131", "25G80"]);
         assert_eq!(releases[0].bytes, 3);
         assert!(releases[0].sha256.starts_with("b546fe71"));
-        // The newest one without a digest is not passed over for an older.
         assert!(signed(listing("null")).is_err());
         let unsigned: Listing = serde_json::from_str(r#"{"firmwares": []}"#).unwrap();
         assert!(signed(unsigned).unwrap().is_empty());
@@ -1911,7 +1798,6 @@ mod tests {
         let store = open(temp.path(), shelf.clone()).unwrap();
         assert!(store.model_for(0x8103, 99).is_err());
         assert_eq!(store.offer(0x8103, 34).held, None);
-        // A device nobody asked about is identified and its image fetched.
         let mut waits = 0;
         let image = store
             .obtain(0x8103, 34, false, |_, _| {
@@ -1926,7 +1812,6 @@ mod tests {
         assert!(images[0].ready);
         assert_eq!(images[0].os, "macOS");
         assert_eq!(images[0].models, ["A Macmini9,1"]);
-        // The same hardware again waits for nothing.
         for latest in [false, true] {
             store
                 .obtain(0x8103, 34, latest, |_, _| bail!("waited"))
@@ -1937,7 +1822,6 @@ mod tests {
         store.close();
         drop(store);
 
-        // The index survives, and one process holds the store at a time.
         let shelf = Shelf::new();
         until("the store to be free", || {
             open(temp.path(), shelf.clone()).is_ok_and(|store| {
@@ -1963,7 +1847,6 @@ mod tests {
         assert_eq!(offer.held.as_ref().unwrap().build, "25A354");
         assert_eq!(offer.problem, None);
 
-        // The image in the store serves until the newest is asked for.
         let held = store
             .obtain(0x8103, 34, false, |_, _| bail!("waited"))
             .unwrap();
@@ -1971,7 +1854,6 @@ mod tests {
         let newest = store.obtain(0x8103, 34, true, |_, _| Ok(())).unwrap();
         assert_eq!(newest.build_version, "25B78");
         assert_eq!(shelf.fetched(), 2);
-        // Both stay, and the newer is the one in the store a restore takes.
         assert_eq!(builds(&store), ["25A354", "25B78"]);
         let reused = store
             .obtain(0x8103, 34, false, |_, _| bail!("waited"))
@@ -1991,15 +1873,12 @@ mod tests {
         assert_eq!(old.build_version, "23A340");
         shelf.release("iPad13,18", "26.1", "23B85");
         relist(&store);
-        // Nothing in the store is offered, and a restore reading the old
-        // image keeps it.
         assert_eq!(store.offer(0x8103, 20).held, None);
         let old_path = old.path().to_owned();
         let new = store.obtain(0x8103, 20, false, |_, _| Ok(())).unwrap();
         assert_eq!(new.build_version, "23B85");
         assert!(old.path().exists());
         drop(old);
-        // The next restore clears it away.
         store
             .obtain(0x8103, 20, false, |_, _| bail!("waited"))
             .unwrap();
@@ -2027,7 +1906,6 @@ mod tests {
                 .unwrap();
             assert_eq!(image.build_version, "25A354");
         }
-        // With nothing in the store, the restore ends with the reason.
         let error = store.obtain(0x8103, 20, false, |_, _| Ok(())).unwrap_err();
         assert!(format!("{error:#}").contains("no route"), "{error:#}");
         store.close();
@@ -2045,8 +1923,6 @@ mod tests {
         assert_ne!(mac.path(), ipad.path());
         assert!(ipad.erases(0x8103, 20) && !mac.erases(0x8103, 20));
         assert_eq!(shelf.fetched(), 2);
-        // A restore holding one does not hold the other. A removal of the
-        // one it holds waits for its lease, and no restore takes it meanwhile.
         let mac_path = mac.path().to_owned();
         let ipad_path = ipad.path().to_owned();
         drop(mac);
@@ -2070,7 +1946,6 @@ mod tests {
         *shelf.shared.lock().unwrap() = vec!["iPad13,18", "iPad13,19"];
         shelf.release("iPad13,19", "26.0", "23A340");
         let store = open(temp.path(), shelf.clone()).unwrap();
-        // Two restores ask at once, and so do two of one model.
         let asking: Vec<_> = [20, 21, 21]
             .map(|board| {
                 let store = store.clone();
@@ -2102,15 +1977,12 @@ mod tests {
         assert!(store.download("Macmini9,1", Some("25X1")).is_err());
         assert!(store.download("Mac99,9", None).is_err());
 
-        // An older release is what a restore reuses while it is the newest
-        // in the store.
         store.download("Macmini9,1", Some("25A354")).unwrap();
         until("the older image", || builds(&store) == ["25A354"]);
         let image = store
             .obtain(0x8103, 34, false, |_, _| bail!("waited"))
             .unwrap();
         assert_eq!(image.build_version, "25A354");
-        // Asking for one that is here fetches nothing.
         store.download("Macmini9,1", Some("25A354")).unwrap();
         store.download("Macmini9,1", None).unwrap();
         until("the newest image", || builds(&store).len() == 2);
@@ -2175,8 +2047,6 @@ mod tests {
         let (kept, cache) = (temp.path().join("kept"), temp.path().join("cache"));
         fs::create_dir_all(&kept).unwrap();
         fs::create_dir_all(&cache).unwrap();
-        // An index from another version, an archive it does not list, a
-        // broken one, and what a stopped agent left half done.
         fs::write(
             kept.join("index.json"),
             r#"{"images": [{"path": "/a.ipsw"}]}"#,
@@ -2206,7 +2076,6 @@ mod tests {
         assert_eq!(fetched, [true, false]);
         assert_eq!(files(&cache), ["Mini_26.0_25A354_Restore.ipsw"]);
         assert!(!kept.join(".import-x").exists());
-        // The index names each by its file, not by where the store was.
         let index = fs::read_to_string(kept.join("index.json")).unwrap();
         assert!(index.contains(r#""name": "24A1-Mini.ipsw""#), "{index}");
         assert!(
@@ -2215,7 +2084,6 @@ mod tests {
         );
         store.close();
         drop(store);
-        // Reopened where the directories are now, it finds them there.
         let moved = tempfile::tempdir().unwrap();
         let root = moved.path().join("moved");
         fs::rename(temp.path(), &root).unwrap();
@@ -2247,14 +2115,11 @@ mod tests {
         };
         let first = store.queue(&wanted);
         let second = store.queue(&wanted);
-        // One restore stops waiting: the other's download goes on.
         drop(first);
         assert!(matches!(store.poll(&wanted), Ok(Poll::Coming(_))));
-        // The last stops: nobody asked for it by name, so it is given up.
         drop(second);
         assert!(store.poll(&wanted).is_err());
         assert!(store.snapshot().images.is_empty());
-        // One asked for by name stays.
         store.download("iPad13,18", None).unwrap();
         drop(store.queue(&wanted));
         assert!(matches!(store.poll(&wanted), Ok(Poll::Coming(_))));
@@ -2270,17 +2135,15 @@ mod tests {
         let store = open(temp.path(), shelf.clone()).unwrap();
         let error = store.obtain(0x8103, 20, false, |_, _| Ok(())).unwrap_err();
         assert!(format!("{error:#}").contains("no route"), "{error:#}");
-        // The failure shows on the image that did not come.
         let images = store.snapshot().images;
         assert!(!images[0].ready && images[0].error.as_deref() == Some("no route"));
         *shelf.fail.lock().unwrap() = None;
         store.obtain(0x8103, 20, false, |_, _| Ok(())).unwrap();
         assert_eq!(shelf.fetched(), 2);
-        // A model Apple signs nothing for ends the same way.
         shelf.sign("Macmini9,1", &[]);
         let error = store.obtain(0x8103, 34, false, |_, _| Ok(())).unwrap_err();
         assert!(
-            format!("{error:#}").contains("signs no release"),
+            format!("{error:#}").contains("isn't signing a release"),
             "{error:#}"
         );
         store.close();
@@ -2292,7 +2155,6 @@ mod tests {
         let shelf = Shelf::new();
         *shelf.fail.lock().unwrap() = Some("no route".into());
         let store = open(temp.path(), shelf.clone()).unwrap();
-        // Two targets of one model wait for one release, asked for once.
         let wanted: Vec<Wanted> = (0..2)
             .map(|_| match store.pick(0x8103, 20, false).unwrap() {
                 Pick::Fetch(wanted) => wanted,
@@ -2313,7 +2175,6 @@ mod tests {
             assert!(format!("{error:#}").contains("no route"), "{error:#}");
         }
         assert_eq!(shelf.fetched(), 1);
-        // Asking again tries again, for every target waiting on it.
         *shelf.fail.lock().unwrap() = None;
         let second = store.queue(&wanted[1]);
         settle(&wanted[1]);
@@ -2334,20 +2195,15 @@ mod tests {
         let store = open(&temp.path().join("store"), shelf.clone()).unwrap();
         let added = import(&store, &local).unwrap();
         assert!(import(&store, &local).is_err());
-        // It is kept with the host's state, which the system does not clear.
         assert!(added.path().starts_with(temp.path().join("store/kept")));
-        // It serves its hardware without a fetch, though the catalog does
-        // not list its build.
         let image = store
             .obtain(0x8103, 34, false, |_, _| bail!("waited"))
             .unwrap();
         assert_eq!(image.build_version, "24A1");
-        // With the newest fetched beside it, the newest serves.
         let newest = store.obtain(0x8103, 34, true, |_, _| Ok(())).unwrap();
         assert_eq!(newest.build_version, "25A354");
         assert!(added.path().exists());
         let id = file_id(added.path());
-        // Removed while a restore reads it, it goes when the restore ends.
 
         store.remove(id).unwrap();
         assert!(added.path().exists());
@@ -2365,7 +2221,6 @@ mod tests {
         let store = open(temp.path(), shelf.clone()).unwrap();
         let image = store.obtain(0x8103, 34, false, |_, _| Ok(())).unwrap();
         let id = file_id(image.path()).to_owned();
-        // Removed while a restore reads it, then asked for again by name.
         let path = image.path().to_owned();
         store.remove(&id).unwrap();
         assert!(store.snapshot().images.is_empty());
@@ -2374,7 +2229,6 @@ mod tests {
         drop(image);
         assert!(path.is_file());
         assert_eq!(builds(&store), ["25A354"]);
-        // A restore's pick keeps one too, without a fetch.
         let lease = store
             .obtain(0x8103, 34, false, |_, _| bail!("waited"))
             .unwrap();

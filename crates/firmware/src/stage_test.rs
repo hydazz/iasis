@@ -136,7 +136,6 @@ fn converter_faults_report_the_register_values_that_tripped_the_guard() {
         );
         assert_eq!(bus.registers[7], 0x02);
 
-        // Current limiting alone is reported, not treated as a fault.
         bus.registers[7] = 0x42;
         stage::set_limit(&mut bus, 2000).await.unwrap();
         assert_eq!(bus.registers[2], 0x80 | 45);

@@ -1,4 +1,4 @@
-"""Planar case icons from Lucide SVGs."""
+"""Case markings from Lucide SVGs."""
 
 from functools import lru_cache
 from pathlib import Path

@@ -1,10 +1,7 @@
 #![no_std]
 
-//! Iasis power policy: the brick input contract, the charging pool shared by
-//! the five target ports and the fixed supplies each port offers.
-//!
-//! USB Power Delivery messages and their state machines come from
-//! [`usbpd`]; this crate decides what Iasis advertises and accepts.
+//! Iasis charging budgets, fixed PD offers and Apple debug messages for the usbpd policy
+//! engine.
 
 pub mod apple;
 pub mod brick;

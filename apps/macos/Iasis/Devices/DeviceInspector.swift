@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// What is known about the selected device: who it is, its operation and
-/// anything it needs, then its identity and connection in fixed places.
 struct DeviceInspector: View {
     let device: Device
 
@@ -82,7 +80,6 @@ struct DeviceInspector: View {
     }
 }
 
-/// The device's symbol beside its name and model identifier.
 private struct DeviceHeader: View {
     let device: Device
 
@@ -111,7 +108,6 @@ private struct DeviceHeader: View {
 }
 
 extension Device {
-    /// An Apple device, so one with a state Apple names.
     var isApple: Bool {
         port.usb == .apple || port.ecid != nil || port.model != nil || port.hint == .unlock
     }

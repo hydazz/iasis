@@ -1,4 +1,4 @@
-"""Convert KiCad positions to JLCPCB placements using measured footprint corrections."""
+"""Apply measured origin and rotation corrections to JLCPCB placements."""
 
 import csv
 import math
@@ -11,10 +11,10 @@ CORRECTIONS = Path(__file__).with_name("jlc_corrections.csv")
 def placement(x, y, rotation, side, correction):
     if correction:
         if side != "top":
-            raise ValueError("measured placement corrections currently cover top-side parts only")
+            raise ValueError("top-side correction applied to a bottom-side part")
         dx, dy, turn = (float(correction[key]) for key in ("x", "y", "rotation"))
         angle = math.radians(rotation)
-        # Position-file Y points up; a footprint's local Y points down.
+        # Y points up in the position file and down in the footprint.
         x += dx * math.cos(angle) + dy * math.sin(angle)
         y += dx * math.sin(angle) - dy * math.cos(angle)
         rotation = (rotation + turn) % 360

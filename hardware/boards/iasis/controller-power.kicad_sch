@@ -946,7 +946,7 @@
 			(embedded_fonts no)
 		)
 	)
-	(text "U1172 P0 / P1 / P3: DATA / CLOCK / LATCH.\nU1172 P2: host orientation. P4: HUB_RUN.\nU1172 P5 / P6: input-protection fault / charging PG.\nGPIO16 reads HOST_BUDGET_FAULT_N.\nBits 0–4 select 9 V; bit 5 turns the charging input off, bit 6 the port stages; bit 7 forces the external host.\nBits 8 and 12–15 discharge targets 1–5; bits 9–10 select host budget; bit 11 enables host targets."
+	(text "U1172 P0, P1 and P3 drive DATA, CLOCK and LATCH.\nP2 selects host orientation. P4 controls HUB_RUN.\nP5 reads the input protection fault and P6 reads charging power good.\nGPIO16 reads HOST_BUDGET_FAULT_N.\nBits 0–4 raise the port OV thresholds. Bits 5 and 6 disable the PD input and port stages. Bit 7 forces the external host.\nBits 8 and 12–15 discharge ports 1–5. Bits 9–10 select the host limit. Bit 11 enables the shared host rail."
 		(exclude_from_sim no)
 		(at 25.4 152.4 0)
 		(effects
@@ -957,7 +957,7 @@
 		)
 		(uuid "d41a3fb2-4930-48b0-b308-6477ffc143b0")
 	)
-	(text "MCU GPIO37 keeps /OE high through reset. Clear all 16 bits before enabling outputs. Every controlled load has a pulldown."
+	(text "GPIO37 holds /OE high through reset. All loads have pulldowns. Clear all 16 bits before enabling the outputs."
 		(exclude_from_sim no)
 		(at 25.4 26.67 0)
 		(effects

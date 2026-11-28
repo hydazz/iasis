@@ -26,7 +26,6 @@ struct AgentModelTests {
         model.start()
         try await waitUntil { await restarts.total == 1 }
         #expect(model.state == nil)
-        // The restarted agent is still another version.
         await agent.publish(state)
         try await waitUntil { model.state != nil }
         #expect(await restarts.total == 1)
@@ -63,7 +62,7 @@ struct AgentModelTests {
         #expect(MenuBarStatus(state) == .offline)
     }
 
-    /// The model reconnects 2 s after an agent goes, so allow longer.
+    /// Allow time for the 2-second reconnect delay.
     private func waitUntil(_ done: () async -> Bool) async throws {
         for _ in 0 ..< 400 {
             if await done() {

@@ -5,7 +5,7 @@
 	(uuid "a379403c-5d83-493f-982e-fb5e1b803ee5")
 	(paper "A3")
 	(title_block
-		(title "IASIS — USB-C DFU hub")
+		(title "Iasis USB-C DFU hub")
 		(date "2026-10-19")
 		(rev "${VERSION}")
 	)
@@ -33,7 +33,7 @@
 		)
 		(uuid "0bc931f3-8834-4778-88ce-5657891ee9c9")
 	)
-	(text "Host / target status and deliberate confirmation"
+	(text "Port lights and confirmation button"
 		(exclude_from_sim no)
 		(at 284.48 118.11 0)
 		(effects
@@ -44,7 +44,7 @@
 		)
 		(uuid "0cba6261-ddac-4f2b-b81f-c11c87144de1")
 	)
-	(text "IASIS — USB-C DFU hub"
+	(text "Iasis USB-C DFU hub"
 		(exclude_from_sim no)
 		(at 25.4 20.32 0)
 		(effects
@@ -56,7 +56,7 @@
 		)
 		(uuid "29f53299-0ae8-4951-97e2-32c6158bc88f")
 	)
-	(text "Hub, control and five-port charging circuitry"
+	(text "Hub, controller and 5 charging ports"
 		(exclude_from_sim no)
 		(at 25.4 26.67 0)
 		(effects
@@ -89,7 +89,7 @@
 		)
 		(uuid "4256a29a-2f41-4f51-8718-393773af7854")
 	)
-	(text "External USB host: data, CC and 5 V presence"
+	(text "Host USB data, CC and 5 V input"
 		(exclude_from_sim no)
 		(at 30.48 67.31 0)
 		(effects
@@ -111,7 +111,7 @@
 		)
 		(uuid "72f3e4a4-8f29-4020-a86d-ab318190d891")
 	)
-	(text "Host-powered logic and bounded target supply"
+	(text "Host power and shared current limit"
 		(exclude_from_sim no)
 		(at 30.48 168.91 0)
 		(effects
@@ -134,7 +134,7 @@
 		)
 		(uuid "a4f2f8de-575e-4eec-96d8-f5bd512ad7fb")
 	)
-	(text "Five identical USB-C / DFU / power channels"
+	(text "5 USB-C target ports"
 		(exclude_from_sim no)
 		(at 284.48 67.31 0)
 		(effects
@@ -145,7 +145,7 @@
 		)
 		(uuid "a5da801c-f689-4b3d-8450-35e149a522b0")
 	)
-	(text "USB7206C: five target ports and MCU USB2"
+	(text "USB7206C with 5 targets and controller USB"
 		(exclude_from_sim no)
 		(at 157.48 67.31 0)
 		(effects
@@ -156,7 +156,7 @@
 		)
 		(uuid "af9c4746-4ce5-4827-bd06-49895873a077")
 	)
-	(text "Charging-stage temperature measurements"
+	(text "Converter temperatures"
 		(exclude_from_sim no)
 		(at 157.48 219.71 0)
 		(effects
@@ -190,7 +190,7 @@
 		)
 		(uuid "d7646959-20e1-44f0-a6fd-6cfe7c4c2224")
 	)
-	(text "Discharge, 9 V select and host budget outputs"
+	(text "Discharge, overvoltage and host current controls"
 		(exclude_from_sim no)
 		(at 284.48 219.71 0)
 		(effects

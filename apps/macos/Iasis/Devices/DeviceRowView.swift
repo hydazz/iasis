@@ -1,8 +1,5 @@
 import SwiftUI
 
-/// One port on one line. Each place carries one meaning: the port number in
-/// its light's colour, the device, a note beside it, then fixed places for
-/// sharing, USB, power and the operation's progress.
 struct DeviceRowView: View {
     let device: Device
 
@@ -24,8 +21,6 @@ struct DeviceRowView: View {
     }
 }
 
-/// The port's number, drawn as its light on the hub: same colour, and
-/// pulsing while the light pulses.
 struct PortBadge: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let number: Int
@@ -62,8 +57,6 @@ struct DeviceName: View {
     }
 }
 
-/// Sharing, USB and power, each in a place of its own that stays put when
-/// the mark is absent.
 private struct ConnectionMarks: View {
     let device: Device
 
@@ -74,7 +67,7 @@ private struct ConnectionMarks: View {
                     Image(systemName: "exclamationmark.triangle")
                         .foregroundStyle(.orange)
                         .help(problem)
-                        .accessibilityLabel("Internet sharing: \(problem)")
+                        .accessibilityLabel("USB internet sharing. \(problem)")
                 } else if device.sharesInternet {
                     Image(systemName: DeviceSymbol.lan)
                         .help("Sharing internet over USB")
@@ -110,7 +103,6 @@ private struct MarkPlace<Content: View>: View {
     }
 }
 
-/// An operation's progress, or how it ended short of success.
 struct ProgressMark: View {
     let mark: Mark
     let activity: String?

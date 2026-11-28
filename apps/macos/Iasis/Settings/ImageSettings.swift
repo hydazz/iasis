@@ -1,8 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The agent's restore images. The rows are the form's own, so the pane
-/// scrolls as one.
 struct ImageSettings: View {
     let model: AgentModel
     @State private var choosingRelease = false
@@ -36,7 +34,7 @@ struct ImageSettings: View {
                             }
                             .fixedSize()
                         }
-                        Text("Restores use the newest compatible, signed image here or download the latest release. Images stay until you remove them.")
+                        Text("Add an image before a restore to save download time. One image can serve several models.")
                     }
                 }
             } else {
@@ -76,7 +74,6 @@ struct ImageSettings: View {
             .disabled(image.inUse)
     }
 
-    /// A restore reading the image keeps it.
     private func remove(_ image: AgentState.Image) {
         guard !image.inUse else { return }
         model.perform([.remove(image: image.id)])
@@ -150,13 +147,13 @@ private struct ImageRow: View {
                 Button("Get Info", systemImage: "info.circle", action: inspect)
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
-                    .help("Show where the image came from and every model it restores")
+                    .help("Show the image source and supported models")
             } else {
                 ProgressMark(mark: status.mark, activity: status.text)
                 Button("Cancel Download", systemImage: "xmark.circle", action: cancel)
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
-                    .help("Do not download this image")
+                    .help("Cancel this download")
             }
         }
     }
@@ -172,8 +169,6 @@ private struct ImageRow: View {
     }
 }
 
-/// What an image's row leaves out: where it came from and every model it
-/// restores.
 private struct ImageInfo: View {
     let image: AgentState.Image
     let remove: () -> Void
@@ -191,7 +186,7 @@ private struct ImageInfo: View {
                         .font(.headline)
                 } footer: {
                     if image.inUse {
-                        Text("A restore is using this image. It can be removed once the restore ends.")
+                        Text("You can remove this image when the restore finishes.")
                     }
                 }
                 Section("Models") {
@@ -219,7 +214,6 @@ private struct ImageInfo: View {
     }
 }
 
-/// An archive being added from a file: sent to the agent, then checked.
 private struct ImportRow: View {
     let importing: AgentModel.Importing
 

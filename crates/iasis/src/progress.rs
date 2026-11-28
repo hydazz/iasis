@@ -1,5 +1,3 @@
-//! The command line's progress indicators.
-
 use std::{borrow::Cow, time::Duration};
 
 use indicatif::{ProgressBar, ProgressStyle};
@@ -12,7 +10,6 @@ pub fn waiting(message: impl Into<Cow<'static, str>>) -> ProgressBar {
     bar
 }
 
-/// A file being sent: its bytes, then `after` once they are all sent.
 pub fn transfer(bytes: u64, sending: String, after: String) -> Transfer {
     let bar = ProgressBar::new(bytes)
         .with_style(
@@ -28,7 +25,6 @@ pub struct Transfer {
 }
 
 impl Transfer {
-    /// Count what is read from `source` as sent.
     pub fn read<R: std::io::Read>(&self, source: R) -> impl std::io::Read {
         Counted {
             source,

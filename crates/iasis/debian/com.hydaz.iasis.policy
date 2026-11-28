@@ -5,14 +5,13 @@
   <vendor>Iasis</vendor>
   <vendor_url>https://github.com/hydazz/iasis</vendor_url>
   <action id="com.hydaz.iasis.control">
-    <description>Use Iasis hubs and the devices on them</description>
+    <description>Control Iasis hubs and restore connected devices</description>
     <message>Authentication is required to use Iasis</message>
     <defaults>
       <allow_any>no</allow_any>
       <allow_inactive>no</allow_inactive>
       <allow_active>yes</allow_active>
     </defaults>
-    <!-- The agent runs as this user and asks about its clients. -->
     <annotate key="org.freedesktop.policykit.owner">unix-user:iasis</annotate>
   </action>
 </policyconfig>

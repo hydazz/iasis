@@ -1,7 +1,6 @@
-//! Fixed supplies offered on a target port and the contracts they produce.
-//!
-//! Current and capability-mismatch semantics follow USB PD fixed requests;
-//! compare Linux's [`tcpm_pd_check_request`](https://github.com/torvalds/linux/blob/master/drivers/usb/typec/tcpm/tcpm.c).
+//! Fixed USB PD source offers and request validation. See Linux's
+//! [tcpm_pd_check_request](https://github.com/torvalds/linux/blob/master/drivers/usb/typec/tcpm/tcpm.c)
+//! for the fixed-request current and Capability Mismatch rules.
 
 use heapless::Vec;
 use usbpd::protocol_layer::message::data::{
@@ -26,8 +25,7 @@ pub fn write_current(out: &mut impl core::fmt::Write, ma: u16) -> core::fmt::Res
     }
 }
 
-/// A fixed contract's operating current and the largest agreed draw. Capability
-/// mismatch may report a larger demand, but never increases the granted limit.
+/// Capability Mismatch can describe demand above the contract's current limit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Contract {
     pub millivolts: u16,
@@ -36,15 +34,15 @@ pub struct Contract {
 }
 
 impl Contract {
-    /// A Type-C sink without a contract, at the default Rp advertisement.
+    /// The 5 V allowance before a sink negotiates a contract.
     pub const USB_DEFAULT: Self = Self {
         millivolts: 5000,
         operating_ma: 900,
         limit_ma: 900,
     };
 
-    /// Reserve the contract's nominal watts on every rail where they can be
-    /// offered. The 5 V rail has a 5.35 V upper bound and a 3 A ceiling.
+    /// Budget for the upper voltage tolerance on every rail. At 5 V the upper bound is 5.35
+    /// V and the port limit is 3 A.
     pub fn cost_mw(self) -> u32 {
         let nominal_mw = (u32::from(self.millivolts) * u32::from(self.limit_ma)).div_ceil(1000);
         (nominal_mw * 105)
@@ -84,8 +82,8 @@ pub fn max_port_cost_mw(input_mv: u16) -> u32 {
         })
 }
 
-/// Converter limit for a contract: 10 mΩ shunt, 50 mA register steps and
-/// 250 mA of headroom above the agreed current.
+/// The TPS55288 has a 10 mΩ shunt and 50 mA steps. Leave 250 mA of headroom above the
+/// agreed draw.
 pub const fn nominal_limit_ma(ma: u16) -> u16 {
     ma.div_ceil(50) * 50 + 250
 }
@@ -99,8 +97,7 @@ pub const fn voltage_window(mv: u16) -> (u16, u16) {
     }
 }
 
-/// The rail's window and the 0.5 V beyond it that a fixed supply may reach
-/// during a load step or a voltage transition (USB PD vSrcValid, §4.1.2.1).
+/// USB PD vSrcValid (§4.1.2.1) allows another 0.5 V during load steps and transitions.
 pub const fn valid_window(mv: u16) -> (u16, u16) {
     let (low, high) = voltage_window(mv);
     (low - 500, high + 500)
@@ -112,18 +109,16 @@ fn fixed(mv: u16, ma: u16) -> FixedSupply {
         .with_raw_max_current(ma / 10)
 }
 
-/// The fixed supplies a port advertises, 5 V first. Raw objects appear only
-/// where they leave Iasis: Source_Capabilities and the hub's status.
+/// Fixed PDOs in wire order, starting with 5 V.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Offers([Option<FixedSupply>; 4]);
 
 impl Offers {
-    /// Nothing to advertise: the port cannot fund a sink.
     pub fn is_empty(&self) -> bool {
         self.0[0].is_none()
     }
 
-    /// The supply a request's object position names.
+    /// Look up a PDO by its 1-based request position.
     pub fn get(&self, position: u8) -> Option<FixedSupply> {
         usize::from(position)
             .checked_sub(1)
@@ -142,8 +137,8 @@ impl Offers {
         SourceCapabilities::new_with_pdos(pdos)
     }
 
-    /// The pool's cost of the largest contract the list permits, which a
-    /// sink holding it may request at any time.
+    /// Largest contract the sink can request from this advertisement, including voltage
+    /// tolerance.
     pub fn cost_mw(&self) -> u32 {
         self.iter()
             .map(|supply| {
@@ -164,9 +159,7 @@ impl Offers {
         self.0.map(|supply| supply.map_or(0, |supply| supply.0))
     }
 
-    /// The supply at `position` gives the most power of the list. A 10 mA
-    /// step rounds down: only another supply at or above the next
-    /// representable power shows the chosen one really offered less.
+    /// Treat offers within 1 current step (10 mA) as equal power after rounding.
     pub(crate) fn highest(&self, position: u8) -> bool {
         self.get(position).is_some_and(|chosen| {
             let voltage = u32::from(chosen.raw_voltage());
@@ -179,21 +172,15 @@ impl Offers {
     }
 }
 
-/// Fixed rails share one port power allocation (USB PD 3.2 §3.2.4, Table 3.2).
-/// The 60 W port can also offer 9, 15 and 20 V below 15 W. Every offer fits
-/// the brick budget at its upper connector voltage, capped at 3 A per cable.
-/// The first offer repeats the brick's unconstrained-power flag.
-///
-/// Sinks that maximise watts pick whichever rail rounds highest, so the
-/// highest rail offers the most watts and the others stay a wire step below
-/// it. The list depends only on the budget: a sink that changes rails at the
-/// same budget is sent nothing new.
+/// A port shares one power allocation across its supported voltages (USB PD 3.2 §3.2.4,
+/// Table 3.2). Keep the highest rail's offer strictly above the others so rounding cannot
+/// move a sink to a lower voltage at the same budget.
 pub fn fixed_offers(budget_mw: u32, input_mv: u16, unconstrained: bool) -> Offers {
     if !Contract::USB_DEFAULT.permitted(budget_mw, input_mv) {
         return Offers::default();
     }
-    // Invert cost_mw once. Each voltage encodes the same allocation, rounded
-    // down to its own 10 mA wire step (see the 20 W example in Table 3.3).
+    // USB PD 3.2 Table 3.3 shows how to round a shared allocation to each rail's 10 mA
+    // step.
     let tolerance = if budget_mw < 15_000 * 107 / 100 {
         107
     } else {
@@ -205,7 +192,6 @@ pub fn fixed_offers(budget_mw: u32, input_mv: u16, unconstrained: bool) -> Offer
     let Some(highest) = RAILS_MV.into_iter().rev().find(|&mv| supported(mv)) else {
         return Offers::default();
     };
-    // The highest rail's watts, which the others stay below.
     let ceiling_mw = u32::from(highest) / 1000 * rail_ma(highest, pdp_mw);
     let mut offers = Offers::default();
     for (i, mv) in RAILS_MV.into_iter().enumerate() {
@@ -226,8 +212,8 @@ pub fn fixed_offers(budget_mw: u32, input_mv: u16, unconstrained: bool) -> Offer
     offers
 }
 
-/// The least budget whose offers still hold `contract` on its rail. Below
-/// the highest rail that can be a few wire steps above its cost.
+/// Find the smallest budget whose rounded offer still covers this contract on its selected
+/// rail.
 pub(crate) fn holding_mw(contract: Contract, input_mv: u16) -> u32 {
     let holds = |budget_mw| {
         fixed_offers(budget_mw, input_mv, false)
@@ -253,9 +239,6 @@ pub(crate) fn holding_mw(contract: Contract, input_mv: u16) -> u32 {
     low
 }
 
-/// What a port may spend on a contract: host presence, which charges
-/// nothing, or its grant from the brick's qualified input. Advertising,
-/// judging requests and keeping a restore's contract all ask it the same way.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Funding {
     Host,
@@ -274,12 +257,8 @@ impl Funding {
     }
 }
 
-/// The list to advertise. A restoring port keeps the list it has while its
-/// funding covers the contract it holds, so the restore sees no new
-/// capabilities however its peers change. An offer in that list the budget
-/// no longer covers is left there on purpose: a request for it gets Reject,
-/// which keeps the contract. Otherwise the port advertises what its funding
-/// gives now.
+/// Keep the last advertisement through a restore while the active contract is funded. A
+/// request from that list still has to fit the current budget.
 pub fn advertisement(
     available: Offers,
     advertised: Offers,
@@ -292,15 +271,11 @@ pub fn advertisement(
     }
 }
 
-/// Why a request gets Reject. A sink refused keeps the contract it holds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Refusal {
-    /// It does not fit the offer it names.
     Invalid(RequestError),
-    /// The port's funding does not cover it, as for an offer an earlier
-    /// advertisement still shows after the budget shrank.
     Unfunded,
-    /// It moves an active restore off its voltage.
+    /// The requested voltage would interrupt an active restore.
     Restoring,
 }
 
@@ -314,9 +289,7 @@ impl Refusal {
     }
 }
 
-/// Judge a request against the offers the sink was sent, which can be an
-/// earlier advertisement than the present funding would give. The present
-/// funding decides, and an active restore keeps its voltage, `keep_mv`.
+/// Decode against the advertised PDOs and check against current funding.
 pub fn evaluate(
     advertised: &Offers,
     request: FixedVariableSupply,
@@ -333,8 +306,7 @@ pub fn evaluate(
     Ok(contract)
 }
 
-/// A 5 V contract permits Apple PD signalling on the host supply.
-/// Offering zero current asks a battery-powered target to forgo charging.
+/// The 5 V / 0 mA offer allows Apple PD signalling on host power.
 pub fn host_offers() -> Offers {
     let mut offers = Offers::default();
     offers.0[0] = Some(fixed(5000, 0).with_usb_communications_capable(true));
@@ -349,7 +321,6 @@ pub enum RequestError {
     MaximumBelowOperating,
 }
 
-/// The contract a fixed request selects from the advertised offers.
 pub fn fixed_contract(
     offers: &Offers,
     request: FixedVariableSupply,
@@ -427,11 +398,11 @@ mod tests {
 
     #[test]
     fn qualified_rails_share_the_present_pdp_even_below_fifteen_watts() {
-        // USB PD 3.2 Table 3.3: a 20 W share on a port rated above 45 W.
+        // The 20 W example for a port rated above 45 W in USB PD 3.2 Table 3.3.
         let shared = fixed_offers(21_000, 19_000, false);
         assert_eq!(amps(shared), [3000, 2220, 1330, 1000]);
-        // At 12 W, 5 V and 15 V would round to the 20 V rail's watts; they
-        // stay a step below so a sink that maximises watts keeps 20 V.
+        // At 12 W, rounding each rail independently would tie the 5 V and 15 V offers with
+        // 20 V.
         let low = fixed_offers(12_840, 19_000, false);
         assert_eq!(amps(low), [2390, 1330, 790, 600]);
         assert_eq!(amps(fixed_offers(12_840, 8550, false)), [2390, 1330, 0, 0]);
@@ -464,7 +435,6 @@ mod tests {
                 let (_, upper_mv) = voltage_window(mv);
                 assert!(ma * u32::from(upper_mv) <= budget * 1000);
                 if mv != 20_000 {
-                    // Below the highest rail, by no more than a wire step.
                     assert!(watts(supply) < watts(top));
                     assert!(ma == 3000 || (ma + 10) * u32::from(mv) >= watts(top));
                 }
@@ -480,21 +450,18 @@ mod tests {
         };
         let offered = fixed_offers(63_000, 19_000, true);
         let held = contract(20_000, 1500);
-        // Peers shrank the budget, but the held contract is still covered:
-        // the list stays, even though its 3 A offers no longer are.
+        // A smaller budget still covers the active restore contract even though the old
+        // advertisement includes unfunded 3 A offers.
         let shrunk = fixed_offers(held.cost_mw(), 19_000, true);
         assert_eq!(
             advertisement(shrunk, offered, Some(held), brick(held.cost_mw())),
             offered
         );
-        // Growth leaves it too.
         let full = fixed_offers(u32::MAX, 19_000, true);
         assert_eq!(
             advertisement(full, offered, Some(held), brick(u32::MAX)),
             offered
         );
-        // A budget that no longer covers the held contract advertises anew,
-        // as does a port that is not restoring or has advertised nothing.
         let less = held.cost_mw() - 1;
         let lower = fixed_offers(less, 19_000, true);
         assert_eq!(
@@ -509,7 +476,6 @@ mod tests {
             advertisement(full, Offers::default(), Some(held), brick(u32::MAX)),
             full
         );
-        // An input too low for the held rail cannot cover it.
         let low_input = Funding::Brick {
             budget_mw: u32::MAX,
             input_mv: 8550,
@@ -534,7 +500,6 @@ mod tests {
             evaluate(&offered, request(4, 3000, 3000), funding, None),
             Err(Refusal::Unfunded)
         );
-        // An active restore keeps its voltage, funded or not.
         assert_eq!(
             evaluate(&offered, request(2, 1000, 1000), funding, Some(20_000)),
             Err(Refusal::Restoring)
@@ -584,8 +549,6 @@ mod tests {
                     fixed_contract(&fixed_offers(holding - 1, 19_000, false), rdo).is_err()
                         || holding == floor
                 );
-                // The highest rail holds a contract at its cost; the others
-                // trail it by at most a few wire steps.
                 if mv == 20_000 {
                     assert_eq!(holding, floor);
                 }

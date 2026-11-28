@@ -1,9 +1,5 @@
-//! An example of every message, with every field set and every variant of
-//! every enumeration used, kept in `fixtures/`. A client decodes and encodes
-//! each and gets the same JSON back, so nothing in the contract escapes it.
-//! The `diagnostics` reply, which carries the hub's own status, has a file
-//! of its own. `IASIS_FIXTURES=write cargo test -p iasis-api` rewrites the
-//! files.
+//! Wire examples shared by Rust and Swift contract tests. Set `IASIS_FIXTURES=write` to
+//! regenerate them.
 
 use std::{env, fs, path::Path};
 
@@ -15,7 +11,6 @@ use serde::Serialize;
 
 use super::*;
 
-/// A supervision identity's PKCS #12 archive in base64, shortened.
 const PKCS12: &str = "MIIJ4QIBAzCCCZcGCSqGSIb3DQEHAaCCCYgEggmEMIIJgDCCBDcGCSqGSIb3DQEH";
 
 fn step(kind: StepKind, state: StepState) -> OperationStep {
@@ -214,7 +209,6 @@ fn state() -> State {
             ..port(5)
         },
     ];
-    // The other modes and colours, on a second hub.
     let more = modes
         .iter()
         .enumerate()
@@ -258,7 +252,7 @@ fn state() -> State {
                 restores: true,
                 brightness: 50,
                 ports,
-                notice: Some("the hub did not accept the restore request".into()),
+                notice: Some("The hub declined the restore request".into()),
             },
             HubView {
                 serial: "a0e012192cdfdb67".into(),
@@ -266,13 +260,13 @@ fn state() -> State {
                 session: Some(1),
                 firmware: "0.1.0".into(),
                 supply: Supply::Host,
-                restore_power_warning: Some("The shared host-power limiter is active.".into()),
+                restore_power_warning: Some("The hub has reached its shared USB power limit. Connect a power supply to the hub or disconnect some devices.".into()),
                 host: true,
                 ports: more,
                 notice: None,
                 ..HubView::unreadable(String::new(), String::new())
             },
-            HubView::unreadable("e2a4c1d0b3f59687".into(), "not attended".into()),
+            HubView::unreadable("e2a4c1d0b3f59687".into(), "Waiting for the agent to connect".into()),
             HubView {
                 firmware: "0.1.0".into(),
                 update: Some(FirmwareUpdate {
@@ -321,7 +315,7 @@ fn state() -> State {
                     bytes: 8_000_000_000,
                     models: vec!["iPad (10th generation)".into()],
                     ready: false,
-                    error: Some("the download stopped".into()),
+                    error: Some("The image download stopped".into()),
                     path: None,
                     fetched: true,
                     in_use: false,
@@ -337,7 +331,7 @@ fn state() -> State {
         },
         sharing: Sharing {
             enabled: true,
-            problem: Some("no route to the internet".into()),
+            problem: Some("No route to the internet".into()),
             ports: vec![SharingPort {
                 hub: "817a23bd502453b4".into(),
                 port: 2,
@@ -348,22 +342,21 @@ fn state() -> State {
         supervision: Supervision {
             name: Some("Iasis on bench".into()),
             certificate: Some("MIIBszCCAVmgAwIBAgIIb3Vy".into()),
-            problem: Some("supervision.pem: unusable supervision identity: no certificate".into()),
+            problem: Some("supervision.pem contains no supervision certificate".into()),
         },
         missing: vec![
             Prerequisite {
                 id: "apple-devices".into(),
                 name: "Apple Devices".into(),
                 url: Some("https://apps.microsoft.com/detail/9NP83LWLPZ9K".into()),
-                reason: "Restoring or reviving a running iPhone or iPad needs Apple Devices."
+                reason: "Install Apple Devices and sign in to Windows to restore or revive a running iPhone or iPad."
                     .into(),
             },
             Prerequisite {
                 id: "usbmuxd".into(),
                 name: "usbmuxd".into(),
                 url: None,
-                reason: "The system usbmuxd stopped answering, so restores can't reach their \
-                     targets. Restart it with `sudo systemctl restart usbmuxd`."
+                reason: "Restores can't reach devices because usbmuxd isn't responding. Run `sudo systemctl restart usbmuxd`."
                     .into(),
             },
         ],
@@ -483,7 +476,7 @@ fn release() -> Release {
 fn replies() -> Vec<Reply> {
     vec![
         Reply::Ok,
-        Reply::Error("the hub has reconnected".into()),
+        Reply::Error("The hub reconnected. Select the devices again.".into()),
         Reply::Catalog(vec![CatalogModel {
             identifier: "MacBookAir10,1".into(),
             name: "MacBook Air (M1, 2020)".into(),
@@ -500,7 +493,7 @@ fn replies() -> Vec<Reply> {
                         build: "26A100".into(),
                         ..release()
                     }),
-                    problem: Some("the catalog did not answer".into()),
+                    problem: Some("The image catalog did not respond".into()),
                 }),
             },
             Planned {
@@ -626,7 +619,6 @@ fn diagnostics() -> Diagnostics {
     }
 }
 
-/// The file holds exactly `value`, or is rewritten to when asked.
 fn check(name: &str, value: &impl Serialize) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("fixtures")
@@ -645,7 +637,6 @@ fn check(name: &str, value: &impl Serialize) {
     }
 }
 
-/// The JSON reads back as what wrote it, so no field is lost on the way.
 fn round_trip<T: Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug>(value: &T) {
     let text = serde_json::to_string(value).unwrap();
     assert_eq!(&serde_json::from_str::<T>(&text).unwrap(), value);

@@ -1,12 +1,5 @@
-//! One host's session with a hub.
-//!
-//! Only a host sees a target's USB mode, so the host that holds a hub's
-//! session tells the hub what is on each connector. A [`Link`] reads the
-//! hub when it announces a change, follows the host's USB devices as they
-//! come and go, and reports what it finds with any restore job the host is
-//! running. Reports renew the session whether or not anything changed; a
-//! host that stops reporting loses it, and the hub forgets what it was
-//! told.
+//! One host session reports USB identities and restore jobs to a hub. Periodic reports renew
+//! the lease even when no device has changed.
 
 use std::{
     hash::{BuildHasher, RandomState},
@@ -37,53 +30,35 @@ use crate::{
     watch::Watch,
 };
 
-/// A report renews the session lease this often, which leaves room for two
-/// to go missing.
+/// Leave room for 2 missed reports before the lease expires.
 const HEARTBEAT: Duration = Duration::from_secs(1);
-/// Changes are reported no closer together than this.
 const REPORT_GAP: Duration = Duration::from_millis(100);
-/// The hub announces its changes. It is read this often regardless, for
-/// its measurements and for an announcement that went missing.
+/// Poll measurements as well as changes that missed their interrupt.
 const HEALTH: Duration = Duration::from_secs(1);
-/// Announcements closer together than this are read as one.
 const COALESCE: Duration = Duration::from_millis(20);
-/// A hub out of reach this long is about to drop the session anyway.
+/// Abandon a persistently unreachable session before its lease expires.
 const UNREACHABLE: Duration = Duration::from_secs(2);
-/// A USB tree that could not be placed on the connectors is tried again
-/// this often.
 const PLACE_RETRY: Duration = Duration::from_secs(1);
-/// A port's view is reported once it has held this long.
 const AGREE: Duration = Duration::from_millis(250);
-/// A target that could not be named yet, such as a Mac on Apple Debug USB
-/// whose KIS read failed, is asked again this often.
 const IDENTIFY_INTERVAL: Duration = Duration::from_secs(2);
-/// Every Apple debug action a MacBook Neo lists on its DFU port. Its running
-/// system has no USB device of its own and reaches a host only through Debug
-/// USB. Macs that list more, such as an M1's 0x0301 or an M5's
-/// 0x0109, bring their own USB up. Debug USB would hide an iPad's (0x030a),
-/// which comes back only when its port's power is cycled.
+/// The Neo relies on Debug USB for identification. Match its action list narrowly. Mapping
+/// Debug USB on an iPad hides its normal USB interface until power is cycled.
 const DEBUG_USB_ONLY: [u16; 10] = [
     DEBUG_USB, DFU_USB, 0x0206, 0x0306, 0x0106, 0x0105, 0x0303, 0x0803, 0x0809, 0x0103,
 ];
 
-/// What the host is doing on each of a hub's ports: its restore jobs, each
-/// with the attachment it runs on, and the images they wait for. It outlives
-/// each session, so the next session reports it.
+/// Port jobs and image downloads survive a lost hub session.
 pub(crate) struct Work {
     pub ports: PortSlots,
     jobs: Mutex<[Option<PortJob>; PORT_COUNT]>,
     awaiting: Mutex<[Option<Awaiting>; PORT_COUNT]>,
-    /// The hub has not been told of a change to them.
     unreported: AtomicBool,
     changes: Arc<Watch>,
-    /// Ports a job holds, from its start to its final result.
     taken: [AtomicBool; PORT_COUNT],
-    /// Ports whose Debug USB device a tunnel has open.
     #[cfg(target_os = "linux")]
     tunnelled: [AtomicBool; PORT_COUNT],
 }
 
-/// A job's hold on its port, until it drops.
 pub(crate) struct Taken {
     work: Arc<Work>,
     port: Port,
@@ -95,7 +70,6 @@ impl Drop for Taken {
     }
 }
 
-/// A tunnel's hold on its port's Debug USB device, until it drops.
 #[cfg(target_os = "linux")]
 pub(crate) struct Tunnelled {
     work: Arc<Work>,
@@ -123,10 +97,8 @@ impl Work {
         }
     }
 
-    /// Hold the port for a job, through its relaunches, until the returned
-    /// hold drops. A tunnel opens nothing on a held port, and this waits for
-    /// what one has open to close, so the job's DFU signal and worker never
-    /// meet a tunnel's read of the device.
+    /// Wait for the tunnel to close before the restore worker takes the device. The lease
+    /// covers worker retries.
     pub(crate) fn take(self: &Arc<Self>, port: Port) -> Taken {
         self.taken[port.index()].store(true, Ordering::SeqCst);
         #[cfg(target_os = "linux")]
@@ -135,7 +107,7 @@ impl Work {
             while self.tunnelled[port.index()].load(Ordering::SeqCst) {
                 if Instant::now() >= deadline {
                     log::warn!(
-                        "Port {}: the Debug USB tunnel kept its device",
+                        "Port {} still has a device on the Debug USB tunnel",
                         port.number()
                     );
                     break;
@@ -149,15 +121,13 @@ impl Work {
         }
     }
 
-    /// A job holds the port.
     #[cfg(target_os = "linux")]
     pub(crate) fn taken(&self, port: Port) -> bool {
         self.taken[port.index()].load(Ordering::SeqCst)
     }
 
-    /// Open the port's Debug USB device for a tunnel, unless a job holds the
-    /// port. The hold is noted before the job's is read, as a job notes its
-    /// own before it reads this, so one of the two always sees the other.
+    /// Publish the tunnel claim before checking for a job. The job uses the same ordering so
+    /// at least one side observes the other.
     #[cfg(target_os = "linux")]
     pub(crate) fn tunnel(self: &Arc<Self>, port: Port) -> Option<Tunnelled> {
         self.tunnelled[port.index()].store(true, Ordering::SeqCst);
@@ -186,12 +156,10 @@ impl Work {
         }
     }
 
-    /// The hub asked the device with this ECID to restart or enter DFU.
     pub(crate) fn signalled(&self, port: Port, ecid: u64) {
         self.ports.lock().unwrap()[port.index()].signalled(ecid, Instant::now());
     }
 
-    /// Set or clear the restore job on a port's attachment.
     pub(crate) fn job(&self, port: Port, job: Option<PortJob>) {
         let mut jobs = self.jobs.lock().unwrap();
         if jobs[port.index()] != job {
@@ -201,8 +169,6 @@ impl Work {
         }
     }
 
-    /// Say which image a port's restore waits for and how much of it is
-    /// fetched, or that the wait is over.
     pub(crate) fn awaiting(&self, port: Port, awaiting: Option<Awaiting>) {
         let mut ports = self.awaiting.lock().unwrap();
         if ports[port.index()] != awaiting {
@@ -212,8 +178,6 @@ impl Work {
         }
     }
 
-    /// A worker restores the port's target, from its start until its
-    /// result is settled.
     pub(crate) fn restoring(&self, port: Port) -> bool {
         self.jobs.lock().unwrap()[port.index()]
             .as_ref()
@@ -245,11 +209,10 @@ pub struct PortJob {
     pub operation: Operation,
 }
 
-/// A port's attachment generation and what the host finds there.
 pub type Seen = [Option<(u32, Observed)>; PORT_COUNT];
 
-/// What the host finds on one connector: its target, as
-/// [`PortDevices::target`](topology::PortDevices::target) names it.
+/// USB identity assigned to this connector by
+/// [`PortDevices::target`](topology::PortDevices::target).
 pub fn observe(snapshot: &Snapshot, port: Port) -> Observed {
     let devices = &snapshot.ports[port.index()].devices;
     let none = |usb| Observed { usb, ecid: None };
@@ -272,14 +235,11 @@ pub fn observe(snapshot: &Snapshot, port: Port) -> Observed {
     }
 }
 
-/// Where a target's network reaches the host.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Medium {
-    /// The host's own USB device: its IOKit registry entry on macOS, its
-    /// attachment ID on Linux.
+    /// A physical device's IOKit registry entry or Linux attachment ID.
     Usb(u64),
-    /// A running Mac behind Debug USB that the agent presents.
     #[cfg(target_os = "linux")]
     Tunnel(Arc<crate::tunnel::Session>),
 }
@@ -307,16 +267,13 @@ fn sharing_target(status: &Status, snapshot: &Snapshot, port: Port) -> Option<u6
     }
 }
 
-/// Reports a port only once its view has held for [`AGREE`]. The hub and
-/// the USB tree change at different moments, and a target that has just
-/// reattached can still be listed in the mode it left.
+/// Debounce USB observations for [`AGREE`]. A hub can report reattachment before the OS stops
+/// listing the previous USB mode.
 #[derive(Default)]
 struct Observer {
     last: Seen,
-    /// When each port's latest view was first seen.
     since: [Option<Instant>; PORT_COUNT],
-    /// Hub uptime at the last attachment or USB identity change, or a request
-    /// to present the target through Debug USB.
+    /// Hub uptime at the last identity change or Debug USB request.
     identify_from_ms: [u64; PORT_COUNT],
     stable: Seen,
 }
@@ -345,7 +302,6 @@ impl Observer {
         self.stable
     }
 
-    /// When the earliest view still waiting to be reported will have held.
     fn settles_at(&self) -> Option<Instant> {
         (0..PORT_COUNT)
             .filter(|index| self.last[*index] != self.stable[*index])
@@ -355,8 +311,7 @@ impl Observer {
     }
 }
 
-/// What identification found, by the enumeration it asked: a target that
-/// re-enumerates is asked again.
+/// Cache identities by enumeration so a reconnected target is probed again.
 type Identified = [Option<(Attachment, AppleDevice)>; PORT_COUNT];
 
 fn unidentified_usb(snapshot: &Snapshot, port: Port) -> Option<&UsbDevice> {
@@ -368,10 +323,7 @@ fn unidentified_usb(snapshot: &Snapshot, port: Port) -> Option<&UsbDevice> {
     })
 }
 
-/// The agent asks a target to show itself through Debug USB once per
-/// attachment: when the target lists nothing beyond what a Mac reached only
-/// that way lists, its USB has shown nothing for the host's first look, and
-/// no request, restore or image fetch holds the port.
+/// Auto-map Debug USB once per idle attachment and only for targets that need it.
 fn presentable(
     state: &PortStatus,
     seen: Option<(u32, Observed)>,
@@ -382,8 +334,7 @@ fn presentable(
     let silent = seen.is_some_and(|(generation, seen)| {
         generation == state.generation && seen.usb == Usb::Absent
     });
-    // A Mac's other port is left alone: an M5 never acknowledged Debug USB
-    // there.
+    // The M5 does not acknowledge a Debug USB request on its other port.
     let debug_usb_only = match state.debug_actions {
         DebugActions::Listed(list) => {
             list.contains(&DFU_USB)
@@ -403,11 +354,8 @@ fn presentable(
         && debug_usb_only
 }
 
-/// Why a report did not reach the hub.
 enum Unsent {
-    /// The hub answered and would not take it: the session is gone.
     Refused,
-    /// The hub could not be read or written this time.
     Unreachable(anyhow::Error),
 }
 
@@ -415,16 +363,14 @@ enum Unsent {
 struct View {
     observer: Observer,
     access: [RestoreAccess; PORT_COUNT],
-    /// Hub uptime at the last sample. A smaller reading is a restart.
+    /// A fall in hub uptime identifies a restart.
     uptime_ms: u64,
     sample: Option<(Status, Snapshot)>,
-    /// The attachment on each port whose target the agent last asked to show
-    /// itself through Debug USB.
+    /// Remember which attachments have already been asked to enable Debug USB.
     presented: [Option<u32>; PORT_COUNT],
 }
 
-/// The view shows the time since identification began or a request, which
-/// passes without the hub's state changing.
+/// Identification timeouts need a refresh even if the hub hasn't changed.
 fn ages(status: &Status, identify_from_ms: &[u64; PORT_COUNT]) -> bool {
     let recent = crate::view::IDENTIFYING_MS + HEALTH.as_millis() as u64;
     status.ports.iter().zip(identify_from_ms).any(|(port, at)| {
@@ -432,7 +378,6 @@ fn ages(status: &Status, identify_from_ms: &[u64; PORT_COUNT]) -> bool {
     })
 }
 
-/// Note the model of each target whose USB gives its ECID.
 fn remember_models(snapshot: &Snapshot, models: &Models) {
     for port in Port::ALL {
         if let Some(ecid) = observe(snapshot, port).identity(None)
@@ -447,10 +392,8 @@ fn finished(job: &RestoreStatus) -> bool {
     !matches!(job.phase, RestorePhase::Preparing | RestorePhase::Running)
 }
 
-/// A finished job the hub has taken, or whose attachment has ended, has
-/// nothing left to report: the hub keeps it until the target leaves. A
-/// restarted hub counts its attachments from zero again, so no job from
-/// before describes them.
+/// Forget terminal jobs after the hub echoes them or the attachment ends. Generations restart
+/// from zero after a hub reboot.
 fn settle(jobs: &mut [Option<PortJob>; PORT_COUNT], status: &Status, restarted: bool) -> bool {
     let mut settled = false;
     for (slot, port) in jobs.iter_mut().zip(&status.ports) {
@@ -465,18 +408,13 @@ fn settle(jobs: &mut [Option<PortJob>; PORT_COUNT], status: &Status, restarted: 
     settled
 }
 
-/// The image a port's restore waits for, on one attachment, and how much of
-/// it the store has fetched.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Awaiting {
     pub generation: u32,
-    /// The store's id for the image.
     pub image: String,
     pub percent: u8,
 }
 
-/// Pair each port's view with the job and the image fetch on the same
-/// attachment.
 fn compose(
     seen: &Seen,
     access: [RestoreAccess; PORT_COUNT],
@@ -514,27 +452,23 @@ struct Shared {
     alive: AtomicBool,
     stop: AtomicBool,
     next_arm: AtomicU32,
-    /// The hub's copy of the view is out of date.
     unreported: AtomicBool,
     view: Mutex<View>,
-    /// What the next report says of each port. The lease reads this and not
-    /// the view, which a client or a slow host can hold.
+    /// Keep lease reports independent of the view lock and slow USB reads.
     reported: Mutex<(Seen, [RestoreAccess; PORT_COUNT])>,
     identified: Mutex<Identified>,
     setup_finished: Mutex<[Option<Attachment>; PORT_COUNT]>,
     /// Each port's (ECID, serial), kept by [`crate::view::hold_serial`].
     serials: Mutex<[Option<(String, String)>; PORT_COUNT]>,
-    /// Advances when a target is named or forgotten.
     identified_version: AtomicU64,
     failure: Mutex<Option<String>>,
-    /// Port commands go one at a time: each takes the next ID of its port.
+    /// Serialise commands to preserve request ID order on each port.
     commands: Mutex<()>,
     #[cfg(target_os = "linux")]
     tunnels: crate::tunnel::Tunnels,
 }
 
 impl Shared {
-    /// What identification found of each enumeration still on its connector.
     fn name_identified(&self, snapshot: &mut Snapshot) {
         let identified = self.identified.lock().unwrap();
         for port in Port::ALL {
@@ -549,8 +483,7 @@ impl Shared {
         }
     }
 
-    /// Read the hub and enumerate the host's USB devices now, whatever
-    /// the link last saw of either.
+    /// Read current hardware for diagnostics, bypassing the cached snapshot.
     fn observe(&self) -> Result<(Status, Snapshot)> {
         let status = self.hub.status()?;
         let mut snapshot = self.present(topology::discover(self.hub.topology())?);
@@ -558,8 +491,6 @@ impl Shared {
         Ok((status, snapshot))
     }
 
-    /// The host's devices on the connectors, with the running Macs that
-    /// tunnels present behind Debug USB.
     fn present(
         &self,
         #[cfg_attr(not(target_os = "linux"), allow(unused_mut))] mut snapshot: Snapshot,
@@ -577,9 +508,7 @@ impl Shared {
         self.inventory.version() + self.identified_version.load(Ordering::Relaxed) + tunnels
     }
 
-    /// Place the host's USB devices on the hub's connectors, with what
-    /// identification found of each enumeration still there. This walks
-    /// the host's USB ports, so it runs apart from the view and the lease.
+    /// Map the OS USB tree outside the view and lease locks.
     fn place(&self) -> Result<Snapshot, topology::Error> {
         let snapshot = topology::locate(self.hub.topology(), self.inventory.devices())?;
         #[cfg(target_os = "linux")]
@@ -590,16 +519,12 @@ impl Shared {
         Ok(snapshot)
     }
 
-    /// The connectors while the host's USB tree cannot be placed on them:
-    /// empty, so nothing a target was seen as before is reported.
+    /// On a mapping failure, clear the old identities before the next report.
     fn unplaced(&self, error: &topology::Error) -> Snapshot {
         log::warn!("Hub {:016x}: {error}", self.hub.serial());
         Snapshot::vacant(self.hub.topology())
     }
 
-    /// Bring the view up to date: with the hub's status when it has just
-    /// been read, and with the host's USB devices when they have just been
-    /// placed.
     fn refresh(&self, read: Option<Status>, placed: Option<Snapshot>) -> Result<()> {
         let mut view = self.view.lock().unwrap();
         let (was, usb) = view.sample.take().unzip();
@@ -649,7 +574,6 @@ impl Shared {
         Ok(())
     }
 
-    /// Send the current view and jobs, renewing the session.
     fn send(&self) -> Result<(), Unsent> {
         let (seen, access) = *self.reported.lock().unwrap();
         let report = HostReport {
@@ -682,22 +606,17 @@ impl Shared {
             .unwrap()
             .get_or_insert(format!("{error:#}"));
         self.alive.store(false, Ordering::Relaxed);
-        // Stop the workers, so the lease lapses and another link can take over.
         self.stop.store(true, Ordering::Relaxed);
         self.changes.changed();
     }
 
-    /// Something the hub is told has changed.
     fn report_soon(&self) {
         self.unreported.store(true, Ordering::Relaxed);
         self.changes.changed();
     }
 
-    /// Renew the session and keep the hub's copy of the view and jobs
-    /// current, until the hub refuses or stays out of reach for most of
-    /// the lease. USB is at its busiest during a restore, and one failed
-    /// report is not a lost hub. Nothing here reads the hub's status,
-    /// the USB tree or the view, so none of them can cost the lease.
+    /// Retry transient USB failures during a restore. Lease renewal must never wait on device
+    /// enumeration or a slow client.
     fn report(&self) {
         let mut reached = Instant::now();
         let mut sent = reached;
@@ -714,7 +633,7 @@ impl Shared {
                 match self.send() {
                     Ok(()) => reached = now,
                     Err(Unsent::Refused) => {
-                        return self.fail(anyhow!("the hub gave the host session up"));
+                        return self.fail(anyhow!("The hub released the host session"));
                     }
                     Err(Unsent::Unreachable(error)) if reached.elapsed() >= UNREACHABLE => {
                         return self.fail(error.context("the hub stopped answering"));
@@ -744,11 +663,8 @@ impl Shared {
             .min()
     }
 
-    /// Keep the view's USB devices current. They are placed again when the
-    /// host's devices or their identities change, the view is looked at
-    /// again when a port's is due to have held, and a tree that could not be
-    /// placed is tried again every [`PLACE_RETRY`]. `placed` is the version
-    /// of the devices the view starts from.
+    /// Refresh connector mappings when the USB tree or a device identity changes. Retry
+    /// unresolved paths after [`PLACE_RETRY`].
     fn place_until_stopped(&self, mut placed: Option<u64>) {
         let mut retry = placed.is_none().then(|| Instant::now() + PLACE_RETRY);
         let mut seen = self.changes.count();
@@ -786,9 +702,7 @@ impl Shared {
         }
     }
 
-    /// Read the hub whenever it announces a change. Without its
-    /// announcements the hub is read every [`HEALTH`] and they are asked for
-    /// again.
+    /// Read changes on interrupt and fall back to polling every [`HEALTH`].
     fn follow(&self, mut events: Option<Events>) {
         let mut read = Instant::now();
         let mut attached = None;
@@ -811,12 +725,9 @@ impl Shared {
                 return;
             }
             read = Instant::now();
-            // A hub that cannot be read is lost when its reports fail.
             let Ok(status) = self.hub.status() else {
                 continue;
             };
-            // A target that came or went changed the host's USB devices,
-            // whether or not the host has said so.
             let now = status.ports.map(|port| (port.generation, port.occupied()));
             if attached.replace(now).is_some_and(|before| before != now) {
                 self.inventory.reconcile();
@@ -827,11 +738,9 @@ impl Shared {
         }
     }
 
-    /// Wait until the hub has been read at a revision after `revision`,
-    /// the link is lost or `deadline` arrives.
+    /// Wait for a newer revision, a lost link or the deadline.
     fn changed_after(&self, revision: u32, deadline: Instant) {
         let mut seen = self.changes.count();
-        // Nothing reads the hub for a lost link.
         while self.alive.load(Ordering::Relaxed) {
             let newer = self
                 .view
@@ -849,8 +758,8 @@ impl Shared {
         }
     }
 
-    /// A confirmed identity belongs to this USB enumeration. Returns whether a
-    /// target is still unnamed.
+    /// Accept probe results only for the same enumeration. Return whether an unidentified
+    /// target remains.
     fn identify(&self, status: &Status) -> Result<bool> {
         // Identities already given must not hide the modes they were asked in.
         let mut snapshot = self.present(topology::locate(
@@ -868,18 +777,15 @@ impl Shared {
                 (&known[index], &enumeration),
                 (Some((seen, apple)), Some(now)) if seen == now && apple.ecid().is_some()
             );
-            // A tunnel names what it presents from its descriptors, and on
-            // Linux a Debug USB device is its tunnel's, which reads the
-            // identity of a Mac in DFU behind it, but while a job holds the
-            // port.
+            // Linux tunnels identify Macs behind Debug USB except while a restore job owns
+            // the port.
             #[cfg(target_os = "linux")]
             let settled = settled
                 || target.is_some_and(|device| {
                     (device.product_id == restorekit::device::KIS_PID && !self.work.taken(port))
                         || self.tunnels.session(device).is_some()
                 });
-            // A restore owns its target's USB: neither its worker's nor a
-            // restore the hub reports from before is disturbed.
+            // Probing a target during a restore can interrupt its worker.
             if enumeration.is_some()
                 && !settled
                 && !self.work.restoring(port)
@@ -958,8 +864,6 @@ impl Shared {
         }
     }
 
-    /// Identify targets when the hub or the host's USB devices change, and
-    /// again while one stays unnamed.
     fn identify_until_stopped(&self) {
         let mut asked = None;
         let mut again = None;
@@ -977,7 +881,6 @@ impl Shared {
                     asked = Some(now);
                     again = match self.identify(&status) {
                         Ok(false) => None,
-                        // An unnamed target, or a tree that could not be placed.
                         Ok(true) | Err(_) => Some(Instant::now() + IDENTIFY_INTERVAL),
                     };
                 }
@@ -994,16 +897,16 @@ pub struct Link {
 }
 
 impl Link {
-    /// Claim the hub's management interface and take its host session.
-    /// The hub refuses while another host holds it.
+    /// Claim the management interface and start the exclusive host session.
     pub(crate) fn open(
         device: &DeviceInfo,
         work: Arc<Work>,
         models: Arc<Models>,
         inventory: Arc<Inventory>,
     ) -> Result<Self> {
-        let hub = Hub::open(device)
-            .context("claiming the hub's management interface; another iasisd may hold it")?;
+        let hub = Hub::open(device).context(
+            "Couldn't claim the hub's management interface. Check for another running agent.",
+        )?;
         let session = (RandomState::new().hash_one(hub.serial()) as u32).max(1);
         let shared = Arc::new(Shared {
             hub,
@@ -1047,7 +950,7 @@ impl Link {
         match shared.send() {
             Ok(()) => {}
             Err(Unsent::Refused) => {
-                bail!("the hub's host session is taken; another iasisd may hold it")
+                bail!("The hub already has a host session. Check for another running agent.")
             }
             Err(Unsent::Unreachable(error)) => return Err(error),
         }
@@ -1073,13 +976,11 @@ impl Link {
         })
     }
 
-    /// The count every change this link sees advances.
     pub fn changes(&self) -> &Arc<Watch> {
         &self.shared.changes
     }
 
-    /// Wait until the hub has been read at a revision after `revision`,
-    /// the session is lost or `deadline` arrives.
+    /// Wait for the next hub revision or return when the session ends or the deadline passes.
     pub fn changed_after(&self, revision: u32, deadline: Instant) {
         self.shared.changed_after(revision, deadline);
     }
@@ -1092,7 +993,6 @@ impl Link {
         self.shared.session
     }
 
-    /// The hub still accepts this host's reports.
     pub fn alive(&self) -> bool {
         self.shared.alive.load(Ordering::Relaxed)
     }
@@ -1132,21 +1032,18 @@ impl Link {
             .collect()
     }
 
-    /// Report whether the host shares its Internet connection with targets.
     pub fn set_internet_sharing(&self, active: bool) {
         if self.shared.internet_sharing.swap(active, Ordering::Relaxed) != active {
             self.shared.report_soon();
         }
     }
 
-    /// Tell the hub whether a button restore request would be answered.
     pub fn restore_ready(&self, ready: bool) -> Result<()> {
         self.shared.restore_ready.store(ready, Ordering::Relaxed);
         self.check()
     }
 
-    /// Report now. Fails once the hub has given the session to nobody or
-    /// to another host, or cannot be reached.
+    /// Send the report immediately and propagate a lost lease or USB error.
     pub fn check(&self) -> Result<()> {
         let started = Instant::now();
         loop {
@@ -1157,7 +1054,7 @@ impl Link {
                 Ok(()) => return Ok(()),
                 Err(Unsent::Refused) => {
                     self.shared
-                        .fail(anyhow!("the hub gave the host session up"));
+                        .fail(anyhow!("The hub released the host session"));
                 }
                 Err(Unsent::Unreachable(error)) if started.elapsed() >= UNREACHABLE => {
                     return Err(error);
@@ -1167,8 +1064,7 @@ impl Link {
         }
     }
 
-    /// Decide again what each target allows, after the host has gained or
-    /// lost something a restore needs.
+    /// Recompute available actions when the host's restore dependencies change.
     pub(crate) fn reassess(&self) {
         let _ = self.shared.refresh(None, None);
     }
@@ -1205,8 +1101,8 @@ impl Link {
             let port = Port::ALL[index];
             let state = &status.ports[index];
             let slot = &slots[index];
-            // The device keeps its identity while it restarts or its
-            // operation runs, until another device shows itself.
+            // Keep the device identity through an operation and its restart unless another
+            // device appears.
             if row.ecid.is_none()
                 && let Some(ecid) = slot.held()
             {
@@ -1229,8 +1125,6 @@ impl Link {
         Some(hub)
     }
 
-    /// The attachments whose target the agent should now ask to show itself
-    /// through Debug USB.
     pub(crate) fn unpresented(&self) -> Vec<(Port, u32)> {
         let view = self.shared.view.lock().unwrap();
         let Some((status, _)) = &view.sample else {
@@ -1264,8 +1158,7 @@ impl Link {
             .collect()
     }
 
-    /// The agent is asking the target on this attachment to show itself
-    /// through Debug USB, which starts its identification again.
+    /// Restart identification when Debug USB is requested.
     pub(crate) fn presenting(&self, port: Port, generation: u32) {
         let mut view = self.shared.view.lock().unwrap();
         let index = port.index();
@@ -1275,19 +1168,16 @@ impl Link {
         self.shared.changes.changed();
     }
 
-    /// The hub and its targets, read and enumerated now, each with the mode
-    /// and identity found for its enumeration.
+    /// Read live hub and USB diagnostics with identities from the matching enumerations.
     pub(crate) fn observe(&self) -> Result<(Status, Snapshot)> {
         self.shared.observe()
     }
 
-    /// The hub's status as last read, and the host's USB devices on its
-    /// connectors as last placed, with what identification found of each.
+    /// Latest hub status and connector mappings, including known device identities.
     pub(crate) fn sample(&self) -> Option<(Status, Snapshot)> {
         self.shared.view.lock().unwrap().sample.clone()
     }
 
-    /// The hub's status as last read.
     pub fn status(&self) -> Option<Status> {
         self.shared
             .view
@@ -1298,15 +1188,12 @@ impl Link {
             .map(|(status, _)| *status)
     }
 
-    /// Run a port command on the attachment there now. Enable permits
-    /// attachment; Acknowledged means PD transport only, not DFU.
+    /// Acknowledgement confirms PD delivery. Only USB enumeration confirms DFU.
     pub fn command(&self, port: Port, action: PortAction) -> Result<CommandResult> {
         let generation = self.hub().status()?.ports[port.index()].generation;
         self.command_for_generation(port, generation, action)
     }
 
-    /// Run a port command on one attachment, and wait for the hub to say
-    /// how it went.
     pub fn command_for_generation(
         &self,
         port: Port,
@@ -1314,7 +1201,7 @@ impl Link {
         action: PortAction,
     ) -> Result<CommandResult> {
         let hub = self.hub();
-        // Enable and disable address the port; other actions one attachment.
+        // Power commands address the physical port. Device commands bind to an attachment.
         let attachment = !matches!(action, PortAction::Enable | PortAction::Disable);
         let _turn = self.shared.commands.lock().unwrap();
         let before = hub.status()?.ports[port.index()];
@@ -1376,14 +1263,13 @@ impl Link {
         self.shared
             .hub
             .host_control(HostControl::Arm(arm))
-            .context("hub rejected the prepared erase arm")?;
+            .context("The hub rejected the erase confirmation request")?;
         Ok(arm)
     }
 }
 
 impl Link {
-    /// Give the hub's host session up now, for a host that is about to
-    /// exit: the hub takes the next host at once.
+    /// Release the session without waiting for its lease to expire.
     pub fn end(&self) {
         self.shared.stop.store(true, Ordering::Relaxed);
         let _ = self
@@ -1573,7 +1459,6 @@ mod tests {
                 .ports
                 .remove(0);
             assert!(row.ecid.is_none());
-            // As the hub view holds the restarting device's identity.
             row.ecid = slot.held().map(|ecid| format!("{ecid:016x}"));
             row.dfu = true;
             slot.describe(&mut row, Some(1));
@@ -1589,7 +1474,6 @@ mod tests {
         status.ports[0].ecid = Some(42);
         status.ports[0].observed = Some(observe(&usb, port));
         assert!(slot.observe(port, &status.ports[0], &usb, back));
-        // A run that succeeded leaves the port once its device is back.
         assert!(slot.run.is_none() && slot.held().is_none());
         assert!(slot.require_idle(port).is_ok());
         let mut row = crate::view::hub(1, &crate::view::tests::info(), &status)
@@ -1736,7 +1620,6 @@ mod tests {
         let path = dir.path().join("device-models.json");
         let models = Models::open(path.clone());
         let one = Port::ALL[0];
-        // The hub echoes each report and keeps the ECID it carried.
         let sample = |status: &mut Status, usb: &Snapshot, models: &Models| -> PortView {
             remember_models(usb, models);
             let seen = observe(usb, one);
@@ -1770,7 +1653,6 @@ mod tests {
         let unknown = sample(&mut status, &usb, &models);
         assert!(unknown.device.is_none() && unknown.ecid.is_none());
 
-        // The Apple debug reply names a target even while it is off USB.
         status.ports[0].debug_actions = DebugActions::Listed([0; iasis_protocol::MAX_ACTIONS]);
         let apple_pd = sample(&mut status, &usb, &models);
         assert_eq!(apple_pd.device.as_deref(), Some("Apple Device"));
@@ -1794,14 +1676,12 @@ mod tests {
         assert_eq!(row.ecid.as_deref(), Some("000000000000002a"));
         assert_eq!(row.mode, Some(AppleMode::Booted));
 
-        // A target that leaves USB is still the target on the connector.
         usb.ports[0].devices.clear();
         let silent = sample(&mut status, &usb, &models);
         assert_eq!(silent.device, row.device);
         assert_eq!(silent.ecid, row.ecid);
         assert!(silent.mode.is_none());
 
-        // A mode that gives the ECID alone is named from what was learned.
         usb.ports[0]
             .devices
             .push(device(one, 0x05ac, 0x1227, Some(42)));
@@ -1815,8 +1695,6 @@ mod tests {
         assert_eq!(swapped.device.as_deref(), Some("iPhone16,1"));
         assert_eq!(swapped.ecid.as_deref(), Some("0000000000000063"));
 
-        // A new attachment starts unidentified, and another agent names a
-        // known ECID from the saved models.
         status = attached([Some(6), None, None, None, None]);
         usb.ports[0].devices.clear();
         let reattached = sample(&mut status, &usb, &models);
@@ -1877,12 +1755,10 @@ mod tests {
                 ecid: Some(42)
             }
         );
-        // Apple Debug USB alone does not say the target is in DFU.
         assert_eq!(mode(&usb, two), Usb::Apple(AppleMode::Kis));
         assert_eq!(mode(&usb, three), Usb::Apple(AppleMode::Booted));
         assert_eq!(mode(&usb, four), Usb::Other);
         assert_eq!(mode(&usb, five), Usb::Apple(AppleMode::Recovery));
-        // A KIS read of the same enumeration names the mode.
         usb.ports[1].devices[0].apple = Some(AppleDevice {
             model: None,
             mode: AppleMode::KisDfu,
@@ -1896,8 +1772,7 @@ mod tests {
         assert!(observe(&usb, two).dfu());
         assert_eq!(observe(&usb, two).ecid, Some(9));
 
-        // A second device, a hub in between or the same ECID on two
-        // connectors names no target.
+        // A hub, multiple devices or a duplicate ECID makes the target ambiguous.
         usb.ports[3]
             .devices
             .push(device(four, 0x05ac, 0x1227, Some(5)));
@@ -1929,9 +1804,7 @@ mod tests {
         };
         let mut jobs = [const { None }; PORT_COUNT];
         jobs[0] = Some(on(3, RestorePhase::Running));
-        // A job for an earlier attachment of port 2 is not this target's.
         jobs[1] = Some(on(2, RestorePhase::Running));
-        // Nor is an image fetch begun for one.
         let fetch = |generation| {
             Some(Awaiting {
                 generation,
@@ -1946,8 +1819,6 @@ mod tests {
         assert_eq!(report[0].unwrap().fetch, Some(40));
         assert_eq!(report[1].unwrap().fetch, None);
 
-        // A running job stays whatever the hub shows. A finished one goes
-        // once the hub echoes it, or once its attachment has ended.
         settle(&mut jobs, &status, false);
         assert!(jobs[0].is_some() && jobs[1].is_some());
         jobs[0] = Some(on(3, RestorePhase::Reported));
@@ -1983,14 +1854,13 @@ mod tests {
         };
         let start = Instant::now();
         let mut at = start;
-        // Each look comes AGREE after the one before unless it says otherwise.
+        // Samples are spaced by AGREE unless specified otherwise.
         let mut look = |observer: &mut Observer, status: &Status, usb: &Snapshot, wait| {
             at += wait;
             observer.sample(status, usb, at)
         };
         let status = attached([Some(3), None, None, None, None]);
         assert_eq!(look(&mut observer, &status, &usb, AGREE)[0], None);
-        // Looks that follow each other closely are one look.
         assert_eq!(look(&mut observer, &status, &usb, AGREE / 2)[0], None);
         assert_eq!(
             observer.settles_at(),
@@ -2003,8 +1873,7 @@ mod tests {
         );
         assert_eq!(observer.settles_at(), None);
 
-        // The target reattaches. The USB tree still lists the mode it left,
-        // which says nothing about the new attachment.
+        // The OS can still list a detached target after the hub reports its replacement.
         let status = attached([Some(5), None, None, None, None]);
         assert_eq!(look(&mut observer, &status, &usb, AGREE)[0], None);
         usb.ports[0].devices[0] = device(one, 0x05ac, 0x1227, Some(42));
@@ -2025,7 +1894,6 @@ mod tests {
                 }
             ))
         );
-        // An empty connector is not reported.
         let status = attached([None; PORT_COUNT]);
         assert_eq!(
             look(&mut observer, &status, &usb, AGREE),
@@ -2089,13 +1957,11 @@ mod tests {
         let silent = seen(3, Usb::Absent);
         let looked = u64::from(IDENTIFY_MS);
         assert!(presentable(&neo, silent, looked, false, None));
-        // The Neo's other port lists what an M5's does there.
+        // The Neo's other connector advertises the same actions as the M5's.
         let other = listed(&[0x4606, 0x0106, 0x0105, 0x0303, 0x0803, 0x0809, 0x0103]);
         assert!(!presentable(&other, silent, looked, false, None));
-        // Once per attachment.
         assert!(!presentable(&neo, silent, looked, false, Some(3)));
         assert!(presentable(&neo, silent, looked, false, Some(2)));
-        // After the host's first look, and only while its USB shows nothing.
         assert!(!presentable(&neo, silent, looked - 1, false, None));
         let booted = seen(3, Usb::Apple(AppleMode::Booted));
         assert!(!presentable(&neo, booted, looked, false, None));
@@ -2106,7 +1972,6 @@ mod tests {
             false,
             None
         ));
-        // A job or an image fetch, a request or a restore holds the port.
         assert!(!presentable(&neo, silent, looked, true, None));
         let mut requested = neo;
         requested.request = Some(iasis_protocol::Request {
@@ -2124,8 +1989,8 @@ mod tests {
         let mut waiting = neo;
         waiting.state = PortState::Ready;
         assert!(!presentable(&waiting, silent, looked, false, None));
-        // An M1 and an M5 bring their own USB up; Debug USB hides an iPad's;
-        // a HomePod does not list Debug USB.
+        // Direct USB is available on the M1 and M5. Mapping Debug USB hides an iPad's normal
+        // USB interface.
         for ids in [
             &[
                 0x4606, 0x0606, 0x0206, 0x0301, 0x0306, 0x0106, 0x0105, 0x0303, 0x0803, 0x0809,

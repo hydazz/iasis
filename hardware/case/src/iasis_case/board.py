@@ -1,11 +1,7 @@
-"""The board as KiCad exports it: the PCB body and every part, by reference designator.
+"""Read KiCad STEP part references from XCAF instance names. A plain STEP import loses them.
 
-KiCad's STEP names each part instance after its reference; build123d's import_step keeps
-only product names, so this walks the XCAF document itself.
-
-Board coordinates: origin at the centre of the outline on the bottom face, +x to the
-right, +y to the rear (away from the target ports), +z up through the parts.
-"""
+The origin is the centre of the board underside. X increases to the right, Y toward
+the rear and Z toward the components."""
 
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -40,12 +36,12 @@ class Board:
         return self.body.bounding_box().size
 
     def outline(self) -> Face:
-        """The outline as a face on the board's bottom plane, holes left out."""
+        """Outer face of the PCB underside, excluding holes."""
         bottom = min(self.body.faces().filter_by(GeomType.PLANE), key=lambda f: f.center().Z)
         return Face(bottom.outer_wire())
 
     def holes(self, diameter: float, tol: float = 0.02) -> list[Vector]:
-        """Centres of the through holes of one drill size, on the bottom plane."""
+        """Hole centres on the underside for the given finished diameter."""
         found: list[Vector] = []
         for face in self.body.faces().filter_by(GeomType.CYLINDER):
             radius, axis = face.radius, face.axis_of_rotation
@@ -58,8 +54,7 @@ class Board:
         return sorted(found, key=lambda v: (round(v.Y, 3), v.X))
 
     def box(self, ref: str, exact: bool = True) -> BoundBox:
-        """A part's bounding box. The exact one is slow on spline-heavy models; the rough one
-        is never smaller than the part, and a few models overshoot it by about 1.5 mm."""
+        """Rough bounds include the whole part and can overestimate by 1.5 mm."""
         if (ref, exact) not in self._boxes:
             self._boxes[ref, exact] = self.parts[ref].bounding_box(optimal=exact)
         return self._boxes[ref, exact]
@@ -71,8 +66,7 @@ def load(step: Path) -> Board:
     body = None
     for component in _children(tool, _first_root(tool)):
         solids = list(_solids(tool, component, TopLoc_Location()))
-        # Part instances carry the reference; the PCB body's instance is unnamed and goes by
-        # its product name, <board>_PCB.
+        # KiCad names component instances by reference and the unnamed PCB by product.
         if _name(_referred(tool, component)).endswith("_PCB"):
             body = solids[0]
         else:
@@ -94,10 +88,9 @@ def export_assembly(
     out: Path,
     attach: list[tuple[Path, Location]] | None = None,
 ) -> None:
-    """Write the board's own STEP with extra shapes (in board coordinates) added to it, and
-    other KiCad STEPs placed under it (locations in the board STEP's coordinates).
-    Re-reading the exports keeps KiCad's shared part definitions; a STEP rebuilt from the
-    loaded solids comes out about eight times larger."""
+    """Add shapes in board coordinates and attached boards in STEP coordinates.
+
+    Keep the original STEP product definitions so repeated components share one shape."""
     doc, tool = _read(board.step)
     root = _first_root(tool)
     for step, location in attach or []:
@@ -113,7 +106,7 @@ def export_assembly(
         TDataStd_Name.Set_s(label, TCollection_ExtendedString(shape.label))
         tool.AddComponent(root, label, TopLoc_Location())
     tool.UpdateAssemblies()
-    Interface_Static.SetIVal_s("write.surfacecurve.mode", 0)  # no pcurves: under half the size
+    Interface_Static.SetIVal_s("write.surfacecurve.mode", 0)  # omit pcurves to halve file size
     writer = STEPCAFControl_Writer()
     writer.Transfer(doc, STEPControl_AsIs)
     if writer.Write(str(out)) != 1:
@@ -158,7 +151,7 @@ def _name(label: TDF_Label) -> str:
 
 
 def _solids(tool: XCAFDoc_ShapeTool, label: TDF_Label, loc: TopLoc_Location) -> Iterator[Shape]:
-    """Solids under a label, located; models without solids give their shells instead."""
+    """Apply instance locations to each solid. Some models contain only shells."""
     if tool.IsReference_s(label):
         yield from _solids(tool, _referred(tool, label), loc.Multiplied(tool.GetLocation_s(label)))
     elif tool.IsAssembly_s(label):

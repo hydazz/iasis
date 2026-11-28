@@ -1,4 +1,4 @@
-"""Screw joints, locating pegs and OLED mounts, in assembled coordinates."""
+"""Case fasteners, locating pegs and screen mounts in assembly coordinates."""
 
 from dataclasses import dataclass
 from functools import cached_property
@@ -35,7 +35,7 @@ BASE = (Align.CENTER, Align.CENTER, Align.MIN)
 class Fastener:
     x: float
     y: float
-    bearing: float  # under-head face; screw points toward +Z
+    bearing: float  # underside of the head, screw pointing toward +Z
     length: float
     angle: float  # nut-loading direction, measured from +X
     nut_clearance: float = NUT_CLEARANCE  # total across-flats allowance
@@ -88,9 +88,7 @@ class Fastener:
 
     @cached_property
     def receiver_cut(self) -> Part:
-        # Face-down printing bridges the nut slot before closing around the screw.
-        # The long opening anchors both ends of that first bridge; a round bore
-        # would start with a floating inner perimeter.
+        # Both ends of the first bridge must land on the nut slot before the bore turns round.
         passage = Pos(self.x, self.y, self.bearing - 0.1) * Box(
             SCREW_CLEAR, SCREW_CLEAR, self.nut_z - self.bearing + 0.2, align=BASE
         )
@@ -157,7 +155,7 @@ class DisplayMount:
         post = Pos(0, 0, self.face) * Cylinder(
             self.post_d / 2, self.roof - self.face + 0.5, align=BASE
         )
-        # The wide root stays above the glass; the post is rigid, not a spring.
+        # The rigid post widens above the glass.
         post += Pos(0, 0, self.roof - 0.3) * Cone(self.post_d / 2, 3.1, 0.3, align=BASE)
         return [
             cast(Part, Pos(x, y, 0) * post - pilot)
@@ -166,7 +164,7 @@ class DisplayMount:
 
     @cached_property
     def pin(self) -> Part:
-        """Printed head-down; the head seats against the actual PCB thickness."""
+        """The pin prints head-down and seats against the module PCB."""
         length = self.thickness + self.embed
         head = Cylinder(self.head_d / 2, self.head_h, align=BASE)
         stem = Pos(0, 0, self.head_h) * Cylinder(self.pin_d / 2, length - 0.4, align=BASE)

@@ -3,7 +3,7 @@
 	(generator "eeschema")
 	(generator_version "10.0")
 	(paper "A3")
-	(title_block (title "5 V supply — SIDE_BUS buck to 5 V") (date "2026-10-24") (rev "${VERSION}"))
+	(title_block (title "SIDE_BUS to 5 V converter") (date "2026-10-24") (rev "${VERSION}"))
 	(uuid "9c89e7f5-cb6e-4c81-9bd6-4838b74e6a13")
 	(lib_symbols  
 	
@@ -3448,7 +3448,7 @@
 (label "BUCK_SW" (at 172.72 63.5 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "f4e8ece1-1a31-4ee5-92d2-d2811b66ab53"))
 (label "BUCK_FB" (at 190.5 93.98 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "aac0689c-b0f7-449b-b80c-43137ff9494c"))
 (no_connect (at 160.02 88.9) (uuid "9ff80cd9-0c2e-4eae-997c-3310079851b9"))
-(text "5 V supply — SIDE_BUS buck to 5 V" (exclude_from_sim no) (at 25.4 20.32 0) (effects (font (size 2.54 2.54) (bold yes)) (justify left top)) (uuid "baf1a3bf-30fd-4fe6-9e12-93065d4e37d1"))
-(text "5.115 V from VFB 1.0 V, 0.1% divider; RT on VCC sets 400 kHz" (exclude_from_sim no) (at 187.96 116.84 0) (effects (font (size 1.27 1.27)) (justify left top)) (uuid "76030417-f5cd-448c-88d5-7f4251cd92f5"))
+(text "SIDE_BUS to 5 V converter" (exclude_from_sim no) (at 25.4 20.32 0) (effects (font (size 2.54 2.54) (bold yes)) (justify left top)) (uuid "baf1a3bf-30fd-4fe6-9e12-93065d4e37d1"))
+(text "A 0.1% divider sets 5.115 V from 1.0 V feedback. RT on VCC selects 400 kHz." (exclude_from_sim no) (at 187.96 116.84 0) (effects (font (size 1.27 1.27)) (justify left top)) (uuid "76030417-f5cd-448c-88d5-7f4251cd92f5"))
 (embedded_fonts no)
 )

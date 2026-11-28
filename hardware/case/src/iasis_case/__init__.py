@@ -1,1 +1,1 @@
-"""Iasis enclosure geometry, exports and fit checks."""
+"""Printed case for the Iasis hub."""

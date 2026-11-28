@@ -1974,7 +1974,7 @@
 			(embedded_fonts no)
 		)
 	)
-	(text "J1132 is the 3.3 V UART log output: NC / GND / TX solder pads.\nPower the board from its host port before using UART;\ndo not connect an adapter supply."
+	(text "J1132 carries 3.3 V UART logs (NC / GND / TX).\nPower the board through the host port. Leave the adapter supply disconnected."
 		(exclude_from_sim no)
 		(at 177.8 147.32 0)
 		(effects
@@ -1985,7 +1985,7 @@
 		)
 		(uuid "5f88d2e0-5163-46c0-906b-ca648ac59e9b")
 	)
-	(text "MUX_RUN is held low until firmware releases the mux.\nPhysical RESET also deselects every mux channel.\nExpander reset remains independent on GPIO32."
+	(text "Firmware releases MUX_RUN after reset. Physical RESET deselects all channels.\nGPIO32 resets the expander independently."
 		(exclude_from_sim no)
 		(at 25.4 180.34 0)
 		(effects
@@ -2008,7 +2008,7 @@
 		)
 		(uuid "b7d13560-3157-4ad2-9655-434e6e5d6ef7")
 	)
-	(text "I2C mux address 0x70; select one channel at a time. Channels 0-4 are targets 1-5; channel 5 is the host CC controller.\nChannel 6 reaches the hub strap/status pins without pull-ups; autonomous ROM boot takes priority.\nChannel 7 is the charging-input control and optional display bus."
+	(text "Select 1 channel at a time on the 0x70 I2C mux. Channels 0–4 serve targets 1–5. Channel 5 serves host CC.\nChannel 6 connects to the hub straps without pull-ups so the hub can boot from ROM.\nChannel 7 serves the charging input and optional screen."
 		(exclude_from_sim no)
 		(at 25.4 30.48 0)
 		(effects

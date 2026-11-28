@@ -1,4 +1,4 @@
-//! Hub settings in the last two sectors of flash.
+//! Persistent hub settings in the last 2 flash sectors.
 
 use embedded_storage::nor_flash::NorFlash;
 use iasis_protocol::{BRIGHTNESS_MAX, BRIGHTNESS_MIN, Setting, Settings};
@@ -6,14 +6,11 @@ use iasis_protocol::{BRIGHTNESS_MAX, BRIGHTNESS_MIN, Setting, Settings};
 const RECORD: usize = 32;
 const BLANK: [u8; RECORD] = [0xff; RECORD];
 const MAGIC: [u8; 4] = *b"ISB2";
-/// CRC-32/ISCSI, the digest postcard documents for its trailing checksum.
 const CRC: crc::Crc<u32> = crc::Crc::<u32>::new(&crc::CRC_32_ISCSI);
 
 fn encode(sequence: u32, settings: Settings) -> [u8; RECORD] {
     let mut data = BLANK;
     data[..4].copy_from_slice(&MAGIC);
-    // The sequence, the name's length and up to 16 ASCII bytes, the
-    // brightness and the checksum fit in the rest.
     postcard::to_slice_crc32(&(sequence, settings), &mut data[4..], CRC.digest()).unwrap();
     data
 }
@@ -78,8 +75,8 @@ impl<F: NorFlash> Store<F> {
         self.used == [Self::SLOTS; 2]
     }
 
-    /// The latest complete record always remains in the other sector.
-    /// Only call while the ports have no power or PD deadlines to service.
+    /// Erase only while ports are idle. The other sector must still hold the latest
+    /// complete record.
     pub fn reclaim(&mut self) -> Result<(), F::Error> {
         let stale = 1 - self.latest_sector;
         if self.used[stale] == 0 {
@@ -91,7 +88,7 @@ impl<F: NorFlash> Store<F> {
         Ok(())
     }
 
-    /// A successful change is durable. Live saves never erase.
+    /// A successful save survives reset. Erases wait until ports are idle.
     pub fn save(&mut self, change: Setting) -> bool {
         let mut settings = self.settings;
         match change {
@@ -138,7 +135,6 @@ mod tests {
     use embedded_storage::nor_flash::{ErrorType, NorFlashErrorKind, ReadNorFlash};
     use iasis_protocol::HubName;
 
-    // Two slots per sector exercise rollover without hundreds of writes.
     const SECTOR: usize = 2 * RECORD;
 
     #[derive(Clone)]
@@ -257,9 +253,8 @@ mod tests {
         let mut store = Store::open(Flash::default()).unwrap();
         assert!(store.save(Setting::Brightness(20)));
         assert!(store.save(Setting::Brightness(30)));
-        // The first write in the next sector never authorises erasing the
-        // old one until its complete record reads back. Past its checksum a
-        // record is blank, so it is complete once the checksum is written.
+        // A partial record counts as written only once its checksum is present. The rest of
+        // the slot stays erased.
         let record = encode(
             store.sequence + 1,
             Settings {

@@ -1,8 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// Iasis lives in the menu bar. While one of its windows is open it is also
-/// an ordinary app, with a Dock icon and a menu bar of its own.
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var openWindow: OpenWindowAction?
     private var showDevicesOnActivation = false
@@ -34,21 +32,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_: Notification) {
-        // Open at Login owns startup when macOS reopens the previous session.
+        // Session restoration would bypass the Open at Login setting.
         NSApp.disableRelaunchOnLogin()
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.willCloseNotification] {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
-                // A closing window is still on screen while it says so.
+                // AppKit still counts the window as visible during willClose.
                 Task { @MainActor in Self.followWindows() }
             })
         }
-        // Opened at login, the app stays in the menu bar. Only the open
-        // event, current here and not when the scenes are built, says so.
+        // Only the launch event distinguishes a login item from a manual launch.
         let event = NSAppleEventManager.shared().currentAppleEvent
         if event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue != keyAELaunchedAsLogInItem {
             openWindow?(id: DevicesView.windowID)
         }
-        // The window shown at launch opens before the app is active.
+        // The first window can open before the app becomes active.
         Task { Self.followWindows() }
         if BundledAgent.isBundled {
             BundledAgent.register()
@@ -59,7 +56,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         false
     }
 
-    /// Opening the app again, from Finder or the Dock, shows its window.
     func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool {
         guard !Self.hasOpenWindow else { return true }
         openWindow?(id: DevicesView.windowID)
@@ -79,7 +75,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if open {
             NSApp.activate()
         } else {
-            // Leave the front to whichever app had it before.
             NSApp.deactivate()
         }
     }

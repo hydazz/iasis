@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// The actions in the Device menu and a row's context menu.
 struct DeviceActionButtons: View {
     let browser: DeviceBrowser?
     var contextSelection: Set<Device.ID>?
@@ -55,7 +54,6 @@ enum DeviceSymbol {
     static let download = "arrow.down.circle"
     static let unknown = "questionmark.square.dashed"
 
-    /// The symbol for images of a system, by the name the agent gives it.
     static func system(_ name: String) -> String {
         switch name {
         case "macOS": "laptopcomputer"
@@ -69,7 +67,6 @@ enum DeviceSymbol {
         }
     }
 
-    /// The symbol for a device of this name.
     static func kind(of name: String) -> String {
         let name = name.lowercased()
         let kinds = [

@@ -2,16 +2,16 @@
 
 Third-party CAD models keep their original ownership and terms. Downloaded models are unmodified except for filenames.
 
-## Raspberry Pi models
+## Raspberry Pi Models
 
 - `RaspberryPi_CM5.step`: Raspberry Pi Compute Module 5 (CM5R5), Raspberry Pi Product Information Portal document RP-007222-DD-2.
 - `Amphenol_10164227-1001A1RLF.step`: Amphenol 10164227-1001A1RLF, from Raspberry Pi's CM5 IO board KiCad design files (`cm5io-KiCAD.zip`).
 
-## Manufacturer models
+## Manufacturer Models
 
 - `TE_1-2199230-4.step`: TE Connectivity customer view model CVM_1-2199230-4. The 1-2199230-5 fitted here differs only in gold thickness.
 
-## EasyEDA / LCSC models
+## EasyEDA / LCSC Models
 
 Retrieved by LCSC part number from the EasyEDA component API (`https://easyeda.com/api/products/<LCSC>/components`) and model server (`https://modules.easyeda.com/`).
 
@@ -22,7 +22,7 @@ Retrieved by LCSC part number from the EasyEDA component API (`https://easyeda.c
 | TI_RNH0030A.step | TI HD3SS3220RNHR | C165155 |
 | TI_RPH0016A.step | TI LM61480RPHR | C3198089 |
 
-## Generated geometry
+## Generated Geometry
 
 These are approximate bodies for fit and appearance, not manufacturer CAD.
 

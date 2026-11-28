@@ -3,7 +3,7 @@
 	(generator "eeschema")
 	(generator_version "10.0")
 	(paper "A3")
-	(title_block (title "NVMe — M.2 M-key socket and 3.3 V supply") (date "2026-10-24") (rev "${VERSION}"))
+	(title_block (title "M.2 NVMe socket and power") (date "2026-10-24") (rev "${VERSION}"))
 	(uuid "a95e2b08-e5a0-489e-9ccf-4a7f127c170e")
 	(lib_symbols      
 	
@@ -4884,10 +4884,10 @@
 (no_connect (at 355.6 162.56) (uuid "d89f7485-9649-4391-83db-6f15a7f4745a"))
 (no_connect (at 355.6 172.72) (uuid "730aeb19-4f3b-40da-9e3d-5629afbcea93"))
 (no_connect (at 355.6 180.34) (uuid "e9190db4-8f08-4c9b-99f4-0ccd39f4bb24"))
-(text "NVMe — M.2 M-key socket and 3.3 V supply" (exclude_from_sim no) (at 25.4 20.32 0) (effects (font (size 2.54 2.54) (bold yes)) (justify left top)) (uuid "6130eea5-3ebf-487a-b7b4-15db9748330c"))
+(text "M.2 NVMe socket and power" (exclude_from_sim no) (at 25.4 20.32 0) (effects (font (size 2.54 2.54) (bold yes)) (justify left top)) (uuid "6130eea5-3ebf-487a-b7b4-15db9748330c"))
 (text "3.3 V supply" (exclude_from_sim no) (at 25.4 45.72 0) (effects (font (size 1.778 1.778) (bold yes)) (justify left top)) (uuid "94e6d9ea-bfee-4b3e-a32a-950b37ca329c"))
 (text "M.2 M-key socket" (exclude_from_sim no) (at 312.42 88.9 0) (effects (font (size 1.778 1.778) (bold yes)) (justify left top)) (uuid "60cf8893-7f97-44c6-acd0-723a5879485d"))
 (text "3.33 V from VFB 0.6 V" (exclude_from_sim no) (at 137.16 101.6 0) (effects (font (size 1.27 1.27)) (justify left top)) (uuid "76bc9425-2c6f-41e8-9d0c-beeaa52b5089"))
-(text "PCIE_PWR_EN switches the socket supply; R703 keeps it off until the CM5 drives it.\nLane 0 runs at spec polarity; standoffs H701, H702 and H703 take 2280, 2230 and 2242 drives." (exclude_from_sim no) (at 25.4 254 0) (effects (font (size 1.27 1.27)) (justify left top)) (uuid "56c3b331-3e98-4a9a-b512-5cfa38701ddb"))
+(text "R703 holds socket power off until the CM5 asserts PCIE_PWR_EN. Lane 0 uses standard polarity.\nStandoffs H701, H702 and H703 fit 2280, 2230 and 2242 drives respectively." (exclude_from_sim no) (at 25.4 254 0) (effects (font (size 1.27 1.27)) (justify left top)) (uuid "56c3b331-3e98-4a9a-b512-5cfa38701ddb"))
 (embedded_fonts no)
 )

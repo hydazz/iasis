@@ -62,7 +62,7 @@ impl Session {
         }
         ensure!(
             matches_string(state.0, c"Activated") || matches_string(state.0, c"FactoryActivated"),
-            Unconfirmed("The device has not confirmed its activation state.")
+            Unconfirmed("The device hasn't confirmed whether it's activated.")
         );
         Ok(true)
     }
@@ -155,7 +155,7 @@ impl Session {
             .trim();
         ensure!(
             content_type != "application/x-buddyml",
-            OnDevice("Continue activation on the device.")
+            OnDevice("Finish activation in Setup Assistant on the device.")
         );
         ensure!(
             matches!(

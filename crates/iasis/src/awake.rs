@@ -1,24 +1,19 @@
-//! Keeping the host out of idle sleep through work that a sleep would break:
-//! a restore, the preparation of a batch and a hub update. The display may
-//! still sleep and the session lock.
+//! Prevent idle sleep during a restore or firmware update. The display may still sleep.
 
 use std::marker::PhantomData;
 
-/// Holds the host out of idle sleep until dropped. Windows keeps the request
-/// per thread, so a hold stays on the thread that took it.
+/// Release on drop. Windows sleep requests belong to the thread that acquired them.
 pub(crate) struct Awake {
     _held: Option<keepawake::KeepAwake>,
     _thread: PhantomData<*const ()>,
 }
 
-/// Keep the host awake for `reason`, which the system's power tools list.
-/// When the system refuses, the work goes ahead without the hold.
+/// A refused power assertion leaves the operation running.
 pub(crate) fn hold(reason: &str) -> Awake {
     let held = keepawake::Builder::default()
         .idle(true)
-        // A desktop's automatic suspend reaches logind as the user's request,
-        // which only a sleep lock refuses. Elsewhere this would also keep the
-        // host running through a sleep the user asks for.
+        // Desktop suspend requests reach logind as user requests and require a blocking sleep
+        // inhibitor.
         .sleep(cfg!(target_os = "linux"))
         .reason(reason)
         .app_name("Iasis")

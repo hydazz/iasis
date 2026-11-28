@@ -10,7 +10,7 @@ use usbpd::{
 
 const MAX_OBJECTS: usize = 7;
 
-// CH224Q §5.2.3 register 0x0a. The bus switch cannot run the board from 5 V.
+// CH224Q §5.2.3 defines register 0x0a. A 5 V input cannot turn on the board's bus switch.
 const FIXED_MV: [u16; 5] = [5000, 9000, 12_000, 15_000, 20_000];
 const SPR_TRANSITION_MS: u64 = 550;
 
@@ -42,8 +42,8 @@ impl Gear {
 
     pub fn budget_mv(self, measured_mv: u32) -> Option<u32> {
         let source = supply_window(self.pdo_mv);
-        // This ADC is on the protected bus. The input cable may drop 750 mV
-        // and the board's modeled 60 mΩ path carries the contract current.
+        // The ADC is downstream of the input cable and board. Allow 750 mV cable drop plus
+        // the drop across the board's modeled 60 mΩ path.
         let board_drop_mv = (u32::from(self.current_50ma) * 50 * 60).div_ceil(1000);
         let low = (source.start() - 750 - board_drop_mv).max(u32::from(MIN_BUS_MV));
         let high = (*source.end()).min(*supply_window(MAX_BRICK_MV).end());
@@ -66,25 +66,21 @@ fn in_range(nominal: u16, measured: u32) -> bool {
     (nominal * 95 / 100..=nominal * 105 / 100).contains(&measured)
 }
 
-/// Maximum nominal voltage on the Rev A charging input.
 pub const MAX_BRICK_MV: u16 = 20_000;
 /// Lowest protected bus voltage used to qualify any charging gear.
 pub const MIN_BUS_MV: u16 = 7000;
 
-/// Input voltages of a fixed supply at `nominal_mv`: 5% regulation, and 0.5 V
-/// beyond it while the supply answers a load step (USB PD vSrcNew, vSrcValid).
-/// A port lowering its output returns charge to the input, which the supply
-/// cannot absorb.
+/// USB PD vSrcNew allows 5% supply tolerance. vSrcValid allows another 0.5 V during a load
+/// step. Forced PWM can return energy to an input supply that cannot sink it.
 pub fn supply_window(nominal_mv: u16) -> core::ops::RangeInclusive<u32> {
     let nominal = u32::from(nominal_mv);
     nominal * 95 / 100 - 500..=nominal * 105 / 100 + 500
 }
 
 pub struct Capabilities {
-    /// The objects as the brick sent them, for the hub's status.
     pub pdos: [u32; MAX_OBJECTS],
     gears: [Option<Gear>; FIXED_MV.len()],
-    /// The brick's 5 V supply declares unconstrained power.
+    /// Unconstrained Power bit in the first fixed PDO.
     pub unconstrained: bool,
 }
 
@@ -108,7 +104,8 @@ impl Capabilities {
             if let PowerDataObject::FixedSupply(supply) = parse_raw_pdo(*dest)
                 && let Some(gear) = Gear::from_fixed(supply)
             {
-                // A selector cannot distinguish two PDOs for the same gear.
+                // The CH224Q selector specifies voltage only. Duplicate voltages make the
+                // current limit ambiguous.
                 if gears[usize::from(gear.selector)].replace(gear).is_some() {
                     return None;
                 }
@@ -125,9 +122,8 @@ impl Capabilities {
         })
     }
 
-    /// While the input switch is open the bus ADC cannot identify a gear.
-    /// Any supported fixed gear that could power the logic mux must cover
-    /// its presence load. A 5 V input cannot turn on the bus switch.
+    /// An open input switch hides the negotiated voltage from the ADC. Budget the shared
+    /// presence load against the least capable eligible input.
     pub fn presence_budget_mw(&self, current: u8) -> Option<u32> {
         let mut budget = None;
         for gear in self.gears[1..].iter().flatten() {
@@ -209,8 +205,8 @@ impl Selection {
             .flatten()
             .copied()
             .filter(|g| measured_mv.and_then(|mv| g.budget_mv(mv)).is_some());
-        // The same voltage may fit two gears once cable drop and supply
-        // transients are included. It cannot establish which one is active.
+        // Cable drop and transient tolerances can overlap. A reading in 2 windows cannot
+        // identify the active profile.
         let observed = possible.next().filter(|_| possible.next().is_none());
         if unloaded
             && (self.requested_mv != best.nominal_mv()
@@ -221,8 +217,7 @@ impl Selection {
         if self.settling(now_ms) {
             return Action::Wait;
         }
-        // With an active host-powered target or retained side feed, qualify the
-        // inherited gear until all outputs are off and the input can switch.
+        // Keep the existing input voltage while target or CM5 power depends on it.
         match observed {
             Some(g) if self.requested_mv == 0 || self.requested_mv == g.nominal_mv() => {
                 Action::Confirm(g)

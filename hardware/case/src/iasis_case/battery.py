@@ -1,4 +1,4 @@
-"""SC1163 RTC battery seat and lead space beneath the CM5 carrier."""
+"""SC1163 battery pocket and cable clearance under the carrier."""
 
 from dataclasses import dataclass
 from functools import cached_property
@@ -8,8 +8,8 @@ from build123d import Align, Box, Circle, Compound, Part, Pos, RectangleRounded,
 from .side import SIDE, Pair
 
 BASE = (Align.CENTER, Align.CENTER, Align.MIN)
-# Joy-IT RB-RTC-BAT (SC1163's EAN): 20 x 30 x 3 mm, approximately 100 mm leads.
-# The fit envelope includes wrap/adhesive allowance; these are not supplier maxima.
+# Joy-IT lists the RB-RTC-BAT (SC1163 EAN) at 20 × 30 × 3 mm with leads about 100 mm long.
+# The model adds clearance for wrapping and adhesive.
 PACK = (20.8, 30.8, 3.5)
 POCKET_DEPTH = 1.0
 LEAD_MIN = 90.0
@@ -67,7 +67,6 @@ class Battery:
 
     @cached_property
     def plug(self) -> Part:
-        # Reserve the flanged SH housing above the header, including its exposed top.
         body = Pos(self.plug_x, self.plug_y, self.plug_bottom) * Box(2.8, 5, PLUG_OVER, align=BASE)
         body.label = "RTC plug clearance"
         return body
@@ -89,7 +88,7 @@ class Battery:
 
     @cached_property
     def lead(self) -> Compound:
-        # Paired wires lie side by side along Y at the seam, only one wire wide across it.
+        # The wires lie side by side along Y. The gap needs to clear 1 wire diameter.
         pieces = []
         for (x0, y0), (x1, y1) in zip(self.path, self.path[1:]):
             pieces.append(

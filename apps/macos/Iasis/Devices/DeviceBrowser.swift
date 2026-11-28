@@ -1,8 +1,6 @@
 import Observation
 import SwiftUI
 
-/// The main window's selection and what it does with it, shared by the
-/// window's own controls and the Device menu.
 @Observable
 final class DeviceBrowser {
     let model: AgentModel
@@ -57,7 +55,6 @@ final class DeviceBrowser {
         devices(in: selection)
     }
 
-    /// A port leaves the selection once no device is on it.
     func keepPresentSelection() {
         let present = Set(model.state?.devices.filter(\.isPresent).map(\.id) ?? [])
         if !selection.isSubset(of: present) {
@@ -65,12 +62,10 @@ final class DeviceBrowser {
         }
     }
 
-    /// What the host lacks for a selected device's restore.
     var lacking: AgentState.Prerequisite? {
         selected.lazy.compactMap(\.needs).first
     }
 
-    /// The one selected device.
     var inspected: Device? {
         let selected = selected
         return selected.count == 1 ? selected.first : nil

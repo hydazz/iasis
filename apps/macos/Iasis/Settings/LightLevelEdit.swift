@@ -1,4 +1,4 @@
-/// The watch can still have the previous hub reading after a save is acknowledged.
+/// Keep the submitted brightness visible until the watch stream catches up.
 struct LightLevelEdit {
     private var dragValue: Double?
     private(set) var submitted: Int?
