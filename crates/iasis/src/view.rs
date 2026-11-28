@@ -1,5 +1,4 @@
-//! Hub status, host USB observations and restore activity, as the agent
-//! shows them to clients.
+//! Combine firmware status, host USB observations and job state for clients.
 
 use iasis_api::{
     AppleUsb, Diagnostics, Hint, HubView, Job, Operation, Pool, PortPower, PortUsb, PortView,
@@ -18,17 +17,14 @@ use crate::{
     topology::{self, Snapshot, UsbDevice as Device},
 };
 
-/// A new attachment is shown as being identified for this long.
 pub(crate) const IDENTIFYING_MS: u64 = 12_000;
 
-/// What the host brings to a hub's targets: their names.
 #[derive(Clone, Copy)]
 pub(crate) struct Host<'a> {
     pub store: &'a Store,
     pub models: &'a Models,
 }
 
-/// The hub as its status shows it, before its host adds what it sees.
 pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
     let restore = status.gesture_mask(iasis_protocol::Gesture::Restore);
     HubView {
@@ -80,7 +76,6 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
                         .error
                         .map(|error| error.text().to_owned())
                         .or_else(|| (state.state == PortState::Fault).then(|| "Port fault".into())),
-                    // What the host finds on the port decides these.
                     dfu: false,
                     advance_setup: false,
                     reboot: false,
@@ -109,8 +104,7 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
     }
 }
 
-/// Add what the hub's host sees on its ports: link speeds, verified
-/// identities, the targets' names and what can be done with them now.
+/// Match host identities and available actions to the physical port.
 pub(crate) fn describe_devices(
     view: &mut HubView,
     serial: u64,
@@ -138,7 +132,6 @@ pub(crate) fn describe_devices(
         }
         // A different USB target can arrive before the hub echoes the report.
         let ecid = seen.identity(slot.ecid).filter(|id| Some(*id) == slot.ecid);
-        // A target the host would restore but for what it lacks.
         if agreed {
             row.needs = actions.needs.map(|prerequisite| prerequisite.id);
         }
@@ -156,8 +149,7 @@ pub(crate) fn describe_devices(
     }
 }
 
-/// Name the device on the port from what this host knows of its ECID, then
-/// from what its USB says now.
+/// Prefer the saved identity for this ECID to the current USB product name.
 pub(crate) fn identify(
     row: &mut PortView,
     ecid: Option<u64>,
@@ -214,7 +206,7 @@ pub(crate) fn setup_ready(
         && models.supports_setup(seen.ecid, device)
 }
 
-/// Prefer a known model to the name the current USB device supplies.
+/// The same device can report a generic product name after changing USB mode.
 pub(crate) fn name(
     ecid: Option<u64>,
     live: Option<&Device>,
@@ -239,24 +231,18 @@ pub(crate) fn restore_power_warning(status: &Status) -> Option<&'static str> {
             .ports
             .iter()
             .any(|p| p.supply == iasis_protocol::Supply::HostPresence && p.occupied()))
-    .then_some("The shared host-power limiter is active.")
+    .then_some("The hub has reached its shared USB power limit. Connect a power supply to the hub or disconnect some devices.")
 }
 
-/// What the agent knows of a port beyond its row.
 pub(crate) struct Context {
-    /// Since the attachment or its USB identity last changed.
     pub identifying_ms: u64,
     pub uptime_ms: u64,
-    /// The port's operation is running.
     pub busy: bool,
-    /// The port holds its device while it restarts.
     pub restarting: bool,
 }
 
-/// What the port's row says beside the device: what the port is doing, or
-/// the next step it needs. A running operation shows its own progress. USB
-/// enumeration and a first identity read can take several seconds, and an
-/// attachment that stays silent can still acquire a name later.
+/// Show what the port is doing, or the next step it needs. Allow time for USB identification
+/// after attachment or restart.
 pub(crate) fn hint(row: &PortView, port: &PortStatus, context: &Context) -> Option<Hint> {
     if !row.enabled || row.fault.is_some() {
         return None;
@@ -314,7 +300,6 @@ pub(crate) fn hint(row: &PortView, port: &PortStatus, context: &Context) -> Opti
     .then_some(Hint::Unlock)
 }
 
-/// Show the host's job on the port, while it runs on the port's attachment.
 pub(crate) fn describe_job(row: &mut PortView, job: &PortJob) {
     if row.generation != job.generation || !row.occupied || row.fault.is_some() {
         return;
@@ -334,7 +319,6 @@ pub(crate) fn describe_job(row: &mut PortView, job: &PortJob) {
     }
 }
 
-/// What the hub's host reports on the port's USB.
 pub fn port_usb(port: &PortStatus) -> Option<Usb> {
     Some(match port.observed?.usb {
         iasis_protocol::Usb::Absent => Usb::Absent,
@@ -344,8 +328,6 @@ pub fn port_usb(port: &PortStatus) -> Option<Usb> {
     })
 }
 
-/// The hub's status and what the host finds on each port's USB, with the
-/// agent's reading of each port.
 pub(crate) fn diagnostics(serial: u64, status: Status, snapshot: &Snapshot) -> Diagnostics {
     let ports = snapshot
         .ports
@@ -361,7 +343,7 @@ pub(crate) fn diagnostics(serial: u64, status: Status, snapshot: &Snapshot) -> D
                     &status.ports[slot.port.index()],
                     crate::native::mux::missing_for,
                 );
-                // What the host lacks is not the hub's or the target's to say.
+                // Host prerequisites are reported separately from hardware faults.
                 match actions.needs {
                     Some(needs) => format!("{} {}", assessment.describe(), needs.reason),
                     None => assessment.describe(),
@@ -393,8 +375,7 @@ fn usb_device(device: &topology::UsbDevice) -> UsbDevice {
     }
 }
 
-/// The port's share of the external supply. A host-powered port can have
-/// a 0 mA PD contract for Apple signalling.
+/// PD contracts on host power can specify 0 mA while still allowing Apple signalling.
 fn port_power(port: &PortStatus) -> Option<PortPower> {
     if !port.occupied() || port.supply != iasis_protocol::Supply::Brick {
         return None;

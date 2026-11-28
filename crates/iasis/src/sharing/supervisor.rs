@@ -28,20 +28,13 @@ use crate::{
     watch::Watch,
 };
 
-/// A gateway says when it is ready. It is asked this often whether it has
-/// exited.
 const CHILD_HEALTH: Duration = Duration::from_secs(1);
-/// The host says when its networks change. While gateways are wanted they
-/// are read again this often regardless, for a change it did not announce.
+/// Periodic rescans cover network changes the OS did not announce.
 const REFRESH: Duration = Duration::from_secs(30);
-/// A gateway that failed, and networks that could not be read, are tried
-/// again after this long.
 const RETRY: Duration = Duration::from_secs(5);
 
-/// A hub, its port and where the target's network reaches the host.
 type Target = (u64, u8, Medium);
 
-/// What the gateways are built from, and what it was read for.
 struct Inputs {
     network_version: u64,
     targets: Vec<Target>,
@@ -100,7 +93,7 @@ impl Network {
                         u32::from(*candidate) & common != *network & common
                     })
             })
-            .context("no available USB subnet outside the host networks")
+            .context("No USB subnet available without overlapping the host's networks")
     }
 }
 
@@ -114,7 +107,6 @@ enum Gateway {
     },
     #[cfg(target_os = "linux")]
     Prepare(u64),
-    /// Frames to and from a running Mac behind Debug USB.
     #[cfg(target_os = "linux")]
     Tunnel {
         session: Arc<crate::tunnel::Session>,
@@ -180,10 +172,8 @@ impl Worker {
                 cmd.arg("tunnel")
                     .arg(subnet.to_string())
                     .arg(dns.to_string());
-                // The gateway takes its frames on descriptor 3. A copy made
-                // by dup2 is open across exec; one already at 3 must be
-                // made so.
-                // SAFETY: dup2 and fcntl are async-signal-safe.
+                // Pass the frame socket across exec as descriptor 3. If already at 3, clear
+                // close-on-exec explicitly. SAFETY: dup2 and fcntl are async-signal-safe.
                 unsafe {
                     cmd.pre_exec(move || {
                         let result = if fd == 3 {
@@ -206,7 +196,6 @@ impl Worker {
             .stderr(Stdio::piped())
             .spawn()
             .with_context(|| format!("starting {}", executable.display()))?;
-        // The gateway has its copy.
         #[cfg(target_os = "linux")]
         drop(frames);
         let stdout = child.stdout.take().unwrap();
@@ -284,8 +273,7 @@ impl Drop for Worker {
 }
 
 enum Service {
-    /// A gateway at work, with what stopped the attempt before it: a retry
-    /// shows that until it gets further.
+    /// Keep the last failure visible while a gateway is retrying.
     Running {
         worker: Worker,
         problem: Option<String>,
@@ -325,7 +313,6 @@ impl PortGateway {
         Self { gateway, service }
     }
 
-    /// When the gateway next needs looking at with nothing announced.
     fn due(&self) -> Option<Instant> {
         match &self.service {
             Service::Running { .. } => Some(Instant::now() + CHILD_HEALTH),
@@ -414,10 +401,8 @@ fn reconcile(
 }
 
 impl Sharing {
-    /// Keep a gateway on every target that wants one. The host's networks
-    /// and interfaces are read when the host announces a change to them or
-    /// the targets change; a gateway is looked at when it or a deadline
-    /// says so. With sharing off, nothing here runs until it is turned on.
+    /// Reconcile gateways with the current port and network state. With sharing disabled,
+    /// sleep until the preference changes.
     pub fn run(&self, attended: impl Fn() -> Vec<(u64, Arc<Link>)>) {
         let mut resolver = Resolver::new();
         let network_version = Arc::new(AtomicU64::new(0));

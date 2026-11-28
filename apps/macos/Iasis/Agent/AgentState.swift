@@ -1,22 +1,15 @@
 import Foundation
 
-/// The shapes follow the agent's socket in snake case, field for field.
-/// `crates/api/fixtures` holds the agent's example of every message, which
-/// these models read and write back unchanged.
 nonisolated struct AgentState: Codable, Equatable {
-    /// The agent's release version.
     var version: String
     var hubs: [Hub]
-    /// A submitting connection's results in target order, each null until it
-    /// has one. Absent on other connections.
+    /// Only the submitting connection receives these results, in target order. A nil entry is still pending.
     var submitted: [OperationRun?]?
     var images: ImageStore
     var sharing: Sharing
     var supervision: Supervision
-    /// What the host lacks that some of Iasis needs.
     var missing: [Prerequisite]
 
-    /// How many ports wait for the image being downloaded.
     var waitingForDownload: Int {
         guard let id = images.fetch?.id else { return 0 }
         return hubs.flatMap(\.ports).filter { $0.awaiting == id }.count
@@ -34,23 +27,21 @@ nonisolated struct AgentState: Codable, Equatable {
         var serial: String
         var name: String
         var session: UInt32?
-        /// The IasisOS version the hub runs; empty while it cannot be read.
+        /// Empty if the agent could not read the hub firmware version.
         var firmware: String
-        /// The IasisOS the agent carries, when the hub runs another.
+        /// Present when the bundled firmware differs from the installed version.
         var update: FirmwareUpdate?
         var upstreamMbps: Int?
         var supply: Supply
-        /// The power supply's pool for the targets, when there is a supply.
+        /// Available only with an external power supply.
         var pool: Pool?
         var restorePowerWarning: String?
-        /// A host holds the hub.
+        /// A host has claimed the hub.
         var host: Bool
-        /// The host takes restore requests for the hub.
+        /// The host accepts restore requests from the hub button.
         var restores: Bool
         var brightness: Int
         var ports: [Port]
-        /// Why the hub cannot be read, or why its last restore request came
-        /// to nothing.
         var notice: String?
 
         var id: String {
@@ -62,19 +53,14 @@ nonisolated struct AgentState: Codable, Equatable {
         }
     }
 
-    /// IasisOS the agent can write to a hub.
     struct FirmwareUpdate: Codable, Equatable {
         var version: String
-        /// The hub runs a build the agent cannot talk to, so it has no
-        /// ports until it takes this one.
+        /// The agent cannot use the ports until the hub installs this version.
         var required: Bool
     }
 
-    /// What powers the targets.
     enum Supply: String, Codable {
-        /// A USB-C power supply on the hub's power input.
         case brick
-        /// The host's USB port alone.
         case host
         case off
     }
@@ -83,23 +69,19 @@ nonisolated struct AgentState: Codable, Equatable {
         var number: Int
         var generation: UInt32
         var occupied: Bool
-        /// Held, with the identifiers below, while the device restarts.
+        /// The agent retains the name and identifiers across a device restart.
         var device: String?
-        /// The model identifier, such as Mac17,3.
         var model: String?
         var serial: String?
         var ecid: String?
-        /// What the hub's host finds on the port's USB.
         var usb: USB?
-        /// The Apple target's USB mode, when `usb` is `apple`.
         var mode: AppleMode?
         var light: Light
         var hint: Hint?
         var link: USBLink?
         var power: PortPower?
-        /// Power supply capacity committed to this port.
+        /// Reserved power, in milliwatts.
         var allocatedMw: Int
-        /// Why the port faulted, in the hub's words.
         var fault: String?
         var dfu: Bool
         var reboot: Bool
@@ -107,12 +89,10 @@ nonisolated struct AgentState: Codable, Equatable {
         var advanceSetup: Bool
         var enabled: Bool
         var job: Job?
-        /// The store's id for the image the port's restore waits for, while
-        /// it waits.
+        /// Image ID for a download blocking this port.
         var awaiting: String?
         var run: OperationRun?
-        /// The `id` of the missing prerequisite the target's restore waits
-        /// for.
+        /// ID of the missing host prerequisite for this restore.
         var needs: String?
 
         var id: Int {
@@ -121,16 +101,13 @@ nonisolated struct AgentState: Codable, Equatable {
     }
 
     enum USB: String, Codable {
-        /// Nothing enumerates.
         case absent
-        /// A device that is not an Apple target.
         case other
-        /// Several devices, so no single target can be named.
+        /// Multiple USB devices share the port.
         case ambiguous
         case apple
     }
 
-    /// What the port waits for or the device needs, most pressing first.
     enum Hint: String, Codable {
         case restarting
         case enteringDfu = "entering_dfu"
@@ -143,7 +120,6 @@ nonisolated struct AgentState: Codable, Equatable {
         case identifying
     }
 
-    /// Apple's names for a device's state, as Apple Configurator shows them.
     enum AppleMode: String, Codable {
         case dfu
         case portDfu = "port_dfu"
@@ -187,23 +163,17 @@ nonisolated struct AgentState: Codable, Equatable {
         }
     }
 
-    /// Software the host lacks or must fix, and what goes without it.
     struct Prerequisite: Codable, Equatable, Identifiable {
         var id: String
-        /// What to install or fix.
         var name: String
-        /// Where to get it; none when the reason says what to do.
         var url: String?
-        /// What can't be done without it, as a sentence.
         var reason: String
     }
 
-    /// The identity the host pairs with as supervisor, so supervised devices
-    /// that list its certificate don't ask for Trust.
     struct Supervision: Codable, Equatable {
-        /// The certificate's common name.
+        /// X.509 common name.
         var name: String?
-        /// The certificate in base64 DER.
+        /// Base64-encoded DER certificate.
         var certificate: String?
         var problem: String?
     }
@@ -230,7 +200,6 @@ nonisolated struct AgentState: Codable, Equatable {
         var percent: UInt8
     }
 
-    /// The port's light on the hub.
     struct Light: Codable, Equatable {
         var hue: Hue
         var pulse: Bool
@@ -300,35 +269,27 @@ nonisolated struct AgentState: Codable, Equatable {
         var build: String
     }
 
-    /// The store's archives: those it holds and those it is still to fetch.
     struct ImageStore: Codable, Equatable {
         var images: [Image]
         var fetch: Fetch?
 
-        /// The image being downloaded.
         var fetching: Image? {
             images.first { $0.id == fetch?.id }
         }
     }
 
-    /// One IPSW archive, in the store or wanted there.
     struct Image: Codable, Equatable, Identifiable {
-        /// The store's name for the archive, which requests use.
+        /// Archive name used in agent requests.
         var id: String
-        /// The system it installs, as Apple names it.
         var os: String
         var version: String
         var build: String
         var bytes: Int64
-        /// The models it restores, by name.
         var models: [String]
-        /// The archive is in the store.
         var ready: Bool
         var error: String?
-        /// The archive's file, once it is in the store.
         var path: String?
-
-        /// A restore is reading it, so the agent will not remove it.
+        /// True for catalog downloads, false for files imported by the user.
         var inUse: Bool
 
         var title: String {
@@ -336,25 +297,20 @@ nonisolated struct AgentState: Codable, Equatable {
         }
     }
 
-    /// What a restore would install on one target.
     struct Planned: Codable, Equatable {
         var hub: String
         var port: Int
-        /// Absent while the agent does not know the target's model.
+        /// Nil until the agent identifies the device model.
         var offer: Offer?
     }
 
-    /// What a restore of one device can install.
     struct Offer: Codable, Equatable {
-        /// The newest release Apple signs for the device.
+        /// Newest release that the catalog lists as signed for this model.
         var latest: Release?
-        /// The newest image in the store that restores it and that Apple
-        /// still signs.
+        /// Newest compatible local image eligible for this restore.
         var held: Release?
-        /// Why the catalog could not say what Apple signs.
         var problem: String?
 
-        /// The newest release, when the image in the store is an older one.
         var newer: Release? {
             guard let held, let latest else { return nil }
             let version = held.version.compare(latest.version, options: .numeric)
@@ -365,9 +321,7 @@ nonisolated struct AgentState: Codable, Equatable {
         }
     }
 
-    /// A system release, as an image in the store or as Apple signs it.
     struct Release: Codable, Equatable, Identifiable {
-        /// The system, as Apple names it.
         var os: String
         var version: String
         var build: String
@@ -382,7 +336,6 @@ nonisolated struct AgentState: Codable, Equatable {
         }
     }
 
-    /// A device model the catalog lists.
     struct CatalogModel: Codable, Equatable, Identifiable {
         var identifier: String
         var name: String
@@ -392,9 +345,7 @@ nonisolated struct AgentState: Codable, Equatable {
         }
     }
 
-    /// A download under way.
     struct Fetch: Codable, Equatable {
-        /// The image it becomes.
         var id: String
         var version: String
         var build: String
@@ -405,7 +356,6 @@ nonisolated struct AgentState: Codable, Equatable {
             bytes > 0 ? Double(done) / Double(bytes) : 0
         }
 
-        /// Whole percent, rounded down as the agent rounds a port's.
         var percent: Int64 {
             done * 100 / max(bytes, 1)
         }

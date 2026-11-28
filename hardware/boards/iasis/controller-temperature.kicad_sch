@@ -845,7 +845,7 @@
 		)
 		(uuid "a375a204-875b-430c-a2d5-d04f7f6ea9f4")
 	)
-	(text "10k NTC at 25°C; use the manufacturer resistance/temperature table.\nPlace one sensor in each converter zone, clear of inductor magnetic fields."
+	(text "Use the manufacturer's resistance/temperature table for the 10k NTCs (25 °C).\nPlace 1 sensor in each converter zone, clear of the inductors' magnetic fields."
 		(exclude_from_sim no)
 		(at 97.79 115.57 0)
 		(effects

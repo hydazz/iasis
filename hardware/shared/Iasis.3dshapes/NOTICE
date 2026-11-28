@@ -2,7 +2,7 @@
 
 This project includes third-party CAD models and locally generated geometry. Third-party models retain their original ownership and applicable licensing terms. Unless otherwise noted, downloaded models are unmodified except for filenames.
 
-## Generated geometry
+## Generated Geometry
 
 **PROD_PSTMAA666460.step**
 Approximate package geometry generated from page 3 of PROD Technology's PSTMAA666460-6R8MB specification (A2.0):
@@ -20,7 +20,7 @@ https://wmsc.lcsc.com/wmsc/upload/file/pdf/v2/lcsc/2311211629_chxunda-XDM200-2-1
 
 The model uses nominal dimensions: a 20.5 × 6.35 × 4 mm housing, 2 mm contact pitch and 3.1 mm solder tails. Contact openings and internal contact geometry are simplified. It is project-generated geometry, not manufacturer-supplied CAD.
 
-## EasyEDA / LCSC models
+## EasyEDA / LCSC Models
 
 The following models were retrieved using LCSC part numbers from the JLCEDA/EasyEDA Official Library (https://lceda.cn/ and https://easyeda.com), through its component API and model server:
 
@@ -44,11 +44,11 @@ Files are unmodified except for filenames. Applicable terms and redistribution r
 | TI_DRR0012G.step | TI LMR51450SDRRR | C6890985 |
 | HCTL_PZ200-2-10-W.step | HCTL PZ200-2-10-W | C2906016 |
 
-## Reference-design model
+## Reference-Design Model
 
 `SRP5030CC.stp` (Bourns SRP5030CC) comes from Raspberry Pi's published CM5 IO board design files (`cm5io-KiCAD.zip`). It is unmodified except for its filename and remains subject to its applicable terms.
 
-## MIT-licensed Raspberry Pi model
+## MIT-Licensed Raspberry Pi Model
 
 `rpi_rp2350b.step` is Raspberry Pi's RP2350B QFN-80 model, obtained from the RP2350B Minimal KiCad Design (RP-010329-CA-1), distributed under the MIT license.
 

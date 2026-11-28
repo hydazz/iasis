@@ -1,9 +1,4 @@
-//! The five target ports as USB Type-C sources.
-//!
-//! Each port runs one task: wait for a sink, debounce it, apply VBUS, then run
-//! [`usbpd`]'s source policy engine until the sink leaves. A port that fails
-//! returns through vSafe0V and tries again; repeated failures and protection
-//! trips hold it off until the sink is unplugged or the port is enabled.
+//! Per-port USB-C attachment, PD negotiation and fault recovery.
 
 use core::{cell::Cell, future::pending};
 
@@ -49,7 +44,7 @@ use crate::{
 
 /// tCCDebounce.
 const CC_DEBOUNCE: Duration = Duration::from_millis(150);
-/// Longest the discharge load is applied to VBUS the port does not drive.
+/// Bound discharge time on an externally driven connector.
 const BLEED: Duration = Duration::from_millis(500);
 /// tSRCDisconnect.
 const DISCONNECT: Duration = Duration::from_millis(10);
@@ -62,42 +57,36 @@ const SETTLE: Duration = Duration::from_millis(250);
 const STABLE: Duration = Duration::from_millis(10);
 /// tSrcRecover.
 const RECOVER: Duration = Duration::from_millis(700);
-/// VBUS may leave its window this long before the port gives up.
 const UNDERVOLTAGE: Duration = Duration::from_millis(20);
-/// A sink lowers its draw after PS_RDY. Its old limit, and the budget behind
-/// it, stay in force for this long.
+/// Retain the old current limit and its reservation while the sink reduces draw after
+/// PS_RDY.
 const SINK_SETTLE: Duration = Duration::from_millis(500);
 /// The TPS55288 output discharges before it restarts.
 const STAGE_REST: Duration = Duration::from_millis(250);
-/// New offers are sent once they have held, and the sink has been silent,
-/// for this long.
+/// Wait for a stable offer and a quiet sink before advertising changes.
 const OFFER_SETTLE: Duration = Duration::from_secs(1);
-/// A sink that has not answered Source_Capabilities this long after VBUS
-/// came up does not speak PD, so it has no Apple debug actions either. The
-/// engine keeps offering in case it was only slow.
+/// Treat an unanswered source offer as USB-only after this delay. Keep offering in case the
+/// sink is slow.
 const PD_SILENT: Duration = Duration::from_secs(1);
-/// Debug work waits for the sink to be silent this long. Apple sinks request
-/// again about 100 ms after PS_RDY; a sink's message cancels the work anyway.
+/// Apple sinks can request again about 100 ms after PS_RDY. Leave a quiet interval before
+/// Apple debug traffic.
 const DEBUG_QUIET: Duration = Duration::from_millis(300);
 const ACTION_ASK_SPACING: Duration = Duration::from_millis(250);
 
-/// The preferred supply while looking for a sink, and what this port can use.
 #[derive(Clone, Copy, Default, Eq, PartialEq)]
 pub struct Grant {
     pub supply: Supply,
     pub share: Share,
     pub input_mv: u16,
-    /// The brick declares unconstrained power, which the first offer repeats.
+    /// Propagate the charging supply's Unconstrained Power flag.
     pub unconstrained: bool,
 }
 
 impl Grant {
-    /// The port may power a target.
     fn admitted(self) -> bool {
         matches!(self.share, Share::Brick { .. } | Share::Presence)
     }
 
-    /// The brick share, the ceiling for the port's next advertisement.
     fn budget_mw(self) -> u32 {
         match self.share {
             Share::Brick { mw } => mw,
@@ -106,12 +95,10 @@ impl Grant {
     }
 }
 
-/// One conversion of a port's VBUS divider.
 #[derive(Clone, Copy)]
 struct Reading {
     mv: Option<u16>,
-    /// Counts the conversions, so a reading already seen is not taken for a
-    /// new one.
+    /// A new timestamp alone does not prove the ADC made a conversion.
     conversion: u32,
     at: Instant,
 }
@@ -126,12 +113,9 @@ impl Default for Reading {
     }
 }
 
-/// What an idle port's controller presents on CC.
 #[derive(Clone, Copy, PartialEq)]
 enum Watch {
-    /// Not set since the controller last reset or failed.
     Unset,
-    /// No termination.
     Released,
     /// Rp alternating between the lines until one shows Rd.
     Looking,
@@ -146,7 +130,6 @@ async fn until(deadline: Option<Instant>) {
     }
 }
 
-/// The earlier of two optional deadlines.
 fn sooner(next: &mut Option<Instant>, at: Instant) {
     *next = Some(next.map_or(at, |next| next.min(at)));
 }
@@ -155,7 +138,6 @@ fn sooner(next: &mut Option<Instant>, at: Instant) {
 struct Shared {
     status: Cell<PortStatus>,
     vbus: Cell<Reading>,
-    /// The supply and voltage the attachment should hold.
     expected: Cell<(Supply, u16)>,
     pins: Cell<Option<PortFaults>>,
     link: Cell<Option<Link>>,
@@ -165,19 +147,12 @@ struct Shared {
     rearm: Cell<bool>,
     withdrawn: Cell<bool>,
     feedback_deadline: Cell<u64>,
-    /// The host's view and its image fetch, with the attachment they
-    /// describe.
     report: Cell<Option<PortReport>>,
-    /// The target's ECID with the attachment it was read on.
+    /// Pair the ECID with the attachment generation on which it was observed.
     identity: Cell<Option<(u32, u64)>>,
     tracker: Cell<Tracker>,
-    /// Raised for the port's task by a grant, a command, a fault or a reading
-    /// that changes what it would do.
     wake: Signal<NoopRawMutex, ()>,
-    /// Raised for the PD policy when the offers may have changed.
     reoffer: Signal<NoopRawMutex, ()>,
-    /// Raised at every conversion, for a task following VBUS through a
-    /// transition.
     converted: Signal<NoopRawMutex, ()>,
 }
 
@@ -187,7 +162,6 @@ impl Shared {
         let restoring = status.restoring();
         change(&mut status);
         self.status.set(status);
-        // An active restore keeps its voltage, which decides the offers.
         if status.restoring() != restoring {
             self.reoffer.signal(());
         }
@@ -237,7 +211,6 @@ impl Shared {
     }
 }
 
-/// The hub's side of the ports: measurements in, grants in, status out.
 pub struct Ports {
     ports: [Shared; PORT_COUNT],
     last_offer_update: Cell<Instant>,
@@ -255,9 +228,8 @@ impl Ports {
         }
     }
 
-    /// Take one conversion of a port's VBUS, in millivolts, and the level
-    /// of its fault pins.
-    /// The port's task is woken only when they change what it would do.
+    /// Wake the port task only on a change of fault or voltage range. The transition
+    /// monitor needs every conversion.
     pub fn sample(&self, index: usize, vbus: Option<u16>, pins: PortFaults) {
         let port = &self.ports[index];
         let before = port.vbus.get();
@@ -281,7 +253,6 @@ impl Ports {
         }
     }
 
-    /// The hub's reading of each port's link, or `None` when it gave none.
     pub fn links(&self, links: Option<[Link; PORT_COUNT]>) {
         for (index, port) in self.ports.iter().enumerate() {
             port.link.set(links.map(|links| links[index]));
@@ -330,7 +301,7 @@ impl Ports {
         }
     }
 
-    /// No target is powered and a new attachment still has to debounce.
+    /// Flash erasure is safe before any port has entered its attachment debounce.
     pub fn idle(&self) -> bool {
         self.ports.iter().all(|port| {
             matches!(
@@ -340,8 +311,7 @@ impl Ports {
         })
     }
 
-    /// The host's allowance lapsed and the ports it powered are switched off.
-    /// Each attaches its target again once the hub has power for it.
+    /// Restart host-powered attachments after their current allowance expires.
     pub fn withdraw_host(&self) {
         for port in &self.ports {
             if port.status.get().supply == Supply::HostPresence {
@@ -351,9 +321,6 @@ impl Ports {
         }
     }
 
-    /// Take the host's newest report, forget its view once it has gone and
-    /// settle the requests the ports are waiting on. A report describes an
-    /// attachment; one for an earlier attachment says nothing about this one.
     pub fn host(&self, report: Option<HostReport>, present: bool, now: u64) {
         for (index, port) in self.ports.iter().enumerate() {
             let status = port.status.get();
@@ -365,9 +332,8 @@ impl Ports {
                     let ecid = entry.observed.identity(known);
                     port.identity
                         .set(ecid.map(|ecid| (status.generation, ecid)));
-                    // A target is on one connector. A cable that holds its
-                    // own attachment keeps the port occupied after its
-                    // device has moved.
+                    // An active cable can remain attached after its device moves. Only the
+                    // new connector should retain the ECID.
                     if let Some(ecid) = ecid.filter(|_| ecid != known) {
                         for other in &self.ports {
                             if !core::ptr::eq(other, port)
@@ -378,7 +344,6 @@ impl Ports {
                         }
                     }
                 }
-                // The session's entry for this attachment owns its job.
                 if let Some(entry) = entry
                     && status.state != PortState::Fault
                 {
@@ -388,7 +353,6 @@ impl Ports {
                     port.update(|status| status.restore = job);
                     if job.is_some() {
                         port.feedback_deadline.set(now + 5000);
-                        // The port's task watches for the job's reports to stop.
                         port.wake.signal(());
                     }
                 }
@@ -428,14 +392,12 @@ impl Ports {
             _ if status.generation != command.generation => {
                 CommandResult::Failed(CommandError::StaleAttachment)
             }
-            // A restore owns its target until it ends or the target leaves.
             _ if port.action.get().is_some() || status.pd_transition || status.restoring() => {
                 CommandResult::Failed(CommandError::Busy)
             }
             _ if !matches!(status.state, PortState::Ready | PortState::Contract) => {
                 CommandResult::Failed(CommandError::NotReady)
             }
-            // A target that does not list the action would not answer it.
             action if !status.offers(action) => CommandResult::Failed(match status.debug_actions {
                 DebugActions::Pending => CommandError::NotReady,
                 _ => CommandError::Unsupported,
@@ -451,7 +413,6 @@ impl Ports {
         port.snapshot()
     }
 
-    /// Run one port. `int` is its FUSB302 INT_N line.
     pub async fn run(&self, io: &SharedIo, index: usize, mut int: Input<'static>) -> ! {
         let port = Port {
             shared: &self.ports[index],
@@ -483,9 +444,8 @@ impl Ports {
             let Some((error, orientation)) = port.finish(outcome).await else {
                 continue;
             };
-            // A protection trip holds the port off at once and waits for a
-            // person. Other failures that keep recurring may be the supply's
-            // doing, so a new supply ends their hold.
+            // A new supply can clear repeated negotiation failures. A protection trip needs
+            // a physical disconnect or explicit re-enable.
             let protection = holds_off(error);
             if strikes.strike(now_ms()) || protection {
                 let supply = (!protection).then(|| match port.supply.get() {
@@ -499,7 +459,6 @@ impl Ports {
     }
 }
 
-/// Stop every port before the ROM bootloader takes the processor.
 pub async fn shutdown(io: &mut Io, brick: bool) {
     for index in 0..PORT_COUNT {
         io.controls.charge(index, false);
@@ -514,8 +473,7 @@ pub async fn shutdown(io: &mut Io, brick: bool) {
     }
 }
 
-/// Protection trips and hardware disagreements wait for a person. Protocol
-/// and voltage failures recover through vSafe0V.
+/// Hardware faults stay latched. Voltage, protocol and I²C failures retry after discharge.
 fn holds_off(error: PortError) -> bool {
     !matches!(
         error,
@@ -541,33 +499,27 @@ struct Port<'a> {
     io: &'a SharedIo,
     index: usize,
     phy: Phy<'a>,
-    /// Supply of the present attachment.
     supply: Cell<Supply>,
     contract: Cell<Option<Contract>>,
-    /// The contract whose current limit the converter enforces, and whose
-    /// cost the pool holds. It trails `contract` while a sink lowers its draw.
+    /// Keep enforcing and funding the old limit until the sink has reduced its draw.
     enforced: Cell<Contract>,
-    /// An accepted request and its RDO, reserved until PS_RDY.
+    /// Reserve the accepted request through PS_RDY.
     pending: Cell<Option<(Contract, FixedVariableSupply)>>,
-    /// A list of offers is out to the sink: its cost stays reserved.
+    /// An advertised list commits the port to any offer on it.
     offered: Cell<bool>,
-    /// A transmission went unanswered: without a contract, a sink without PD.
     unanswered: Cell<bool>,
-    /// A restore holds only its contract. The hold outlasts the restore until
-    /// the list the sink holds fits the port's grant, so the end of a restore
-    /// never reserves more than the pool has left.
+    /// Continue reserving only the contract after a restore until the old offer list fits
+    /// the new grant.
     restore_hold: Cell<bool>,
     lowering: Cell<Option<(Instant, Contract)>>,
-    /// The capabilities last given to the PD engine.
     offers: Cell<Offers>,
     sink: Cell<SinkDemand>,
     rejected: Cell<u16>,
     discovery: Cell<Discovery>,
-    /// The last exchange with the sink.
     quiet: Cell<Instant>,
     fault: Cell<Option<PortError>>,
-    /// The converter may be running: set before it can start, cleared once
-    /// it is known off. FB/INT reads as its own while set.
+    /// Set before converter startup and clear only after shutdown. FB/INT shares a line
+    /// with the host eFuse.
     stage_on: Cell<bool>,
     powered: Cell<bool>,
 }
@@ -596,8 +548,6 @@ impl Port<'_> {
         self.contract.get().map_or(5000, |c| c.millivolts)
     }
 
-    /// Supply and contract change only here, so the readings are judged
-    /// against the voltage the attachment now holds.
     fn hold(&self, supply: Supply, contract: Option<Contract>) {
         self.supply.set(supply);
         self.contract.set(contract);
@@ -609,14 +559,11 @@ impl Port<'_> {
         power::holds(supply, millivolts, self.vbus())
     }
 
-    /// Mark a supply transition. The watch on the attachment judges VBUS
-    /// against the contract again once it ends.
     fn transitioning(&self, transition: bool) {
         self.update(|status| status.pd_transition = transition);
         self.shared.wake.signal(());
     }
 
-    /// Wait for the port's wake, its controller's interrupt or `deadline`.
     async fn attend(
         &self,
         int: &mut Input<'static>,
@@ -628,7 +575,6 @@ impl Port<'_> {
         self.phy.wait(int, other).await
     }
 
-    /// The hub no longer wants this attachment as it stands.
     fn stopping(&self) -> bool {
         let grant = self.shared.grant.get();
         !self.status().enabled
@@ -645,9 +591,9 @@ impl Port<'_> {
         let Some(pins) = self.shared.pins.get() else {
             return Ok(());
         };
-        // Without a running stage the line is the host eFuse's FLT, which also
-        // reports current limiting and reverse blocking. The eFuse handles
-        // those itself and the VBUS window judges the port, as for the stage.
+        // With the converter off, the shared fault pin reports host eFuse limiting or
+        // reverse blocking. The eFuse handles both. Use the connector voltage to decide
+        // whether to disconnect.
         let power = pins.power && self.stage_on.get();
         if pins.cc || power {
             return Err(PortError::PortProtection {
@@ -658,8 +604,7 @@ impl Port<'_> {
         Ok(())
     }
 
-    /// What the port may spend on a contract now: its grant, or what it
-    /// holds, which stays reserved until the sink moves off it.
+    /// Existing commitments remain funded until the sink accepts a lower offer.
     fn funding(&self) -> Funding {
         let grant = self.shared.grant.get();
         match self.supply.get() {
@@ -671,7 +616,6 @@ impl Port<'_> {
         }
     }
 
-    /// The cost of the list out to the sink.
     fn advertised_mw(&self) -> u32 {
         let silent = self.unanswered.get() && self.contract.get().is_none();
         if self.offered.get() && !silent {
@@ -705,7 +649,6 @@ impl Port<'_> {
         self.update(|status| status.debug_actions = DebugActions::Pending);
     }
 
-    /// Tell the allocator what this port holds and wants.
     fn publish(&self) {
         if self.status().restoring() {
             self.restore_hold.set(true);
@@ -720,7 +663,7 @@ impl Port<'_> {
         let attached = status.enabled
             && status.orientation.is_some()
             && !matches!(status.state, PortState::Fault | PortState::Discharging);
-        // A disabled or withdrawing port still costs power until its switch opens.
+        // Keep budgeting for a withdrawn port until its switch opens.
         let on_brick = self.powered.get() && self.supply.get() == Supply::Brick;
         PortDemand {
             attached,
@@ -738,7 +681,7 @@ impl Port<'_> {
         }
     }
 
-    /// Reserve the default load and close its switch in the same executor turn.
+    /// Reserve the starting load and close the switch without yielding to the allocator.
     fn enable_default(&self, io: &mut Io) -> bool {
         let grant = self.shared.grant.get();
         if self.stopping()
@@ -755,7 +698,6 @@ impl Port<'_> {
         true
     }
 
-    /// Wait for a conversion taken from now on to satisfy `reached`.
     async fn vbus_within(&self, limit: Duration, reached: impl Fn(Option<u16>) -> bool) -> bool {
         let deadline = Instant::now() + limit;
         self.shared.converted.reset();
@@ -772,11 +714,8 @@ impl Port<'_> {
         }
     }
 
-    /// Disabled, or waiting for a supply. A waiting port looks for a sink
-    /// with Rp alone, so a target shows as waiting for power. The
-    /// controller's reset state is Rd on both CC lines, which a dual-role
-    /// target answers by powering the port itself; a disabled port presents
-    /// nothing.
+    /// Use Rp alone to detect a waiting target. A disabled port must remove the
+    /// controller's reset-default Rd or a dual-role target can drive VBUS.
     async fn idle(&self, int: &mut Input<'static>) {
         let mut watch = Watch::Unset;
         let mut open_since = None;
@@ -831,7 +770,6 @@ impl Port<'_> {
             match watch {
                 Watch::Looking => {
                     if let Some(orientation) = self.phy.toggled() {
-                        // Rp on the sink's line shows it leave.
                         watch = match self.phy.attach(orientation).await {
                             Ok(()) => Watch::Holding(orientation),
                             Err(_) => Watch::Unset,
@@ -857,7 +795,6 @@ impl Port<'_> {
         }
     }
 
-    /// One attachment, from looking for a sink until it leaves or fails.
     async fn attachment(&self, int: &mut Input<'static>) -> Result<(), PortError> {
         self.shared.withdrawn.set(false);
         self.hold(Supply::Off, None);
@@ -877,7 +814,7 @@ impl Port<'_> {
             }
         };
 
-        // AttachWait.SRC: Rd must hold for tCCDebounce with VBUS at vSafe0V.
+        // Debounce Rd for tCCDebounce and verify vSafe0V before enabling VBUS.
         self.phy.attach(orientation).await?;
         defmt::info!("port {=usize} attached on {}", self.index + 1, orientation);
         self.update(|status| {
@@ -892,7 +829,6 @@ impl Port<'_> {
         let bleed_until = Instant::now() + BLEED;
         let mut stage_step = 0;
         let mut stage_due = Instant::now();
-        // The step this phase next acts on by itself.
         let mut next = None;
         loop {
             self.attend(int, next.take()).await?;
@@ -900,8 +836,8 @@ impl Port<'_> {
                 return Ok(());
             }
             self.pins()?;
-            // A sink unplugged a moment ago can return some charge to VBUS.
-            // Bleed it briefly; a source holding VBUS up is left to itself.
+            // A recently disconnected sink can leave charge on VBUS. Stop bleeding after
+            // BLEED in case an external source is driving it.
             let quiet = power::safe_zero(self.vbus());
             let mut io = self.io.lock().await;
             let bleeding = !quiet && Instant::now() < bleed_until;
@@ -952,7 +888,6 @@ impl Port<'_> {
             return Ok(());
         }
 
-        // Attached.SRC.
         {
             let mut io = self.io.lock().await;
             io.discharge(self.index, false).await?;
@@ -996,17 +931,13 @@ impl Port<'_> {
         };
         let mut source = Source::<_, Clock, _>::new(driver, policy, false);
         match select3(source.run(), self.supervise(), self.phy.run(int)).await {
-            // The engine ends when the sink stops answering or the supply
-            // could not follow a request.
             Either3::First(_) => Err(self.fault.take().unwrap_or(PortError::PdTimeout)),
             Either3::Second(result) => result,
             Either3::Third(error) => Err(error),
         }
     }
 
-    /// Watch an attached sink beside the PD engine. Each pass acts on what
-    /// has changed, then sleeps until the controller, the hub or a reading
-    /// changes something, or until the next thing it is timing comes due.
+    /// Monitor faults, detach and deadlines alongside the PD engine.
     async fn supervise(&self) -> Result<(), PortError> {
         let mut open_since = None;
         let mut invalid_since = None;
@@ -1086,7 +1017,6 @@ impl Port<'_> {
         }
     }
 
-    /// Ask which Apple debug actions the target's port offers.
     async fn discover(&self) -> Result<(), PortError> {
         let (sent, reply) = self.phy.ask_debug(&apple::ACTION_LIST).await?;
         let listed = reply.as_deref().and_then(apple::actions);
@@ -1107,9 +1037,8 @@ impl Port<'_> {
         Ok(())
     }
 
-    /// Send an Apple debug action. Targets answer an empty vendor header
-    /// before they accept anything but a reboot. A Debug USB mapping is
-    /// complete when the target's reply shows its pins that way.
+    /// Targets expect an empty vendor header before actions other than reboot. Verify Debug
+    /// USB changes against the target's reported pin mapping.
     async fn signal(&self, action: PortAction) -> Result<(), PortError> {
         let words: &[u32] = match action {
             PortAction::Dfu => &apple::DFU,
@@ -1122,8 +1051,8 @@ impl Port<'_> {
             Timer::after_millis(20).await;
         }
         let mapping = matches!(action, PortAction::MapDebugUsb | PortAction::UnmapDebugUsb);
-        // The action goes out at most once: from here a dropped exchange
-        // leaves it sent with its effect unknown.
+        // Record the action before sending. A cancelled exchange can still have reached the
+        // target.
         self.shared.action.set(None);
         self.update(|status| status.command_result = CommandResult::Unconfirmed);
         let tracker = self.shared.tracker.get();
@@ -1153,7 +1082,6 @@ impl Port<'_> {
         Ok(())
     }
 
-    /// Reserve a request the present offers and budget allow.
     fn accept(&self, request: FixedVariableSupply) -> bool {
         if self.stopping() || !self.powered.get() {
             return false;
@@ -1167,7 +1095,7 @@ impl Port<'_> {
             }
             Err(refusal) => {
                 defmt::info!(
-                    "port {=usize} refuses: {=str}",
+                    "port {=usize} rejected PD request ({=str})",
                     self.index + 1,
                     refusal.text()
                 );
@@ -1176,13 +1104,11 @@ impl Port<'_> {
         }
     }
 
-    /// Move the supply to the accepted request. PS_RDY follows.
     async fn transition(&self) -> Result<(), PortError> {
         let (target, request) = self.pending.get().ok_or(PortError::Protocol)?;
         self.transitioning(true);
         let result = self.change_rail(target).await;
         if result.is_ok() {
-            // A slow sink first judged silent on PD speaks it after all.
             if self.contract.get().is_none() && self.status().debug_actions == DebugActions::Silent
             {
                 self.reset_debug_discovery();
@@ -1246,16 +1172,14 @@ impl Port<'_> {
         {
             let mut io = self.io.lock().await;
             if target.millivolts > 5000 {
-                // Raise the output switch's overvoltage threshold first.
+                // Raise the switch's overvoltage threshold before increasing VBUS.
                 io.high_voltage(self.index, true).await?;
             }
             let bus = io.port(self.index).await?;
             stage::set_contract(bus, target.millivolts, target.limit_ma).await?;
         }
-        // The converter has its new setting. Conversions from here on are
-        // of the rail it is moving; the newest so far is of the old one.
-        // The rail may pass through either contract's vSrcValid band and
-        // settles in the new contract's window (USB PD §4.1.2.1).
+        // Only fresh ADC conversions can qualify the new rail. The slew may cross both
+        // contracts' vSrcValid bands (USB PD §4.1.2.1).
         let window = |(low, high): (u16, u16)| (u32::from(low), u32::from(high));
         let from = window(iasis_pd::valid_window(from_mv));
         let to = window(iasis_pd::valid_window(target.millivolts));
@@ -1267,8 +1191,6 @@ impl Port<'_> {
         );
         let deadline = Instant::now() + SETTLE;
         loop {
-            // Without conversions that settle it, the transition ends here
-            // and PS_RDY is not sent.
             with_deadline(deadline, self.shared.converted.wait())
                 .await
                 .map_err(|_| PortError::PdTimeout)?;
@@ -1283,8 +1205,8 @@ impl Port<'_> {
                 Settling::Waiting => {}
             }
         }
-        // After a fall the larger limit holds through PS_RDY and SINK_SETTLE,
-        // as for a same-voltage reduction.
+        // Retain the higher current limit through PS_RDY and SINK_SETTLE on a falling
+        // transition.
         let old = self.enforced.get();
         let keep_ma = if target.millivolts < from_mv {
             old.limit_ma.max(target.limit_ma)
@@ -1306,15 +1228,15 @@ impl Port<'_> {
         Ok(())
     }
 
-    /// Hard reset: VBUS to vSafe0V, tSrcRecover, then vSafe5V.
+    /// A PD hard reset requires vSafe0V and tSrcRecover before returning to vSafe5V.
     async fn power_cycle(&self) -> Result<(), PortError> {
         self.hold(self.supply.get(), None);
-        // The sink loses its list with its contract; the engine sends a new one.
+        // Discard the old offers along with the contract.
         self.offered.set(false);
         self.offers.set(Offers::default());
         self.lowering.set(None);
         self.sink.set(SinkDemand::default());
-        // The same target stays attached and keeps its debug actions.
+        // The CC attachment survives a PD hard reset.
         self.update(|status| {
             status.state = PortState::Ready;
             status.pd_request = None;
@@ -1373,8 +1295,7 @@ impl Port<'_> {
         Ok(())
     }
 
-    /// Return the port to vSafe0V with Rp removed. Reports a failure the
-    /// hub did not ask for, with the CC line the sink was on.
+    /// Remove Rp and discharge VBUS. Keep the original fault and CC pin for recovery.
     async fn finish(
         &self,
         outcome: Result<(), PortError>,
@@ -1444,8 +1365,10 @@ impl Port<'_> {
         let released = self.release().await;
         let error = error.or(released.err()).filter(|_| !wanted);
         match error {
-            Some(error) => defmt::warn!("port {=usize} ended: {}", self.index + 1, error),
-            None => defmt::info!("port {=usize} ended", self.index + 1),
+            Some(error) => {
+                defmt::warn!("port {=usize} attachment ended ({})", self.index + 1, error)
+            }
+            None => defmt::info!("port {=usize} attachment ended", self.index + 1),
         }
         self.update(|status| {
             status.supply = Supply::Off;
@@ -1505,8 +1428,8 @@ impl Port<'_> {
         result
     }
 
-    /// Stay off until the port is enabled again or the sink is unplugged. A
-    /// hold for failures on `supply` also ends when the hub's supply changes.
+    /// A supply change releases a strike hold. Protection faults require re-enabling the
+    /// port or detecting an unplug.
     async fn hold_off(
         &self,
         orientation: Option<Orientation>,
@@ -1558,21 +1481,18 @@ impl Port<'_> {
     }
 }
 
-/// The port's answers to the PD source policy engine.
 struct Policy<'a, 'p> {
     port: &'a Port<'p>,
-    /// A sink's request was accepted and awaits its supply transition.
     accepted: bool,
     /// Offers that differ from the advertised ones, and since when.
     candidate: Option<(Offers, Instant)>,
-    /// The next debug action list ask.
     ask_due: Instant,
 }
 
 impl DevicePolicyManager for Policy<'_, '_> {
     fn source_capabilities(&mut self) -> SourceCapabilities {
-        // Discovery retries may use the latest budget until GoodCRC. The
-        // engine then reads the same capabilities again to decode the Request.
+        // After GoodCRC the engine reads the offers again to decode Request. Keep the
+        // advertised list stable across both calls.
         if self.port.contract.get().is_none() && !self.port.offered.get() {
             let offers = self.port.current_offers();
             if !offers.is_empty() {
@@ -1585,7 +1505,6 @@ impl DevicePolicyManager for Policy<'_, '_> {
     }
 
     async fn evaluate_request(&mut self, request: &PowerSource) -> CapabilityResponse {
-        // A sink that requests holds the list it was sent.
         self.port.unanswered.set(false);
         self.port.publish();
         let PowerSource::FixedVariableSupply(request) = request else {
@@ -1614,8 +1533,7 @@ impl DevicePolicyManager for Policy<'_, '_> {
     }
 
     async fn transition_power(&mut self, _request: &PowerSource) -> Result<(), ()> {
-        // Without an accepted request the engine is settling a sink that
-        // never negotiated, already at vSafe5V.
+        // The policy engine also calls this for a USB-only sink already at vSafe5V.
         if !core::mem::take(&mut self.accepted) {
             self.port.offered.set(false);
             self.port.publish();
@@ -1632,17 +1550,9 @@ impl DevicePolicyManager for Policy<'_, '_> {
         cycled.map_err(|error| self.port.fail(error))
     }
 
-    /// Advertise again when the pool changes what this port may offer, and
-    /// do the port's Apple debug work.
-    ///
-    /// The engine polls this only while it is idle in Ready, with no message
-    /// sequence under way, and drops it when the sink sends anything, so a
-    /// debug exchange never crosses a power negotiation.
-    ///
-    /// Apple sinks request again about 100 ms after PS_RDY. Revision 2.0 has
-    /// no collision avoidance, and an advertisement that crosses a request
-    /// ends in a hard reset. New offers therefore wait until they have held
-    /// and the sink has been silent for OFFER_SETTLE.
+    /// The PD engine runs this future in Ready and cancels it on an incoming message. PD
+    /// 2.0 has no collision avoidance. Sending new offers across a sink's request can
+    /// trigger a hard reset.
     async fn get_event(&mut self) -> Event {
         loop {
             let port = self.port;
@@ -1650,8 +1560,8 @@ impl DevicePolicyManager for Policy<'_, '_> {
             if offers == port.offers.get() || offers.is_empty() {
                 self.candidate = None;
             } else if port.contract.get().is_none() {
-                // The engine is waiting for a replacement after a first Request
-                // the current budget could no longer fund.
+                // A rejected first request leaves the engine waiting for replacement
+                // offers.
                 self.candidate = None;
                 port.advertise(offers);
                 return Event::UpdatedSourceCapabilities;
@@ -1687,8 +1597,6 @@ impl DevicePolicyManager for Policy<'_, '_> {
                     }
                 }
             }
-            // The offers wait for the hub to change them; a candidate waits
-            // for the last of the three settle times as well.
             let settled = self.candidate.map(|(_, since)| {
                 since
                     .max(port.quiet.get())

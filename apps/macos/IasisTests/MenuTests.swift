@@ -271,7 +271,6 @@ struct MenuTests {
         let row = try #require(menu.item(withTitle: "iPad Air"))
         let restart = try #require(row.submenu?.item(withTitle: "Restart"))
         status.menuWillOpen(menu)
-        // The agent holds the device's identity across its new attachments.
         state.hubs[0].ports[3].hint = .restarting
         state.hubs[0].ports[3].occupied = false
         state.hubs[0].ports[3].generation += 1
@@ -387,9 +386,7 @@ struct MenuTests {
         Issue.record("the condition never held")
     }
 
-    /// Runs the main loop in the mode AppKit tracks a menu in, as while one is
-    /// open, and looks before it returns to the default mode. Spinning from a
-    /// run loop callout lets the main queue drain meanwhile.
+    /// AppKit tracks open menus in eventTracking mode. Enter it from a run loop callback so main-queue updates can run.
     private func whileMenuTracks(
         _ start: @escaping @MainActor () -> Void,
         until done: @escaping @MainActor () -> Bool

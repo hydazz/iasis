@@ -1,4 +1,4 @@
-"""Shared KiCad project paths, STEP export and native design checks."""
+"""Export a populated STEP or check the KiCad design."""
 
 import argparse
 import json
@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def parser(description):
     result = argparse.ArgumentParser(description=description)
     result.add_argument(
-        "board", nargs="?", type=Path, help="PCB; defaults to this directory's project"
+        "board", nargs="?", type=Path, help="PCB file (defaults to the project in this directory)"
     )
     result.add_argument("--output", type=Path, help="output directory")
     return result
@@ -48,7 +48,6 @@ def variant_args(variant):
 
 
 def version_args(board):
-    """Define the version the board's title blocks and silkscreen print."""
     version = (board.parent / "version.txt").read_text().strip()
     return ["--define-var", f"VERSION={version}"]
 
@@ -56,7 +55,7 @@ def version_args(board):
 def main():
     ap = parser(__doc__)
     ap.add_argument(
-        "--check", action="store_true", help="run DRC/parity and ERC instead of STEP export"
+        "--check", action="store_true", help="check PCB rules, schematic parity and ERC"
     )
     args = ap.parse_args()
     board, output = paths(args)

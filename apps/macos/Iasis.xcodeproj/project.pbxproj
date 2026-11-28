@@ -389,7 +389,7 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				INFOPLIST_KEY_LSUIElement = YES;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
-				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Iasis shares this Mac's network with devices connected by USB so they can activate and enroll in device management.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Iasis shares this Mac's internet connection with devices over USB to help them activate.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -427,7 +427,7 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				INFOPLIST_KEY_LSUIElement = YES;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
-				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Iasis shares this Mac's network with devices connected by USB so they can activate and enroll in device management.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Iasis shares this Mac's internet connection with devices over USB to help them activate.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",

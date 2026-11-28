@@ -1,5 +1,4 @@
-//! The brick input: its CH224Q PD controller on mux channel 7 and the fixed
-//! supply the hub asks the brick for.
+//! CH224Q fixed-supply negotiation on the charging input.
 
 use embassy_time::Instant;
 use iasis_firmware::power::{self, Inputs};
@@ -17,19 +16,17 @@ const SOURCE_CAPABILITIES: u8 = 0x60;
 
 #[derive(Default)]
 pub struct Brick {
-    /// The controller's PD status, while it is powered.
     pub status: Option<u8>,
-    /// The brick's 5 V supply declares unconstrained power.
+    /// Unconstrained Power bit in the 5 V source PDO.
     pub unconstrained: bool,
     selection: Selection,
     gear: Option<Gear>,
-    /// Presence watts covered by any eligible gear before the bus ADC is connected.
+    /// Power available for host-powered targets at any eligible input voltage before the
+    /// ADC can verify it.
     pub admission_mw: Option<u32>,
 }
 
 impl Brick {
-    /// The voltage the hub budgets on: the confirmed gear's, while the bus
-    /// shows it and nothing has faulted.
     pub fn voltage_mv(&self, status: &Status, bus_faulted: bool) -> Option<u32> {
         if bus_faulted || status.i2c_root_fault || status.brick_input_fault {
             return None;
@@ -38,8 +35,8 @@ impl Brick {
         self.gear?.budget_mv(u32::from(status.bus_mv?))
     }
 
-    /// Forget what the last reading found. Each reading starts from nothing,
-    /// so a brick that goes away leaves no gear behind.
+    /// Discard the previous contract before sampling. A disconnected controller cannot
+    /// revoke it.
     pub fn forget(&mut self, status: &mut Status) {
         self.status = None;
         self.unconstrained = false;
@@ -53,14 +50,12 @@ impl Brick {
         self.selection.requested_mv()
     }
 
-    /// Take a gear the controller confirmed, with its current limit.
     pub fn confirm(&mut self, (gear, current): (Gear, u8), status: &mut Status) {
         self.gear = Some(gear);
         status.ch224_current_50ma = Some(current);
     }
 
-    /// Read the controller and move the brick toward its best gear. Returns
-    /// a gear the controller has reached, with its current limit.
+    /// Returns the confirmed input profile and its current limit in 50 mA units.
     pub async fn sample(
         &mut self,
         bus: &mut Bus,
@@ -118,8 +113,8 @@ impl Brick {
                     .is_some_and(|g| g.nominal_mv() == self.requested_mv())
             {
                 if !isolated && unloaded && !can_switch && self.selection.retry_due(now) {
-                    // The connected ADC still cannot confirm the requested
-                    // gear. Isolate the presence load before asking again.
+                    // Isolate the shared load before retrying a voltage the ADC cannot
+                    // confirm.
                     self.selection.forget_request();
                     return None;
                 }

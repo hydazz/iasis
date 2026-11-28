@@ -10,8 +10,7 @@ use nix::{
     sys::socket::{AddressFamily, SockFlag, SockType, socket},
 };
 
-pub(super) const CAPTURE_PERMISSION: &str =
-    "BPF access required. Install ChmodBPF from Wireshark and log in again.";
+pub(super) const CAPTURE_PERMISSION: &str = "USB internet sharing needs packet capture permission. Install ChmodBPF from the Wireshark disk image, then log out and back in.";
 
 pub(super) fn open_link(
     link: &str,

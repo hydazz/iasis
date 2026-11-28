@@ -1,23 +1,7 @@
-//! Running Macs that reach the host only through Apple's RSM tunnel over
-//! Debug USB.
-//!
-//! A Mac with Debug USB mapped on its port shows one KIS device (`05ac:1881`)
-//! for as long as the mapping lasts. A system without a USB device of its own
-//! presents its USB functions through an RSM channel of type 3: a virtual host
-//! controller with one device behind it. macOS's host side presents that
-//! device like any other. Here the agent does: the device joins the port's
-//! USB devices one tier below Debug USB, as on macOS, so it names the port's
-//! target, and the frames of its public NCM function go to and from the
-//! port's internet gateway through a socket.
-//!
-//! KIS replies are matched to requests by sequence on shared endpoints, so a
-//! device has one holder at a time, and in the agent that is its tunnel. It
-//! holds a Debug USB device while it serves a running Mac behind it, and
-//! otherwise looks every few seconds, for as long as one read of the
-//! doorbells takes: a Mac in DFU there answers with its identity, which the
-//! tunnel presents on the device. From a job's start on the port to its final
-//! result, relaunches included, the device is the job's: its DFU signal and
-//! its restore's libirecovery link, and the tunnel opens nothing.
+//! Linux host support for Macs that expose USB through an Apple Debug USB RSM tunnel. Channel
+//! 3 presents a virtual controller with one downstream device. Its public NCM interface
+//! carries gateway frames. KIS replies share endpoints, so a restore job must take exclusive
+//! ownership of the device before sending DFU.
 
 mod rsm;
 mod vhci;
@@ -49,33 +33,23 @@ use crate::{
     watch::Watch,
 };
 
-/// A Debug USB device with nothing to serve is looked at again this often.
 const PROBE: Duration = Duration::from_secs(2);
-/// A tunnel that is not a running Mac's, such as a restore OS's, is left
-/// alone this long.
 const OTHER: Duration = Duration::from_secs(30);
-/// An idle session checks this often that its channel is still the one it
-/// opened.
 const ALIVE: Duration = Duration::from_secs(1);
-/// The tunnel learns of the device's frames from its offset doorbell: every
-/// few milliseconds while frames move, every `QUIET_WAIT` once the link has
-/// been quiet for `QUIET`. Frames from the gateway wake it at once.
+/// Poll the ring less often after the link goes quiet. Outgoing gateway frames wake it
+/// immediately.
 const MIN_WAIT: Duration = Duration::from_millis(1);
 const MAX_WAIT: Duration = Duration::from_millis(8);
 const QUIET: Duration = Duration::from_secs(1);
 const QUIET_WAIT: Duration = Duration::from_millis(40);
-/// At most this much is written to the ring at once.
 const BATCH: usize = 0xf000;
 const DEBUG_USB: (u16, u16) = (restorekit::device::APPLE_VID, restorekit::device::KIS_PID);
 
-/// A tunnelled device the agent presents, for as long as its session lasts.
+/// A tunnelled USB device belongs to a single RSM session.
 pub(crate) struct Session {
     id: u64,
     device: UsbDevice,
-    /// The device has a public NCM function the host has activated.
     network: bool,
-    /// The agent's end of the newest gateway's socket, until the tunnel takes
-    /// it.
     gateway: Mutex<Option<OwnedFd>>,
 }
 
@@ -92,13 +66,11 @@ impl std::fmt::Debug for Session {
 }
 
 impl Session {
-    /// Whether the device has a network to share.
     pub(crate) fn network(&self) -> bool {
         self.network
     }
 
-    /// A socket for a gateway on this device's network: each message is one
-    /// Ethernet frame. The previous gateway's socket closes.
+    /// Return a frame-oriented socket and close the previous gateway connection.
     pub(crate) fn attach(&self) -> Result<OwnedFd> {
         let (ours, theirs) = socketpair(
             AddressFamily::Unix,
@@ -115,7 +87,6 @@ impl Session {
 struct State {
     stop: AtomicBool,
     session: Mutex<Option<Arc<Session>>>,
-    /// What a Mac in DFU behind the device said of itself at the last look.
     identity: Mutex<Option<AppleDevice>>,
 }
 
@@ -134,14 +105,11 @@ impl Drop for Handle {
     }
 }
 
-/// The tunnels of one hub's Debug USB devices.
 pub(crate) struct Tunnels {
     changes: Arc<Watch>,
     work: Arc<Work>,
-    /// Advances when a session starts or ends.
     version: Arc<AtomicU64>,
     sessions: Arc<AtomicU64>,
-    /// By the Debug USB enumeration each comes through.
     tunnels: Mutex<BTreeMap<Attachment, Handle>>,
 }
 
@@ -160,8 +128,7 @@ impl Tunnels {
         self.version.load(Ordering::Relaxed)
     }
 
-    /// Follow each connector whose only device is Debug USB: a Mac behind it
-    /// may present its running system there.
+    /// Check otherwise empty Debug USB attachments for a tunnelled Mac.
     pub(crate) fn follow(&self, snapshot: &Snapshot) {
         let mut wanted = BTreeMap::new();
         for slot in &snapshot.ports {
@@ -216,9 +183,7 @@ impl Tunnels {
         }
     }
 
-    /// Name each Debug USB device a Mac in DFU is behind, and add each
-    /// presented device to its connector, while the Debug USB enumeration
-    /// it came through is still there.
+    /// Publish a tunnel device only while the original KIS enumeration is present.
     pub(crate) fn present(&self, snapshot: &mut Snapshot) {
         for (key, handle) in self.tunnels.lock().unwrap().iter() {
             let slot = &mut snapshot.ports[handle.port.index()];
@@ -246,7 +211,6 @@ impl Tunnels {
         }
     }
 
-    /// The session that presents `device`.
     pub(crate) fn session(&self, device: &UsbDevice) -> Option<Arc<Session>> {
         self.tunnels.lock().unwrap().values().find_map(|handle| {
             let session = handle.state.session.lock().unwrap().clone()?;
@@ -255,17 +219,12 @@ impl Tunnels {
     }
 }
 
-/// Why a look at the device ended without an error.
 enum Ended {
-    /// Nothing behind Debug USB for the agent to serve.
     Nothing,
-    /// A system the agent does not present.
     Other,
-    /// The tunnel was told to stop, or a restore took the port.
     Stopped,
 }
 
-/// The thread that follows one Debug USB enumeration.
 struct Tunnel {
     state: Arc<State>,
     port: Port,
@@ -278,7 +237,7 @@ struct Tunnel {
 }
 
 impl Tunnel {
-    /// A job owns its target's USB from its start until its final result.
+    /// A restore job owns the port across all of its retries.
     fn taken(&self) -> bool {
         self.work.taken(self.port)
     }
@@ -323,8 +282,7 @@ impl Tunnel {
         }
     }
 
-    /// Claim the device and serve what is behind it, until it ends. A Mac in
-    /// DFU serves nothing, and gives its identity instead.
+    /// Claim KIS to serve a running Mac, or read its identity if already in DFU.
     fn serve(&self) -> Result<Ended> {
         let Some(_held) = self.work.tunnel(self.port) else {
             return Ok(Ended::Stopped);
@@ -338,7 +296,7 @@ impl Tunnel {
         self.named(None);
         let channel = rsm::Channel::open(&block, index).context("invalid RSM channel")?;
         let (mut controller, device) = vhci::Controller::open(kis, channel)?;
-        // A running Mac. A restore OS is served by its direct device.
+        // A restore OS exposes its own direct USB device.
         if restorekit::device::describe(device.vendor, device.product, "").mode
             != restorekit::UsbMode::Booted
         {
@@ -364,8 +322,7 @@ impl Tunnel {
         Ok(Ended::Stopped)
     }
 
-    /// Read what a Mac in DFU says of itself. A read that fails says nothing
-    /// new.
+    /// A failed DFU identity read cannot replace the last observation.
     fn identify(&self, kis: &mut restorekit::kis::Kis) {
         use restorekit::{device, kis::Read};
         match kis
@@ -405,7 +362,6 @@ impl Tunnel {
     fn session(&self, device: &vhci::Device, network: bool) -> Session {
         let id = self.sessions.fetch_add(1, Ordering::Relaxed) + 1;
         let mut topology = self.debug.topology.clone();
-        // The controller's one port.
         topology.port_chain.push(1);
         let apple = AppleDevice::from_usb(
             device.vendor,
@@ -414,7 +370,6 @@ impl Tunnel {
             device.name.as_deref(),
             device.serial.as_deref(),
         );
-        // Each session is a new enumeration.
         let attachment = Attachment::presented(&topology, (id % 255 + 1) as u8);
         Session {
             id,
@@ -434,11 +389,10 @@ impl Tunnel {
         }
     }
 
-    /// Carry frames between the device and the gateway until told to stop.
     fn carry(&self, controller: &mut vhci::Controller, session: &Session) -> Result<()> {
         let mut gateway: Option<OwnedFd> = None;
         let mut frame = vec![0; 0x8000];
-        // A frame that did not fit the last NTB.
+        // Carry an oversized batch's last frame into the next NTB.
         let mut held: Option<Vec<u8>> = None;
         let mut wait = MIN_WAIT;
         let mut checked = Instant::now();
@@ -453,19 +407,18 @@ impl Tunnel {
             let mut moved = false;
             let mut closed = false;
             if let Some(socket) = &gateway {
-                // Each transfer carries as many waiting frames as one NTB holds.
                 let mut drained = false;
                 while controller.can_transmit() && controller.queued() < BATCH && !drained {
                     let mut ntb = controller.packer();
                     if let Some(frame) = held.take()
                         && !ntb.add(&frame)
                     {
-                        // Larger than any NTB the device takes.
                         continue;
                     }
                     loop {
                         match recv(socket.as_raw_fd(), &mut frame, MsgFlags::MSG_DONTWAIT) {
-                            // The gateway has gone: it never sends an empty frame.
+                            // The gateway never sends empty frames. A zero-length read means
+                            // it has exited.
                             Ok(0) => closed = true,
                             Ok(n) if ntb.add(&frame[..n]) => continue,
                             Ok(n) => {
@@ -602,7 +555,7 @@ mod tests {
         );
         assert!(tunnels.session(target).is_some_and(|s| s.network()));
 
-        // Debug USB enumerated again: that session is over.
+        // Re-enumeration invalidates the tunnel session.
         let mut snapshot = Snapshot::vacant(&hub);
         snapshot.ports[port.index()].devices = vec![debug_usb(42)];
         tunnels.present(&mut snapshot);

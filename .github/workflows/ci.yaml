@@ -34,7 +34,6 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    # A manual run checks everything.
     outputs:
       linux: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.linux == 'true' }}
       macos: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.macos == 'true' }}
@@ -47,8 +46,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # The host tools carry IasisOS, so the firmware's crates reach every
-      # platform through the host filter.
+      # The host packages embed IasisOS and must rebuild when firmware changes.
       - name: Filter changes
         id: filter
         if: github.event_name != 'workflow_dispatch'
@@ -186,8 +184,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # Rust's GNU host, as RestoreKit builds on Windows: the host tools' build
-      # scripts then link with MinGW rather than MSVC.
+      # The native restore libraries link against MinGW.
       - name: Use the GNU Rust host
         run: rustup set default-host x86_64-pc-windows-gnu
 
@@ -199,7 +196,6 @@ jobs:
       - name: Install tools
         run: mise install --locked rust github:raspberrypi/pico-sdk-tools
 
-      # The runner's own MSYS2, which the bootstrap task installs packages into.
       - name: Setup MSYS2
         uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
         with:
@@ -304,7 +300,7 @@ jobs:
       - name: Build case
         run: mise run //hardware/case:build
 
-      # Also on failure: build/boards/*/drc.json and erc.json hold the violations.
+      # Keep the DRC and ERC reports when a board check fails.
       - name: Upload build
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -372,7 +368,6 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     steps:
-      # A job the changes left out is skipped, not failed.
       - name: Check results
         env:
           RESULTS: ${{ toJSON(needs) }}

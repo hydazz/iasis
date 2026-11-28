@@ -1,21 +1,19 @@
 import SwiftUI
 
-/// What the hub's lights mean, port by port and for the status light.
 struct IndicatorLightsView: View {
     static let windowID = "lights"
 
     var body: some View {
         Form {
             Section {
-                light(.off, "Off", "Empty, turned off or identifying")
-                light(.white, "White", "Device Iasis can't act on")
-                light(.green, "Green", "Target Iasis can act on, or restore complete")
-                light(.blue, "Blue", "Host sees DFU or Recovery")
-                light(.blue, "Pulsing Blue", "DFU requested, waiting for the host", .pulse)
-                light(.amber, "Amber", "Waiting for power")
+                light(.off, "Off", "Port empty, switched off or identifying a device")
+                light(.white, "White", "Device connected with no hub actions available")
+                light(.green, "Green", "Device ready for a hub action, or restore complete")
+                light(.blue, "Blue", "Host detected the device in DFU or recovery")
+                light(.blue, "Pulsing Blue", "Waiting for the host to detect DFU", .pulse)
+                light(.amber, "Dim Amber", "Waiting for power")
                 light(.amber, "Pulsing Amber", "Restart requested", .pulse)
-                light(.purple, "Purple", "Restore outcome unknown. Check the host.")
-                light(.purple, "Pulsing Purple", "Fetching an image or restoring", .pulse)
+                light(.purple, "Pulsing Purple", "Downloading an image, preparing a restore or installing", .pulse)
                 light(.red, "Red", "Port fault or restore failed")
             } header: {
                 Text("Port Lights")
@@ -23,13 +21,13 @@ struct IndicatorLightsView: View {
                 Text("Unselected ports dim. Faults stay bright.")
             }
             Section("Status Light") {
-                light(.white, "White", "Hub running on its own")
-                light(.green, "Green", "Host connected")
+                light(.white, "White", "Hub running without the host agent")
+                light(.green, "Green", "Host agent connected")
                 light(.blue, "Blue", "Release the button to enter DFU")
                 light(.amber, "Amber", "Release the button to restart")
-                light(.purple, "Purple", "Release the button to request a restore")
-                light(.purple, "Blinking Purple", "Hold to confirm erasing or tap to cancel.", .blink)
-                light(.red, "Red", "Shared power protection or I²C fault. The target ports are off. This can flash briefly when the charging supply is unplugged.")
+                light(.purple, "Purple", "Release the button to prepare a restore")
+                light(.purple, "Blinking Purple", "Hold for 3 seconds to erase the selected devices, or tap to cancel.", .blink)
+                light(.red, "Red", "Port power is off after an input protection or I²C fault. A brief flash is normal when you unplug the power supply.")
             }
         }
         .formStyle(.grouped)
@@ -51,8 +49,6 @@ struct IndicatorLightsView: View {
     }
 }
 
-/// A light as the device list draws its port badge: the same colour and
-/// pulse.
 private struct LightSample: View {
     enum Pattern { case steady, pulse, blink }
 
@@ -65,7 +61,7 @@ private struct LightSample: View {
             .imageScale(.large)
             .foregroundStyle(Color(nsColor: hue.color))
         if pattern == .blink, !reduceMotion {
-            // The hub's blink: full and a quarter for 0.4 s each.
+            // Match the blink timing and low brightness level on the hub.
             TimelineView(.periodic(from: .now, by: 0.4)) { context in
                 let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.8)
                 light.opacity(phase < 0.4 ? 1 : 0.25)

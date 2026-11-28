@@ -1,14 +1,6 @@
-"""Iasis enclosure: a lower tray and upper cover split through the USB-C ports.
+"""Build the tray, lids and button from the KiCad board outline and component positions.
 
-The board sits on locating posts between a tray and removable cover. Passive and OLED
-covers share the tray. Flush top markings are separate solids for multicolour printing.
-The CM5 build's enclosure holds the main board and the CM5 side board the same way, as
-one board (side.py).
-
-Geometry is in board coordinates (board.py). The board STEP supplies the outline, the
-holes, every connector, light and button; the numbers here are fit, form and the parts
-the STEP does not contain.
-"""
+Dimensions are in mm. Both lids split through the USB sockets and share a tray."""
 
 import math
 from dataclasses import dataclass, field
@@ -52,15 +44,13 @@ from .retention import DisplayMount, Fastener
 from .side import Pair, pair
 from .side import assemble as side_board
 
-# Fit
 CLEARANCE = 0.3  # board edge to inner wall
-PORT_FACE = 1.8  # board edge to the front and rear faces, placed by the plug shoulders
+PORT_FACE = 1.8  # board edge to outer wall at the plug shoulder
 PORT_FIT = 0.30  # each side of the metal shell
 SHOULDER_GAP = 0.05  # minimum fully seated plug shoulder to exterior wall
-HEADROOM = 1.2  # tallest model or envelope to the cover's inner top
+HEADROOM = 1.2  # clearance above the tallest part
 MIN_GAP = 0.3  # smallest gap between the case and a part
 
-# Form
 WALL = 1.2
 TOP = 1.6
 FLOOR = 2.0
@@ -70,20 +60,19 @@ BASE_CHAMFER = 0.6
 PORT_EDGE_R = 0.5  # outer edge of each USB-C opening
 FOOT_D, FOOT_H = 8.0, 3.0  # adhesive bumper envelope
 
-# Board support
-HOLE_D = 3.2  # the board's M3 drill, which identifies the case holes
-PCB_T = 1.6  # finished board, resting on the tray; Rev A measures 1.61 mm
-PCB_FLOAT = 0.2  # one layer up to the cover's posts, so a thick board never holds the seam open
-# The pegs align the board and cover without gripping either; the screws clamp the case.
+HOLE_D = 3.2  # M3 board mounting hole
+PCB_T = 1.6  # Rev A measures 1.61 mm including finish
+PCB_FLOAT = 0.2  # one layer of clearance above the board keeps the seam closed
+# The pegs align the halves. The screws supply the clamping force.
 LOCATOR_D, LOCATOR_INSERT = 2.8, 1.6
 LOCATOR_TAPER = 0.4
-LOCATOR_CLEARANCE = 0.4  # total socket diameter allowance; printed sockets come out smaller
+LOCATOR_CLEARANCE = 0.4  # diametral allowance for printed socket shrinkage
 LOCATOR_END_GAP = 1.2  # blind socket extends beyond the seated peg tip
 LOCATOR_RELIEF = 0.4  # the plain socket locates the shell without bearing on the board
 PILLAR_D = 6.6  # inside the mounting holes' 7 mm courtyard
 STANDOFF_D = 7.0
 
-PORTS = {  # reference: (kind, label)
+PORTS = {
     "J401": ("usb-c", "1"),
     "J501": ("usb-c", "2"),
     "J601": ("usb-c", "3"),
@@ -93,9 +82,6 @@ PORTS = {  # reference: (kind, label)
     "J1001": ("usb-c", "POWER"),
 }
 
-# The CM5 build adds the side board's rear edge (side.py prefixes its references): the
-# accessory port is the Molex receptacle, the service port the GCT, and nRPIBOOT is a
-# side-actuated button behind a pinhole.
 SIDE_PORTS = {
     "S:J401": ("usb-c", "ACCESSORY"),
     "S:J501": ("usb-c", "SERVICE"),
@@ -104,9 +90,8 @@ SIDE_PORTS = {
 }
 PIN_D = 1.6
 
-# Fully seated plug shoulder to receptacle mouth, gauged with paper on a printed case: an
-# Apple 240W plug passed six 80 gsm sheets (0.60 mm) at the 1.32 mm GCT USB4105 recess, and
-# other cables seven at the 1.08 mm Molex 105450 recesses. Both use the Apple figure.
+# A seated Apple 240 W plug left 0.60 mm at the 1.32 mm GCT USB4105 recess.
+# Use that measured gap for the 1.08 mm Molex 105450 recess too.
 GCT = ("J1001", "S:J501")
 MATED_SHOULDER = {
     ref: 1.92 if ref in GCT else 1.68
@@ -114,8 +99,6 @@ MATED_SHOULDER = {
     if kind == "usb-c"
 }
 
-# Side-emitting LEDs shine through the plain front wall. A captive round cap operates the
-# target-control switch.
 LIGHTS = ("D1170", "D1171", "D1172", "D1173", "D1174", "D1175")  # status, targets
 LIGHT_PACKAGE = (4.1, 1.7, 2.1)  # OPSCO SK6812SIDE-A-012 B/2, maximum
 BUTTON = "SW1171"
@@ -124,29 +107,25 @@ BUTTON_BORE_R = BUTTON_D / 2 + BUTTON_FIT
 BUTTON_RING_W = 0.7  # one continuous line on the bed-facing layer
 BUTTON_GUIDE_D = 14.0
 BUTTON_FLANGE_D, BUTTON_FLANGE_H = 12.0, 1.2  # 45 degree top, so it prints either way up
-# The cap rises this far off the switch before its flange meets the guide: more than the
-# board's float, so neither the board nor a pressed roof holds the switch down.
+# Cap lift must exceed board float so the roof cannot preload the switch.
 BUTTON_LIFT, BUTTON_PROUD = 0.5, 0.2
 BUTTON_ACTUATOR_D = 4.0  # switch region allowed to move under the cap
-BUTTON_TRAVEL = 0.6  # case clearance envelope, not the switch's permitted stroke
+BUTTON_TRAVEL = 0.6  # swept volume for the case fit check
 
 
 @dataclass(frozen=True)
 class Display:
-    """An I2C OLED module held glass up under the top, on a cable to the
-    board's JST-SH socket. Positions are from the module PCB's centre, x along the case,
-    y toward the rear."""
+    """Module dimensions relative to the PCB centre, with the flex toward the front."""
 
     name: str
     pcb: tuple[float, float, float]  # x, y, thickness
-    glass: tuple[float, float, float, float, float]  # centre x, y; size x, y; thickness
-    active: tuple[float, float, float, float]  # visible pixels: centre x, y; size x, y
+    glass: tuple[float, float, float, float, float]  # centre X/Y, width, height, thickness
+    active: tuple[float, float, float, float]  # active centre X/Y, width, height
     back: float  # tallest part under the PCB, connector included
     holes: tuple[tuple[float, float], ...]
 
 
-# Adafruit 938, from its board file, fab print and STEP model. The flex edge faces the
-# front, so the picture reads from in front of the box.
+# Dimensions from the Adafruit 938 board, fabrication drawing and STEP model.
 OLED = Display(
     name="Adafruit 938 1.3in 128x64 OLED",
     pcb=(35.56, 33.02, 1.57),
@@ -158,29 +137,26 @@ OLED = Display(
 DISPLAY_OVER = ("J501", "J601")  # centred between ports 2 and 3
 WINDOW_MARGIN = 0.5  # window beyond the active area, each side
 WINDOW_BEVEL = 1.4  # 45 degree chamfer round the window's outer edge
-GLASS_GAP = 0.4  # glass face to the inside of the top; clears the tape over the flex
+GLASS_GAP = 0.4  # roof clearance for the tape over the flex
 DISPLAY_HOLE_D = 2.5
 DISPLAY_EAR_R = 2.54
 
 
 COVERS = {"passive": None, "display": OLED}
 
-# Top ventilation.
 SLOT_W = 2.6
 
-# Marks
-TEXT_DEPTH = 0.2  # one 0.20 mm layer, so the second colour only ever crosses the face layer
+TEXT_DEPTH = 0.2  # one layer of contrasting filament
 WORDMARK = "iasis"
 WORDMARK_SIZE = 8.0
 
-BASE = (Align.CENTER, Align.CENTER, Align.MIN)  # centred, standing on the given point
+BASE = (Align.CENTER, Align.CENTER, Align.MIN)
 Z_UP = (0, 0, 1)  # the outline comes from the board's underside and faces down
 
 
 @dataclass(frozen=True)
 class Opening:
-    """A hole in the front or rear wall for the part `ref`, centred on (x, z). y_face is
-    the part's face toward that wall, y_wall the wall's outer face."""
+    """Wall opening centred at (x, z). y_face is the connector face and y_wall the outside wall."""
 
     ref: str
     kind: str  # usb-c, rj45 or pin
@@ -199,12 +175,11 @@ class Opening:
 
     @property
     def inward(self) -> int:
-        """+1 or -1: the y direction from this wall into the box."""
+        """Sign of the inward Y direction."""
         return 1 if self.front else -1
 
     def plane(self, y: float) -> Plane:
-        """A plane at depth y on the opening's centre, facing out of the box, with x
-        reading left to right from outside and y up."""
+        """Face the opening from outside, with X to the right and Y up."""
         return Plane(origin=(self.x, y, self.z), x_dir=(self.inward, 0, 0),
                      z_dir=(0, -self.inward, 0))  # fmt: skip
 
@@ -214,17 +189,15 @@ class Opening:
 
 @dataclass
 class Layout:
-    """Everything the parts are built from, derived once from the board."""
-
     board: Board
     seat: float  # top surface the parts sit on
     cavity: Face  # cover inner outline, z = 0
     length: float  # outer
     width: float
     z_bottom: float  # tray underside
-    corner_r: float  # outer vertical corners: the board's plus clearance and wall
+    corner_r: float  # outer corner radius including clearance and wall
     holes: list[Vector]
-    parts_top: float  # tallest part beneath the roof; the RJ45 passes through it
+    parts_top: float  # excludes the RJ45 that passes through the roof
     split: float
     ports: dict[str, tuple[str, str]] = field(default_factory=lambda: dict(PORTS))
     battery: Battery | None = None
@@ -270,13 +243,11 @@ class Layout:
 
     @property
     def support_z(self) -> float:
-        """Tray bearing face. The board rests on it with its parts where the STEP has them,
-        which is where the openings and button are centred."""
+        """Support height that keeps the components at their STEP positions."""
         return self.seat - PCB_T
 
     @property
     def post_face(self) -> float:
-        """The cover's screw posts."""
         return self.seat + PCB_FLOAT
 
     @property
@@ -285,9 +256,8 @@ class Layout:
 
     @cached_property
     def top_inside(self) -> float:
-        """Both lids share the roof height required by the board and OLED."""
+        """Both lids clear the screen and the tallest component."""
         top = self.parts_top + HEADROOM
-        # Only components beneath the module determine its required height.
         w, h, thickness = OLED.pcb
         boxes = [self.board.box(ref, exact=False) for ref in self.board.parts]
         local_top = max(
@@ -332,7 +302,7 @@ def layout(
     corner = min(radii, default=0.0)
     return Layout(
         board=board,
-        # KiCad seats the parts on the finished board's top face; its body is the bare core.
+        # The component bases locate the finished top face. The STEP board body models the core.
         seat=min(board.box(ref).min.Z for ref in (*LIGHTS, BUTTON)),
         # Arc joins add zero-length arcs at the outline's tangent points, which mesh badly.
         cavity=Face(board.outline().outer_wire().offset_2d(CLEARANCE, kind=Kind.INTERSECTION)),
@@ -353,8 +323,7 @@ def layout(
 
 
 def _facing(lay: Layout, ref: str) -> tuple[BoundBox, float, float]:
-    """A part's exact box, the y of its face toward the nearer long wall, and the y of
-    that wall's outer face."""
+    """Return the part bounds, its outward face Y and the matching wall Y."""
     bb = lay.board.box(ref)
     if bb.center().Y > 0:
         return bb, bb.max.Y, lay.y_rear
@@ -409,7 +378,7 @@ def _foot_centres(lay: Layout) -> list[tuple[float, float]]:
 
 
 def foot() -> Part:
-    """Purchased adhesive bumper envelope; not a printable part."""
+    """Clearance model for an adhesive foot."""
     body = Cylinder(FOOT_D / 2, FOOT_H, align=BASE)
     body.label = "adhesive rubber bumper envelope"
     return cast(Part, body)
@@ -421,7 +390,6 @@ def feet(lay: Layout) -> list[Part]:
 
 
 def tray(lay: Layout) -> Part:
-    """Lower tray, printed floor down, with open-top halves of the port openings."""
     z0 = lay.z_bottom
     body = extrude(Pos(0, 0, z0) * _outline(lay), amount=lay.split - z0)
     body = chamfer(body.edges().group_by(Axis.Z)[0], BASE_CHAMFER)
@@ -460,7 +428,6 @@ def tray(lay: Layout) -> Part:
         body += peg
     body -= Compound([_wall_cut(o) for o in lay.openings])
     for f in lay.fasteners:
-        # Reinforce the recessed head below the PCB support face.
         shoulder = f.bearing + 0.4
         body += Pos(f.x, f.y, z0 + FLOOR - 0.1) * Cylinder(
             4.2, shoulder - z0 - FLOOR + 0.1, align=BASE
@@ -486,11 +453,9 @@ def cover(lay: Layout, name: str, display: Display | None) -> Cover:
     shell = chamfer(shell.edges().group_by(Axis.Z)[-1], TOP_CHAMFER)
     shell -= extrude(Pos(0, 0, z0 - 1) * lay.cavity, amount=top_in - z0 + 1, dir=Z_UP)
 
-    # Pillars and display posts project from the roof into the cavity.
     intrusions: dict[str, Part] = {}
     cuts: list[Part] = []
-    # A hole nearer the edge than the pillar's radius gets a pillar cut flush with the board edge,
-    # clear of the tray wall that rises beyond it.
+    # Clip edge pillars to the board outline so they clear the tray wall.
     board_edge = Face(lay.board.outline().outer_wire())
     edge = extrude(Pos(0, 0, lay.seat) * board_edge, amount=top_in - lay.seat + 1, dir=Z_UP)
     outside = extrude(Pos(0, 0, lay.seat) * _outline(lay), amount=top_in - lay.seat + 1)
@@ -567,10 +532,9 @@ def cover(lay: Layout, name: str, display: Display | None) -> Cover:
 
 
 def _display(lay: Layout, d: Display, top_in: float, top_out: float) -> tuple[Part, Part]:
-    """Window and module envelope, including clear mounting corners."""
     pw, pd, pt = d.pcb
     x = lay.display_x
-    y = 0.0  # board centre; clears the front mounting pillars
+    y = 0.0  # board centre, clear of the front pillars
     ax, ay, aw, ah = d.active
     w, h = aw + 2 * WINDOW_MARGIN, ah + 2 * WINDOW_MARGIN
     window = extrude(Pos(x + ax, y + ay, top_in - 1) * Rectangle(w, h), amount=TOP + 2)
@@ -591,7 +555,7 @@ def _display(lay: Layout, d: Display, top_in: float, top_out: float) -> tuple[Pa
         module -= Pos(x + hx, y + hy, face - pt - 0.1) * Cylinder(
             DISPLAY_HOLE_D / 2, pt + 0.2, align=BASE
         )
-    # Vendor components occupy the middle strip; the mounting-ear margins are bare.
+    # Only the centre strip carries components. Keep the mounting ears clear.
     back = Pos(x, y, face - pt) * Box(
         pw, pd - 4 * r, d.back, align=(Align.CENTER, Align.CENTER, Align.MAX)
     )
@@ -609,8 +573,7 @@ def _wall_cut(o: Opening) -> Part:
     cut = extrude(start * o.profile(), amount=-(WALL + 2))
     if o.kind != "usb-c":
         return cast(Part, cut)
-    # Round the outer edge on an unsplit slab of wall, then cut what the slab leaves of a
-    # block that stops inside it, so the tray and cover halves share one profile.
+    # Rounding the opening before splitting the wall gives both halves the same profile.
     w, h = o.width + 2 * PORT_EDGE_R + 2, o.height + 2 * PORT_EDGE_R + 2
     slab = extrude(o.plane(o.y_wall) * Rectangle(w, h), amount=-2 * PORT_EDGE_R) - cut
     lip = [
@@ -627,7 +590,6 @@ def _wall_cut(o: Opening) -> Part:
 
 
 def _artwork(lay: Layout) -> list[Sketch]:
-    """Top-face marks for connectors, status, controls and name."""
     host, power, first = (lay.board.box(ref).center() for ref in ("J901", "J1001", "J401"))
     status = lay.board.box("D1170").center()
     sw = lay.board.box(BUTTON).center()
@@ -653,7 +615,7 @@ def _markings(lay: Layout, top: float) -> Compound:
 
 
 def _button(lay: Layout) -> Part:
-    """The flat underside of the retaining flange rests on the switch actuator."""
+    """The flange rests on the switch actuator."""
     sb = lay.board.box(BUTTON)
     sw = sb.center()
     flange_bottom = sb.max.Z
@@ -670,7 +632,6 @@ def _button(lay: Layout) -> Part:
 
 
 def _roof_openings(lay: Layout) -> list[Sketch]:
-    """Open rear notches let the Ethernet shell reach the top plane."""
     openings = []
     for ref, (kind, _) in lay.ports.items():
         if kind != "rj45":
@@ -712,7 +673,6 @@ def _side_intakes(lay: Layout) -> list[Part]:
 
 
 def _top_slots(lay: Layout, z: float, depth: float, display: Display | None) -> list[Part]:
-    """Horizontal vent bands around a continuous control strip."""
     avoid = [f.bounding_box() for f in _artwork(lay)]
     avoid += [p.bounding_box() for p in _roof_openings(lay)]
     bb = lay.board.box(BUTTON)
@@ -768,7 +728,6 @@ def assemble(
 def assemble_cm5(
     *, cover_names: tuple[str, ...] = tuple(COVERS)
 ) -> tuple[Layout, Part, dict[str, Cover]]:
-    """The CM5 build: one tray and cover for the main board and the CM5 side board."""
     main = load(STEP)
     both = pair(main, side_board(main))
     lay = layout(both, ports=PORTS | SIDE_PORTS)
@@ -783,7 +742,7 @@ def main() -> None:
     from .viewer import show
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cm5", action="store_true", help="show the CM5 build instead")
+    parser.add_argument("--cm5", action="store_true", help="show the CM5 case")
     args = parser.parse_args()
     show(*(assemble_cm5() if args.cm5 else assemble()))
 

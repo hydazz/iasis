@@ -10,9 +10,8 @@ use embassy_time::{Duration, Instant};
 const PASSWORD: u32 = 0x5afe_0000;
 static HOST_ALLOWED: AtomicBool = AtomicBool::new(false);
 const HANDOFF: u32 = 0x4941_5302;
-/// Each port's brick and host enables, port 1 first.
+/// GPIO pairs (charging, host), in physical port order.
 const TARGET_ENABLES: [usize; 10] = [3, 39, 38, 37, 34, 35, 29, 31, 26, 27];
-/// The host enables as masks of the two SIO banks.
 const HOST_ENABLES: [u32; 2] = {
     let mut masks = [0; 2];
     let mut port = 0;
@@ -45,8 +44,8 @@ impl Handoff {
             && levels & !7 == 0
             && shift <= u32::from(u16::MAX)
             && power.scratch(4).read() == !shift
-            // Ordinary ROM reboots do not update POWMAN.CHIP_RESET.
-            // Chip-level resets clear WATCHDOG.REASON; RUN also clears scratch.
+            // ROM reboot leaves POWMAN.CHIP_RESET stale. A chip reset clears
+            // WATCHDOG.REASON and RUN also clears scratch.
             && watchdog.timer();
         power.scratch(0).write_value(0);
         Self {
@@ -104,7 +103,6 @@ impl Controls {
         }
     }
 
-    /// Remove only the converter requests before resetting the stages.
     pub fn cut_stages(&mut self) {
         for &pin in TARGET_ENABLES.iter().step_by(2) {
             pac::SIO
@@ -136,7 +134,7 @@ impl Controls {
     }
 
     pub fn orientation(&mut self, index: usize, cc1: bool) {
-        // CC1 uses the mux's C bank; SEL=1 selects C (CC2 uses B).
+        // CC1 is on mux bank C (SEL=1), CC2 on bank B.
         output(self._orientation[index].pin().into(), cc1);
     }
 
@@ -163,8 +161,8 @@ impl Controls {
             output(pin, false);
             isolate(pin);
         }
-        // Retain CM5 power, shift-register OE (including HOST_EXT), and expander
-        // reset (including HUB_RUN and external SuperSpeed orientation).
+        // Keep CM5 power, host selection, hub reset and SuperSpeed orientation stable
+        // through the ROM.
         for pin in RETAINED_PINS {
             isolate(pin);
         }
@@ -178,8 +176,8 @@ impl Controls {
         pac::POWMAN.scratch(4).write_value(!u32::from(self.shift));
         pac::POWMAN.scratch(0).write_value(HANDOFF);
         cortex_m::asm::dsb();
-        // Normal ROM reboot, BOOTSEL, PICOBOOT only; explicitly disable even
-        // an OTP-selected activity LED so NSBOOT cannot repurpose a board pin.
+        // Use PICOBOOT only. Suppress the ROM activity LED even if OTP assigns it a board
+        // pin.
         let result = embassy_rp::rom_data::reboot(0x102, 10, 0x21, u32::MAX);
         assert_eq!(result, 0, "ROM rejected reboot");
         loop {
@@ -200,8 +198,8 @@ fn isolate(pin: usize) {
 }
 
 fn output(pin: usize, high: bool) {
-    // Embassy's GPIO constructor releases ISO before setting the output.
-    // Prepare every source behind the latch and release isolation last.
+    // Set the output level before releasing ISO. Embassy's GPIO constructor releases ISO
+    // first.
     isolate(pin);
     let mask = 1 << (pin % 32);
     let out = pac::SIO.gpio_out(pin / 32);
@@ -221,7 +219,7 @@ fn output(pin: usize, high: bool) {
 }
 
 pub fn configure_failure_reset() {
-    // A failed application must not retain powered outputs as a planned update does.
+    // A watchdog reset must cut power even after a failed handoff.
     pac::POWMAN
         .wdsel()
         .write_value(pac::powman::regs::Wdsel(PASSWORD | 1));

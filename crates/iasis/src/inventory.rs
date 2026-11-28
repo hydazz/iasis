@@ -1,4 +1,4 @@
-//! The host's USB devices, kept current from its attach and detach events.
+//! System USB inventory shared by all hub sessions.
 
 use std::{
     collections::HashMap,
@@ -20,9 +20,7 @@ use nusb::{
 
 use crate::watch::Watch;
 
-/// The host is asked for its whole list this often, which repairs an event
-/// lost across sleep, a restarted USB service or a device that could not be
-/// read as it arrived.
+/// Periodic scans recover events lost during sleep or a USB service restart.
 const RECONCILE: Duration = Duration::from_secs(10);
 
 pub struct Inventory {
@@ -44,11 +42,8 @@ fn same(a: &HashMap<DeviceId, DeviceInfo>, b: &HashMap<DeviceId, DeviceInfo>) ->
 }
 
 impl Inventory {
-    /// Follow the host's USB devices. Each arrival and departure advances
-    /// `changes`.
     pub fn follow(changes: Arc<Watch>) -> anyhow::Result<Arc<Self>> {
-        // Events are taken before the list is read, so a device that arrives
-        // in between is not lost.
+        // Subscribe before enumerating to catch arrivals during the initial scan.
         let events = nusb::watch_devices()?;
         let inventory = Arc::new(Self {
             devices: Mutex::new(enumerate()?),
@@ -66,8 +61,7 @@ impl Inventory {
         self.devices.lock().unwrap().values().cloned().collect()
     }
 
-    /// Ask the host for its whole list now. A caller that has learned from
-    /// elsewhere that a device came or went does not wait for the event.
+    /// Refresh immediately when the hub detects a change before the OS delivers its event.
     pub fn reconcile(&self) {
         let listed = match enumerate() {
             Ok(listed) => listed,
@@ -81,8 +75,7 @@ impl Inventory {
         }
     }
 
-    /// Advance the version for a list that changed. What RestoreKit read of
-    /// a device that left goes with it.
+    /// Invalidate cached identification when the enumeration disappears.
     fn changed(&self, devices: &HashMap<DeviceId, DeviceInfo>) {
         let present: Vec<DeviceId> = devices.keys().cloned().collect();
         restorekit::device::forget_absent(&present);
@@ -90,12 +83,10 @@ impl Inventory {
         self.changes.changed();
     }
 
-    /// Advances with every arrival and departure.
     pub fn version(&self) -> u64 {
         self.version.load(Ordering::Relaxed)
     }
 
-    /// The count this inventory advances, which its users wait on.
     pub fn changes(&self) -> &Arc<Watch> {
         &self.changes
     }
@@ -123,7 +114,6 @@ fn follow(mut events: HotplugWatch, inventory: &Weak<Inventory>) {
     }
 }
 
-/// The next event, or `None` once `timeout` has passed without one.
 fn next(events: &mut HotplugWatch, timeout: Duration) -> Option<HotplugEvent> {
     struct Unpark(Thread);
     impl Wake for Unpark {

@@ -172,7 +172,7 @@ pub(crate) fn prepare_usb(target: u64) -> Result<()> {
     {
         let value = active.configuration_value();
         bail!(
-            "public USB network configuration {value}, interface {interface} is active without a network interface. Check cdc_ncm support for 05ac:{product:04x}"
+            "USB configuration {value} is active, but Linux has no network interface for USB interface {interface}. Check cdc_ncm support for 05ac:{product:04x}."
         );
     }
     for config in device.configurations() {
@@ -188,7 +188,7 @@ pub(crate) fn prepare_usb(target: u64) -> Result<()> {
                         .map(|active| active.configuration_value())
                         .unwrap_or_default();
                     bail!(
-                        "USB Ethernet is in configuration {value}, and another program, such as usbmuxd, holds the device in configuration {active}"
+                        "USB Ethernet needs configuration {value}. Another program, such as usbmuxd, is holding the device in configuration {active}."
                     )
                 }
                 Err(error) => {

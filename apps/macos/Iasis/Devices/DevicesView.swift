@@ -1,7 +1,6 @@
 import ServiceManagement
 import SwiftUI
 
-/// The main window: every port of every hub, in a list.
 struct DevicesView: View {
     static let windowID = "devices"
 
@@ -40,7 +39,7 @@ struct DevicesView: View {
                 ContentUnavailableView(
                     "Agent Not Running",
                     systemImage: "bolt.slash",
-                    description: Text("Iasis starts its agent at login.")
+                    description: Text("Iasis will reconnect when its agent is running.")
                 )
             } else if hubs.isEmpty {
                 ContentUnavailableView(
@@ -78,7 +77,7 @@ struct DevicesView: View {
                     browser.begin(.restore, on: actions.restore)
                 }
                 .disabled(actions.restore == nil)
-                .help(browser.lacking?.reason ?? "Erase the selected devices and reinstall their system")
+                .help(browser.lacking?.reason ?? "Erase all data and reinstall the system software on the selected devices")
             }
             ToolbarSpacer(.fixed)
             ToolbarItem {
@@ -179,8 +178,6 @@ struct DevicesView: View {
     }
 }
 
-/// What the hub's own screen shows beside its name: internet sharing, the
-/// host link and the power supply.
 private struct HubHeader: View {
     let group: HubDevices
     let sharing: AgentState.Sharing?
@@ -196,7 +193,7 @@ private struct HubHeader: View {
                         Image(systemName: "exclamationmark.triangle")
                             .foregroundStyle(.orange)
                             .help(problem)
-                            .accessibilityLabel("Internet sharing: \(problem)")
+                            .accessibilityLabel("USB internet sharing. \(problem)")
                     } else {
                         Image(systemName: DeviceSymbol.lan)
                             .help("Sharing internet over USB")
@@ -223,7 +220,6 @@ private struct HubHeader: View {
     }
 }
 
-/// Restores under way across all hubs, and an image download.
 private struct AgentStatusBar: View {
     let state: AgentState
 

@@ -1,6 +1,5 @@
-//! Linux: the system usbmuxd, which udev starts for Apple devices and which
-//! claims each one as it appears. Restores reach restore mode through it, and
-//! recovery reaches a running iPhone or iPad through it.
+//! udev starts the system usbmuxd when an Apple device appears. It handles both restore mode
+//! and recovery entry from a running device.
 
 use std::{
     io::{self, Cursor, Read, Write},
@@ -17,11 +16,8 @@ use super::Lease;
 
 const SOCKET: &str = "/var/run/usbmuxd";
 
-/// How long usbmuxd has to take a connection, read a ListDevices request and
-/// answer it.
 const ANSWER: Duration = Duration::from_secs(3);
 
-/// Whether usbmuxd took a connection and did not answer at the last probe.
 static STALLED: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn lease(command: &mut Command) -> io::Result<Lease> {
@@ -30,8 +26,7 @@ pub(crate) fn lease(command: &mut Command) -> io::Result<Lease> {
     Ok(Lease {})
 }
 
-/// A restart of usbmuxd, while it stalls: it then neither adds a target in
-/// restore mode nor reaches a running one. As of the last [`probe`].
+/// Return the recovery instructions for a stalled daemon.
 pub(crate) fn missing() -> Option<iasis_api::Prerequisite> {
     STALLED
         .load(Ordering::Relaxed)
@@ -39,26 +34,23 @@ pub(crate) fn missing() -> Option<iasis_api::Prerequisite> {
             id: "usbmuxd".into(),
             name: "usbmuxd".into(),
             url: None,
-            reason: "The system usbmuxd stopped answering, so restores can't reach their \
-                     targets. Restart it with `sudo systemctl restart usbmuxd`."
+            reason: "Restores can't reach devices because usbmuxd isn't responding. Run `sudo systemctl restart usbmuxd`."
                 .into(),
         })
 }
 
-/// What a restore of a target in `mode` lacks: a usbmuxd that answers,
-/// whatever the mode, since every restore reaches restore mode through it.
+/// Every restore eventually needs usbmuxd, regardless of the device's initial mode.
 pub(crate) fn missing_for(_: crate::identity::AppleMode) -> Option<iasis_api::Prerequisite> {
     missing()
 }
 
-/// Ask usbmuxd for its devices, as a restore does, and note whether it
-/// stalled. Takes up to [`ANSWER`].
+/// Probe ListDevices within [`ANSWER`] and cache the result for clients.
 pub(crate) fn probe() {
     let stalled = match list_devices(Instant::now() + ANSWER) {
         Ok(()) => false,
         Err(error) => {
             let stalled = error.kind() == io::ErrorKind::WouldBlock;
-            // Not running is how udev leaves it with no Apple device attached.
+            // An absent socket is normal when udev has no Apple device to serve.
             if !stalled
                 && !matches!(
                     error.kind(),
@@ -79,9 +71,8 @@ pub(crate) fn probe() {
     }
 }
 
-/// Connect, send ListDevices and read the answer, all by `deadline`. A stall
-/// is `WouldBlock`: a backlog the daemon no longer accepts from, or a request
-/// or answer past the deadline.
+/// Apply one deadline across connect, request and response. A full backlog can stall before
+/// the request is sent.
 fn list_devices(deadline: Instant) -> io::Result<()> {
     // A blocking connect to a daemon whose backlog is full waits without end.
     let socket = socket::socket(
@@ -105,8 +96,7 @@ fn list_devices(deadline: Instant) -> io::Result<()> {
     read_answer(&mut stream)
 }
 
-/// A ListDevices request in usbmuxd's plist framing: length, version 1,
-/// message type 8 (plist) and tag, little-endian, then the XML.
+/// usbmuxd plist framing uses 4 little-endian words followed by XML.
 fn request() -> io::Result<Vec<u8>> {
     let mut payload = Vec::new();
     plist::to_writer_xml(
@@ -126,8 +116,7 @@ fn request() -> io::Result<Vec<u8>> {
     Ok(frame)
 }
 
-/// The answer to [`request`]: a plist frame with the same tag holding a
-/// device list, empty included.
+/// Expect the matching request tag and a device list, which may be empty.
 fn read_answer(stream: &mut impl Read) -> io::Result<()> {
     let invalid = |what| io::Error::new(io::ErrorKind::InvalidData, what);
     let mut header = [0; 16];

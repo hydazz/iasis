@@ -3,7 +3,7 @@
 	(generator "eeschema")
 	(generator_version "10.0")
 	(paper "A3")
-	(title_block (title "Accessory port — USB 3 Type-C host port") (date "2026-10-24") (rev "${VERSION}"))
+	(title_block (title "USB 3 accessory port") (date "2026-10-24") (rev "${VERSION}"))
 	(uuid "bcec78d6-f7f7-41a3-b390-d44903a6a8aa")
 	(lib_symbols     
 	
@@ -6995,7 +6995,7 @@
 (no_connect (at 294.64 69.85) (uuid "74568725-fb58-4591-8867-4539533fa41d"))
 (no_connect (at 309.88 152.4) (uuid "a6ee750f-51d9-4692-ba55-7fcd15573971"))
 (no_connect (at 309.88 154.94) (uuid "4d54ce38-4117-40a2-b68f-5a5c327b6d4c"))
-(text "Accessory port — USB 3 Type-C host port" (exclude_from_sim no) (at 25.4 20.32 0) (effects (font (size 2.54 2.54) (bold yes)) (justify left top)) (uuid "8c268003-935f-47d7-94ad-585f275dcfe5"))
+(text "USB 3 accessory port" (exclude_from_sim no) (at 25.4 20.32 0) (effects (font (size 2.54 2.54) (bold yes)) (justify left top)) (uuid "8c268003-935f-47d7-94ad-585f275dcfe5"))
 (text "Supply bypass" (exclude_from_sim no) (at 144.78 40.64 0) (effects (font (size 1.778 1.778) (bold yes)) (justify left top)) (uuid "6cc80a75-7179-4b6b-a6dc-4d2555ab2ff1"))
 (text "USB 3 port controller" (exclude_from_sim no) (at 195.58 45.72 0) (effects (font (size 1.778 1.778) (bold yes)) (justify left top)) (uuid "ce5d1132-4966-4c8c-be57-b80f54604bc3"))
 (text "VBUS switch" (exclude_from_sim no) (at 238.76 35.56 0) (effects (font (size 1.778 1.778) (bold yes)) (justify left top)) (uuid "7f577452-1c56-4e57-8f79-d32747539698"))
@@ -7003,6 +7003,6 @@
 (text "CC / USB 2 ESD" (exclude_from_sim no) (at 124.46 160.02 0) (effects (font (size 1.778 1.778) (bold yes)) (justify left top)) (uuid "338a7d7f-e73a-46b0-95f7-04f7dc14a7fa"))
 (text "SuperSpeed ESD" (exclude_from_sim no) (at 187.96 160.02 0) (effects (font (size 1.778 1.778) (bold yes)) (justify left top)) (uuid "156d3a7d-4870-4d39-949b-16ac457ca023"))
 (text "Route through both pads" (exclude_from_sim no) (at 124.46 205.74 0) (effects (font (size 1.27 1.27)) (justify left top)) (uuid "18c694b6-e6e8-45cc-af51-81d39184d6a6"))
-(text "U401 runs as a DFP: PORT high, ADDR open (GPIO mode), CURRENT_MODE 499k advertises 1.5 A.\nID goes low when a sink attaches and turns on U402, which limits VBUS to 1.7 A.\nVBUS_EN low holds CC_EN_N high, so the port stays off until the CM5 enables USB power.\nU401 sources VCONN from 5V; C401 is its bulk capacitor (10 µF minimum).\nTX1 and TX2 reach the receptacle with swapped polarity, as on the main board; USB 3 receivers correct it." (exclude_from_sim no) (at 25.4 228.6 0) (effects (font (size 1.27 1.27)) (justify left top)) (uuid "d701f210-5586-4d8a-b96f-6991713d2366"))
+(text "U401 is a DFP. PORT is high, ADDR open (GPIO mode), and 499k on CURRENT_MODE advertises 1.5 A.\nWhen a sink attaches, ID goes low and enables U402 with a 1.7 A VBUS limit.\nVBUS_EN holds CC_EN_N high until the CM5 enables USB power.\nU401 supplies VCONN from 5 V. C401 provides at least 10 µF of bulk capacitance.\nUSB 3 receivers correct the reversed polarity of TX1 and TX2 at the receptacle." (exclude_from_sim no) (at 25.4 228.6 0) (effects (font (size 1.27 1.27)) (justify left top)) (uuid "d701f210-5586-4d8a-b96f-6991713d2366"))
 (embedded_fonts no)
 )

@@ -1,8 +1,6 @@
 import Foundation
 @testable import Iasis
 
-/// A state as the agent sends it: one hub with a port in each condition
-/// the panel has to show, and a download under way.
 nonisolated enum Fixtures {
     static let stateLine = #"""
     {"state":{"version":"0.1.0","hubs":[{"serial":"a0000000a5150010","name":"Repair Bench","session":77,"firmware":"0.1.0","upstream_mbps":10000,"supply":"brick","pool":{"budget_mw":70443,"allocated_mw":68970},"host":true,"restores":true,"brightness":50,"notice":null,"ports":[
@@ -35,7 +33,6 @@ nonisolated enum Fixtures {
     }
 }
 
-/// An agent that reports what a test gives it and records what it is asked.
 actor FakeAgent: AgentService {
     private var requests: [AgentRequest] = []
     private let stream = AsyncThrowingStream<AgentState, any Error>.makeStream()

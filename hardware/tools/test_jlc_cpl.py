@@ -1,5 +1,3 @@
-"""Placement contracts: origin transforms, footprint identity and assembly selection."""
-
 import csv
 import tempfile
 import unittest

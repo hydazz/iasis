@@ -5,7 +5,7 @@
 	(uuid "061bf2e7-9acf-4632-9d49-354156a932df")
 	(paper "A3")
 	(title_block
-		(title "Target output — common host branch, gating and discharge")
+		(title "Target output, protection and discharge")
 		(date "2026-10-19")
 		(rev "${VERSION}")
 	)
@@ -1680,7 +1680,7 @@
 			(embedded_fonts no)
 		)
 	)
-	(text "Target output — common host branch, gating and discharge"
+	(text "Target output, protection and discharge"
 		(exclude_from_sim no)
 		(at 25.4 20.32 0)
 		(effects
@@ -1692,7 +1692,7 @@
 		)
 		(uuid "42ffd884-74d9-4d95-9619-21fcb60dd816")
 	)
-	(text "HOST_TARGET_5V feeds a reverse-blocking switch; the charging stage joins only at VBUS."
+	(text "The host switch blocks reverse current. The charging path joins it at VBUS."
 		(exclude_from_sim no)
 		(at 25.4 26.67 0)
 		(effects
@@ -1703,7 +1703,7 @@
 		)
 		(uuid "a5d1ce64-3024-42be-8271-aef4b09581b1")
 	)
-	(text "Host branch: ~0.5 A per-port limit; the common limiter owns the total host budget.\nBoth branches must be off before active discharge.\nCC protection gates both source enables in hardware.\n100k remains across VBUS when all active circuitry is off."
+	(text "Each host branch has a nominal 0.5 A limit. All 5 share the upstream limiter.\nTurn both branches off before active discharge.\nCC protection gates both enables in hardware. The 100k stays across VBUS with power off."
 		(exclude_from_sim no)
 		(at 25.4 187.96 0)
 		(effects

@@ -1,15 +1,7 @@
-//! FUSB302B as a USB Type-C source port and USB Power Delivery PHY.
-//!
-//! Register use follows the
-//! [FUSB302B datasheet](https://www.onsemi.com/pdf/datasheet/fusb302b-d.pdf).
-//! INT_N drives all servicing. A received packet leaves the FIFO once the
-//! controller reports its GoodCRC sent, as in the Linux `fusb302` driver.
-//! While a packet is on the line the controller does not acknowledge bytes
-//! written to its transmit FIFO; that frame is written again afterwards.
-//!
-//! The port speaks PD revision 2.0. The FUSB302B's automatic GoodCRC does not
-//! acknowledge `Get_Source_Cap_Extended`, which revision 3 sinks send after
-//! every contract; its message type shares GoodCRC's low four bits.
+//! FUSB302B source controller and USB PD PHY. The controller's automatic GoodCRC misses
+//! Get_Source_Cap_Extended because the message type shares GoodCRC's low 4 bits. Advertise
+//! PD 2.0 to avoid that PD 3 exchange. See the [FUSB302B
+//! datasheet](https://www.onsemi.com/pdf/datasheet/fusb302b-d.pdf).
 
 use core::cell::{Cell, RefCell};
 
@@ -52,16 +44,15 @@ const SEND_HARD_RESET: u8 = 0x40;
 const IDLE_ROLES: u8 = 0xb0;
 /// Source, DFP, revision 2.0 GoodCRC headers, automatic GoodCRC.
 const PD_ROLES: u8 = 0xb4;
-/// Default USB current on Rp.
 const DEFAULT_RP: u8 = 0x04;
-/// USB Type-C §4.6.2.4 permits 1.5 A or 3 A Rp after the first acknowledged
-/// PS_RDY in PD 2.0. The explicit contract sets the current the sink may draw.
+/// USB Type-C §4.6.2.4 allows 3 A Rp after the first acknowledged PS_RDY. The explicit PD
+/// 2.0 contract still sets the current limit.
 const CONTRACT_RP: u8 = 0x0c;
 /// Comparator code for 1.6 V, above the Rd range at default Rp.
 const OPEN_THRESHOLD: u8 = 0x26;
 /// Comparator code for 2.6 V, above the Rd range at 3 A Rp.
 const OPEN_THRESHOLD_3A: u8 = 0x3d;
-/// Flush the receive FIFO; accept SOP, SOP′ Debug and SOP″ Debug.
+/// Flush RX and enable SOP, SOP′ Debug and SOP″ Debug.
 const RECEIVE: u8 = 0x64;
 const REJECT: u8 = 4;
 const PS_RDY: u8 = 6;
@@ -73,30 +64,23 @@ const SOP_DEBUG_PP: [u8; 4] = [0x12, 0x16, 0x1b, 0x13];
 const TRAILER: [u8; 4] = [0xff, 0x14, 0xfe, 0xa1];
 
 type Packet = Vec<u8, 30>;
-/// The data objects of one vendor message.
 pub type Objects = Vec<u32, 7>;
 /// tVDMSenderResponse, with margin for the service pass.
 const DEBUG_REPLY: Duration = Duration::from_millis(60);
-/// A controller that has raised no interrupt for this long is read anyway.
-/// A stuck INT_N then hides an unplugged sink for less than tVBUSOFF.
+/// Poll before tVBUSOFF expires even if INT_N fails to signal a detach.
 const HEALTH: Duration = Duration::from_millis(250);
-/// A controller that has just been set up is first read after this long,
-/// once its comparator shows the line it now measures.
+/// Give the comparator time to settle on its new input.
 const FIRST_READ: Duration = Duration::from_millis(5);
-/// INT_N already low as a wait begins was not cleared by the last pass or
-/// was raised again during it. The next pass waits this long after the last,
-/// so a line held low cannot keep the bus busy.
+/// Rate-limit service when INT_N stays low so one controller cannot monopolize I²C.
 const REASSERTED: Duration = Duration::from_millis(2);
 
-/// The debug query a reply would answer. The target acknowledges a query
-/// before it replies, and the controller queues that GoodCRC ahead of the
-/// reply, so a late reply to an earlier query is not taken for this one's.
+/// The FIFO delivers a query's GoodCRC before its reply. Use that boundary to discard late
+/// replies to an earlier query.
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Query {
     Closed,
-    /// Sent with this message ID; its GoodCRC has not been read.
+    /// Message ID awaiting GoodCRC.
     Sent(u8),
-    /// The target's next reply answers the query.
     Acknowledged,
 }
 
@@ -106,7 +90,6 @@ pub enum Tx {
     Sent,
     /// The retries ended without GoodCRC.
     Unanswered,
-    /// The line was busy.
     Collision,
 }
 
@@ -135,17 +118,14 @@ pub async fn release(bus: &mut Bus) -> Result<(), PortError> {
 pub struct Phy<'a> {
     io: &'a SharedIo,
     channel: usize,
-    /// The controller is alternating Rp between the CC lines.
     toggling: Cell<bool>,
     toggle: Cell<Option<Orientation>>,
     cc_open: Cell<bool>,
-    /// Rp current while attached.
     rp: Cell<u8>,
     hard_reset: Cell<bool>,
     hard_sent: Cell<bool>,
     sent: Cell<Option<Tx>>,
-    /// Set from the start of a frame's write until its outcome is known.
-    /// Still set when the next frame begins, its sender was dropped.
+    /// A cancelled sender leaves this set. Flush its frame before starting another.
     in_flight: Cell<bool>,
     inbox: RefCell<Deque<Packet, 4>>,
     failure: Cell<Option<PortError>>,
@@ -156,13 +136,9 @@ pub struct Phy<'a> {
     resets_received: Cell<u16>,
     debug_id: Cell<u8>,
     query: Cell<Query>,
-    /// The reply to the open query.
     debug_reply: Cell<Option<Objects>>,
-    /// When the controller is read if it raises no interrupt first.
     read_due: Cell<Instant>,
-    /// When INT_N found low as a wait begins is next acted on.
     reasserted_due: Cell<Instant>,
-    /// Each is raised when a service pass changes what its one waiter reads.
     line: Signal<NoopRawMutex, ()>,
     received: Signal<NoopRawMutex, ()>,
     completed: Signal<NoopRawMutex, ()>,
@@ -202,8 +178,7 @@ impl<'a> Phy<'a> {
         }
     }
 
-    /// The controller's interrupts report changes. The state a new setup
-    /// starts from is read once.
+    /// Interrupts report edges. Read the initial line level after each configuration.
     fn set_up(&self) {
         self.read_due.set(Instant::now() + FIRST_READ);
     }
@@ -223,7 +198,6 @@ impl<'a> Phy<'a> {
         self.failure.set(None);
     }
 
-    /// Reset the controller. Returns its device ID.
     pub async fn init(&self) -> Result<u8, PortError> {
         self.forget();
         let mut io = self.io.lock().await;
@@ -249,7 +223,6 @@ impl<'a> Phy<'a> {
         Ok(id)
     }
 
-    /// Look for a sink: alternate Rp between the CC lines until one shows Rd.
     pub async fn toggle(&self) -> Result<(), PortError> {
         self.forget();
         let mut io = self.io.lock().await;
@@ -265,7 +238,6 @@ impl<'a> Phy<'a> {
         self.toggle.take()
     }
 
-    /// Hold default Rp on the sink's CC line and prepare PD on it.
     pub async fn attach(&self, orientation: Orientation) -> Result<(), PortError> {
         let line = match orientation {
             Orientation::Cc1 => 1,
@@ -298,7 +270,6 @@ impl<'a> Phy<'a> {
         Ok(above_ra && below_open)
     }
 
-    /// Clear PD state on both sides of a hard reset.
     pub async fn pd_reset(&self) -> Result<(), PortError> {
         let mut io = self.io.lock().await;
         let bus = io.port(self.channel).await?;
@@ -319,12 +290,10 @@ impl<'a> Phy<'a> {
         self.cc_open.get()
     }
 
-    /// Frames written again after the controller refused them on a busy line.
     pub fn retries(&self) -> u16 {
         self.retries.get()
     }
 
-    /// Hard resets this port began and hard resets its sinks sent, since boot.
     pub fn hard_resets(&self) -> (u16, u16) {
         (self.resets_sent.get(), self.resets_received.get())
     }
@@ -345,7 +314,6 @@ impl<'a> Phy<'a> {
         self.line.wait().await;
     }
 
-    /// Read and clear the interrupt sources, then take completed packets.
     pub async fn service(&self) -> Result<(), PortError> {
         let mut io = self.io.lock().await;
         let bus = io.port(self.channel).await?;
@@ -353,8 +321,7 @@ impl<'a> Phy<'a> {
         bus.read(ADDRESS, STATUS0A, &mut status).await?;
         let [_, status1a, a, b, mut status0, mut status1, interrupt] = status;
         let (mut line, mut received, mut completed) = (false, false, false);
-        // The toggle state says where a sink was found, whether or not this
-        // pass read the interrupt that announced it.
+        // The toggle state retains the detected CC pin after its interrupt is cleared.
         if self.toggling.get() {
             match (status1a >> 3) & 7 {
                 1 => self.toggle.set(Some(Orientation::Cc1)),
@@ -362,8 +329,7 @@ impl<'a> Phy<'a> {
                 _ => {}
             }
         }
-        // The comparator changed about when its level was read above, and
-        // the read has cleared the interrupt. Read the level it changed to.
+        // A comparator change during the burst can make the STATUS0 byte stale.
         if interrupt & 0x20 != 0 {
             status0 = bus.register(ADDRESS, STATUS0).await?;
         }
@@ -393,6 +359,7 @@ impl<'a> Phy<'a> {
         }
         let open = status0 & 0x20 != 0;
         line |= self.cc_open.replace(open) != open;
+        // GCRCSENT marks a complete RX packet, as in the Linux fusb302 driver.
         if b & 0x01 != 0 {
             while status1 & 0x20 == 0 {
                 let mut head = [0; 3];
@@ -403,7 +370,6 @@ impl<'a> Phy<'a> {
                 bus.read(ADDRESS, FIFO, &mut rest[..body + 4]).await?;
                 // The partner's GoodCRC for our own message is queued too.
                 let good_crc = header & 0xf01f == 1;
-                // A revision 2.0 port without vendor messages ignores them.
                 let vendor = header & 0x801f == 15 && body != 0;
                 // Apple debug replies arrive over SOP′ Debug or SOP″ Debug.
                 let debug = matches!(head[0] >> 5, 0b100 | 0b011);
@@ -447,9 +413,8 @@ impl<'a> Phy<'a> {
         Ok(())
     }
 
-    /// Wait for INT_N or for `other`, and service the controller unless
-    /// `other` ended the wait. `other` cannot cut a service pass short:
-    /// reading the interrupt registers clears them.
+    /// Finish each service pass before returning to the caller. Reading the interrupt
+    /// registers clears them.
     pub async fn wait(
         &self,
         int: &mut Input<'static>,
@@ -468,7 +433,6 @@ impl<'a> Phy<'a> {
         }
     }
 
-    /// Service the controller for the life of an attachment.
     pub async fn run(&self, int: &mut Input<'static>) -> PortError {
         loop {
             if let Err(error) = self.wait(int, core::future::pending()).await {
@@ -479,9 +443,8 @@ impl<'a> Phy<'a> {
 
     async fn send(&self, sop: [u8; 4], message: &[u8]) -> Result<Tx, PortError> {
         let _transmitter = self.transmitter.lock().await;
-        // A sender dropped mid-frame leaves part of it in the FIFO, or the
-        // controller sending or retrying it, and its late result would read
-        // as this frame's.
+        // A cancelled sender may leave a partial or retrying frame. Flush it before
+        // accepting completion for this message.
         if self.in_flight.get() {
             self.flush().await?;
         }
@@ -521,10 +484,9 @@ impl<'a> Phy<'a> {
                     failure: I2cFailure::NoAcknowledge | I2cFailure::OtherAbort(_),
                     ..
                 }) => {
-                    // The line was busy. The write stopped before TXON, so
-                    // nothing was sent.
+                    // A busy PHY rejects FIFO writes before TXON. Retry the entire frame.
                     defmt::debug!(
-                        "port {=usize} line busy; writing the frame again",
+                        "port {=usize} retrying PD frame on busy line",
                         self.channel + 1
                     );
                     self.retries.set(self.retries.get().saturating_add(1));
@@ -549,7 +511,6 @@ impl<'a> Phy<'a> {
         Ok(Tx::Unanswered)
     }
 
-    /// Drop a frame the transmitter still holds and let the flush finish.
     async fn flush(&self) -> Result<(), PortError> {
         let mut io = self.io.lock().await;
         let bus = io.port(self.channel).await?;
@@ -573,15 +534,14 @@ impl<'a> Phy<'a> {
         Ok(())
     }
 
-    /// Send one Apple debug message over SOP″ Debug.
     pub async fn send_debug(&self, objects: &[u32]) -> Result<Tx, PortError> {
         let id = self.debug_id.get();
         self.debug_id.set((id + 1) & 7);
         self.send(SOP_DEBUG_PP, &apple::message(id, objects)).await
     }
 
-    /// Send one Apple debug query and take the target's reply. `None` after
-    /// `Tx::Sent` is a target that acknowledged and did not answer.
+    /// A sent query with no reply means the target acknowledged the frame but did not
+    /// answer the query.
     pub async fn ask_debug(&self, objects: &[u32]) -> Result<(Tx, Option<Objects>), PortError> {
         self.debug_reply.set(None);
         self.answered.reset();
@@ -598,12 +558,9 @@ impl<'a> Phy<'a> {
     }
 }
 
-/// The PD engine's view of the port.
 pub struct PdPhy<'a, 'p> {
     pub phy: &'a Phy<'p>,
-    /// A list of offers is out to the sink.
     pub offered: &'a Cell<bool>,
-    /// A transmission went unanswered.
     pub unanswered: &'a Cell<bool>,
 }
 
@@ -632,8 +589,7 @@ impl Driver for PdPhy<'_, '_> {
             self.phy.answering.set(true);
             return Err(DriverTxError::HardReset);
         }
-        // The engine composes revision 3 messages. Present them as revision
-        // 2.0, where an unsupported message is answered with Reject.
+        // The engine emits PD 3 headers and Not_Supported. On PD 2.0, use Reject.
         let mut message = Packet::new();
         if message.extend_from_slice(data).is_err() {
             return Err(DriverTxError::Discarded);
@@ -663,8 +619,7 @@ impl Driver for PdPhy<'_, '_> {
             }
         };
         if result.is_err() {
-            // Nothing reached the sink, which may not speak PD. The port's
-            // task publishes the released reservation.
+            // Release the reservation when the sink does not acknowledge.
             self.offered.set(false);
             self.unanswered.set(true);
             self.phy.line.signal(());
@@ -675,7 +630,7 @@ impl Driver for PdPhy<'_, '_> {
     async fn transmit_hard_reset(&mut self) -> Result<(), DriverTxError> {
         let _transmitter = self.phy.transmitter.lock().await;
         self.phy.hard_sent.set(false);
-        // The engine also answers a received hard reset with one of its own.
+        // Count only resets initiated here. The engine also sends one in reply to the sink.
         if !self.phy.answering.take() {
             defmt::info!("port {=usize} hard reset sent", self.phy.channel + 1);
             self.phy
@@ -698,7 +653,7 @@ impl Driver for PdPhy<'_, '_> {
                 self.phy.completed.wait().await;
             }
         };
-        // The controller sends once the line is idle; tHardResetComplete bounds it.
+        // tHardResetComplete bounds the wait for an idle line.
         let _ = with_timeout(Duration::from_millis(5), sent).await;
         Ok(())
     }

@@ -1,5 +1,4 @@
-//! The board's power readings and limits: the ADC dividers, the host
-//! limiter's current tiers and the handover between brick and host power.
+//! Board voltage sensing and power allocation between the host and charging input.
 
 use iasis_pd::{
     Contract,
@@ -8,13 +7,11 @@ use iasis_pd::{
 };
 use iasis_protocol::{Status, Supply};
 
-/// Nominal ADC conversion including the 47k load on the 90.9k/10k divider.
-/// This is not a calibrated voltage measurement.
+/// Nominal ADC conversion with the 47 kΩ load on the 90.9 kΩ / 10 kΩ divider.
 pub fn millivolts(raw: u16) -> Option<u16> {
     (raw <= 4095).then(|| (u32::from(raw) * 39_679 / 4095) as u16)
 }
 
-/// VBUS as an attachment on `supply` at `millivolts` should hold it.
 pub fn holds(supply: Supply, millivolts: u16, vbus_mv: Option<u16>) -> bool {
     match supply {
         Supply::HostPresence => safe_presence(vbus_mv),
@@ -31,28 +28,24 @@ pub fn safe_zero(mv: Option<u16>) -> bool {
     mv.is_some_and(|mv| mv < 800)
 }
 
-/// Host presence tolerates bus-powered hub drop; it is not a regulated source.
+/// Allow voltage drop through a bus-powered hub on the host path.
 pub fn safe_presence(mv: Option<u16>) -> bool {
     mv.is_some_and(|mv| (4400..=5350).contains(&mv))
 }
 
-/// Above anything the highest supported fixed supply presents at the input.
 pub fn brick_overvoltage(bus_mv: Option<u16>) -> bool {
     let ceiling = *supply_window(MAX_BRICK_MV).end();
     bus_mv.is_some_and(|mv| u32::from(mv) > ceiling)
 }
 
-/// The root expander's input port.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Inputs(pub u8);
 
 impl Inputs {
-    /// The brick's power good, active low on bit 6.
     pub fn brick_power_good(self) -> bool {
         self.0 & 0x40 == 0
     }
 
-    /// The brick input protector's fault, active low on bit 5.
     pub fn brick_fault(self) -> bool {
         self.0 & 0x20 == 0
     }
@@ -62,7 +55,7 @@ impl Inputs {
 pub struct HostLimit {
     /// U1182 QB/QC, selecting the parallel 68k/22k ILIM resistors.
     pub bits: u8,
-    /// Rounded-up threshold, not a promised target contract.
+    /// Upper trip threshold including component tolerances.
     pub upper_ma: u16,
 }
 
@@ -85,13 +78,12 @@ const PRESENCE_TIERS: [HostLimit; 4] = [
     },
 ];
 
-/// Five Gen 2 links, OLED, LEDs and passive cable allowance model 2.87 W
-/// (639 mA at 4.5 V). The five-M5 restore run peaked at 2.26 W averaged
-/// over a minute. The 1.5 A and 3 A tiers leave another 300 and 460 mA.
+/// The board load model allows 639 mA at 4.5 V for 5 Gen 2 links, screen, LEDs and passive
+/// cables.
 const BOARD_MA: u32 = 650;
 
-/// Reserve the board's load before target presence. AP22653 upper bounds
-/// include 1% resistors and manufacturer limit curves.
+/// AP22653 bounds include 1% resistor tolerance and the manufacturer's current-limit
+/// curves.
 pub fn host_limit(allowance_ma: u16) -> Option<HostLimit> {
     PRESENCE_TIERS
         .into_iter()
@@ -115,8 +107,8 @@ pub struct Sources {
     pub presence: Option<HostLimit>,
 }
 
-/// The CH224Q can negotiate upstream of PD_INPUT_OFF. Until it establishes
-/// a budget, an isolated input leaves the presence rail entirely on the host.
+/// The CH224Q negotiates while PD_INPUT_OFF isolates the input. The host then carries the
+/// shared rail alone.
 pub fn sources(
     status: &Status,
     isolated: bool,
@@ -133,7 +125,6 @@ pub fn sources(
     let needs_isolation = if let Some(mw) = qualified_mw {
         presence_live && mw < minimum_mw
     } else if isolated || presence_live {
-        // An empty rail needs no presence reservation to admit a settled input.
         admission_mw.is_none_or(|mw| presence_live && mw < minimum_mw)
     } else {
         status.bus_mv.is_some_and(|mv| mv < 5000)
@@ -163,7 +154,6 @@ pub fn sources(
     }
 }
 
-/// Limit the shared presence rail by both possible sources.
 fn presence_limit(allowance_ma: u16, brick_mw: u32) -> Option<HostLimit> {
     let host = host_limit(allowance_ma)?;
     PRESENCE_TIERS
@@ -191,8 +181,6 @@ impl Allocation {
     }
 }
 
-/// Keep a restore on presence. Other targets can move to a charging stage
-/// once the brick covers their starting load.
 pub fn allocate(
     brick_mw: u32,
     input_mv: u16,
@@ -210,7 +198,6 @@ pub fn allocate(
         }
     }
     let on_presence = paths.contains(&Supply::HostPresence);
-    // A restore keeps the live limiter tier while other ports change paths.
     let retained = presence
         .zip(programmed)
         .filter(|_| restoring_on_presence)
@@ -241,7 +228,6 @@ pub fn allocate(
                 };
                 spare = spare.saturating_sub(port.held_mw().max(floor));
             }
-            // Raise the tier only from watts left after the stage commitments.
             tier = PRESENCE_TIERS
                 .into_iter()
                 .find(|tier| tier.upper_ma <= ceiling.upper_ma && tier.cost_mw() <= spare)
@@ -270,20 +256,17 @@ pub fn allocate(
     }
 }
 
-/// The tier to enforce while the outputs latch `wanted`: either can be live
-/// during the write, so the larger of it and the one already programmed.
+/// Budget for the higher of the 2 tiers until the latch write completes.
 pub fn while_latching(programmed: Option<HostLimit>, wanted: HostLimit) -> HostLimit {
     programmed
         .filter(|old| old.upper_ma >= wanted.upper_ma)
         .unwrap_or(wanted)
 }
 
-/// The host's present allowance still opens `tier`.
 pub fn allows(allowance_ma: u16, tier: HostLimit) -> bool {
     host_limit(allowance_ma).is_some_and(|allowed| tier.upper_ma <= allowed.upper_ma)
 }
 
-/// Only a continuous open CC interval ends the attachment.
 pub fn cc_detached(
     open_since: &mut Option<u64>,
     open: bool,
@@ -512,7 +495,7 @@ mod tests {
         demands[0].advertised_mw = start;
         let started = allocate(3 * start, 19_000, tier, None, paths, demands);
         assert!(matches!(started.shares[1], Grant::Brick { .. }));
-        // One stage and the smallest shared tier fit, but two stage starts do not.
+        // The supply covers 1 charging port and the lowest shared tier.
         let weak = start + 1000;
         let first = allocate(weak, 19_000, tier, None, paths, demands);
         assert_eq!(first.tier.unwrap().upper_ma, 170);
@@ -522,7 +505,6 @@ mod tests {
         assert_eq!(held.shares, first.shares);
         assert_eq!(held.tier, first.tier);
 
-        // The brick can fund two stages once the first releases its old offer.
         demands[0].advertised_mw = 2 * start;
         let budget = 2 * start + 1000;
         let waiting = allocate(budget, 19_000, tier, held.tier, paths, demands);

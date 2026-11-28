@@ -1718,7 +1718,7 @@
 			(embedded_fonts no)
 		)
 	)
-	(text "Host power — autonomous logic and bounded target allocation"
+	(text "Host power and shared current limit"
 		(exclude_from_sim no)
 		(at 25.4 20.32 0)
 		(effects
@@ -1730,7 +1730,7 @@
 		)
 		(uuid "0cb58b9b-c83b-424b-b274-328528174a65")
 	)
-	(text "68k / 22k selections: 00 ≤0.17 A; 10 ≤0.55 A; 01 ≤1.45 A; 11 ≤1.89 A.\nBudget the worst tier plus logic consumption. No automatic 3 A assumption.\nTarget aggregate defaults off; the hub and MCU remain powered upstream of it."
+	(text "68k / 22k limit selections (A): 00 ≤0.17, 10 ≤0.55, 01 ≤1.45, 11 ≤1.89.\nAllow for the tier maximum and the board load.\nThe shared target rail defaults off. The hub and MCU draw power upstream."
 		(exclude_from_sim no)
 		(at 198.12 162.56 0)
 		(effects
@@ -1741,7 +1741,7 @@
 		)
 		(uuid "82cf5336-fbdc-4520-9733-8637795a4da0")
 	)
-	(text "Logic starts from host VBUS. The MCU enables target power only after the upstream current allowance is known."
+	(text "Enable target outputs only after reading the host current allowance."
 		(exclude_from_sim no)
 		(at 25.4 26.67 0)
 		(effects

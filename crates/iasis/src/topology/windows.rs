@@ -1,8 +1,5 @@
-//! Windows gives no location path to a device on a host controller that is
-//! not on PCI, such as the one Apple's KIS driver creates for what a target
-//! sends through Debug USB. Such a device takes the place one tier below the
-//! nearest located USB device among its ancestors, where macOS numbers the
-//! devices its own Debug USB host presents.
+//! Apple's virtual KIS controller has no PCI location path on Windows. Place its device below
+//! the nearest ancestor with a known USB path.
 
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
@@ -20,7 +17,6 @@ use windows_sys::Win32::Devices::{
 use super::UsbDevice;
 use crate::Topology;
 
-/// How far up the device tree a located ancestor is looked for.
 const DEPTH: usize = 8;
 
 pub(super) fn devices(devices: Vec<DeviceInfo>) -> Vec<UsbDevice> {
@@ -54,9 +50,8 @@ pub(super) fn devices(devices: Vec<DeviceInfo>) -> Vec<UsbDevice> {
         .collect()
 }
 
-/// The Container ID of each USB hub. Windows takes a hub's from its BOS
-/// descriptor, which both functions of a USB 3 hub report alike, and gives a
-/// hub without one its parent's or a container of its own.
+/// Both functions of a USB 3 hub share a BOS Container ID. Windows can also assign or inherit
+/// one when the descriptor is absent.
 pub(super) fn containers(devices: &[DeviceInfo]) -> Vec<(Topology, [u8; 16])> {
     devices
         .iter()
@@ -72,8 +67,7 @@ pub(super) fn containers(devices: &[DeviceInfo]) -> Vec<(Topology, [u8; 16])> {
         .collect()
 }
 
-/// The device's Container ID, other than the one Windows gives devices that
-/// belong to no container.
+/// Exclude the Windows sentinel for devices with no container.
 fn container_id(node: u32) -> Option<[u8; 16]> {
     const NONE: [u8; 16] = [
         0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,

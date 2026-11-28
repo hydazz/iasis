@@ -27,14 +27,13 @@ struct AgentMessagesTests {
         #expect(state.sharing.ports[0] == .init(hub: hub.serial, port: 3, active: true))
     }
 
-    /// Against the agent running on this Mac, when `IASIS_LIVE_AGENT` is set.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["IASIS_LIVE_AGENT"] != nil))
     func aRunningAgentsStateDecodes() async throws {
         let asked = ContinuousClock.now
         var states = AgentClient().states().makeAsyncIterator()
         let state = try #require(try await states.next())
         #expect(state.hubs.allSatisfy { $0.ports.count == 5 || $0.notice != nil })
-        // The agent answers at once; a reader must not sit on the answer.
+        // The first snapshot must arrive even if the agent never sends another.
         #expect(ContinuousClock.now - asked < .seconds(1))
         _ = try await AgentClient().catalog()
     }

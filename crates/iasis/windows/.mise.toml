@@ -5,5 +5,5 @@ version = "0.1.0" # x-release-please-version
 dotnet = { version = "10", os = ["windows"] }
 
 [tasks.package]
-description = "MSI"
+description = "Build the Windows installer"
 run = "dotnet build Installer -c Release -p:Version={{ vars.version }} -p:ToolsDir={{ config_root }}/../../../target/release -o build"

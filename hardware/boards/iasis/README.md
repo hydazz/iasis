@@ -1,57 +1,110 @@
-# Iasis board
+# Iasis Mainboard
 
-The main board connects five target USB-C ports to a host and controls their power and DFU signalling. It has a USB-C power input, a charging supply for each port and a socket for the optional [CM5 carrier](../cm5/README.md).
+The mainboard uses a Microchip USB7206C for the 5-port USB-C hub and an RP2354 for per-port power control and USB PD signalling. It has a separate USB-C charging input and a side connector for the optional [CM5 carrier](../cm5/README.md).
 
-On host power, all five targets share a current limit set by the host’s USB-C advertisement. If their combined load in recovery or restore exceeds it, connect a supply to the board’s charging input or disconnect some targets before retrying. Default USB power, including A-to-C, requires the charging input to power targets. [Port power limits](../../../crates/firmware/README.md#port-power).
+![Top of the mainboard with the 5 target sockets along one edge, the button, and the host and power sockets](board.png)
 
-<img src="board.png" alt="Iasis main PCB, top side" width="400">
+## Controls
 
-## Fabrication files
+The dot on the case marks port 1. Tap the button to cycle through **All** and each occupied port. Unselected port lights dim. If you unplug a selected device, its port stays selected for 30 seconds so you can swap devices.
 
-Install the [development tools](../../../README.md#build), including KiCad 10 and its standard libraries, then run from the repository root:
+Hold the button to choose an action. The first available action appears after 0.5 seconds, then the next every 1.5 seconds. Release on the colour you want. Only ports that can take that action stay bright, apart from faults, which always stay red.
+
+| Status Light While Held | Release To                                                             |
+| ----------------------- | ---------------------------------------------------------------------- |
+| Blue                    | Put the selected devices in DFU. Their data stays intact.              |
+| Amber                   | Reboot the selected devices.                                           |
+| Purple                  | Ask the host to prepare the selected devices for an erase and restore. |
+| Back to green or white  | Cancel.                                                                |
+
+DFU and reboot work without a host or screen. A Mac can accept a reboot on sockets other than its DFU port. Restore needs the host agent. It can also prepare a paired iPhone or iPad through recovery, including over Lightning. [Host software](../../../apps/README.md).
+
+When preparation finishes, the status light blinks purple. **Hold for 3 seconds to erase the prepared devices.** Tap to cancel. If the 20-second confirmation window expires, select Restore again.
+
+At rest, the status light is green when the host agent is connected and white when the hub is on its own. Red means a charging input or controller bus fault. It can flash red briefly as the power supply disconnects.
+
+| Port Light     | Meaning                                                             |
+| -------------- | ------------------------------------------------------------------- |
+| Off            | Empty, disabled or identifying a device                             |
+| Green          | Device ready for an action, or restore complete                     |
+| White          | Device connected without an available action. It can still use USB. |
+| Pulsing Blue   | DFU requested, awaiting confirmation                                |
+| Steady Blue    | Host sees the device in DFU or recovery                             |
+| Pulsing Amber  | Reboot requested                                                    |
+| Dim Amber      | Device waiting for power                                            |
+| Pulsing Purple | Downloading an image, preparing a device or restoring               |
+| Red            | Port fault or failed restore                                        |
+
+Some cables keep the light white after you unplug the device. Check `iasis ports` for what the host sees. Set all 6 lights with `iasis brightness 35` (10–100%, default 50%). The hub remembers the setting.
+
+### Screen
+
+Tap to select a port and read its power contract or restore progress. The screen shows measured port voltage and the current and watts agreed with the device. With **All** selected, a time estimate appears when the host can predict when the last device will finish.
+
+| Port Label                 | Meaning                                                                                         |
+| -------------------------- | ----------------------------------------------------------------------------------------------- |
+| `ATCH`, `USB`, `PD`, `RDY` | Powered attachment, USB device, power contract, or device ready for an action                   |
+| `DFU?`, `DFU`, `REC`       | DFU requested, DFU confirmed by the host, or recovery                                           |
+| `IMG`, `PREP`, `RUN`       | Downloading an image, preparing the device, or installing                                       |
+| `DONE`, `FAIL`, `UNKN`     | Restore completed, failed, or the host stopped reporting. Check the host for an unknown result. |
+
+## Power
+
+For charging, connect a USB-C PD supply with a fixed 9, 12, 15 or 20 V profile to the power input. Leave it connected throughout a restore. Unplugging it cuts power to every port using that supply, even at 5 V.
+
+| Supply                                                | Power Available to Targets                                             |
+| ----------------------------------------------------- | ---------------------------------------------------------------------- |
+| Host with Default USB power, including USB-A to USB-C | Target ports stay off. Connect a charging supply.                      |
+| USB-C host advertising 1.5 A                          | 5 V, up to 550 mA shared                                               |
+| USB-C host advertising 3 A                            | 5 V, up to 1890 mA shared                                              |
+| Charging supply                                       | 5, 9, 15 or 20 V, up to 3 A per port, within the supply's power budget |
+
+On host power, use charged targets. The hub signals `No charging` with a 5 V / 0 mA USB PD offer. USB peripherals and devices in recovery can still draw current. Each host-powered port has a nominal 0.51 A limit and can trip below 500 mA. If targets drop out together, connect a charging supply or disconnect some targets before retrying. Use a charging supply with hosts that enforce the USB 2 suspend-current limit. Rev A exceeds that limit on host power.
+
+The hub requests the highest-power fixed profile its supply offers up to 20 V. With a 9 or 12 V input, targets can request 5 or 9 V. A 20 V supply adds 15 and 20 V. The hub shares the available power after board and cable losses, reserving 35 W if the [CM5 carrier](../cm5/README.md) is powered. A charging port needs 5 V at 900 mA to start. An amber port waits while other devices give up power.
+
+Connecting the supply moves devices onto charging power as capacity allows. Devices already preparing or running a restore or revive on host power stay there until the job ends. If available power falls, active restores take priority while their contracts fit.
+
+A protection trip shuts off the affected port. Unplug the target, or run `iasis power 1 on` to retry port 1. A port also shuts off after 3 negotiation or voltage failures in 30 seconds. Changing supply can clear that lockout.
+
+## Fabrication
+
+For Rev A (1.0.0), use the **HubPD** assembly files for charging and CM5 support. The **Hub** assembly runs on host power alone. Both sets are in the [Rev A release](https://github.com/hydazz/iasis/releases/tag/iasis-rev-a).
+
+Open `iasis.kicad_pro` to edit the board in KiCad. To export order files, follow the [board tools setup](../../tools/README.md#setup) and run these commands from the repository root.
 
 ```sh
 mise run //hardware/boards/iasis:lint
 mise run //hardware/boards/iasis:fab
 ```
 
-Outputs go to `build/boards/iasis/`. Both populations use the same `gerbers.zip`:
+For a board exported from the current source, upload `build/boards/iasis/gerbers.zip` and one of these assembly pairs:
 
-| Population | Assembly files                   | Includes                                                    |
-| ---------- | -------------------------------- | ----------------------------------------------------------- |
-| Default    | `bom.csv`, `cpl.csv`             | Every part, including the CM5 socket and its protected feed |
-| NoCM5      | `bom-NoCM5.csv`, `cpl-NoCM5.csv` | Every part except the CM5 socket and its feed               |
+| Build   | Assembly Files                   | Parts Fitted                                           |
+| ------- | -------------------------------- | ------------------------------------------------------ |
+| Default | `bom.csv`, `cpl.csv`             | All parts, including the CM5 socket and its power feed |
+| NoCM5   | `bom-NoCM5.csv`, `cpl-NoCM5.csv` | Omits the CM5 socket and feed                          |
 
-The CM5 build uses the default population plus the separate carrier.
+### JLCPCB Order
 
-## JLCPCB order
+| Setting              | Value                                         |
+| -------------------- | --------------------------------------------- |
+| Board                | 6 layers, 133 × 102 mm                        |
+| Thickness            | 1.6 mm (finished stackup 1.54 mm)             |
+| Stackup              | `JLC06161H-3313`                              |
+| Solder Mask / Finish | Green / ENIG                                  |
+| Via Covering         | Epoxy filled and capped                       |
+| Minimum Via Hole     | 0.3 mm                                        |
+| Impedance Control    | No requirement                                |
+| PCB Mark             | Remove mark                                   |
+| Assembly             | Economic PCBA, top side, JLCPCB tooling holes |
+| Parts                | Customer-selected                             |
 
-| Setting           | Value                                         |
-| ----------------- | --------------------------------------------- |
-| Layers / size     | 6 / 133 × 102 mm                              |
-| Thickness         | 1.6 mm; stackup finished thickness 1.54 mm    |
-| Stackup           | `JLC06161H-3313`                              |
-| Colour / finish   | Green / ENIG                                  |
-| Via covering      | Epoxy filled and capped                       |
-| Minimum via hole  | 0.3 mm                                        |
-| Impedance control | No requirement                                |
-| PCB mark          | Remove mark                                   |
-| Assembly          | Economic PCBA, top side, JLCPCB tooling holes |
-| Parts             | Customer-selected                             |
+Keep the specified stackup for the USB pairs. Green, ENIG and 1.6 mm qualify this 6-layer board for [Economic assembly](https://jlcpcb.com/capabilities/pcb-assembly-capabilities).
 
-Keep green, ENIG and 1.6 mm for the six-layer [Economic assembly combination](https://jlcpcb.com/capabilities/pcb-assembly-capabilities). The USB pairs use the specified stackup; do not substitute another one.
-
-Upload `gerbers.zip` and the matching BOM/CPL pair. Before ordering:
-
-1. Select the USB-C connector rows (`J1001`, `J401–J901`); they can be left unchecked after upload.
-2. Check part matches, stock and Economic eligibility. Replace unsuitable parts in the schematic and regenerate the exports.
-3. Inspect **Component Placements**, including polarity and connector orientation. If **Align** moves a part off its pads, fix the [placement correction](../../tools/README.md#placement-corrections) and export again.
+1. Select the USB-C connector rows (`J401` through `J901` and `J1001`). JLCPCB can leave them unchecked.
+2. Check part matches, stock and Economic eligibility. Change unsuitable parts in the schematic and export again.
+3. In **Component Placements**, check polarity and socket orientation. If **Align** moves a part off its pads, fix its [placement correction](../../tools/README.md#placement-corrections) and export again.
 4. Enable **Confirm Parts Placement** and disable automatic confirmation.
 
-## Design files and revisions
-
-Open `iasis.kicad_pro` in KiCad. Shared symbols, footprints and models are in `../../shared`, with their licence notices.
-
-Use `mise run //hardware/boards/iasis:step` for the populated STEP and `:preview` for `board.png`. The [board tools](../../tools/README.md) describe the exports and checks.
-
-`version.txt` holds the board's version, which the title blocks and the underside silkscreen print. Both populations share it. Each ordered version is a release tagged `iasis-board-v<version>` with its `gerbers.zip`, BOM and placement files attached. Revision A, the first order, is version 1.0.0; its files are in the `iasis-rev-a` release. Software versions are separate.
+After assembly, [install IasisOS](../../../crates/firmware/README.md) through the host port and fit the [printed case](../../case/README.md).

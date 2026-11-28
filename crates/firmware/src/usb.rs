@@ -15,19 +15,11 @@ use embassy_usb_driver::{
 pub use iasis_firmware::host_session::Session;
 use iasis_protocol::{self as protocol, Info, PortCommand, Status};
 
-/// A packet of a control transfer the host has not moved in this time has
-/// been abandoned. A live host moves each within a frame or two, and a
-/// process that replaces a dead one takes longer than this to ask again.
+/// Allow several USB frames for each stage, including host scheduling delays.
 const STAGE: Duration = Duration::from_millis(50);
 
-/// A USB driver that ends a control transfer the host has walked away from.
-///
-/// The RP2 driver waits without limit for each stage of a control transfer
-/// and does not notice a new SETUP while it waits. A host process that dies
-/// part way through a transfer leaves the hub deaf to every later
-/// request, or leaves the old reply armed for the next request to collect.
-/// Each stage here ends when a new SETUP arrives or the host has left it
-/// too long, and takes its buffer back.
+/// Bound each EP0 stage. The RP2 driver can wait indefinitely after a host process exits
+/// mid-transfer and may leave the old reply armed for the next SETUP.
 pub struct Attentive<D>(pub D);
 
 impl<'d, D: Driver<'d>> Driver<'d> for Attentive<D> {
@@ -66,12 +58,10 @@ impl<'d, D: Driver<'d>> Driver<'d> for Attentive<D> {
 
 pub struct Pipe<P>(P);
 
-/// The host has begun another transfer.
 fn setup_received() -> bool {
     embassy_rp::pac::USB.sie_status().read().setup_rec()
 }
 
-/// Run one stage until it completes or the host abandons it.
 async fn stage<T>(stage: impl Future<Output = T>) -> Option<T> {
     let started = Instant::now();
     let abandoned = async {
@@ -140,7 +130,6 @@ impl<P: ControlPipe> ControlPipe for Pipe<P> {
 }
 
 pub struct Management<'a> {
-    /// Its name is the one in the settings.
     pub info: Info,
     pub status: &'a Cell<Status>,
     pub update: &'a Cell<bool>,
@@ -194,7 +183,6 @@ impl Handler for Management<'_> {
             return None;
         }
         let result = match request.request {
-            // A tool of any protocol version can name the hub.
             protocol::GET_INFO => protocol::encode(
                 &Info {
                     name: self.settings.borrow().settings.name,
@@ -232,7 +220,6 @@ impl Handler for Management<'_> {
             return Some(OutResponse::Rejected);
         }
         match request.request {
-            // A tool of any protocol version can update the hub.
             protocol::ENTER_BOOTLOADER if self.command.get().is_none() => {
                 self.session.disconnect();
                 self.update.set(true);

@@ -30,7 +30,6 @@ use iasis_api::Sharing as State;
 pub(crate) struct Sharing {
     file: PathBuf,
     inner: Mutex<Runtime>,
-    /// Advances when the preference or a gateway's state changes.
     changes: Arc<Watch>,
 }
 
