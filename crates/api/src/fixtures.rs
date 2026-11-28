@@ -256,7 +256,7 @@ fn state() -> State {
                 session: Some(1),
                 firmware: "0.1.0".into(),
                 supply: Supply::Host,
-                restore_power_warning: Some("The shared 5 V supply is at its current limit. Starting a restore may interrupt other devices on this hub.".into()),
+                restore_power_warning: Some("The shared host-power limiter is active.".into()),
                 host: true,
                 ports: more,
                 notice: None,
