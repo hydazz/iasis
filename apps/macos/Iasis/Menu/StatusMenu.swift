@@ -1,7 +1,7 @@
 import AppKit
 import Observation
 
-/// AppKit keeps a highlighted submenu open when its items change in place.
+/// Updating existing items keeps an open submenu under the pointer.
 final class StatusMenu: NSObject, NSMenuDelegate {
     let menu = NSMenu()
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -47,7 +47,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     private func refresh(_ state: AgentState?) {
         let groups = state?.hubDevices ?? []
-        // AppKit can move a highlight to another command if rows appear or disappear.
+        // Inserting or hiding a row can move the highlight onto a different command.
         let canChangeRows = !tracking || menu.highlightedItem == nil
         if canChangeRows {
             empty.isHidden = !groups.isEmpty
@@ -214,8 +214,7 @@ private final class DeviceMenu: NSObject {
         update(device)
     }
 
-    /// The device the row was made for: the same ECID, which the agent
-    /// holds while the device restarts, else the same attachment.
+    /// An ECID survives a restart. Until it is known, bind the submenu to this attachment.
     private func attachment(_ device: Device?) -> Device? {
         guard let shown, let device, device.appearsInStatusMenu, shown.session == device.session else { return nil }
         if let ecid = shown.port.ecid {
@@ -279,7 +278,6 @@ extension Device {
         isPresent || !port.enabled || run?.inProgress == true
     }
 
-    /// The operation under way or how it ended, else the note beside the name.
     var menuSubtitle: String? {
         mark == .none ? note?.text : activity ?? note?.text
     }

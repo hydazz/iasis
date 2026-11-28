@@ -1,21 +1,13 @@
-//! When a port's VBUS has settled on a new voltage.
-//!
-//! PS_RDY tells the sink the supply is ready, so it follows only readings
-//! taken after the supply was told to move. A reading from before says what
-//! the voltage was, however often it is read again.
+//! Wait for fresh VBUS samples in the negotiated voltage window before sending PS_RDY.
 
-/// What the readings so far say about a transition.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Settling {
-    /// Not yet in the new window for long enough.
     Waiting,
-    /// In the new window across the whole stable interval.
     Stable,
-    /// Outside both the old and the new window.
+    /// VBUS left the allowed range between the old and new supplies.
     Excursion,
 }
 
-/// Follows one transition through the conversions that come after it began.
 #[derive(Clone, Copy)]
 pub struct Settle {
     /// Millivolts the rail may pass through, inclusive.
@@ -23,16 +15,12 @@ pub struct Settle {
     /// Millivolts of the new contract's window, inclusive.
     target: (u32, u32),
     stable_us: u64,
-    /// The conversion last taken: at first the newest one from before the
-    /// supply was told to move.
     seen: u32,
-    /// When the unbroken run of readings in the target window began.
     since_us: Option<u64>,
 }
 
 impl Settle {
-    /// `newest` counts the conversion published when the supply was told to
-    /// move.
+    /// Pass the last conversion number published before changing the supply.
     pub fn new(newest: u32, slew: (u32, u32), target: (u32, u32), stable_us: u64) -> Self {
         Self {
             slew,
@@ -43,9 +31,8 @@ impl Settle {
         }
     }
 
-    /// Take the newest conversion: its count, when it was taken and what it
-    /// read. One already taken adds nothing, and one that failed breaks the
-    /// run.
+    /// A repeated sample cannot establish stability. A failed conversion restarts the
+    /// interval.
     pub fn take(&mut self, conversion: u32, at_us: u64, millivolts: Option<u32>) -> Settling {
         if conversion == self.seen {
             return Settling::Waiting;
@@ -87,12 +74,9 @@ mod tests {
     #[test]
     fn a_reading_from_before_the_transition_never_settles_it() {
         let mut settle = settle();
-        // The converter stopped publishing: conversion 7 read 9 V, perhaps
-        // from an earlier contract, and is all there is to read.
         for elapsed_us in (0..250_000).step_by(1_000) {
             assert_eq!(settle.take(7, elapsed_us, Some(9_000)), Settling::Waiting);
         }
-        // Nor does one new reading, read again for the whole interval.
         assert_eq!(settle.take(8, 250_000, Some(9_000)), Settling::Waiting);
         for elapsed_us in (251_000..300_000).step_by(1_000) {
             assert_eq!(settle.take(8, elapsed_us, Some(9_000)), Settling::Waiting);

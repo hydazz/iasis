@@ -3,7 +3,7 @@
 	(generator "eeschema")
 	(generator_version "10.0")
 	(paper "A3")
-	(title_block (title "Compute module — CM5 connectors, 5 V input and fan") (date "2026-10-24") (rev "${VERSION}"))
+	(title_block (title "CM5 connectors, 5 V supply and fan") (date "2026-10-24") (rev "${VERSION}"))
 	(uuid "d6242aa3-3a8b-4ce9-8cfe-3cf00e83a069")
 	(lib_symbols          
 	
@@ -7353,10 +7353,10 @@
 (no_connect (at 322.58 210.82) (uuid "c1cbbea2-4f57-4665-9366-348239f05754"))
 (no_connect (at 322.58 213.36) (uuid "3f9a15c6-7b37-414a-9d02-820480699cc3"))
 (no_connect (at 322.58 218.44) (uuid "a336e18a-459c-40c6-98f6-1f4a961ca39a"))
-(text "Compute module — CM5 connectors, 5 V input and fan" (exclude_from_sim no) (at 25.4 20.32 0) (effects (font (size 2.54 2.54) (bold yes)) (justify left top)) (uuid "9cef786a-f401-4f6f-9c91-bdc88720574a"))
-(text "CC1 and CC2 are open, so the CM5 sees no USB PD supply: set PSU_MAX_CURRENT=5000 in the EEPROM config\nto lift the USB current limit. SD pins are open: use a CM5 with eMMC, or boot a CM5 Lite from NVMe.\nThe PCIe and side-link TX/RX pairs leave connector 2 with swapped polarity; PCIe and USB 3 receivers correct it." (exclude_from_sim no) (at 25.4 241.3 0) (effects (font (size 1.27 1.27)) (justify left top)) (uuid "23b9f6c3-6a45-4962-bd25-62268db98033"))
+(text "CM5 connectors, 5 V supply and fan" (exclude_from_sim no) (at 25.4 20.32 0) (effects (font (size 2.54 2.54) (bold yes)) (justify left top)) (uuid "9cef786a-f401-4f6f-9c91-bdc88720574a"))
+(text "CC1 and CC2 are open. Set PSU_MAX_CURRENT=5000 in EEPROM to enable the USB current allowance.\nThe SD pins are open. Boot from eMMC, or use NVMe with CM5 Lite.\nPCIe and USB 3 receivers correct the reversed PCIe and side-link TX/RX polarity at connector 2." (exclude_from_sim no) (at 25.4 241.3 0) (effects (font (size 1.27 1.27)) (justify left top)) (uuid "23b9f6c3-6a45-4962-bd25-62268db98033"))
 (text "Status light" (exclude_from_sim no) (at 160.02 43.18 0) (effects (font (size 1.778 1.778) (bold yes)) (justify left top)) (uuid "ce40da3b-fd46-4f7c-b71b-ff5e185445e2"))
-(text "D101 sits at the front edge. GPIO10 (SPI0 MOSI) drives it\nthrough U101 at 5 V, as on the main board." (exclude_from_sim no) (at 261.62 63.5 0) (effects (font (size 1.27 1.27)) (justify left top)) (uuid "736592ae-2d14-4254-b1ab-d4144e08d4ae"))
+(text "GPIO10 (SPI0 MOSI) drives D101 through the 5 V buffer U101." (exclude_from_sim no) (at 261.62 63.5 0) (effects (font (size 1.27 1.27)) (justify left top)) (uuid "736592ae-2d14-4254-b1ab-d4144e08d4ae"))
 (embedded_fonts no)
 
 (junction

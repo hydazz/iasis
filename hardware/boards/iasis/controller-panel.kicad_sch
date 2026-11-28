@@ -5,7 +5,7 @@
 	(uuid "22ac32e2-0344-4b40-bd5c-9bb228353f61")
 	(paper "A3")
 	(title_block
-		(title "Port indicators and physical confirmation")
+		(title "Port lights and button")
 		(date "2026-10-19")
 		(rev "${VERSION}")
 	)
@@ -2190,7 +2190,7 @@
 			(embedded_fonts no)
 		)
 	)
-	(text "D1170 is the Iasis status indicator; D1171-D1175 are targets 1-5 (GRB, 800 kHz).\nU1172 controls host orientation and HUB_RUN; reset leaves HUB_RUN high and EXT_ORIENT low.\nThe host VBUS monitor is independent of this expander and of MCU firmware.\nConfirmation is a deliberate firmware action; attachment alone does not authorize erase."
+	(text "D1170 shows hub status. D1171–D1175 show ports 1–5 (GRB, 800 kHz).\nU1172 resets with HUB_RUN high and EXT_ORIENT low.\nThe host VBUS monitor operates independently of U1172 and the MCU."
 		(exclude_from_sim no)
 		(at 25.4 203.2 0)
 		(effects
@@ -2201,7 +2201,7 @@
 		)
 		(uuid "269de7c7-c373-462e-9ad0-d13aea0ecc18")
 	)
-	(text "Port indicators and physical confirmation"
+	(text "Port lights and button"
 		(exclude_from_sim no)
 		(at 25.4 20.32 0)
 		(effects

@@ -5,12 +5,12 @@
 	(uuid "a8b8400b-2830-4a23-b19f-f1dee3b047c9")
 	(paper "A3")
 	(title_block
-		(title "Five independent target channels")
+		(title "5 independent target ports")
 		(date "2026-10-19")
 		(rev "${VERSION}")
 	)
 	(lib_symbols)
-	(text "Five independent target channels"
+	(text "5 independent target ports"
 		(exclude_from_sim no)
 		(at 25.4 20.32 0)
 		(effects

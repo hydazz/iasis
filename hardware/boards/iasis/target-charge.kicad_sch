@@ -5,7 +5,7 @@
 	(uuid "e973f45d-2764-46a2-b7c7-27a716b538b3")
 	(paper "A3")
 	(title_block
-		(title "PD stage — 5 to 20 V, up to 5 A")
+		(title "Target PD converter and output protection")
 		(date "2026-10-19")
 		(rev "${VERSION}")
 	)
@@ -3790,7 +3790,7 @@
 			(embedded_fonts no)
 		)
 	)
-	(text "PD stage — 5 to 20 V, up to 5 A"
+	(text "Target PD converter and output protection"
 		(exclude_from_sim no)
 		(at 25.4 20.32 0)
 		(effects
@@ -3802,7 +3802,7 @@
 		)
 		(uuid "4ecfa078-7548-4ad4-b498-f43b66e59bdb")
 	)
-	(text "TPS55288 at I2C 0x75 on the port channel (MODE open: external VCC, PFM). OE defaults off; EN low resets the registers.\nFSW 47k: 425 kHz. ILIM 47k: 7.0 A average inductor limit. Output limit via 10 mOhm sense, up to 6.35 A by register.\nOutput switch: LM74502 with back-to-back FETs; OV trips at 6.6 V, or 23 V with OV_HIGH set (default off)."
+	(text "TPS55288 uses I2C address 0x75 on each port. MODE open selects external VCC and PFM. EN low resets the registers. OE defaults off.\nFSW 47k sets 425 kHz. ILIM 47k sets 7.0 A average inductor current. The 10 mΩ sense sets a 6.35 A register maximum.\nThe LM74502 drives back-to-back FETs. OV trips at 6.6 V by default or 23 V with OV_HIGH set."
 		(exclude_from_sim no)
 		(at 25.4 248.92 0)
 		(effects

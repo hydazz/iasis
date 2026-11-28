@@ -42,7 +42,6 @@ use iasis_protocol::{self as protocol, Info, PortFaults, Status, Supply};
 
 include!(concat!(env!("OUT_DIR"), "/config.rs"));
 
-/// What `picotool info` reports for the image.
 #[unsafe(link_section = ".bi_entries")]
 #[used]
 static PICOTOOL_ENTRIES: [embassy_rp::binary_info::EntryAddr; 2] = [
@@ -59,7 +58,6 @@ const FLASH_BYTES: usize = 2 * 1024 * 1024;
 type SettingsStore =
     iasis_firmware::settings::Store<Flash<'static, peripherals::FLASH, Blocking, FLASH_BYTES>>;
 
-/// What the hub measures beside the ports' VBUS.
 #[derive(Clone, Copy, Default)]
 struct Measured {
     bus_mv: Option<u16>,
@@ -68,7 +66,6 @@ struct Measured {
     host_limiter_assertions: u32,
 }
 
-/// Have Windows load WinUSB for a function's interface.
 fn winusb<'d, D: embassy_usb_driver::Driver<'d>>(
     function: &mut embassy_usb::FunctionBuilder<'_, 'd, D>,
     guid: &str,
@@ -116,7 +113,8 @@ async fn main(_spawner: Spawner) {
     );
     let mut watchdog = Watchdog::new(p.WATCHDOG);
     watchdog.start(Duration::from_secs(2));
-    let mut settings = SettingsStore::open(Flash::new_blocking(p.FLASH)).expect("settings range");
+    let mut settings =
+        SettingsStore::open(Flash::new_blocking(p.FLASH)).expect("failed to read hub settings");
     let _ = settings.reclaim();
     let settings = RefCell::new(settings);
     board::configure_failure_reset();
@@ -224,7 +222,6 @@ async fn main(_spawner: Spawner) {
         &mut msos,
         &mut control,
     );
-    // Windows loads WinUSB for each interface from these.
     builder.msos_descriptor(msos::windows_version::WIN8_1, 0x20);
     let mut function = builder.function(0xff, 0, 0);
     winusb(&mut function, "{3954C94D-65DE-4F31-A925-BA96523A1481}");
@@ -232,8 +229,7 @@ async fn main(_spawner: Spawner) {
     assert!(u8::from(interface.interface_number()) == protocol::INTERFACE);
     interface.alt_setting(0xff, 0, 0, None);
     drop(function);
-    // A second interface announces each new status revision, so a listener
-    // claims it while another client holds the first.
+    // A listener can claim this interface while another client uses management.
     let mut function = builder.function(0xff, 0, 0);
     winusb(&mut function, "{69024E84-94EF-4E90-ABD0-3C8AB96D372C}");
     let mut interface = function.interface();
@@ -250,8 +246,7 @@ async fn main(_spawner: Spawner) {
     let mut usb = builder.build();
 
     let mut outputs = outputs::Outputs::new(&mut bus, &mut controls).await;
-    // Every start switches the targets off, so the hub has no target link to
-    // lose by being reset here.
+    // Reset the hub while all target ports are still off.
     let hub_readable = match &mut outputs {
         Ok(outputs) => hublink::start(&mut bus, outputs).await,
         Err(_) => false,
@@ -272,7 +267,6 @@ async fn main(_spawner: Spawner) {
     let upstream = Cell::new(upstream::Reading::default());
     let programmed = Cell::new(None::<HostLimit>);
     let limited = Signal::<NoopRawMutex, ()>::new();
-    // The guard below runs while a tier is programmed.
     let program = |tier: Option<HostLimit>| {
         if programmed.replace(tier).is_none() && tier.is_some() {
             limited.signal(());
@@ -281,9 +275,8 @@ async fn main(_spawner: Spawner) {
     let measured = Cell::new(Measured::default());
     let edges = RefCell::new(Edges::default());
     let revised = Signal::<NoopRawMutex, ()>::new();
-    // The host's advertisement is polled, and its allowance lapses 50 ms
-    // after the last reading that renewed it. While targets draw from the
-    // host this checks the lapse on its own clock, whatever holds the I²C bus.
+    // Check allowance expiry independently of I²C so a blocked bus cannot leave the host
+    // switches on.
     let guard = async {
         let mut deadline = 0;
         loop {
@@ -304,9 +297,7 @@ async fn main(_spawner: Spawner) {
             Timer::after_millis(2).await;
         }
     };
-    // VBUS, the input bus and the thermistors are converted every
-    // millisecond, apart from the I²C work that the rest of the hub waits
-    // on. The fault pins are read with them.
+    // Sample ADCs and fault pins independently of I²C traffic.
     let measure = async {
         let mut asserted = false;
         let mut assertions = 0u32;
@@ -344,8 +335,7 @@ async fn main(_spawner: Spawner) {
             Timer::after_millis(1).await;
         }
     };
-    // Each change of the button's level is noted when it happens, so a press
-    // is not missed while the screen is being written.
+    // Keep GPIO edges that occur during a screen update.
     let presses = async {
         let mut down = false;
         loop {
@@ -358,8 +348,7 @@ async fn main(_spawner: Spawner) {
             edges.borrow_mut().record(down, Instant::now().as_millis());
         }
     };
-    // Announce each new revision to a host listening on the event interface.
-    // A host that reads slower than the hub changes gets the newest.
+    // Coalesce status changes while the host is between reads.
     let announce = async {
         let mut announced = 0;
         loop {
@@ -500,7 +489,7 @@ async fn main(_spawner: Spawner) {
             next.host_limit_ma = allocation.tier.map_or(0, |tier| tier.upper_ma);
             if next.supply != published.supply {
                 defmt::info!(
-                    "supply {} with {=u32} mW for stages",
+                    "target supply {} with {=u32} mW for charging",
                     next.supply,
                     next.charging_budget_mw
                 );
@@ -567,7 +556,6 @@ async fn main(_spawner: Spawner) {
             }
             next.settings = settings.borrow().settings;
             next.settings_full = settings.borrow().full();
-            // Readings alone are no news to a host.
             if next.state() != published.state() {
                 revision = revision.wrapping_add(1);
                 revised.signal(());
@@ -582,7 +570,7 @@ async fn main(_spawner: Spawner) {
                 if last_led_frame != Some(frame) {
                     let colors = frame.map(|[r, g, b]| smart_leds::RGB8 { r, g, b });
                     leds.write(&colors).await;
-                    // SK6812SIDE-A needs >200 us reset, longer than WS2812B.
+                    // The SK6812SIDE-A needs a reset pulse longer than 200 µs.
                     Timer::after_micros(400).await;
                     last_led_frame = Some(frame);
                 }

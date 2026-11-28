@@ -1,10 +1,6 @@
-//! Apple debug actions, sent as vendor-defined messages over SOP″ Debug.
-//!
-//! Action values are documented by
-//! [Asahi Linux](https://asahilinux.org/docs/hw/soc/usb-pd/) and used by
-//! [RestoreKit](https://github.com/fcjr/restorekit/blob/3cf86558a2f721ff956c99eebc132a022291ddb5/crates/dongle-lite-fw/src/main.rs).
-//! A transmit result does not prove DFU entry; the host must observe the
-//! target enumerate.
+//! Apple debug messages over SOP″ Debug. Action values follow the [Asahi Linux
+//! notes](https://asahilinux.org/docs/hw/soc/usb-pd/) and [RestoreKit
+//! firmware](https://github.com/fcjr/restorekit/blob/3cf86558a2f721ff956c99eebc132a022291ddb5/crates/dongle-lite-fw/src/main.rs).
 
 use heapless::Vec;
 use usbpd::{
@@ -12,36 +8,30 @@ use usbpd::{
     protocol_layer::message::header::{Header, SpecificationRevision},
 };
 
-/// Set Action 0x0106: DFU hold.
+/// DFU hold via Set Action.
 pub const DFU: [u32; 3] = [0x05ac_8012, 0x0106, 0x8001_0000];
-/// Set Action 0x0105: reboot.
 pub const REBOOT: [u32; 3] = [0x05ac_8012, 0x0105, 0x8000_0000];
-/// Perform Action 0x4606 on pin set 1, the primary D+/D−: Debug USB there,
-/// kept through a soft reset, after leaving conflicting modes. macvdmtool's
-/// `debugusb` sends the same.
+/// Route Debug USB to primary D+/D− (pin set 1), leave conflicting modes and retain the
+/// mapping through soft reset. Matches macvdmtool's debugusb.
 pub const MAP_DEBUG_USB: [u32; 2] = [0x05ac_8012, 0x0182_4606];
 /// Perform Action 0x4606 on pin set 1 with the exit bit.
 pub const UNMAP_DEBUG_USB: [u32; 2] = [0x05ac_8012, 0x0202_4606];
 const PERFORM_REPLY: u32 = 0x05ac_8052;
-/// The pin sets a Perform Action reply reports.
 pub const PIN_SETS: usize = 7;
-/// An empty vendor header. Targets answer it before accepting an action.
+/// Targets can require an empty vendor header before a DFU or pin-mapping request.
 pub const PROBE: [u32; 1] = [0];
-/// Get Action List. Each port of a target answers with what it offers; on a
-/// Mac only the DFU port lists DFU and reboot.
+/// Get Action List reports only the connected port's capabilities.
 pub const ACTION_LIST: [u32; 1] = [0x05ac_8010];
 const ACTION_LIST_REPLY: u32 = 0x05ac_8050;
-/// The most action IDs one reply carries: six objects after its header.
+/// Each of the 6 reply objects can carry 2 action IDs.
 pub const MAX_ACTIONS: usize = 12;
 
-/// The action ID a Set Action or Perform Action message performs.
 pub fn action(words: &[u32]) -> u16 {
     words[1] as u16
 }
 
-/// The action on each pin set after a Perform Action, from the target's
-/// reply: a state unit, then one action ID per pin set, 16-bit units packed
-/// high to low.
+/// Perform Action replies start with 1 state word, then an action ID per pin set. Each
+/// object holds 2 words, high half first.
 pub fn pin_actions(reply: &[u32]) -> Option<[u16; PIN_SETS]> {
     let (&header, objects) = reply.split_first()?;
     if header != PERFORM_REPLY {
@@ -58,8 +48,7 @@ pub fn pin_actions(reply: &[u32]) -> Option<[u16; PIN_SETS]> {
     Some(pins)
 }
 
-/// Action IDs from a Get Action List reply: 16-bit units packed high to low
-/// in each object, zero terminated and zero padded here.
+/// Get Action List packs IDs high half first. Zero terminates the list.
 pub fn actions(reply: &[u32]) -> Option<[u16; MAX_ACTIONS]> {
     let (&header, objects) = reply.split_first()?;
     if header != ACTION_LIST_REPLY {
@@ -76,32 +65,22 @@ pub fn actions(reply: &[u32]) -> Option<[u16; MAX_ACTIONS]> {
     Some(list)
 }
 
-/// What a port has learned by asking for a target's action list.
-///
-/// A target can answer with an empty list and a full one later, so an empty
-/// list spends an ask and the port asks again while asks remain. A busy line
-/// spends none: the query never went out.
+/// Some devices return an empty list before their actions become available. Retry empty
+/// replies and count only queries that reached the wire.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Discovery {
-    /// `left` asks remain; `empty` once the target has answered with an
-    /// empty list.
     Asking { left: u8, empty: bool },
-    /// The target's actions, or an empty list after the last ask.
     Listed([u16; MAX_ACTIONS]),
-    /// No answer to any ask.
     Silent,
 }
 
 impl Discovery {
-    /// Asks before a target that has not answered counts as silent.
     pub const ASKS: u8 = 3;
     pub const START: Self = Self::Asking {
         left: Self::ASKS,
         empty: false,
     };
 
-    /// Take one ask's outcome: whether the query went out, and the target's
-    /// recognised Action List reply to it.
     pub fn take(self, sent: bool, reply: Option<[u16; MAX_ACTIONS]>) -> Self {
         let Self::Asking { left, empty } = self else {
             return self;
@@ -162,7 +141,7 @@ mod tests {
         assert_eq!(pin_actions(&mapped), Some([0, 0x4606, 0, 0, 0, 0, 0]));
         let unmapped = [0x05ac_8052, 0x9100_0000, 0, 0, 0];
         assert_eq!(pin_actions(&unmapped), Some([0; PIN_SETS]));
-        // Asahi's example: the debug UART on pin set 2.
+        // Asahi's debug UART example uses pin set 2.
         assert_eq!(
             pin_actions(&[0x05ac_8052, 0x4474_0000, 0x306, 0, 0]),
             Some([0, 0, 0x306, 0, 0, 0, 0])
@@ -191,7 +170,6 @@ mod tests {
             ]
         );
         assert!(list.contains(&action(&DFU)) && list.contains(&action(&REBOOT)));
-        // A port without the debug actions, and a reply that ends early.
         let plain = actions(&[0x05ac_8050, 0x0302_0501, 0x0301_0000, 0x0106_0000]).unwrap();
         assert_eq!(plain[..4], [0x0302, 0x0501, 0x0301, 0]);
         assert_eq!(actions(&[0x05ac_8050]), Some([0; MAX_ACTIONS]));
@@ -217,7 +195,6 @@ mod tests {
 
         let last = (0..3).fold(Discovery::START, |d, _| d.take(true, Some(EMPTY)));
         assert_eq!(last, Discovery::Listed(EMPTY));
-        // An empty list stays the answer when later asks go unanswered.
         let quiet = first.take(true, None).take(true, None);
         assert_eq!(quiet, Discovery::Listed(EMPTY));
     }

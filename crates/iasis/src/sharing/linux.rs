@@ -8,8 +8,8 @@ use nix::{
     },
 };
 
-/// Call `changed` whenever a link, an IPv4 address or an IPv4 route changes.
-/// The resolver configuration follows those.
+/// Wake the gateway on link, IPv4 address or route changes so it can refresh its DNS
+/// settings.
 pub(super) fn follow_network(changed: impl Fn() + Send + 'static) -> Result<()> {
     let groups =
         nix::libc::RTMGRP_LINK | nix::libc::RTMGRP_IPV4_IFADDR | nix::libc::RTMGRP_IPV4_ROUTE;
@@ -26,7 +26,6 @@ pub(super) fn follow_network(changed: impl Fn() + Send + 'static) -> Result<()> 
             let mut message = [0; 4096];
             loop {
                 match recv(events.as_raw_fd(), &mut message, MsgFlags::empty()) {
-                    // What changed is read afresh, as it is after an overrun.
                     Ok(_) | Err(Errno::ENOBUFS) => changed(),
                     Err(Errno::EINTR) => {}
                     Err(_) => return,

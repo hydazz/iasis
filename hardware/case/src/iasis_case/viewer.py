@@ -1,4 +1,4 @@
-"""Opaque enclosure and board layers for OCP CAD Viewer."""
+"""Case and PCB layers for OCP CAD Viewer."""
 
 from typing import TYPE_CHECKING
 
@@ -18,8 +18,6 @@ def _coloured(shape: Shape, colour: str) -> Compound:
 
 
 def show(lay: Layout, tray: Shape, covers: dict[str, Cover]) -> None:
-    """Show the tray, populated PCB and both cover variants as opaque layers, the OLED
-    cover hidden."""
     pcb = {
         "Components": _coloured(Compound(list(lay.board.parts.values())), "#9a9a9a"),
         "Board": _coloured(lay.board.body, "#1f5e3c"),
@@ -50,10 +48,10 @@ def show(lay: Layout, tray: Shape, covers: dict[str, Cover]) -> None:
             group["Display envelope"] = _coloured(cover.display, "#3d6fd1")
             assert cover.display_mount is not None
             group["Display pins"] = _coloured(Compound(cover.display_mount.pins), "#d6d8dc")
-        variant = "OLED" if name == "display" else "Passive"
+        variant = "Screen" if name == "display" else "Plain"
         variants[variant] = group
         for part in group:
-            states[f"/Group/Cover/{variant}/{part}"] = [1, 1] if variant == "Passive" else [0, 0]
+            states[f"/Group/Cover/{variant}/{part}"] = [1, 1] if variant == "Plain" else [0, 0]
 
     show_cad(
         base,

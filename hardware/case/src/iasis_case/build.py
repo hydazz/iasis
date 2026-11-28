@@ -1,5 +1,4 @@
-"""Export the case STLs and board/case assembly STEPs, for the main board alone and the CM5
-build."""
+"""Export print-ready STLs and assembly STEPs for both case sizes."""
 
 import argparse
 from pathlib import Path
@@ -16,7 +15,6 @@ BUILD = Path(__file__).resolve().parents[4] / "build" / "case" / "iasis"
 def write(
     prefix: str, lay: case.Layout, tray: Part, covers: dict[str, case.Cover], output: Path
 ) -> Path:
-    """Print STLs named with prefix, and the assembly STEP; returns the STEP's path."""
     print_dir = output / "print"
     printing.export(f"{prefix}tray", tray, print_dir)
     printing.export(f"{prefix}button", lay.button, print_dir, rotation=Rot(X=180))

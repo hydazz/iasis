@@ -137,7 +137,6 @@ fn location_id(id: u32) -> Option<Topology> {
     })
 }
 
-/// Join public NCM Ethernet interfaces to the exact USB enumeration that owns them.
 pub fn ncm_interfaces() -> io::Result<std::collections::BTreeMap<u64, String>> {
     use io_kit_sys::{
         IOObjectConformsTo, IORegistryEntryGetParentEntry, IORegistryEntryGetRegistryEntryID,

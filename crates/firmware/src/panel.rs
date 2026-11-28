@@ -1,9 +1,4 @@
-//! The six indicator lights.
-//!
-//! Hue is what a port holds, a pulse is work under way or a result awaited,
-//! and brightness is the selection. Blue is DFU on every light: the status
-//! light while a release would send it, a port pulsing once it is sent, and
-//! steady once a host sees the target's DFU. Only a host can make it steady.
+//! Front-panel LEDs in chain order, from the status LED through ports 5 to 1.
 
 use crate::{button::Button, egg};
 use iasis_protocol::{BRIGHTNESS_MAX, BRIGHTNESS_MIN, Gesture, Hue, Port, RestorePhase, Status};
@@ -17,7 +12,6 @@ const AMBER: [u8; 3] = [24, 10, 0];
 const PURPLE: [u8; 3] = [24, 0, 24];
 const PULSE_MS: u64 = 1200;
 
-/// A port's colour and whether it is steady.
 fn port(status: &Status, index: Port, now: u64) -> ([u8; 3], bool) {
     let light = status.ports[index.index()].light(now, status.host.is_some());
     let color = match light.hue {
@@ -44,11 +38,10 @@ fn pulse(color: [u8; 3], now: u64) -> [u8; 3] {
     color.map(|value| (u64::from(value) * scale).div_ceil(256) as u8)
 }
 
-/// The most a light may draw: the sum of its three channels.
+/// Limit the sum of RGB values for each LED.
 const PIXEL_LIMIT: u16 = 85;
 
-/// Scale a frame to a brightness in percent, where the default leaves it
-/// unchanged. A lit channel stays lit, and no light passes its limit.
+/// Scale relative to the default brightness, preserving dimly lit channels.
 pub fn dim(frame: [[u8; 3]; 6], brightness: u8) -> [[u8; 3]; 6] {
     let percent = u16::from(brightness.clamp(BRIGHTNESS_MIN, BRIGHTNESS_MAX));
     frame.map(|pixel| {
@@ -64,14 +57,9 @@ pub fn dim(frame: [[u8; 3]; 6], brightness: u8) -> [[u8; 3]; 6] {
     })
 }
 
-/// RGB values in chain order: status, port 5 through port 1. The status light
-/// shows the action a release would send or an armed restore; otherwise green
-/// while a host holds the hub and white while it stands alone. The Easter
-/// egg takes every light but a faulted port's.
 pub fn indicators(status: &Status, control: &Button, now: u64) -> [[u8; 3]; 6] {
     if let Some(played) = control.egg(now) {
         let mut pixels = egg::lights(played / egg::FRAME_MS);
-        // A fault stays red.
         for index in Port::ALL {
             let (color, _) = port(status, index, now);
             if color == RED {
@@ -107,7 +95,6 @@ pub fn indicators(status: &Status, control: &Button, now: u64) -> [[u8; 3]; 6] {
         let pixel = &mut pixels[5 - index.index()];
         *pixel = if steady { color } else { pulse(color, now) };
         let job = state.restore.map(|job| job.phase);
-        // A fault never dims.
         if color == OFF || color == RED {
             continue;
         }
@@ -176,7 +163,6 @@ mod tests {
         ]) {
             port.state = state;
         }
-        // Nothing left over from a target that has gone lights its port.
         status.ports[4].restore = Some(RestoreStatus {
             ecid: 1,
             phase: RestorePhase::Reported,
@@ -276,17 +262,14 @@ mod tests {
     fn a_light_shows_what_iasis_can_do_once_it_knows() {
         let mut status = ready();
         let mut button = Button::default();
-        // Still answering PD and the Apple debug probe: no hue to take back.
         status.ports[2].debug_actions = DebugActions::Pending;
         assert_eq!(indicators(&status, &button, 0)[3], OFF);
         status.ports[2].state = PortState::Ready;
         assert_eq!(indicators(&status, &button, 0)[3], OFF);
-        // A device without Apple debug, with or without PD, is white.
         status.ports[2].debug_actions = DebugActions::Silent;
         assert_eq!(indicators(&status, &button, 0)[3], WHITE);
         status.ports[2].state = PortState::Contract;
         assert_eq!(indicators(&status, &button, 0)[3], WHITE);
-        // A hard reset keeps the target it had.
         status.ports[1].state = PortState::Ready;
         status.ports[1].pd_transition = true;
         assert_eq!(steady(&status)[4], GREEN);
@@ -313,10 +296,9 @@ mod tests {
             restore_remaining_secs: None,
         });
         assert_eq!(indicators(&status, &Button::default(), 2000)[5], OFF);
-        // A Lightning iPad the host can restore through recovery.
+        // A Lightning iPad can enter recovery through its host.
         status.ports[0].restore_access = RestoreAccess::EnterRecovery;
         assert_eq!(indicators(&status, &Button::default(), 2000)[5], GREEN);
-        // Nothing the host can do, or no answer in time: white.
         status.ports[0].restore_access = RestoreAccess::Unavailable;
         status.ports[0].observed = Some(Observed {
             usb: Usb::Other,
@@ -344,7 +326,6 @@ mod tests {
         assert_eq!(frames[2], BLUE);
         assert_eq!(frames[1], frames[3]);
         assert!(frames[0] != frames[1] && frames[1] != frames[2]);
-        // Every frame stays blue: no red, and never dark.
         for now in (0..2400).step_by(100) {
             let [red, _, blue] = indicators(&status, &button, now)[5];
             assert!(red == 0 && blue >= 6);
@@ -355,8 +336,6 @@ mod tests {
                 assert_eq!(indicators(&status, &button, now)[5], BLUE);
             }
         }
-        // A host that sees the running system leaves the request pulsing
-        // until the hub withdraws it.
         for mode in [AppleMode::Booted, AppleMode::PortDfu, AppleMode::Kis] {
             status.ports[0].observed = seen(mode);
             assert_eq!(indicators(&status, &button, 0)[5], [0, 2, 6]);
@@ -389,7 +368,6 @@ mod tests {
             status.ports[0].restore = Some(job);
             indicators(&status, &button, now)[5]
         };
-        // Work under way pulses, whatever its progress.
         for phase in [RestorePhase::Preparing, RestorePhase::Running] {
             job.phase = phase;
             for progress in [0, 100] {
@@ -398,18 +376,16 @@ mod tests {
                 assert_eq!(look(job, 0), [6, 0, 6]);
             }
         }
-        // A restore whose end nobody saw leaves the target's own light.
         job.phase = RestorePhase::Unconfirmed;
         assert_eq!(look(job, 0), GREEN);
         job.phase = RestorePhase::Failed;
         assert_eq!(look(job, 0), RED);
-        // The host fetching a target's image is restore work too.
         status.ports[2].observed = seen(AppleMode::Dfu);
         status.ports[2].fetch = Some(40);
         assert_eq!(steady(&status)[3], [6, 0, 6]);
         status.ports[2].fetch = None;
         assert_eq!(steady(&status)[3], BLUE);
-        // Another tool's restore, seen by the host.
+        // Restore started outside Iasis.
         status.ports[1].observed = seen(AppleMode::Restore);
         assert_eq!(steady(&status)[4], [6, 0, 6]);
         assert_eq!(indicators(&status, &Button::default(), 600)[4], PURPLE);
@@ -435,18 +411,15 @@ mod tests {
         for now in (10_010..12_410).step_by(100) {
             let pixels = indicators(&status, &button, now);
             assert_eq!(pixels[2], RED);
-            // Every other light is lit, occupied or not, at one brightness.
             for light in [0, 1, 3, 4, 5] {
                 assert_eq!(pixels[light].into_iter().map(u16::from).sum::<u16>(), 32);
             }
             assert!(pixels[0] != pixels[1] && pixels[4] != pixels[5]);
-            // A colour reaches the next light towards port 1 four frames on.
             let later = indicators(&status, &button, now + 400);
             for light in [1, 4, 5] {
                 assert_eq!(later[light], pixels[light - 1]);
             }
         }
-        // The press that ends it hands the lights back.
         for (down, now) in [
             (false, 13_000),
             (false, 13_040),
@@ -466,7 +439,6 @@ mod tests {
     fn brightness_scales_every_light_within_its_limit() {
         let frame = [RED, GREEN, WHITE, BLUE, [1, 0, 0], OFF];
         assert_eq!(dim(frame, BRIGHTNESS_DEFAULT), frame);
-        // Out of range is the nearest end of the range.
         assert_eq!(dim(frame, 0), dim(frame, BRIGHTNESS_MIN));
         assert_eq!(dim(frame, 255), dim(frame, BRIGHTNESS_MAX));
         assert_eq!(
@@ -477,7 +449,6 @@ mod tests {
             dim(frame, BRIGHTNESS_MAX)[..4],
             [[64, 0, 0], [0, 24, 0], [16, 16, 16], [0, 16, 48]]
         );
-        // The brightest frame is held to the limit without changing its hue.
         assert_eq!(dim([[24, 0, 24]; 6], BRIGHTNESS_MAX), [[42, 0, 42]; 6]);
         for brightness in 0..=255 {
             for pixel in dim(

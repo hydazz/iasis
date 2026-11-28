@@ -1,10 +1,5 @@
-//! Writing IasisOS to a hub through the RP2350 boot ROM.
-//!
-//! The hub restarts into the ROM's PICOBOOT interface, which takes the
-//! image, and is then restarted into the new IasisOS. A hub found in the
-//! ROM is written directly. A ROM is this hub's only when it answers with
-//! the hub's chip ID from port 6 of its own USB 2 hub, where the
-//! RP2354 sits; any other RP2350 is left alone.
+//! Flash IasisOS through PICOBOOT. Verify the RP2354 chip ID and the internal USB port before
+//! writing. A blank hub already in the ROM needs no reboot.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -19,52 +14,43 @@ use picoboot_nusb::UsbDevice;
 
 use crate::{hubs, inventory::Inventory};
 
-/// The hub's application flash. Its last two sectors, above this, hold the
-/// hub's settings (`crates/firmware/memory.x`).
+/// The final 2 sectors are reserved for settings in the firmware linker script.
 const FLASH: std::ops::Range<u32> = 0x1000_0000..0x1000_0000 + 2040 * 1024;
 const PAGE: usize = 256;
 const SECTOR: u32 = 4096;
-/// UF2 family of an RP2350 Arm Secure image, which IasisOS is.
+/// RP2350 Arm Secure UF2 family.
 const RP2350_ARM_S: u32 = 0xe48b_ff59;
 
-/// How long the hub has to leave IasisOS and enumerate as its ROM, and to
-/// come back as IasisOS after the write.
 const ENUMERATION: Duration = Duration::from_secs(15);
 
-/// The IasisOS these tools carry, when they were built with one.
 pub fn bundled() -> Option<&'static [u8]> {
     const IMAGE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/IasisOS.uf2"));
     (!IMAGE.is_empty()).then_some(IMAGE)
 }
 
-/// The build of the IasisOS these tools carry. Its version is theirs.
 pub fn carried() -> Option<Build> {
     static CARRIED: std::sync::OnceLock<Option<Build>> = std::sync::OnceLock::new();
     *CARRIED.get_or_init(|| Image::parse(bundled()?).ok()?.build())
 }
 
-/// IasisOS's version and build as the tools show them, such as
-/// `0.1.0+cb5e300e`.
+/// Display the release and abbreviated build ID, e.g. `0.1.0+cb5e300e`.
 pub fn describe(firmware: [u16; 3], build: &Build) -> String {
     let [major, minor, patch] = firmware;
     format!("{major}.{minor}.{patch}+{build}")
 }
 
-/// What the tools carry, described as a hub's IasisOS is.
 pub fn carried_text(build: &Build) -> String {
     format!("{}+{build}", env!("CARGO_PKG_VERSION"))
 }
 
-/// An IasisOS image: runs of whole flash sectors, each erased and written
-/// in one piece. Pages the file leaves out stay erased.
+/// Erase and write whole sectors. Missing pages within a sector stay erased.
 pub struct Image {
     runs: Vec<(u32, Vec<u8>)>,
 }
 
 impl Image {
-    /// Read a UF2 file. Every block for the RP2350's Arm Secure family must
-    /// fill one page of application flash; blocks for other families, such
-    /// as picotool's leading erratum block, are not part of the image.
+    /// Accept full application pages from the RP2350 Arm Secure family. Ignore other
+    /// families, including picotool's leading erratum block.
     pub fn parse(uf2: &[u8]) -> Result<Self> {
         const BLOCK: usize = 512;
         ensure!(
@@ -106,7 +92,7 @@ impl Image {
                 .or_insert_with(|| vec![0xff; SECTOR as usize])[offset..offset + PAGE]
                 .copy_from_slice(&block[32..32 + PAGE]);
         }
-        ensure!(!sectors.is_empty(), "the file holds no RP2350 image");
+        ensure!(!sectors.is_empty(), "The UF2 file contains no RP2350 image");
         let mut runs: Vec<(u32, Vec<u8>)> = Vec::new();
         for (sector, bytes) in sectors {
             match runs.last_mut() {
@@ -119,7 +105,6 @@ impl Image {
         Ok(Self { runs })
     }
 
-    /// The descriptor of the linker's GNU build-ID note in flash.
     pub fn build(&self) -> Option<Build> {
         const NOTE: &[u8] = b"\x04\0\0\0\x14\0\0\0\x03\0\0\0GNU\0";
         self.runs.iter().find_map(|(_, bytes)| {
@@ -132,17 +117,17 @@ impl Image {
     }
 }
 
-/// Write `image` to the hub with `serial`, once it is in its ROM or on its
-/// way there, and wait for it to return as IasisOS. Its ports lose power.
+/// Flash the hub identified by serial and wait for IasisOS to reappear. The target ports lose
+/// power.
 pub fn write(serial: u64, image: &Image, inventory: &Inventory) -> Result<()> {
     let _awake = crate::awake::hold(&format!("Updating IasisOS on {serial:016x}"));
     let rom = arrival(inventory, |devices| rom(devices, serial))
-        .context("the hub did not enumerate in its ROM")?;
+        .context("The hub didn't appear in USB bootloader mode")?;
     pollster::block_on(flash(rom, image))?;
     arrival(inventory, |devices| {
         hubs(devices.to_vec(), Some(serial)).pop()
     })
-    .context("the hub did not return to IasisOS")?;
+    .context("The hub didn't reconnect after writing IasisOS")?;
     Ok(())
 }
 
@@ -164,7 +149,6 @@ async fn flash(rom: DeviceInfo, image: &Image) -> Result<()> {
     Ok(())
 }
 
-/// The ROM of the hub with this chip ID, on its USB hub's management port.
 fn rom(devices: &[DeviceInfo], serial: u64) -> Option<DeviceInfo> {
     let chip = format!("{serial:016x}");
     devices
@@ -179,7 +163,6 @@ fn rom(devices: &[DeviceInfo], serial: u64) -> Option<DeviceInfo> {
         .cloned()
 }
 
-/// The device sits on port 6 of an Iasis hub's USB2 hub function.
 fn on_management_port(device: &DeviceInfo, devices: &[DeviceInfo]) -> bool {
     let Some((&6, hub)) = device.port_chain().split_last() else {
         return false;
@@ -191,7 +174,6 @@ fn on_management_port(device: &DeviceInfo, devices: &[DeviceInfo]) -> bool {
     })
 }
 
-/// Wait for the inventory to hold what `find` looks for.
 fn arrival<T>(inventory: &Inventory, find: impl Fn(&[DeviceInfo]) -> Option<T>) -> Option<T> {
     let deadline = Instant::now() + ENUMERATION;
     let changes = inventory.changes();
@@ -244,7 +226,6 @@ mod tests {
             .iter()
             .map(|(address, bytes)| (*address, bytes.len(), bytes[0], bytes[bytes.len() - 1]))
             .collect();
-        // Pages the file leaves out of a sector stay erased.
         assert_eq!(runs, [(0x1000_0000, 2 * SECTOR as usize, 1, 3)]);
         let first = &image.runs[0].1;
         assert_eq!(first[PAGE * 2], 0xff);

@@ -1,6 +1,4 @@
-//! The supervision identity the host pairs with as the supervisor of the
-//! iPhones and iPads that list its certificate, which then never ask whether
-//! to trust the host.
+//! Pair enrolled devices using the host's supervision identity.
 
 use std::{
     fs, io,
@@ -15,12 +13,10 @@ use restorekit::recovery::Supervisor;
 use secrecy::{ExposeSecret, SecretString};
 use zeroize::Zeroizing;
 
-/// The identity in `supervision.pem`, its private key unencrypted and the
-/// file and its directory open to the agent's user alone.
+/// The private key in supervision.pem is unencrypted. Restrict access to the agent.
 pub struct Supervision {
     file: PathBuf,
-    /// None when the host holds no identity; the error says why the one it
-    /// holds can't be used.
+    /// Distinguish a missing identity from an unreadable one.
     identity: Mutex<Result<Option<Arc<Supervisor>>, String>>,
 }
 
@@ -34,9 +30,8 @@ impl Default for Supervision {
 }
 
 impl Supervision {
-    /// The identity in this file, made and saved there first when there is
-    /// none. The file and its directory are made private to the agent's user
-    /// however they were left.
+    /// Open the identity or generate it on first use. Tighten permissions before reading an
+    /// existing key.
     pub fn open(file: &Path) -> Self {
         let held = (|| {
             private_directory(file.parent().context("missing state directory")?)?;
@@ -51,7 +46,6 @@ impl Supervision {
         Self::holding(file, held)
     }
 
-    /// The identity in this file, without making one.
     #[cfg(test)]
     fn read(file: &Path) -> Self {
         Self::holding(file, load(file))
@@ -79,7 +73,6 @@ impl Supervision {
             .map_err(|error| anyhow!(error))
     }
 
-    /// Replace the identity with the one in this PKCS #12 archive.
     pub fn import(&self, pkcs12: &[u8], password: &SecretString) -> Result<()> {
         let identity = Supervisor::from_pkcs12(pkcs12, password.expose_secret())?;
         save(&self.file, &identity)?;
@@ -87,11 +80,10 @@ impl Supervision {
         Ok(())
     }
 
-    /// The identity as a PKCS #12 archive protected by this password.
     pub fn export(&self, password: &SecretString) -> Result<Vec<u8>> {
         let identity = self
             .supervisor()?
-            .context("the agent holds no supervision identity")?;
+            .context("The agent has no supervision identity")?;
         Ok(identity.to_pkcs12(password.expose_secret())?)
     }
 
@@ -125,16 +117,15 @@ fn load(file: &Path) -> Result<Option<Supervisor>> {
         .map_err(|error| anyhow!("{}: {error}", file.display()))
 }
 
-/// Make an identity named for this host and save it.
 fn create(file: &Path) -> Result<Supervisor> {
     let name = identity_name(host_name());
     let identity = Supervisor::generate(&name)?;
     save(file, &identity)?;
-    log::info!("Made supervision identity {name}");
+    log::info!("Created supervision identity {name}");
     Ok(identity)
 }
 
-/// "Iasis on" the host, cut to the 64 characters X.509 allows a common name.
+/// Limit the X.509 common name to 64 characters.
 fn identity_name(host: Option<String>) -> String {
     let name = match host {
         Some(host) => format!("Iasis on {}", host.trim_end_matches(".local")),
@@ -143,12 +134,10 @@ fn identity_name(host: Option<String>) -> String {
     name.chars().take(64).collect()
 }
 
-/// Replace the file with the identity at once: a private temporary file
-/// beside it, flushed and renamed over it.
+/// Flush and rename a private temporary file so readers see a complete identity.
 fn save(file: &Path, identity: &Supervisor) -> Result<()> {
     let directory = file.parent().context("missing state directory")?;
     private_directory(directory)?;
-    // A new temporary file is open to its owner alone on Unix.
     let mut pem = tempfile::NamedTempFile::new_in(directory)?;
     #[cfg(windows)]
     restrict(pem.path(), false)?;
@@ -159,7 +148,6 @@ fn save(file: &Path, identity: &Supervisor) -> Result<()> {
     Ok(())
 }
 
-/// An identity file open to the agent's user alone, however it was put there.
 fn private_file(file: &Path) -> Result<()> {
     #[cfg(unix)]
     {
@@ -171,7 +159,6 @@ fn private_file(file: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The state directory, made if need be, open to the agent's user alone.
 fn private_directory(directory: &Path) -> Result<()> {
     fs::create_dir_all(directory)?;
     #[cfg(unix)]
@@ -184,9 +171,7 @@ fn private_directory(directory: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Give this file or directory an access list of its own: full control for
-/// the agent's account, the service's when it runs as one, and for
-/// Administrators; nothing inherited and no one else.
+/// Replace inherited access with full control for the agent account and Administrators.
 #[cfg(windows)]
 fn restrict(path: &Path, directory: bool) -> Result<()> {
     use std::ptr;

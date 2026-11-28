@@ -69,14 +69,13 @@ impl Monitor {
                 if pin == Orientation::Cc1 {
                     select_cc(bus, 1).await?;
                 }
-                // Start observing changes on this pin from this attachment.
                 bus.register(0x22, 0x42).await?;
                 self.pin = Some(pin);
                 pin
             }
         };
-        // INT_N has only a pull-up on Rev A. STATUS0 and the read-clear
-        // INTERRUPT cover both the present level and a VBUS loss between polls.
+        // Rev A leaves INT_N pulled up. Poll STATUS0 for the present level and the
+        // read-clear INTERRUPT register for VBUS loss between polls.
         let now = Instant::now().as_millis();
         let mut bytes = [0; 3];
         bus.read(0x22, 0x40, &mut bytes).await?;

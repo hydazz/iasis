@@ -5,7 +5,7 @@
 	(uuid "f13dcd88-b208-4604-bf9f-f59c02da8fe0")
 	(paper "A2")
 	(title_block
-		(title "Brick input and logic child")
+		(title "Charging input and logic supply")
 		(date "2026-10-19")
 		(rev "${VERSION}")
 	)
@@ -4477,7 +4477,7 @@
 			(embedded_fonts no)
 		)
 	)
-	(text "Common-source 60 V NFET pair; the main HV path defaults off.\nLM74502 OV: 249k / 10k. 22nF + 1k gate ramp controls inrush.\nKeep HV input capacitance ≤200uF; include buck startup in inrush checks.\nFive converter input filters total 100uF nominal; no extra HV bulk here.\nBucks start with HV_CHARGE. Wait for settling before enabling an output eFuse."
+	(text "The common-source 60 V NFETs hold the HV path off at startup.\nThe LM74502 OV divider is 249k / 10k. The 22 nF / 1k gate ramp limits inrush.\nKeep HV input capacitance ≤200 µF. Include buck startup in the inrush calculation.\nThe 5 converter filters total 100 µF nominal.\nThe bucks start with HV_CHARGE. Let the bus settle before enabling an output eFuse."
 		(exclude_from_sim no)
 		(at 287.02 101.6 0)
 		(effects
@@ -4488,7 +4488,7 @@
 		)
 		(uuid "28d0b013-3d48-4d1b-9433-ae3baa08bcb9")
 	)
-	(text "Brick input and logic child"
+	(text "Charging input and logic supply"
 		(exclude_from_sim no)
 		(at 25.4 20.32 0)
 		(effects
@@ -4500,7 +4500,7 @@
 		)
 		(uuid "3cb8a82e-1b52-4bb5-92ad-15f068311fe3")
 	)
-	(text "CFG1 6.8k requests 9 V by default, so a brick alone starts the board;\nfirmware then requests 28 V EPR or 20 V over I2C."
+	(text "The 6.8k CFG1 strap requests 9 V so a supply can start the board by itself.\nFirmware then selects a supported fixed profile up to 20 V over I2C."
 		(exclude_from_sim no)
 		(at 261.62 190.5 0)
 		(effects
@@ -4511,7 +4511,7 @@
 		)
 		(uuid "4d4b8831-51d8-4c36-bf78-c86eee22a106")
 	)
-	(text "Raw-input clamp does not replace the\nCH224 supply protector below 32 V."
+	(text "Keep the CH224 supply below 32 V\nwith its local protector."
 		(exclude_from_sim no)
 		(at 38.1 137.16 0)
 		(effects
@@ -4522,7 +4522,7 @@
 		)
 		(uuid "cfbc4fb6-f6d7-4bcb-a672-654800b6abdd")
 	)
-	(text "The charging input reaches 5V_LOGIC only through U1004 and U1005 and never bypasses a target protection switch."
+	(text "U1004 and U1005 feed 5V_LOGIC from the charging input. Each target keeps its own output protection."
 		(exclude_from_sim no)
 		(at 25.4 26.67 0)
 		(effects

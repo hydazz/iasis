@@ -1,5 +1,3 @@
-//! What this host has learned of each Apple device it has identified.
-
 use std::{
     collections::BTreeMap,
     fs,
@@ -39,12 +37,10 @@ impl DeviceModel {
         }
     }
 
-    /// The product type, such as `Mac17,3`, where the target's mode gives it.
     pub(crate) fn identifier(&self) -> Option<&str> {
         self.identifier.as_deref()
     }
 
-    /// The chip and board IDs, where the target's mode gives them.
     pub(crate) fn hardware(&self) -> Option<(u32, u32)> {
         self.hardware
     }
@@ -101,7 +97,6 @@ impl Models {
         }
     }
 
-    /// What this host has learned of the device's model.
     pub(crate) fn model(&self, ecid: u64) -> Option<DeviceModel> {
         let entries = self.entries.lock().unwrap();
         entries.get(&format!("{ecid:016x}")).cloned()

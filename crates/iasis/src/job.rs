@@ -1,7 +1,4 @@
-//! Restore and revive jobs, one per target, each from the request that names
-//! its target to its worker's end. A job reaches its hub through whichever
-//! session the agent holds with it at each step, so it outlives a session
-//! that ends.
+//! Each restore or revive job follows one target across hub sessions.
 
 use std::{
     sync::{Arc, Condvar, Mutex},
@@ -35,23 +32,18 @@ use crate::{
     watch::Watch,
 };
 
-/// How long a target may be out of sight, as it is while it restarts into
-/// DFU or recovery, before its job gives it up.
+/// Allow a device to disappear temporarily while restarting into DFU or recovery.
 const ABSENCE: Duration = Duration::from_secs(30);
-/// How long a target has to reach DFU, and an iPhone or iPad recovery.
 const DFU_ENTRY: Duration = Duration::from_secs(30);
 const RECOVERY_ENTRY: Duration = Duration::from_secs(120);
-/// A job looks again at least this often while it waits.
 const LOOK: Duration = Duration::from_secs(1);
-/// How many times a job starts a failed restore again. The host's USB can
-/// drop at the same stage of more than one attempt.
+/// Retry transport failures that leave the target in a restorable mode.
 const RELAUNCHES: u32 = 3;
 
 const BOOTED_UNREACHABLE: &str =
-    "The host cannot reach the booted device. Unlock it or put it in recovery and retry.";
+    "The host can't reach the running device. Unlock it or put it in recovery, then try again.";
 
-/// How long a port holds a restarting device's identity. Devices came back
-/// 41 to 45 seconds after their restores reported success.
+/// Devices can take 45 seconds to reappear after a successful restore.
 const RESTART: Duration = Duration::from_secs(60);
 /// Setup can finish in a fraction of a second. Leave time to read the result.
 const RESULT: Duration = Duration::from_secs(5);
@@ -59,20 +51,17 @@ const RESULT: Duration = Duration::from_secs(5);
 #[derive(Default)]
 pub(crate) struct PortSlot {
     pub run: Option<PortWork>,
-    /// A restart the device makes after its operation or on request.
     restart: Option<Restart>,
     /// When a successful run can leave the port. A restart can hold it longer.
     leaves: Option<Instant>,
 }
 
-/// A restarting device leaves its port and can come back as a new
-/// attachment. The port keeps its identity until it returns, another device
-/// appears or the wait ends.
+/// Keep identity across a restart until the device returns, a replacement appears or the wait
+/// expires.
 #[derive(Clone, Copy)]
 struct Restart {
     ecid: u64,
     until: Instant,
-    /// The final restart of the port's operation, which holds the port.
     operation: bool,
 }
 
@@ -84,7 +73,6 @@ impl PortSlot {
         }
     }
 
-    /// The restore succeeded and the device restarts, unless it shuts down.
     pub fn reported(&mut self, ecid: u64, after: PostRestoreAction, now: Instant) {
         self.restart = (after == PostRestoreAction::Reboot).then_some(Restart {
             ecid,
@@ -94,7 +82,6 @@ impl PortSlot {
         self.run.as_ref().expect("a reserved restore").complete();
     }
 
-    /// The hub asked the device to restart or enter DFU.
     pub fn signalled(&mut self, ecid: u64, now: Instant) {
         if self.restart.is_none_or(|restart| !restart.operation) {
             self.restart = Some(Restart {
@@ -113,8 +100,6 @@ impl PortSlot {
         self.restart.is_some()
     }
 
-    /// The ECID the port holds for its device while it restarts or its
-    /// operation runs.
     pub fn held(&self) -> Option<u64> {
         self.restart.map(|restart| restart.ecid).or_else(|| {
             self.run
@@ -124,8 +109,7 @@ impl PortSlot {
         })
     }
 
-    /// Follow a restart through a new sample, and let a run that succeeded
-    /// go once its device is back. True when the port's view changes.
+    /// Update the restart state from a USB sample. Return whether the port view changed.
     pub fn observe(
         &mut self,
         port: Port,
@@ -175,7 +159,6 @@ impl PortSlot {
         changed
     }
 
-    /// Show the port's run, and withhold actions while it holds the port.
     pub fn describe(&self, row: &mut PortView, session: Option<u32>) {
         let held = self.busy() || self.restarting();
         row.run = self
@@ -211,7 +194,6 @@ impl PortSlot {
 
 pub(crate) type PortSlots = Mutex<[PortSlot; protocol::PORT_COUNT]>;
 
-/// What every job uses of its host.
 #[derive(Clone)]
 pub(crate) struct Host {
     pub supervision: Arc<crate::supervision::Supervision>,
@@ -221,17 +203,15 @@ pub(crate) struct Host {
     pub changes: Arc<Watch>,
 }
 
-/// What a job is asked to do.
 #[derive(Clone)]
 pub(crate) struct Ask {
     pub after: iasis_api::AfterErase,
     pub operation: Operation,
-    /// Fetch the newest release instead of using an older image in the store.
     pub latest: bool,
 }
 
-/// Run a job for the target on its own thread, which records its ending in
-/// `work`. `ticket` puts its launch behind a Restore hold's erase.
+/// Record completion in `work`. A button job waits for its batch's erase confirmation at
+/// `ticket`.
 pub(crate) fn spawn(
     host: Host,
     hub: Arc<Attendance>,
@@ -271,7 +251,6 @@ pub(crate) fn spawn(
     }
 }
 
-/// The selected image and timing for one target.
 struct TargetImage {
     ipsw: Lease,
     timing: Timing,
@@ -283,8 +262,8 @@ struct Job {
     host: Host,
     hub: Arc<Attendance>,
     port: Port,
-    /// The attachment the target is on now, which entering DFU or recovery
-    /// changes. The ECID, once known, identifies the target across them.
+    /// Generations can change during mode switches. Pin the device by ECID as soon as it is
+    /// known.
     generation: u32,
     ecid: Option<u64>,
     ask: Ask,
@@ -367,9 +346,8 @@ impl Job {
         )
     }
 
-    /// Bring the target to its restore: its image, from the model known
-    /// before the target is touched where there is one; DFU or recovery;
-    /// a Restore hold's erase; the worker.
+    /// Fetch the image before interrupting a known device. An unidentified device must enter
+    /// recovery or DFU first.
     fn prepare(&mut self, ticket: Option<Ticket>) -> Result<(Worker, TargetTracker, TargetImage)> {
         let image = match self.model_before()? {
             Some(model) => Some(self.obtain(&model)?),
@@ -379,8 +357,8 @@ impl Job {
         self.run.identify(tracker.ecid);
         let image = match image {
             Some(image) => image,
-            // A target this host has not identified names its hardware in DFU
-            // or recovery.
+            // Recovery and DFU expose the chip and board identifiers needed to choose an
+            // IPSW.
             None => {
                 let model = self.model_in_dfu(&tracker)?;
                 self.obtain(&model)?
@@ -395,13 +373,13 @@ impl Job {
         Ok((worker, tracker, image))
     }
 
-    /// The hub's current session.
     fn link(&self) -> Result<Arc<Link>> {
-        self.hub.link().context("the hub is not attended")
+        self.hub
+            .link()
+            .context("The agent is not connected to this hub")
     }
 
-    /// The target's model before it is touched: what this host noted for its
-    /// ECID, or what its descriptor gives in DFU or recovery.
+    /// Prefer the saved model for this ECID, then the DFU or recovery descriptor.
     fn model_before(&mut self) -> Result<Option<DeviceModel>> {
         self.still_here(&mut None)?;
         if let Some(model) = self.ecid.and_then(|ecid| self.host.models.model(ecid)) {
@@ -422,7 +400,6 @@ impl Job {
             .filter(|model| model.hardware().is_some() || model.identifier().is_some()))
     }
 
-    /// The model the target's DFU or recovery descriptor gives.
     fn model_in_dfu(&self, tracker: &TargetTracker) -> Result<DeviceModel> {
         let (_, snapshot) = self.link()?.observe()?;
         present(tracker, &snapshot)
@@ -430,9 +407,7 @@ impl Job {
             .context("the target left DFU or recovery")
     }
 
-    /// The image the store gives for this model, fetched first if it must
-    /// be, leased for as long as the job holds it. The target is left alone
-    /// while it waits, and the wait ends if the target goes.
+    /// Lease the image for the duration of the job. Stop waiting if the device leaves.
     fn obtain(&mut self, model: &DeviceModel) -> Result<TargetImage> {
         let store = self.host.store.clone();
         let (chip, board) = store.hardware_for(model)?;
@@ -444,7 +419,6 @@ impl Job {
                 waited_for_image = true;
             }
             self.still_here(&mut absent)?;
-            // A download waiting behind another has not begun.
             let percent = fetch.map_or(0, |fetch| fetch.done * 100 / fetch.bytes.max(1));
             self.hub.work.awaiting(
                 self.port,
@@ -498,10 +472,7 @@ impl Job {
         })
     }
 
-    /// The port still holds the target, as the hub reports it: on its
-    /// attachment, or on a new one that carries its ECID, which is then its
-    /// attachment. Out of sight, it is waited for until [`ABSENCE`] has
-    /// passed.
+    /// Follow the same ECID across generations and allow temporary absence during a restart.
     fn still_here(&mut self, absent: &mut Option<Instant>) -> Result<()> {
         let status = self.hub.link().and_then(|link| link.status());
         let number = self.port.number();
@@ -532,14 +503,12 @@ impl Job {
         Ok(())
     }
 
-    /// Bring the target to a DFU the engine restores, or an iPhone or iPad
-    /// to recovery, and find its ECID there.
+    /// Enter the required restore mode and verify the ECID there.
     fn enter(&mut self) -> Result<TargetTracker> {
         let (port, index) = (self.port, self.port.index());
         let deadline = Instant::now() + ABSENCE;
         let mut seen = self.host.changes.count();
         let mut absent = None;
-        // The target on its attachment, on a port ready for a command.
         let mut last = "the port was not ready for a command";
         loop {
             self.still_here(&mut absent)?;
@@ -562,7 +531,7 @@ impl Job {
         }
     }
 
-    /// None while the booted device has enumerated but its recovery transport cannot reach it.
+    /// A booted device can enumerate before usbmuxd can reach it.
     fn enter_from(
         &mut self,
         link: Arc<Link>,
@@ -609,8 +578,7 @@ impl Job {
                     return Ok(None);
                 }
                 log::info!("Port {} entering recovery", port.number());
-                // The target restarts into recovery, which its ECID ties
-                // to the selection.
+                // Verify the ECID after the restart into recovery.
                 (
                     Attempt::new(
                         serial,
@@ -632,7 +600,7 @@ impl Job {
         loop {
             ensure!(
                 Instant::now() < deadline,
-                "no verified identity in DFU or recovery before the deadline"
+                "Timed out waiting to identify the device in DFU or recovery"
             );
             if let Ok(link) = self.link()
                 && let Ok((status, snapshot)) = link.observe()
@@ -648,8 +616,6 @@ impl Job {
         }
     }
 
-    /// The target, verified in DFU or recovery, once it is; an error once it
-    /// cannot be.
     fn entered(
         &mut self,
         serial: u64,
@@ -661,14 +627,11 @@ impl Job {
     ) -> Result<Option<TargetTracker>> {
         let port = self.port;
         let current = status.ports[port.index()].generation;
-        // A target can re-attach as it enters DFU, as a Mac does when it
-        // restarts into it. A known ECID, read again in DFU, ties the new
-        // attachment to the target. A target known by its attachment alone is
-        // followed only after acknowledging the command it is restarting
-        // for; its ECID in DFU pins it from then.
+        // A known ECID identifies a device across reattachment. For an unidentified device,
+        // require an acknowledged restart command before following the new generation.
         ensure!(
             current == self.generation || self.ecid.is_some() || acknowledged,
-            "attachment changed during DFU entry"
+            "The USB connection changed while entering DFU"
         );
         let assessment = dfu::assess(serial, port, status, snapshot, Some(attempt));
         if acknowledged && assessment.unclear() {
@@ -686,8 +649,7 @@ impl Job {
         {
             bail!("{}", assessment.describe());
         }
-        // After a DFU signal only DFU will do: a target signalled from
-        // recovery is in recovery until it restarts.
+        // Ignore the old recovery enumeration while waiting for DFU.
         let arrived = match entry {
             Entry::Dfu => matches!(
                 assessment.usb_mode,
@@ -701,7 +663,7 @@ impl Job {
         {
             ensure!(
                 self.ecid.is_none_or(|ecid| ecid == tracker.ecid),
-                "another device took its place"
+                "Another device replaced the selected device"
             );
             self.ecid = Some(tracker.ecid);
             self.generation = current;
@@ -710,15 +672,12 @@ impl Job {
         Ok(None)
     }
 
-    /// Start the worker once the target is present in a mode a restore
-    /// starts from and its port is ready, on whatever attachment it is on
-    /// then.
     fn launch(&mut self, tracker: &TargetTracker, image: &TargetImage) -> Result<Worker> {
         let mut entered = false;
         let mut deadline = Instant::now() + ABSENCE;
         let mut seen = self.host.changes.count();
         let index = self.port.index();
-        let mut last = "the target was not ready to restore before the deadline";
+        let mut last = "Timed out waiting for the device to be ready for a restore";
         loop {
             if let Ok(link) = self.link()
                 && let Ok((status, snapshot)) = link.observe()
@@ -731,12 +690,10 @@ impl Job {
                         let model = present(tracker, &snapshot).map(|(_, model)| model);
                         ensure!(
                             model.is_none_or(|model| image.ipsw.restores(&model)),
-                            "the image does not restore the target"
+                            "This restore image doesn't support the selected device"
                         );
                         if ready {
                             self.generation = state.generation;
-                            // The port is the job's from here: nothing else
-                            // opens the target's USB while its worker runs.
                             self.hub
                                 .work
                                 .job(self.port, Some(self.preparing(tracker.ecid)));
@@ -752,27 +709,31 @@ impl Job {
                             }
                             return worker;
                         }
-                        last = "its port was not ready before the deadline";
+                        last = "Timed out waiting for the port to be ready";
                     }
                     Observation::Present {
                         mode: AppleMode::Booted,
                     } => {
                         ensure!(
                             !entered,
-                            "The device booted again before the restore started. Put it in DFU or recovery and retry."
+                            "The device restarted before installation. Put it in DFU or recovery and try again."
                         );
                         if ready {
                             self.generation = state.generation;
-                            if self.enter_from(link, status, snapshot)
-                                .context("Automatic entry failed. Put the device in DFU or recovery on this port and retry")?
-                                .is_some() {
+                            if self
+                                .enter_from(link, status, snapshot)
+                                .context(
+                                    "Put the device in DFU or recovery on this port and try again",
+                                )?
+                                .is_some()
+                            {
                                 entered = true;
                                 deadline = Instant::now() + ABSENCE;
                                 continue;
                             }
                             last = BOOTED_UNREACHABLE;
                         } else {
-                            last = "The device is booted but its port is not ready. Check the connection and retry.";
+                            last = "The device is running but its port isn't ready. Check the cable and try again.";
                         }
                     }
                     Observation::Ambiguous => {
@@ -788,7 +749,7 @@ impl Job {
                     }
                     Observation::HubChanged => bail!("the hub changed"),
                     Observation::IdentityMissing { .. } => {
-                        last = "The device identity could not be verified. Reconnect it and retry.";
+                        last = "Iasis couldn't identify the device. Reconnect it and try again.";
                     }
                     _ => {
                         last = "The selected device is unavailable. Put it in DFU or recovery on this port and retry."
@@ -803,11 +764,8 @@ impl Job {
         }
     }
 
-    /// Start a failed target's restore once more, once it is back in DFU or
-    /// recovery. A target the hub can signal goes to DFU first: a Mac that a
-    /// failed restore left in recovery, past its iBEC, does not restore from
-    /// there. One it cannot signal, such as an iPhone on Lightning, starts
-    /// again from recovery.
+    /// Retry through DFU when available. A Mac left in recovery past iBEC cannot resume
+    /// installation there.
     fn relaunch(&mut self, tracker: &TargetTracker, image: &TargetImage) -> Result<Worker> {
         let index = self.port.index();
         let mut deadline = Instant::now() + ABSENCE;
@@ -839,11 +797,10 @@ impl Job {
                                 signalled = true;
                                 deadline = Instant::now() + DFU_ENTRY;
                             }
-                            // The target moved to a new attachment between the read and
-                            // the command; it is signalled there once the hub has its
-                            // ECID on it.
+                            // Recheck the ECID before signalling a device whose attachment
+                            // changed.
                             Err(error) if stale(&error) => log::info!(
-                                "Port {}: the target moved before its DFU signal; waiting",
+                                "Port {} changed before the DFU request. Waiting for the device.",
                                 self.port.number()
                             ),
                             Err(error) => return Err(error),
@@ -855,9 +812,9 @@ impl Job {
             ensure!(
                 Instant::now() < deadline,
                 if signalled {
-                    "the target did not enter DFU to restore again"
+                    "The device did not enter DFU for another restore attempt"
                 } else {
-                    "the target was not back in DFU or recovery to restore again"
+                    "The device did not return to DFU or recovery for another restore attempt"
                 }
             );
             seen = self
@@ -868,7 +825,6 @@ impl Job {
         self.launch(tracker, image)
     }
 
-    /// The job as the hub is told of it before its worker reports.
     fn preparing(&self, ecid: u64) -> PortJob {
         PortJob {
             generation: self.generation,
@@ -881,10 +837,8 @@ impl Job {
         }
     }
 
-    /// Report the worker's job to the hub on the target's attachment until
-    /// the worker ends, starting it again when the transport fails and the target is
-    /// back in DFU or recovery within [`ABSENCE`], up to [`RELAUNCHES`]
-    /// times.
+    /// Report progress against the current attachment. Retry transport failures at most
+    /// [`RELAUNCHES`] times.
     fn follow(
         &mut self,
         mut worker: Worker,
@@ -909,7 +863,7 @@ impl Job {
                     }
                     tracker.observe(link.hub().serial(), snapshot)
                 });
-            // A target that moved is no longer the one on this port.
+            // Never follow a selected device to another port.
             let moved = matches!(
                 observed,
                 Some(Observation::Moved { .. } | Observation::Replaced { .. })
@@ -927,15 +881,14 @@ impl Job {
                 }),
             );
             if job.state.is_terminal() {
-                // A worker can fail as the host's USB drops for a moment, with
-                // its target left in DFU or recovery. Once the hub has the
-                // failure, it is restored again.
+                // Wait until the hub has received the failure before attempting another
+                // recovery.
                 if job.state == RestoreState::TransportLost {
                     match restart(observed.as_ref(), relaunches) {
                         Ok(()) => {
                             relaunches += 1;
                             log::info!(
-                                "Port {}: the restore of {:016x} failed; starting it again ({relaunches} of {RELAUNCHES}) once it is in DFU or recovery",
+                                "Port {} restore failed for {:016x}. Waiting for DFU or recovery before retry {relaunches} of {RELAUNCHES}.",
                                 self.port.number(),
                                 tracker.ecid
                             );
@@ -965,28 +918,20 @@ impl Job {
     }
 }
 
-/// How a target is brought to its restore.
 #[derive(Clone, Copy)]
 enum Entry {
-    /// Signalled into DFU, where its restore starts.
     Dfu,
-    /// Taken into recovery through the host's usbmuxd.
     Recovery,
 }
 
-/// What a failed target's job does next to restore it again.
 #[derive(Debug, PartialEq)]
 enum Again {
     Launch,
-    /// Signal DFU: a target out of DFU whose port lists it.
     Signal,
     Wait,
 }
 
-/// The next step to restore the failed target with `ecid` again, as it is
-/// observed now on a port whose state is `state`; `ready` is the port's
-/// readiness for a command, which comes once the hub has the failed job, and
-/// `signalled` that DFU has been sent.
+/// Select the next retry action from the observed mode and whether DFU was already requested.
 fn again(
     observed: &Observation,
     state: &PortStatus,
@@ -1001,11 +946,8 @@ fn again(
         Observation::Present {
             mode: AppleMode::Booted,
         } => bail!("the target left DFU or recovery"),
-        // In recovery, in a restore OS a failed restore left running, or on
-        // Debug USB: DFU wherever the port takes it.
         Observation::Present { .. } if !signalled && state.lists(PortAction::Dfu) => {
-            // A drop or a renegotiation gives the target a new attachment,
-            // which the hub knows by its ECID once the host has reported it.
+            // Recheck the ECID after PD renegotiation changes the attachment generation.
             if ready && state.offers(PortAction::Dfu) && state.ecid == Some(ecid) {
                 Again::Signal
             } else {
@@ -1016,7 +958,6 @@ fn again(
             mode: AppleMode::Recovery,
         } if !signalled => match state.debug_actions {
             DebugActions::Pending => Again::Wait,
-            // Recovery is where a target the hub cannot signal restores from.
             _ => Again::Launch,
         },
         Observation::Replaced { ecid } => {
@@ -1028,12 +969,10 @@ fn again(
     })
 }
 
-/// Whether a failed restore starts again, with its target observed as it is
-/// now and `relaunches` restarts behind it; if not, why not. A target that
-/// moved, was replaced or booted is no longer this job's to restore.
+/// Only retry the selected device on its original port while it is still in DFU or recovery.
 fn restart(observed: Option<&Observation>, relaunches: u32) -> Result<(), String> {
     if relaunches >= RELAUNCHES {
-        return Err(format!("it was started again {relaunches} times"));
+        return Err(format!("All {relaunches} restore retries have been used"));
     }
     match observed {
         Some(
@@ -1048,7 +987,6 @@ fn restart(observed: Option<&Observation>, relaunches: u32) -> Result<(), String
     }
 }
 
-/// A port command refused for an attachment the port no longer holds.
 fn stale(error: &anyhow::Error) -> bool {
     matches!(
         error.downcast_ref::<crate::Error>(),
@@ -1066,7 +1004,6 @@ fn phase(state: RestoreState) -> RestorePhase {
     }
 }
 
-/// The mode a target is in, when a restore starts from it, and its model.
 fn present(tracker: &TargetTracker, snapshot: &Snapshot) -> Option<(AppleMode, DeviceModel)> {
     let device = snapshot.target(tracker.port)?;
     match tracker.observe(tracker.hub_serial, snapshot) {
@@ -1089,8 +1026,7 @@ fn after(operation: Operation, shutdown_macs: bool, product_types: &[String]) ->
     }
 }
 
-/// The targets a Restore hold on the hub selects, once one is made in this
-/// session. Fails once the session is lost.
+/// Resolve a button selection within the session that received the event.
 pub(crate) fn next_hold(link: &Link) -> Result<Vec<Target>> {
     let read = || link.status().context("the hub has not been read");
     let mut seen = link.changes().count();
@@ -1112,7 +1048,6 @@ pub(crate) fn next_hold(link: &Link) -> Result<Vec<Target>> {
                         Target {
                             port,
                             generation,
-                            // The device the hub holds on that attachment.
                             ecid: held.ecid.filter(|_| held.generation == generation),
                         }
                     })
@@ -1123,26 +1058,23 @@ pub(crate) fn next_hold(link: &Link) -> Result<Vec<Target>> {
     }
 }
 
-/// A Restore hold's erase: the hub confirms it once, with a fresh hold, for
-/// every target that reached its launch, and none launches before.
+/// A batch waits until every remaining target is prepared. One fresh hold confirms the entire
+/// erase.
 pub(crate) struct Gate {
     state: Mutex<Gathering>,
     moved: Condvar,
 }
 
 struct Gathering {
-    /// Jobs still preparing.
     pending: usize,
-    /// Each target at its launch, by its ECID.
     ready: Vec<(Port, u64)>,
     verdict: Option<Result<(), String>>,
 }
 
-/// A job's place at the gate. A job that stops short gives it up.
+/// Dropping a ticket removes a failed preparation from the batch.
 pub(crate) struct Ticket(Option<Arc<Gate>>);
 
 impl Gate {
-    /// A gate for `jobs` jobs, and their tickets.
     pub(crate) fn new(jobs: usize) -> (Arc<Self>, Vec<Ticket>) {
         let gate = Arc::new(Self {
             state: Mutex::new(Gathering {
@@ -1156,7 +1088,6 @@ impl Gate {
         (gate, tickets)
     }
 
-    /// Each target at its launch, once no job is still preparing.
     pub(crate) fn gathered(&self) -> Vec<(Port, u64)> {
         let state = self
             .moved
@@ -1172,7 +1103,6 @@ impl Gate {
 }
 
 impl Ticket {
-    /// Wait at the gate with the target for the hub's verdict.
     fn arrive(mut self, port: Port, ecid: u64) -> Result<(), String> {
         let gate = self.0.take().expect("a ticket is used once");
         let mut state = gate.state.lock().unwrap();
@@ -1196,31 +1126,26 @@ impl Drop for Ticket {
     }
 }
 
-/// How many times an erase is armed again for targets that moved to a new
-/// attachment.
+/// Bound confirmation retries when PD renegotiation changes an attachment.
 const REARMS: usize = 3;
 
-/// Have the hub confirm the erase of the gathered targets with a fresh
-/// three-second hold. A target's attachment can change while it settles in
-/// DFU or recovery, as when its contract is renegotiated there, and the hub
-/// then cancels the arm; it is armed again for the same targets on their new
-/// attachments.
+/// Collect a fresh 3-second hold. If renegotiation changes the generation, re-arm only for
+/// the same ECIDs.
 pub(crate) fn confirm_erase(link: &Link, ready: &[(Port, u64)]) -> Result<()> {
     ensure!(
         !ready.is_empty(),
-        "no selected target reached DFU or recovery; no erase armed"
+        "No devices reached DFU or recovery. The erase was cancelled."
     );
     let hub = link.hub();
     let mut arms = 0;
     loop {
-        // The hub must have the host's report of each target in DFU or
-        // recovery on the attachment it is on.
+        // The hub must see each ECID and its restore mode before it can arm an erase.
         let deadline = Instant::now() + Duration::from_millis(protocol::HOST_SESSION_MS);
         let (draft, status) = loop {
             let status = hub.status()?;
             ensure!(
                 status.restore_session() == Some(link.session()),
-                "the hub's session changed; no erase armed"
+                "The hub session changed. The erase was cancelled."
             );
             if let Some(draft) = arm_for(link.session(), ready, &status)?
                 && draft.prepared(&status)
@@ -1229,7 +1154,7 @@ pub(crate) fn confirm_erase(link: &Link, ready: &[(Port, u64)]) -> Result<()> {
             }
             ensure!(
                 Instant::now() < deadline,
-                "hub has no verified DFU or recovery report for the prepared targets"
+                "The hub couldn't confirm that the selected devices were in DFU or recovery"
             );
             ensure!(link.alive(), link.failure());
             link.changed_after(status.revision, deadline);
@@ -1241,42 +1166,45 @@ pub(crate) fn confirm_erase(link: &Link, ready: &[(Port, u64)]) -> Result<()> {
         )?;
         arms += 1;
         log::info!(
-            "Erase armed for ports {:05b}; waiting for the hold",
+            "Waiting for button confirmation to erase port mask {:05b}",
             arm.ports
         );
-        // The hub says how the arm ends; this is only for a hub that stops answering.
+        // The firmware owns the deadline. This timeout covers a hub that stops responding.
         let deadline = Instant::now() + Duration::from_millis(protocol::RESTORE_ARM_MS + 2000);
         let held = loop {
-            ensure!(link.alive(), "host session lost; erase cancelled");
+            ensure!(
+                link.alive(),
+                "The hub lost its host connection. The erase was cancelled."
+            );
             let status = hub.status()?;
             if let Some(held) = decision(arm, &status)? {
                 break held;
             }
             ensure!(
                 Instant::now() < deadline,
-                "the hub did not end the erase arm"
+                "Timed out waiting for the hub to confirm or cancel the erase"
             );
             link.changed_after(status.revision, deadline);
         };
         match held {
             Held::Confirmed => break,
             Held::Changed(port) if arms <= REARMS => log::info!(
-                "The target on port {} changed before the hold; arming again",
+                "Port {} reconnected before the button hold. Requesting erase confirmation again.",
                 port.number()
             ),
             Held::Changed(port) => bail!(
-                "the target on port {} changed; erase cancelled",
+                "The device on port {} changed. The erase was cancelled.",
                 port.number()
             ),
         }
     }
-    // The confirmation counts only while this host still holds the hub.
-    link.check().context("host session lost; erase cancelled")?;
+    // Losing the session invalidates a confirmation.
+    link.check()
+        .context("The hub lost its host connection. The erase was cancelled.")?;
     Ok(())
 }
 
-/// The arm for each target on the attachment it is on now, by its ECID;
-/// `None` while the hub has not been told the ECID of a new attachment.
+/// A reattached device cannot be armed until its new generation reports its ECID.
 fn arm_for(session: u32, ready: &[(Port, u64)], status: &Status) -> Result<Option<RestoreArm>> {
     let mut arm = RestoreArm {
         session,
@@ -1290,7 +1218,7 @@ fn arm_for(session: u32, ready: &[(Port, u64)], status: &Status) -> Result<Optio
         match state.ecid {
             Some(now) if now == ecid => {}
             Some(_) => bail!(
-                "another device is on port {}; no erase armed",
+                "A different device is on port {}. The erase was cancelled.",
                 port.number()
             ),
             None => return Ok(None),
@@ -1301,15 +1229,12 @@ fn arm_for(session: u32, ready: &[(Port, u64)], status: &Status) -> Result<Optio
     Ok(Some(arm))
 }
 
-/// What the hub has made of an arm.
 #[derive(Debug, PartialEq)]
 enum Held {
     Confirmed,
-    /// The target on this port is no longer the armed one ready to restore.
     Changed(Port),
 }
 
-/// How the hub ended `arm`, once it has.
 fn decision(arm: RestoreArm, status: &Status) -> Result<Option<Held>> {
     match status
         .restore_decision
@@ -1317,7 +1242,7 @@ fn decision(arm: RestoreArm, status: &Status) -> Result<Option<Held>> {
     {
         Some(RestoreDecision::Confirmed(_)) => Ok(Some(Held::Confirmed)),
         Some(RestoreDecision::Cancelled(_)) => bail!("erase cancelled"),
-        Some(RestoreDecision::Expired(_)) => bail!("erase arm expired"),
+        Some(RestoreDecision::Expired(_)) => bail!("The erase confirmation expired"),
         Some(RestoreDecision::Changed { port, .. }) => Ok(Some(Held::Changed(port))),
         None => Ok(None),
     }
@@ -1337,7 +1262,6 @@ mod tests {
             .zip(Port::ALL)
             .map(|(ticket, port)| thread::spawn(move || ticket.arrive(port, 42)))
             .collect();
-        // A job that stops short leaves the others to go on.
         drop(stopped);
         let ready = gate.gathered();
         assert_eq!(ready.len(), 2);
@@ -1347,7 +1271,6 @@ mod tests {
         }
     }
 
-    /// A target in DFU on port 3 with ECID 42, on attachment `generation`.
     fn prepared(generation: u32) -> Status {
         let mut status = Status::default();
         let port = &mut status.ports[2];
@@ -1403,7 +1326,7 @@ mod tests {
     #[test]
     fn an_erase_follows_its_targets_to_a_new_attachment() {
         let ready = [(Port::ALL[2], 42)];
-        // Prepared on attachment 13; the contract renegotiated in DFU makes it 15.
+        // PD renegotiated in DFU after the target was prepared.
         let first = arm_for(7, &ready, &prepared(13)).unwrap().unwrap();
         assert_eq!((first.ports, first.generations[2]), (4, 13));
         let first = RestoreArm {
@@ -1412,19 +1335,16 @@ mod tests {
             ..first
         };
         let mut moved = prepared(15);
-        // The hub ends the arm, naming the port whose attachment changed.
         let port = Port::ALL[2];
         assert_eq!(first.changed(&moved), Some(port));
         moved.restore_decision = Some(RestoreDecision::Changed { arm: first, port });
         assert_eq!(decision(first, &moved).unwrap(), Some(Held::Changed(port)));
-        // Until the host reports the ECID on the new attachment, there is no arm.
         moved.ports[2].ecid = None;
         assert_eq!(arm_for(7, &ready, &moved).unwrap(), None);
         moved.ports[2].ecid = Some(42);
         let again = arm_for(7, &ready, &moved).unwrap().unwrap();
         assert_eq!(again.generations[2], 15);
         assert!(again.prepared(&moved));
-        // Another device there ends it.
         moved.ports[2].ecid = Some(43);
         assert!(arm_for(7, &ready, &moved).is_err());
     }
@@ -1468,8 +1388,7 @@ mod tests {
         };
         assert!(mac.lists(PortAction::Dfu));
         let recovery = present(AppleMode::Recovery);
-        // Once the hub has the failure and the port takes commands, DFU is
-        // sent; then only DFU will do.
+        // Wait for the port to accept commands again, then require DFU after signalling it.
         assert_eq!(
             again(&recovery, &mac, 42, false, false).unwrap(),
             Again::Wait
@@ -1478,7 +1397,6 @@ mod tests {
             again(&recovery, &mac, 42, true, false).unwrap(),
             Again::Signal
         );
-        // Not before the hub has the ECID on the attachment the target is on.
         let moved = PortStatus { ecid: None, ..mac };
         assert_eq!(
             again(&recovery, &moved, 42, true, false).unwrap(),
@@ -1495,7 +1413,6 @@ mod tests {
             again(&Observation::Missing, &mac, 42, true, true).unwrap(),
             Again::Wait
         );
-        // A failed restore can leave a Mac in its restore OS.
         let restore_os = present(AppleMode::Restore);
         assert_eq!(
             again(&restore_os, &mac, 42, true, false).unwrap(),
@@ -1505,7 +1422,6 @@ mod tests {
             again(&restore_os, &mac, 42, true, true).unwrap(),
             Again::Wait
         );
-        // A target that cannot be signalled restores from recovery.
         let mut lightning = PortStatus {
             debug_actions: DebugActions::Silent,
             ..mac
@@ -1524,7 +1440,6 @@ mod tests {
             again(&recovery, &mac, 42, true, false).unwrap(),
             Again::Launch
         );
-        // One back in its system, or another device, is not restored again.
         assert!(again(&present(AppleMode::Booted), &mac, 42, true, false).is_err());
         assert!(again(&Observation::Replaced { ecid: 43 }, &mac, 42, true, false).is_err());
     }

@@ -2,9 +2,6 @@ import Foundation
 @testable import Iasis
 import Testing
 
-/// The agent's example of every message, from `crates/api/fixtures`: the app
-/// reads each state and reply without losing a member, and writes each
-/// request as the example has it.
 struct ContractTests {
     private static let fixtures = URL(filePath: #filePath)
         .deletingLastPathComponent()
@@ -67,7 +64,6 @@ struct ContractTests {
         try Data(contentsOf: Self.fixtures.appending(path: name))
     }
 
-    /// A reply as the agent writes it, from what the app read.
     private func written(_ reply: AgentReply) throws -> Data {
         switch reply {
         case .ok: try written("ok")
@@ -80,7 +76,6 @@ struct ContractTests {
         }
     }
 
-    /// The agent's names for what the app reads with `convertFromSnakeCase`.
     private func written(_ value: some Encodable) throws -> Data {
         let encoder = JSONEncoder()
         encoder.keyEncodingStrategy = .convertToSnakeCase
@@ -88,8 +83,7 @@ struct ContractTests {
         return try encoder.encode(value)
     }
 
-    /// The JSON without its null members, which the agent writes and Swift
-    /// leaves out.
+    /// Swift omits nil fields that the agent encodes as JSON null.
     private func members(_ json: Data) throws -> NSObject {
         func present(_ value: Any) -> Any {
             switch value {

@@ -5,7 +5,7 @@
 	(uuid "b130570d-6a4e-4372-87ec-b59b9ddf65ec")
 	(paper "A3")
 	(title_block
-		(title "Port controller — RP2354B")
+		(title "RP2354B port controller")
 		(date "2026-10-19")
 		(rev "${VERSION}")
 	)
@@ -3340,7 +3340,7 @@
 			(embedded_fonts no)
 		)
 	)
-	(text "Port controller — RP2354B"
+	(text "RP2354B port controller"
 		(exclude_from_sim no)
 		(at 25.4 20.32 0)
 		(effects
@@ -3352,7 +3352,7 @@
 		)
 		(uuid "00295836-fcde-460a-ace3-ad7e67aa7bb2")
 	)
-	(text "External VCORE; disable internal regulator.\nNo POWMAN low-power transition until ENTRY/EXIT are HIZ.\nQSPI flash is inside the package; unused flash pins have no routed stubs."
+	(text "VCORE is external. Disable the internal regulator.\nSet POWMAN ENTRY and EXIT to HIZ before a low-power transition.\nQSPI flash is in the package. Leave unused flash pins unrouted."
 		(exclude_from_sim no)
 		(at 25.4 26.67 0)
 		(effects
@@ -3363,7 +3363,7 @@
 		)
 		(uuid "1694f9fe-f83a-4c18-a448-5eb06c6d0d11")
 	)
-	(text "BOOTSEL + RESET: recover using the same host USB cable.\nPhysical RESET restarts the hub and MCU. Firmware ROM reboot resets only the MCU."
+	(text "Hold BOOTSEL through RESET for USB recovery on the host port.\nPhysical RESET restarts the hub and MCU. A firmware reboot to ROM resets only the MCU."
 		(exclude_from_sim no)
 		(at 25.4 251.46 0)
 		(effects

@@ -1,25 +1,14 @@
-//! Where the host tools' messages go. The agent and its helpers write to the
-//! system's log, which keeps them as long as it keeps any: the unified log on
-//! macOS, under the app's subsystem so that Console shows the app and the
-//! agent together; on Linux stderr, which systemd files in the journal at
-//! each message's priority; on Windows the Application event log, under the
-//! source the installer registers. The CLI and a restore worker write to
-//! stderr, the worker's for its agent to read.
-//!
-//! Iasis's own messages are kept from info up, other crates' from warn up: a
-//! dependency's info, such as nusb's for each device it opens, is noise in a
-//! log kept for weeks.
+//! System logging for the agent and its helpers. Workers reserve stdout for records and send
+//! diagnostic text to the agent on stderr.
 
 use std::io::Write;
 
 use log::{Level, LevelFilter, Log, Metadata, Record};
 
-/// Send this process's messages to the system's log.
 pub fn system() {
     install(Box::new(System::new()));
 }
 
-/// Send this process's messages to stderr.
 pub fn terminal() {
     install(Box::new(Terminal));
 }
@@ -30,8 +19,6 @@ fn install(logger: Box<dyn Log>) {
     }
 }
 
-/// A logger that passes on Iasis's messages from info up and other crates'
-/// from warn up.
 struct Kept(Box<dyn Log>);
 
 impl Log for Kept {
@@ -58,7 +45,6 @@ impl Log for Kept {
 const ERROR: &str = "error: ";
 const WARNING: &str = "warning: ";
 
-/// A line [`terminal`] writes for a message at this level.
 fn line(level: Level, text: &std::fmt::Arguments) -> String {
     match level {
         Level::Error => format!("{ERROR}{text}\n"),
@@ -67,9 +53,8 @@ fn line(level: Level, text: &std::fmt::Arguments) -> String {
     }
 }
 
-/// The level and text of a line another host tool wrote to the stderr this
-/// process reads, as [`terminal`] writes it. A line without a level, such as
-/// one a C library printed, is info.
+/// Decode a child process's log line. Unprefixed output from native libraries defaults to
+/// info.
 pub(crate) fn read(line: &str) -> (Level, &str) {
     if let Some(text) = line.strip_prefix(ERROR) {
         (Level::Error, text)
@@ -80,8 +65,6 @@ pub(crate) fn read(line: &str) -> (Level, &str) {
     }
 }
 
-/// The part of the host the message is about: its module, or another
-/// crate's name.
 fn category<'a>(record: &Record<'a>) -> &'a str {
     let target = record.target();
     target
@@ -104,7 +87,6 @@ impl Log for Terminal {
     fn flush(&self) {}
 }
 
-/// The unified log, with a log handle for each category.
 #[cfg(target_os = "macos")]
 struct System {
     logs: std::sync::Mutex<std::collections::HashMap<String, oslog::OsLog>>,
@@ -125,8 +107,7 @@ impl Log for System {
         true
     }
 
-    /// Info is the unified log's default type, which it keeps; its own info
-    /// and debug types it keeps only in memory.
+    /// Use the default unified-log level for info messages so they persist to disk.
     fn log(&self, record: &Record) {
         let level = match record.level() {
             Level::Error | Level::Warn => oslog::Level::Error,
@@ -144,8 +125,7 @@ impl Log for System {
     fn flush(&self) {}
 }
 
-/// Stderr, which carries each message's syslog priority as a `<n>` prefix
-/// when systemd has connected it to the journal.
+/// Prefix stderr lines with syslog priority when writing to the systemd journal.
 #[cfg(target_os = "linux")]
 struct System {
     journal: bool,
@@ -185,8 +165,7 @@ impl Log for System {
     fn flush(&self) {}
 }
 
-/// The Application event log. The installer registers the `Iasis` source
-/// with a message file that shows each event's text as it is.
+/// The installer registers a Windows event source with a message file for plain text.
 #[cfg(windows)]
 struct System {
     source: windows_sys::Win32::Foundation::HANDLE,

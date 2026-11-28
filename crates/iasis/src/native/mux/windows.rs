@@ -1,10 +1,5 @@
-//! Windows: Apple's usbmuxd when it runs, otherwise the agent's own, both at
-//! libusbmuxd's default address. Apple's is the Apple Mobile Device Service
-//! of iTunes from apple.com, or Apple Devices' own process from the Microsoft
-//! Store, which runs only while someone is signed in. Ours reaches only Macs
-//! in restore mode, which the `iasis-winusb` service binds to WinUSB while it
-//! runs, so it runs only while a restore needs it and Apple's does not run.
-//! Booted devices need Apple's drivers and usbmuxd.
+//! Prefer Apple's usbmuxd. The private Windows instance uses WinUSB for Macs in restore mode
+//! only. Booted devices need Apple's service, which Apple Devices runs in the login session.
 
 use std::{io, process::Command};
 
@@ -18,24 +13,19 @@ pub(crate) fn lease(command: &mut Command) -> io::Result<Lease> {
     Ok(Lease { _server: server })
 }
 
-/// Apple's usbmuxd while it does not run: only it reaches a running iPhone
-/// or iPad, and ours binds restore mode alone. Apple Devices runs it for the
-/// signed-in user, so a host nobody is signed in to lacks it too.
+/// Booted iPhones and iPads require Apple's service to enter recovery.
 pub(crate) fn missing() -> Option<iasis_api::Prerequisite> {
     (mux_port() != MuxPort::Apple).then(|| iasis_api::Prerequisite {
         id: "apple-devices".into(),
         name: "Apple Devices".into(),
         url: Some("https://apps.microsoft.com/detail/9NP83LWLPZ9K".into()),
-        reason: "Restoring or reviving a running iPhone or iPad needs Apple Devices, which \
-                 runs while someone is signed in to Windows."
+        reason: "Install Apple Devices and sign in to Windows to restore or revive a running iPhone or iPad."
             .into(),
     })
 }
 
-/// What a restore of a target in `mode` lacks: Apple's usbmuxd, for a
-/// running iPhone or iPad only.
+/// Other restore modes can use the private mux.
 pub(crate) fn missing_for(mode: crate::identity::AppleMode) -> Option<iasis_api::Prerequisite> {
-    // Asking after the service takes time; only a running target needs it.
     (mode == crate::identity::AppleMode::Booted)
         .then(missing)
         .flatten()

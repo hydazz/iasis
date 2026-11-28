@@ -1,13 +1,5 @@
-//! The hub's downstream link state, over its I²C slave interface on mux
-//! channel 6.
-//!
-//! The hub leaves reset on its own and attaches without the controller; in
-//! that state its slave interface is off, and addressing it makes the hub
-//! hold the clock low until its next reset. It listens only if it finds
-//! pull-ups on the interface as it leaves reset, and then waits to be told to
-//! attach. `start` puts it in that state and falls back to the autonomous
-//! attach if anything in the sequence fails, so the host connection never
-//! depends on this telemetry.
+//! USB7206C downstream link monitoring. Addressing the hub after autonomous attach holds
+//! SCL low until reset. Enable the I²C interface at reset before reading link state.
 
 use embassy_time::{Duration, Timer};
 use iasis_firmware::hub;
@@ -19,7 +11,6 @@ use crate::{
 };
 
 const CHANNEL: u8 = 6;
-/// The hub listens this long after leaving reset.
 const LISTEN: Duration = Duration::from_millis(300);
 
 async fn read(bus: &mut Bus, register: u32, data: &mut [u8]) -> Result<(), PortError> {
@@ -27,7 +18,7 @@ async fn read(bus: &mut Bus, register: u32, data: &mut [u8]) -> Result<(), PortE
     bus.write(hub::ADDRESS, &hub::read_block(register, data.len() as u8))
         .await?;
     bus.write(hub::ADDRESS, &hub::ACCESS).await?;
-    // The count byte comes first.
+    // The result starts with a byte count.
     let mut reply = [0; 3];
     bus.read_at(hub::ADDRESS, &hub::RESULT, &mut reply[..=data.len()])
         .await?;
@@ -42,14 +33,12 @@ async fn write(bus: &mut Bus, register: u32, value: u8) -> Result<(), PortError>
     bus.write(hub::ADDRESS, &hub::ACCESS).await
 }
 
-/// Reset the hub with its slave interface pulled up and attach it with
-/// runtime access.
 async fn configure(bus: &mut Bus, outputs: &mut Outputs) -> Result<(), PortError> {
     bus.select(None).await?;
     outputs.hub_run(bus, false).await?;
     Timer::after_millis(10).await;
-    // The hub sees the bus pull-ups only through the selected channel, so
-    // the channel stays selected from before the release until the attach.
+    // The hub samples the pull-ups as it leaves reset. Keep its mux channel open until USB
+    // attach.
     bus.select(Some(CHANNEL)).await?;
     outputs.hub_run(bus, true).await?;
     Timer::after(LISTEN).await;
@@ -68,11 +57,7 @@ async fn configure(bus: &mut Bus, outputs: &mut Outputs) -> Result<(), PortError
     bus.write(hub::ADDRESS, &hub::ATTACH).await
 }
 
-/// Reset the hub so that its port state is readable. Returns whether it is.
-///
-/// This drops every target's USB link. A hub that does not answer is reset
-/// again with the interface left low, the attach that needs nothing from the
-/// controller.
+/// Resets all USB links. If I²C setup fails, let the hub attach autonomously.
 pub async fn start(bus: &mut Bus, outputs: &mut Outputs) -> bool {
     let configured = configure(bus, outputs).await.is_ok();
     let _ = bus.select(None).await;
@@ -84,9 +69,7 @@ pub async fn start(bus: &mut Bus, outputs: &mut Outputs) -> bool {
     configured
 }
 
-/// Read each target port's link.
-/// The lock is taken for one register at a time so a port's PD reply never
-/// waits behind the whole reading.
+/// Release the bus between registers so a target's PD reply can get through.
 pub async fn links(io: &SharedIo) -> Option<[Link; PORT_COUNT]> {
     let mut usb2 = [0; 2];
     let mut usb3 = [0; 2];
