@@ -1,9 +1,4 @@
-"""Fit checks for the enclosure against the board.
-
-Exact solids check walls, pillars, controls and the display against nearby components.
-USB checks pass the largest metal plug through each opening and keep the measured seated
-plug shoulder outside the wall.
-"""
+"""Check case fit, cable access and assembly clearances against the populated PCB."""
 
 from itertools import combinations
 
@@ -60,7 +55,7 @@ def run(lay: case.Layout, tray: Part, covers: dict[str, case.Cover]) -> Report:
     for part in printed:
         if part.is_valid and len(part.solids()) == 1 and part.volume > 0:
             bb = part.bounding_box()
-            r.ok(f"{part.label}: one valid solid, {part.volume / 1000:.1f} cm3, "
+            r.ok(f"{part.label}: 1 valid solid, {part.volume / 1000:.1f} cm3, "
                  f"{bb.size.X:.1f} x {bb.size.Y:.1f} x {bb.size.Z:.1f} mm")  # fmt: skip
         else:
             r.fail(f"{part.label}: valid={part.is_valid}, {len(part.solids())} solids")
@@ -131,7 +126,7 @@ def run(lay: case.Layout, tray: Part, covers: dict[str, case.Cover]) -> Report:
             if gap >= case.SHOULDER_GAP - 1e-6:
                 r.ok(description)
             else:
-                r.fail(description + f"; needs {case.SHOULDER_GAP:.2f} mm")
+                r.fail(description + f" (minimum {case.SHOULDER_GAP:.2f} mm)")
 
     for name, c in covers.items():
         r.lines.append(f"cover {name}")
@@ -157,7 +152,7 @@ def run(lay: case.Layout, tray: Part, covers: dict[str, case.Cover]) -> Report:
         guide = c.intrusions["button guide"]
         guide_box = guide.bounding_box()
         if guide_box.size.Z - 0.5 < 2.5:
-            r.fail("button lacks a substantial cylindrical guide below the roof")
+            r.fail("button guide has less than 2.5 mm of straight bore below the roof")
         for travel in (0.0, case.BUTTON_TRAVEL):
             pressed = Pos(0, 0, -travel) * lay.button
             if _overlap(pressed, c.part) > 1e-3:
@@ -236,7 +231,6 @@ def _battery(
         r.fail(f"RTC pack only {clearance:.2f} mm below PCB")
     else:
         r.ok(f"RTC pack/adhesive allowance {battery.PACK[2]:.1f} mm, {clearance:.2f} mm below PCB")
-    # A real floor slab catches intersections with underside feet as well as the pocket.
     pocket_box = (b.pocket + b.channel).bounding_box()
     web = Pos(pocket_box.center().X, pocket_box.center().Y, b.bottom - 0.999) * Box(
         pocket_box.size.X, pocket_box.size.Y, 0.998, align=case.BASE
@@ -286,14 +280,14 @@ def _case_retention(
     r: Report, lay: case.Layout, c: case.Cover, tray: Part, parts: Candidates
 ) -> None:
     if len(c.fasteners) != 4 or len({(f.x, f.y) for f in c.fasteners}) != 4:
-        r.fail("case needs four distinct screw joints")
+        r.fail("case needs 4 distinct screw joints")
     for i, f in enumerate(c.fasteners):
         _fastener(r, f"case screw {i + 1}", f, c.part, tray)
         _clear(r, f"case hardware {i + 1}", f.hardware, parts)
         if _overlap(f.hardware, lay.board.body) > 1e-3:
             r.fail(f"case screw {i + 1} intersects PCB material")
     if _overlap(Pos(0, 0, -0.1) * c.part, tray) < 10:
-        r.fail("case lacks a substantial perimeter closing stop")
+        r.fail("case seam supports less than 10 mm³ at 0.1 mm compression")
     else:
         r.ok("case closes against its perimeter seam")
     if any(_overlap(Pos(0, 0, dz / 4) * c.part, tray) > 1e-3 for dz in range(1, 17)):
@@ -301,7 +295,7 @@ def _case_retention(
     for h in lay.holes:
         locator = lay.fastener_at(h) is None
         top = lay.locator_face if locator else lay.post_face
-        # Gauge the annulus that actually bears on the PCB, clear of screw bores and pegs.
+        # Only the annulus outside the peg and screw bore supports the PCB.
         ring = (Circle(3.0) - Circle(2.5)).face()
         gauge = extrude(Pos(h.X, h.Y, lay.support_z) * ring, amount=top - lay.support_z)
         if _overlap(gauge, tray) > 1e-3 or _overlap(gauge, c.part) > 1e-3:
@@ -333,7 +327,7 @@ def _display_retention(r: Report, c: case.Cover) -> None:
     mount, module = c.display_mount, c.display
     assert mount is not None and module is not None
     if len(mount.posts) != 4 or len(mount.pins) != 4:
-        r.fail("display needs four supported pin joints")
+        r.fail("screen needs 4 mounting posts and pins")
     if _overlap(module, c.part) > 1e-3:
         r.fail("OLED overlaps its seats")
     for i, (post, pin) in enumerate(zip(mount.posts, mount.pins, strict=True), 1):
@@ -350,7 +344,7 @@ def _display_retention(r: Report, c: case.Cover) -> None:
             r.fail(f"display pin {i} cannot insert straight into its socket")
     if any(_overlap(Pos(0, 0, -d / 2) * module, c.part) > 1e-3 for d in range(1, 10)):
         r.fail("OLED cannot lift straight off its seats with the pins removed")
-    r.ok("OLED has flat seating and pin-head capture; pin grip requires a physical fit test")
+    r.ok("OLED mounting ears clear the posts and seat under the pin heads")
 
 
 def _overlap(a: Shape, b: Shape) -> float:
@@ -382,7 +376,6 @@ def _clear(r: Report, label: str, solid: Shape, candidates: Candidates, gap: flo
 
 
 def _webs(r: Report, lay: case.Layout) -> None:
-    """Openings side by side in a wall leave at least MIN_WEB between them."""
     thin = []
     for a, b in combinations(sorted(lay.openings, key=lambda o: o.x), 2):
         overlap = (
@@ -398,7 +391,6 @@ def _webs(r: Report, lay: case.Layout) -> None:
 
 
 def _corners(r: Report, lay: case.Layout) -> None:
-    """Openings, edge rounds included, stay on the flat of the wall clear of the corner radii."""
     flat = lay.length / 2 - lay.corner_r
     near = []
     for o in lay.openings:
@@ -412,7 +404,7 @@ def _corners(r: Report, lay: case.Layout) -> None:
 
 
 def _paths(r: Report, lay: case.Layout, cover: Part, tray: Part) -> None:
-    """Sweep metal through each opening and the seated overmold outside the case."""
+    """Sweep the plug through the wall up to its seated shoulder."""
     blocked = []
     for o in lay.openings:
         if o.kind == "usb-c":
@@ -420,22 +412,21 @@ def _paths(r: Report, lay: case.Layout, cover: Part, tray: Part) -> None:
             shoulder = o.y_face - o.inward * case.MATED_SHOULDER[o.ref]
             plastic = extrude(o.plane(shoulder) * Rectangle(*USB_C_OVERMOLD), amount=20)
             paths = [metal, plastic]
-        elif o.kind == "rj45":  # the whole jack face: plug, latch and lights
+        elif o.kind == "rj45":  # allow for the plug, latch and lights
             face = Rectangle(o.width - 2 * case.PORT_FIT, o.height - 2 * case.PORT_FIT)
             paths = [extrude(o.plane(o.y_face) * face, amount=10)]
-        else:  # pin
+        else:
             paths = [extrude(o.plane(o.y_face) * Circle(PIN_TOOL / 2), amount=10)]
         if any(_overlap(path, cover) > 1e-3 or _overlap(path, tray) > 1e-3 for path in paths):
             blocked.append(o.label or o.ref)
     if blocked:
         r.fail("blocked from outside: " + ", ".join(blocked))
     else:
-        r.ok("maximum plug metal passes; seated overmolds clear")
+        r.ok("plug and seated overmold clear the wall")
 
 
 def _lights(r: Report, lay: case.Layout, cover: Part, tray: Part, movement: float) -> None:
-    """Continuous vertical insertion paths, including package and assembly tolerances. Once
-    the pegs' full diameter holds the board, the tray sees only the peg play."""
+    """Allow full insertion tolerance until the pegs engage, then only radial peg clearance."""
     blocked = []
     package = case.LIGHT_PACKAGE
     height = package[2] + 2 * (0.1 + PRINT_ERROR)  # solder seating and print error
@@ -458,14 +449,14 @@ def _lights(r: Report, lay: case.Layout, cover: Part, tray: Part, movement: floa
     if blocked:
         r.fail("LED bodies catch during vertical assembly: " + ", ".join(blocked))
     else:
-        r.ok(f"all six LED bodies clear assembly with {play:.2f} mm board play in the tray")
+        r.ok(f"all 6 LED bodies clear assembly with {play:.2f} mm board play in the tray")
 
 
 def main() -> int:
     import argparse
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cm5", action="store_true", help="check the CM5 build's enclosure")
+    parser.add_argument("--cm5", action="store_true", help="check the CM5 case")
     args = parser.parse_args()
     if args.cm5:
         report = run(*case.assemble_cm5())

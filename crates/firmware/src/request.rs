@@ -1,20 +1,14 @@
-//! How long a sent DFU or reboot stays on a port.
-//!
-//! The target's acknowledgement says the message arrived, not what the target
-//! did. A request stays until a host sees the result, the time the target
-//! takes to act has passed, or the target has gone.
+//! Track sent DFU and reboot commands until the host sees the result or the target leaves.
 
 use iasis_protocol::{PortAction, PortStatus, Request, Usb};
 
-/// A target restarting on request leaves its port for about a second. One
-/// gone for longer has been unplugged.
+/// A reboot can disconnect the target for about 1 second. Allow time for it to return.
 const VACANT_MS: u64 = 3000;
 
 #[derive(Clone, Copy, Default)]
 pub struct Tracker {
     request: Option<Request>,
-    /// The attachment an unverified DFU belongs to, once the target has had
-    /// time to reattach.
+    /// Attachment generation after the target has had time to reattach.
     settled: Option<u32>,
     vacant_since: Option<u64>,
 }
@@ -31,7 +25,6 @@ impl Tracker {
         self.request
     }
 
-    /// Drop a request whose effect is known or whose target has gone.
     pub fn update(&mut self, port: &PortStatus, now: u64) {
         let Some(request) = self.request else { return };
         let dfu = request.action == PortAction::Dfu;
@@ -48,11 +41,9 @@ impl Tracker {
             } else if request.pending(now) {
                 false
             } else if !dfu || port.observed.is_some_and(|seen| seen.usb != Usb::Absent) {
-                // A reboot has had its time, or a host sees the target in another mode.
                 true
             } else {
-                // No host can see the target. The DFU stays unverified while this
-                // attachment lasts.
+                // Keep an unverified DFU request on its settled attachment.
                 match self.settled {
                     Some(generation) => generation != port.generation,
                     None if port.occupied() => {
@@ -110,7 +101,6 @@ mod tests {
 
     #[test]
     fn another_mode_counts_only_once_the_target_has_had_time_to_act() {
-        // The host still sees the running system until the target restarts.
         for mode in [AppleMode::Booted, AppleMode::Kis, AppleMode::PortDfu] {
             let mut tracker = dfu();
             let mut port = attached(3);
@@ -130,7 +120,6 @@ mod tests {
         });
         for observed in [None, absent] {
             let mut tracker = dfu();
-            // The target reattaches on its way into DFU.
             let mut port = attached(5);
             port.observed = observed;
             tracker.update(&port, 1000 + REQUEST_MS);
@@ -148,14 +137,12 @@ mod tests {
         let mut tracker = dfu();
         let mut port = attached(3);
         tracker.update(&port, 1100);
-        // The restart a request causes empties the port for about a second.
         port.state = PortState::Unattached;
         tracker.update(&port, 1200);
         tracker.update(&port, 2200);
         port = attached(5);
         tracker.update(&port, 2300);
         assert!(tracker.request().is_some());
-        // A port left empty has lost its target; the next one starts clean.
         port.state = PortState::Unattached;
         tracker.update(&port, 3000);
         tracker.update(&port, 5999);

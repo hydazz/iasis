@@ -19,7 +19,7 @@ outputs = ["preview/case-cm5.png", "preview/case.png"]
 run = "uv run --locked iasis-case-preview"
 
 [tasks.test]
-description = "Fit and motion"
+description = "Check case fit and moving parts"
 depends = ["//hardware/boards/iasis:step", "//hardware/boards/cm5:step"]
 run = [
   "uv run --locked iasis-case-check",
@@ -27,7 +27,7 @@ run = [
 ]
 
 [tasks.view]
-description = "OCP CAD Viewer"
+description = "View the mainboard case"
 depends = ["//hardware/boards/iasis:step"]
 run = "uv run --locked iasis-case-view"
 

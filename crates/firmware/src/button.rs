@@ -1,23 +1,17 @@
-//! One-button target selection, local signalling and host restore confirmation.
-//!
-//! A tap moves the selection through All and each occupied port. Holding steps
-//! through the actions the selected targets take; releasing sends the one
-//! reached, and holding past the last sends nothing. Ten seconds of holding
-//! starts the Easter egg, which the next press ends.
+//! Button selection, local PD commands and physical confirmation of a host erase.
 
 use heapless::{Deque, Vec};
 use iasis_protocol::{
     ButtonEvent, Gesture, Port, RestoreArm, RestoreDecision, RestorePhase, Status,
 };
 
-/// The button's changes of level since they were last taken, oldest first:
-/// whether it went down, and when.
+/// Timestamped GPIO edges, oldest first.
 #[derive(Default)]
 pub struct Edges(Deque<(bool, u64), 8>);
 
 impl Edges {
-    /// Note a change of level. Contact bounce can outrun the reader, which
-    /// then loses the oldest changes and keeps the level the button ends at.
+    /// If bounce fills the queue, keep the most recent edge so the final level stays
+    /// correct.
     pub fn record(&mut self, down: bool, at_ms: u64) {
         if self.0.is_full() {
             self.0.pop_front();
@@ -26,7 +20,6 @@ impl Edges {
     }
 }
 
-/// The order a hold steps through.
 const GESTURES: [Gesture; 3] = [Gesture::Dfu, Gesture::Reboot, Gesture::Restore];
 
 const DEBOUNCE_MS: u64 = 30;
@@ -44,13 +37,12 @@ pub enum Event {
 
 #[derive(Default)]
 pub struct Button {
-    /// One port, or all of them.
     pub selected: Option<Port>,
     vacant_since: Option<u64>,
     session: Option<u32>,
     armed: Option<RestoreArm>,
     generations: [u32; 5],
-    /// Selected targets each gesture would reach, in `GESTURES` order.
+    /// Target masks in GESTURES order.
     targets: [u8; 3],
     raw: bool,
     raw_since: u64,
@@ -60,7 +52,6 @@ pub struct Button {
     next_id: u32,
     notice: Option<(&'static str, u64)>,
     completed: [Option<u64>; 5],
-    /// When the Easter egg started.
     egg: Option<u64>,
 }
 
@@ -69,7 +60,6 @@ impl Button {
         self.armed
     }
 
-    /// Actions a hold steps through, in order: those a selected target takes.
     pub fn actions(&self) -> Vec<Gesture, 3> {
         GESTURES
             .into_iter()
@@ -77,7 +67,6 @@ impl Button {
             .collect()
     }
 
-    /// The action a release would send now.
     pub fn held(&self, now: u64) -> Option<Gesture> {
         self.hold_ms(now).and_then(|elapsed| self.stop(elapsed))
     }
@@ -88,8 +77,7 @@ impl Button {
             .then_some(elapsed)
     }
 
-    /// Ports the screen highlights and the LEDs keep at full brightness: an
-    /// armed batch, the targets of a held action, or the occupied selection.
+    /// Ports to highlight during selection, a held action or erase confirmation.
     pub fn marked(&self, status: &Status, now: u64) -> u8 {
         if let Some(arm) = self.armed {
             arm.ports
@@ -100,7 +88,6 @@ impl Button {
         }
     }
 
-    /// Selected targets some hold would reach.
     pub fn reach(&self) -> u8 {
         self.targets
             .into_iter()
@@ -117,7 +104,6 @@ impl Button {
         self.completed[port.index()].filter(|&start| now.saturating_sub(start) < 1800)
     }
 
-    /// How long the Easter egg has played, in milliseconds.
     pub fn egg(&self, now: u64) -> Option<u64> {
         self.egg.map(|since| now.saturating_sub(since))
     }
@@ -135,7 +121,7 @@ impl Button {
         self.notice = Some((text, now + 2500));
     }
 
-    /// Called after sampling the GPIO so a press already underway cannot confirm.
+    /// Sample the GPIO before arming. Confirmation requires a fresh press.
     fn arm(&mut self, arm: RestoreArm) {
         if self.armed == Some(arm) {
             return;
@@ -145,7 +131,6 @@ impl Button {
         self.notice = None;
     }
 
-    /// Why `arm` can no longer be confirmed, and the notice that says so.
     fn ended(
         &self,
         arm: RestoreArm,
@@ -155,7 +140,7 @@ impl Button {
         if self.session != Some(arm.session) {
             Some((RestoreDecision::Cancelled(arm), "Host disconnected"))
         } else if now >= arm.expires {
-            Some((RestoreDecision::Expired(arm), "Restore arm expired"))
+            Some((RestoreDecision::Expired(arm), "Erase prompt expired"))
         } else {
             arm.changed(status)
                 .map(|port| (RestoreDecision::Changed { arm, port }, "Target changed"))
@@ -189,8 +174,8 @@ impl Button {
             decision = Some(Event::Decision(ended));
         }
 
-        // An emptied port keeps the selection for a replacement target, so an
-        // action never widens to every port while its target re-attaches.
+        // Keep an empty port selected during reattachment. Falling back to All could send
+        // the next action to unrelated targets.
         match self.selected {
             Some(port) if !status.ports[port.index()].occupied() => {
                 let since = *self.vacant_since.get_or_insert(now);
@@ -206,7 +191,7 @@ impl Button {
         let reach = targets.into_iter().fold(0, |all, targets| all | targets);
         let moved = targets != self.targets
             || (0..5).any(|i| reach & (1 << i) != 0 && generations[i] != self.generations[i]);
-        // Once an action is on offer its targets must hold until release.
+        // Freeze the targets once the action appears. A late arrival must not join it.
         if moved
             && self.pressed
             && !self.consumed
@@ -242,8 +227,8 @@ impl Button {
             }
         }
 
-        // A release can be the first sample past the threshold. Count up to
-        // that edge, excluding the time spent debouncing the release.
+        // The release edge can cross the hold threshold. Exclude the time spent debouncing
+        // it.
         let held_until = if down { now } else { self.raw_since };
         if let Some(arm) = self.armed
             && self.pressed
@@ -255,15 +240,12 @@ impl Button {
             self.tell("Erase confirmed", now);
             return Some(Event::Decision(RestoreDecision::Confirmed(arm)));
         }
-        // An erase to confirm or a hub fault keeps the screen and lights.
         if self.armed.is_some() || status.i2c_root_fault || status.brick_input_fault {
             self.egg = None;
         } else if self.pressed
             && !self.consumed
             && held_until.saturating_sub(self.pressed_since) >= EGG_MS
         {
-            // A hold that outlasts every action starts the Easter egg and is
-            // spent, so its release does nothing.
             self.consumed = true;
             self.notice = None;
             self.egg = Some(now);
@@ -273,7 +255,6 @@ impl Button {
             if down {
                 self.pressed_since = self.raw_since;
                 self.notice = None;
-                // A press that ends the Easter egg does nothing else.
                 self.consumed |= self.egg.take().is_some();
             } else if !self.consumed {
                 return self.release(status, self.raw_since - self.pressed_since, now);
@@ -285,9 +266,7 @@ impl Button {
         decision
     }
 
-    /// Sample through the changes of level since the last call, each at its
-    /// own time, then at `now`. A press shorter than the caller's cycle counts
-    /// as it would for a caller that never looked away.
+    /// Replay edges at their timestamps so a short press between polls still counts.
     pub fn replay(
         &mut self,
         status: &Status,
@@ -297,7 +276,6 @@ impl Button {
     ) -> Vec<Event, 4> {
         let mut events = Vec::new();
         while let Some((down, at)) = edges.0.pop_front() {
-            // The level held until the change, then the change itself.
             for level in [!down, down] {
                 if let Some(event) = self.sample(status, None, level, at.min(now)) {
                     let _ = events.push(event);
@@ -312,7 +290,7 @@ impl Button {
 
     fn release(&mut self, status: &Status, held_ms: u64, now: u64) -> Option<Event> {
         if let Some(arm) = self.armed.take() {
-            self.tell("Restore cancelled", now);
+            self.tell("Erase cancelled", now);
             return Some(Event::Decision(RestoreDecision::Cancelled(arm)));
         }
         if held_ms < HOLD_MS {
@@ -357,7 +335,6 @@ mod tests {
     use super::*;
     use iasis_protocol::{DebugActions, HostSession, PortState, RestoreStatus};
 
-    /// A Mac's DFU port lists DFU and reboot among its actions.
     const DFU_PORT: DebugActions =
         DebugActions::Listed([0x4606, 0x0606, 0x0106, 0x0105, 0, 0, 0, 0, 0, 0, 0, 0]);
 
@@ -419,7 +396,6 @@ mod tests {
             self.release()
         }
 
-        /// Hold into the numbered stop, then release.
         fn hold(&mut self, stop: u64) -> Option<Event> {
             self.press();
             assert_eq!(self.sample(true, HOLD_MS + stop * STEP_MS), None);
@@ -464,7 +440,6 @@ mod tests {
     fn a_press_shorter_than_the_sampling_cycle_still_counts() {
         let mut r = Rig::new(0b01010);
         let mut edges = Edges::default();
-        // A tap falls wholly inside one slow cycle of the caller.
         edges.record(true, r.now + 20);
         edges.record(false, r.now + 20 + DEBOUNCE_MS + 10);
         r.now += 100;
@@ -474,7 +449,6 @@ mod tests {
                 .is_empty()
         );
         assert_eq!(r.selected(), Some(2));
-        // Contact bounce shorter than the debounce time is no press.
         edges.record(true, r.now + 5);
         edges.record(false, r.now + 10);
         r.now += 100;
@@ -484,7 +458,6 @@ mod tests {
                 .is_empty()
         );
         assert_eq!(r.selected(), Some(2));
-        // A hold released inside one cycle sends the action it reached.
         edges.record(true, r.now + 1);
         edges.record(false, r.now + 1 + HOLD_MS + 10);
         r.now += HOLD_MS + 100;
@@ -527,8 +500,8 @@ mod tests {
     #[test]
     fn a_hold_offers_only_what_the_selected_targets_list() {
         let mut r = Rig::new(0b01111);
-        // A cable that hides Apple debug, a port without the debug actions,
-        // and one that lists reboot alone.
+        // Cases below cover a silent cable, an unrelated action list and a reboot-only
+        // port.
         r.status.ports[1].debug_actions = DebugActions::Silent;
         r.status.ports[2].debug_actions =
             DebugActions::Listed([0x0302, 0x0501, 0x0301, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
@@ -550,7 +523,6 @@ mod tests {
         assert_eq!(r.button.held(r.now), None);
         assert_eq!(r.release(), None);
         assert_eq!(r.button.notice(r.now), Some("No actions available"));
-        // The host found this USB-only device in DFU.
         r.status.ports[1].state = PortState::Ready;
         r.status.ports[1].restore_access = iasis_protocol::RestoreAccess::InDfu;
         r.status.ports[1].ecid = Some(42);
@@ -570,7 +542,6 @@ mod tests {
         assert_eq!(r.button.actions(), [Gesture::Reboot]);
         assert!(action(Gesture::Reboot, 0b01000, None)(r.hold(0)));
 
-        // An answer still awaited offers nothing yet.
         r.session = None;
         r.status.ports[3].debug_actions = DebugActions::Pending;
         r.sample(false, 10);
@@ -598,7 +569,6 @@ mod tests {
         assert_eq!(r.button.held(r.now), None);
         r.sample(true, HOLD_MS);
         assert_eq!(r.button.held(r.now), Some(Gesture::Dfu));
-        // Only the targets of the offered action stay marked.
         assert_eq!(r.button.marked(&r.status, r.now), 0b11000);
         r.sample(true, STEP_MS);
         assert_eq!(r.button.held(r.now), Some(Gesture::Reboot));
@@ -662,7 +632,6 @@ mod tests {
         assert_eq!(r.button.notice(r.now), Some("Target changed"));
         assert_eq!(r.release(), None);
 
-        // A target arriving before any action is on offer joins the batch.
         r.status.ports[4].state = PortState::Unattached;
         r.sample(false, 10);
         r.press();
@@ -684,7 +653,7 @@ mod tests {
         let arm = r.prepare();
         r.tap();
         assert!(action(Gesture::Restore, 0b00001, Some(7))(r.hold(2)));
-        // The press is already electrically down, even before debounce qualifies it.
+        // The button went down before the arm arrived but is still debouncing.
         r.sample(true, 2);
         r.pending = Some(arm);
         assert_eq!(r.sample(true, 2), None);
@@ -769,7 +738,6 @@ mod tests {
 
     #[test]
     fn a_ten_second_hold_starts_the_easter_egg_and_its_release_does_nothing() {
-        // With targets a hold reaches, and with none.
         for occupied in [0b00011, 0] {
             let mut r = Rig::new(occupied);
             r.press();
@@ -791,8 +759,6 @@ mod tests {
     #[test]
     fn the_next_press_ends_the_easter_egg_and_does_nothing_else() {
         let mut r = Rig::new(0b00011);
-        // A tap would move the selection, a hold would send DFU, and a long
-        // one would start the Easter egg again.
         for hold in [0, HOLD_MS, EGG_MS] {
             r.press();
             r.sample(true, EGG_MS);
@@ -825,7 +791,6 @@ mod tests {
         assert_eq!(r.sample(false, 10), None);
         assert_eq!(r.button.egg(r.now), None);
         assert_eq!(r.button.armed(), Some(arm));
-        // Holding on after the erase is confirmed starts nothing.
         r.press();
         assert_eq!(
             r.sample(true, CONFIRM_MS),

@@ -106,8 +106,7 @@ impl Run {
         u64::from_str_radix(state.ecid.as_deref()?, 16).ok()
     }
 
-    /// The run, while the port shows the device it was requested for. A port
-    /// that holds its device through a restart shows it while it is away.
+    /// Keep the run visible while the same device restarts.
     pub fn visible(
         &self,
         port: &PortView,

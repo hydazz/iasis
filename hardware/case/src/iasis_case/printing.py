@@ -1,4 +1,4 @@
-"""Print-oriented STL exports with aligned, optional lettering."""
+"""STL body and lettering share a print-bed origin."""
 
 from pathlib import Path
 

@@ -33,7 +33,7 @@ impl Advertisement {
         }
     }
 
-    /// Time to finish programming a lower tier before cutting the direct enables.
+    /// Allow the shared limiter to change tiers before the GPIO cutoff deadline.
     pub fn check_limit(self, now: u64, applied: HostLimit, deadline: &mut u64) -> bool {
         let Some(limit) = host_limit(self.allowance(now)) else {
             return false;
@@ -54,7 +54,7 @@ pub struct ConnectedCc {
 }
 
 impl ConnectedCc {
-    /// False releases this pin and restarts two-pin orientation detection.
+    /// A false return asks the caller to sample both CC pins again.
     pub fn observe(&mut self, now: u64, status: u8, interrupt: u8) -> bool {
         if status & VBUS_OK == 0 || interrupt & VBUS_OK != 0 {
             return false;
@@ -142,7 +142,6 @@ mod tests {
         let tier = host_limit(3000).unwrap();
         let mut deadline = 0;
         assert!(cc.advertisement.check_limit(100, tier, &mut deadline));
-        // An I²C failure publishes an empty reading immediately.
         assert!(!Advertisement::default().check_limit(101, tier, &mut deadline));
         assert!(!cc.advertisement.check_limit(151, tier, &mut deadline));
         for t in (160..=260).step_by(5) {

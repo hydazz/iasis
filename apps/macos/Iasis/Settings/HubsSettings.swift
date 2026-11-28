@@ -78,7 +78,7 @@ private struct HubSettings: View {
                 }
             }
             .onDisappear(perform: saveName)
-            .help("Up to 16 printable ASCII characters. An empty name resets the hub name.")
+            .help("Use up to 16 printable ASCII characters. Leave blank for Iasis.")
         Slider(
             value: Binding(get: { lightLevel.value(reading: hub.brightness) }, set: { lightLevel.drag(to: $0) }),
             in: 10 ... 100
@@ -100,7 +100,7 @@ private struct HubSettings: View {
         .task(id: lightLevel.submitted) {
             guard let percent = lightLevel.submitted else { return }
             await writing?.value
-            // Another client can overwrite the setting between two watch samples.
+            // Another client can overwrite the setting between watch updates.
             try? await Task.sleep(for: .seconds(2))
             if !Task.isCancelled {
                 lightLevel.reconcile(percent)

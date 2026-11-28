@@ -53,18 +53,17 @@ pub enum Error {
     Encode,
     #[error("port command failed: {0:?}")]
     Command(CommandError),
-    #[error("port command result was not observed before the deadline")]
+    #[error("The port command timed out before the hub reported a result")]
     CommandTimeout,
     #[error("{0}")]
     InvalidSetting(&'static str),
-    #[error("settings storage is full; unplug targets briefly, then retry")]
+    #[error("The hub's settings storage is full. Unplug the devices briefly, then try again.")]
     SettingsFull,
-    /// The hub speaks another protocol. It can still be named and updated.
-    #[error("IasisOS on this hub is from another build; update it with `iasis update`")]
+    /// Firmware version mismatch. Identification and bootloader entry remain available.
+    #[error("This hub's firmware is incompatible with the agent. Run `iasis update`.")]
     Firmware(Info),
 }
 
-/// The Iasis hubs among `devices`: every one, or the one with `serial`.
 pub fn hubs(devices: impl IntoIterator<Item = DeviceInfo>, serial: Option<u64>) -> Vec<DeviceInfo> {
     devices
         .into_iter()
@@ -79,7 +78,6 @@ pub fn hubs(devices: impl IntoIterator<Item = DeviceInfo>, serial: Option<u64>) 
         .collect()
 }
 
-/// The hub's announcements that its status has changed.
 pub struct Events {
     endpoint: Endpoint<Interrupt, In>,
     _interface: Interface,
@@ -104,8 +102,7 @@ impl Events {
         }
     }
 
-    /// The next announced status revision, or `None` once `timeout` has
-    /// passed without one.
+    /// Wait for a status revision, returning `None` on timeout.
     pub fn next(&mut self, timeout: Duration) -> Result<Option<u32>, Error> {
         self.listen();
         let Some(done) = self.endpoint.wait_next_complete(timeout) else {
@@ -120,8 +117,7 @@ impl Events {
     }
 }
 
-/// A hub's claimed management interface. One process holds it at a time:
-/// the agent, for as long as a host session with the hub lasts.
+/// Exclusive claim on the hub's management interface.
 #[derive(Clone)]
 pub struct Hub {
     device: nusb::Device,
@@ -153,7 +149,6 @@ impl Hub {
         })
     }
 
-    /// Take the hub's announcements for the life of the returned value.
     pub fn events(&self) -> Result<Events, Error> {
         self.current()?;
         Events::claim(&self.device)
@@ -171,8 +166,7 @@ impl Hub {
         &self.topology
     }
 
-    /// The hub answers this tool's protocol. A hub that does not can
-    /// still be named and sent to its updater.
+    /// Check the protocol before issuing version-dependent commands.
     pub fn current(&self) -> Result<(), Error> {
         if self.info.protocol == protocol::VERSION {
             Ok(())
@@ -194,7 +188,7 @@ impl Hub {
     pub fn brightness(&self, percent: u8) -> Result<(), Error> {
         if !(protocol::BRIGHTNESS_MIN..=protocol::BRIGHTNESS_MAX).contains(&percent) {
             return Err(Error::InvalidSetting(
-                "brightness must be 10 to 100 percent",
+                "Brightness must be between 10% and 100%",
             ));
         }
         self.setting(protocol::Setting::Brightness(percent))
@@ -212,8 +206,7 @@ impl Hub {
         result
     }
 
-    /// Take or renew the hub's host session and replace the host's view
-    /// of its targets. The hub refuses a second host.
+    /// Renew the lease and replace this session's per-port reports.
     pub fn host_report(&self, report: &protocol::HostReport) -> Result<(), Error> {
         self.write(protocol::HOST_REPORT, report)
     }
@@ -222,14 +215,13 @@ impl Hub {
         self.write(protocol::HOST_CONTROL, &control)
     }
 
-    /// Send a port command. Its result shows in a later status.
+    /// Queue a port command. Read its result from a later status.
     pub(crate) fn port_command(&self, command: &PortCommand) -> Result<(), Error> {
         self.write(protocol::PORT_COMMAND, command)
     }
 
-    /// Quiesce target power and request the RP2350 ROM's PICOBOOT interface,
-    /// whatever protocol the hub speaks. The accepted transfer is not proof
-    /// that the ROM subsequently enumerated.
+    /// Turn off target power and request PICOBOOT. Wait for the ROM to enumerate before
+    /// writing firmware.
     pub fn enter_bootloader(&self) -> Result<(), Error> {
         self.send(protocol::ENTER_BOOTLOADER, &[])
     }
@@ -279,7 +271,7 @@ pub fn parse_port(value: &str) -> Result<Port, String> {
 
 pub fn parse_serial(value: &str) -> Result<u64, String> {
     if value.len() != 16 {
-        return Err("serial must contain sixteen hexadecimal digits".into());
+        return Err("The serial number must contain 16 hexadecimal digits".into());
     }
     u64::from_str_radix(value, 16).map_err(|error| error.to_string())
 }

@@ -3,7 +3,6 @@ use std::{fs, io, path::Path};
 use super::HostPort;
 use crate::Topology;
 
-/// The management hub's upstream port links and every hub's Container ID.
 #[cfg(target_os = "linux")]
 pub(super) fn host(management: &Topology, devices: &[nusb::DeviceInfo]) -> io::Result<super::Host> {
     let device = devices
@@ -57,7 +56,6 @@ fn container_id(bos: &[u8]) -> Option<[u8; 16]> {
     None
 }
 
-/// The port a hub is attached to and the host's companion for it.
 fn upstream_ports(hub: &Path) -> io::Result<Vec<HostPort>> {
     let port = match fs::canonicalize(hub.join("port")) {
         Ok(path) => read_port(&path)?,
@@ -90,8 +88,7 @@ fn read_port(path: &Path) -> io::Result<HostPort> {
     })
 }
 
-// Linux names USB ports in drivers/usb/core/port.c with their hub's device
-// name followed by "-portN". Root hubs use usbN; other hubs use N-P[.P...].
+// Linux sysfs names root hub ports usbN-portN and downstream ports N-P[.P...]-portN.
 fn parse_port_name(name: &str) -> Option<Topology> {
     let (hub, port) = name.rsplit_once("-port")?;
     let port: u8 = port.parse().ok().filter(|port| *port != 0)?;
@@ -128,7 +125,6 @@ pub fn linux_usb_id(bus: u8, address: u8, ports: &[u8]) -> Option<u64> {
     Some(u64::from_be_bytes(bytes))
 }
 
-/// Join public Apple NCM netdevs to their current USB enumeration.
 #[cfg(target_os = "linux")]
 pub fn ncm_interfaces() -> io::Result<std::collections::BTreeMap<u64, String>> {
     use std::collections::BTreeMap;
@@ -191,7 +187,6 @@ fn public_ncm_device(net: &Path) -> Option<u64> {
     }
 }
 
-/// Select the internet-sharing function in an Apple USB configuration.
 pub fn public_ncm_control(
     product: u16,
     config: &nusb::descriptors::ConfigurationDescriptor<'_>,
@@ -203,8 +198,8 @@ pub fn public_ncm_control(
     };
     let mode = restorekit::device::describe(restorekit::device::APPLE_VID, product, "").mode;
     if mode == UsbMode::Booted {
-        // Apple's ncmAuxBringup configuration declares standard NCM first, Aux
-        // second. Aux-only also starts at zero, so match the whole configuration.
+        // ncmAuxBringup lists public NCM before Aux. Inspect the whole configuration to
+        // distinguish Aux-only mode.
         return config
             .interfaces()
             .map(|i| signature(i.first_alt_setting()))
@@ -263,7 +258,6 @@ mod tests {
             )
         };
         assert_eq!(control(6, 3), Some(2));
-        // RestoreOS can present the same product ID and usbmux + NCM, without PTP.
         assert_eq!(control(0xff, 3), None);
         assert_eq!(control(6, 2), None); // endpoint uses bulk instead of interrupt
     }

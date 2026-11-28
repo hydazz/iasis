@@ -1,4 +1,4 @@
-"""Export JLCPCB Gerbers, drills, and assembly files for a KiCad project."""
+"""Export Gerbers, drills and JLCPCB assembly files for each population."""
 
 import shutil
 import tempfile
@@ -60,8 +60,7 @@ def main():
         for variant in variants(source):
             suffix = f"-{variant}" if variant else ""
             bom, parts, pos = work / f"bom{suffix}.csv", work / "parts.csv", work / "pos.csv"
-            # JLCPCB deselects BOM lines that share a part, so the BOM has one line per
-            # LCSC code; the per-reference table keeps each footprint for the CPL.
+            # JLCPCB deselects duplicate LCSC rows. The CPL still needs each reference and footprint.
             cli(
                 "sch",
                 "export",

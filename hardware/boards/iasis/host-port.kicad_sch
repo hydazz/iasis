@@ -5,7 +5,7 @@
 	(uuid "5e6ffd40-7945-457a-afb2-52bf2eca12f7")
 	(paper "A3")
 	(title_block
-		(title "Host port — front USB-C to an external computer")
+		(title "External USB-C host port")
 		(date "2026-10-19")
 		(rev "${VERSION}")
 	)
@@ -4929,7 +4929,7 @@
 		)
 		(uuid "22a14661-011b-453e-83da-43ff025509ec")
 	)
-	(text "Host port — front USB-C to an external computer"
+	(text "External USB-C host port"
 		(exclude_from_sim no)
 		(at 25.4 20.32 0)
 		(effects
@@ -4941,7 +4941,7 @@
 		)
 		(uuid "39cc7981-f994-4fc8-9cae-42d29e326b6d")
 	)
-	(text "RPD_G1/G2 tie to C_CC1/C_CC2: the dead-battery Rd asks an unpowered host port for VBUS.\nThe FUSB302B keeps its Rd and is polled on TCA9548 channel 5; INT_N has a pull-up only. VCONN is unused.\nFLT is open: a sink cannot remove the host's VBUS, and the TPD6S300A isolates CC and D+/D- itself.\nD1/D2 stay grounded: they are 6V clamps and would void the 24V short protection D+/D- get through C_SBU1/2."
+	(text "RPD_G1/G2 connect to C_CC1/C_CC2 so dead-battery Rd requests VBUS before the board powers up.\nThe FUSB302B retains Rd. Poll it on mux channel 5. INT_N has a pull-up and VCONN is unused.\nFLT is open. The TPD6S300A isolates CC and D+/D− locally while the host controls VBUS.\nGround the D1/D2 6 V clamps to retain 24 V short protection on D+/D− through C_SBU1/2."
 		(exclude_from_sim no)
 		(at 96.52 226.06 0)
 		(effects
@@ -4952,7 +4952,7 @@
 		)
 		(uuid "8efba526-65ad-4150-b774-13b99d79b175")
 	)
-	(text "EXT_ORIENT=1: CC1 / TX1 / RX1. EXT_ORIENT=0: CC2 / TX2 / RX2.\nSet orientation from the host CC termination. USB2 is available before firmware runs.\nThe host supplies RX lane AC coupling; the hub supplies TX lane AC coupling.\nLogic is host-powered; the hub VBUS detect follows its own 3.3 V supply.\nThe data host remains a 5 V sink; charging uses a separate power-input connector."
+	(text "EXT_ORIENT high selects CC1 / TX1 / RX1. Low selects CC2 / TX2 / RX2.\nRead orientation from host CC. USB 2 works before firmware starts.\nThe host AC-couples RX and the hub AC-couples TX.\nThe host port sinks 5 V. The separate charging input negotiates higher voltages."
 		(exclude_from_sim no)
 		(at 96.52 205.74 0)
 		(effects
@@ -4963,7 +4963,7 @@
 		)
 		(uuid "9362d7d0-2592-4bd4-b3e0-2e4d8b12ecfc")
 	)
-	(text "Host select (every build): CM5_HOST high routes the hub upstream to the CM5 side link;\nlow, or HOST_EXT set, routes it to J901."
+	(text "CM5_HOST high selects the carrier. CM5_HOST low or HOST_EXT asserted selects J901."
 		(exclude_from_sim no)
 		(at 231.14 154.94 0)
 		(effects

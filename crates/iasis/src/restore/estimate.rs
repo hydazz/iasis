@@ -1,5 +1,3 @@
-//! Estimates when a restore or revive will finish.
-
 use std::{fs, path::PathBuf, sync::Mutex, time::Instant};
 
 use iasis_api::Operation;
@@ -8,7 +6,6 @@ use serde::{Deserialize, Serialize};
 const RATE_DECAY_SECS: f64 = 30.0;
 const MODIFY_BOOT_ARGS: u32 = 25;
 
-/// Elapsed seconds from a successful restore or revive.
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
 pub(super) struct Sample {
     total: Option<f64>,

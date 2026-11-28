@@ -1,4 +1,4 @@
-"""Offscreen case previews using pygfx and the OCP tessellator."""
+"""Render case geometry offscreen."""
 
 from pathlib import Path
 from typing import cast
@@ -13,7 +13,6 @@ from rendercanvas.offscreen import RenderCanvas
 
 def render(parts: list[tuple[Shape, tuple[int, int, int], bool]], view: tuple[float, float, float],
            size: tuple[int, int] = (1400, 900), supersample: int = 2) -> Image.Image:  # fmt: skip
-    """Shaded orthographic view with a transparent margin."""
     canvas = RenderCanvas(size=size, pixel_ratio=supersample)
     renderer = gfx.WgpuRenderer(canvas, pixel_ratio=supersample)
     model = gfx.Group()
@@ -59,7 +58,7 @@ def render(parts: list[tuple[Shape, tuple[int, int, int], bool]], view: tuple[fl
 
 
 def save(image: Image.Image, path: Path) -> bool:
-    """Write image unless path already holds the same pixels. True when written."""
+    """Return True if the pixels changed and the file was written."""
     if path.exists():
         with Image.open(path) as old:
             if old.size == image.size and old.convert("RGBA").tobytes() == image.tobytes():

@@ -1,8 +1,4 @@
-//! The Easter egg behind a ten-second hold: the face flies past the stars
-//! while a rainbow runs along the lights.
-//!
-//! One frame number draws the screen and colours the lights, so they stay in
-//! step.
+//! The screen and LEDs share a frame counter for the button's Easter egg.
 
 use embedded_graphics::{
     image::{Image, ImageDrawableExt, ImageRaw},
@@ -13,8 +9,6 @@ use embedded_graphics::{
 
 pub const FRAME_MS: u64 = 100;
 
-/// The face with its eyes open, then blinking, above six sparkle frames.
-/// `#` is a lit pixel.
 const ART: [&str; HEIGHT] = [
     "..##############################....##############################..",
     ".################################..################################.",
@@ -59,14 +53,12 @@ const FACE: Size = Size::new(34, 26);
 const SPARKLE: Size = Size::new(7, 7);
 const FACE_AT: Point = Point::new(47, 19);
 
-/// Trail columns that move together.
 const BLOCK: i32 = 8;
 const STRIPE: u32 = 3;
 const STRIPE_PITCH: i32 = 5;
 
-/// The distance a star travels before it comes round again.
 const FIELD: u64 = 240;
-/// Each star's starting column, row, pixels a frame and sparkle phase.
+/// Each star has a starting position, speed in pixels per frame and sparkle phase.
 const STARS: [(u64, i32, u64, u64); 12] = [
     (0, 1, 6, 0),
     (70, 8, 4, 3),
@@ -96,9 +88,6 @@ pub fn draw<D: DrawTarget<Color = BinaryColor>>(
         sprite(target, cell, SPARKLE, Point::new(x, row))?;
     }
 
-    // The trail stays put and hides the stars behind it. Its blocks count
-    // back from the face; alternate ones sit a pixel apart and swap every
-    // other frame.
     let end = FACE_AT.x - 1;
     fill(
         target,
@@ -117,7 +106,6 @@ pub fn draw<D: DrawTarget<Color = BinaryColor>>(
         }
     }
 
-    // The face only bobs. A dark pixel separates it from the trail and stars.
     let at = FACE_AT + Point::new(0, i32::from(matches!(frame % 6, 2..=4)));
     fill(
         target,
@@ -132,9 +120,7 @@ pub fn draw<D: DrawTarget<Color = BinaryColor>>(
     sprite(target, cell, FACE, at)
 }
 
-/// RGB values in chain order: the status light, then port 5 through port 1.
-/// Each light is a sixth of the colour wheel from the next, and the colours
-/// travel towards port 1 as the stars do.
+/// In chain order, the status LED comes first, followed by ports 5 to 1.
 pub fn lights(frame: u64) -> [[u8; 3]; 6] {
     core::array::from_fn(|light| {
         let hue = ((4 * frame + 16 * (5 - light as u64)) % 96) as u8;
@@ -147,7 +133,7 @@ pub fn lights(frame: u64) -> [[u8; 3]; 6] {
     })
 }
 
-/// One bit a pixel, most significant first, each row whole bytes.
+/// Rows start on byte boundaries, most significant bit first.
 const fn pack(art: [&str; HEIGHT]) -> [u8; STRIDE * HEIGHT] {
     let mut pixels = [0; STRIDE * HEIGHT];
     let mut y = 0;
@@ -229,7 +215,6 @@ mod tests {
                 let (x, y) = (point.x as usize + 47, point.y as usize + top);
                 assert_eq!(screen.0[y][x], lit, "frame {frame} at {x},{y}");
             }
-            // Nothing touches its sides.
             for row in &screen.0[top..top + 26] {
                 assert!(!row[46] && !row[81]);
             }

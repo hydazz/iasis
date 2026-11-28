@@ -25,14 +25,14 @@ use iasis_protocol::{DebugActions, Link, Port, PortAction, RestorePhase, Status}
 #[derive(Parser)]
 #[command(
     version,
-    about = "Manage Iasis hubs through the iasisd agent. Without a command, show every hub's ports.",
-    long_about = "Manage Iasis hubs through the iasisd agent. Without a command, show every hub's ports.\n\nA command for one hub needs --hub or --serial only while the agent sees more than one."
+    about = "Control Iasis hubs and restore devices. Run without a command to list hubs and ports.",
+    long_about = "Control Iasis hubs and restore devices. Run without a command to list hubs and ports.\n\nWhen several hubs are connected, use --hub NAME or --serial SERIAL to select one."
 )]
 struct Cli {
-    /// Hub serial, sixteen hexadecimal digits
+    /// Select a hub by its 16-digit hexadecimal serial
     #[arg(long, global = true, value_parser = parse_serial)]
     serial: Option<u64>,
-    /// Select a hub by its display name (case-insensitive)
+    /// Select a hub by name (case-insensitive)
     #[arg(long, global = true, conflicts_with = "serial")]
     hub: Option<String>,
     #[command(subcommand)]
@@ -41,15 +41,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Show every hub's ports and keep the view current
+    /// Watch connected hubs and their ports
     Watch,
-    /// Erase the devices on the selected ports
+    /// Erase the selected devices and reinstall their operating systems
     Restore(Restore),
-    /// Repair the devices on the selected ports from a restore image and keep their data
+    /// Repair the system on each selected device and keep its data
     Revive(Revive),
     /// Advance Setup Assistant on the selected iPhones and iPads
     AdvanceSetup {
-        /// Physical ports, comma-separated
+        /// Port numbers, separated by commas
         #[arg(long, value_delimiter = ',', value_parser = parse_port, required = true)]
         ports: Vec<Port>,
         /// Device language (for example, en-AU)
@@ -62,72 +62,71 @@ enum Command {
         #[arg(long)]
         enroll: bool,
     },
-    /// List and manage restore images
+    /// List, download or import IPSW images
     Images {
         #[command(subcommand)]
         command: Option<ImagesCommand>,
     },
-    /// Share this host’s internet connection with attached USB devices
+    /// Share this host's internet connection with attached USB devices
     Sharing {
         #[command(subcommand)]
         command: Option<SharingCommand>,
         #[arg(long)]
         json: bool,
     },
-    /// Show the identity this host pairs with as supervisor, so supervised
-    /// iPhones and iPads that list its certificate don't ask for Trust
+    /// Manage this host's supervision identity for pairing with enrolled devices
     Supervision {
         #[command(subcommand)]
         command: Option<SupervisionCommand>,
     },
     /// List hubs and their IasisOS versions
     List,
-    /// Read ADC counts, faults, PD counters and bus observations
+    /// Show hub temperatures, power faults and USB diagnostics
     Status {
         #[arg(long)]
         json: bool,
-        /// Print a fresh snapshot every second until interrupted
+        /// Refresh once a second
         #[arg(long)]
         watch: bool,
     },
-    /// Update IasisOS from the bundled image or a UF2 file; the ports lose power briefly
+    /// Install the bundled IasisOS or a UF2 file. The ports briefly lose power
     Update { file: Option<PathBuf> },
-    /// Enumerate USB2 and SuperSpeed devices by physical connector
+    /// Show USB devices and link speeds by port
     Ports {
         #[arg(long)]
         json: bool,
         #[arg(long)]
         watch: bool,
     },
-    /// Set the hub name on its display and in host tools; an empty name clears it
+    /// Set the hub name. An empty name clears it
     Rename { name: String },
-    /// Set the indicator brightness in percent of full; 50 is the default
+    /// Set the light brightness as a percentage (default 50)
     Brightness {
         #[arg(value_parser = clap::value_parser!(u8).range(
             iasis_protocol::BRIGHTNESS_MIN as i64..=iasis_protocol::BRIGHTNESS_MAX as i64
         ))]
         percent: u8,
     },
-    /// Enable attachment power or disable a port
+    /// Switch a port on or off
     Power {
         #[arg(value_parser = parse_port)]
         port: Port,
         #[arg(value_enum)]
         state: Switch,
     },
-    /// Send an Apple DFU VDM; does not start a restore
+    /// Put the selected devices into DFU mode
     Dfu {
-        /// Physical ports, comma-separated
+        /// Port numbers, separated by commas
         #[arg(value_delimiter = ',', value_parser = parse_port, required = true)]
         ports: Vec<Port>,
     },
-    /// Send an Apple reboot VDM
+    /// Restart the selected devices
     Reboot {
-        /// Physical ports, comma-separated
+        /// Port numbers, separated by commas
         #[arg(value_delimiter = ',', value_parser = parse_port, required = true)]
         ports: Vec<Port>,
     },
-    /// Carry the target's Apple Debug USB on its USB 2 pair, or take it off
+    /// Map or unmap Apple Debug USB on a port
     DebugUsb {
         #[arg(value_parser = parse_port)]
         port: Port,
@@ -138,23 +137,22 @@ enum Command {
 
 #[derive(Args)]
 struct Restore {
-    /// Physical ports to erase, comma-separated
+    /// Ports to erase, separated by commas
     #[arg(long, value_delimiter = ',', value_parser = parse_port, required = true)]
     ports: Vec<Port>,
-    /// Authorize erasing the selected targets
+    /// Confirm erasure of all selected devices
     #[arg(long, required = true)]
     erase: bool,
-    /// Fetch the newest release Apple signs for each target, even when the
-    /// image store has an older one that fits
+    /// Use the newest signed release even if an older signed image is stored locally
     #[arg(long)]
     latest: bool,
     /// Shut down erased Macs
     #[arg(long)]
     shutdown_macs: bool,
-    /// Advance setup on erased iPhones and iPads with this language (for example, en-AU)
+    /// Set the device language after erasing an iPhone or iPad (e.g. en-AU)
     #[arg(long, requires = "locale")]
     language: Option<String>,
-    /// Regional format for setup (for example, en_AU)
+    /// Set the regional format after erasing (e.g. en_AU)
     #[arg(long, requires = "language")]
     locale: Option<String>,
     /// Request Automated Device Enrollment after setting the language and region
@@ -164,11 +162,10 @@ struct Restore {
 
 #[derive(Args)]
 struct Revive {
-    /// Physical ports to revive, comma-separated
+    /// Ports to revive, separated by commas
     #[arg(long, value_delimiter = ',', value_parser = parse_port, required = true)]
     ports: Vec<Port>,
-    /// Fetch the newest release Apple signs for each target, even when the
-    /// image store has an older one that fits
+    /// Use the newest signed release even if an older signed image is stored locally
     #[arg(long)]
     latest: bool,
 }
@@ -183,28 +180,26 @@ enum SharingCommand {
 
 #[derive(Subcommand)]
 enum SupervisionCommand {
-    /// Save its certificate, for the supervising host certificates of a
-    /// device enrollment profile
+    /// Export the supervising host certificate for an enrollment profile
     Certificate { file: PathBuf },
-    /// Save the identity in a password-protected PKCS #12 archive, for a
-    /// backup or another host
+    /// Back up the certificate and private key in an encrypted PKCS #12 file
     Export { file: PathBuf },
-    /// Replace the identity with the one in a PKCS #12 archive
+    /// Replace this host's identity from a PKCS #12 file
     Import { file: PathBuf },
 }
 
 #[derive(Subcommand)]
 enum ImagesCommand {
-    /// Fetch the newest release Apple signs for a model, such as iPad13,18
+    /// Download the newest signed release for a model (e.g. iPad13,18)
     Fetch {
         model: String,
-        /// Fetch this signed release instead, such as 26B131
+        /// Download a specific signed build (e.g. 26B131)
         #[arg(long)]
         build: Option<String>,
     },
-    /// List the releases Apple signs for a model
+    /// List signed releases for a model
     Releases { model: String },
-    /// Check a local IPSW and copy it into the store
+    /// Verify and import a local IPSW
     Add { path: PathBuf },
     /// Delete an image or cancel its download
     Remove { image: String },
@@ -297,7 +292,7 @@ fn main() -> Result<()> {
             })?;
             for port in ports {
                 println!(
-                    "Port {} reboot signalled; target restart is not yet confirmed.",
+                    "Restart requested on port {}. The device hasn't confirmed the restart.",
                     port.number()
                 );
             }
@@ -336,7 +331,8 @@ fn main() -> Result<()> {
             let writing = progress::waiting("Writing IasisOS");
             match file {
                 Some(file) => {
-                    // The agent cannot read the caller's files; it is sent the image.
+                    // The service may run under a different account. Send the archive over
+                    // the socket.
                     firmware(Some(&file))?;
                     let mut image = File::open(&file)?;
                     let bytes = image.metadata()?.len();
@@ -395,16 +391,12 @@ fn main() -> Result<()> {
     }
 }
 
-/// The one hub the agent sees, which a command for a hub then needs no
-/// name for.
 fn only(state: &State) -> Result<String> {
     match state.hubs.as_slice() {
         [view] => Ok(view.serial.clone()),
-        [] => bail!("the agent sees no Iasis hub"),
+        [] => bail!("No Iasis hubs connected"),
         views => {
-            let mut text =
-                "several hubs are attached; select one with --hub NAME or --serial SERIAL:"
-                    .to_owned();
+            let mut text = "Select a connected hub with --hub NAME or --serial SERIAL:".to_owned();
             for view in views {
                 text.push_str(&format!("\n  {}", hub_name(view)));
             }
@@ -413,7 +405,6 @@ fn only(state: &State) -> Result<String> {
     }
 }
 
-/// The hub's serial and name.
 fn hub_name(view: &HubView) -> String {
     let name = if view.name.is_empty() {
         "(unnamed)"
@@ -425,7 +416,7 @@ fn hub_name(view: &HubView) -> String {
 
 fn power_text(port: Port, state: Switch) -> String {
     format!(
-        "Port {} power {}; use status to inspect supply and attachment.",
+        "Port {} power {}. Run `iasis status` to check the power supply and connected device.",
         port.number(),
         match state {
             Switch::On => "enabled",
@@ -445,21 +436,20 @@ fn debug_usb_text(port: Port, state: Switch) -> String {
     )
 }
 
-/// The IasisOS image in `file`, or the one these tools carry.
 fn firmware(file: Option<&Path>) -> Result<update::Image> {
     match file {
         Some(file) => {
             update::Image::parse(&std::fs::read(file).with_context(|| file.display().to_string())?)
         }
         None => update::Image::parse(
-            update::bundled().context("these tools carry no IasisOS; name its UF2 file")?,
+            update::bundled().context("This build has no bundled IasisOS. Specify a UF2 file.")?,
         ),
     }
 }
 
-/// The serial of the one hub the agent shows under this name.
+/// Require exactly one match for a case-insensitive hub name.
 fn named(state: &State, name: &str) -> Result<String> {
-    ensure!(!name.is_empty(), "select an unnamed hub by serial");
+    ensure!(!name.is_empty(), "Use --serial to select an unnamed hub");
     let hits: Vec<_> = state
         .hubs
         .iter()
@@ -467,8 +457,8 @@ fn named(state: &State, name: &str) -> Result<String> {
         .collect();
     match hits.as_slice() {
         [view] => Ok(view.serial.clone()),
-        [] => bail!("no connected hub named {name:?}; see `iasis list`"),
-        _ => bail!("multiple hubs named {name:?}; select one with --serial"),
+        [] => bail!("No connected hub named {name:?}. Run `iasis list` to see the available hubs."),
+        _ => bail!("Several hubs are named {name:?}. Use --serial to select one."),
     }
 }
 
@@ -476,12 +466,10 @@ fn diagnostics(agent: &mut Client, hub: &str) -> Result<Diagnostics> {
     match agent.ask(&Request::Diagnostics { hub: hub.into() })? {
         Reply::Diagnostics(diagnostics) => Ok(*diagnostics),
         Reply::Error(error) => bail!(error),
-        _ => bail!("the agent sent no diagnostics"),
+        _ => bail!("The agent returned no diagnostics"),
     }
 }
 
-/// Each port's USB devices, as the host enumerates them, and what the agent
-/// makes of the port.
 fn print_ports(diagnostics: &Diagnostics) {
     if let Some(speed) = diagnostics.upstream_mbps {
         println!("upstream {speed} Mb/s");
@@ -503,7 +491,6 @@ fn print_ports(diagnostics: &Diagnostics) {
     }
 }
 
-/// A USB device's IDs, place, speed, names and what Iasis knows of it.
 fn device_text(device: &UsbDevice) -> String {
     let mut text = format!(
         "{:04x}:{:04x}  {}  {:?}",
@@ -533,8 +520,8 @@ fn path_text(bus: &str, chain: &[u8]) -> String {
     format!("{bus}-{}", chain.join("."))
 }
 
-/// Follow the agent until it attends the hub in a new session, and say
-/// which IasisOS it runs.
+/// The boot ROM disconnects during an update. Wait for a new session before checking the
+/// version.
 fn running(agent: &mut Client, hub: &str, before: Option<u32>) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(15);
     let mut reply = Some(agent.ask(&Request::Watch)?);
@@ -549,7 +536,7 @@ fn running(agent: &mut Client, hub: &str, before: Option<u32>) -> Result<()> {
         }
         reply = agent.receive_by(deadline)?;
     }
-    println!("IasisOS written; the agent has not attended the hub since.");
+    println!("IasisOS written. The agent hasn't reconnected to the hub yet.");
     Ok(())
 }
 
@@ -561,7 +548,6 @@ fn link_text(link: Link) -> &'static str {
     }
 }
 
-/// The hubs as a running agent shows them, with its images.
 fn agent_text(state: &State) -> String {
     let mut text = String::new();
     if state.hubs.is_empty() {
@@ -574,7 +560,6 @@ fn agent_text(state: &State) -> String {
         text.push_str(&fetch);
         text.push('\n');
     }
-    // What the host lacks, once a target waits for it.
     for missing in &state.missing {
         if state
             .hubs
@@ -591,8 +576,7 @@ fn agent_text(state: &State) -> String {
     text
 }
 
-/// The store's download, its percent in steps of `step`, and how many ports
-/// wait for it.
+/// Round to the progress interval to avoid printing every byte count.
 fn fetch_text(state: &State, step: u64) -> Option<String> {
     let fetch = state.images.fetch.as_ref()?;
     let percent = fetch.done * 100 / fetch.bytes.max(1) / step * step;
@@ -611,12 +595,11 @@ fn fetch_text(state: &State, step: u64) -> Option<String> {
     Some(text)
 }
 
-/// The hub and its ports, a line each.
 fn hub_text(hub: &HubView) -> String {
     if hub.ports.is_empty() {
         let reason = match &hub.update {
             Some(update) if update.required => format!(
-                "IasisOS {} is from another build; update it with `iasis --serial {} update`",
+                "IasisOS {} is incompatible with this agent. Run `iasis --serial {} update`.",
                 hub.firmware, hub.serial
             ),
             _ => hub.notice.clone().unwrap_or_default(),
@@ -677,7 +660,6 @@ fn time_remaining<'a>(ports: impl IntoIterator<Item = &'a PortView>) -> Option<S
     })
 }
 
-/// The device on the port, or the port's state.
 fn port_name(port: &PortView) -> &str {
     match &port.device {
         _ if !port.enabled => "off",
@@ -688,7 +670,6 @@ fn port_name(port: &PortView) -> &str {
     }
 }
 
-/// What the port is doing or waits for.
 fn activity(port: &PortView) -> String {
     if let Some(fault) = &port.fault {
         return fault.clone();
@@ -745,7 +726,6 @@ fn job_text(job: Job) -> &'static str {
     }
 }
 
-/// What the hub's host sees on a port's USB.
 fn usb_text(usb: Option<Usb>, mode: Option<AppleMode>, ecid: Option<&str>) -> String {
     let what = match usb {
         None => return String::new(),
@@ -760,19 +740,18 @@ fn usb_text(usb: Option<Usb>, mode: Option<AppleMode>, ecid: Option<&str>) -> St
     }
 }
 
-/// A negotiated PD operating point or a default USB allowance.
 fn power_reading(power: PortPower) -> String {
     let kind = match power.source {
         PowerSource::Pd => "PD",
         PowerSource::Usb => "USB",
     };
     let current = match power.milliamps {
-        ma @ 1..1000 => format!("{ma}mA"),
-        ma => format!("{}A", f64::from(ma) / 1000.0),
+        ma @ 1..1000 => format!("{ma} mA"),
+        ma => format!("{} A", f64::from(ma) / 1000.0),
     };
     let watts = f64::from(u32::from(power.millivolts) * u32::from(power.milliamps)) / 1_000_000.0;
     format!(
-        "{kind} {}V {current} ({watts}W)",
+        "{kind} {} V {current} ({watts} W)",
         f64::from(power.millivolts) / 1000.0
     )
 }
@@ -794,7 +773,6 @@ fn show(text: &str, watch: bool) -> Result<()> {
     Ok(())
 }
 
-/// Every hub's ports, or one hub's, as the agent sees them.
 fn overview(mut agent: Client, hub: Option<&str>, watch: bool) -> Result<()> {
     let mut reply = agent.ask(&if watch {
         Request::Watch
@@ -819,8 +797,7 @@ fn overview(mut agent: Client, hub: Option<&str>, watch: bool) -> Result<()> {
     }
 }
 
-/// Signal DFU and follow each port until the host sees its target in DFU,
-/// or the hub gives up on it.
+/// Wait for USB enumeration after sending DFU to each selected port.
 fn dfu(agent: &mut Client, state: &State, hub: &str, ports: &[Port]) -> Result<()> {
     let row = |state: &State, port: Port| {
         state
@@ -836,7 +813,7 @@ fn dfu(agent: &mut Client, state: &State, hub: &str, ports: &[Port]) -> Result<(
     };
     let mut pending = Vec::new();
     for &port in ports {
-        if in_dfu(&row(state, port).context("the hub is not connected")?) {
+        if in_dfu(&row(state, port).context("The hub is disconnected")?) {
             println!("Port {} is in DFU.", port.number());
         } else {
             pending.push(port);
@@ -849,9 +826,7 @@ fn dfu(agent: &mut Client, state: &State, hub: &str, ports: &[Port]) -> Result<(
         hubs: vec![selection(state, hub, &pending)?],
     })?;
     let waiting = progress::waiting("Waiting for USB DFU");
-    // The hub gives up on an unconfirmed signal well before this. A target
-    // entering DFU over Debug USB re-attaches, so the port can be empty on the
-    // way.
+    // A Debug USB target can disappear from its port while entering DFU.
     let deadline = Instant::now() + Duration::from_secs(30);
     let mut failed = Vec::new();
     let mut last = Vec::new();
@@ -859,7 +834,7 @@ fn dfu(agent: &mut Client, state: &State, hub: &str, ports: &[Port]) -> Result<(
     while let Some(Reply::State(state)) = reply {
         last.clear();
         for port in std::mem::take(&mut pending) {
-            let now = row(&state, port).context("the hub left USB")?;
+            let now = row(&state, port).context("The hub disconnected from USB")?;
             if in_dfu(&now) {
                 waiting.suspend(|| println!("Port {} is in DFU.", port.number()));
             } else if now.fault.is_some() || now.hint == Some(Hint::DfuNotConfirmed) {
@@ -938,12 +913,12 @@ fn supervision(agent: &mut Client, command: Option<&SupervisionCommand>) -> Resu
         }
         Some(SupervisionCommand::Export { file }) => {
             let mut password = rpassword::prompt_password("Password: ")?;
-            let mut again = rpassword::prompt_password("Again: ")?;
+            let mut again = rpassword::prompt_password("Confirm password: ")?;
             let same = password == again;
             again.zeroize();
             if !same {
                 password.zeroize();
-                bail!("the passwords differ");
+                bail!("The passwords don't match");
             }
             let mut request = Request::ExportSupervision { password };
             let reply = agent.ask(&request);
@@ -953,7 +928,7 @@ fn supervision(agent: &mut Client, command: Option<&SupervisionCommand>) -> Resu
             let archive = match reply? {
                 Reply::Supervision(archive) => STANDARD.decode(archive)?,
                 Reply::Error(error) => bail!(error),
-                _ => bail!("the agent sent no identity"),
+                _ => bail!("The agent returned no supervision identity"),
             };
             // A new temporary file is open to its owner alone.
             let mut saved = tempfile::NamedTempFile::new_in(
@@ -974,7 +949,7 @@ fn supervision(agent: &mut Client, command: Option<&SupervisionCommand>) -> Resu
     }
     let certificate = supervision
         .certificate
-        .context("the agent holds no supervision identity")?;
+        .context("The agent has no supervision identity")?;
     let name = supervision.name.as_deref().unwrap_or("Unnamed identity");
     let certificate = STANDARD.decode(certificate)?;
     if let Some(SupervisionCommand::Certificate { file }) = command {
@@ -1013,7 +988,7 @@ fn images(agent: &mut Client, command: Option<&ImagesCommand>) -> Result<()> {
                     return Ok(());
                 }
                 Reply::Error(error) => bail!(error),
-                _ => bail!("the agent did not list the releases"),
+                _ => bail!("The agent returned no release list"),
             }
         }
         Some(ImagesCommand::Add { path }) => import(agent, path)?,
@@ -1033,7 +1008,7 @@ fn images(agent: &mut Client, command: Option<&ImagesCommand>) -> Result<()> {
             (None, Some(fetch)) if fetch.id == image.id => {
                 format!("fetching {}%", fetch.done * 100 / fetch.bytes.max(1))
             }
-            (None, _) => "waiting to fetch".into(),
+            (None, _) => "queued for download".into(),
         };
         println!(
             "{}  {} {} ({})  {:.1} GB  {state}  {}{}",
@@ -1052,7 +1027,6 @@ fn images(agent: &mut Client, command: Option<&ImagesCommand>) -> Result<()> {
     Ok(())
 }
 
-/// Send a local archive to the agent's store.
 fn import(agent: &mut Client, path: &Path) -> Result<()> {
     let mut file = File::open(path).with_context(|| path.display().to_string())?;
     let bytes = file.metadata()?.len();
@@ -1073,12 +1047,11 @@ fn import(agent: &mut Client, path: &Path) -> Result<()> {
         &mut transfer.read(&mut file),
     )?;
     transfer.bar.finish_and_clear();
-    println!("{name} is in the store.");
+    println!("Added {name} to the image library.");
     Ok(())
 }
 
-/// Have the agent restore or revive the selected ports' targets, and follow
-/// them to their end.
+/// Submit the batch and watch results on the same connection.
 fn submit(
     agent: &mut Client,
     state: &State,
@@ -1086,7 +1059,6 @@ fn submit(
     ports: &[Port],
     request: impl FnOnce(Vec<Selection>) -> Request,
 ) -> Result<()> {
-    // The agent refuses a target it would not restore, and says why.
     let hubs = vec![selection(state, hub, ports)?];
     if let Some(warning) = state
         .hubs
@@ -1100,15 +1072,17 @@ fn submit(
     follow_work(agent, hub, ports)
 }
 
-/// The ports' attachments on the hub as the state shows them, for the agent
-/// to check before it acts on them.
+/// Include the session and generation the user saw so the agent can reject a changed
+/// selection.
 fn selection(state: &State, hub: &str, ports: &[Port]) -> Result<Selection> {
     let view = state
         .hubs
         .iter()
         .find(|b| b.serial == hub)
-        .context("the hub is not connected")?;
-    let session = view.session.context("the hub is not attended")?;
+        .context("The hub is disconnected")?;
+    let session = view
+        .session
+        .context("The agent is not connected to this hub")?;
     let targets = ports
         .iter()
         .map(|&port| {
@@ -1135,8 +1109,7 @@ fn selection(state: &State, hub: &str, ports: &[Port]) -> Result<Selection> {
     })
 }
 
-/// Show each port's progress as it changes and its ending as soon as the
-/// agent reports it.
+/// Print each result as soon as that target finishes.
 fn follow_work(agent: &mut Client, hub: &str, ports: &[Port]) -> Result<()> {
     let mut shown = vec![String::new(); ports.len()];
     let mut ended = vec![false; ports.len()];
@@ -1146,7 +1119,7 @@ fn follow_work(agent: &mut Client, hub: &str, ports: &[Port]) -> Result<()> {
     let mut reply = agent.ask(&Request::Watch)?;
     loop {
         let Reply::State(state) = reply else {
-            bail!("the agent stopped reporting before the outcome was confirmed");
+            bail!("The agent disconnected before it reported the result");
         };
         ensure!(
             state.submitted.len() == ports.len(),
@@ -1202,7 +1175,7 @@ fn follow_work(agent: &mut Client, hub: &str, ports: &[Port]) -> Result<()> {
         }
         reply = agent
             .receive()
-            .context("agent stopped reporting before the outcome was confirmed")?;
+            .context("The agent disconnected before it reported the result")?;
     }
 }
 
@@ -1421,12 +1394,15 @@ mod tests {
                 milliamps,
             })
         };
-        assert_eq!(reading(PowerSource::Usb, 5_000, 900), "USB 5V 900mA (4.5W)");
+        assert_eq!(
+            reading(PowerSource::Usb, 5_000, 900),
+            "USB 5 V 900 mA (4.5 W)"
+        );
         assert_eq!(
             reading(PowerSource::Pd, 20_000, 780),
-            "PD 20V 780mA (15.6W)"
+            "PD 20 V 780 mA (15.6 W)"
         );
-        assert_eq!(reading(PowerSource::Pd, 20_000, 0), "PD 20V 0A (0W)");
+        assert_eq!(reading(PowerSource::Pd, 20_000, 0), "PD 20 V 0 A (0 W)");
     }
 
     #[test]

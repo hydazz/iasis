@@ -2,7 +2,7 @@
 
 This project includes modified KiCad community footprints, geometry derived from Raspberry Pi reference designs and footprints drawn from manufacturer documents. Attribution and licensing details follow.
 
-## Sources and licenses
+## Sources and Licenses
 
 **KiCad footprint library**  
 https://gitlab.com/kicad/libraries/kicad-footprints
@@ -15,7 +15,7 @@ https://pip-assets.raspberrypi.com/categories/1214-rp2350/documents/RP-010329-CA
 
 License: MIT, Copyright (c) 2026 Raspberry Pi Ltd. Full license text is included in `../Iasis.3dshapes/NOTICE`.
 
-## Modified KiCad footprints
+## Modified KiCad Footprints
 
 The following footprints incorporate geometry from the KiCad community library and retain its CC-BY-SA 4.0 license and design exception.
 
@@ -39,7 +39,7 @@ The following footprints incorporate geometry from the KiCad community library a
 - Paste and silkscreen circle removed; reference hidden by default.
 - Original: https://gitlab.com/kicad/libraries/kicad-footprints/-/blob/master/TestPoint.pretty/TestPoint_Pad_D1.0mm.kicad_mod
 
-## Raspberry Pi-derived geometry
+## Raspberry Pi-Derived Geometry
 
 The following geometry originates from the RP2350B Minimal KiCad Design identified above and is covered by its MIT license.
 
@@ -54,7 +54,7 @@ The following geometry originates from the RP2350B Minimal KiCad Design identifi
 
 The RP2354 regulator, decoupling and crystal component placement and associated copper geometry are copied from the Raspberry Pi reference design.
 
-## Footprints drawn from manufacturer documents
+## Footprints Drawn from Manufacturer Documents
 
 These are original project work under the repository's Apache-2.0 license. Each footprint's description names its source.
 

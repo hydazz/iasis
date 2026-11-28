@@ -1,41 +1,40 @@
-# CM5 carrier
+# CM5 Carrier
 
-An optional Raspberry Pi Compute Module 5 carrier for Iasis. It plugs into the main board's side socket and carries Ethernet, NVMe storage, an accessory USB-C port and a service USB-C port. The [CM5 case](../../case/README.md#cm5-assembly) holds both boards.
+The carrier adds a Raspberry Pi Compute Module 5 host inside the [long case](../../case/README.md#cm5-assembly). Its side connector carries USB and power from the mainboard. The carrier has Ethernet, an M.2 socket, an accessory USB-C port and a USB-C service port.
 
-## Parts and power
+> [!WARNING]
+> The CM5 carrier has never been manufactured or tested.
 
-| Item                      | Requirement or limit                                       |
-| ------------------------- | ---------------------------------------------------------- |
-| Main board                | Default population, with the side socket and its feed      |
-| Input                     | USB-C PD supply offering 20 V, connected to the main board |
-| Storage                   | eMMC on the module, or NVMe for CM5 Lite; no microSD slot  |
-| NVMe SSD                  | M-key, 2230 / 2242 / 2280, up to 6 W                       |
-| Fan                       | Up to 0.4 A; rated to tolerate 5.19 V                      |
-| RTC backup                | Raspberry Pi RTC Battery SC1163, rechargeable ML2020       |
-| Accessory USB-C           | 5 V / 1.5 A                                                |
-| Carrier power reservation | 35 W including conversion losses and VCONN                 |
+![CM5 carrier showing the module connectors, M.2 socket, Ethernet jack and USB-C sockets](board.png)
 
-The service port is for CM5 provisioning and recovery; power comes through the main board. Set [`PSU_MAX_CURRENT=5000`](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#PSU_MAX_CURRENT) in the CM5 EEPROM configuration for the accessory USB allowance.
+## Parts and Power
 
-## RTC battery
+| Part         | Requirement                                                                          |
+| ------------ | ------------------------------------------------------------------------------------ |
+| Mainboard    | Default assembly with the side connector and power feed                              |
+| Power Supply | USB-C PD with a 20 V profile, connected to the mainboard. The carrier reserves 35 W. |
+| Storage      | Module eMMC or an NVMe SSD. CM5 Lite needs an SSD.                                   |
+| NVMe SSD     | M-key 2230, 2242 or 2280, up to 6 W                                                  |
+| Fan          | Up to 0.4 A, rated for at least 5.19 V                                               |
+| RTC Battery  | Raspberry Pi SC1163 rechargeable ML2020                                              |
 
-Connect the battery to J104. To enable charging, add this to `/boot/firmware/config.txt` and reboot:
+Disconnect power before mating or separating the boards. The service port connects to the CM5 for provisioning and recovery. Hold the RPIBOOT button while applying main-board power to enter USB boot mode. For the accessory port's 5 V / 1.5 A allowance, set `PSU_MAX_CURRENT=5000` in the [CM5 EEPROM configuration](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#PSU_MAX_CURRENT).
+
+### RTC Battery
+
+Plug the SC1163 into J104. To charge it, add the following line to `/boot/firmware/config.txt` and reboot. Enable charging only with the specified rechargeable battery. [Raspberry Pi RTC setup](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#enable-battery-charging).
 
 ```ini
 dtparam=rtc_bbat_vchg=3000000
 ```
 
-Use this setting only with the specified rechargeable battery. See [Raspberry Pi's RTC setup](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#enable-battery-charging) for diagnostics.
-
 ## Fabrication
 
-With the [development tools](../../../README.md#build) installed:
+Follow the [board tools setup](../../tools/README.md#setup) and run these commands from the repository root.
 
 ```sh
 mise run //hardware/boards/cm5:lint
 mise run //hardware/boards/cm5:fab
 ```
 
-`build/boards/cm5/` contains `gerbers.zip`, `bom.csv` and `cpl.csv`. The board is 75.1 × 102 mm and uses the [main board's six-layer ordering settings](../iasis/README.md#jlcpcb-order). Select its accessory and service USB-C connectors (`J401`, `J501`) in the assembly order.
-
-Use `:step` for the populated STEP and `:preview` for `board.png`. `version.txt` holds the board's version, which the title blocks and the silkscreen print. Each ordered version is a release tagged `cm5-board-v<version>` with its fabrication files attached.
+Upload `gerbers.zip`, `bom.csv` and `cpl.csv` from `build/boards/cm5/`. The board measures 75.1 × 102 mm. Use the [mainboard's JLCPCB settings](../iasis/README.md#jlcpcb-order) and select both carrier USB-C sockets, `J401` and `J501`.

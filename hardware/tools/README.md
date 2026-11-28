@@ -1,42 +1,32 @@
-# Board tools
+# Board Tools
 
-Export fabrication files, check KiCad designs and render board previews. Each board's `.mise.toml` uses the shared tasks in the root mise configuration.
+## Setup
 
-## Run
-
-Install the [development tools](../../README.md#build) and KiCad 10 with its standard libraries. Scripts use the root uv environment and find `kicad-cli` on `PATH`; set `KICAD_CLI` for another location.
-
-Run from the repository root, substituting the board name:
+Install [mise](https://mise.jdx.dev/) and KiCad 10 with its standard libraries. Set up the project from the repository root.
 
 ```sh
-mise run //hardware/boards/iasis:lint
-mise run //hardware/boards/iasis:fab
+mise install
+mise run deps
 ```
 
-| Task      | Output                                                                    |
-| --------- | ------------------------------------------------------------------------- |
-| `fab`     | Gerber/drill ZIP, BOM/CPL files, `bottom.svg`, board/project/rules copies |
-| `step`    | Populated `board.step`                                                    |
-| `preview` | `board.png` beside the source board                                       |
-| `lint`    | `drc.json` and `erc.json`                                                 |
+The board tasks find `kicad-cli` on `PATH`. Set `KICAD_CLI` to use another executable. Run `mise run //hardware/boards/iasis:fab` for the mainboard, or replace `iasis` with `cm5` for the carrier.
 
-Outputs other than previews go to `build/boards/BOARD/`. `lint` checks DRC, schematic parity and ERC, refilling zones in memory. It writes both reports and fails on errors. Exports use the saved design and leave source files unchanged; run checks separately. Title blocks and silkscreen print `${VERSION}`, which the tools take from the board's `version.txt`.
+| Task      | Output                                                                                                        |
+| --------- | ------------------------------------------------------------------------------------------------------------- |
+| `fab`     | Gerbers and drills in `gerbers.zip`, BOM and placement CSVs, underside SVG and KiCad board, project and rules |
+| `step`    | Populated `board.step`                                                                                        |
+| `preview` | `board.png` beside the source PCB                                                                             |
+| `lint`    | `drc.json` and `erc.json`, including the PCB-to-schematic parity check                                        |
 
-Pass `--output DIR` to choose another output directory. Relative paths resolve from the board directory under mise. To rebuild a cached STEP or preview, use `mise run --force //hardware/boards/iasis:step`.
+Each board writes to its own directory under `build/boards/`. Run `lint` before `fab` to check the design with refilled zones. Export uses the saved PCB. Set the revision in the board's `version.txt` for the title blocks and silkscreen.
 
-## Assembly files
+## Placement Corrections
 
-Copper layers come from the PCB; populations come from KiCad variants. The default gets `bom.csv` and `cpl.csv`; named variants get `bom-VARIANT.csv` and `cpl-VARIANT.csv`.
+JLCPCB and KiCad sometimes place a footprint's origin on different parts of the package. Each row in [jlc_corrections.csv](jlc_corrections.csv) matches an LCSC part number and KiCad footprint.
 
-BOM rows are grouped by LCSC code. The CPL includes only parts in that BOM. `gerbers.zip` contains Gerbers and drills, excluding the optional `.gbrjob` metadata.
+| Field      | Value                                                                                            |
+| ---------- | ------------------------------------------------------------------------------------------------ |
+| `rotation` | Counter-clockwise angle to add, in degrees                                                       |
+| `x`, `y`   | EasyEDA origin relative to the unrotated KiCad footprint, in mm, with Y increasing down the page |
 
-## Placement corrections
-
-[`jlc_corrections.csv`](jlc_corrections.csv) maps differences between KiCad and JLCPCB/EasyEDA footprint origins. A correction matches both the LCSC code and KiCad footprint.
-
-| Field      | Meaning                                                                        |
-| ---------- | ------------------------------------------------------------------------------ |
-| `rotation` | Counter-clockwise rotation to add, in degrees                                  |
-| `x`, `y`   | EasyEDA origin relative to the unrotated KiCad footprint, in mm; Y points down |
-
-The converter rotates the offset with the final placement. Measure corrections against numbered pads, then check them in JLCPCB's placement viewer. Existing corrections cover top-side assembly; remeasure a part moved to the bottom.
+Measure the offset against numbered pads. The exporter rotates it with the final placement. Check the result in JLCPCB's placement viewer. Remeasure corrections for a part moved to the underside.

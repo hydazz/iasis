@@ -1,20 +1,16 @@
-//! Where the host keeps its files.
-
 use std::{env, path::PathBuf};
 
 use anyhow::Result;
 
 pub struct Home {
-    /// Downloaded restore images and worker scratch: large, and fetched or
-    /// made again when deleted.
+    /// Regenerable downloads and per-restore scratch files.
     pub cache: PathBuf,
     pub state: PathBuf,
     runtime: PathBuf,
 }
 
 impl Home {
-    /// `IASIS_HOME` holds everything under one directory. Otherwise the agent
-    /// keeps its files where its platform runs it.
+    /// Use a private instance under `IASIS_HOME` when set.
     pub fn locate() -> Result<Self> {
         if let Some(root) = env::var_os("IASIS_HOME").map(PathBuf::from) {
             return Ok(Self {
@@ -26,7 +22,6 @@ impl Home {
         Self::platform()
     }
 
-    /// The directories the service's unit has systemd create.
     #[cfg(target_os = "linux")]
     fn platform() -> Result<Self> {
         Ok(Self {
@@ -36,8 +31,6 @@ impl Home {
         })
     }
 
-    /// The login user's folders, named after the app: the agent runs for one
-    /// user.
     #[cfg(target_os = "macos")]
     fn platform() -> Result<Self> {
         use anyhow::Context;
@@ -52,7 +45,6 @@ impl Home {
         })
     }
 
-    /// The service's folder in ProgramData.
     #[cfg(windows)]
     fn platform() -> Result<Self> {
         use anyhow::Context;
@@ -90,18 +82,15 @@ impl Home {
         })
     }
 
-    /// The supervision identity the agent makes and pairs with.
     pub fn supervision(&self) -> PathBuf {
         self.state.join("supervision.pem")
     }
 
-    /// Where the agent listens for its clients.
     pub fn socket(&self) -> PathBuf {
         self.runtime.join("agent.sock")
     }
 
-    /// The locks and log of the USB multiplexer the host tools serve, and its
-    /// socket where it has one.
+    /// Runtime files for the private Windows usbmuxd.
     #[cfg(windows)]
     pub fn mux(&self) -> PathBuf {
         self.runtime.join("usb")

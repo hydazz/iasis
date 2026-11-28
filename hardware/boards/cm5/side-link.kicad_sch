@@ -5,7 +5,7 @@
 	(uuid "573c196f-1846-4f01-8a2e-96677104db20")
 	(paper "A4")
 	(title_block
-		(title "Side link — planar header")
+		(title "Main-board connector")
 		(date "2026-10-24")
 		(rev "${VERSION}")
 	)
@@ -1200,7 +1200,7 @@
 			(embedded_fonts no)
 		)
 	)
-	(text "Side link — planar header"
+	(text "Main-board connector"
 		(exclude_from_sim no)
 		(at 25.4 20.32 0)
 		(effects
@@ -1212,7 +1212,7 @@
 		)
 		(uuid "0676f180-219e-4638-9a3c-1d817705e392")
 	)
-	(text "J201 mates pin-for-pin with main-board J2001. Pin 14 grounds SIDE_PRESENT_N.\nUSB pairs use adjacent columns of one row. CM5_HOST follows VBUS_EN through R201.\nMate only with power disconnected; the enclosure locates and retains both boards."
+	(text "J201 mates pin-for-pin with J2001. Pin 14 grounds SIDE_PRESENT_N.\nEach USB pair uses adjacent columns in one row. CM5_HOST follows VBUS_EN through R201.\nDisconnect power before mating the boards. The case holds the connectors in alignment."
 		(exclude_from_sim no)
 		(at 25.4 160.02 0)
 		(effects

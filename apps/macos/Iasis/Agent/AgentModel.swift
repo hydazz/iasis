@@ -2,18 +2,13 @@ import AppKit
 import Observation
 import OSLog
 
-/// The agent's state for the views, and the requests they make of it.
 @Observable
 final class AgentModel {
-    /// The agent's latest state, or nil while no agent answers.
     private(set) var state: AgentState?
-    /// An archive on its way into the agent's store.
     private(set) var importing: Importing?
-    /// Hubs being written IasisOS, by serial.
     private(set) var updating: Set<String> = []
     private let agent: any AgentService
-    /// Replaces the running agent with the one the app carries; nil when it
-    /// carries none.
+    /// Only a packaged app can restart its agent.
     private let restartAgent: (() async -> Void)?
     private var restartedAgent = false
     private var watching: Task<Void, Never>?
@@ -29,7 +24,7 @@ final class AgentModel {
             savedPreferences = try JSONDecoder().decode(RestorePreferences.self, from: Data(contentsOf: preferencesFile))
         } catch {
             if (error as? CocoaError)?.code != .fileReadNoSuchFile {
-                Log.agent.error("Could not read restore settings: \(error.localizedDescription)")
+                Log.agent.error("Couldn't read restore settings. \(error.localizedDescription)")
             }
             savedPreferences = RestorePreferences()
         }
@@ -57,7 +52,6 @@ final class AgentModel {
         perform([.restore(hubs: hubs, latest: latest, after: restorePreferences.afterErase)])
     }
 
-    /// Follow the agent for as long as the app runs, across its restarts.
     func start() {
         guard watching == nil else {
             return
@@ -72,13 +66,12 @@ final class AgentModel {
                         self.state = state
                     }
                 } catch is DecodingError {
-                    // A rebuild keeps the version, so a state this app cannot
-                    // read is the other sign of another build's agent.
-                    if await !replaceAgent(running: "of another build") {
-                        Log.agent.error("Cannot read the agent's state")
+                    // Local builds with the same version can have different wire formats.
+                    if await !replaceAgent(running: "(incompatible build)") {
+                        Log.agent.error("Couldn't read the agent's status report")
                     }
                 } catch {
-                    Log.agent.debug("Agent unavailable: \(error.localizedDescription)")
+                    Log.agent.debug("Couldn't connect to the agent. \(error.localizedDescription)")
                 }
                 state = nil
                 try? await Task.sleep(for: .seconds(2))
@@ -86,9 +79,7 @@ final class AgentModel {
         }
     }
 
-    /// An app put in place of another finds that app's agent still running.
-    /// Restart it once: a difference a restart cannot fix would otherwise
-    /// repeat it forever.
+    /// An updated app can inherit the previous agent. Restart it once to avoid a relaunch loop.
     private func replaceAgent(running version: String) async -> Bool {
         guard let restartAgent, !restartedAgent else {
             return false
@@ -107,7 +98,6 @@ final class AgentModel {
         }
     }
 
-    /// Write the IasisOS the agent carries to a hub.
     func updateFirmware(of hub: String) {
         guard updating.insert(hub).inserted else { return }
         Task {
@@ -116,7 +106,6 @@ final class AgentModel {
         }
     }
 
-    /// Send an archive to the agent's store, unless another is on its way.
     func importImage(_ file: URL) {
         guard importing == nil, let bytes = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize else {
             return
@@ -142,8 +131,7 @@ final class AgentModel {
         try await agent.releases(of: model)
     }
 
-    /// What a restore would install on each target, or nil once the agent's
-    /// refusal has been shown.
+    /// Returns nil after presenting the error to the user.
     func plan(_ hubs: [RestoreSelection]) async -> [AgentState.Planned]? {
         do {
             return try await agent.plan(hubs)
@@ -153,8 +141,7 @@ final class AgentModel {
         }
     }
 
-    /// The supervision identity as a PKCS #12 archive in base64, or nil once
-    /// the agent's refusal has been shown.
+    /// Returns a base64-encoded PKCS #12 archive, or nil after presenting the error.
     func exportSupervision(password: String) async -> String? {
         do {
             return try await agent.exportSupervision(password: password)
@@ -186,9 +173,9 @@ final class AgentModel {
     }
 
     private func report(_ error: any Error) {
-        Log.agent.error("Request refused: \(error.localizedDescription)")
+        Log.agent.error("Action failed. \(error.localizedDescription)")
         let alert = NSAlert()
-        alert.messageText = "The Action Could Not Be Completed"
+        alert.messageText = "Action Failed"
         alert.informativeText = error.localizedDescription
         NSApp.activate()
         alert.runModal()

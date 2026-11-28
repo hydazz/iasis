@@ -1,20 +1,10 @@
-//! The host side of the virtual USB host controller an RSM channel of type 3
-//! carries, for the one device behind it: EP0, and the bulk pair of the
-//! device's public NCM function with Apple's NTB framing.
+//! Virtual USB host controller for RSM channel type 3. It carries EP0 and the public NCM bulk
+//! endpoints of a single device. Stream 0x80 carries commands, 0x81 replies and port events,
+//! and 0x84 transfer notifications for all endpoints. Endpoint n uses 0x10+n for OUT data and
+//! 0x50+n for IN.
 //!
-//! Each message is 16 bytes: u16 command, u16 status (1 for success), u32 and
-//! u64 parameters. A reply carries its command with bit 15 set. The host's
-//! commands go on stream 0x80, where the device's own requests also arrive;
-//! completions and port events come on 0x81, where the host answers the
-//! device's requests; transfer messages for every endpoint, and endpoint state
-//! completions, share 0x84 both ways. Endpoint n's data goes to the device on
-//! stream 0x10+n and comes from it on 0x50+n.
-//!
-//! A transfer request (0x1000, p1 device | endpoint address << 8, p2 length)
-//! offers the other side room for one transfer: the device offers room for
-//! each SETUP, for the OUT data of a control transfer and for each bulk OUT
-//! transfer, and the host offers room for IN data. The device ends each
-//! control transfer with a status message (0x1005).
+//! A transfer request offers room for one transfer. The device offers buffers for SETUP and
+//! OUT, the host for IN. A control-status message ends each control transfer.
 
 use std::{
     collections::VecDeque,
@@ -60,13 +50,11 @@ const ACTIVE: u64 = 0;
 const PAUSED: u64 = 1;
 const STALLED: u64 = 2;
 
-/// The controller's one port.
 const PORT: u32 = 1;
 /// Clears the port's change bits.
 const PORT_CHANGE: u64 = 0x40000;
 const ENDPOINT_BULK: u64 = 2;
-/// Four transfers outstanding at once, as Apple's host creates bulk
-/// endpoints.
+/// Apple's host requests 4 outstanding transfers when creating bulk endpoints.
 const BULK_OUTSTANDING: u64 = 2 << 4;
 const IN_CREDITS: u32 = 4;
 
@@ -111,8 +99,7 @@ impl Message {
     }
 }
 
-/// What the device's own descriptors say of it. It stalls a request for its
-/// BOS descriptor, so they carry no ECID.
+/// The device stalls BOS descriptor requests, so its descriptors supply no ECID.
 pub(super) struct Device {
     pub(super) vendor: u16,
     pub(super) product: u16,
@@ -123,15 +110,13 @@ pub(super) struct Device {
 
 #[derive(Default)]
 struct Control {
-    /// The device has room for a SETUP.
     setup: bool,
-    /// OUT data waiting for the device to offer room for it.
+    /// Hold OUT data until the device offers a buffer.
     data: Option<Vec<u8>>,
     input: Vec<u8>,
     status: Option<u16>,
 }
 
-/// The data endpoints of the NCM function the host has activated.
 struct Network {
     input: u8,
     output: u8,
@@ -149,10 +134,8 @@ struct Network {
 pub(super) struct Controller {
     kis: Kis,
     channel: Channel,
-    /// Encoded commands for the next ring write.
     outgoing: Vec<u8>,
     replies: VecDeque<Message>,
-    /// The controller has announced a change on its port.
     port_changed: bool,
     address: u32,
     control: Control,
@@ -168,8 +151,7 @@ fn setup(request_type: u8, request: u8, value: u16, index: u16, length: u16) -> 
 }
 
 impl Controller {
-    /// Bring the controller up as Apple's host does, whatever an earlier host
-    /// left, and read the device behind its port.
+    /// Reset any state left by the previous host before enumerating the device.
     pub(super) fn open(kis: Kis, channel: Channel) -> Result<(Self, Device)> {
         let mut controller = Self {
             kis,
@@ -185,8 +167,7 @@ impl Controller {
         controller.call(CONTROLLER_TOKEN, 0, 0)?;
         controller.call(CONTROLLER_START, 0, 0)?;
         controller.call(PORT_POWER_ON, PORT, 0)?;
-        // The device connects to the powered port, which the controller
-        // announces; a reset before then is refused.
+        // Wait for the port's connection event before sending reset.
         let deadline = Instant::now() + COMMAND_TIMEOUT;
         let mut wait = Duration::from_millis(1);
         let changed = controller.call(PORT_STATUS, PORT, 0)?.p2 & PORT_CHANGE != 0;
@@ -196,8 +177,8 @@ impl Controller {
         controller.call(PORT_STATUS, PORT, PORT_CHANGE)?;
         controller.call(PORT_RESET, PORT, 0)?;
         controller.address = u32::try_from(controller.call(DEVICE_CREATE, PORT, 0)?.p2 & 0xff)?;
-        // EP0's packet size is not known before its descriptor; 64 is what
-        // the device reports and Apple's host uses.
+        // Bootstrap EP0 with a 64-byte packet, as Apple's host does before reading the
+        // descriptor.
         controller.call(ENDPOINT_CREATE, controller.address, endpoint(0, 64))?;
         let device = controller.describe()?;
         controller.port_changed = false;
@@ -262,7 +243,6 @@ impl Controller {
         )
     }
 
-    /// The device's first configuration descriptor set.
     pub(super) fn configuration(&mut self) -> Result<Vec<u8>> {
         let header = self
             .get_descriptor(0x02, 0, 0, 9)?
@@ -274,8 +254,7 @@ impl Controller {
             .context("the tunnelled device gave no configuration")
     }
 
-    /// Select `bytes`' configuration and activate the NCM function whose
-    /// control interface is `control`, as Apple's host does.
+    /// Select the USB configuration and activate its public NCM interface.
     pub(super) fn connect(&mut self, bytes: &[u8], control: u8) -> Result<()> {
         let config = ConfigurationDescriptor::new(bytes).context("invalid configuration")?;
         let data = control + 1;
@@ -321,13 +300,12 @@ impl Controller {
             0 => usize::MAX,
             most => usize::from(most),
         };
-        // Apple's own requests, which its host sends before it starts the
-        // function. Which of them the device needs is not established.
+        // Preserve the vendor requests observed during Apple's NCM startup.
         self.control(setup(0xa1, 0xa0, 0x1b30, control, 10), &[])?;
         self.control(setup(0xa1, 0x8d, 0, control, 0x13), &[])?;
         out(self, setup(0x21, 0x8c, 1, control, 0), &[])?;
         self.control(setup(0xa1, 0x8b, 0, control, 2), &[])?;
-        // SET_MAX_DATAGRAM_SIZE: 1514.
+        // SET_MAX_DATAGRAM_SIZE in bytes.
         out(
             self,
             setup(0x21, 0x88, 0, control, 2),
@@ -369,7 +347,6 @@ impl Controller {
         Ok(())
     }
 
-    /// Offer the device room for IN transfers up to the outstanding count.
     fn offer_input(&mut self) {
         let Some(network) = &mut self.network else {
             return;
@@ -383,12 +360,10 @@ impl Controller {
         }
     }
 
-    /// Whether the device has room for another frame.
     pub(super) fn can_transmit(&self) -> bool {
         self.network.as_ref().is_some_and(|n| n.out_room > 0)
     }
 
-    /// An empty NTB within the device's limits.
     pub(super) fn packer(&self) -> Packer {
         match &self.network {
             Some(network) => Packer::new(network.out_size, network.out_datagrams),
@@ -396,7 +371,7 @@ impl Controller {
         }
     }
 
-    /// Queue an NTB for the device, which must have room for it.
+    /// Queue an NTB after the device grants an OUT transfer.
     pub(super) fn transmit(&mut self, frames: Packer) {
         let Some(network) = &mut self.network else {
             return;
@@ -411,7 +386,6 @@ impl Controller {
         rsm::command(&mut self.outgoing, stream, &ntb);
     }
 
-    /// The bytes queued for the device's ring.
     pub(super) fn queued(&self) -> usize {
         self.outgoing.len()
     }
@@ -420,8 +394,8 @@ impl Controller {
         rsm::command(&mut self.outgoing, stream, &message.bytes());
     }
 
-    /// Write what is queued, then read what the device has queued, handing
-    /// its frames to `frames`. Returns whether anything moved.
+    /// Exchange queued commands and deliver received frames. Return whether either ring
+    /// advanced.
     pub(super) fn exchange(&mut self, frames: &mut dyn FnMut(&[u8])) -> Result<bool> {
         let sent = !self.outgoing.is_empty();
         if sent {
@@ -442,14 +416,11 @@ impl Controller {
         Ok(moved)
     }
 
-    /// Whether the channel is still the session the host opened.
     pub(super) fn alive(&mut self) -> Result<bool> {
         self.channel.alive(&mut self.kis)
     }
 
-    /// Whether the port has changed since the device was read: it left or
-    /// re-attached, as a USB device does when its functions restart, and
-    /// has to be reset and read again.
+    /// Re-enumerate on a port change, including a restart of its USB functions.
     pub(super) fn reattached(&self) -> bool {
         self.port_changed
     }
@@ -473,7 +444,6 @@ impl Controller {
             return;
         };
         if message.command & REPLY != 0 {
-            // Only a command in progress waits for its reply.
             if self.replies.len() == 16 {
                 self.replies.pop_front();
             }
@@ -502,12 +472,9 @@ impl Controller {
         }
     }
 
-    /// Carry out and answer one of the device's own commands. An endpoint it
-    /// pauses, resumes or resets loses the transfers offered on it.
+    /// Pausing, resetting or resuming an endpoint invalidates its outstanding buffers.
     fn answer(&mut self, message: Message) {
         let status = match (message.command, message.p2) {
-            // As the device asks of a host that takes over a session left
-            // set up.
             (ENDPOINT_REQUEST_STATE, ACTIVE | PAUSED) => {
                 self.queue(
                     COMMANDS,
@@ -543,7 +510,6 @@ impl Controller {
         }
     }
 
-    /// Exchange once, and wait a little if nothing moved.
     fn step(&mut self, deadline: Instant, wait: &mut Duration, what: &str) -> Result<()> {
         ensure!(
             Instant::now() < deadline,
@@ -558,7 +524,6 @@ impl Controller {
         Ok(())
     }
 
-    /// Send a controller command and wait for its reply.
     fn call(&mut self, command: u16, p1: u32, p2: u64) -> Result<Message> {
         self.queue(COMMANDS, Message::new(command, p1, p2));
         let deadline = Instant::now() + COMMAND_TIMEOUT;
@@ -581,8 +546,7 @@ impl Controller {
         }
     }
 
-    /// One control transfer on EP0. Returns the IN data, or `None` when the
-    /// device stalls it.
+    /// Return IN data on success or `None` if EP0 stalls.
     fn control(&mut self, setup: [u8; 8], data: &[u8]) -> Result<Option<Vec<u8>>> {
         let deadline = Instant::now() + COMMAND_TIMEOUT;
         let mut wait = Duration::from_millis(1);
@@ -620,30 +584,23 @@ impl Controller {
         }
     }
 
-    /// Take the controller down, so the next host starts afresh.
     pub(super) fn close(mut self) {
         self.outgoing.clear();
         let _ = self.call(CONTROLLER_DISABLE, 0, 0);
     }
 }
 
-/// An endpoint's attributes for ENDPOINT_CREATE.
 fn endpoint(attributes: u64, packet: usize) -> u64 {
     let packet = packet as u64;
     attributes | packet << 16 | packet << 32
 }
 
-/// Apple's NTB: an `ncmx` header (u16 header length 0x10, u16 sequence, u32
-/// block length, u32 table offset), then tables, `ncxr` from the device and
-/// `ncxt` to it: u32 offset from this table to the next or 0, then entries
-/// of u32 datagram offset from the table, u32 length and u32 1. Apple's host
-/// gives each frame a table of its own, chained to the next, and a table
-/// with its padding takes 0x2e bytes, which leaves the frame's IP header
-/// word aligned.
+/// Apple's NTB starts with an `ncmx` header. Table offsets are relative to the current table.
+/// The device sends `ncxr` tables and accepts `ncxt`. Give each frame its own table. Its 0x2e
+/// bytes of table and padding align the IP header to a word boundary.
 const TABLE: usize = 0x2e;
 const HEADER: usize = 0x10;
 
-/// The frames of one NTB for the device, up to its limits.
 pub(super) struct Packer {
     ntb: Vec<u8>,
     last: Option<usize>,
@@ -667,7 +624,7 @@ impl Packer {
         self.count == 0
     }
 
-    /// Add a frame if the NTB has room for it, with a byte to spare.
+    /// Reserve a byte for the short packet that terminates the transfer.
     pub(super) fn add(&mut self, frame: &[u8]) -> bool {
         let table = self.ntb.len().next_multiple_of(4);
         if self.count == self.most || table + TABLE + frame.len() + 1 > self.size {
@@ -688,10 +645,8 @@ impl Packer {
         true
     }
 
-    /// The finished NTB. A transfer ends at a short packet, so one that
-    /// would fill its last `packet` exactly gets a byte more, as Linux's NCM
-    /// host does for devices that take no zero-length packet: otherwise the
-    /// device would take the next NTB as part of this transfer.
+    /// Add a padding byte on a packet boundary. Without a short packet, the device interprets
+    /// the next NTB as part of this transfer.
     fn finish(mut self, sequence: u16, packet: usize) -> Vec<u8> {
         if self.ntb.len().is_multiple_of(packet) {
             self.ntb.push(0);
@@ -706,7 +661,7 @@ impl Packer {
     }
 }
 
-/// The frames of an NTB, up to anything malformed.
+/// Stop at the first malformed datagram or table.
 fn ntb_frames(ntb: &[u8]) -> Vec<&[u8]> {
     let word = |at: usize| {
         ntb.get(at..at + 4)
@@ -772,7 +727,6 @@ mod tests {
     fn frames_round_trip_through_apple_ntbs() {
         let frame: Vec<u8> = (0..86).collect();
         let block = packed(&[&frame]);
-        // A host NTB from the macOS capture starts the same way.
         assert_eq!(
             block[..32],
             hex("6e636d781000070094000000100000006e637874000000002e00000056000000")
@@ -782,22 +736,19 @@ mod tests {
         from_device[0x10..0x14].copy_from_slice(b"ncxr");
         assert_eq!(ntb_frames(&from_device), [&frame[..]]);
 
-        // Frames chain table to table, as Apple's host sent two in one NTB:
-        // the first table points 0x618 bytes on, past a 1514-byte frame.
+        // macOS chains a 1514-byte frame to the next table at offset 0x618.
         let first = vec![1; 1514];
         let second = vec![2; 61];
         let block = packed(&[&first, &second]);
         assert_eq!(block[0x14..0x18], 0x618u32.to_le_bytes());
         assert_eq!(ntb_frames(&block), [&first[..], &second[..]]);
 
-        // An NTB that would end on a packet boundary takes a byte more.
         let frame = vec![9; 512 - HEADER - TABLE];
         let block = packed(&[&frame]);
         assert_eq!(block.len(), 513);
         assert_eq!(block[8..12], 513u32.to_le_bytes());
         assert_eq!(ntb_frames(&block), [&frame[..]]);
 
-        // The device's limits on size and datagrams.
         let mut packer = Packer::new(0x7ffc, 2);
         assert!(packer.add(&first) && packer.add(&first) && !packer.add(&frame));
         let mut packer = Packer::new(0x800, 512);
@@ -808,7 +759,6 @@ mod tests {
     fn stops_at_malformed_tables() {
         let first = vec![1; 1514];
         let mut block = packed(&[&first, &[2; 60]]);
-        // A table pointing past the block, or a frame past it.
         block[0x628 + 4..0x628 + 8].copy_from_slice(&u32::MAX.to_le_bytes());
         assert_eq!(ntb_frames(&block).len(), 2);
         block[0x18..0x1c].copy_from_slice(&0x7000u32.to_le_bytes());
@@ -818,8 +768,7 @@ mod tests {
 
     #[test]
     fn messages_keep_their_layout() {
-        // ENDPOINT_CREATE for the NCM function's bulk IN endpoint, as Apple's
-        // host sent it.
+        // ENDPOINT_CREATE captured for the public NCM bulk IN endpoint.
         let message = Message::new(
             ENDPOINT_CREATE,
             0x8101,

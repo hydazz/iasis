@@ -2,15 +2,15 @@ use iasis_protocol::PortError;
 
 use super::bus::Bus;
 
-// MODE open selects external VCC and address 0x75; the register selects the
-// light-load mode. Forced PWM at every load: PFM pulse skipping is audible at
-// partial loads, and a falling transition returns charge to the input.
+// With MODE open, the TPS55288 uses external VCC and address 0x75. Use forced PWM across
+// the load range to avoid audible pulse skipping and return charge to the input on a
+// falling transition.
 const ADDRESS: u8 = 0x75;
 const MODE: u8 = 6;
 const OFF: u8 = 0x3f; // Hiccup protection, discharge and forced PWM while OE is clear.
 const ON: u8 = OFF | 0x80;
-// Short circuit and overvoltage stop the port. Output current limiting
-// (STATUS bit 6) is the converter regulating and is left to the VBUS window.
+// Short circuit and overvoltage trip the port. During ordinary current limiting, the
+// connector VBUS window determines whether the port stays on.
 const FAULT_BITS: u8 = 0xa0;
 
 async fn write_checked(bus: &mut Bus, register: u8, value: u8) -> Result<(), PortError> {
@@ -33,8 +33,8 @@ async fn reference(bus: &mut Bus) -> Result<u16, PortError> {
 }
 
 async fn set_reference(bus: &mut Bus, code: u16) -> Result<(), PortError> {
-    // VOUT_FS = 3 gives 0.8 V + code × 20 mV. Only writing the high byte
-    // loads the DAC, including on transitions where that byte is unchanged.
+    // VOUT_FS=3 gives 0.8 V + code × 20 mV. The high-byte write latches both bytes even
+    // when its value stays the same.
     let [low, high] = code.to_le_bytes();
     bus.write(ADDRESS, &[0, low, high]).await?;
     let raw = reference(bus).await?;
@@ -82,7 +82,6 @@ pub async fn status(bus: &mut Bus) -> Result<u8, PortError> {
     bus.register(ADDRESS, 7).await
 }
 
-/// Fails on a latched short-circuit or overvoltage event.
 pub async fn check_status(bus: &mut Bus) -> Result<(), PortError> {
     let raw = status(bus).await?;
     if raw & FAULT_BITS != 0 {
@@ -114,10 +113,8 @@ pub async fn set_contract(bus: &mut Bus, millivolts: u16, milliamps: u16) -> Res
     if old_limit & 0x80 == 0 {
         return Err(PortError::ConverterCurrentLimitDisabled { raw: old_limit });
     }
-    // The old limit holds until the new voltage is confirmed. At a lower
-    // voltage the old current stays within the old contract's watts, for a
-    // sink that keeps drawing instead of entering Sink Standby; a larger new
-    // current would not.
+    // Keep the old current limit until VBUS settles. A sink can keep drawing through a
+    // downward transition, when the new contract may allow more current.
     let slew_limit = if code < previous { old_limit } else { limit };
     write_checked(bus, 2, slew_limit).await?;
     if code != previous {
@@ -126,7 +123,6 @@ pub async fn set_contract(bus: &mut Bus, millivolts: u16, milliamps: u16) -> Res
     Ok(())
 }
 
-/// Change the output current limit of the present rail.
 pub async fn set_limit(bus: &mut Bus, milliamps: u16) -> Result<(), PortError> {
     write_checked(bus, 2, current_limit(milliamps)?).await
 }
@@ -140,8 +136,8 @@ pub async fn settled(bus: &mut Bus, milliamps: u16) -> Result<(), PortError> {
     check_status(bus).await
 }
 
-// An EN reset restores the power-on defaults. A contract change must never
-// turn a reset converter back on behind a closed output switch.
+// EN reset clears the converter's registers. Never re-enable it behind a closed output
+// switch during renegotiation.
 async fn expect_on(bus: &mut Bus) -> Result<(), PortError> {
     let mode = bus.register(ADDRESS, MODE).await?;
     if mode != ON {

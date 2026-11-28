@@ -1,6 +1,4 @@
-//! RestoreKit in the host tools: identity over Apple Debug USB for a port's
-//! device, the worker process each restore runs in, and the host's USB
-//! multiplexer.
+//! Restore workers, device identification and USB multiplexing for the host.
 
 use std::{
     io,
@@ -22,29 +20,27 @@ use crate::{
 mod driver;
 pub(crate) mod mux;
 
-/// The first argument of a host tool started as one of its own workers.
 const WORKER: &str = "worker";
 
-/// What a restore worker tells the agent, one JSON object to a line on its
-/// stdout. A restore ends with `Finished` or `Failed`; a worker that exits
-/// without either was interrupted.
+/// Newline-delimited worker records on stdout. Exit without a terminal record means the
+/// worker was interrupted.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "record", rename_all = "snake_case")]
 pub(crate) enum Record {
-    /// The restore step under way, and the fraction of it done.
     Step {
         step: u32,
         name: String,
         progress: f32,
     },
-    /// The device began this restore operation.
-    DeviceOperation { code: u32 },
-    /// What the device reported of its storage's erasure: `confirmed`,
-    /// `failed`, `unconfirmed` or `not_applicable`.
-    Obliteration { status: String, detail: String },
-    /// The device reported the restore finished.
+    DeviceOperation {
+        code: u32,
+    },
+    /// Erase verification reported by the device.
+    Obliteration {
+        status: String,
+        detail: String,
+    },
     Finished,
-    /// What ended the restore in a line, and all the worker knows of it.
     Failed {
         summary: String,
         tail: String,
@@ -52,12 +48,10 @@ pub(crate) enum Record {
     },
 }
 
-/// Run as a worker and exit, when this process was started as one. Each host
-/// tool calls this before it reads its own arguments.
+/// Dispatch private worker modes before parsing the host CLI.
 pub fn run_if_worker() {
     let mut arguments = std::env::args_os().skip(1);
     if arguments.next().is_some_and(|argument| argument == WORKER) {
-        // Its agent reads its stderr.
         crate::logging::terminal();
         let arguments: Vec<_> = arguments.collect();
         std::process::exit(match worker::run(&arguments) {
@@ -70,14 +64,11 @@ pub fn run_if_worker() {
     }
 }
 
-/// The executable that runs the workers: this one.
 pub(crate) fn program() -> io::Result<PathBuf> {
     std::env::current_exe()
 }
 
-/// Restore one device: erase it, or revive it and keep its data, and leave
-/// it to `after`. RestoreKit restores one device per process, so every target
-/// gets its own.
+/// Run one restore per process. Native restore state is process-wide.
 pub(crate) fn worker_command(
     program: &Path,
     operation: Operation,
@@ -101,12 +92,8 @@ pub(crate) fn worker_command(
     command
 }
 
-/// Read what RestoreKit finds of each masked port's unnamed Apple target: the
-/// DFU identity of one on Apple Debug USB over KIS, and the ECID of a running
-/// system without it in its serial: from its BOS descriptor, or on macOS,
-/// where a running Neo stalls that request, from what it reported to
-/// `remoted`. On Linux a Debug USB device is its tunnel's but while a job
-/// holds its port, so the mask leaves it out then.
+/// Read missing identity from KIS, BOS or macOS RemoteXPC. A running Neo stalls the BOS
+/// request. Linux reserves the KIS device for its tunnel outside active jobs.
 pub(crate) fn identify(snapshot: &mut Snapshot, mask: u8) {
     use restorekit::{UsbMode, device};
 
@@ -119,7 +106,6 @@ pub(crate) fn identify(snapshot: &mut Snapshot, mask: u8) {
         };
         let kis = target.product_id == device::KIS_PID;
         if kis {
-            // The answer belongs to this read: a device that has left DFU loses it.
             if let Some(apple) = &mut target.apple
                 && matches!(
                     apple.identity,
@@ -231,8 +217,7 @@ mod worker {
                 .map_err(io::Error::from)
                 .and_then(|()| records.write_all(b"\n"));
         };
-        // A worker whose agent has gone stops: nothing would follow its
-        // restore. The agent holds its stdin open.
+        // The agent holds stdin open for the worker's lifetime. EOF ends an orphaned restore.
         thread::spawn(|| {
             let _ = io::copy(&mut io::stdin(), &mut io::sink());
             std::process::exit(2);
@@ -242,7 +227,6 @@ mod worker {
             after,
             ..Restore::new(ipsw, ecid, mode)
         };
-        // One attempt: a failed restore ends the target's job.
         let result = restore.attempt(&mut |event| match event {
             Event::RestoreStep {
                 step,
@@ -270,9 +254,7 @@ mod worker {
         }
     }
 
-    /// The level a line of idevicerestore's log goes to the agent at. Its
-    /// checkpoint messages are verbose; one whose checkpoint the device
-    /// reports failing or warning about is a warning.
+    /// Promote failed or warning checkpoints from the device to the agent's warning log.
     pub(super) fn relayed(level: i32, line: &str) -> log::Level {
         use log::Level;
         use restorekit_sys::{LL_ERROR, LL_INFO, LL_NOTICE, LL_VERBOSE, LL_WARNING};
@@ -298,15 +280,13 @@ mod worker {
         }
     }
 
-    /// What idevicerestore logs after the line that says why a restore
-    /// failed, saying only that it failed.
+    /// Ignore generic failure trailers so the device's specific error survives.
     const RESTATED: [&str; 2] = [
         "Unable to successfully restore device",
         "Unable to restore device",
     ];
 
-    /// The record a restore ends with. Only the restore OS's own final
-    /// status finishes it; RestoreKit returns that alone as success.
+    /// Require a final status from the restore OS before reporting success.
     pub(super) fn ending(result: restorekit::Result<Completion>) -> Record {
         let error = match result {
             Ok(_) => return Record::Finished,
@@ -315,16 +295,15 @@ mod worker {
         let tail = error.to_string();
         let summary = match &error {
             restorekit::Error::DeviceReportedFailure { status, .. } => {
-                format!("the device reported {status}")
+                format!("The device reported {status}")
             }
-            // A failed restore ends its text with the last thing the device
-            // or the restore libraries said, or a hint about it.
+            // Keep the last useful device or library error with the failed result.
             _ => tail
                 .lines()
                 .rev()
                 .map(str::trim)
                 .find(|line| !line.is_empty() && !RESTATED.contains(line))
-                .unwrap_or("the restore failed")
+                .unwrap_or("The restore failed")
                 .to_owned(),
         };
         Record::Failed {
@@ -334,8 +313,7 @@ mod worker {
         }
     }
 
-    /// Stdout, kept for the records, while what the restore libraries print
-    /// there goes to stderr.
+    /// Reserve stdout for worker records and redirect native library output to stderr.
     #[cfg(unix)]
     fn records() -> io::Result<File> {
         use std::os::fd::AsFd;
@@ -345,8 +323,7 @@ mod worker {
         Ok(records)
     }
 
-    /// Stdout, kept for the records, while what the restore libraries print
-    /// there goes to stderr. They print through the C runtime's descriptors.
+    /// Redirect the C runtime descriptors too. Native libraries write to them directly.
     #[cfg(windows)]
     fn records() -> io::Result<File> {
         use std::os::windows::io::AsHandle;
@@ -375,7 +352,6 @@ mod tests {
             worker::ending(Ok(Completion::Finished(Obliteration::Unconfirmed))),
             Record::Finished
         );
-        // The restore returned without the device's final status.
         let Record::Failed { summary, .. } = worker::ending(Err(Error::NoFinalStatus)) else {
             panic!("finished without the device's final status");
         };
@@ -394,7 +370,7 @@ mod tests {
         else {
             panic!("finished on a failure the device reported");
         };
-        assert_eq!(summary, "the device reported Disk Failure (6)");
+        assert_eq!(summary, "The device reported Disk Failure (6)");
         assert!(tail.ends_with("Aborting."));
         let Record::Failed { summary, .. } = worker::ending(Err(Error::RestoreFailed {
             status: -1,
@@ -403,7 +379,6 @@ mod tests {
             panic!("finished on a failed restore");
         };
         assert_eq!(summary, "Unable to place device into recovery mode");
-        // A target that drops off USB in the restore OS, as on the bench.
         let Record::Failed {
             summary,
             tail,

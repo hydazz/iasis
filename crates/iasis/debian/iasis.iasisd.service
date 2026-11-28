@@ -7,16 +7,14 @@ After=network.target
 ExecStart=/usr/libexec/iasis/iasisd
 User=iasis
 Group=iasis
-# Its USB devices belong to this group, which only the agent's user is in.
 SupplementaryGroups=iasis-usb
 StateDirectory=iasis
 StateDirectoryMode=0700
 CacheDirectory=iasis
 RuntimeDirectory=iasis
-# Any local user reaches the socket; the agent decides whom it serves.
+# The agent checks the credentials of each local socket client.
 RuntimeDirectoryMode=0755
-# The internet gateway brings each target's USB network link up and
-# exchanges its frames.
+# USB internet sharing configures interfaces and sends raw Ethernet frames.
 AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
 Restart=on-failure

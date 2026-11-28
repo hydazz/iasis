@@ -48,6 +48,6 @@ display-interface = "0.5"
 usbpd = { version = "3", features = ["defmt"] }
 usbpd-traits = "2"
 defmt = "1"
-# A probe attached to a running hub must not stall it.
+# Drop trace messages when the probe falls behind.
 defmt-rtt = { version = "1", features = ["disable-blocking-mode"] }
 iasis-protocol = { workspace = true, features = ["defmt"] }

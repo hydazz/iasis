@@ -1,5 +1,3 @@
-//! Windows access lists.
-
 use std::{io, os::windows::ffi::OsStrExt, path::Path, ptr};
 
 use anyhow::{Context, Result};
@@ -12,8 +10,7 @@ use windows_sys::Win32::{
     },
 };
 
-/// Give the file or directory at `path` the access list in `sddl`, in place
-/// of the one it inherits.
+/// Replace inherited permissions with the ACL described by `sddl`.
 pub(crate) fn set(path: &Path, sddl: &str) -> Result<()> {
     let wide = |text: &std::ffi::OsStr| text.encode_wide().chain([0]).collect::<Vec<u16>>();
     let mut descriptor: PSECURITY_DESCRIPTOR = ptr::null_mut();
