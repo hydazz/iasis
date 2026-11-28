@@ -41,7 +41,7 @@ struct SupervisionSection: View {
         } header: {
             Text("Supervision")
         } footer: {
-            Text("Supervised devices that recognise this identity can pair without a Trust prompt.")
+            Text("Add this certificate to an enrollment profile to let supervised devices pair without a Trust prompt.")
         }
         .fileExporter(
             isPresented: Binding { exporting != nil } set: {
@@ -93,8 +93,6 @@ struct SupervisionSection: View {
     }
 }
 
-/// The sheet the identity row shows: what to export, or the password of an
-/// archive to import.
 private enum IdentitySheet: Identifiable {
     case export
     case `import`(Data)
@@ -107,8 +105,6 @@ private enum IdentitySheet: Identifiable {
     }
 }
 
-/// What an export holds: the certificate alone, or with the private key in
-/// an archive under this password.
 private enum ExportChoice {
     case certificate
     case identity(password: String)
@@ -124,17 +120,17 @@ private struct ExportSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Export Supervision Identity").font(.headline)
             Picker("Export", selection: $includesKey) {
-                Text("Certificate, for an enrollment profile").tag(false)
-                Text("Certificate and private key, to back up or move the identity").tag(true)
+                Text("Certificate for an enrollment profile (.cer)").tag(false)
+                Text("Identity backup with private key (.p12)").tag(true)
             }
             .pickerStyle(.radioGroup)
             .labelsHidden()
             if includesKey {
-                Text("Anyone with the file and its password can pair with every device that lists the certificate.")
+                Text("Anyone with this file and its password can pair with devices that trust the certificate.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 SecureField("Password", text: $password)
-                SecureField("Verify", text: $again)
+                SecureField("Confirm Password", text: $again)
             }
             HStack {
                 Spacer()
@@ -157,7 +153,7 @@ private struct ImportSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Import Supervision Identity").font(.headline)
-            Text("This replaces the Mac's identity. Devices that list the current certificate ask for Trust until they enroll with the new one.")
+            Text("Importing replaces this Mac's supervision identity. Devices enrolled with its current certificate may ask you to tap Trust until they enroll with the new one.")
                 .fixedSize(horizontal: false, vertical: true)
             SecureField("Password", text: $password)
             HStack {
@@ -174,8 +170,6 @@ private struct ImportSheet: View {
     }
 }
 
-/// A file saved from the agent: a certificate in DER, or an identity in a
-/// PKCS #12 archive.
 private struct ExportedFile: FileDocument {
     static let readableContentTypes: [UTType] = [.x509Certificate, .pkcs12]
     var name: String
@@ -200,8 +194,6 @@ private struct ExportedFile: FileDocument {
 }
 
 private extension AgentState.Supervision {
-    /// The certificate's SHA-256 fingerprint, in colon-separated hexadecimal
-    /// pairs, to check which identity an enrollment profile lists.
     var fingerprint: String? {
         guard let certificate = certificate.flatMap({ Data(base64Encoded: $0) }) else { return nil }
         return SHA256.hash(data: certificate).map { String(format: "%02X", $0) }.joined(separator: ":")

@@ -30,12 +30,11 @@ use pktkit::{Frame, MacAddr};
 
 use network::{Gateway, unicast};
 
-/// Where the gateway's frames come and go.
 pub(super) enum Link<'a> {
     /// The host's network interface for a target's USB device, and the
     /// host's ID for that attachment.
     Interface { name: &'a str, target: u64 },
-    /// A socket from the agent, one frame to a message.
+    /// One Ethernet frame per socket message.
     #[cfg(target_os = "linux")]
     Tunnel(std::os::fd::OwnedFd),
 }
@@ -59,7 +58,6 @@ impl Link<'_> {
     }
 }
 
-/// Frames as the link delivers them.
 enum Frames {
     Capture(Capture<Active>),
     #[cfg(target_os = "linux")]
@@ -68,11 +66,8 @@ enum Frames {
 
 enum Next<'a> {
     Frame(&'a [u8]),
-    /// One the capture truncated.
     Skipped,
-    /// None waiting.
     Drained,
-    /// The agent has ended the link.
     #[cfg(target_os = "linux")]
     Closed,
 }
@@ -115,8 +110,7 @@ struct Addresses {
 }
 
 impl Addresses {
-    /// The host's IPv4 addresses, and the MAC address of `interface`, the
-    /// host's own station on the link. A tunnel has none.
+    /// The host's station address exists only on a physical interface.
     fn read(interface: Option<&str>) -> Result<Self> {
         let mut mac = None;
         let mut host = HashSet::new();
@@ -205,7 +199,7 @@ pub(super) fn run(link: Link, network: Ipv4Addr, dns: Ipv4Addr) -> Result<()> {
     let mut addresses = Addresses::read(interface.map(|(name, _)| name))?;
     ensure!(
         unicast(dns) && !addresses.host.contains(&dns),
-        "need a reachable IPv4 DNS server"
+        "USB internet sharing needs a reachable IPv4 DNS server"
     );
     let (mut frames, tx) = match link {
         Link::Interface { name, target } => {

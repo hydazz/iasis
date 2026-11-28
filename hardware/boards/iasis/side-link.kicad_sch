@@ -5,7 +5,7 @@
 	(uuid "b11aa73a-e29f-4b44-a33a-156b05ee72e2")
 	(paper "A4")
 	(title_block
-		(title "Side link — CM5 board feed and socket")
+		(title "CM5 carrier power and connector")
 		(date "2026-10-19")
 		(rev "${VERSION}")
 	)
@@ -1651,7 +1651,7 @@
 			(embedded_fonts no)
 		)
 	)
-	(text "Side link — CM5 board feed and socket"
+	(text "CM5 carrier power and connector"
 		(exclude_from_sim no)
 		(at 25.4 20.32 0)
 		(effects
@@ -1663,7 +1663,7 @@
 		)
 		(uuid "48d6d2a5-5cb6-4b46-91a8-bb5b63d66d37")
 	)
-	(text "Sheet DNP in NoCM5. SIDE_POWER_EN enables the feed after firmware\nreserves 35 W on a 20 V or higher contract. ILIM 5.6k: 2.14 A. Three SIDE_BUS contacts; nine grounds. Mate only with power disconnected."
+	(text "Omit this sheet in NoCM5. Enable SIDE_POWER_EN after reserving 35 W on a 20 V contract.\nThe 5.6k ILIM sets 2.14 A. There are 3 SIDE_BUS contacts and 9 grounds. Disconnect power before mating."
 		(exclude_from_sim no)
 		(at 25.4 160.02 0)
 		(effects

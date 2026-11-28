@@ -1,46 +1,34 @@
 import Foundation
 
-/// A request to the agent: one JSON object with an `op`.
 nonisolated enum AgentRequest: Encodable, Equatable {
     case state
     case watch
-    /// What a restore would install on each target.
     case plan(hubs: [RestoreSelection])
-    /// Erases the targets. The user has confirmed. With `latest`, each gets
-    /// the newest release Apple signs, downloaded if the store lacks it.
+    /// The caller must confirm the erase before sending this request.
     case restore(hubs: [RestoreSelection], latest: Bool, after: AfterErase)
-    /// Repairs the targets from the images a restore would install and keeps
-    /// their data.
     case revive(hubs: [RestoreSelection], latest: Bool)
-    /// Signals the targets into DFU. The agent checks every one first.
     case dfu(hubs: [RestoreSelection])
-    /// Signals the targets to restart, as `dfu`.
     case reboot(hubs: [RestoreSelection])
     case advanceSetup(hubs: [RestoreSelection], setup: SetupOptions)
     case power(hub: String, port: Int, on: Bool)
     case debugUsb(hub: String, port: Int, on: Bool)
     case rename(hub: String, name: String)
     case brightness(hub: String, percent: Int)
-    /// Write IasisOS to a hub: the image the agent carries, or the UF2 file
-    /// of `bytes` bytes that follows the request.
+    /// A nil length selects the bundled firmware. Otherwise the UF2 follows the request.
     case update(hub: String, bytes: Int64?)
     case sharing(enabled: Bool)
-    /// Replace the host's supervision identity with the one in this PKCS #12
-    /// archive, in base64.
+    /// Replaces the current identity with a base64-encoded PKCS #12 archive.
     case importSupervision(pkcs12: String, password: String)
-    /// The host's supervision identity as a PKCS #12 archive.
     case exportSupervision(password: String)
-    /// Download a release Apple signs for a model: the newest, or `build`.
+    /// A nil build selects the newest signed release for this model.
     case download(model: String, build: String?)
     case releases(model: String)
-    /// Keep the IPSW archive of `bytes` bytes that follows the request.
     case importImage(name: String, bytes: Int64)
     case remove(image: String)
     case catalog
-    /// What the agent reads from a hub and finds on its USB.
     case diagnostics(hub: String)
 
-    /// The bytes that follow the request on the connection.
+    /// Number of binary payload bytes following the JSON line.
     var payload: Int64 {
         switch self {
         case let .importImage(_, bytes): bytes
@@ -53,7 +41,6 @@ nonisolated enum AgentRequest: Encodable, Equatable {
         case op, hub, hubs, port, name, on, percent, bytes, model, build, enabled, image, latest, pkcs12, password, after, setup
     }
 
-    /// The request as the line the agent reads.
     func line() throws -> Data {
         var line = try JSONEncoder().encode(self)
         line.append(0x0A)
@@ -144,8 +131,6 @@ nonisolated enum AgentRequest: Encodable, Equatable {
     }
 }
 
-/// The agent's answer: `"ok"`, `{"error": …}`, `{"state": …}`,
-/// `{"catalog": …}`, `{"releases": …}`, `{"plan": …}` or `{"supervision": …}`.
 nonisolated enum AgentReply: Decodable, Equatable {
     case ok
     case error(String)
@@ -159,7 +144,6 @@ nonisolated enum AgentReply: Decodable, Equatable {
         case error, state, catalog, releases, plan, supervision
     }
 
-    /// One line of the agent's answer.
     init(line: Data) throws {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
@@ -189,14 +173,13 @@ nonisolated enum AgentReply: Decodable, Equatable {
     }
 }
 
-/// The targets selected on one hub, in the session the user saw.
+/// The agent checks the hub session and each attachment before acting on a selection.
 nonisolated struct RestoreSelection: Encodable, Equatable {
     let hub: String
     let session: UInt32
     var targets: [RestoreTarget]
 }
 
-/// One attachment, and the device on it when it is identified.
 nonisolated struct RestoreTarget: Encodable, Equatable {
     let port: Int
     let generation: UInt32

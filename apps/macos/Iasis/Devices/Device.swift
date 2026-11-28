@@ -1,6 +1,5 @@
 import Foundation
 
-/// One port of one hub and what is on it, as every view shows it.
 struct Device: Identifiable, Equatable {
     struct ID: Hashable {
         let hub: String
@@ -12,9 +11,7 @@ struct Device: Identifiable, Equatable {
     let session: UInt32?
     let port: AgentState.Port
     let sharing: AgentState.Sharing.Port?
-    /// The host shares its internet connection over USB.
     let sharingEnabled: Bool
-    /// What the host lacks for this device's restore.
     var needs: AgentState.Prerequisite?
 
     var id: ID {
@@ -29,7 +26,7 @@ struct Device: Identifiable, Equatable {
         port.run
     }
 
-    /// A device is on the port, or the port holds one while it restarts.
+    /// During a restart the agent retains the identity while the port is unoccupied.
     var isPresent: Bool {
         port.enabled && (port.occupied || port.device != nil)
     }
@@ -48,7 +45,6 @@ struct Device: Identifiable, Equatable {
         }
     }
 
-    /// The name without its qualifiers: MacBook Air, not MacBook Air (M1, 2020).
     var shortName: String {
         name.components(separatedBy: " (").first ?? name
     }
@@ -57,7 +53,6 @@ struct Device: Identifiable, Equatable {
         port.device.map(DeviceSymbol.kind)
     }
 
-    /// The device's state as Apple Configurator names it.
     var state: String? {
         switch port.mode {
         case .dfu, .kisDfu: "DFU"
@@ -70,14 +65,11 @@ struct Device: Identifiable, Equatable {
         }
     }
 
-    /// ECID as Apple Configurator shows it.
+    /// Matches the hexadecimal ECID shown in Apple Configurator.
     var ecid: String? {
         port.ecid.flatMap { UInt64($0, radix: 16) }.map { "0x" + String($0, radix: 16, uppercase: true) }
     }
 
-    /// What the row says beside the name: a fault, what the port waits for
-    /// or the device needs, or a state other than booted. An operation shows
-    /// its progress instead.
     var note: Note? {
         if let attention {
             return attention
@@ -86,7 +78,6 @@ struct Device: Identifiable, Equatable {
         return Note(state)
     }
 
-    /// A fault, or what the port waits for or the device needs.
     var attention: Note? {
         if let fault = port.fault {
             return Note(fault, alert: true)
@@ -94,8 +85,6 @@ struct Device: Identifiable, Equatable {
         return port.hint.flatMap { Note($0, run: run) }
     }
 
-    /// The trailing mark: an operation's progress, or how it ended short of
-    /// success.
     var mark: Mark {
         if let run {
             return run.mark(waitingForImage: port.awaiting != nil)
@@ -108,7 +97,6 @@ struct Device: Identifiable, Equatable {
         }
     }
 
-    /// The operation in words, for menus and accessibility.
     var activity: String? {
         if let run, let activity = run.activity {
             return activity
@@ -121,7 +109,6 @@ struct Device: Identifiable, Equatable {
     }
 }
 
-/// A short state beside a device's name, and what to do about it.
 struct Note: Equatable {
     let text: String
     let detail: String?
@@ -142,32 +129,29 @@ struct Note: Equatable {
         case .enteringDfu:
             self.init("Entering DFU")
         case .dfuNotConfirmed:
-            self.init("DFU Not Confirmed", detail: "No host saw the device in DFU. Check the cable, or use the device’s own DFU procedure.")
+            self.init("DFU Not Confirmed", detail: "The host hasn't detected the device in DFU. Check the data cable and DFU port, or put the device in DFU manually.")
         case .waitingForImage:
-            self.init("Waiting for Image", detail: "The restore starts once its image has downloaded.")
+            self.init("Waiting for Image", detail: "Installation starts when the image finishes downloading.")
         case .continueOnDevice:
             self.init("Continue on Device", detail: run?.steps.first { $0.state == .onDevice }?.error)
         case .waitingForPower:
-            self.init("Waiting for Power", detail: "The hub can’t power this port yet. Check its power supply and what the other ports take.")
+            self.init("Waiting for Power", detail: "The hub can't power this port yet. Check the power supply and how much power the other ports are using.")
         case .unlock:
             self.init("Unlock to Identify Device")
         case .notDfuPort:
-            self.init("Not the DFU Port", detail: "Connect the cable to the Mac’s DFU port to enter DFU or restore.")
+            self.init("Not the DFU Port", detail: "Connect the cable to the Mac's DFU port to enter DFU or restore.")
         }
     }
 }
 
-/// An operation's mark at the end of its row.
 enum Mark: Equatable {
     case none
-    /// Under way, with the fraction done when it is known.
     case progress(Double?)
     case failed
     case unconfirmed
 }
 
 extension AgentState.RestorePhase {
-    /// The hub's own restore, when no run here describes it.
     func title(for operation: AgentState.Operation) -> String? {
         switch self {
         case .preparing: "Preparing"
@@ -180,8 +164,7 @@ extension AgentState.RestorePhase {
 }
 
 extension [Device] {
-    /// The devices' attachments by hub, as the agent checks them before it
-    /// acts on them; nil when a device's hub has no session.
+    /// Capture the hub session and port generation so replacements cannot inherit pending actions.
     var selections: [RestoreSelection]? {
         var hubs: [RestoreSelection] = []
         for device in self {
@@ -196,7 +179,6 @@ extension [Device] {
     }
 }
 
-/// A hub and its five ports.
 struct HubDevices: Identifiable, Equatable {
     let hub: AgentState.Hub
     let title: String
@@ -232,7 +214,6 @@ extension AgentState {
     }
 }
 
-/// An action is available when it applies to the whole selection.
 struct DeviceActions: Equatable {
     var dfu: [AgentRequest] = []
     var restart: [AgentRequest] = []
@@ -258,10 +239,7 @@ struct DeviceActions: Equatable {
     }
 }
 
-/// An erase the user is asked to confirm: the attachments as shown, on any
-/// number of hubs, and what the agent says each would be restored with.
 struct RestoreConfirmation: Equatable {
-    /// An available image choice for the selected devices.
     struct Choice: Equatable, Identifiable {
         let title: String
         let latest: Bool
@@ -290,13 +268,12 @@ struct RestoreConfirmation: Equatable {
     }
 
     var message: String {
-        let erased = "All data on \(devices.count == 1 ? "this device" : "these devices") will be erased and the system software reinstalled."
-        return ([erased, ""] + devices.map(line)).joined(separator: "\n")
+        let summary = blocked
+            ? "Iasis needs a compatible image for each selected device."
+            : "Restoring erases all data on \(devices.count == 1 ? "this device" : "these devices") and reinstalls the system software."
+        return ([summary, ""] + devices.map(line)).joined(separator: "\n")
     }
 
-    /// Where an image in the store is older than the newest release, the
-    /// choice between them. Otherwise the one way to go on, or none when a
-    /// device has nothing to be restored with.
     var choices: [Choice] {
         guard !blocked else { return [] }
         let newer = devices.compactMap(offer).filter { $0.newer != nil }
@@ -307,11 +284,11 @@ struct RestoreConfirmation: Equatable {
         let held = Set(newer.compactMap(\.held?.title))
         return [
             Choice(
-                title: latest.count == 1 ? "Download \(latest.first ?? "")" : "Download Latest",
+                title: latest.count == 1 ? "Download \(latest.first ?? "") and Restore" : "Download Latest and Restore",
                 latest: true
             ),
             Choice(
-                title: held.count == 1 ? "Use \(held.first ?? "")" : "Use Downloaded",
+                title: held.count == 1 ? "Restore with \(held.first ?? "")" : "Restore with Local Images",
                 latest: false
             ),
         ]
@@ -321,31 +298,29 @@ struct RestoreConfirmation: Equatable {
         planned.first { $0.hub == device.serial && $0.port == device.port.number }?.offer
     }
 
-    /// A device has no image in the store and the catalog offers none.
     private var blocked: Bool {
         devices.compactMap(offer).contains { $0.held == nil && $0.latest == nil }
     }
 
     private func line(for device: Device) -> String {
         let place = "\(device.hubTitle), Port \(device.port.number): \(device.name)"
-        // A device the agent has not identified gets its image once in DFU.
+        // The agent can identify an unknown model after entering DFU.
         guard let offer = offer(for: device) else { return place }
         let size = { (release: AgentState.Release) in release.bytes.formatted(.byteCount(style: .file)) }
         switch (offer.held, offer.latest) {
         case let (held?, latest?) where offer.newer != nil:
-            return "\(place) · \(held.title) downloaded, \(latest.title) available (\(size(latest)))"
+            return "\(place) · \(held.title) on this Mac, \(latest.title) available (\(size(latest)))"
         case let (held?, latest):
             return "\(place) · \(held.title)\(latest == nil ? ", newer releases not checked" : "")"
         case let (nil, latest?):
             return "\(place) · \(latest.title), \(size(latest)) to download"
         case (nil, nil):
-            return "\(place) · \(offer.problem ?? "No image restores this device")"
+            return "\(place) · \(offer.problem ?? "No compatible image available")"
         }
     }
 }
 
 extension AgentState.PortPower {
-    /// The PD contract, or the default USB allowance.
     var reading: String {
         let volts = scaled(millivolts, by: 1000)
         let current = (1 ..< 1000).contains(milliamps) ? "\(milliamps) mA" : "\(scaled(milliamps, by: 1000)) A"

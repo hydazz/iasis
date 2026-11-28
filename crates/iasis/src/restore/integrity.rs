@@ -40,8 +40,7 @@ impl FileStamp {
     }
 }
 
-/// The stamp of the file the store checked. Only the store writes its
-/// archives, so the stamp stands for the content it checked.
+/// A changed file stamp invalidates the archive's cached verification.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Integrity {
     pub stamp: FileStamp,

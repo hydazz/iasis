@@ -17,16 +17,14 @@ use crate::{
 pub enum Signal {
     Available,
     AlreadyDfu,
-    /// An iPhone or iPad in recovery; a Mac restores from DFU instead.
+    /// iPhone and iPad recovery can accept an image directly. Macs restore from DFU.
     AlreadyRecovery,
-    /// A running iPhone or iPad the hub cannot signal, which the host can
-    /// take into recovery.
+    /// Use host-initiated recovery when the hub cannot signal DFU.
     Recoverable,
     PortDfu,
     Restoring,
     Disabled,
     NoAttachment,
-    /// The host's port gives the hub no current for its targets.
     NoTargetPower,
     WaitingPower,
     Fault,
@@ -44,29 +42,31 @@ pub enum Signal {
 impl Signal {
     pub fn description(self) -> &'static str {
         match self {
-            Self::Available => "Port ready to send a DFU request.",
-            Self::AlreadyDfu => "DFU is already present.",
-            Self::AlreadyRecovery => "Recovery mode is present.",
-            Self::Recoverable => "The host can take the target into recovery to restore it.",
-            Self::PortDfu => "Wait for the target's ordinary DFU interface.",
-            Self::Restoring => "A restore is active or its completion is unknown.",
-            Self::Disabled => "Port disabled. Enable it before signalling.",
-            Self::NoAttachment => "No CC attachment.",
+            Self::Available => "The hub can request DFU on this port.",
+            Self::AlreadyDfu => "The device is already in DFU.",
+            Self::AlreadyRecovery => "The device is in recovery.",
+            Self::Recoverable => "The host can restart this device into recovery for a restore.",
+            Self::PortDfu => "Wait for the device to switch from Port DFU to DFU.",
+            Self::Restoring => "A restore is running or its result is still unknown.",
+            Self::Disabled => "Turn on this port before sending a command.",
+            Self::NoAttachment => "No device detected on this USB-C port.",
             Self::NoTargetPower => {
                 "To power the target ports, connect a power supply or use a USB-C host offering 1.5 A or 3 A."
             }
             Self::WaitingPower => {
-                "Target power unavailable. Check the supply and available port budget."
+                "The hub can't power this port yet. Check the power supply and the load on the other ports."
             }
-            Self::Fault => "Port or supply fault. See hub status.",
+            Self::Fault => "Port or power supply fault. Check `iasis status`.",
             Self::Busy => "A port command is pending.",
-            Self::Settling => "Waiting for a stable powered attachment.",
-            Self::NoPdContract => "Attached without a PD contract. DFU signalling requires PD.",
+            Self::Settling => "Waiting for the device's power connection to settle.",
+            Self::NoPdContract => {
+                "DFU signalling needs a USB Power Delivery contract. This device has none."
+            }
             Self::NoDebug => "DFU signalling is unavailable on this connection.",
-            Self::NotOffered => "The target does not offer DFU on this connection.",
-            Self::NotDfuPort => "This connector carries no DFU USB. Connect the target's DFU port.",
+            Self::NotOffered => "The device doesn't support a DFU request on this connection.",
+            Self::NotDfuPort => "Connect the cable to the device's DFU port.",
             Self::Ambiguous => {
-                "Multiple USB devices, a hub or conflicting identities prevent target selection."
+                "Iasis can't identify a single device on this port. Check for a USB hub or duplicate device identities."
             }
             Self::HostComputer => "This port is connected to the computer running Iasis.",
             Self::DifferentDevice => "USB device connected. Apple DFU signalling is unavailable.",
@@ -98,45 +98,43 @@ pub enum Outcome {
 impl Outcome {
     pub fn description(self) -> &'static str {
         match self {
-            Self::Dfu => "DFU enumerated.",
+            Self::Dfu => "The host detected the device in DFU.",
             Self::DfuAfterReattach => {
-                "The port reattached. The pre-command identity could not be matched."
+                "A device reconnected in DFU. Iasis couldn't match it to the original device."
             }
             Self::DebugUsb => {
                 "Apple Debug USB detected. Check the mode in Finder or Apple Configurator."
             }
-            Self::PortDfu => "Port DFU enumerated. Wait for ordinary DFU.",
-            Self::Recovery => "The target enumerated in recovery mode.",
+            Self::PortDfu => "The device is in Port DFU. Wait for it to switch to DFU.",
+            Self::Recovery => "The host detected the device in recovery.",
             Self::StillBooted => {
-                "The target is still booted. Use its manual DFU procedure if the cable or target does not support this signal."
+                "The device is still running. If the device or cable doesn't support a DFU request, put the device in DFU manually."
             }
-            Self::StillEnumerated => {
-                "A USB interface in the same mode is still visible. DFU entry was not observed."
-            }
+            Self::StillEnumerated => "The USB mode hasn't changed. The host hasn't detected DFU.",
             Self::UsbDisappeared => {
-                "USB enumeration disappeared after the PD acknowledgement. The target port still has power. Check the data cable."
+                "The device acknowledged the request, then disconnected from USB. The port still has power. Check the data cable."
             }
             Self::CheckMacAfterReattach => {
-                "The attachment changed after the Mac acknowledged the signal. This port now has power and no USB enumeration. If the same Mac is connected, check its DFU socket and the data cable."
+                "The connection changed after the Mac acknowledged the request. The port still has power but no data link. If the same Mac is connected, check its DFU port and data cable."
             }
             Self::CheckMacSocket => {
-                "The Mac disappeared from USB after the PD acknowledgement. The target port still has power. Check the model's DFU socket and the USB data cable."
+                "The Mac acknowledged the request, then disconnected from USB. The port still has power. Check the Mac's DFU port and data cable."
             }
-            Self::NoDfuObserved => "No DFU entry observed.",
+            Self::NoDfuObserved => "The host hasn't detected a device in DFU.",
             Self::HubRestarted => {
-                "The controller restarted during observation. Inspect the current target before retrying."
+                "The hub restarted. Check which device is connected before trying again."
             }
             Self::AttachmentChanged => {
-                "The physical attachment generation changed. Inspect the current target before retrying."
+                "The USB-C connection changed. Check which device is connected before trying again."
             }
             Self::IdentityChanged => {
-                "The original ECID moved or the observed ECID changed. Inspect the connected targets."
+                "The device moved to another port or its ECID changed. Check which devices are connected."
             }
             Self::TargetUnclear => {
-                "USB enumeration no longer identifies one direct Apple target on this connector."
+                "The host can no longer identify a single Apple device on this port."
             }
             Self::IdentityUnverified => {
-                "The USB mode is visible, but the original ECID could not be matched."
+                "The host detected the USB mode but couldn't match the device to its original ECID."
             }
         }
     }
@@ -150,7 +148,6 @@ pub struct Assessment {
     pub usb_mode: Option<AppleMode>,
     pub ecid: Option<u64>,
     pub signal: Signal,
-    /// The hub takes a command for the port now.
     #[serde(skip)]
     ready: bool,
     pub port_state: PortState,
@@ -161,8 +158,7 @@ pub struct Assessment {
 }
 
 impl Assessment {
-    /// What can be done with the target now, by what its port takes and
-    /// what the host lacks to restore a target from each mode.
+    /// Combine port capabilities with the host prerequisites for each restore path.
     pub(crate) fn actions(
         &self,
         port: &PortStatus,
@@ -170,9 +166,7 @@ impl Assessment {
     ) -> Actions {
         let refused = |signal: Signal| Err(self.reason(signal));
         let hub = dfu_signal(port);
-        // A target not in DFU whose port the hub would signal: one ready for
-        // it, one in recovery, and a restore OS that a finished or failed
-        // restore left on an idle port.
+        // Include an idle restore OS left on USB after an interrupted job.
         let wants_dfu = match self.signal {
             Signal::Available | Signal::AlreadyRecovery | Signal::Recoverable => true,
             Signal::Restoring => self.usb_mode == Some(AppleMode::Restore) && !port.restoring(),
@@ -202,13 +196,12 @@ impl Assessment {
                 refused(Signal::Settling)
             }
             _ if !port.offers(PortAction::Reboot) => {
-                Err("The target takes no reboot signal on this connection.".into())
+                Err("The device doesn't support a restart request on this connection.".into())
             }
             _ => Ok(()),
         };
-        // How a restore starts, and the mode the host restores it from.
-        // A target the hub can signal starts from DFU: one a failed restore
-        // left in recovery, past its iBEC, is not restored from there.
+        // Prefer DFU when the port can signal it. A failed install can leave recovery past
+        // iBEC.
         let path = match self.signal {
             Signal::AlreadyDfu if self.ecid.is_some() => Ok((
                 RestoreAccess::InDfu,
@@ -224,7 +217,7 @@ impl Assessment {
                 Ok((RestoreAccess::EnterRecovery, AppleMode::Booted))
             }
             Signal::AlreadyDfu | Signal::AlreadyRecovery | Signal::Recoverable => {
-                Err("The target's ECID is not known yet.".into())
+                Err("Iasis hasn't identified the device's ECID yet.".into())
             }
             signal => Err(self.reason(signal)),
         };
@@ -241,7 +234,6 @@ impl Assessment {
         }
     }
 
-    /// Why `signal` stops an action, with the fault the port names.
     fn reason(&self, signal: Signal) -> String {
         match (signal, self.port_error) {
             (Signal::Fault, Some(error)) => format!("Port fault ({error:?})."),
@@ -249,8 +241,7 @@ impl Assessment {
         }
     }
 
-    /// After a command, the connector's USB names no one Apple target, as
-    /// for a moment while a target behind Debug USB restarts into DFU.
+    /// A device behind Debug USB may disappear briefly on its way into DFU.
     pub fn unclear(&self) -> bool {
         self.outcome == Some(Outcome::TargetUnclear) && self.signal != Signal::DifferentDevice
     }
@@ -287,7 +278,7 @@ impl Assessment {
         if let Some(outcome) = self.outcome {
             if outcome == Outcome::Dfu {
                 if self.prior_ecid.is_none() {
-                    parts.push("No pre-signal ECID was available for comparison.".into());
+                    parts.push("The device's ECID was unknown before the request.".into());
                 }
             } else {
                 parts.push(outcome.description().into());
@@ -297,16 +288,12 @@ impl Assessment {
     }
 }
 
-/// What can be done with a port's target now: the one answer the view, the
-/// jobs and the agent's commands take. Each action is offered, or refused
-/// with the reason.
+/// Available actions and refusal reasons shared by the UI and command handlers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Actions {
     pub dfu: Result<(), String>,
     pub reboot: Result<(), String>,
-    /// How a restore starts.
     pub restore: Result<RestoreAccess, String>,
-    /// What the host lacks to restore the target, when that refuses it.
     pub needs: Option<Prerequisite>,
 }
 
@@ -359,8 +346,7 @@ fn is_mac(device: &UsbDevice) -> bool {
     device.product.as_deref().is_some_and(mac_name)
 }
 
-/// Whether the hub can send DFU to the port's target, by its attachment and
-/// the debug actions the target lists; why not where it cannot.
+/// Require an attachment that advertises both the DFU action and the USB path for it.
 fn dfu_signal(p: &PortStatus) -> Signal {
     if p.state != PortState::Contract {
         Signal::NoPdContract
@@ -622,8 +608,7 @@ mod tests {
             reason: "Restart usbmuxd.".into(),
         }
     }
-    /// How a restore starts where the host restores from the modes it
-    /// `supports`.
+    /// Select an entry path the restore engine can use.
     fn access(
         seen: &Assessment,
         port: &PortStatus,
@@ -726,8 +711,7 @@ mod tests {
         mac.apple.as_mut().unwrap().hardware = Some((0x8103, 0x26));
         s.ports[0].devices = vec![mac];
         assert_eq!(report(&st, &s, None).signal, Signal::Available);
-        // A target behind Debug USB whose mode is unknown, running or asleep,
-        // is restored from the DFU the hub sends.
+        // A Debug USB connection alone does not establish that the device has entered DFU.
         s.ports[0].devices = vec![apple(AppleMode::Kis, 0x1881, None)];
         assert_eq!(
             access(&report(&st, &s, None), &st.ports[0], |_| true),
@@ -841,11 +825,9 @@ mod tests {
         st.ports[0].state = PortState::Unattached;
         assert_eq!(report(&st, &s, None).signal, Signal::NoAttachment);
         st.ports[0].state = PortState::WaitingPower;
-        // A USB 2 host's default allowance leaves no current for targets.
         st.supply = Supply::Off;
         st.host_allowance_ma = 500;
         assert_eq!(report(&st, &s, None).signal, Signal::NoTargetPower);
-        // A brick whose budget is spent.
         st.supply = Supply::Brick;
         st.charging_budget_mw = 60_000;
         assert_eq!(report(&st, &s, None).signal, Signal::WaitingPower);
@@ -875,7 +857,6 @@ mod tests {
         st.ports[0].state = PortState::Ready;
         let mut usb = snapshot();
         for (mode, ecid, supports, expected) in [
-            // A running iPhone or iPad without PD, through recovery.
             (
                 AppleMode::Booted,
                 Some(42),
@@ -934,7 +915,6 @@ mod tests {
         assert_eq!(report(&st, &usb, None).signal, Signal::NotDfuPort);
         st.ports[0].debug_actions = DebugActions::Silent;
         assert_eq!(report(&st, &usb, None).signal, Signal::NoDebug);
-        // DFU USB present, but the DFU command is absent.
         st.ports[0].debug_actions =
             DebugActions::Listed([0x0606, 0x0105, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         assert_eq!(report(&st, &usb, None).signal, Signal::NotOffered);
@@ -942,8 +922,8 @@ mod tests {
 
     #[test]
     fn a_macs_other_port_is_not_ready_for_dfu() {
-        // What an M1 MacBook Air lists on the port that is not its DFU port,
-        // then an M5 or a MacBook Neo, which list DFU there too.
+        // The M1's other connector omits the DFU action. The M5 and Neo can advertise it
+        // there without providing DFU USB.
         let mut st = status();
         for list in [
             [0x0105, 0x0303, 0x0803, 0x0809, 0x0103, 0, 0, 0, 0, 0, 0, 0],
@@ -960,7 +940,7 @@ mod tests {
     fn an_iphone_or_ipad_restores_through_recovery_and_a_mac_through_dfu() {
         let mut st = status();
         let mut usb = snapshot();
-        // A Lightning iPad: a contract through its cable, no Apple debug.
+        // A Lightning cable may negotiate PD without exposing Apple debug actions.
         st.ports[0].debug_actions = DebugActions::Silent;
         usb.ports[0]
             .devices
@@ -972,12 +952,10 @@ mod tests {
             access(&running, &st.ports[0], |_| true),
             RestoreAccess::EnterRecovery
         );
-        // Where the host's usbmuxd cannot reach a running device.
         assert_eq!(
             access(&running, &st.ports[0], |mode| mode != AppleMode::Booted),
             RestoreAccess::Unavailable
         );
-        // The same iPad in recovery.
         st.ports[0].state = PortState::Ready;
         usb.ports[0].devices = vec![apple(AppleMode::Recovery, 0x1281, Some(42))];
         usb.ports[0].devices[0].apple.as_mut().unwrap().hardware = Some((0x8030, 0x18));
@@ -987,7 +965,6 @@ mod tests {
             access(&recovery, &st.ports[0], |_| true),
             RestoreAccess::InRecovery
         );
-        // A target in recovery whose port takes DFU goes to DFU, Mac or not.
         let mut signallable = st;
         signallable.ports[0].state = PortState::Contract;
         signallable.ports[0].debug_actions = status().ports[0].debug_actions;
@@ -999,7 +976,6 @@ mod tests {
             ),
             RestoreAccess::EnterDfu
         );
-        // A running Mac takes the DFU path.
         usb.ports[0].devices = vec![apple(AppleMode::Booted, 0x1905, Some(42))];
         usb.ports[0].devices[0].apple.as_mut().unwrap().model = Some("Mac15,8".to_owned());
         assert_ne!(report(&st, &usb, None).signal, Signal::Recoverable);
@@ -1011,12 +987,10 @@ mod tests {
         st.ports[0].restore = None;
         let mut usb = snapshot();
         let none = |_| None;
-        // A restore OS a failed restore left on an idle port takes DFU too.
         usb.ports[0].devices = vec![apple(AppleMode::Restore, 0x12ac, Some(42))];
         let left = report(&st, &usb, None).actions(&st.ports[0], none);
         assert_eq!(left.dfu, Ok(()));
         assert_eq!(left.restore, Ok(RestoreAccess::EnterDfu));
-        // Not while the hub reports a restore on it.
         st.ports[0].restore = Some(iasis_protocol::RestoreStatus {
             ecid: 42,
             phase: iasis_protocol::RestorePhase::Running,
@@ -1026,15 +1000,14 @@ mod tests {
         assert!(running.dfu.is_err() && running.reboot.is_err() && running.restore.is_err());
         st.ports[0].restore = None;
 
-        // A Lightning iPhone: no DFU or reboot signal, a restore through
-        // recovery, and, where the host lacks what that needs, the reason.
+        // Lightning uses host-initiated recovery and needs a working usbmux service.
         st.ports[0].debug_actions = DebugActions::Silent;
         usb.ports[0].devices = vec![apple(AppleMode::Booted, 0x12a8, Some(42))];
         let iphone = report(&st, &usb, None).actions(&st.ports[0], none);
         assert_eq!(iphone.dfu, Err(Signal::NoDebug.description().into()));
         assert_eq!(
             iphone.reboot,
-            Err("The target takes no reboot signal on this connection.".into())
+            Err("The device doesn't support a restart request on this connection.".into())
         );
         assert_eq!(iphone.restore, Ok(RestoreAccess::EnterRecovery));
         assert_eq!(iphone.needs, None);
@@ -1043,7 +1016,6 @@ mod tests {
         assert_eq!(without.restore, Err("Restart usbmuxd.".into()));
         assert_eq!(without.needs, Some(lacking()));
 
-        // A target in DFU, where the host's usbmuxd stalls for every mode.
         st.ports[0].debug_actions = status().ports[0].debug_actions;
         usb.ports[0].devices = vec![apple(AppleMode::Dfu, 0x1227, Some(42))];
         let dfu = report(&st, &usb, None).actions(&st.ports[0], |_| Some(lacking()));
@@ -1052,7 +1024,7 @@ mod tests {
         assert_eq!(dfu.needs, Some(lacking()));
         assert!(dfu.restore.is_err());
 
-        // A renegotiating contract holds commands back, not the restore.
+        // PD renegotiation delays signalling until the contract settles.
         usb.ports[0].devices.clear();
         st.ports[0].pd_transition = true;
         let renegotiating = report(&st, &usb, None).actions(&st.ports[0], none);

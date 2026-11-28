@@ -1,11 +1,5 @@
-"""The CM5 side board beside the main board: its populated STEP, the Waveshare CM4-HEATSINK
-envelope, its screw heads, and both boards as one for the CM5 build's
-enclosure.
-
-Side geometry is in the main board's coordinates (board.py). The side board sits left of
-the main board with the rear edges in line and both boards' bottom faces level. Each board
-carries one half of the coplanar right-angle header/socket pair at the facing edge.
-"""
+"""Fit the CM5 carrier to the left of the main board with their rear edges and undersides aligned.
+All assembly positions are in main-board coordinates."""
 
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -30,9 +24,7 @@ STEP = Path(__file__).resolve().parents[4] / "build" / "boards" / "cm5" / "board
 GAP = 1.5  # main board left edge to side board right edge
 
 
-# Waveshare 19623 / CM4-HEATSINK: 55 x 40 x 5 mm body, excluding mounting hardware.
-# Reserve 3 mm between the module PCB and heatsink base. This is a fit allowance;
-# confirm the supplied standoffs and CM5 thermal-pad contact on the physical module.
+# Waveshare CM4-HEATSINK 19623, with 3 mm allowed for mounting above the module PCB.
 COOLER = (55.0, 40.0, 5.0)
 MODULE_TOP, BOSS_H, BOSS_D = 1.5 + 1.24, 3.0, 5.0
 CM5_HOLE_D = 2.7
@@ -61,12 +53,12 @@ class Side:
 
 def assemble(main: Board, step: Path = STEP) -> Side:
     side = load(step)
-    edge = -main.size.X / 2  # main board left edge
+    edge = -main.size.X / 2
     place = Location((edge - GAP - side.size.X / 2, (main.size.Y - side.size.Y) / 2, 0))
 
     holes = side.holes(CM5_HOLE_D)
     if len(holes) != 4:
-        raise ValueError(f"expected the CM5's four {CM5_HOLE_D} mm holes, found {len(holes)}")
+        raise ValueError(f"expected the CM5's 4 {CM5_HOLE_D} mm holes, found {len(holes)}")
     c = sum(holes[1:], holes[0]) / 4
     span = [max(getattr(h, a) for h in holes) - min(getattr(h, a) for h in holes) for a in "XY"]
     fins = COOLER[:2] if span[0] > span[1] else COOLER[1::-1]
@@ -87,9 +79,7 @@ def assemble(main: Board, step: Path = STEP) -> Side:
 
 @dataclass
 class Pair(Board):
-    """Both boards of the CM5 build as one board for the enclosure, centred on their common
-    outline: the main board's references as they are, the side board's prefixed with SIDE,
-    and the cooler and its screw heads as parts."""
+    """Both boards centred on their combined outline. Carrier part references have a SIDE prefix."""
 
     side: Side | None = None
     shift: Location = field(default_factory=Location)  # main board coordinates to these
@@ -97,7 +87,7 @@ class Pair(Board):
 
     @property
     def join_x(self) -> float:
-        """Centre of the gap between the boards, in enclosure coordinates."""
+        """Midpoint between the board edges in enclosure coordinates."""
         assert self.side is not None
         return self.side.body.bounding_box().max.X + GAP / 2 + self.shift.position.X
 
@@ -109,7 +99,7 @@ class Pair(Board):
 
     @property
     def attach(self) -> list[tuple[Path, Location]]:
-        """The side board's STEP in the main board STEP's coordinates."""
+        """Carrier STEP placement relative to the original main-board STEP."""
         assert self.side is not None
         s = self.side
         return [(s.board.step, self.origin.inverse() * self.shift * s.place * s.board.origin)]

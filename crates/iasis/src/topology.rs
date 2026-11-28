@@ -59,7 +59,6 @@ fn usb_speed(speed: Option<nusb::Speed>) -> Speed {
     }
 }
 
-/// One USB device on the host, as one enumeration of it.
 #[derive(Clone, Debug, Serialize)]
 pub struct UsbDevice {
     pub topology: Topology,
@@ -71,16 +70,13 @@ pub struct UsbDevice {
     pub apple: Option<AppleDevice>,
     #[serde(skip)]
     pub attachment: Attachment,
-    /// What the host lists for the device, to open it by. A device a tunnel
-    /// presents has none.
+    /// Synthetic tunnel devices have no OS handle to open.
     #[serde(skip)]
     pub info: Option<DeviceInfo>,
 }
 
-/// One enumeration of a USB device, which the next enumeration at the same
-/// place, as when a target changes mode, does not share: the host's registry
-/// entry on macOS, and elsewhere the bus, the address and the ports, since an
-/// address is reused.
+/// USB addresses are reused. Include the bus and path, or use the IOKit registry entry, to
+/// distinguish enumerations.
 #[derive(Clone, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct Attachment {
     #[cfg(target_os = "macos")]
@@ -107,8 +103,6 @@ impl Attachment {
         }
     }
 
-    /// A device presented on `topology` under `address`, which the host does
-    /// not list.
     #[cfg(any(target_os = "linux", all(test, not(target_os = "macos"))))]
     pub(crate) fn presented(topology: &Topology, address: u8) -> Self {
         Self {
@@ -128,7 +122,6 @@ impl Attachment {
         self.address
     }
 
-    /// The attachment as a number, for another process to find it by.
     #[cfg(target_os = "linux")]
     pub fn id(&self) -> Option<u64> {
         linux_usb_id(self.bus.parse().ok()?, self.address, &self.ports)
@@ -136,8 +129,7 @@ impl Attachment {
 }
 
 impl UsbDevice {
-    /// A product descriptor that names the device or its family. Apple also uses
-    /// product descriptors to name its recovery and debug transports.
+    /// Apple uses product strings for both hardware families and recovery transports.
     pub(crate) fn product_name(&self) -> Option<&str> {
         let name = self.product.as_deref()?.trim();
         if self.apple.is_none() {
@@ -204,11 +196,8 @@ pub struct PortDevices {
 }
 
 impl PortDevices {
-    /// The connector's target: its one device when that is directly on the
-    /// connector, or the target an Apple Debug USB device there carries.
-    /// Hosts present what a target sends through Debug USB as devices one
-    /// tier below it, and a restore OS appears there and directly on the
-    /// SuperSpeed link at once, with one serial. The direct one is preferred.
+    /// Prefer the direct SuperSpeed path when the same serial also appears underneath Apple
+    /// Debug USB.
     pub fn target(&self) -> Option<&UsbDevice> {
         self.target_index().map(|index| &self.devices[index])
     }
@@ -259,13 +248,11 @@ impl PortDevices {
 #[derive(Clone, Debug, Serialize)]
 pub struct Snapshot {
     pub hub: Topology,
-    /// Negotiated speed of the hub's upstream USB connection.
     pub upstream_mbps: Option<u16>,
     pub ports: [PortDevices; PORT_COUNT],
 }
 
 impl Snapshot {
-    /// The connectors with nothing known to be on them.
     pub(crate) fn vacant(management: &Topology) -> Self {
         let mut hub = management.clone();
         hub.port_chain.pop();
@@ -285,12 +272,10 @@ impl Snapshot {
         }
     }
 
-    /// The target on `port`: see [`PortDevices::target`].
     pub fn target(&self, port: Port) -> Option<&UsbDevice> {
         self.ports[port.index()].target()
     }
 
-    /// Whether a device on another connector carries this ECID.
     pub(crate) fn ecid_elsewhere(&self, port: Port, ecid: u64) -> bool {
         self.ports
             .iter()
@@ -299,7 +284,6 @@ impl Snapshot {
             .any(|device| device.apple.as_ref().and_then(AppleDevice::ecid) == Some(ecid))
     }
 
-    /// Read identity information for the mapped Apple devices.
     pub fn query_identities(&mut self) {
         self.query_port_identities(u8::MAX);
     }
@@ -313,7 +297,7 @@ impl Snapshot {
     }
 }
 
-/// Map USB2 descendants to the first connector below the Iasis hub.
+/// Match the first port below this hub to its physical connector.
 pub fn physical_port(management: &Topology, device: &Topology) -> Result<Option<Port>, Error> {
     let hub = hub_path(management)?;
     if device.bus != management.bus || device.port_chain.contains(&0) {
@@ -326,15 +310,12 @@ pub fn physical_port(management: &Topology, device: &Topology) -> Result<Option<
         .and_then(|port| Port::try_from(*port).ok()))
 }
 
-/// Enumerate the host's USB devices now and place them on the connectors.
 pub fn discover(management: &Topology) -> Result<Snapshot, Error> {
     locate(management, nusb::list_devices().wait()?.collect())
 }
 
-/// Place USB devices on the connectors from their cached descriptors and what
-/// the host reports about its ports and hubs. SuperSpeed locations stay
-/// unassigned unless that evidence identifies the USB hub's SuperSpeed
-/// function without contradiction.
+/// Leave SuperSpeed paths unassigned when the host's companion link and container IDs
+/// disagree.
 pub fn locate(management: &Topology, devices: Vec<DeviceInfo>) -> Result<Snapshot, Error> {
     hub_path(management)?;
     #[cfg(target_os = "linux")]
@@ -372,13 +353,10 @@ fn hub_path(management: &Topology) -> Result<&[u8], Error> {
 /// The hub's Microchip USB7206: its USB 2 and SuperSpeed hub functions.
 const USB2_HUB: (u16, u16) = (0x0424, 0x4206);
 const SUPERSPEED_HUB: (u16, u16) = (0x0424, 0x7206);
-/// Apple Debug USB.
 const DEBUG_USB: (u16, u16) = (restorekit::device::APPLE_VID, restorekit::device::KIS_PID);
 
-/// What the host reports about its USB ports and hubs.
 #[derive(Debug, Default)]
 struct Host {
-    /// Ports with the host's own USB 2/SuperSpeed companion links.
     ports: Vec<HostPort>,
     /// Hub Container IDs from their BOS descriptors.
     containers: Vec<(Topology, [u8; 16])>,
@@ -400,7 +378,6 @@ struct HostPort {
     peer: Option<String>,
 }
 
-/// The host's reciprocal companion link for the port at `port`.
 fn companion(port: &Topology, records: &[HostPort]) -> Companion {
     let candidates: Vec<_> = records
         .iter()
@@ -431,9 +408,8 @@ fn companion(port: &Topology, records: &[HostPort]) -> Companion {
     }
 }
 
-/// The SuperSpeed function of the hub's USB hub, from the host's companion link
-/// for the hub's upstream port or from the Container ID both functions of a
-/// USB 3 hub report (USB 3.2 §11.1). `Ok(None)`: the hub is on USB 2 only.
+/// Match hub functions by the host companion link or the BOS Container ID (USB 3.2 §11.1).
+/// Return `Ok(None)` for a USB 2-only connection.
 fn superspeed_hub<'a>(
     usb2: &UsbDevice,
     devices: &'a [UsbDevice],
@@ -465,7 +441,8 @@ fn superspeed_hub<'a>(
         (Some(a), Some(b)) if a.map(|d| &d.topology) == b.map(|d| &d.topology) => a,
         (Some(found), None) | (None, Some(found)) => found,
         (Some(_), Some(_)) => return Err(Companion::Ambiguous),
-        // Without evidence, the hub is on USB 2 only when no such USB hub is.
+        // Missing companion evidence implies USB 2 only when no matching SuperSpeed hub
+        // exists.
         (None, None) if devices.iter().any(is_superspeed_hub) => {
             return Err(Companion::Unavailable);
         }
@@ -740,7 +717,6 @@ mod tests {
         );
         assert!(second.ports[0].devices.is_empty());
 
-        // The host's own link must agree with the Container ID.
         host.ports = vec![
             HostPort {
                 path: "usb3-port1".into(),
@@ -758,7 +734,6 @@ mod tests {
         assert_eq!(conflict.upstream_mbps, None);
         host.ports.clear();
 
-        // Two USB 2 functions reporting one ID cannot be told apart.
         host.containers[2].1 = a;
         assert_eq!(
             place(&location("003", &[1, 6]), &host).ports[0].superspeed,
@@ -794,11 +769,9 @@ mod tests {
         let snapshot = place(vec![usb2.clone(), usb3.clone(), target.clone()], &host);
         assert_eq!(snapshot.ports[0].devices.len(), 1);
         assert_eq!(snapshot.upstream_mbps, Some(10000));
-        // An empty companion port: the hub is on USB 2 only.
         let usb2_only = place(vec![usb2.clone(), target.clone()], &host);
         assert_eq!(usb2_only.upstream_mbps, Some(480));
         assert_eq!(usb2_only.ports[0].superspeed, Companion::Unavailable);
-        // A one-way link, or another device at the companion port, maps nothing.
         let one_way = Host {
             ports: vec![host.ports[0].clone()],
             containers: Vec::new(),

@@ -12,7 +12,7 @@ struct ReleasePicker: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TextField("Search", text: $search, prompt: Text("Search Models"))
+            TextField("Search Models", text: $search, prompt: Text("Search by name or model identifier"))
                 .textFieldStyle(.roundedBorder)
                 .padding(12)
             Divider()
@@ -92,7 +92,7 @@ struct ReleasePicker: View {
                 }
             }
         case .success:
-            ContentUnavailableView("No Signed Releases", systemImage: "signature", description: Text("Apple signs no release for this model."))
+            ContentUnavailableView("No Signed Releases", systemImage: "signature", description: Text("The catalog lists no signed releases for this model."))
         case let .failure(error):
             ContentUnavailableView("Releases Unavailable", systemImage: "wifi.exclamationmark", description: Text(error.localizedDescription))
         case nil where device == nil:

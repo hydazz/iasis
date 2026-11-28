@@ -14,9 +14,8 @@ use embassy_futures::yield_now;
 
 use crate::bus::SharedIo;
 
-/// Display bytes per I²C transaction. The port controllers share this bus and
-/// a target waits about 25 ms for the answer to a PD request, so the display
-/// never holds the bus for long: 33 bytes take under a millisecond.
+/// Each screen transfer takes under 1 ms at 400 kHz. A PD request on the same bus needs an
+/// answer in about 25 ms.
 const CHUNK: usize = 32;
 
 pub struct Oled {
@@ -36,8 +35,6 @@ impl Oled {
         }
     }
 
-    /// Draw and send one page. The bus is taken for one short transfer at a
-    /// time, never across drawing.
     pub async fn tick(&mut self, io: &SharedIo, status: &Status, button: &Button, now: u64) {
         if io.lock().await.bus.faulted() {
             self.offline(now);
@@ -73,13 +70,12 @@ impl Oled {
                 page(io, address, index, self.frame.as_ref().unwrap()).await
             }
         } else {
-            // The Adafruit 938 defaults to 0x3d; its address jumper selects 0x3c.
+            // The Adafruit 938 defaults to 0x3d. Its address jumper selects 0x3c.
             for address in [0x3d, 0x3c] {
                 if init(io, address).await.is_ok() {
                     self.address = Some(address);
                     break;
                 }
-                // A timeout resets/deselects the mux and quarantines this branch.
                 if io.lock().await.bus.select(Some(7)).await.is_err() {
                     break;
                 }
@@ -118,8 +114,7 @@ async fn init(io: &SharedIo, address: u8) -> Result<(), DisplayError> {
 }
 
 async fn page(io: &SharedIo, address: u8, page: u8, view: &View) -> Result<(), DisplayError> {
-    // The driver supplies SSD1306 packing and commands; clipping limits flush
-    // to 128 data bytes.
+    // Clip the draw to 1 SSD1306 page so flush sends at most 128 data bytes.
     let mut driver = Ssd1306Async::new(
         Transport { io, address },
         DisplaySize128x64,
@@ -159,7 +154,7 @@ impl Transport<'_> {
                     .await
                     .map_err(|_| DisplayError::BusWriteError)?;
             }
-            // A port task waiting for the bus takes it before the next chunk.
+            // Yield between chunks so a waiting port can use the bus.
             yield_now().await;
         }
         Ok(())

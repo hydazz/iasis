@@ -83,7 +83,7 @@ windows-sys = { version = "0.61", features = [
 maintainer = "hydazz <hydazz@users.noreply.github.com>"
 copyright = "hydazz"
 license-file = ["../../LICENSE", "0"]
-extended-description = "The iasis CLI and the iasisd agent. The console user and members of the iasis group can use the agent."
+extended-description = "Control Iasis USB-C hubs and restore attached Apple devices from the command line. Includes the iasisd system service."
 section = "utils"
 depends = "$auto, udev, usbmuxd, systemd | systemd-standalone-sysusers | systemd-sysusers"
 recommends = "polkitd"

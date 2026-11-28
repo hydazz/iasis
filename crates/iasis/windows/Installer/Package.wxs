@@ -13,13 +13,11 @@
         <Directory Id="BINFOLDER" Name="bin" />
       </Directory>
     </StandardDirectory>
-    <!-- The agent's state and cache. Users may read the cache; the agent
-         keeps its state to itself and Administrators. -->
     <StandardDirectory Id="CommonAppDataFolder">
       <Directory Id="DATAFOLDER" Name="Iasis" />
     </StandardDirectory>
 
-    <!-- Uninstalling removes the image cache, which an upgrade keeps. -->
+    <!-- Preserve cached IPSWs across upgrades. -->
     <SetProperty
         Id="CACHEFOLDER"
         Value="[CommonAppDataFolder]Iasis\cache"
@@ -37,7 +35,7 @@
         <ServiceInstall
             Name="iasisd"
             DisplayName="Iasis"
-            Description="Attends Iasis hubs and runs the restores they and the Iasis apps ask for."
+            Description="Manages connected Iasis hubs and restores Apple devices."
             Type="ownProcess"
             Start="auto"
             ErrorControl="normal"
@@ -51,13 +49,12 @@
               ResetPeriodInDays="1" />
         </ServiceInstall>
         <ServiceControl Name="iasisd" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
-        <!-- Binding WinUSB to a Mac in restore mode needs an administrator,
-             which the agent's account is not. -->
+        <!-- Binding WinUSB requires more privileges than the host service has. -->
         <ServiceInstall
             Id="WinUsb"
             Name="iasis-winusb"
             DisplayName="Iasis WinUSB"
-            Description="Binds Windows' WinUSB driver to Macs in restore mode while the Iasis service restores them."
+            Description="Loads the WinUSB driver for Macs being restored by Iasis."
             Type="ownProcess"
             Start="auto"
             ErrorControl="normal"
@@ -72,8 +69,7 @@
               ResetPeriodInDays="1" />
         </ServiceInstall>
         <ServiceControl Id="WinUsb" Name="iasis-winusb" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
-        <!-- The agent's event source. Windows' .NET message file shows each
-             event's text as it is. -->
+        <!-- The .NET message file lets Event Viewer display plain text from the agent. -->
         <RegistryKey Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\EventLog\Application\Iasis">
           <RegistryValue Name="EventMessageFile" Type="expandable" Value="%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319\EventLogMessages.dll" />
           <RegistryValue Name="TypesSupported" Type="integer" Value="7" />

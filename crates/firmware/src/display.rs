@@ -1,4 +1,4 @@
-//! Status rendering for the 128×64 OLED.
+//! Status and button feedback on the 128×64 screen.
 
 use core::fmt::Write;
 
@@ -26,8 +26,7 @@ pub const FRAME_MS: u64 = 200;
 const ON: BinaryColor = BinaryColor::On;
 const OFF: BinaryColor = BinaryColor::Off;
 
-// Menubar glyphs are nine rows high and drawn on rows 1 to 9, which leaves
-// the bar's outer pixels lit around them.
+// Leave a lit pixel above and below each icon in the title bar.
 const NETWORK: &[&str] = &[
     "...###...",
     "...#.#...",
@@ -71,32 +70,27 @@ enum Indicator {
 }
 
 pub struct View {
-    /// When the next frame is due.
     pub due: u64,
-    /// The Easter egg frame, which takes the whole screen.
     pub egg: Option<u64>,
-    /// Highlighted ports.
     pub ports: u8,
-    /// Highlighted ports a hold reaches, drawn filled; the rest are outlined.
+    /// Fill selected ports that accept the current gesture. Outline the others.
     pub targets: u8,
     pub connected: bool,
     internet_sharing: bool,
     name: iasis_protocol::HubName,
     brick: bool,
     face: Face,
-    /// Bars beside each port number: one for a USB 2 link, two for USB 3.
+    /// USB link speed in bars (1 for USB 2, 2 for USB 3).
     bars: [u8; 5],
     columns: [(&'static str, Indicator); 5],
-    /// The actions a hold steps through and the one a release would send.
     pub held: Option<(Vec<Gesture, 3>, Gesture)>,
-    /// Measured connector voltage beneath each port.
     pub cells: [String<4>; 5],
     pub lines: [String<32>; 2],
 }
 
 impl View {
-    /// SSD1306 pages are eight pixels high. The menubar and port highlights
-    /// share page 1; the lower workspace starts on page 5.
+    /// SSD1306 pages span 8 rows. The title bar and highlights share page 1. Details start
+    /// on page 5.
     pub fn changed_pages(&self, previous: Option<&Self>) -> u8 {
         let Some(old) = previous else { return 0xff };
         if self.egg != old.egg {
@@ -131,9 +125,6 @@ impl View {
     }
 }
 
-/// The lower workspace shows, in priority order: a hub fault, restore
-/// confirmation, the held action, the selected port's fault or job, button
-/// feedback, then readings for the selected port or the whole hub.
 pub fn view(status: &Status, button: &Button, now: u64) -> View {
     let ports = button.marked(status, now);
     let acting = button.armed().is_some() || button.held(now).is_some();
@@ -174,7 +165,6 @@ pub fn view(status: &Status, button: &Button, now: u64) -> View {
     };
     let egg = button.egg(now);
     let mut view = View {
-        // An Easter egg frame is drawn as it starts, so none is skipped.
         due: now + egg.map_or(FRAME_MS, |played| egg::FRAME_MS - played % egg::FRAME_MS),
         name: status.settings.name,
         egg: egg.map(|played| played / egg::FRAME_MS),
@@ -204,13 +194,13 @@ pub fn view(status: &Status, button: &Button, now: u64) -> View {
     } else if status.brick_input_fault {
         view.lines = pair("Power fault", "Targets off");
     } else if button.armed().is_some() {
-        view.lines = pair("Erase", "Hold 3s");
+        view.lines = pair("Hold 3s to erase", "Tap to cancel");
     } else if button.hold_ms(now).is_some()
         && selected.is_some_and(|port| {
             port.dfu_on_another_port() && port.error.is_none() && !port.restoring()
         })
     {
-        view.lines = pair("Not in DFU port", "");
+        view.lines = pair("Use target's DFU port", "");
         view.held = button.held(now).map(|action| (button.actions(), action));
     } else if let Some(action) = button.held(now) {
         view.held = Some((button.actions(), action));
@@ -276,7 +266,7 @@ pub fn label(port: &PortStatus) -> &'static str {
         return "IMG";
     }
     if matches!(port.state, PortState::Ready | PortState::Contract) {
-        // What a host sees comes before what the hub asked for.
+        // Prefer USB enumeration to an unconfirmed PD command.
         match port.observed.map(|seen| seen.usb) {
             Some(Usb::Apple(AppleMode::Dfu | AppleMode::KisDfu)) => return "DFU",
             Some(Usb::Apple(AppleMode::Recovery)) => return "REC",
@@ -365,7 +355,7 @@ fn details(status: &Status, port: &PortStatus) -> [String<32>; 2] {
                 lines
             }
             RestorePhase::Reported => pair("Done", ""),
-            RestorePhase::Unconfirmed => pair("Host lost", "Check host"),
+            RestorePhase::Unconfirmed => pair("Outcome unknown", "Check host"),
             RestorePhase::Failed => pair("Install failed", "Check host"),
         };
     }
@@ -379,11 +369,11 @@ fn details(status: &Status, port: &PortStatus) -> [String<32>; 2] {
         if let Some(error) = status.upstream_error {
             lines[1].push_str(error.text()).unwrap();
         } else if status.supply == Supply::Brick {
-            lines[1].push_str("Brick budget full").unwrap();
+            lines[1].push_str("Charging power in use").unwrap();
         } else if status.host_allowance_ma == 0 {
-            lines[1].push_str("Connect power").unwrap();
+            lines[1].push_str("Connect power supply").unwrap();
         } else {
-            write!(lines[1], "Host budget {}mA", status.host_allowance_ma).unwrap();
+            write!(lines[1], "Host offers {}mA", status.host_allowance_ma).unwrap();
         }
         return lines;
     }
@@ -393,7 +383,6 @@ fn details(status: &Status, port: &PortStatus) -> [String<32>; 2] {
     {
         return match request.action {
             PortAction::Reboot => pair("Reboot sent", ""),
-            // Only a host can see the target's DFU.
             _ if status.host.is_some() => pair("DFU sent", "Waiting for USB"),
             _ => pair("DFU sent", "No host to confirm"),
         };
@@ -406,9 +395,9 @@ fn details(status: &Status, port: &PortStatus) -> [String<32>; 2] {
                 CommandError::StaleAttachment => "Attachment changed",
                 CommandError::NotReady => "Target not ready",
                 CommandError::Busy => "Target busy",
-                CommandError::Hardware => "Command HW error",
+                CommandError::Hardware => "Hardware error",
                 CommandError::Transmission => "Signal failed",
-                CommandError::Unsupported => "Target lacks action",
+                CommandError::Unsupported => "Action unsupported",
             },
             _ => "",
         }
@@ -422,9 +411,6 @@ fn watts(milliwatts: u32) -> u32 {
     (milliwatts + 500) / 1000
 }
 
-/// Connector readings and the negotiated contract or default USB allowance.
-/// Host power charges nothing; its 0 mA contract only carries Apple
-/// signalling.
 fn readings(port: &PortStatus) -> [String<32>; 2] {
     if !port.occupied() {
         return pair("No target", "");
@@ -465,7 +451,6 @@ fn readings(port: &PortStatus) -> [String<32>; 2] {
     lines
 }
 
-/// The line beneath the five connector voltages.
 fn overview(status: &Status) -> String<32> {
     let mut line = String::new();
     if status.supply != Supply::Brick
@@ -473,7 +458,7 @@ fn overview(status: &Status) -> String<32> {
     {
         line.push_str(error.text()).unwrap();
     } else if status.supply == Supply::Off {
-        line.push_str("USB Power Off").unwrap();
+        line.push_str("Target power off").unwrap();
     } else if let Some(seconds) = status.host.and_then(|host| host.restore_remaining_secs) {
         if seconds < 60 {
             line.push_str("Less than 1 min left").unwrap();
@@ -523,7 +508,6 @@ pub fn draw<D: DrawTarget<Color = BinaryColor>>(
         true,
         OFF,
     )?;
-    // Glyphs pack against the right edge, so an absent one leaves no gap.
     let mut right = 127;
     for (shown, rows) in [
         (view.brick, PLUG),
@@ -539,8 +523,6 @@ pub fn draw<D: DrawTarget<Color = BinaryColor>>(
     for physical in Port::ALL {
         let x = physical.index() as i32 * 26;
         let (value, indicator) = &view.columns[physical.index()];
-        // A highlighted port a hold reaches is filled; any other
-        // highlighted port is outlined.
         let marked = view.ports & (1 << physical.index()) != 0;
         let target_port = view.targets & (1 << physical.index()) != 0;
         if target_port {
@@ -728,7 +710,7 @@ fn face<D: DrawTarget<Color = BinaryColor>>(target: &mut D, face: Face) -> Resul
     let eye = if face == Face::Blink { 4 } else { 3 };
     line(target, (4, eye), (4, 4), OFF)?;
     line(target, (10, eye), (10, 4), OFF)?;
-    // A frown starts a row above a smile, so the nose ends a row higher to clear it.
+    // Raise the nose by 1 pixel to clear the frown.
     let nose = if face == Face::Fault { 4 } else { 5 };
     line(target, (7, 3), (7, nose), OFF)?;
     line(target, (6, nose), (7, nose), OFF)?;
@@ -758,7 +740,7 @@ mod tests {
         pixels
     }
 
-    /// A target on its DFU port, which lists DFU and reboot.
+    /// Example action list from a Mac's DFU port.
     fn contract(mv: u16, ma: u16) -> PortStatus {
         PortStatus {
             enabled: true,
@@ -830,7 +812,6 @@ mod tests {
             ..contract(5000, 0)
         };
         assert_eq!(view(&status, &button, 0).lines[1], "PD 5V 0A (0W)");
-        // Host power funds no charging; its contract only carries signalling.
         status.ports[0] = PortStatus {
             supply: Supply::HostPresence,
             ..contract(5000, 0)
@@ -921,7 +902,6 @@ mod tests {
             restore_remaining_secs: None,
         });
         assert!(view(&status, &button, 0).connected);
-        // The host still sees the running system while the target restarts.
         status.ports[0].observed = seen(AppleMode::Booted);
         assert_eq!(label(&status.ports[0]), "DFU?");
         assert_eq!(
@@ -933,10 +913,8 @@ mod tests {
             assert_eq!(label(&status.ports[0]), "DFU");
             assert_eq!(view(&status, &button, 0).lines, pair("", "PD 9V 3A (27W)"));
         }
-        // DFU a host sees needs no request behind it.
         status.ports[0].request = None;
         assert_eq!(label(&status.ports[0]), "DFU");
-        // The host fetching the target's restore image says how far it is.
         status.ports[0].fetch = Some(43);
         assert_eq!(label(&status.ports[0]), "IMG");
         assert_eq!(
@@ -959,7 +937,7 @@ mod tests {
     #[test]
     fn a_debug_port_without_dfu_keeps_its_power_readings() {
         let mut status = Status::default();
-        // An M1 Mac's other port lists reboot alone; an M5's lists DFU too.
+        // An M1 Mac's other port lists only reboot. An M5 also lists DFU.
         for list in [
             [0x0105, 0x0303, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
             [0x4606, 0x0106, 0x0105, 0, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -978,7 +956,7 @@ mod tests {
     #[test]
     fn a_connector_without_dfu_usb_explains_the_missing_actions_only_on_hold() {
         let mut status = Status::default();
-        // What an M5 Air or a MacBook Neo lists on its other port.
+        // Action list from a non-DFU port on an M5 Air or MacBook Neo.
         status.ports[4] = PortStatus {
             debug_actions: DebugActions::Listed([
                 0x4606, 0x0106, 0x0105, 0x0303, 0x0803, 0x0809, 0x0103, 0, 0, 0, 0, 0,
@@ -992,12 +970,11 @@ mod tests {
             button.sample(&status, None, true, now);
         }
         let held = view(&status, &button, 600);
-        assert_eq!(held.lines[0], "Not in DFU port");
+        assert_eq!(held.lines[0], "Use target's DFU port");
         assert_eq!(held.held.unwrap().1, Gesture::Reboot);
         button.selected = None;
         assert!(view(&status, &button, 600).lines[0].is_empty());
         button.selected = Some(Port::ALL[4]);
-        // The same target on its DFU port.
         status.ports[4].debug_actions =
             DebugActions::Listed([0x4606, 0x0606, 0x0106, 0x0105, 0, 0, 0, 0, 0, 0, 0, 0]);
         let held = view(&status, &button, 600);
@@ -1009,7 +986,6 @@ mod tests {
     fn a_highlighted_target_is_filled_and_any_other_port_outlined() {
         let mut status = Status::default();
         status.ports[0] = contract(9000, 3000);
-        // A sink that never answered PD.
         status.ports[1] = PortStatus {
             state: PortState::Ready,
             allocated_mw: iasis_pd::Contract::USB_DEFAULT.cost_mw(),
@@ -1017,7 +993,7 @@ mod tests {
             ..contract(0, 0)
         };
         status.ports[2].error = Some(PortError::Voltage);
-        // A contract through a cable that hides Apple debug.
+        // A USB-C to Lightning cable can negotiate power without answering Apple debug.
         status.ports[3] = PortStatus {
             debug_actions: DebugActions::Silent,
             ..contract(9000, 2220)
@@ -1030,7 +1006,6 @@ mod tests {
         assert_eq!(label(&status.ports[1]), "ATCH");
         assert_eq!(label(&status.ports[3]), "PD");
         let frame = frame(&view);
-        // The box spans x..x+23 on rows 14..24; column x+2 clears the digit.
         let lit = |port, dx, y| frame.pixel(Point::new(port * 26 + dx, y)) == Some(ON);
         assert!(lit(0, 0, 18) && lit(0, 2, 18));
         for port in [1, 2, 3] {
@@ -1102,7 +1077,6 @@ mod tests {
                 })
             })
         };
-        // Without a brick, USB takes the edge and the network glyph follows it.
         assert!(shows(&status, USB, 118));
         assert!(shows(&status, NETWORK, 107));
         status.supply = Supply::Brick;
@@ -1156,7 +1130,6 @@ mod tests {
         status.ports[0].vbus_mv = Some(9030);
         let button = selecting(0);
         let line = |status: &Status| view(status, &button, 0).lines[0].clone();
-        // Unread or without a link, the hub adds nothing.
         assert_eq!(line(&status), "VBUS 9.03V");
         for (link, text) in [
             (Link::Down, "VBUS 9.03V"),
@@ -1166,7 +1139,6 @@ mod tests {
             status.ports[0].link = Some(link);
             assert_eq!(line(&status), text);
         }
-        // The bars follow the link now, one page of the screen.
         status.ports[0].link = Some(Link::Down);
         let before = view(&status, &button, 0);
         assert_eq!(before.bars, [0; 5]);
@@ -1205,7 +1177,6 @@ mod tests {
             "USB 5V 900mA (5W)"
         );
         let brick = view(&status, &button, 0);
-        // An empty port's residual reading is not shown.
         assert_eq!(brick.cells, ["20V", "9.0V", "", "5.0V", ""]);
         assert_eq!(brick.lines, pair("", "20.1V  60/68W"));
 
@@ -1219,7 +1190,7 @@ mod tests {
         assert_eq!(host.cells, ["", "", "", "", ""]);
         assert_eq!(host.lines[1], "");
         let limited = Status::default();
-        assert_eq!(view(&limited, &button, 0).lines[1], "USB Power Off");
+        assert_eq!(view(&limited, &button, 0).lines[1], "Target power off");
     }
 
     #[test]
@@ -1342,7 +1313,6 @@ mod tests {
                 Gesture::Dfu
             ))
         );
-        // The highlight narrows to the ports the action would reach.
         assert_eq!(held.ports, 1);
         for now in [610, 640] {
             button.sample(&status, None, false, now);
@@ -1369,7 +1339,10 @@ mod tests {
         for port in 0..5 {
             let view = view(&status, &selecting(port), 0);
             assert_eq!(view.ports, 1 << port);
-            assert_eq!(view.lines, pair("Waiting for power", "Connect power"));
+            assert_eq!(
+                view.lines,
+                pair("Waiting for power", "Connect power supply")
+            );
         }
     }
 
@@ -1418,7 +1391,6 @@ mod tests {
         let first = view(&status, &button, 10_010);
         assert_eq!((first.egg, first.due), (Some(0), 10_110));
         assert_eq!(first.changed_pages(Some(&plain)), 0xff);
-        // A frame drawn late is still followed on time.
         let second = view(&status, &button, 10_140);
         assert_eq!((second.egg, second.due), (Some(1), 10_210));
         assert_eq!(second.changed_pages(Some(&first)), 0xff);
@@ -1500,8 +1472,7 @@ mod tests {
         let mut button = selecting(1);
         let pages = RefCell::new(Capture::default());
         let mut previous = None;
-        // Reuse the previous frame's RAM: every byte, including erased pixels,
-        // must be replaced as activity and status content change.
+        // Draw into the previous frame to catch pixels left behind.
         for now in [
             0, 200, 400, 600, 800, 15_000, 17_600, 17_800, 18_000, 18_200,
         ] {
@@ -1511,7 +1482,6 @@ mod tests {
             if now == 17_600 {
                 status = Status::default();
             }
-            // Cover the port detail, the action row and the hub summary.
             match now {
                 15_000 => {
                     status.ports[1].restore = None;
@@ -1537,7 +1507,7 @@ mod tests {
             driver.flush().unwrap();
             if now < 17_600 {
                 let frame = full.borrow();
-                // 37% of the first port's 23-pixel progress bar covers nine pixels.
+                // A 23-pixel bar at 37% fills 9 pixels.
                 let bar_row = &frame.pixels[4 * 128..4 * 128 + 23];
                 for (x, column) in bar_row.iter().enumerate() {
                     assert_eq!(column & (1 << 5) != 0, x < 9);

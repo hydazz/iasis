@@ -1,4 +1,4 @@
-"""Write a cropped KiCad top-view photo beside the board."""
+"""Render a top view of the populated PCB."""
 
 import tempfile
 from pathlib import Path

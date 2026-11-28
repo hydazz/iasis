@@ -1,7 +1,7 @@
 [
   "ok",
   {
-    "error": "the hub has reconnected"
+    "error": "The hub reconnected. Select the devices again."
   },
   {
     "catalog": [
@@ -39,7 +39,7 @@
             "build": "26A100",
             "bytes": 19000000000
           },
-          "problem": "the catalog did not answer"
+          "problem": "The image catalog did not respond"
         }
       },
       {

@@ -1,29 +1,22 @@
 import Foundation
 
-/// The agent, as the app talks to it.
 nonisolated protocol AgentService: Sendable {
-    /// The agent's state, now and each time it changes, until the agent goes
-    /// away.
+    /// Yields the current state immediately, then each change until the connection closes.
     func states() -> AsyncThrowingStream<AgentState, any Error>
 
-    /// Make a request, which either works or throws the agent's reason.
     func send(_ request: AgentRequest) async throws
 
-    /// Every device model the catalog lists.
     func catalog() async throws -> [AgentState.CatalogModel]
 
-    /// The releases Apple signs for a model, newest first.
+    /// Returns signed releases, newest first.
     func releases(of model: String) async throws -> [AgentState.Release]
 
-    /// What a restore would install on each target.
     func plan(_ hubs: [RestoreSelection]) async throws -> [AgentState.Planned]
 
-    /// The host's supervision identity as a PKCS #12 archive in base64,
-    /// protected by this password.
+    /// Returns a base64-encoded, password-protected PKCS #12 archive.
     func exportSupervision(password: String) async throws -> String
 
-    /// Send an IPSW archive to the store, reporting the bytes sent as they
-    /// go. The agent checks the archive before it answers.
+    /// Reports cumulative bytes sent. The agent validates the archive before returning.
     func importImage(_ file: URL, progress: @escaping @Sendable (Int64) -> Void) async throws
 }
 
@@ -39,8 +32,7 @@ nonisolated enum AgentError: LocalizedError {
     }
 }
 
-/// The agent's local socket. Each request and each watch has a connection of
-/// its own, carrying JSON a line at a time.
+/// Each request owns a socket connection, including long-lived watches.
 nonisolated struct AgentClient: AgentService {
     var socket: URL = .applicationSupportDirectory.appending(path: "com.hydaz.Iasis/agent.sock")
 
@@ -110,13 +102,11 @@ nonisolated struct AgentClient: AgentService {
         }
     }
 
-    /// Send a request and the bytes it names, then read its one reply. An
-    /// agent that refuses an upload says why before it closes the connection.
+    /// The agent can reply with an error before it has read the entire upload.
     private func upload(_ request: AgentRequest, from file: FileHandle, progress: (Int64) -> Void) throws -> AgentReply {
         let descriptor = try connect()
         defer { close(descriptor) }
-        // A refusal closes the socket under a write, which must fail rather
-        // than end the app.
+        // Convert a write to a closed socket into an error instead of a SIGPIPE.
         var on: Int32 = 1
         setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
         let message = try request.line()
@@ -143,12 +133,11 @@ nonisolated struct AgentClient: AgentService {
             return answer
         }
         guard sent == request.payload else {
-            throw AgentError.refused("The file ended early.")
+            throw AgentError.refused("The upload ended before the whole image reached the agent.")
         }
         return answer
     }
 
-    /// Write all of `data`, or find that the agent has gone.
     private func write(_ data: Data, to descriptor: Int32) -> Bool {
         data.withUnsafeBytes { buffer in
             var offset = 0
@@ -172,9 +161,7 @@ nonisolated struct AgentClient: AgentService {
         throw AgentError.unavailable
     }
 
-    /// Send a request and deliver each line of the answer as it arrives, on a
-    /// thread of its own: a read waits for as long as the agent has nothing
-    /// to say. `FileHandle.bytes` holds lines back until its buffer fills.
+    /// Read on a dedicated thread. FileHandle.bytes can buffer a complete watch update indefinitely.
     private func lines(answering request: AgentRequest) throws -> AsyncThrowingStream<Data, any Error> {
         let descriptor = try connect()
         let message = try request.line()
@@ -183,7 +170,7 @@ nonisolated struct AgentClient: AgentService {
             throw AgentError.unavailable
         }
         let (lines, continuation) = AsyncThrowingStream.makeStream(of: Data.self)
-        // Ending the stream ends the read, and the thread then closes the socket.
+        // Wake the blocked reader so it can close its own descriptor.
         continuation.onTermination = { _ in shutdown(descriptor, SHUT_RDWR) }
         Thread.detachNewThread {
             defer { close(descriptor) }
@@ -213,7 +200,7 @@ nonisolated struct AgentClient: AgentService {
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
         let path = Array(socket.path(percentEncoded: false).utf8)
-        // The path and its terminator must fit the address.
+        // sun_path also needs room for the null terminator.
         guard path.count < MemoryLayout.size(ofValue: address.sun_path) else {
             close(descriptor)
             throw AgentError.unavailable

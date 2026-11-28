@@ -1076,7 +1076,7 @@
 		)
 		(uuid "e83614eb-963b-4b28-9913-4a7a70f5b862")
 	)
-	(text "VBUS = ADC voltage × 12.024 nominal; calibrate against measured rail voltage. VSYS_SENSE reads HV_CHARGE_SYS on the same scale.\nThe switches are open during reset or loss of 3V3_AON.\nThe 47k resistors limit power-off ADC voltage from switch leakage."
+	(text "VBUS and VSYS_SENSE use the same nominal scale (ADC voltage × 12.024). Calibrate against the measured rail.\nThe switches open on reset or loss of 3V3_AON.\nThe 47k resistors limit ADC voltage from switch leakage when power is off."
 		(exclude_from_sim no)
 		(at 25.4 177.8 0)
 		(effects

@@ -1,6 +1,6 @@
 MEMORY
 {
-  /* The last two 4 KiB sectors hold hub settings. */
+  /* Reserve the last 2 flash sectors (4 KiB each) for hub settings. */
   FLASH : ORIGIN = 0x10000000, LENGTH = 2040K
   RAM   : ORIGIN = 0x20000000, LENGTH = 512K
 }
@@ -20,14 +20,13 @@ SECTIONS
 
 _stext = ALIGN(ADDR(.start_block) + SIZEOF(.start_block), ALIGNOF(.text));
 
-/* The name and version picotool reads, found through .boot_info. */
 SECTIONS
 {
   .note.gnu.build-id : ALIGN(4)
   {
     KEEP(*(.note.gnu.build-id))
   } > FLASH
-  /* ELF note header and padded GNU name precede the SHA-1 descriptor. */
+  /* Skip the ELF note header and padded GNU name to reach the SHA-1 build ID. */
   __iasis_build_id = ADDR(.note.gnu.build-id) + 16;
 
   .bi_entries : ALIGN(4)
