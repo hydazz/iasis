@@ -47,6 +47,9 @@ const LOOK: Duration = Duration::from_secs(1);
 /// drop at the same stage of more than one attempt.
 const RELAUNCHES: u32 = 3;
 
+const BOOTED_UNREACHABLE: &str =
+    "The host cannot reach the booted device. Unlock it or put it in recovery and retry.";
+
 #[derive(Default)]
 pub(crate) struct PortSlot {
     pub run: Option<PortWork>,
@@ -393,7 +396,8 @@ impl Job {
         let mut seen = self.host.changes.count();
         let mut absent = None;
         // The target on its attachment, on a port ready for a command.
-        let (link, status, snapshot) = loop {
+        let mut last = "the port was not ready for a command";
+        loop {
             self.still_here(&mut absent)?;
             if let Ok(link) = self.link()
                 && let Ok((status, mut snapshot)) = link.observe()
@@ -401,39 +405,49 @@ impl Job {
                 && status.ready_mask() & (1 << index) != 0
             {
                 snapshot.query_port_identity(port);
-                break (link, status, snapshot);
+                if let Some(tracker) = self.enter_from(link, status, snapshot)? {
+                    return Ok(tracker);
+                }
+                last = BOOTED_UNREACHABLE;
             }
-            ensure!(
-                Instant::now() < deadline,
-                "port {} was not ready before the deadline",
-                port.number()
-            );
+            ensure!(Instant::now() < deadline, "Port {}: {last}", port.number());
             seen = self
                 .host
                 .changes
                 .wait(seen, Some((Instant::now() + LOOK).min(deadline)));
-        };
+        }
+    }
+
+    /// None while the booted device has enumerated but its recovery transport cannot reach it.
+    fn enter_from(
+        &mut self,
+        link: Arc<Link>,
+        status: Status,
+        snapshot: Snapshot,
+    ) -> Result<Option<TargetTracker>> {
+        let port = self.port;
         let serial = link.hub().serial();
-        let state = &status.ports[index];
+        let state = &status.ports[port.index()];
         let assessment = dfu::assess(serial, port, &status, &snapshot, None);
-        ensure!(
-            !matches!((self.ecid, state.ecid), (Some(ecid), Some(now)) if ecid != now),
-            "another device is there"
-        );
         let engine = &self.host.engine;
         let access = assessment
             .actions(state, crate::native::mux::missing_for)
             .restore
             .map_err(anyhow::Error::msg)?;
+        let expected = self.ecid.or(state.ecid);
+        if let Some(expected) = expected {
+            ensure!(
+                state.ecid.is_none_or(|id| id == expected)
+                    && assessment.ecid.is_none_or(|id| id == expected)
+                    && !snapshot.ecid_elsewhere(port, expected),
+                "the selected device is no longer on port {}",
+                port.number()
+            );
+        }
+        self.ecid = expected.or(assessment.ecid);
         let (attempt, acknowledged, entry, deadline) = match access {
             RestoreAccess::InDfu | RestoreAccess::InRecovery => {
-                let tracker = TargetTracker::pin(serial, &snapshot, port)?;
-                ensure!(
-                    self.ecid.is_none_or(|ecid| ecid == tracker.ecid),
-                    "another device is there"
-                );
-                self.ecid = Some(tracker.ecid);
-                return Ok(tracker);
+                return Ok(Some(TargetTracker::pin(serial, &snapshot, port)?));
             }
             RestoreAccess::EnterDfu => {
                 let result = link.command_for_generation(port, self.generation, PortAction::Dfu)?;
@@ -447,7 +461,9 @@ impl Job {
             }
             RestoreAccess::EnterRecovery => {
                 let ecid = assessment.ecid.with_context(|| assessment.describe())?;
-                engine.enter_recovery(ecid)?;
+                if !engine.request_recovery(ecid)? {
+                    return Ok(None);
+                }
                 log::info!("Port {} entering recovery", port.number());
                 // The target restarts into recovery, which its ECID ties
                 // to the selection.
@@ -479,7 +495,7 @@ impl Job {
                 && let Some(tracker) =
                     self.entered(serial, &status, &snapshot, &attempt, acknowledged, entry)?
             {
-                return Ok(tracker);
+                return Ok(Some(tracker));
             }
             seen = self
                 .host
@@ -554,26 +570,27 @@ impl Job {
     /// starts from and its port is ready, on whatever attachment it is on
     /// then.
     fn launch(&mut self, tracker: &TargetTracker, image: &TargetImage) -> Result<Worker> {
-        let deadline = Instant::now() + ABSENCE;
+        let mut entered = false;
+        let mut deadline = Instant::now() + ABSENCE;
         let mut seen = self.host.changes.count();
         let index = self.port.index();
-        let mut last = "the target was not ready to restore before the deadline".to_owned();
+        let mut last = "the target was not ready to restore before the deadline";
         loop {
             if let Ok(link) = self.link()
                 && let Ok((status, snapshot)) = link.observe()
             {
+                let state = &status.ports[index];
+                let ready =
+                    state.ecid == Some(tracker.ecid) && status.ready_mask() & (1 << index) != 0;
                 match tracker.observe(link.hub().serial(), &snapshot) {
                     Observation::Present { mode } if RestoreEngine::starts_from(mode) => {
-                        let state = &status.ports[index];
-                        if state.ecid == Some(tracker.ecid) {
-                            self.generation = state.generation;
-                        }
                         let model = present(tracker, &snapshot).map(|(_, model)| model);
                         ensure!(
                             model.is_none_or(|model| image.ipsw.restores(&model)),
                             "the image does not restore the target"
                         );
-                        if status.ready_mask() & (1 << index) != 0 {
+                        if ready {
+                            self.generation = state.generation;
                             // The port is the job's from here: nothing else
                             // opens the target's USB while its worker runs.
                             self.hub
@@ -591,7 +608,33 @@ impl Job {
                             }
                             return worker;
                         }
-                        last = "its port was not ready before the deadline".into();
+                        last = "its port was not ready before the deadline";
+                    }
+                    Observation::Present {
+                        mode: AppleMode::Normal,
+                    } => {
+                        ensure!(
+                            !entered,
+                            "The device booted again before the restore started. Put it in DFU or recovery and retry."
+                        );
+                        if ready {
+                            self.generation = state.generation;
+                            if self.enter_from(link, status, snapshot)
+                                .context("Automatic entry failed. Put the device in DFU or recovery on this port and retry")?
+                                .is_some() {
+                                entered = true;
+                                deadline = Instant::now() + ABSENCE;
+                                continue;
+                            }
+                            last = BOOTED_UNREACHABLE;
+                        } else {
+                            last = "The device is booted but its port is not ready. Check the connection and retry.";
+                        }
+                    }
+                    Observation::Ambiguous => {
+                        bail!(
+                            "Multiple devices match the selection. Check the connections and retry."
+                        )
                     }
                     Observation::Replaced { ecid } => {
                         bail!("another device ({ecid:016x}) took the target's place")
@@ -600,7 +643,12 @@ impl Job {
                         bail!("the target moved to port {}", port.number())
                     }
                     Observation::HubChanged => bail!("the hub changed"),
-                    _ => last = "the target left DFU or recovery".into(),
+                    Observation::IdentityMissing { .. } => {
+                        last = "The device identity could not be verified. Reconnect it and retry.";
+                    }
+                    _ => {
+                        last = "The selected device is unavailable. Put it in DFU or recovery on this port and retry."
+                    }
                 }
             }
             ensure!(Instant::now() < deadline, "{last}");
