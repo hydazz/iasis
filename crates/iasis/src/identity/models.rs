@@ -1,4 +1,4 @@
-//! Model metadata for Apple devices this host has identified.
+//! What this host has learned of each Apple device it has identified.
 
 use std::{
     collections::BTreeMap,
@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{images::Store, topology::UsbDevice};
 
+/// The model an ECID belongs to. The agent saves nothing else about a device.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct DeviceModel {
     identifier: Option<String>,

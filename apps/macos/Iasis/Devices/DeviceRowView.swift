@@ -1,35 +1,24 @@
 import SwiftUI
 
-/// One port on one line: its number in the colour of its light, the device,
-/// and at the trailing edge one mark for what the port is doing.
+/// One port on one line. Each place carries one meaning: the port number in
+/// its light's colour, the device, a note beside it, then fixed places for
+/// sharing, USB, power and the operation's progress.
 struct DeviceRowView: View {
     let device: Device
 
     var body: some View {
-        let activity = device.activity
         HStack(spacing: 8) {
             PortBadge(number: device.port.number, light: device.port.light)
             DeviceName(device: device)
+            if let note = device.note {
+                Text(note.text)
+                    .foregroundStyle(note.alert ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                    .lineLimit(1)
+                    .help(note.detail ?? note.text)
+            }
+            Spacer(minLength: 8)
             ConnectionMarks(device: device)
-            if device.port.wrongDfuPort {
-                Text("PORT")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .help(Device.dfuPortHelp)
-                    .accessibilityLabel(Device.dfuPortHelp)
-            }
-            // A mode is the device's own state. An operation is the mark's to show.
-            if activity.mark == .none, activity != .idle {
-                Text(activity.text)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 4)
-            if device.port.awaiting == nil, let finish = device.run?.steps.first(where: \.isActiveRestore)?.estimatedCompletionAt {
-                RestoreTimeRemaining(estimate: RestoreEstimate(finish: finish), compact: true)
-                    .lineLimit(1)
-            }
-            ActivityMark(activity: activity)
+            ProgressMark(mark: device.mark, activity: device.activity)
         }
         .accessibilityElement(children: .combine)
     }
@@ -52,113 +41,100 @@ struct PortBadge: View {
 }
 
 struct DeviceName: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let device: Device
 
     var lineLimit: Int? = 1
 
     var body: some View {
         Text(device.name)
-            .italic(device.port.identification == .identifying)
-            .foregroundStyle(device.port.identification != nil || !device.port.occupied ? .secondary : .primary)
+            .foregroundStyle(device.port.device == nil ? .secondary : .primary)
             .lineLimit(lineLimit)
             .padding(.leading, 26)
             .overlay(alignment: .topLeading) {
-                Group {
-                    if device.port.identification == .identifying {
-                        Image(systemName: ActivityMark.turning)
-                            .symbolEffect(.rotate, options: .repeat(.continuous), isActive: !reduceMotion)
-                    } else if let symbol = device.symbol {
-                        Image(systemName: symbol)
-                    }
+                if let symbol = device.symbol {
+                    Image(systemName: symbol)
+                        .frame(width: 20)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
                 }
-                .frame(width: 20)
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
             }
             .help(device.name)
     }
 }
 
+/// Sharing, USB and power, each in a place of its own that stays put when
+/// the mark is absent.
 private struct ConnectionMarks: View {
     let device: Device
 
     var body: some View {
-        HStack(spacing: 6) {
-            if device.port.short {
-                let detail = "The device reports insufficient power."
-                Image(systemName: "bolt.trianglebadge.exclamationmark.fill")
-                    .foregroundStyle(.orange)
-                    .help(detail)
-                    .accessibilityLabel(detail)
-            } else if let power = device.port.power, power.source == .pd, power.milliamps > 0 {
-                let detail = "\(power.title) · \(power.reading)"
-                Image(systemName: "bolt.fill")
-                    .help(detail)
-                    .accessibilityLabel(detail)
+        HStack(spacing: 4) {
+            MarkPlace {
+                if let problem = device.sharing?.problem {
+                    Image(systemName: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
+                        .help(problem)
+                        .accessibilityLabel("Internet sharing: \(problem)")
+                } else if device.sharesInternet {
+                    Image(systemName: DeviceSymbol.lan)
+                        .help("Sharing internet over USB")
+                        .accessibilityLabel("Sharing internet over USB")
+                }
             }
-            if let link = device.port.link {
-                Image(systemName: "cable.connector")
-                    .symbolRenderingMode(.palette)
-                    .foregroundStyle(Color.secondary, link == .usb3 ? Color(nsColor: .controlAccentColor) : Color.secondary)
-                    .help(link.title)
-                    .accessibilityLabel(link.title)
+            MarkPlace {
+                if let link = device.port.link {
+                    Image(systemName: "cable.connector")
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(Color.secondary, link == .usb3 ? Color.accentColor : Color.secondary)
+                        .help(link.title)
+                        .accessibilityLabel(link.title)
+                }
             }
-            if let problem = device.sharing?.problem {
-                Image(systemName: "exclamationmark.triangle")
-                    .foregroundStyle(.orange)
-                    .help(problem)
-                    .accessibilityLabel("Internet sharing: \(problem)")
-            } else if device.sharesInternet {
-                Image(systemName: DeviceSymbol.lan)
-                    .help("Sharing internet over USB")
-                    .accessibilityLabel("Sharing internet over USB")
+            MarkPlace {
+                if let power = device.port.power, power.source == .pd, power.milliamps > 0 {
+                    Image(systemName: "bolt.fill")
+                        .help(power.reading)
+                        .accessibilityLabel("Powered, \(power.reading)")
+                }
             }
         }
         .foregroundStyle(.secondary)
     }
 }
 
-/// What a port is doing or how it ended, as one circled symbol: an open
-/// circle while work runs, a filled one once it ends. Work with a known
-/// fraction is its operation's symbol in a ring drawn that far round; without
-/// one, arrows turn.
-struct ActivityMark: View {
-    static let turning = "arrow.trianglehead.2.clockwise.rotate.90"
+private struct MarkPlace<Content: View>: View {
+    @ViewBuilder let content: Content
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let activity: Activity
+    var body: some View {
+        content.frame(width: 18)
+    }
+}
+
+/// An operation's progress, or how it ended short of success.
+struct ProgressMark: View {
+    let mark: Mark
+    let activity: String?
 
     var body: some View {
         Group {
-            switch activity.mark {
+            switch mark {
             case .none:
-                EmptyView()
-            case .pending:
-                Image(systemName: "circle").foregroundStyle(.tertiary)
-            case .skipped:
-                Image(systemName: "minus.circle").foregroundStyle(.secondary)
-            case let .working(fraction?):
-                Image(systemName: activity.symbol, variableValue: fraction)
-                    .symbolVariableValueMode(.draw)
-            case .working(nil):
-                Image(systemName: "\(Self.turning).circle")
-                    .symbolEffect(.rotate, options: .repeat(.continuous), isActive: !reduceMotion)
-            case .onDevice:
-                Image(systemName: "hand.tap.fill").foregroundStyle(.secondary)
-            case .done:
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                Color.clear
+            case let .progress(fraction?):
+                ProgressView(value: fraction)
+            case .progress(nil):
+                ProgressView()
             case .failed:
                 Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
-            case .uncertain:
+            case .unconfirmed:
                 Image(systemName: "questionmark.circle.fill").foregroundStyle(.purple)
-            case .caution:
-                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.yellow)
             }
         }
-        .imageScale(.large)
-        .help(activity.text)
-        .accessibilityLabel(activity.text)
+        .progressViewStyle(.circular)
+        .controlSize(.small)
+        .frame(width: 18, height: 18)
+        .help(activity ?? "")
+        .accessibilityLabel(activity ?? "")
     }
 }
 

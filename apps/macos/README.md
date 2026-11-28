@@ -25,11 +25,11 @@ The menu groups devices by hub, each under its physical port number with a line 
 
 ## Window
 
-Each row represents a physical port. Its number follows the port light. A new attachment shows _Identifying…_ until the agent learns its name or the initial lookup ends. If an Apple device answers the hub but stays off USB, its row shows **Unlock for USB access**. Restore remains available when the hub can enter DFU. A question mark represents an unrecognized device. A Mac keeps its name when it leaves USB while still plugged in.
+Each row is a physical port. Its number takes the colour of the port’s light, followed by the device’s name. Beside the name is what the port is waiting for or the device needs: **Unlock to Identify Device** for an Apple device that answers the hub but stays off USB, **Not the DFU Port** on a Mac’s other connector, **Restarting**, **Waiting for Power** or **Waiting for Image**. Otherwise it shows the device’s state when it isn’t booted, such as DFU or Recovery. Hover over it for what to do. A new attachment reads _Identifying…_ until the agent learns its name. A device keeps its name while it restarts after a restore, a revive, Enter DFU or Restart, and a Mac keeps it when it leaves USB while still plugged in.
 
-A bolt marks a device that negotiated power from the hub’s external supply. The cable marks a live USB link. A highlighted tip indicates USB 3. A wired network symbol marks active internet sharing. **PORT** means the connected Mac reports that this connector lacks DFU USB. Hover over an indicator or click the row for details.
+The end of each row has a place for each of internet sharing, the USB link, power from the hub’s supply and the operation, so nothing moves when one comes or goes. The cable’s tip is highlighted for USB 3. The last place shows an operation’s progress, or a mark when it failed or its outcome is unknown. A finished operation leaves no mark: the device is back and its port light is green.
 
-Select rows and use the toolbar, the Device menu or a row’s context menu. The context menu shows actions that apply to every selected device, including selections across hubs.
+Select devices and use the toolbar, the Device menu or a row’s context menu. **Restore…** is in the toolbar and the other actions are in its More menu. The context menu shows the actions that apply to every selected device, including selections across hubs. Empty and switched-off ports can’t be selected.
 
 | Action        | What it does                                                                                            |
 | ------------- | ------------------------------------------------------------------------------------------------------- |
@@ -43,11 +43,11 @@ Select rows and use the toolbar, the Device menu or a row’s context menu. The 
 
 If the shared host-power limiter is active on a selected hub, Revive and Restore show a warning. You can cancel to change the power setup or continue. Before asking you to erase, Restore checks what Apple signs for each device. Where a downloaded image is older than the newest release, it offers both: download the newest, or use the one downloaded. Otherwise it says what each device gets and how much is to download. Restore is unavailable while any selected device cannot be restored.
 
-A hub on a power supply shows, beside its name, the power allocated to its ports out of the available charging budget. A bolt with a warning marks a device that took the largest offer the hub could make and would use more: with several devices sharing a supply, one with a flat battery may get too little to start.
+A hub’s header shows what its screen shows: internet sharing while it is on, the host link and, on a power supply, the power allocated to its ports out of the available charging budget.
 
-Each row ends in a mark for the current step or the outcome of the run. Select a device to see its requested steps in order, including while it reboots. Restore and Revive show the OS version and build, overall progress, the current stage and the estimated time remaining when available. With several ports selected, the countdown runs to the last expected completion. Set Region shows the target region and language. A checkmark beside Request Enrollment means the device accepted the request. **Continue on Device** means the device or its management service must finish the step. The inspector shows the reason.
+Clicking a device opens its inspector. Its operation leads, step by step, with what the device needs. Restore and Revive show the OS version and build, overall progress, the current stage and the estimated time remaining when available. Set Region shows the target region and language. A checkmark beside Request Enrollment means the device accepted the request. **Continue on Device** means the device or its management service must finish the step, and the inspector shows the reason. Below are the device’s model, state, serial number and ECID, then its port, USB link, power and internet sharing. You can also show or hide the inspector from the View menu or toolbar.
 
-The inspector also shows device identity, USB connection and the PD contract or default USB allowance when the external supply powers the port. Clicking a port opens its inspector. It follows that port through disconnects and reconnects. You can also show or hide it from the View menu or toolbar. The bar under the list reports an image download.
+The status bar below the device list counts active restores and revives across all hubs. When each has a current estimate, it shows how long until the last one finishes. With several devices selected, the inspector counts down to the last of theirs. Image downloads appear on a separate line.
 
 ## Settings and Help
 

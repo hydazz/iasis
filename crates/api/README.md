@@ -87,39 +87,38 @@ When present, `restore_power_warning` reports an active shared limiter on a host
 
 Each port has:
 
-| Field                          | Meaning                                                                                                                      |
-| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
-| `number`                       | 1 to 5                                                                                                                       |
-| `generation`, `occupied`       | The attachment generation, and whether the port is occupied                                                                  |
-| `device`                       | The known model, product or Apple family name, `Apple Device` for an unidentified Apple target, or null                      |
-| `identification`               | `identifying` on attachment or `waiting_for_usb` when a powered Apple target stays off USB                                   |
-| `ecid`                         | The target's ECID as sixteen hexadecimal digits, once read on this attachment, or null                                       |
-| `usb`                          | What the host finds on the port's USB: `absent`, `other`, `ambiguous` (several devices) or `apple`; null until it has looked |
-| `mode`                         | With `usb` `apple`, its mode: `dfu`, `port_dfu`, `kis_dfu`, `kis`, `recovery`, `restore` or `booted`                         |
-| `light`                        | What the port's light shows: `hue`, `pulse` and `dim`                                                                        |
-| `request`                      | An action in progress (`entering_dfu`, `restarting`) or `dfu_unconfirmed`, otherwise null                                    |
-| `waiting_for_power`, `powered` | The port is awaiting power, or has an active supply                                                                          |
-| `wrong_dfu_port`               | The target takes DFU or reboot, but this connector carries no DFU USB, as on a Mac's other port                              |
-| `link`                         | USB link: `usb2`, `usb3`, `usb` for unknown speed, or null                                                                   |
-| `power`                        | `source` (`pd` contract or `usb` allowance), `millivolts` and `milliamps` for an externally supplied port, otherwise null    |
-| `allocated_mw`                 | Power supply capacity committed to the port, including voltage tolerance and the USB starting allowance                      |
-| `short`                        | The target would take more power than the charging pool lets its port offer                                                  |
-| `fault`                        | Why the port faulted, in the words the hub's display uses, or null                                                           |
-| `dfu`, `reboot`, `restore`     | The actions the target would take now. A target that can be restored can be revived                                          |
-| `advance_setup`                | An identified, idle, booted iPhone or iPad whose Setup Assistant is not known to have finished                               |
-| `enabled`                      | Port power is enabled                                                                                                        |
-| `job`                          | `operation` (`restore` or `revive`) and its `phase` (`Preparing`, `Running`, `Reported`, `Unconfirmed`, `Failed`), or null   |
-| `awaiting`                     | The `id` of the image the port's restore waits for, otherwise null; the images' `fetch` says how much is here                |
-| `run`                          | The ordered steps requested on this target, or null                                                                          |
-| `needs`                        | The `id` of the entry in `missing` the target's restore waits for, or null                                                   |
+| Field                      | Meaning                                                                                                                      |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `number`                   | 1 to 5                                                                                                                       |
+| `generation`, `occupied`   | The attachment generation, and whether the port is occupied                                                                  |
+| `device`                   | The known model, product or Apple family name, `Apple Device` for an unidentified Apple target, or null                      |
+| `model`, `serial`          | The model identifier, such as `Mac17,3`, and the hardware serial number, or null                                             |
+| `ecid`                     | The target's ECID as sixteen hexadecimal digits, or null                                                                     |
+| `usb`                      | What the host finds on the port's USB: `absent`, `other`, `ambiguous` (several devices) or `apple`; null until it has looked |
+| `mode`                     | With `usb` `apple`, its mode: `dfu`, `port_dfu`, `kis_dfu`, `kis`, `recovery`, `restore` or `booted`                         |
+| `light`                    | What the port's light shows: `hue`, `pulse` and `dim`                                                                        |
+| `hint`                     | What the port waits for or the device needs, or null                                                                         |
+| `link`                     | USB link: `usb2`, `usb3`, `usb` for unknown speed, or null                                                                   |
+| `power`                    | `source` (`pd` contract or `usb` allowance), `millivolts` and `milliamps` for an externally supplied port, otherwise null    |
+| `allocated_mw`             | Power supply capacity committed to the port, including voltage tolerance and the USB starting allowance                      |
+| `fault`                    | Why the port faulted, in the words the hub's display uses, or null                                                           |
+| `dfu`, `reboot`, `restore` | The actions the target would take now. A target that can be restored can be revived                                          |
+| `advance_setup`            | An identified, idle, booted iPhone or iPad whose Setup Assistant is not known to have finished                               |
+| `enabled`                  | Port power is enabled                                                                                                        |
+| `job`                      | `operation` (`restore` or `revive`) and its `phase` (`Preparing`, `Running`, `Reported`, `Unconfirmed`, `Failed`), or null   |
+| `awaiting`                 | The `id` of the image the port's restore waits for, otherwise null; the images' `fetch` says how much is here                |
+| `run`                      | The ordered steps requested on this target, or null                                                                          |
+| `needs`                    | The `id` of the entry in `missing` the target's restore waits for, or null                                                   |
 
-The hub keeps a target's `ecid` for as long as its attachment lasts, so a Mac that has started up and left USB is still the device on its port. A device moved to another connector is identified again there. The agent notes the model of each ECID it identifies, so a mode that gives the ECID alone still names the device.
+The hub keeps a target's `ecid` for as long as its attachment lasts, so a Mac that has started up and left USB is still the device on its port. A device that restarts can come back as a new attachment: after a restore or revive, and after a DFU or restart the agent sent, the port keeps the device's identity until it returns, another device shows itself, or 60 seconds pass. A device moved to another connector is identified again there. The agent notes the model and serial number of each ECID it identifies, so a mode that gives the ECID alone still names the device.
+
+`hint` is the most pressing of `restarting`, `entering_dfu`, `dfu_not_confirmed` (DFU was sent and no host saw the device in DFU), `waiting_for_image`, `continue_on_device` (a step needs someone at the device), `waiting_for_power`, `unlock` (an Apple device answers the hub but stays off USB until it is unlocked), `not_dfu_port` (the Mac reports that this connector lacks DFU USB) and `identifying` (a new attachment whose device is not yet known). A faulted port has none. While an operation runs, its steps report it, and the hint only says what the port waits for.
 
 The hub reports its current USB job in `job`. The agent owns `run` from submission through completion. Each step has a `kind` (restore, revive, set_region, activate or request_enrollment) and a `state` (pending, active, complete, failed, unconfirmed, on_device or skipped). Restore and revive carry the selected `system` (OS, version and build) once the image is known, and retain the nested restore `progress` (current activity and estimated overall percent). A region step carries its language and locale. A failed or unconfirmed step carries its own `error`. An `on_device` step uses that field to explain where to continue. Later steps that cannot run are skipped.
 
 An active restore or revive step can carry `estimated_completion_at`, an RFC 3339 UTC timestamp with whole-second precision. The agent estimates completion from the expected duration, observed transfer rate and device milestones. Clients show a countdown while the timestamp is in the future. A countdown covering several restores uses the latest timestamp when every active restore or revive in scope has a current estimate. The step state reports the outcome.
 
-A port retains its latest run for the matching device while the agent is running. A client can reopen the inspector during or after the operation. Targets without an ECID are identified by hub session and attachment generation until their identity is known.
+A port keeps its run while the run is under way, until its device is back from the restart that ends a restore or revive, and after a step that failed, is unconfirmed or continues on the device, for as long as the same device stays. Targets without an ECID are identified by hub session and attachment generation until their identity is known.
 
 `light.hue` is `off`, `red`, `green`, `white`, `blue`, `amber` or `purple`, with the meanings in the [light table](../firmware/README.md#controls-and-status). A client that draws the port in that colour agrees with the hub.
 

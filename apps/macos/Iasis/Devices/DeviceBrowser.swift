@@ -57,12 +57,20 @@ final class DeviceBrowser {
         devices(in: selection)
     }
 
+    /// A port leaves the selection once no device is on it.
+    func keepPresentSelection() {
+        let present = Set(model.state?.devices.filter(\.isPresent).map(\.id) ?? [])
+        if !selection.isSubset(of: present) {
+            selection.formIntersection(present)
+        }
+    }
+
     /// What the host lacks for a selected device's restore.
     var lacking: AgentState.Prerequisite? {
         selected.lazy.compactMap(\.needs).first
     }
 
-    /// The selected physical port, including while it is empty.
+    /// The one selected device.
     var inspected: Device? {
         let selected = selected
         return selected.count == 1 ? selected.first : nil
