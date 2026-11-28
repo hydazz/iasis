@@ -53,6 +53,7 @@ enum DeviceSymbol {
     static let advanceSetup = "globe"
     static let lan = "rectangle.connected.to.line.below"
     static let download = "arrow.down.circle"
+    static let unknown = "questionmark.square.dashed"
 
     /// The symbol for images of a system, by the name the agent gives it.
     static func system(_ name: String) -> String {
@@ -88,6 +89,6 @@ enum DeviceSymbol {
             ("apple watch", "applewatch"),
             ("apple vision", "vision.pro"),
         ]
-        return kinds.first { name.hasPrefix($0.0) }?.1 ?? "questionmark"
+        return kinds.first { name.hasPrefix($0.0) }?.1 ?? unknown
     }
 }
