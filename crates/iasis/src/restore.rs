@@ -354,10 +354,14 @@ impl RestoreEngine {
     /// usbmuxd. Since iOS 14.5 this needs the host paired with the device:
     /// by its user's Trust, or as its supervisor with a supervision identity
     /// the device lists.
-    pub fn enter_recovery(&self, ecid: u64) -> Result<()> {
+    /// Returns false while the device is not yet visible to usbmuxd.
+    pub fn request_recovery(&self, ecid: u64) -> Result<bool> {
         let supervisor = self.supervision.supervisor()?;
-        restorekit::recovery::enter(ecid, supervisor.as_deref())
-            .map_err(|error| anyhow::anyhow!("{error}"))
+        match restorekit::recovery::enter(ecid, supervisor.as_deref()) {
+            Ok(()) => Ok(true),
+            Err(restorekit::Error::RunningDeviceNotFound(_)) => Ok(false),
+            Err(error) => Err(anyhow::anyhow!("{error}")),
+        }
     }
 
     pub(crate) fn timing(
