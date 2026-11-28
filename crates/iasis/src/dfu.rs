@@ -604,6 +604,7 @@ mod tests {
                     source: IdentitySource::UsbSerial,
                 }),
                 hardware: None,
+                serial: None,
             }),
         }
     }

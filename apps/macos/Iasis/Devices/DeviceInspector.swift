@@ -1,50 +1,63 @@
 import SwiftUI
 
-/// What is known about the selected device.
+/// What is known about the selected device. Its operation and anything it
+/// needs lead; the device's identity and connection keep their places.
 struct DeviceInspector: View {
     let device: Device
 
     var body: some View {
-        let steps = device.run?.steps ?? []
-        let hasLiveAction = device.port.request != nil || device.port.job != nil || device.port.awaiting != nil
-        let showsActivity = !steps.isEmpty || hasLiveAction || device.port.fault != nil || device.needs != nil
         Form {
-            Section {
-                if showsActivity {
-                    activityRows(steps: steps, hasLiveAction: hasLiveAction)
-                } else {
-                    portDetails
+            if hasStatus {
+                Section {
+                    status
+                } header: {
+                    title
                 }
-            } header: {
-                DeviceName(device: device, lineLimit: nil)
-                    .font(.headline)
-                    .foregroundStyle(.primary)
-                    .textCase(nil)
+                Section { identity }
+            } else {
+                Section {
+                    identity
+                } header: {
+                    title
+                }
             }
-            if showsActivity {
-                Section { portDetails }
-            }
+            Section { connection }
         }
         .formStyle(.grouped)
         .textSelection(.enabled)
     }
 
-    @ViewBuilder
-    private func activityRows(steps: [AgentState.OperationStep], hasLiveAction: Bool) -> some View {
-        if let fault = device.port.fault {
-            Label(fault, systemImage: "exclamationmark.triangle.fill")
+    private var title: some View {
+        DeviceName(device: device, lineLimit: nil)
+            .font(.headline)
+            .foregroundStyle(.primary)
+            .textCase(nil)
+    }
+
+    private var hasStatus: Bool {
+        device.attention != nil || device.run != nil || device.port.job != nil || device.needs != nil
+    }
+
+    @ViewBuilder private var status: some View {
+        if let note = device.attention {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(note.text)
+                    .foregroundStyle(note.alert ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
+                if let detail = note.detail {
+                    Text(detail).font(.callout).foregroundStyle(.secondary)
+                }
+            }
         }
-        if hasLiveAction, device.port.fault == nil,
-           steps.isEmpty || device.port.request != nil && device.run?.inProgress != true
-        {
+        if let steps = device.run?.steps {
+            ForEach(steps, id: \.kind) { step in
+                OperationStepRow(step: step, waitingForImage: device.port.awaiting != nil)
+            }
+        } else if let activity = device.activity {
             HStack {
-                ActivityMark(activity: device.activity)
-                Text(device.activity.text)
+                ProgressMark(mark: device.mark, activity: activity)
+                Text(activity)
             }
             .accessibilityElement(children: .combine)
-        }
-        ForEach(steps, id: \.kind) { step in
-            OperationStepRow(step: step, waitingForImage: device.port.awaiting != nil)
         }
         if let needs = device.needs {
             Label(needs.reason, systemImage: "exclamationmark.triangle")
@@ -54,51 +67,41 @@ struct DeviceInspector: View {
         }
     }
 
-    @ViewBuilder private var portDetails: some View {
-        LabeledContent("Port", value: "\(device.hubTitle) · \(device.port.number)")
-        if let ecid = device.port.ecid {
+    @ViewBuilder private var identity: some View {
+        if let model = device.port.model {
+            LabeledContent("Model", value: model)
+        }
+        if device.isApple {
+            LabeledContent("State", value: device.state ?? "Unknown")
+        }
+        if let serial = device.port.serial {
+            LabeledContent("Serial Number", value: serial)
+        }
+        if let ecid = device.ecid {
             LabeledContent("ECID", value: ecid)
         }
-        if let link = device.port.link {
-            LabeledContent("USB Link", value: link.title)
-        }
-        if device.port.identification == .waitingForUSB {
-            Text("Unlock the device and allow the accessory if prompted. If it still doesn’t appear, reconnect the cable while it’s unlocked.")
-                .foregroundStyle(.secondary)
-        }
-        if let mode = device.port.modeTitle {
-            LabeledContent("USB Mode", value: mode)
-        }
-        if let power = device.port.power {
-            LabeledContent(power.title, value: power.reading)
-        }
-        if device.port.waitingForPower {
-            Text("Waiting for Power")
-        } else if device.port.short {
-            Text("The device reports insufficient power.").foregroundStyle(.secondary)
-        }
-        if device.port.wrongDfuPort {
-            Text(Device.dfuPortHelp).foregroundStyle(.secondary)
-        }
-        if let problem = device.sharing?.problem {
-            Label(problem, systemImage: "exclamationmark.triangle")
-        } else if device.sharesInternet {
-            Label("Internet Sharing", systemImage: DeviceSymbol.lan)
+    }
+
+    @ViewBuilder private var connection: some View {
+        LabeledContent("Port", value: "\(device.hubTitle) · \(device.port.number)")
+        LabeledContent("USB", value: device.port.link?.title ?? "None")
+        LabeledContent("Power", value: device.port.power?.reading ?? "None")
+        if device.sharingEnabled {
+            if let problem = device.sharing?.problem {
+                LabeledContent("Internet Sharing") {
+                    Text(problem).foregroundStyle(.red)
+                }
+            } else {
+                LabeledContent("Internet Sharing", value: device.sharesInternet ? "Active" : "Inactive")
+            }
         }
     }
 }
 
-private extension AgentState.Port {
-    var modeTitle: String? {
-        switch mode {
-        case .dfu: "DFU"
-        case .kisDfu: "DFU over Debug USB"
-        case .recovery: "Recovery"
-        case .kis: "Debug USB"
-        case .portDfu: "Port DFU"
-        case .restore: "Restore"
-        case .booted: "Booted"
-        case nil: nil
-        }
+extension Device {
+    /// An Apple device, so one with a state Apple names.
+    var isApple: Bool {
+        // Without USB, the agent only names Apple devices.
+        port.usb == .apple || port.ecid != nil || port.model != nil || (port.usb == .absent && port.device != nil)
     }
 }

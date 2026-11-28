@@ -97,11 +97,27 @@ impl Run {
         !self.state.lock().unwrap().finished()
     }
 
-    pub fn visible(&self, port: &PortView, session: Option<u32>) -> Option<OperationRun> {
+    pub fn succeeded(&self) -> bool {
+        self.state.lock().unwrap().succeeded()
+    }
+
+    pub fn ecid(&self) -> Option<u64> {
+        let state = self.state.lock().unwrap();
+        u64::from_str_radix(state.ecid.as_deref()?, 16).ok()
+    }
+
+    /// The run, while the port shows the device it was requested for. A port
+    /// that holds its device through a restart shows it while it is away.
+    pub fn visible(
+        &self,
+        port: &PortView,
+        session: Option<u32>,
+        held: bool,
+    ) -> Option<OperationRun> {
         let state = self.state.lock().unwrap();
         let same = match (&state.ecid, &port.ecid) {
-            (Some(expected), Some(actual)) => port.occupied && expected == actual,
-            (Some(_), None) if !state.finished() => true,
+            (Some(expected), Some(actual)) => expected == actual && (port.occupied || held),
+            (Some(_), None) => false,
             _ => port.occupied && self.session == session && self.generation == port.generation,
         };
         same.then(|| state.clone())
@@ -311,6 +327,10 @@ mod tests {
             name: "Complete".into(),
         };
         work.progress(&progress, Some(estimate));
+        assert_eq!(
+            work.snapshot().steps[0].estimated_completion_at,
+            Some(estimate)
+        );
         let retry = estimate + chrono::TimeDelta::minutes(5);
         work.start_restore(retry);
         let restarted = &work.snapshot().steps[0];

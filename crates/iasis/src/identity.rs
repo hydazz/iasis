@@ -34,6 +34,8 @@ pub struct AppleDevice {
     pub identity: Identity,
     /// The chip and board IDs, from a DFU or recovery serial or a KIS read.
     pub hardware: Option<(u16, u8)>,
+    /// The hardware serial number, from recovery's serial or a booted Mac's.
+    pub serial: Option<String>,
 }
 
 impl AppleDevice {
@@ -81,6 +83,7 @@ impl AppleDevice {
             hardware: described
                 .identity
                 .map(|identity| (identity.cpid, identity.bdid)),
+            serial: described.srnm,
         })
     }
 }
@@ -396,6 +399,7 @@ pub(crate) mod tests {
                 source: IdentitySource::UsbSerial,
             },
             hardware: None,
+            serial: None,
         });
         assert_eq!(
             target.observe(9, &snapshot),

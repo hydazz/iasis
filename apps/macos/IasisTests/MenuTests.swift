@@ -198,7 +198,7 @@ struct MenuTests {
         submenu.performActionForItem(at: submenu.index(of: open))
         #expect(opened && browser.showsInspector)
         #expect(browser.inspected?.port.number == 2)
-        #expect(menu.item(withTitle: "iPad")?.subtitle == "Restoring")
+        #expect(menu.item(withTitle: "iPad")?.subtitle == "Restoring 43%")
         let download = try #require(menu.item(withTitle: "Downloading iPadOS 27.2.1"))
         #expect(download.subtitle == "42%")
         #expect(!download.isEnabled)
@@ -229,7 +229,7 @@ struct MenuTests {
         await whileMenuTracks {
             Task { await agent.publish(next) }
         } until: {
-            row.subtitle == "Restoring" && restart.isEnabled && download.subtitle == "73%"
+            row.subtitle == "Restoring 84%" && restart.isEnabled && download.subtitle == "73%"
         }
         #expect(menu.item(withTitle: "iPad") === row)
         #expect(row.image?.symbolConfiguration == NSImage.SymbolConfiguration(paletteColors: [.systemOrange]).applying(.preferringMonochrome()))
@@ -256,6 +256,35 @@ struct MenuTests {
         #expect(message.isHidden)
         #expect(menu.item(withTitle: "Downloading iPadOS 27.2.1")?.isHidden == false)
         #expect(menu.item(withTitle: "MacBook Air")?.submenu?.item(withTitle: "Restart")?.isEnabled == true)
+        status.menuDidClose(menu)
+    }
+
+    @Test func theOpenMenuKeepsARestartingDevicesRow() async throws {
+        var state = try Fixtures.state
+        var port = state.hubs[0].ports[3]
+        port.device = "iPad Air"
+        state.hubs[0].ports[3] = port
+        let (model, agent) = try await started(state)
+        let status = StatusMenu(browser: DeviceBrowser(model: model), showDevices: {}, showSettings: {})
+        let menu = status.menu
+        status.menuNeedsUpdate(menu)
+        let row = try #require(menu.item(withTitle: "iPad Air"))
+        let restart = try #require(row.submenu?.item(withTitle: "Restart"))
+        status.menuWillOpen(menu)
+        // The agent holds the device's identity across its new attachments.
+        state.hubs[0].ports[3].hint = .restarting
+        state.hubs[0].ports[3].occupied = false
+        state.hubs[0].ports[3].generation += 1
+        state.hubs[0].ports[3].reboot = false
+        await agent.publish(state)
+        try await waitUntil { row.subtitle == "Restarting" }
+        #expect(row.title == "iPad Air")
+        #expect(!restart.isEnabled)
+        port.generation += 6
+        state.hubs[0].ports[3] = port
+        await agent.publish(state)
+        try await waitUntil { row.subtitle != "Restarting" && restart.isEnabled }
+        #expect(menu.item(withTitle: "iPad Air") === row)
         status.menuDidClose(menu)
     }
 

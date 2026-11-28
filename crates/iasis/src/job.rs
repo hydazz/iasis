@@ -13,7 +13,7 @@ mod run;
 pub(crate) use run::{PortWork, Run};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use iasis_api::{StepState, SystemImage, Target};
+use iasis_api::{PortView, StepState, SystemImage, Target};
 use iasis_protocol::{
     self as protocol, CommandError, CommandResult, DebugActions, Gesture, Port, PortAction,
     PortStatus, RestoreAccess, RestoreArm, RestoreDecision, RestorePhase, RestoreStatus, Status,
@@ -50,12 +50,146 @@ const RELAUNCHES: u32 = 3;
 const BOOTED_UNREACHABLE: &str =
     "The host cannot reach the booted device. Unlock it or put it in recovery and retry.";
 
+/// How long a port holds a restarting device's identity. Devices came back
+/// 41 to 45 seconds after their restores reported success.
+const RESTART: Duration = Duration::from_secs(60);
+/// Setup can finish in a fraction of a second. Leave time to read the result.
+const RESULT: Duration = Duration::from_secs(5);
+
 #[derive(Default)]
 pub(crate) struct PortSlot {
     pub run: Option<PortWork>,
+    /// A restart the device makes after its operation or on request.
+    restart: Option<Restart>,
+    /// When a successful run can leave the port. A restart can hold it longer.
+    leaves: Option<Instant>,
+}
+
+/// A restarting device leaves its port and can come back as a new
+/// attachment. The port keeps its identity until it returns, another device
+/// appears or the wait ends.
+#[derive(Clone, Copy)]
+struct Restart {
+    ecid: u64,
+    until: Instant,
+    /// The final restart of the port's operation, which holds the port.
+    operation: bool,
 }
 
 impl PortSlot {
+    pub fn new(run: PortWork) -> Self {
+        Self {
+            run: Some(run),
+            ..Self::default()
+        }
+    }
+
+    /// The restore succeeded and the device restarts, unless it shuts down.
+    pub fn reported(&mut self, ecid: u64, after: PostRestoreAction, now: Instant) {
+        self.restart = (after == PostRestoreAction::Reboot).then_some(Restart {
+            ecid,
+            until: now + RESTART,
+            operation: true,
+        });
+        self.run.as_ref().expect("a reserved restore").complete();
+    }
+
+    /// The hub asked the device to restart or enter DFU.
+    pub fn signalled(&mut self, ecid: u64, now: Instant) {
+        if self.restart.is_none_or(|restart| !restart.operation) {
+            self.restart = Some(Restart {
+                ecid,
+                until: now + RESTART,
+                operation: false,
+            });
+        }
+    }
+
+    pub fn restart_deadline(&self) -> Option<Instant> {
+        self.restart.map(|restart| restart.until)
+    }
+
+    pub fn restarting(&self) -> bool {
+        self.restart.is_some()
+    }
+
+    /// The ECID the port holds for its device while it restarts or its
+    /// operation runs.
+    pub fn held(&self) -> Option<u64> {
+        self.restart.map(|restart| restart.ecid).or_else(|| {
+            self.run
+                .as_ref()
+                .filter(|run| run.busy())
+                .and_then(|run| run.ecid())
+        })
+    }
+
+    /// Follow a restart through a new sample, and let a run that succeeded
+    /// go once its device is back. True when the port's view changes.
+    pub fn observe(
+        &mut self,
+        port: Port,
+        status: &PortStatus,
+        snapshot: &Snapshot,
+        now: Instant,
+    ) -> bool {
+        let mut changed = false;
+        if self.leaves.is_none() && self.run.as_ref().is_some_and(|run| run.succeeded()) {
+            self.leaves = Some(now + RESULT);
+        }
+        if let Some(Restart { ecid, until, .. }) = self.restart {
+            let seen = crate::host::observe(snapshot, port);
+            let live_ecid = seen.identity(None);
+            // Only another identity ends the hold. A restarting Mac can briefly show other USB
+            // functions on its connector, such as its Debug USB interface.
+            let replaced = status.ecid.is_some_and(|id| id != ecid)
+                || live_ecid.is_some_and(|id| id != ecid)
+                || snapshot.ecid_elsewhere(port, ecid);
+            // The restore OS can stay on USB after it reports success.
+            let returned = live_ecid == Some(ecid)
+                && !matches!(seen.usb, protocol::Usb::Apple(AppleMode::Restore))
+                && status.occupied()
+                && status.ecid == Some(ecid)
+                && status.observed == Some(seen);
+            if now < until && status.enabled && !replaced && !returned {
+                return false;
+            }
+            let reason = if replaced {
+                "another device appeared"
+            } else if returned {
+                "the device returned"
+            } else if !status.enabled {
+                "the port was turned off"
+            } else {
+                "the wait expired"
+            };
+            log::info!("Port {}: restart hold ended: {reason}", port.number());
+            self.restart = None;
+            changed = true;
+        }
+        if self.leaves.is_some_and(|at| now >= at) {
+            self.run = None;
+            self.leaves = None;
+            changed = true;
+        }
+        changed
+    }
+
+    /// Show the port's run, and withhold actions while it holds the port.
+    pub fn describe(&self, row: &mut PortView, session: Option<u32>) {
+        let held = self.busy() || self.restarting();
+        row.run = self
+            .run
+            .as_ref()
+            .and_then(|run| run.visible(row, session, held));
+        if self.busy() || self.restart.is_some_and(|restart| restart.operation) {
+            row.restore = false;
+            row.advance_setup = false;
+            row.reboot = false;
+            row.dfu = false;
+        }
+    }
+
     pub fn busy(&self) -> bool {
         self.run.as_ref().is_some_and(|run| run.busy())
     }
@@ -64,6 +198,11 @@ impl PortSlot {
         ensure!(
             !self.busy(),
             "port {} has an active operation",
+            port.number()
+        );
+        ensure!(
+            self.restart.is_none_or(|restart| !restart.operation),
+            "the device on port {} is restarting",
             port.number()
         );
         Ok(())
@@ -182,7 +321,12 @@ impl Job {
             );
             return Ok(());
         }
-        self.run.complete();
+        self.hub.work.restore_reported(
+            self.hub.link().as_deref(),
+            self.port,
+            tracker.ecid,
+            self.after(&image.ipsw),
+        );
         drop(image);
         if self.run.busy() {
             self.setup_device(&tracker)?;

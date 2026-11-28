@@ -13,7 +13,7 @@ struct AgentMessagesTests {
         #expect(hub.upstreamMbps == 10000)
         #expect(hub.pool == .init(budgetMw: 70443, allocatedMw: 68970))
         #expect(hub.ports[2].power == .init(source: .pd, millivolts: 5000, milliamps: 3000))
-        #expect(hub.ports[2].short)
+        #expect(hub.ports[1].model == "Mac17,3" && hub.ports[1].serial == "TESTDEVICE23")
         #expect(hub.ports[4].fault == "Protection tripped")
         #expect(hub.ports[1].ecid == "00100000a5150007")
         #expect(hub.ports[2].run?.steps[0].progress?.percent == 43)
