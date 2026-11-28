@@ -5,26 +5,37 @@ extension AgentState.OperationRun {
         steps.contains { $0.state == .active || $0.state == .pending }
     }
 
-    var activity: Activity? {
+    /// The step under way, or the one that ended short of success.
+    var activity: String? {
         if let active = steps.first(where: { $0.state == .active }) {
-            return active.activity
+            if let progress = active.activeRestoreProgress {
+                return "\(active.kind.activeTitle) \(progress.percent)%"
+            }
+            return active.kind.activeTitle
         }
         if let problem = steps.first(where: { $0.state == .failed || $0.state == .unconfirmed }) {
-            return problem.activity
-        }
-        if let handoff = steps.first(where: { $0.state == .onDevice }) {
-            return handoff.activity
+            return problem.stateTitle
         }
         if let pending = steps.first(where: { $0.state == .pending }) {
-            return pending.activity
+            return pending.stateTitle
         }
-        if let skipped = steps.first(where: { $0.state == .skipped }) {
-            return skipped.kind == .setRegion ? Activity("Already Set Up", .done) : skipped.activity
+        return nil
+    }
+
+    func mark(waitingForImage: Bool) -> Mark {
+        if !waitingForImage, let progress = steps.lazy.compactMap(\.activeRestoreProgress).first {
+            return .progress(Double(progress.percent) / 100)
         }
-        if steps.count > 1 {
-            return Activity("Requested Steps Complete", .done)
+        if inProgress {
+            return .progress(nil)
         }
-        return steps.first?.activity
+        if steps.contains(where: { $0.state == .failed }) {
+            return .failed
+        }
+        if steps.contains(where: { $0.state == .unconfirmed }) {
+            return .unconfirmed
+        }
+        return .none
     }
 }
 
@@ -40,20 +51,15 @@ extension AgentState.OperationStep {
         return nil
     }
 
-    var activity: Activity {
+    var stateTitle: String {
         switch state {
-        case .pending: return Activity("\(kind.title) Pending", .pending)
-        case .active:
-            if let progress = activeRestoreProgress {
-                let symbol = kind == .restore ? DeviceSymbol.restore : DeviceSymbol.revive
-                return Activity(kind.activeTitle, .working(Double(progress.percent) / 100), symbol: "\(symbol).circle")
-            }
-            return Activity(kind.activeTitle, .working(nil))
-        case .complete: return Activity(kind.completedTitle, .done)
-        case .onDevice: return Activity("Continue on Device", .onDevice)
-        case .failed: return Activity("\(kind.title) Failed", .failed)
-        case .unconfirmed: return Activity("\(kind.title) Unconfirmed", .uncertain)
-        case .skipped: return Activity("\(kind.title) Skipped", .skipped)
+        case .pending: "\(kind.title) Pending"
+        case .active: kind.activeTitle
+        case .complete: kind.completedTitle
+        case .onDevice: "Continue on Device"
+        case .failed: "\(kind.title) Failed"
+        case .unconfirmed: "\(kind.title) Unconfirmed"
+        case .skipped: "\(kind.title) Skipped"
         }
     }
 
@@ -124,7 +130,7 @@ extension AgentState.StepKind {
         }
     }
 
-    fileprivate var activeTitle: String {
+    var activeTitle: String {
         switch self {
         case .restore: "Restoring"
         case .revive: "Reviving"

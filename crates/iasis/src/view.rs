@@ -2,8 +2,8 @@
 //! shows them to clients.
 
 use iasis_api::{
-    AppleUsb, Diagnostics, HubView, Identification, Job, Operation, Pool, PortPower, PortUsb,
-    PortView, PowerSource, RequestProgress, Supply, Usb, UsbDevice, UsbLink,
+    AppleUsb, Diagnostics, Hint, HubView, Job, Operation, Pool, PortPower, PortUsb, PortView,
+    PowerSource, StepState, Supply, Usb, UsbDevice, UsbLink,
 };
 use iasis_protocol::{
     DebugActions, Info, Link, Observed, Port, PortAction, PortState, PortStatus, RestorePhase,
@@ -59,7 +59,8 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
                     generation: state.generation,
                     occupied: state.occupied(),
                     device: None,
-                    identification: None,
+                    model: None,
+                    serial: None,
                     ecid: state.ecid.map(|id| format!("{id:016x}")),
                     usb: port_usb(state),
                     mode: state.observed.and_then(|seen| match seen.usb {
@@ -67,16 +68,7 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
                         _ => None,
                     }),
                     light: status.light(port),
-                    request: state.request.map(|request| match request.action {
-                        PortAction::Reboot => RequestProgress::Restarting,
-                        _ if request.pending(status.uptime_ms) => RequestProgress::EnteringDfu,
-                        _ => RequestProgress::DfuUnconfirmed,
-                    }),
-                    waiting_for_power: state.state == PortState::WaitingPower,
-                    powered: matches!(state.state, PortState::Ready | PortState::Contract)
-                        && state.supply != iasis_protocol::Supply::Off
-                        && state.error.is_none(),
-                    wrong_dfu_port: state.dfu_on_another_port(),
+                    hint: None,
                     link: match state.link.filter(|_| state.occupied()) {
                         Some(Link::Usb2) => Some(UsbLink::Usb2),
                         Some(Link::Usb3) => Some(UsbLink::Usb3),
@@ -84,7 +76,6 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
                     },
                     power: port_power(state),
                     allocated_mw: state.allocated_mw,
-                    short: state.short(),
                     fault: state
                         .error
                         .map(|error| error.text().to_owned())
@@ -142,13 +133,11 @@ pub(crate) fn describe_devices(
         let agreed = slot.observed == Some(seen);
         if !agreed {
             row.restore = false;
-            row.wrong_dfu_port = false;
             row.mode = None;
             row.usb = None;
         }
         // A different USB target can arrive before the hub echoes the report.
         let ecid = seen.identity(slot.ecid).filter(|id| Some(*id) == slot.ecid);
-        row.ecid = ecid.map(|id| format!("{id:016x}"));
         // A target the host would restore but for what it lacks.
         if agreed {
             row.needs = actions.needs.map(|prerequisite| prerequisite.id);
@@ -163,7 +152,47 @@ pub(crate) fn describe_devices(
             });
         }
         row.advance_setup = setup_ready(slot, seen, live, host.models);
-        row.device = name(ecid, live, slot.debug_actions, host);
+        identify(row, ecid, live, slot.debug_actions, host);
+    }
+}
+
+/// Name the device on the port from what this host knows of its ECID, then
+/// from what its USB says now.
+pub(crate) fn identify(
+    row: &mut PortView,
+    ecid: Option<u64>,
+    live: Option<&Device>,
+    debug: DebugActions,
+    host: &Host,
+) {
+    let known = ecid.and_then(|ecid| host.models.model(ecid));
+    let read = live.map(DeviceModel::read);
+    let either = |field: fn(&DeviceModel) -> Option<&str>| {
+        known
+            .as_ref()
+            .and_then(field)
+            .or_else(|| read.as_ref().and_then(field))
+            .map(str::to_owned)
+    };
+    row.ecid = ecid.map(|id| format!("{id:016x}"));
+    row.model = either(DeviceModel::identifier);
+    row.serial = live.and_then(|device| device.apple.as_ref()?.serial.clone());
+    row.device = name(ecid, live, debug, host);
+}
+
+/// Keep the serial a device reported while the row names that device. The hub drops a port's
+/// ECID when its device detaches, and the agent holds it through the restarts it starts.
+pub(crate) fn hold_serial(row: &mut PortView, held: &mut Option<(String, String)>) {
+    let Some(ecid) = &row.ecid else {
+        *held = None;
+        return;
+    };
+    match &row.serial {
+        Some(serial) => *held = Some((ecid.clone(), serial.clone())),
+        None if held.as_ref().is_some_and(|(id, _)| id == ecid) => {
+            row.serial = held.as_ref().map(|(_, serial)| serial.clone());
+        }
+        None => *held = None,
     }
 }
 
@@ -213,30 +242,78 @@ pub(crate) fn restore_power_warning(status: &Status) -> Option<&'static str> {
     .then_some("The shared host-power limiter is active.")
 }
 
-/// USB enumeration and a first identity read can take several seconds.
-/// An attachment that stays silent can still acquire a name later.
-pub(crate) fn identify_for(row: &mut PortView, debug: DebugActions, attachment_age_ms: u64) {
-    row.identification = if !row.enabled
-        || !row.occupied
-        || row.fault.is_some()
-        || row.waiting_for_power
-        || row.job.is_some()
-        || row.request.is_some()
-        || row.awaiting.is_some()
-    {
-        None
-    } else if attachment_age_ms < IDENTIFYING_MS {
-        row.device.is_none().then_some(Identification::Identifying)
-    } else if row.powered
+/// What the agent knows of a port beyond its row.
+pub(crate) struct Context {
+    /// The hub and the host see the same attachment.
+    pub agreed: bool,
+    /// Since the attachment or its USB identity last changed.
+    pub identifying_ms: u64,
+    pub uptime_ms: u64,
+    /// The port's operation is running.
+    pub busy: bool,
+    /// The port holds its device while it restarts.
+    pub restarting: bool,
+}
+
+/// What the port's row says beside the device: the most pressing of what
+/// the port waits for or the device needs. A running operation shows its
+/// own progress. USB enumeration and a first identity read can take several
+/// seconds, and an attachment that stays silent can still acquire a name
+/// later.
+pub(crate) fn hint(row: &PortView, port: &PortStatus, context: &Context) -> Option<Hint> {
+    if !row.enabled || row.fault.is_some() {
+        return None;
+    }
+    if row.awaiting.is_some() {
+        return Some(Hint::WaitingForImage);
+    }
+    let working = context.busy
+        || row.job.is_some_and(|job| {
+            matches!(job.phase, RestorePhase::Preparing | RestorePhase::Running)
+        });
+    if !working && let Some(request) = port.request {
+        return Some(match request.action {
+            PortAction::Reboot => Hint::Restarting,
+            _ if request.pending(context.uptime_ms) => Hint::EnteringDfu,
+            _ => Hint::DfuNotConfirmed,
+        });
+    }
+    if context.restarting {
+        return Some(Hint::Restarting);
+    }
+    if row.run.as_ref().is_some_and(|run| {
+        run.finished()
+            && run
+                .steps
+                .iter()
+                .any(|step| step.state == StepState::OnDevice)
+    }) {
+        return Some(Hint::ContinueOnDevice);
+    }
+    if !row.occupied {
+        return None;
+    }
+    if port.state == PortState::WaitingPower {
+        return Some(Hint::WaitingForPower);
+    }
+    if working {
+        return None;
+    }
+    if context.identifying_ms < IDENTIFYING_MS {
+        return row.device.is_none().then_some(Hint::Identifying);
+    }
+    let powered = matches!(port.state, PortState::Ready | PortState::Contract)
+        && port.supply != iasis_protocol::Supply::Off
+        && port.error.is_none();
+    if powered
         && row.usb == Some(Usb::Absent)
         && row.link.is_none()
         && row.ecid.is_none()
-        && matches!(debug, DebugActions::Listed(_))
+        && matches!(port.debug_actions, DebugActions::Listed(_))
     {
-        Some(Identification::WaitingForUsb)
-    } else {
-        None
-    };
+        return Some(Hint::Unlock);
+    }
+    (context.agreed && port.dfu_on_another_port()).then_some(Hint::NotDfuPort)
 }
 
 /// Show the host's job on the port, while it runs on the port's attachment.
@@ -384,6 +461,34 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_serial_stays_while_its_device_keeps_the_port() {
+        fn show(
+            held: &mut Option<(String, String)>,
+            ecid: Option<&str>,
+            serial: Option<&str>,
+        ) -> Option<String> {
+            let mut row = hub(1, &info(), &Status::default()).ports[0].clone();
+            row.ecid = ecid.map(str::to_owned);
+            row.serial = serial.map(str::to_owned);
+            hold_serial(&mut row, held);
+            row.serial
+        }
+        let (a, b) = (Some("000000000000002a"), Some("000000000000002b"));
+        let mut held = None;
+        assert_eq!(
+            show(&mut held, a, Some("SERIAL")).as_deref(),
+            Some("SERIAL")
+        );
+        // DFU and the restore OS don't report a serial.
+        assert_eq!(show(&mut held, a, None).as_deref(), Some("SERIAL"));
+        assert_eq!(show(&mut held, b, None), None);
+        assert_eq!(show(&mut held, a, None), None);
+        show(&mut held, a, Some("SERIAL"));
+        assert_eq!(show(&mut held, None, None), None);
+        assert_eq!(show(&mut held, a, None), None);
+    }
+
+    #[test]
     fn restore_advice_follows_the_active_limiter_on_host_powered_ports() {
         use iasis_protocol::Supply;
         let mut status = Status {
@@ -486,59 +591,133 @@ pub(crate) mod tests {
         );
     }
 
+    fn context(identifying_ms: u64) -> Context {
+        Context {
+            agreed: true,
+            identifying_ms,
+            uptime_ms: 0,
+            busy: false,
+            restarting: false,
+        }
+    }
+
     #[test]
     fn discovery_ends_with_a_name_a_fault_or_a_silent_attachment() {
         let mut status = Status::default();
         status.ports[0].state = PortState::Ready;
         status.ports[0].enabled = true;
+        let port = &status.ports[0];
         let mut row = hub(1, &info(), &status).ports.remove(0);
-        identify_for(&mut row, DebugActions::Silent, 0);
-        assert_eq!(row.identification, Some(Identification::Identifying));
+        assert_eq!(hint(&row, port, &context(0)), Some(Hint::Identifying));
         row.link = Some(UsbLink::Usb3);
-        row.dfu = true;
-        identify_for(&mut row, DebugActions::Silent, 4_000);
-        assert_eq!(row.identification, Some(Identification::Identifying));
-        identify_for(&mut row, DebugActions::Silent, 12_000);
-        assert_eq!(row.identification, None);
+        assert_eq!(hint(&row, port, &context(4_000)), Some(Hint::Identifying));
+        assert_eq!(hint(&row, port, &context(12_000)), None);
         row.device = Some("MacBook Air".into());
-        identify_for(&mut row, DebugActions::Silent, 2_000);
-        assert_eq!(row.identification, None);
+        assert_eq!(hint(&row, port, &context(2_000)), None);
         row.device = None;
         row.fault = Some("Protection tripped".into());
-        identify_for(&mut row, DebugActions::Silent, 100);
-        assert_eq!(row.identification, None);
+        assert_eq!(hint(&row, port, &context(100)), None);
     }
 
     #[test]
     fn a_silent_apple_target_can_restore_while_waiting_for_usb() {
-        let mut row = hub(1, &info(), &Status::default()).ports.remove(0);
-        row.enabled = true;
-        row.occupied = true;
-        row.powered = true;
+        let mut status = Status::default();
+        status.ports[0].state = PortState::Ready;
+        status.ports[0].enabled = true;
+        status.ports[0].supply = iasis_protocol::Supply::Brick;
+        let mut row = hub(1, &info(), &status).ports.remove(0);
         row.usb = Some(Usb::Absent);
         row.device = Some("Apple Device".into());
         row.dfu = true;
         row.restore = true;
-        let debug = DebugActions::Listed([0; iasis_protocol::MAX_ACTIONS]);
-
-        identify_for(&mut row, debug, IDENTIFYING_MS - 1);
-        assert_eq!(row.identification, None);
-        identify_for(&mut row, DebugActions::Silent, IDENTIFYING_MS);
-        assert_eq!(row.identification, None);
-        identify_for(&mut row, debug, IDENTIFYING_MS);
-        assert_eq!(row.identification, Some(Identification::WaitingForUsb));
+        let waiting = context(IDENTIFYING_MS);
+        assert_eq!(hint(&row, &status.ports[0], &waiting), None);
+        status.ports[0].debug_actions = DebugActions::Listed([0; iasis_protocol::MAX_ACTIONS]);
+        let port = &status.ports[0];
+        assert_eq!(hint(&row, port, &context(IDENTIFYING_MS - 1)), None);
+        assert_eq!(hint(&row, port, &waiting), Some(Hint::Unlock));
         assert!(row.dfu && row.restore);
 
         row.usb = None; // The hub and the host have not agreed on the new enumeration.
-        identify_for(&mut row, debug, IDENTIFYING_MS);
-        assert_eq!(row.identification, None);
+        assert_eq!(hint(&row, port, &waiting), None);
         row.usb = Some(Usb::Apple);
-        identify_for(&mut row, debug, IDENTIFYING_MS);
-        assert_eq!(row.identification, None);
+        assert_eq!(hint(&row, port, &waiting), None);
         row.usb = Some(Usb::Absent);
         row.ecid = Some("000000000000002a".into());
-        identify_for(&mut row, debug, IDENTIFYING_MS);
-        assert_eq!(row.identification, None);
+        assert_eq!(hint(&row, port, &waiting), None);
+    }
+
+    #[test]
+    fn a_running_operation_speaks_for_itself_but_not_for_power() {
+        use iasis_protocol::Request;
+        let mut status = Status::default();
+        status.ports[0].state = PortState::Ready;
+        status.ports[0].enabled = true;
+        status.ports[0].request = Some(Request {
+            action: PortAction::Dfu,
+            at_ms: 0,
+        });
+        let row = hub(1, &info(), &status).ports.remove(0);
+        let quiet = context(IDENTIFYING_MS);
+        let busy = Context {
+            busy: true,
+            ..context(IDENTIFYING_MS)
+        };
+        assert_eq!(
+            hint(&row, &status.ports[0], &quiet),
+            Some(Hint::EnteringDfu)
+        );
+        assert_eq!(
+            hint(
+                &row,
+                &status.ports[0],
+                &Context {
+                    uptime_ms: iasis_protocol::REQUEST_MS,
+                    ..quiet
+                }
+            ),
+            Some(Hint::DfuNotConfirmed)
+        );
+        assert_eq!(hint(&row, &status.ports[0], &busy), None);
+        status.ports[0].state = PortState::WaitingPower;
+        assert_eq!(
+            hint(&row, &status.ports[0], &busy),
+            Some(Hint::WaitingForPower)
+        );
+
+        // A Mac's other ports list reboot but not DFU USB.
+        status.ports[0] = PortStatus {
+            state: PortState::Ready,
+            enabled: true,
+            debug_actions: DebugActions::Listed([0x0105; iasis_protocol::MAX_ACTIONS]),
+            ..PortStatus::default()
+        };
+        let mut row = hub(1, &info(), &status).ports.remove(0);
+        row.device = Some("MacBook Air".into());
+        let port = &status.ports[0];
+        assert_eq!(hint(&row, port, &quiet), Some(Hint::NotDfuPort));
+        assert_eq!(
+            hint(
+                &row,
+                port,
+                &Context {
+                    agreed: false,
+                    ..quiet
+                }
+            ),
+            None
+        );
+        assert_eq!(
+            hint(
+                &row,
+                port,
+                &Context {
+                    restarting: true,
+                    ..quiet
+                }
+            ),
+            Some(Hint::Restarting)
+        );
     }
 
     #[test]
@@ -560,15 +739,18 @@ pub(crate) mod tests {
             Default::default(),
         );
         let mut row = hub(1, &info(), &status).ports.remove(0);
-        assert!(run.visible(&row, Some(8)).is_none());
-        assert!(run.visible(&row, Some(9)).is_some());
+        assert!(run.visible(&row, Some(8), false).is_none());
+        assert!(run.visible(&row, Some(9), false).is_some());
         row.generation += 1;
-        assert!(run.visible(&row, Some(9)).is_none());
+        assert!(run.visible(&row, Some(9), false).is_none());
         run.identify(42);
         row.ecid = Some(format!("{:016x}", 42));
-        assert!(run.visible(&row, Some(10)).is_some());
+        assert!(run.visible(&row, Some(10), false).is_some());
+        row.occupied = false;
+        assert!(run.visible(&row, Some(10), false).is_none());
+        assert!(run.visible(&row, Some(10), true).is_some());
         row.ecid = Some(format!("{:016x}", 43));
-        assert!(run.visible(&row, Some(10)).is_none());
+        assert!(run.visible(&row, Some(10), true).is_none());
     }
 
     #[test]

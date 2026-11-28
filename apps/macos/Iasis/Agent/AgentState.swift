@@ -83,25 +83,22 @@ nonisolated struct AgentState: Codable, Equatable {
         var number: Int
         var generation: UInt32
         var occupied: Bool
+        /// Held, with the identifiers below, while the device restarts.
         var device: String?
-        var identification: Identification?
+        /// The model identifier, such as Mac17,3.
+        var model: String?
+        var serial: String?
         var ecid: String?
         /// What the hub's host finds on the port's USB.
         var usb: USB?
         /// The Apple target's USB mode, when `usb` is `apple`.
         var mode: AppleMode?
         var light: Light
-        var request: RequestProgress?
-        var waitingForPower: Bool
-        var powered: Bool
-        var wrongDfuPort: Bool
+        var hint: Hint?
         var link: USBLink?
         var power: PortPower?
         /// Power supply capacity committed to this port.
         var allocatedMw: Int
-        /// The target would take more power than the charging pool lets its
-        /// port offer.
-        var short: Bool
         /// Why the port faulted, in the hub's words.
         var fault: String?
         var dfu: Bool
@@ -133,11 +130,20 @@ nonisolated struct AgentState: Codable, Equatable {
         case apple
     }
 
-    enum Identification: String, Codable {
+    /// What the port waits for or the device needs, most pressing first.
+    enum Hint: String, Codable {
+        case restarting
+        case enteringDfu = "entering_dfu"
+        case dfuNotConfirmed = "dfu_not_confirmed"
+        case waitingForImage = "waiting_for_image"
+        case continueOnDevice = "continue_on_device"
+        case waitingForPower = "waiting_for_power"
+        case unlock
+        case notDfuPort = "not_dfu_port"
         case identifying
-        case waitingForUSB = "waiting_for_usb"
     }
 
+    /// Apple's names for a device's state, as Apple Configurator shows them.
     enum AppleMode: String, Codable {
         case dfu
         case portDfu = "port_dfu"
@@ -212,12 +218,6 @@ nonisolated struct AgentState: Codable, Equatable {
             case .usb3: "USB 3"
             }
         }
-    }
-
-    enum RequestProgress: String, Codable {
-        case enteringDfu = "entering_dfu"
-        case dfuUnconfirmed = "dfu_unconfirmed"
-        case restarting
     }
 
     struct Job: Codable, Equatable {

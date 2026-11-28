@@ -191,7 +191,7 @@ private struct ImageRow: View {
             }
             Spacer(minLength: 4)
             if !image.ready {
-                ActivityMark(activity: status)
+                ProgressMark(mark: status.mark, activity: status.text)
                 Button("Cancel Download", systemImage: "xmark.circle", action: cancel)
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
@@ -200,15 +200,14 @@ private struct ImageRow: View {
         }
     }
 
-    private var status: Activity {
+    private var status: (mark: Mark, text: String) {
         if image.error != nil {
-            return Activity("Not Downloaded", .caution)
+            return (.failed, "Not Downloaded")
         }
         if let fetch, fetch.id == image.id {
-            let percent = "\(fetch.percent)%"
-            return Activity("Downloading \(percent)", .working(fetch.fraction), symbol: DeviceSymbol.download)
+            return (.progress(fetch.fraction), "Downloading \(fetch.percent)%")
         }
-        return Activity("Waiting to Download", .working(0), symbol: DeviceSymbol.download)
+        return (.progress(0), "Waiting to Download")
     }
 }
 
@@ -268,15 +267,15 @@ private struct ImportRow: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: 4)
-            ActivityMark(activity: activity)
+            ProgressMark(mark: status.mark, activity: status.text)
         }
     }
 
-    private var activity: Activity {
+    private var status: (mark: Mark, text: String) {
         guard importing.sent < importing.bytes else {
-            return Activity("Checking", .working(nil))
+            return (.progress(nil), "Checking")
         }
         let percent = importing.fraction.formatted(.percent.precision(.fractionLength(0)))
-        return Activity("Adding \(percent)", .working(importing.fraction))
+        return (.progress(importing.fraction), "Adding \(percent)")
     }
 }

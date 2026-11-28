@@ -16,9 +16,9 @@ use iasis::{
     parse_port, parse_serial, progress, update, view,
 };
 use iasis_api::{
-    AfterErase, AppleUsb, Companion, Diagnostics, HubView, Job, Operation, PortPower, PortView,
-    PowerSource, Reply, Request, RequestProgress, Selection, SetupLanguage, SetupOptions, State,
-    Supply, Target, Usb, UsbDevice, UsbLink,
+    AfterErase, AppleUsb, Companion, Diagnostics, Hint, HubView, Job, Operation, PortPower,
+    PortView, PowerSource, Reply, Request, Selection, SetupLanguage, SetupOptions, State, Supply,
+    Target, Usb, UsbDevice, UsbLink,
 };
 use iasis_protocol::{DebugActions, Link, Port, PortAction, RestorePhase, Status};
 
@@ -651,16 +651,13 @@ fn hub_text(hub: &HubView) -> String {
     text.push('\n');
     for port in &hub.ports {
         let line = format!(
-            "  {}  {:<16} {:<34}{:<7}{}",
+            "  {}  {:<28} {:<34}{:<7}{:<24}{}",
             port.number,
-            activity(port),
-            if port.identification == Some(iasis_api::Identification::WaitingForUsb) {
-                "Unlock for USB access".into()
-            } else {
-                usb_text(port.usb, port.mode, port.ecid.as_deref())
-            },
+            port_name(port),
+            usb_text(port.usb, port.mode, port.ecid.as_deref()),
             port.link.map_or("", link_label),
-            port.power.map(power_reading).unwrap_or_default()
+            port.power.map(power_reading).unwrap_or_default(),
+            activity(port),
         );
         text.push_str(line.trim_end());
         text.push('\n');
@@ -680,60 +677,59 @@ fn time_remaining<'a>(ports: impl IntoIterator<Item = &'a PortView>) -> Option<S
     })
 }
 
-/// What the port is doing, or what is on it.
+/// The device on the port, or the port's state.
+fn port_name(port: &PortView) -> &str {
+    match &port.device {
+        _ if !port.enabled => "off",
+        Some(device) => device,
+        None if !port.occupied => "empty",
+        None if port.hint == Some(Hint::Identifying) => "identifying",
+        None => "unknown device",
+    }
+}
+
+/// What the port is doing or waits for.
 fn activity(port: &PortView) -> String {
     if let Some(fault) = &port.fault {
         return fault.clone();
     }
-    if let Some(run) = &port.run {
-        let step = run
-            .steps
-            .iter()
-            .find(|s| {
-                matches!(
-                    s.state,
-                    iasis_api::StepState::Failed
-                        | iasis_api::StepState::Unconfirmed
-                        | iasis_api::StepState::OnDevice
-                        | iasis_api::StepState::Active
-                        | iasis_api::StepState::Pending
-                )
-            })
-            .or_else(|| run.steps.last());
-        if let Some(step) = step {
-            let mut text = step.to_string();
-            if step.state == iasis_api::StepState::Active {
-                if let Some(progress) = &step.progress {
-                    text.push_str(&format!("  {}%  {}", progress.percent, progress.name));
-                }
-                if let Some(eta) = time_remaining([port]) {
-                    text.push_str("  ");
-                    text.push_str(&eta);
-                }
+    let step = port.run.as_ref().and_then(|run| {
+        run.steps.iter().find(|s| {
+            matches!(
+                s.state,
+                iasis_api::StepState::Failed
+                    | iasis_api::StepState::Unconfirmed
+                    | iasis_api::StepState::Active
+                    | iasis_api::StepState::Pending
+            )
+        })
+    });
+    if let Some(step) = step {
+        let mut text = step.to_string();
+        if step.state == iasis_api::StepState::Active {
+            if let Some(progress) = &step.progress {
+                text.push_str(&format!("  {}%  {}", progress.percent, progress.name));
             }
-            return text;
+            if let Some(eta) = time_remaining([port]) {
+                text.push_str("  ");
+                text.push_str(&eta);
+            }
         }
+        return text;
     }
-    if port.awaiting.is_some() {
-        return "waiting for image".into();
-    }
-    if let Some(job) = port.job {
+    if let Some(job) = port.job.filter(|job| job.phase != RestorePhase::Reported) {
         return job_text(job).into();
     }
-    match port.request {
-        Some(RequestProgress::EnteringDfu) => "entering DFU",
-        Some(RequestProgress::DfuUnconfirmed) => "DFU unconfirmed",
-        Some(RequestProgress::Restarting) => "restarting",
-        None if !port.enabled => "off",
-        None if !port.occupied => "empty",
-        None if port.waiting_for_power => "waiting for power",
-        None if port.identification == Some(iasis_api::Identification::Identifying) => {
-            "identifying"
-        }
-        None if let Some(device) = &port.device => device,
-        None if port.dfu || port.reboot => "ready",
-        None if port.link.is_some() => "connected",
-        None => "attached",
+    match port.hint {
+        Some(Hint::Restarting) => "restarting",
+        Some(Hint::EnteringDfu) => "entering DFU",
+        Some(Hint::DfuNotConfirmed) => "DFU not confirmed",
+        Some(Hint::WaitingForImage) => "waiting for image",
+        Some(Hint::ContinueOnDevice) => "continue on device",
+        Some(Hint::WaitingForPower) => "waiting for power",
+        Some(Hint::Unlock) => "unlock for USB access",
+        Some(Hint::NotDfuPort) => "not the DFU port",
+        Some(Hint::Identifying) | None => "",
     }
     .into()
 }
@@ -866,7 +862,7 @@ fn dfu(agent: &mut Client, state: &State, hub: &str, ports: &[Port]) -> Result<(
             let now = row(&state, port).context("the hub left USB")?;
             if in_dfu(&now) {
                 waiting.suspend(|| println!("Port {} is in DFU.", port.number()));
-            } else if now.fault.is_some() || now.request == Some(RequestProgress::DfuUnconfirmed) {
+            } else if now.fault.is_some() || now.hint == Some(Hint::DfuNotConfirmed) {
                 failed.push(format!("Port {}  {}", port.number(), activity(&now)));
             } else {
                 pending.push(port);
@@ -1175,8 +1171,8 @@ fn follow_work(agent: &mut Client, hub: &str, ports: &[Port]) -> Result<()> {
             } else if let Some(row) = view.and_then(|view| view.ports.get(port.index())) {
                 let line = format!(
                     "{}  {}",
+                    usb_text(row.usb, row.mode, row.ecid.as_deref()),
                     activity(row),
-                    usb_text(row.usb, row.mode, row.ecid.as_deref())
                 );
                 if shown[index] != line {
                     println!("Port {}  {}", port.number(), line.trim_end());

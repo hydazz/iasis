@@ -31,7 +31,7 @@ use crate::{
     Error, Events, Hub, dfu,
     identity::{AppleDevice, models::Models},
     inventory::Inventory,
-    job::PortSlots,
+    job::{PortSlot, PortSlots},
     restore::Operation,
     topology::{self, Attachment, Snapshot, UsbDevice},
     watch::Watch,
@@ -166,6 +166,29 @@ impl Work {
             port,
         };
         (!self.taken(port)).then_some(held)
+    }
+
+    pub(crate) fn restore_reported(
+        &self,
+        link: Option<&Link>,
+        port: Port,
+        ecid: u64,
+        after: restorekit::PostRestoreAction,
+    ) {
+        // The USB return can reach the host before the worker reports success.
+        let view = link.map(|link| link.shared.view.lock().unwrap());
+        let mut ports = self.ports.lock().unwrap();
+        let slot = &mut ports[port.index()];
+        let now = Instant::now();
+        slot.reported(ecid, after, now);
+        if let Some((status, snapshot)) = view.as_ref().and_then(|view| view.sample.as_ref()) {
+            slot.observe(port, &status.ports[port.index()], snapshot, now);
+        }
+    }
+
+    /// The hub asked the device with this ECID to restart or enter DFU.
+    pub(crate) fn signalled(&self, port: Port, ecid: u64) {
+        self.ports.lock().unwrap()[port.index()].signalled(ecid, Instant::now());
     }
 
     /// Set or clear the restore job on a port's attachment.
@@ -499,6 +522,8 @@ struct Shared {
     reported: Mutex<(Seen, [RestoreAccess; PORT_COUNT])>,
     identified: Mutex<Identified>,
     setup_finished: Mutex<[Option<Attachment>; PORT_COUNT]>,
+    /// Each port's (ECID, serial), kept by [`crate::view::hold_serial`].
+    serials: Mutex<[Option<(String, String)>; PORT_COUNT]>,
     /// Advances when a target is named or forgotten.
     identified_version: AtomicU64,
     failure: Mutex<Option<String>>,
@@ -591,7 +616,15 @@ impl Shared {
             bail!("the hub restarted");
         }
         view.uptime_ms = status.uptime_ms;
-        let seen = view.observer.sample(&status, &snapshot, Instant::now());
+        let now = Instant::now();
+        let mut reboot_ended = false;
+        for (port, slot) in Port::ALL
+            .into_iter()
+            .zip(self.work.ports.lock().unwrap().iter_mut())
+        {
+            reboot_ended |= slot.observe(port, &status.ports[port.index()], &snapshot, now);
+        }
+        let seen = view.observer.sample(&status, &snapshot, now);
         view.access = Port::ALL.map(|port| {
             let slot = &status.ports[port.index()];
             if seen[port.index()] != Some((slot.generation, observe(&snapshot, port))) {
@@ -610,7 +643,7 @@ impl Shared {
         if unreported {
             self.unreported.store(true, Ordering::Relaxed);
         }
-        if unreported || state_moved || usb_moved || settled || aged {
+        if unreported || state_moved || usb_moved || settled || aged || reboot_ended {
             self.changes.changed();
         }
         Ok(())
@@ -699,6 +732,18 @@ impl Shared {
         }
     }
 
+    fn settles_at(&self) -> Option<Instant> {
+        let held = self.view.lock().unwrap().observer.settles_at();
+        self.work
+            .ports
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(PortSlot::restart_deadline)
+            .chain(held)
+            .min()
+    }
+
     /// Keep the view's USB devices current. They are placed again when the
     /// host's devices or their identities change, the view is looked at
     /// again when a port's is due to have held, and a tree that could not be
@@ -710,7 +755,7 @@ impl Shared {
         while !self.stop.load(Ordering::Relaxed) {
             let version = self.usb_version();
             let now = Instant::now();
-            let held = self.view.lock().unwrap().observer.settles_at();
+            let held = self.settles_at();
             let refreshed = if placed != Some(version) && retry.is_none_or(|at| now >= at) {
                 match self.place() {
                     Ok(snapshot) => {
@@ -732,7 +777,7 @@ impl Shared {
             if refreshed.is_err() {
                 return;
             }
-            let held = self.view.lock().unwrap().observer.settles_at();
+            let held = self.settles_at();
             let until = match (held, retry) {
                 (Some(held), Some(retry)) => Some(held.min(retry)),
                 (held, retry) => held.or(retry),
@@ -979,6 +1024,7 @@ impl Link {
             reported: Mutex::default(),
             identified: Mutex::default(),
             setup_finished: Mutex::default(),
+            serials: Mutex::default(),
             identified_version: AtomicU64::new(0),
             failure: Mutex::default(),
             commands: Mutex::default(),
@@ -1130,20 +1176,17 @@ impl Link {
     pub(crate) fn hub_view(&self, store: &crate::images::Store) -> Option<iasis_api::HubView> {
         let view = self.shared.view.lock().unwrap();
         let (status, snapshot) = view.sample.as_ref()?;
+        let host = crate::view::Host {
+            store,
+            models: &self.shared.models,
+        };
         let mut hub = crate::view::hub(self.hub().serial(), self.hub().info(), status);
-        crate::view::describe_devices(
-            &mut hub,
-            self.hub().serial(),
-            status,
-            snapshot,
-            &crate::view::Host {
-                store,
-                models: &self.shared.models,
-            },
-        );
+        crate::view::describe_devices(&mut hub, self.hub().serial(), status, snapshot, &host);
         let jobs = self.shared.work.jobs.lock().unwrap();
         let awaiting = self.shared.work.awaiting.lock().unwrap();
+        let slots = self.shared.work.ports.lock().unwrap();
         let setup_finished = self.shared.setup_finished.lock().unwrap();
+        let mut serials = self.shared.serials.lock().unwrap();
         for (index, row) in hub.ports.iter_mut().enumerate() {
             if let Some(finished) = &setup_finished[index]
                 && snapshot
@@ -1159,10 +1202,29 @@ impl Link {
                 .as_ref()
                 .filter(|awaiting| awaiting.generation == row.generation)
                 .map(|awaiting| awaiting.image.clone());
-            let age_ms = status
-                .uptime_ms
-                .saturating_sub(view.observer.identify_from_ms[index]);
-            crate::view::identify_for(row, status.ports[index].debug_actions, age_ms);
+            let port = Port::ALL[index];
+            let state = &status.ports[index];
+            let slot = &slots[index];
+            // The device keeps its identity while it restarts or its
+            // operation runs, until another device shows itself.
+            if row.ecid.is_none()
+                && let Some(ecid) = slot.held()
+            {
+                let live = snapshot.target(port);
+                crate::view::identify(row, Some(ecid), live, state.debug_actions, &host);
+            }
+            crate::view::hold_serial(row, &mut serials[index]);
+            slot.describe(row, hub.session);
+            let context = crate::view::Context {
+                agreed: state.observed == Some(observe(snapshot, port)),
+                identifying_ms: status
+                    .uptime_ms
+                    .saturating_sub(view.observer.identify_from_ms[index]),
+                uptime_ms: status.uptime_ms,
+                busy: slot.busy(),
+                restarting: slot.restarting(),
+            };
+            row.hint = crate::view::hint(row, state, &context);
         }
         Some(hub)
     }
@@ -1408,6 +1470,24 @@ mod tests {
         status
     }
 
+    fn reported(after: restorekit::PostRestoreAction, now: Instant) -> PortSlot {
+        let run = crate::job::Run::restore(
+            iasis_api::Target {
+                port: Port::ALL[0],
+                generation: 29,
+                ecid: Some(42),
+            },
+            Some(1),
+            Operation::Restore,
+            None,
+            Default::default(),
+        );
+        run.start();
+        let mut slot = PortSlot::new(run);
+        slot.reported(42, after, now);
+        slot
+    }
+
     #[test]
     fn each_hub_counts_down_to_its_last_active_restore() {
         let work = Work::new(Default::default());
@@ -1423,7 +1503,7 @@ mod tests {
                 None,
                 Default::default(),
             );
-            hub.ports.lock().unwrap()[port.index()].run = Some(run.clone());
+            hub.ports.lock().unwrap()[port.index()] = PortSlot::new(run.clone());
             run.start();
             run
         };
@@ -1451,6 +1531,158 @@ mod tests {
         first.complete();
         assert_eq!(work.restore_remaining_secs(at(1_754)), None);
         assert_eq!(other_hub.restore_remaining_secs(at(1_754)), Some(246));
+    }
+
+    fn restarting(slot: &PortSlot, row: &iasis_api::PortView, port: &PortStatus) -> bool {
+        let context = crate::view::Context {
+            agreed: true,
+            identifying_ms: crate::view::IDENTIFYING_MS,
+            uptime_ms: 0,
+            busy: slot.busy(),
+            restarting: slot.restarting(),
+        };
+        crate::view::hint(row, port, &context) == Some(iasis_api::Hint::Restarting)
+    }
+
+    #[test]
+    fn a_restarting_device_keeps_its_place_until_it_returns() {
+        let now = Instant::now();
+        let port = Port::ALL[0];
+        let mut slot = reported(restorekit::PostRestoreAction::Reboot, now);
+        assert!(slot.require_idle(port).is_err());
+        assert_eq!(slot.held(), Some(42));
+        let mut usb = snapshot();
+        let mut status = attached([Some(29), None, None, None, None]);
+        status.ports[0].enabled = true;
+        for (generation, seconds, state) in [
+            (30, 4, PortState::Unattached),
+            (31, 5, PortState::Ready),
+            (32, 13, PortState::Unattached),
+            (33, 14, PortState::Ready),
+            (35, 40, PortState::Ready),
+        ] {
+            status.ports[0].generation = generation;
+            status.ports[0].state = state;
+            assert!(!slot.observe(
+                port,
+                &status.ports[0],
+                &usb,
+                now + Duration::from_secs(seconds)
+            ));
+            let mut row = crate::view::hub(1, &crate::view::tests::info(), &status)
+                .ports
+                .remove(0);
+            assert!(row.ecid.is_none());
+            // As the hub view holds the restarting device's identity.
+            row.ecid = slot.held().map(|ecid| format!("{ecid:016x}"));
+            row.dfu = true;
+            slot.describe(&mut row, Some(1));
+            assert!(row.run.as_ref().unwrap().succeeded());
+            assert!(!row.dfu && !row.restore && !row.reboot);
+            assert!(restarting(&slot, &row, &status.ports[0]));
+        }
+        let mut target = device(port, 0x05ac, 0x1281, Some(42));
+        target.apple.as_mut().unwrap().mode = AppleMode::Booted;
+        usb.ports[0].devices.push(target);
+        let back = now + Duration::from_secs(45);
+        assert!(!slot.observe(port, &status.ports[0], &usb, back));
+        status.ports[0].ecid = Some(42);
+        status.ports[0].observed = Some(observe(&usb, port));
+        assert!(slot.observe(port, &status.ports[0], &usb, back));
+        // A run that succeeded leaves the port once its device is back.
+        assert!(slot.run.is_none() && slot.held().is_none());
+        assert!(slot.require_idle(port).is_ok());
+        let mut row = crate::view::hub(1, &crate::view::tests::info(), &status)
+            .ports
+            .remove(0);
+        slot.describe(&mut row, Some(1));
+        assert!(row.run.is_none() && !restarting(&slot, &row, &status.ports[0]));
+    }
+
+    #[test]
+    fn a_restart_ends_on_another_identity_or_expiry_and_a_shutdown_has_none() {
+        use restorekit::PostRestoreAction::{Reboot, Shutdown};
+        let now = Instant::now();
+        let port = Port::ALL[0];
+        let mut status = attached([Some(29), None, None, None, None]);
+        status.ports[0].enabled = true;
+        let state = &status.ports[0];
+        let mut usb = snapshot();
+        let mut slot = reported(Reboot, now);
+        assert!(!slot.observe(port, state, &usb, now));
+        let end = slot.restart_deadline().unwrap();
+        assert!(!slot.observe(port, state, &usb, end - Duration::from_millis(1)));
+        assert!(slot.observe(port, state, &usb, end));
+        assert!(slot.restart_deadline().is_none() && slot.run.is_none());
+        assert!(reported(Shutdown, now).restart_deadline().is_none());
+        let mut slot = reported(Reboot, now);
+        usb.ports[0].devices = vec![device(port, 0x05ac, 0x1281, Some(43))];
+        assert!(slot.observe(port, state, &usb, now));
+        assert!(slot.restart_deadline().is_none());
+        // A device without an identity, such as a restarting Mac's Debug USB interface, leaves
+        // the hold to its deadline.
+        let mut slot = reported(Reboot, now);
+        usb.ports[0].devices = vec![device(port, 0xabcd, 1, None)];
+        assert!(!slot.observe(port, state, &usb, now));
+        assert!(slot.restart_deadline().is_some());
+    }
+
+    #[test]
+    fn a_successful_run_stays_to_be_read_and_a_failed_one_until_it_is_replaced() {
+        let now = Instant::now();
+        let port = Port::ALL[0];
+        let status = attached([Some(29), None, None, None, None]);
+        let usb = snapshot();
+        let observe = |slot: &mut PortSlot, millis| {
+            let at = now + Duration::from_millis(millis);
+            slot.observe(port, &status.ports[0], &usb, at)
+        };
+        let mut done = reported(restorekit::PostRestoreAction::Shutdown, now);
+        assert!(!observe(&mut done, 0));
+        assert!(!observe(&mut done, 4_999));
+        assert!(done.run.is_some() && done.require_idle(port).is_ok());
+        assert!(observe(&mut done, 5_000));
+        assert!(done.run.is_none());
+        assert!(!observe(&mut done, 5_001));
+
+        let mut failed = reported(restorekit::PostRestoreAction::Shutdown, now);
+        let run = crate::job::Run::setup(
+            iasis_api::Target {
+                port,
+                generation: 29,
+                ecid: Some(42),
+            },
+            Some(1),
+            &iasis_api::SetupOptions {
+                region: iasis_api::SetupLanguage {
+                    language: "en-AU".into(),
+                    locale: "en_AU".into(),
+                },
+                enroll: false,
+            },
+            Default::default(),
+        );
+        assert!(!observe(&mut failed, 0));
+        // A new run starts its own time on the port.
+        failed = PortSlot::new(run.clone());
+        assert!(!observe(&mut failed, 5_000));
+        run.stop(iasis_api::StepState::Failed, "Activation failed".into());
+        assert!(!observe(&mut failed, 3_600_000));
+        assert!(failed.run.is_some());
+    }
+
+    #[test]
+    fn a_requested_restart_holds_the_identity_but_not_the_port() {
+        let now = Instant::now();
+        let port = Port::ALL[0];
+        let mut slot = PortSlot::default();
+        slot.signalled(42, now);
+        assert_eq!(slot.held(), Some(42));
+        assert!(slot.require_idle(port).is_ok());
+        let mut operation = reported(restorekit::PostRestoreAction::Reboot, now);
+        operation.signalled(43, now);
+        assert_eq!(operation.held(), Some(42));
+        assert!(operation.require_idle(port).is_err());
     }
 
     #[cfg(target_os = "linux")]
@@ -1659,6 +1891,7 @@ mod tests {
                 source: IdentitySource::Kis,
             },
             hardware: Some((0x8142, 0x24)),
+            serial: None,
         });
         assert!(observe(&usb, two).dfu());
         assert_eq!(observe(&usb, two).ecid, Some(9));
@@ -1809,7 +2042,7 @@ mod tests {
         let mut observer = Observer::default();
         let start = Instant::now();
         let one = Port::ALL[0];
-        let debug = DebugActions::Listed([0; iasis_protocol::MAX_ACTIONS]);
+        status.ports[0].debug_actions = DebugActions::Listed([0; iasis_protocol::MAX_ACTIONS]);
         let mut sample = |ms, usb: &Snapshot| {
             status.uptime_ms = ms;
             let seen = observe(usb, one);
@@ -1819,14 +2052,17 @@ mod tests {
                 .ports
                 .remove(0);
             row.device = Some("Apple Device".into());
-            crate::view::identify_for(&mut row, debug, ms - observer.identify_from_ms[0]);
-            row.identification
+            let context = crate::view::Context {
+                agreed: true,
+                identifying_ms: ms - observer.identify_from_ms[0],
+                uptime_ms: ms,
+                busy: false,
+                restarting: false,
+            };
+            crate::view::hint(&row, &status.ports[0], &context)
         };
         assert_eq!(sample(0, &usb), None);
-        assert_eq!(
-            sample(12_000, &usb),
-            Some(iasis_api::Identification::WaitingForUsb)
-        );
+        assert_eq!(sample(12_000, &usb), Some(iasis_api::Hint::Unlock));
         usb.ports[0].devices.push(device(one, 0x05ac, 0x12ab, None));
         assert_eq!(sample(130_000, &usb), None);
         usb.ports[0].devices.clear();
