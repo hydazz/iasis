@@ -144,8 +144,8 @@ nonisolated struct AgentState: Codable, Equatable {
         case recovery
         case kis
         case kisDfu = "kis_dfu"
-        case restored
-        case normal
+        case restore
+        case booted
     }
 
     struct PortPower: Codable, Equatable {

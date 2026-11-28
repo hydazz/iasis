@@ -82,7 +82,7 @@ pub enum Outcome {
     DebugUsb,
     PortDfu,
     Recovery,
-    StillNormal,
+    StillBooted,
     StillEnumerated,
     UsbDisappeared,
     CheckMacSocket,
@@ -107,8 +107,8 @@ impl Outcome {
             }
             Self::PortDfu => "Port DFU enumerated. Wait for ordinary DFU.",
             Self::Recovery => "The target enumerated in recovery mode.",
-            Self::StillNormal => {
-                "The target is still in normal mode. Use its manual DFU procedure if the cable or target does not support this signal."
+            Self::StillBooted => {
+                "The target is still booted. Use its manual DFU procedure if the cable or target does not support this signal."
             }
             Self::StillEnumerated => {
                 "A USB interface in the same mode is still visible. DFU entry was not observed."
@@ -175,7 +175,7 @@ impl Assessment {
         // restore left on an idle port.
         let wants_dfu = match self.signal {
             Signal::Available | Signal::AlreadyRecovery | Signal::Recoverable => true,
-            Signal::Restoring => self.usb_mode == Some(AppleMode::Restored) && !port.restoring(),
+            Signal::Restoring => self.usb_mode == Some(AppleMode::Restore) && !port.restoring(),
             _ => false,
         };
         let dfu = if !wants_dfu {
@@ -221,7 +221,7 @@ impl Assessment {
                 Ok((RestoreAccess::InRecovery, AppleMode::Recovery))
             }
             Signal::Recoverable if self.ecid.is_some() => {
-                Ok((RestoreAccess::EnterRecovery, AppleMode::Normal))
+                Ok((RestoreAccess::EnterRecovery, AppleMode::Booted))
             }
             Signal::AlreadyDfu | Signal::AlreadyRecovery | Signal::Recoverable => {
                 Err("The target's ECID is not known yet.".into())
@@ -262,8 +262,8 @@ impl Assessment {
             Some(AppleMode::Kis) => "Apple Debug USB (05ac:1881)",
             Some(AppleMode::Recovery) => "Recovery mode",
             Some(AppleMode::PortDfu) => "Port DFU",
-            Some(AppleMode::Normal) => "Normal mode",
-            Some(AppleMode::Restored) => "Restore mode",
+            Some(AppleMode::Booted) => "Booted",
+            Some(AppleMode::Restore) => "Restore",
             None => "",
         };
         let mut parts = Vec::new();
@@ -402,7 +402,7 @@ pub fn assess(
         Signal::HostComputer
     } else if (!devices.is_empty() && single.is_none()) || duplicates {
         Signal::Ambiguous
-    } else if job_in_progress(p) || usb_mode == Some(AppleMode::Restored) {
+    } else if job_in_progress(p) || usb_mode == Some(AppleMode::Restore) {
         Signal::Restoring
     } else if matches!(usb_mode, Some(AppleMode::Dfu | AppleMode::KisDfu)) {
         // Only DFU confirmed on USB skips the DFU action. Debug USB alone does
@@ -440,7 +440,7 @@ pub fn assess(
         Signal::Settling
     } else if single.is_some() && apple.is_none() {
         Signal::DifferentDevice
-    } else if usb_mode == Some(AppleMode::Normal)
+    } else if usb_mode == Some(AppleMode::Booted)
         && ecid.is_some()
         && !single.is_some_and(is_mac)
         && (p.state != PortState::Contract || p.debug_actions == DebugActions::Silent)
@@ -503,8 +503,8 @@ pub fn assess(
             Some(AppleMode::Kis) => Outcome::DebugUsb,
             Some(AppleMode::PortDfu) => Outcome::PortDfu,
             Some(AppleMode::Recovery) => Outcome::Recovery,
-            Some(AppleMode::Normal) if attempt.before == Some(AppleMode::Normal) => {
-                Outcome::StillNormal
+            Some(AppleMode::Booted) if attempt.before == Some(AppleMode::Booted) => {
+                Outcome::StillBooted
             }
             Some(mode) if attempt.before == Some(mode) => Outcome::StillEnumerated,
             None if powered_but_missing => {
@@ -640,7 +640,7 @@ mod tests {
             return;
         };
         let mut snapshot = snapshot();
-        let mut mac = apple(AppleMode::Normal, 0x1905, Some(42));
+        let mut mac = apple(AppleMode::Booted, 0x1905, Some(42));
         mac.serial_number = Some(serial.into());
         snapshot.ports[0].devices.push(mac);
         let status = status();
@@ -658,7 +658,7 @@ mod tests {
     #[test]
     fn debug_usb_carries_a_restore_os_left_on_the_port() {
         let mut s = snapshot();
-        let mut direct = apple(AppleMode::Restored, 0x12ac, Some(0x1234));
+        let mut direct = apple(AppleMode::Restore, 0x12ac, Some(0x1234));
         direct.topology = topology(P, "01");
         direct.speed = Speed::SuperPlus;
         direct.serial_number = Some("00008140-0000000000001234".into());
@@ -673,7 +673,7 @@ mod tests {
         assert_eq!(seen.signal, Signal::Restoring);
         assert_eq!(
             (seen.usb_mode, seen.ecid),
-            (Some(AppleMode::Restored), Some(0x1234))
+            (Some(AppleMode::Restore), Some(0x1234))
         );
         assert_eq!(
             access(&seen, &st.ports[0], |_| true),
@@ -711,8 +711,8 @@ mod tests {
             (AppleMode::Kis, Signal::Available),
             (AppleMode::PortDfu, Signal::PortDfu),
             (AppleMode::Recovery, Signal::AlreadyRecovery),
-            (AppleMode::Normal, Signal::Available),
-            (AppleMode::Restored, Signal::Restoring),
+            (AppleMode::Booted, Signal::Available),
+            (AppleMode::Restore, Signal::Restoring),
         ] {
             s.ports[0].devices = vec![apple(mode, 0x1227, Some(42))];
             let observation = report(&st, &s, None);
@@ -740,7 +740,7 @@ mod tests {
         let mut s = snapshot();
         s.ports[0]
             .devices
-            .push(apple(AppleMode::Normal, 0x1905, Some(42)));
+            .push(apple(AppleMode::Booted, 0x1905, Some(42)));
         s.ports[0].devices[0].apple.as_mut().unwrap().model = Some("Mac16,1".into());
         let attempt = sent(&st, &s, CommandResult::Acknowledged);
         let unconfirmed = sent(&st, &s, CommandResult::Unconfirmed);
@@ -782,7 +782,7 @@ mod tests {
         ] {
             let mut st = status();
             let mut s = snapshot();
-            s.ports[0].devices = vec![apple(AppleMode::Normal, 0x1905, prior)];
+            s.ports[0].devices = vec![apple(AppleMode::Booted, 0x1905, prior)];
             let attempt = sent(&st, &s, CommandResult::Acknowledged);
             st.ports[0].generation += 2;
             s.ports[0].devices = vec![apple(AppleMode::KisDfu, 0x1881, Some(42))];
@@ -796,11 +796,11 @@ mod tests {
         let mut s = snapshot();
         s.ports[0]
             .devices
-            .push(apple(AppleMode::Normal, 0x12ab, Some(42)));
+            .push(apple(AppleMode::Booted, 0x12ab, Some(42)));
         let attempt = sent(&st, &s, CommandResult::Unconfirmed);
         assert_eq!(
             report(&st, &s, Some(&attempt)).outcome,
-            Some(Outcome::StillNormal)
+            Some(Outcome::StillBooted)
         );
         for (mode, ecid, outcome) in [
             (AppleMode::Dfu, Some(42), Outcome::Dfu),
@@ -861,7 +861,7 @@ mod tests {
         let mut s = snapshot();
         assert_eq!(report(&st, &s, None).signal, Signal::NoPdContract);
 
-        let mut device = apple(AppleMode::Normal, 0x1001, None);
+        let mut device = apple(AppleMode::Booted, 0x1001, None);
         device.vendor_id = 0x303a;
         device.apple = None;
         s.ports[0].devices.push(device);
@@ -876,18 +876,18 @@ mod tests {
         for (mode, ecid, supports, expected) in [
             // A running iPhone or iPad without PD, through recovery.
             (
-                AppleMode::Normal,
+                AppleMode::Booted,
                 Some(42),
                 true,
                 RestoreAccess::EnterRecovery,
             ),
             (
-                AppleMode::Normal,
+                AppleMode::Booted,
                 Some(42),
                 false,
                 RestoreAccess::Unavailable,
             ),
-            (AppleMode::Normal, None, true, RestoreAccess::Unavailable),
+            (AppleMode::Booted, None, true, RestoreAccess::Unavailable),
             (
                 AppleMode::Recovery,
                 Some(42),
@@ -928,7 +928,7 @@ mod tests {
         assert_eq!(report(&st, &usb, None).signal, Signal::NotDfuPort);
         usb.ports[0]
             .devices
-            .push(apple(AppleMode::Normal, 0x1905, Some(42)));
+            .push(apple(AppleMode::Booted, 0x1905, Some(42)));
         usb.ports[0].devices[0].apple.as_mut().unwrap().model = Some("Mac15,8".to_owned());
         assert_eq!(report(&st, &usb, None).signal, Signal::NotDfuPort);
         st.ports[0].debug_actions = DebugActions::Silent;
@@ -963,7 +963,7 @@ mod tests {
         st.ports[0].debug_actions = DebugActions::Silent;
         usb.ports[0]
             .devices
-            .push(apple(AppleMode::Normal, 0x12ab, Some(42)));
+            .push(apple(AppleMode::Booted, 0x12ab, Some(42)));
         usb.ports[0].devices[0].apple.as_mut().unwrap().model = Some("iPad12,1".to_owned());
         let running = report(&st, &usb, None);
         assert_eq!(running.signal, Signal::Recoverable);
@@ -973,7 +973,7 @@ mod tests {
         );
         // Where the host's usbmuxd cannot reach a running device.
         assert_eq!(
-            access(&running, &st.ports[0], |mode| mode != AppleMode::Normal),
+            access(&running, &st.ports[0], |mode| mode != AppleMode::Booted),
             RestoreAccess::Unavailable
         );
         // The same iPad in recovery.
@@ -999,7 +999,7 @@ mod tests {
             RestoreAccess::EnterDfu
         );
         // A running Mac takes the DFU path.
-        usb.ports[0].devices = vec![apple(AppleMode::Normal, 0x1905, Some(42))];
+        usb.ports[0].devices = vec![apple(AppleMode::Booted, 0x1905, Some(42))];
         usb.ports[0].devices[0].apple.as_mut().unwrap().model = Some("Mac15,8".to_owned());
         assert_ne!(report(&st, &usb, None).signal, Signal::Recoverable);
     }
@@ -1011,7 +1011,7 @@ mod tests {
         let mut usb = snapshot();
         let none = |_| None;
         // A restore OS a failed restore left on an idle port takes DFU too.
-        usb.ports[0].devices = vec![apple(AppleMode::Restored, 0x12ac, Some(42))];
+        usb.ports[0].devices = vec![apple(AppleMode::Restore, 0x12ac, Some(42))];
         let left = report(&st, &usb, None).actions(&st.ports[0], none);
         assert_eq!(left.dfu, Ok(()));
         assert_eq!(left.restore, Ok(RestoreAccess::EnterDfu));
@@ -1028,7 +1028,7 @@ mod tests {
         // A Lightning iPhone: no DFU or reboot signal, a restore through
         // recovery, and, where the host lacks what that needs, the reason.
         st.ports[0].debug_actions = DebugActions::Silent;
-        usb.ports[0].devices = vec![apple(AppleMode::Normal, 0x12a8, Some(42))];
+        usb.ports[0].devices = vec![apple(AppleMode::Booted, 0x12a8, Some(42))];
         let iphone = report(&st, &usb, None).actions(&st.ports[0], none);
         assert_eq!(iphone.dfu, Err(Signal::NoDebug.description().into()));
         assert_eq!(
@@ -1037,7 +1037,7 @@ mod tests {
         );
         assert_eq!(iphone.restore, Ok(RestoreAccess::EnterRecovery));
         assert_eq!(iphone.needs, None);
-        let lacks = |mode| (mode == AppleMode::Normal).then(lacking);
+        let lacks = |mode| (mode == AppleMode::Booted).then(lacking);
         let without = report(&st, &usb, None).actions(&st.ports[0], lacks);
         assert_eq!(without.restore, Err("Restart usbmuxd.".into()));
         assert_eq!(without.needs, Some(lacking()));
