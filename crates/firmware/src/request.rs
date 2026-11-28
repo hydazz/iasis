@@ -111,7 +111,7 @@ mod tests {
     #[test]
     fn another_mode_counts_only_once_the_target_has_had_time_to_act() {
         // The host still sees the running system until the target restarts.
-        for mode in [AppleMode::Normal, AppleMode::Kis, AppleMode::PortDfu] {
+        for mode in [AppleMode::Booted, AppleMode::Kis, AppleMode::PortDfu] {
             let mut tracker = dfu();
             let mut port = attached(3);
             port.observed = seen(mode);
