@@ -1,25 +1,21 @@
 import SwiftUI
 
-/// What is known about the selected device. Its operation and anything it
-/// needs lead; the device's identity and connection keep their places.
+/// What is known about the selected device: who it is, its operation and
+/// anything it needs, then its identity and connection in fixed places.
 struct DeviceInspector: View {
     let device: Device
 
     var body: some View {
         Form {
+            Section {} header: {
+                DeviceHeader(device: device)
+            }
+            // A section with no rows still takes its spacing.
             if hasStatus {
-                Section {
-                    status
-                } header: {
-                    title
-                }
+                Section { status }
+            }
+            if device.isApple {
                 Section { identity }
-            } else {
-                Section {
-                    identity
-                } header: {
-                    title
-                }
             }
             Section { connection }
         }
@@ -27,15 +23,8 @@ struct DeviceInspector: View {
         .textSelection(.enabled)
     }
 
-    private var title: some View {
-        DeviceName(device: device, lineLimit: nil)
-            .font(.headline)
-            .foregroundStyle(.primary)
-            .textCase(nil)
-    }
-
     private var hasStatus: Bool {
-        device.attention != nil || device.run != nil || device.port.job != nil || device.needs != nil
+        device.attention != nil || device.run != nil || device.activity != nil || device.needs != nil
     }
 
     @ViewBuilder private var status: some View {
@@ -68,12 +57,7 @@ struct DeviceInspector: View {
     }
 
     @ViewBuilder private var identity: some View {
-        if let model = device.port.model {
-            LabeledContent("Model", value: model)
-        }
-        if device.isApple {
-            LabeledContent("State", value: device.state ?? "Unknown")
-        }
+        LabeledContent("State", value: device.state ?? "Unknown")
         if let serial = device.port.serial {
             LabeledContent("Serial Number", value: serial)
         }
@@ -95,6 +79,34 @@ struct DeviceInspector: View {
                 LabeledContent("Internet Sharing", value: device.sharesInternet ? "Active" : "Inactive")
             }
         }
+    }
+}
+
+/// The device's symbol beside its name and model identifier.
+private struct DeviceHeader: View {
+    let device: Device
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: device.symbol ?? DeviceSymbol.unknown)
+                .font(.system(size: 26, weight: .light))
+                .foregroundStyle(.secondary)
+                .frame(width: 36, height: 36)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(device.name)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                if let model = device.port.model {
+                    Text(model)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .lineLimit(1)
+        }
+        .help(device.name)
+        .textCase(nil)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
