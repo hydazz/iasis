@@ -205,35 +205,12 @@ pub(crate) fn name(
 }
 
 pub(crate) fn restore_power_warning(status: &Status) -> Option<&'static str> {
-    use iasis_protocol::{DebugActions, Supply};
-
-    let mut shared = status
-        .ports
-        .iter()
-        .filter(|p| p.supply == Supply::HostPresence && p.occupied());
-    let count = shared.clone().count();
-    if count == 0 {
-        return None;
-    }
-    if status.host_limiter_fault {
-        return Some(
-            "The shared 5 V supply is at its current limit. Starting a restore may interrupt other devices on this hub.",
-        );
-    }
-    if status.supply != Supply::HostPresence {
-        return None;
-    }
-    // Apple debug replies come from the target over CC. A Lightning cable can
-    // negotiate 5 V itself, and both kinds of connection can carry USB 2 data.
-    let unconfirmed = shared.any(|p| !matches!(p.debug_actions, DebugActions::Listed(_)));
-    if status.host_allowance_ma == 1500 && (count > 1 || unconfirmed) {
-        return Some(
-            "The host offers 1.5 A for this hub. Connect a power supply if the devices need more current in recovery.",
-        );
-    }
-    (count == status.ports.len() && unconfirmed).then_some(
-        "All five ports are sharing host power. Devices entering recovery together can interrupt one another. Connect a power supply to the hub."
-    )
+    (status.host_limiter_fault
+        && status
+            .ports
+            .iter()
+            .any(|p| p.supply == iasis_protocol::Supply::HostPresence && p.occupied()))
+    .then_some("The shared host-power limiter is active.")
 }
 
 /// USB enumeration and a first identity read can take several seconds.
@@ -407,38 +384,27 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn restore_advice_uses_the_powered_attachments_without_identifying_models() {
-        use iasis_protocol::{DebugActions, Supply};
-
-        let native = DebugActions::Listed([0x206; iasis_protocol::MAX_ACTIONS]);
+    fn restore_advice_follows_the_active_limiter_on_host_powered_ports() {
+        use iasis_protocol::Supply;
         let mut status = Status {
             supply: Supply::HostPresence,
-            host_allowance_ma: 3000,
+            host_allowance_ma: 1500,
+            host_limiter_assertions: 1,
             ..Status::default()
         };
-        for p in &mut status.ports {
-            p.supply = Supply::HostPresence;
-            p.state = PortState::Contract;
-            p.contract_mv = 5000;
-            p.link = Some(Link::Usb2);
-            p.debug_actions = native;
+        for port in &mut status.ports {
+            port.state = PortState::Ready;
+            port.supply = Supply::HostPresence;
         }
-        assert!(restore_power_warning(&status).is_none());
-        for uncertain in [DebugActions::Silent, DebugActions::Pending] {
-            status.ports[0].debug_actions = uncertain;
-            assert!(restore_power_warning(&status).is_some());
-        }
-        status.ports[4] = PortStatus::default();
-        assert!(restore_power_warning(&status).is_none());
-        status.host_allowance_ma = 1500;
-        assert!(restore_power_warning(&status).is_some());
-        status.ports[1..].fill(PortStatus::default());
-        assert!(restore_power_warning(&status).is_some());
-        status.ports[0].debug_actions = native;
         assert!(restore_power_warning(&status).is_none());
         status.host_limiter_fault = true;
         assert!(restore_power_warning(&status).is_some());
+
         status.supply = Supply::Brick;
+        for port in &mut status.ports[1..] {
+            port.supply = Supply::Brick;
+        }
+        assert!(restore_power_warning(&status).is_some());
         status.ports[0].supply = Supply::Brick;
         assert!(restore_power_warning(&status).is_none());
     }
