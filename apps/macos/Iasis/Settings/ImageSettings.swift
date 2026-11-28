@@ -1,9 +1,10 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// The agent's restore images. The rows are the form's own, so the pane
+/// scrolls as one.
 struct ImageSettings: View {
     let model: AgentModel
-    @State private var selection = Set<AgentState.Image.ID>()
     @State private var choosingRelease = false
     @State private var choosingFile = false
     @State private var inspecting: AgentState.Image?
@@ -12,59 +13,31 @@ struct ImageSettings: View {
         Form {
             if let store = model.state?.images {
                 Section {
-                    List(selection: $selection) {
-                        ForEach(store.images) { image in
-                            ImageRow(image: image, fetch: store.fetch) { remove([image.id]) }
-                                .swipeActions {
-                                    Button(removal(of: [image]), systemImage: "trash", role: .destructive) {
-                                        remove([image.id])
-                                    }
-                                    .disabled(image.inUse)
-                                }
-                        }
-                        if let importing = model.importing {
-                            ImportRow(importing: importing)
-                                .selectionDisabled()
-                        }
+                    ForEach(store.images) { image in
+                        ImageRow(image: image, fetch: store.fetch, inspect: { inspecting = image }, cancel: { remove(image) })
+                            .contextMenu { menu(for: image) }
                     }
-                    .contextMenu(forSelectionType: AgentState.Image.ID.self) { ids in
-                        menu(for: store.images.filter { ids.contains($0.id) })
-                    } primaryAction: { ids in
-                        let chosen = store.images.filter { ids.contains($0.id) }
-                        if chosen.count == 1, let image = chosen.first, image.ready {
-                            inspecting = image
-                        }
+                    if let importing = model.importing {
+                        ImportRow(importing: importing)
                     }
-                    .onDeleteCommand { remove(selection) }
-                    .overlay {
-                        if store.images.isEmpty, model.importing == nil {
-                            Text("No Images")
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .frame(height: 240)
-                    HStack(spacing: 4) {
-                        Menu {
-                            Button("Download…") { choosingRelease = true }
-                            Button("From File…") { choosingFile = true }
-                        } label: {
-                            Label("Add Image", systemImage: "plus")
-                                .labelStyle(.iconOnly)
-                        }
-                        .menuIndicator(.hidden)
-                        .fixedSize()
-                        .help("Add an image")
-                        Button("Remove", systemImage: "minus") { remove(selection) }
-                            .labelStyle(.iconOnly)
-                            .disabled(removable(selection).isEmpty)
-                            .help("Remove the selected images")
-                        Spacer()
-                        Text(summary(of: store.images))
+                    if store.images.isEmpty, model.importing == nil {
+                        Text("No Images")
                             .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.borderless)
                 } footer: {
-                    Text("Restores use the newest compatible, signed image here or download the latest release. Images stay until you remove them.")
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text(summary(of: store.images))
+                                .monospacedDigit()
+                            Spacer()
+                            Menu("Add Image") {
+                                Button("Download…") { choosingRelease = true }
+                                Button("From File…") { choosingFile = true }
+                            }
+                            .fixedSize()
+                        }
+                        Text("Restores use the newest compatible, signed image here or download the latest release. Images stay until you remove them.")
+                    }
                 }
             } else {
                 Section {
@@ -74,12 +47,12 @@ struct ImageSettings: View {
             }
         }
         .formStyle(.grouped)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(height: 440)
         .sheet(isPresented: $choosingRelease) {
             ReleasePicker(model: model)
         }
         .sheet(item: $inspecting) { image in
-            ImageInfo(image: image)
+            ImageInfo(image: image) { remove(image) }
         }
         .fileImporter(
             isPresented: $choosingFile,
@@ -91,40 +64,22 @@ struct ImageSettings: View {
         }
     }
 
-    @ViewBuilder private func menu(for chosen: [AgentState.Image]) -> some View {
-        let held = chosen.filter(\.ready)
-        if !held.isEmpty, held.count == chosen.count {
+    @ViewBuilder private func menu(for image: AgentState.Image) -> some View {
+        if image.ready {
             Button("Show in Finder") {
-                NSWorkspace.shared.activateFileViewerSelecting(held.compactMap { $0.path.map { URL(filePath: $0) } })
+                NSWorkspace.shared.activateFileViewerSelecting(image.path.map { [URL(filePath: $0)] } ?? [])
             }
-            if held.count == 1, let image = held.first {
-                Button("Get Info") { inspecting = image }
-            }
+            Button("Get Info") { inspecting = image }
             Divider()
         }
-        if !chosen.isEmpty {
-            Button(removal(of: chosen)) { remove(Set(chosen.map(\.id))) }
-                .disabled(chosen.contains(where: \.inUse))
-        }
+        Button(image.ready ? "Remove Image" : "Cancel Download") { remove(image) }
+            .disabled(image.inUse)
     }
 
-    private func removal(of chosen: [AgentState.Image]) -> String {
-        if chosen.allSatisfy({ !$0.ready }) {
-            return chosen.count == 1 ? "Cancel Download" : "Cancel Downloads"
-        }
-        return chosen.count == 1 ? "Remove Image" : "Remove Images"
-    }
-
-    /// The selected images that can go: none a restore is reading.
-    private func removable(_ ids: Set<AgentState.Image.ID>) -> [AgentState.Image] {
-        model.state?.images.images.filter { ids.contains($0.id) && !$0.inUse } ?? []
-    }
-
-    private func remove(_ ids: Set<AgentState.Image.ID>) {
-        let going = removable(ids)
-        guard !going.isEmpty else { return }
-        model.perform(going.map { .remove(image: $0.id) })
-        selection.subtract(going.map(\.id))
+    /// A restore reading the image keeps it.
+    private func remove(_ image: AgentState.Image) {
+        guard !image.inUse else { return }
+        model.perform([.remove(image: image.id)])
     }
 
     private func summary(of images: [AgentState.Image]) -> String {
@@ -164,6 +119,7 @@ extension AgentState.Image {
 private struct ImageRow: View {
     let image: AgentState.Image
     let fetch: AgentState.Fetch?
+    let inspect: () -> Void
     let cancel: () -> Void
 
     var body: some View {
@@ -190,7 +146,12 @@ private struct ImageRow: View {
                 }
             }
             Spacer(minLength: 4)
-            if !image.ready {
+            if image.ready {
+                Button("Get Info", systemImage: "info.circle", action: inspect)
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .help("Show where the image came from and every model it restores")
+            } else {
                 ProgressMark(mark: status.mark, activity: status.text)
                 Button("Cancel Download", systemImage: "xmark.circle", action: cancel)
                     .labelStyle(.iconOnly)
@@ -213,6 +174,7 @@ private struct ImageRow: View {
 
 private struct ImageInfo: View {
     let image: AgentState.Image
+    let remove: () -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -239,6 +201,11 @@ private struct ImageInfo: View {
             .textSelection(.enabled)
             Divider()
             HStack {
+                Button("Remove Image") {
+                    remove()
+                    dismiss()
+                }
+                .disabled(image.inUse)
                 Spacer()
                 Button("Done") { dismiss() }
                     .keyboardShortcut(.defaultAction)
