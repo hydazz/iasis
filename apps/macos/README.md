@@ -54,7 +54,7 @@ The status bar below the device list counts active restores and revives across a
 - **General** controls opening Iasis at login, USB internet sharing and whether Finder opens for devices in DFU or recovery.
 - **Restore** sets the iPhone and iPad setup preferences and what happens after an erase. The supervision identity menu can copy the certificate fingerprint, export the certificate for an enrollment profile, or transfer the identity using a password-protected PKCS #12 archive. See [supervised iPhones and iPads](../../README.md#supervised-iphones-and-ipads).
 - **Hubs** lets you rename a hub and adjust its lights. The hub keeps both settings when you move it. **Update to** installs the bundled IasisOS, as does Hub > Update IasisOS. The hub disconnects and its ports lose power briefly. Iasis waits for you to finish any restores before you can update. A hub with incompatible firmware has no usable ports until updated.
-- **Images** lists restore images by device. Use **+** to download a signed release for a model or import an IPSW. You can also import from File > Add Restore Image. Double-click a stored image for its full model list, or select images and use **−** to remove them.
+- **Images** lists restore images by device. **Add Image** downloads a signed release for a model or imports an IPSW, as does File > Add Restore Image. An image’s info button shows where it came from and every model it restores, and removes it. Right-click an image to show it in Finder or remove it.
 
 Help > Indicator Lights explains the port and status lights.
 
