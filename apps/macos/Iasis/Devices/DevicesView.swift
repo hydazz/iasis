@@ -162,7 +162,7 @@ struct DevicesView: View {
                             .simultaneousGesture(TapGesture().onEnded { browser.showsInspector = true })
                     }
                 } header: {
-                    HubHeader(group: group)
+                    HubHeader(group: group, sharing: model.state?.sharing)
                         .listRowSeparator(.hidden, edges: .bottom)
                 }
             }
@@ -176,8 +176,11 @@ struct DevicesView: View {
     }
 }
 
+/// What the hub's own screen shows beside its name: internet sharing, the
+/// host link and the power supply.
 private struct HubHeader: View {
     let group: HubDevices
+    let sharing: AgentState.Sharing?
 
     var body: some View {
         HStack {
@@ -185,10 +188,17 @@ private struct HubHeader: View {
                 .help("IasisOS \(group.hub.firmware), serial \(group.hub.serial)")
             Spacer()
             Group {
-                if group.devices.contains(where: \.sharesInternet) {
-                    Image(systemName: DeviceSymbol.lan)
-                        .help("Sharing internet over USB")
-                        .accessibilityLabel("Sharing internet over USB")
+                if let sharing, sharing.enabled {
+                    if let problem = sharing.problem {
+                        Image(systemName: "exclamationmark.triangle")
+                            .foregroundStyle(.orange)
+                            .help(problem)
+                            .accessibilityLabel("Internet sharing: \(problem)")
+                    } else {
+                        Image(systemName: DeviceSymbol.lan)
+                            .help("Sharing internet over USB")
+                            .accessibilityLabel("Sharing internet over USB")
+                    }
                 }
                 if let speed = group.hub.upstreamMbps {
                     let rate = speed >= 1000 ? "\(speed / 1000) Gbit/s" : "\(speed) Mbit/s"

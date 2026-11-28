@@ -492,9 +492,8 @@ impl Sharing {
                 due = Some(due.map_or(at, |due| due.min(at)));
             }
             let moved = before != (state.problem.clone(), state.ports.clone());
-            for (serial, link) in &hubs {
-                let hub = format!("{serial:016x}");
-                link.set_internet_sharing(state.ports.iter().any(|p| p.active && p.hub == hub));
+            for (_, link) in &hubs {
+                link.set_internet_sharing(state.enabled && state.problem.is_none());
             }
             drop(runtime);
             if moved {

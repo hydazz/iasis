@@ -1086,7 +1086,7 @@ impl Link {
             .collect()
     }
 
-    /// Report whether the host is serving any of this hub's USB network links.
+    /// Report whether the host shares its Internet connection with targets.
     pub fn set_internet_sharing(&self, active: bool) {
         if self.shared.internet_sharing.swap(active, Ordering::Relaxed) != active {
             self.shared.report_soon();
