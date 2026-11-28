@@ -357,7 +357,7 @@ mod tests {
         }
         // A host that sees the running system leaves the request pulsing
         // until the hub withdraws it.
-        for mode in [AppleMode::Normal, AppleMode::PortDfu, AppleMode::Kis] {
+        for mode in [AppleMode::Booted, AppleMode::PortDfu, AppleMode::Kis] {
             status.ports[0].observed = seen(mode);
             assert_eq!(indicators(&status, &button, 0)[5], [0, 2, 6]);
             status.ports[0].request = None;
@@ -410,7 +410,7 @@ mod tests {
         status.ports[2].fetch = None;
         assert_eq!(steady(&status)[3], BLUE);
         // Another tool's restore, seen by the host.
-        status.ports[1].observed = seen(AppleMode::Restored);
+        status.ports[1].observed = seen(AppleMode::Restore);
         assert_eq!(steady(&status)[4], [6, 0, 6]);
         assert_eq!(indicators(&status, &Button::default(), 600)[4], PURPLE);
 

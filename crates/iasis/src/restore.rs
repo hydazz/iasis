@@ -888,7 +888,7 @@ mod tests {
                     &ipsw,
                     engine.timing(Some((1, 1)), Operation::Revive, true, Instant::now()),
                     0x31,
-                    AppleMode::Normal,
+                    AppleMode::Booted,
                     PostRestoreAction::Reboot,
                 )
                 .is_err()

@@ -137,7 +137,7 @@ pub(crate) fn identify(snapshot: &mut Snapshot, mask: u8) {
         } else if !target
             .apple
             .as_ref()
-            .is_some_and(|apple| apple.ecid().is_none() && apple.mode == AppleMode::Normal)
+            .is_some_and(|apple| apple.ecid().is_none() && apple.mode == AppleMode::Booted)
         {
             continue;
         }
