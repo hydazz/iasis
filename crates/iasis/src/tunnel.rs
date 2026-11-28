@@ -383,6 +383,7 @@ impl Tunnel {
                             source: IdentitySource::Kis,
                         },
                         hardware: Some((identity.cpid, identity.bdid)),
+                        serial: described.srnm,
                     }));
                 }
             }

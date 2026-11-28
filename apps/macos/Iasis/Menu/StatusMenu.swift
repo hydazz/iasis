@@ -214,12 +214,14 @@ private final class DeviceMenu: NSObject {
         update(device)
     }
 
+    /// The device the row was made for: the same ECID, which the agent
+    /// holds while the device restarts, else the same attachment.
     private func attachment(_ device: Device?) -> Device? {
-        guard let shown, let device, device.appearsInStatusMenu, shown.session == device.session,
-              shown.port.generation == device.port.generation,
-              shown.port.ecid == nil || shown.port.ecid == device.port.ecid
-        else { return nil }
-        return device
+        guard let shown, let device, device.appearsInStatusMenu, shown.session == device.session else { return nil }
+        if let ecid = shown.port.ecid {
+            return device.port.ecid == ecid ? device : nil
+        }
+        return shown.port.generation == device.port.generation ? device : nil
     }
 
     func update(_ device: Device?) {
@@ -274,14 +276,11 @@ private extension NSMenuItem {
 
 extension Device {
     var appearsInStatusMenu: Bool {
-        port.occupied || !port.enabled || run?.inProgress == true
+        isPresent || !port.enabled || run?.inProgress == true
     }
 
+    /// The operation under way or how it ended, else the note beside the name.
     var menuSubtitle: String? {
-        let text = activity.text
-        if !text.isEmpty {
-            return text
-        }
-        return port.wrongDfuPort ? "PORT" : nil
+        mark == .none ? note?.text : activity ?? note?.text
     }
 }

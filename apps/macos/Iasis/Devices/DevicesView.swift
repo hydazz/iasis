@@ -24,6 +24,9 @@ struct DevicesView: View {
                     }
                 }
         }
+        .onChange(of: state) {
+            browser.keepPresentSelection()
+        }
         .overlay {
             if state == nil, BundledAgent.needsApproval {
                 ContentUnavailableView {
@@ -47,7 +50,7 @@ struct DevicesView: View {
                 )
             }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .safeAreaBar(edge: .bottom, spacing: 0) {
             if let state {
                 AgentStatusBar(state: state)
             }
@@ -55,28 +58,27 @@ struct DevicesView: View {
         .toolbar {
             let actions = browser.actions
             ToolbarItemGroup {
-                Button("Enter DFU", systemImage: DeviceSymbol.dfu) { model.perform(actions.dfu) }
-                    .disabled(actions.dfu.isEmpty)
-                    .help("Put the selected devices in DFU")
-                Button("Restart", systemImage: DeviceSymbol.restart) { model.perform(actions.restart) }
-                    .disabled(actions.restart.isEmpty)
-                    .help("Restart the selected devices")
-            }
-            ToolbarSpacer(.fixed)
-            ToolbarItemGroup {
-                Button("Revive", systemImage: DeviceSymbol.revive) {
-                    browser.begin(.revive, on: actions.restore)
+                Menu("More", systemImage: "ellipsis") {
+                    Button("Revive", systemImage: DeviceSymbol.revive) {
+                        browser.begin(.revive, on: actions.restore)
+                    }
+                    .disabled(actions.restore == nil)
+                    Divider()
+                    Button("Enter DFU", systemImage: DeviceSymbol.dfu) { model.perform(actions.dfu) }
+                        .disabled(actions.dfu.isEmpty)
+                    Button("Restart", systemImage: DeviceSymbol.restart) { model.perform(actions.restart) }
+                        .disabled(actions.restart.isEmpty)
+                    Divider()
+                    Button("Advance Setup", systemImage: DeviceSymbol.advanceSetup) { model.advanceSetup(actions.advanceSetup) }
+                        .disabled(actions.advanceSetup.isEmpty)
                 }
-                .disabled(actions.restore == nil)
-                .help(browser.lacking?.reason ?? "Reinstall the system on the selected device and keep its data")
+                .menuIndicator(.hidden)
+                .help("More actions for the selected devices")
                 Button("Restore…", systemImage: DeviceSymbol.restore) {
                     browser.begin(.restore, on: actions.restore)
                 }
                 .disabled(actions.restore == nil)
                 .help(browser.lacking?.reason ?? "Erase the selected devices and reinstall their system")
-                Button("Advance Setup", systemImage: DeviceSymbol.advanceSetup) { model.advanceSetup(actions.advanceSetup) }
-                    .disabled(actions.advanceSetup.isEmpty)
-                    .help("Apply the saved setup preferences to the selected devices")
             }
             ToolbarSpacer(.fixed)
             ToolbarItem {
@@ -90,18 +92,14 @@ struct DevicesView: View {
                     DeviceInspector(device: device)
                         .id(device.id)
                 } else {
-                    Group {
-                        if browser.selection.isEmpty {
-                            Text("No Selection")
-                        } else if browser.selection.count == 1 {
-                            Text("Port Unavailable")
-                        } else {
-                            VStack {
-                                Text("\(browser.selection.count) Ports Selected")
-                                if let estimate = ActiveRestores(devices: browser.selected).estimate {
-                                    RestoreTimeRemaining(estimate: estimate)
-                                }
+                    VStack {
+                        if browser.selection.count > 1 {
+                            Text("\(browser.selection.count) Devices Selected")
+                            if let estimate = ActiveRestores(devices: browser.selected).estimate {
+                                RestoreTimeRemaining(estimate: estimate)
                             }
+                        } else {
+                            Text("No Selection")
                         }
                     }
                     .foregroundStyle(.secondary)
@@ -159,7 +157,12 @@ struct DevicesView: View {
                     ForEach(group.devices) { device in
                         DeviceRowView(device: device)
                             .contentShape(.rect)
-                            .simultaneousGesture(TapGesture().onEnded { browser.showsInspector = true })
+                            .selectionDisabled(!device.isPresent)
+                            .simultaneousGesture(TapGesture().onEnded {
+                                if device.isPresent {
+                                    browser.showsInspector = true
+                                }
+                            })
                     }
                 } header: {
                     HubHeader(group: group, sharing: model.state?.sharing)
@@ -220,6 +223,7 @@ private struct HubHeader: View {
     }
 }
 
+/// Restores under way across all hubs, and an image download.
 private struct AgentStatusBar: View {
     let state: AgentState
 
@@ -258,8 +262,6 @@ private struct AgentStatusBar: View {
             .lineLimit(1)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
-            .background(.bar)
-            .overlay(alignment: .top) { Divider() }
         }
     }
 }
