@@ -269,7 +269,7 @@ fn sharing_target(status: &Status, snapshot: &Snapshot, port: Port) -> Option<u6
         || state.restoring()
         || device.vendor_id != 0x05ac
         || device.is_host()
-        || device.apple.as_ref()?.mode != AppleMode::Normal
+        || device.apple.as_ref()?.mode != AppleMode::Booted
     {
         return None;
     }
@@ -341,7 +341,7 @@ fn unidentified_usb(snapshot: &Snapshot, port: Port) -> Option<&UsbDevice> {
         device
             .apple
             .as_ref()
-            .is_some_and(|apple| matches!(apple.mode, AppleMode::Kis | AppleMode::Normal))
+            .is_some_and(|apple| matches!(apple.mode, AppleMode::Kis | AppleMode::Booted))
     })
 }
 
@@ -1465,9 +1465,9 @@ mod tests {
         let expected = topology::linux_usb_id(1, 1, &[3, 1]).unwrap();
         assert_eq!(sharing_target(&status, &usb, port), Some(expected));
         let apple = usb.ports[0].devices[0].apple.as_mut().unwrap();
-        apple.mode = AppleMode::Restored;
+        apple.mode = AppleMode::Restore;
         assert_eq!(sharing_target(&status, &usb, port), None);
-        usb.ports[0].devices[0].apple.as_mut().unwrap().mode = AppleMode::Normal;
+        usb.ports[0].devices[0].apple.as_mut().unwrap().mode = AppleMode::Booted;
         status.ports[0].restore = Some(RestoreStatus {
             ecid: 42,
             phase: RestorePhase::Running,
@@ -1560,7 +1560,7 @@ mod tests {
         let row = sample(&mut status, &usb, &models);
         assert_eq!(row.device.as_deref(), Some("iPad (10th generation)"));
         assert_eq!(row.ecid.as_deref(), Some("000000000000002a"));
-        assert_eq!(row.mode, Some(AppleMode::Normal));
+        assert_eq!(row.mode, Some(AppleMode::Booted));
 
         // A target that leaves USB is still the target on the connector.
         usb.ports[0].devices.clear();
@@ -1604,7 +1604,7 @@ mod tests {
         assert_eq!(dfu.identity(None), Some(42));
         assert_eq!(seen(Usb::Absent, None).identity(Some(42)), Some(42));
         assert_eq!(
-            seen(Usb::Apple(AppleMode::Normal), None).identity(Some(42)),
+            seen(Usb::Apple(AppleMode::Booted), None).identity(Some(42)),
             Some(42)
         );
         assert_eq!(
@@ -1647,7 +1647,7 @@ mod tests {
         );
         // Apple Debug USB alone does not say the target is in DFU.
         assert_eq!(mode(&usb, two), Usb::Apple(AppleMode::Kis));
-        assert_eq!(mode(&usb, three), Usb::Apple(AppleMode::Normal));
+        assert_eq!(mode(&usb, three), Usb::Apple(AppleMode::Booted));
         assert_eq!(mode(&usb, four), Usb::Other);
         assert_eq!(mode(&usb, five), Usb::Apple(AppleMode::Recovery));
         // A KIS read of the same enumeration names the mode.
@@ -1684,7 +1684,7 @@ mod tests {
             progress: 50,
         };
         let seen = Observed {
-            usb: Usb::Apple(AppleMode::Normal),
+            usb: Usb::Apple(AppleMode::Booted),
             ecid: None,
         };
         let mut status = attached([Some(3), Some(4), None, None, None]);
@@ -1741,7 +1741,7 @@ mod tests {
         let mut usb = snapshot();
         usb.ports[0].devices.push(device(one, 0x05ac, 0x12ab, None));
         let booted = Observed {
-            usb: Usb::Apple(AppleMode::Normal),
+            usb: Usb::Apple(AppleMode::Booted),
             ecid: None,
         };
         let dfu = Observed {
@@ -1861,7 +1861,7 @@ mod tests {
         assert!(presentable(&neo, silent, looked, false, Some(2)));
         // After the host's first look, and only while its USB shows nothing.
         assert!(!presentable(&neo, silent, looked - 1, false, None));
-        let booted = seen(3, Usb::Apple(AppleMode::Normal));
+        let booted = seen(3, Usb::Apple(AppleMode::Booted));
         assert!(!presentable(&neo, booted, looked, false, None));
         assert!(!presentable(
             &neo,

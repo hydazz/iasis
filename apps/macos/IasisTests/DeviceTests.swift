@@ -135,7 +135,7 @@ struct DeviceTests {
 
         run.steps = [.init(kind: .requestEnrollment, state: .active)]
         state.hubs[0].ports[3].run = run
-        state.hubs[0].ports[3].mode = .normal
+        state.hubs[0].ports[3].mode = .booted
         #expect(state.devices[3].activity == Activity("Requesting Enrollment", .working(nil)))
         run.steps[0].state = .complete
         #expect(run.activity == Activity("Enrollment Requested", .done))

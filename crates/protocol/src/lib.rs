@@ -253,8 +253,8 @@ pub enum AppleMode {
     /// Apple Debug USB; whether the target is in DFU is not established.
     Kis,
     KisDfu,
-    Restored,
-    Normal,
+    Restore,
+    Booted,
 }
 
 /// What a host finds on a port's USB.
@@ -430,7 +430,7 @@ impl PortStatus {
                 return light(Hue::Blue, false);
             }
             // A restore some other tool is running.
-            Some(Usb::Apple(AppleMode::Restored)) => return light(Hue::Purple, true),
+            Some(Usb::Apple(AppleMode::Restore)) => return light(Hue::Purple, true),
             _ => {}
         }
         match self.request.map(|request| request.action) {
@@ -515,7 +515,7 @@ impl PortStatus {
         let mode = match self.restore_access {
             RestoreAccess::InDfu => seen.dfu(),
             RestoreAccess::InRecovery => seen.usb == Usb::Apple(AppleMode::Recovery),
-            RestoreAccess::EnterRecovery => seen.usb == Usb::Apple(AppleMode::Normal),
+            RestoreAccess::EnterRecovery => seen.usb == Usb::Apple(AppleMode::Booted),
             RestoreAccess::Unavailable | RestoreAccess::EnterDfu => false,
         };
         mode && seen.ecid.is_some_and(|id| id != 0 && Some(id) == self.ecid)
@@ -1395,7 +1395,7 @@ mod tests {
         gone.ports[2].state = PortState::Discharging;
         let mut left = status;
         left.ports[2].observed = Some(Observed {
-            usb: Usb::Apple(AppleMode::Normal),
+            usb: Usb::Apple(AppleMode::Booted),
             ecid: Some(42),
         });
         for changed in [moved, fault, gone, left] {
@@ -1496,14 +1496,14 @@ mod tests {
             state: PortState::Contract,
             debug_actions: DebugActions::Silent,
             restore_access: RestoreAccess::EnterRecovery,
-            observed: seen(AppleMode::Normal, 42),
+            observed: seen(AppleMode::Booted, 42),
             ecid: Some(42),
             ..PortStatus::default()
         };
         assert_eq!(status.gesture_mask(Gesture::Restore), 1);
         assert!(!status.ports[0].in_restorable_mode());
         // Another device on the connector is not the target.
-        status.ports[0].observed = seen(AppleMode::Normal, 7);
+        status.ports[0].observed = seen(AppleMode::Booted, 7);
         assert_eq!(status.gesture_mask(Gesture::Restore), 0);
         status.ports[0].restore_access = RestoreAccess::InRecovery;
         status.ports[0].observed = seen(AppleMode::Recovery, 42);
