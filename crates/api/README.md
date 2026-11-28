@@ -95,7 +95,7 @@ Each port has:
 | `identification`               | `identifying` on attachment or `waiting_for_usb` when a powered Apple target stays off USB                                   |
 | `ecid`                         | The target's ECID as sixteen hexadecimal digits, once read on this attachment, or null                                       |
 | `usb`                          | What the host finds on the port's USB: `absent`, `other`, `ambiguous` (several devices) or `apple`; null until it has looked |
-| `mode`                         | With `usb` `apple`, its mode: `dfu`, `port_dfu`, `kis_dfu`, `kis`, `recovery`, `restored` or `normal`                        |
+| `mode`                         | With `usb` `apple`, its mode: `dfu`, `port_dfu`, `kis_dfu`, `kis`, `recovery`, `restore` or `booted`                         |
 | `light`                        | What the port's light shows: `hue`, `pulse` and `dim`                                                                        |
 | `request`                      | An action in progress (`entering_dfu`, `restarting`) or `dfu_unconfirmed`, otherwise null                                    |
 | `waiting_for_power`, `powered` | The port is awaiting power, or has an active supply                                                                          |
@@ -106,7 +106,7 @@ Each port has:
 | `short`                        | The target would take more power than the charging pool lets its port offer                                                  |
 | `fault`                        | Why the port faulted, in the words the hub's display uses, or null                                                           |
 | `dfu`, `reboot`, `restore`     | The actions the target would take now. A target that can be restored can be revived                                          |
-| `advance_setup`                | An identified, idle iPhone or iPad in normal USB mode whose Setup Assistant is not known to have finished                    |
+| `advance_setup`                | An identified, idle, booted iPhone or iPad whose Setup Assistant is not known to have finished                               |
 | `enabled`                      | Port power is enabled                                                                                                        |
 | `job`                          | `operation` (`restore` or `revive`) and its `phase` (`Preparing`, `Running`, `Reported`, `Unconfirmed`, `Failed`), or null   |
 | `awaiting`                     | The `id` of the image the port's restore waits for, otherwise null; the images' `fetch` says how much is here                |

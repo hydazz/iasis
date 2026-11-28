@@ -36,7 +36,7 @@ pub(crate) fn missing() -> Option<iasis_api::Prerequisite> {
 /// running iPhone or iPad only.
 pub(crate) fn missing_for(mode: crate::identity::AppleMode) -> Option<iasis_api::Prerequisite> {
     // Asking after the service takes time; only a running target needs it.
-    (mode == crate::identity::AppleMode::Normal)
+    (mode == crate::identity::AppleMode::Booted)
         .then(missing)
         .flatten()
 }

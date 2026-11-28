@@ -391,7 +391,7 @@ pub struct PortView {
     pub fault: Option<String>,
     /// The actions the target would take now.
     pub dfu: bool,
-    /// An identified, idle iPhone or iPad reachable in normal mode.
+    /// An identified, idle, booted iPhone or iPad.
     pub advance_setup: bool,
     pub reboot: bool,
     /// Restore, or Revive.

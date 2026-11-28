@@ -180,7 +180,7 @@ pub(crate) fn setup_ready(
         && port.request.is_none()
         && !port.restoring()
         && port.observed == Some(seen)
-        && seen.usb == iasis_protocol::Usb::Apple(iasis_protocol::AppleMode::Normal)
+        && seen.usb == iasis_protocol::Usb::Apple(iasis_protocol::AppleMode::Booted)
         && seen.ecid.is_some_and(|id| id != 0 && Some(id) == port.ecid)
         && models.supports_setup(seen.ecid, device)
 }
@@ -365,7 +365,7 @@ pub(crate) mod tests {
         let models = Models::open(file);
         let check = |attached, observed| {
             let seen = Observed {
-                usb: iasis_protocol::Usb::Apple(iasis_protocol::AppleMode::Normal),
+                usb: iasis_protocol::Usb::Apple(iasis_protocol::AppleMode::Booted),
                 ecid: observed,
             };
             let port = PortStatus {

@@ -62,11 +62,11 @@ impl AppleDevice {
             UsbMode::PortDfu => AppleMode::PortDfu,
             UsbMode::Kis => AppleMode::Kis,
             UsbMode::Recovery => AppleMode::Recovery,
-            UsbMode::Restore => AppleMode::Restored,
-            UsbMode::Booted | UsbMode::Mobile => AppleMode::Normal,
+            UsbMode::Restore => AppleMode::Restore,
+            UsbMode::Booted | UsbMode::Mobile => AppleMode::Booted,
             UsbMode::Wtf | UsbMode::Billboard | UsbMode::Other => return None,
         };
-        let model = matches!(mode, AppleMode::Restored | AppleMode::Normal)
+        let model = matches!(mode, AppleMode::Restore | AppleMode::Booted)
             .then(|| product_type(name?, release))
             .flatten();
         Some(Self {
@@ -109,8 +109,8 @@ pub fn mode_name(mode: AppleMode) -> &'static str {
         AppleMode::Kis => "debug USB",
         AppleMode::PortDfu => "port DFU",
         AppleMode::Recovery => "recovery",
-        AppleMode::Restored => "restore mode",
-        AppleMode::Normal => "normal mode",
+        AppleMode::Restore => "restore",
+        AppleMode::Booted => "booted",
     }
 }
 
@@ -292,16 +292,16 @@ pub(crate) mod tests {
         let model = |id: &str| Some(id.to_owned());
         assert_eq!(
             read(0x1905, 0x1703, "Mac", "TESTMAC026"),
-            (AppleMode::Normal, model("Mac17,3"), None)
+            (AppleMode::Booted, model("Mac17,3"), None)
         );
         assert_eq!(
             read(0x1903, 0x1001, "MacBook Air", "TESTDEVICE27"),
-            (AppleMode::Normal, model("MacBookAir10,1"), None)
+            (AppleMode::Booted, model("MacBookAir10,1"), None)
         );
         assert_eq!(
             read(0x12ab, 0x1318, "iPad", "0000810100100000A5150005"),
             (
-                AppleMode::Normal,
+                AppleMode::Booted,
                 model("iPad13,18"),
                 Some(0x00100000a5150005)
             )
@@ -309,7 +309,7 @@ pub(crate) mod tests {
         assert_eq!(
             read(0x12ac, 0x1318, "iPad", "00008101-00100000A5150005"),
             (
-                AppleMode::Restored,
+                AppleMode::Restore,
                 model("iPad13,18"),
                 Some(0x00100000a5150005)
             )
@@ -317,7 +317,7 @@ pub(crate) mod tests {
         assert_eq!(
             read(0x12ac, 0x1409, "Mac", "00006020-00100000A515001C\0"),
             (
-                AppleMode::Restored,
+                AppleMode::Restore,
                 model("Mac14,9"),
                 Some(0x00100000a515001c)
             )
@@ -390,7 +390,7 @@ pub(crate) mod tests {
         );
         snapshot.ports[0].devices[0].apple = Some(AppleDevice {
             model: None,
-            mode: AppleMode::Restored,
+            mode: AppleMode::Restore,
             identity: Identity::Known {
                 ecid: 42,
                 source: IdentitySource::UsbSerial,
@@ -400,7 +400,7 @@ pub(crate) mod tests {
         assert_eq!(
             target.observe(9, &snapshot),
             Observation::Present {
-                mode: AppleMode::Restored
+                mode: AppleMode::Restore
             }
         );
         assert_eq!(target.ecid, 42);
@@ -432,7 +432,7 @@ pub(crate) mod tests {
         assert_eq!(
             target.observe(9, &snapshot),
             Observation::IdentityMissing {
-                mode: AppleMode::Normal
+                mode: AppleMode::Booted
             }
         );
         assert_eq!(target.observe(8, &snapshot), Observation::HubChanged);

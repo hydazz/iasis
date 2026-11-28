@@ -191,7 +191,7 @@
           "identification": "identifying",
           "ecid": "00100000a5150007",
           "usb": "absent",
-          "mode": "normal",
+          "mode": "booted",
           "light": {
             "hue": "white",
             "pulse": false,
@@ -452,7 +452,7 @@
           "identification": null,
           "ecid": "00100000a5150007",
           "usb": "apple",
-          "mode": "restored",
+          "mode": "restore",
           "light": {
             "hue": "green",
             "pulse": false,

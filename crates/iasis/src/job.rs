@@ -209,7 +209,7 @@ impl Job {
                 };
                 match tracker.observe(link.hub().serial(), &snapshot) {
                     Observation::Present {
-                        mode: AppleMode::Normal,
+                        mode: AppleMode::Booted,
                     } => Ok(Some(tracker.ecid)),
                     Observation::Replaced { .. }
                     | Observation::Moved { .. }
@@ -611,7 +611,7 @@ impl Job {
                         last = "its port was not ready before the deadline";
                     }
                     Observation::Present {
-                        mode: AppleMode::Normal,
+                        mode: AppleMode::Booted,
                     } => {
                         ensure!(
                             !entered,
@@ -855,7 +855,7 @@ fn again(
             mode: AppleMode::Dfu | AppleMode::KisDfu,
         } => Again::Launch,
         Observation::Present {
-            mode: AppleMode::Normal,
+            mode: AppleMode::Booted,
         } => bail!("the target left DFU or recovery"),
         // In recovery, in a restore OS a failed restore left running, or on
         // Debug USB: DFU wherever the port takes it.
@@ -897,7 +897,7 @@ fn restart(observed: Option<&Observation>, relaunches: u32) -> Result<(), String
             | Observation::Replaced { .. }
             | Observation::HubChanged
             | Observation::Present {
-                mode: AppleMode::Normal,
+                mode: AppleMode::Booted,
             }),
         ) => Err(format!("{observed:?}")),
         _ => Ok(()),
@@ -1352,7 +1352,7 @@ mod tests {
             Again::Wait
         );
         // A failed restore can leave a Mac in its restore OS.
-        let restore_os = present(AppleMode::Restored);
+        let restore_os = present(AppleMode::Restore);
         assert_eq!(
             again(&restore_os, &mac, 42, true, false).unwrap(),
             Again::Signal
@@ -1381,7 +1381,7 @@ mod tests {
             Again::Launch
         );
         // One back in its system, or another device, is not restored again.
-        assert!(again(&present(AppleMode::Normal), &mac, 42, true, false).is_err());
+        assert!(again(&present(AppleMode::Booted), &mac, 42, true, false).is_err());
         assert!(again(&Observation::Replaced { ecid: 43 }, &mac, 42, true, false).is_err());
     }
 
@@ -1401,7 +1401,7 @@ mod tests {
             Observation::Replaced { ecid: 43 },
             Observation::HubChanged,
             Observation::Present {
-                mode: AppleMode::Normal,
+                mode: AppleMode::Booted,
             },
         ] {
             assert_eq!(restart(Some(&gone), 0), Err(format!("{gone:?}")));
