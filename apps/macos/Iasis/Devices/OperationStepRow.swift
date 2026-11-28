@@ -25,9 +25,7 @@ struct OperationStepRow: View {
                 }
                 if let error = step.error {
                     Text(error).font(.callout).textSelection(.enabled)
-                } else if waitingForImage, step.kind == .restore || step.kind == .revive, step.state == .active || step.state == .pending {
-                    Text("Waiting for image…").font(.callout).foregroundStyle(.secondary)
-                } else {
+                } else if !waitingForImage {
                     if let caption = progress?.activityCaption {
                         Text(caption).font(.callout).foregroundStyle(.secondary)
                     }
@@ -42,27 +40,34 @@ struct OperationStepRow: View {
     }
 
     @ViewBuilder private var mark: some View {
-        if step.state == .pending {
-            Image(systemName: "circle.fill").imageScale(.large).foregroundStyle(.tertiary)
-        } else if step.isActiveRestore {
+        switch step.state {
+        case .pending:
+            Image(systemName: "circle").foregroundStyle(.tertiary)
+        case .active where step.isActiveRestore:
             Image(systemName: step.kind == .restore ? DeviceSymbol.restore : DeviceSymbol.revive)
-        } else {
-            ActivityMark(activity: step.activity)
+        case .active:
+            ProgressView().controlSize(.small)
+        case .complete:
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+        case .failed:
+            Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
+        case .unconfirmed:
+            Image(systemName: "questionmark.circle.fill").foregroundStyle(.purple)
+        case .onDevice:
+            Image(systemName: "hand.tap.fill").foregroundStyle(.secondary)
+        case .skipped:
+            Image(systemName: "minus.circle").foregroundStyle(.secondary)
         }
     }
 }
 
 struct RestoreTimeRemaining: View {
     let estimate: RestoreEstimate
-    var compact = false
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             if let minutes = estimate.minutesRemaining(at: context.date) {
-                if compact {
-                    (minutes == 0 ? Text("<1 min left") : Text("\(minutes) min left"))
-                        .help("Estimated time remaining")
-                } else if minutes == 0 {
+                if minutes == 0 {
                     Text("Less than a minute remaining")
                 } else {
                     Text("About \(minutes) min remaining")

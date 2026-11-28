@@ -25,7 +25,8 @@
           "generation": 7,
           "occupied": true,
           "device": "MacBook Air (M1, 2020)",
-          "identification": null,
+          "model": "MacBookAir10,1",
+          "serial": "FVFXC2MHQ6L4",
           "ecid": "001a79d10e6bc01c",
           "usb": "apple",
           "mode": "dfu",
@@ -34,10 +35,7 @@
             "pulse": true,
             "dim": true
           },
-          "request": "entering_dfu",
-          "waiting_for_power": false,
-          "powered": true,
-          "wrong_dfu_port": false,
+          "hint": "waiting_for_image",
           "link": "usb2",
           "power": {
             "source": "pd",
@@ -45,7 +43,6 @@
             "milliamps": 3250
           },
           "allocated_mw": 68250,
-          "short": false,
           "fault": null,
           "dfu": false,
           "advance_setup": false,
@@ -99,7 +96,8 @@
           "generation": 7,
           "occupied": true,
           "device": "USB Keyboard",
-          "identification": null,
+          "model": null,
+          "serial": null,
           "ecid": null,
           "usb": "other",
           "mode": null,
@@ -108,10 +106,7 @@
             "pulse": false,
             "dim": false
           },
-          "request": "dfu_unconfirmed",
-          "waiting_for_power": false,
-          "powered": true,
-          "wrong_dfu_port": true,
+          "hint": "dfu_not_confirmed",
           "link": "usb3",
           "power": {
             "source": "usb",
@@ -119,7 +114,6 @@
             "milliamps": 500
           },
           "allocated_mw": 68250,
-          "short": true,
           "fault": null,
           "dfu": false,
           "advance_setup": false,
@@ -148,7 +142,8 @@
           "generation": 7,
           "occupied": true,
           "device": "MacBook Air (M1, 2020)",
-          "identification": null,
+          "model": "MacBookAir10,1",
+          "serial": "FVFXC2MHQ6L4",
           "ecid": "001a79d10e6bc01c",
           "usb": "ambiguous",
           "mode": null,
@@ -157,10 +152,7 @@
             "pulse": true,
             "dim": false
           },
-          "request": "restarting",
-          "waiting_for_power": false,
-          "powered": true,
-          "wrong_dfu_port": false,
+          "hint": "restarting",
           "link": "usb",
           "power": {
             "source": "pd",
@@ -168,7 +160,6 @@
             "milliamps": 3250
           },
           "allocated_mw": 68250,
-          "short": false,
           "fault": "Overcurrent",
           "dfu": false,
           "advance_setup": false,
@@ -187,8 +178,9 @@
           "number": 4,
           "generation": 7,
           "occupied": true,
-          "device": "MacBook Air (M1, 2020)",
-          "identification": "identifying",
+          "device": null,
+          "model": "MacBookAir10,1",
+          "serial": "FVFXC2MHQ6L4",
           "ecid": "001a79d10e6bc01c",
           "usb": "absent",
           "mode": "booted",
@@ -197,14 +189,10 @@
             "pulse": false,
             "dim": true
           },
-          "request": null,
-          "waiting_for_power": true,
-          "powered": false,
-          "wrong_dfu_port": false,
+          "hint": "identifying",
           "link": null,
           "power": null,
           "allocated_mw": 68250,
-          "short": false,
           "fault": null,
           "dfu": false,
           "advance_setup": false,
@@ -244,7 +232,8 @@
           "generation": 7,
           "occupied": false,
           "device": null,
-          "identification": null,
+          "model": "MacBookAir10,1",
+          "serial": "FVFXC2MHQ6L4",
           "ecid": null,
           "usb": null,
           "mode": null,
@@ -253,10 +242,7 @@
             "pulse": false,
             "dim": false
           },
-          "request": null,
-          "waiting_for_power": false,
-          "powered": true,
-          "wrong_dfu_port": false,
+          "hint": null,
           "link": "usb2",
           "power": {
             "source": "pd",
@@ -264,7 +250,6 @@
             "milliamps": 3250
           },
           "allocated_mw": 68250,
-          "short": false,
           "fault": null,
           "dfu": false,
           "advance_setup": false,
@@ -301,7 +286,8 @@
           "generation": 7,
           "occupied": true,
           "device": "MacBook Air (M1, 2020)",
-          "identification": null,
+          "model": "MacBookAir10,1",
+          "serial": "FVFXC2MHQ6L4",
           "ecid": "001a79d10e6bc01c",
           "usb": "apple",
           "mode": "port_dfu",
@@ -310,10 +296,7 @@
             "pulse": false,
             "dim": false
           },
-          "request": null,
-          "waiting_for_power": false,
-          "powered": true,
-          "wrong_dfu_port": false,
+          "hint": "entering_dfu",
           "link": "usb2",
           "power": {
             "source": "pd",
@@ -321,7 +304,6 @@
             "milliamps": 3250
           },
           "allocated_mw": 68250,
-          "short": false,
           "fault": null,
           "dfu": false,
           "advance_setup": false,
@@ -338,7 +320,8 @@
           "generation": 7,
           "occupied": true,
           "device": "MacBook Air (M1, 2020)",
-          "identification": null,
+          "model": "MacBookAir10,1",
+          "serial": "FVFXC2MHQ6L4",
           "ecid": "001a79d10e6bc01c",
           "usb": "apple",
           "mode": "recovery",
@@ -347,10 +330,7 @@
             "pulse": false,
             "dim": false
           },
-          "request": null,
-          "waiting_for_power": false,
-          "powered": true,
-          "wrong_dfu_port": false,
+          "hint": "waiting_for_power",
           "link": "usb2",
           "power": {
             "source": "pd",
@@ -358,7 +338,6 @@
             "milliamps": 3250
           },
           "allocated_mw": 68250,
-          "short": false,
           "fault": null,
           "dfu": false,
           "advance_setup": false,
@@ -375,7 +354,8 @@
           "generation": 7,
           "occupied": true,
           "device": "MacBook Air (M1, 2020)",
-          "identification": null,
+          "model": "MacBookAir10,1",
+          "serial": "FVFXC2MHQ6L4",
           "ecid": "001a79d10e6bc01c",
           "usb": "apple",
           "mode": "kis",
@@ -384,10 +364,7 @@
             "pulse": false,
             "dim": false
           },
-          "request": null,
-          "waiting_for_power": false,
-          "powered": true,
-          "wrong_dfu_port": false,
+          "hint": "unlock",
           "link": "usb2",
           "power": {
             "source": "pd",
@@ -395,7 +372,6 @@
             "milliamps": 3250
           },
           "allocated_mw": 68250,
-          "short": false,
           "fault": null,
           "dfu": false,
           "advance_setup": false,
@@ -412,7 +388,8 @@
           "generation": 7,
           "occupied": true,
           "device": "MacBook Air (M1, 2020)",
-          "identification": null,
+          "model": "MacBookAir10,1",
+          "serial": "FVFXC2MHQ6L4",
           "ecid": "001a79d10e6bc01c",
           "usb": "apple",
           "mode": "kis_dfu",
@@ -421,10 +398,7 @@
             "pulse": false,
             "dim": false
           },
-          "request": null,
-          "waiting_for_power": false,
-          "powered": true,
-          "wrong_dfu_port": false,
+          "hint": "not_dfu_port",
           "link": "usb2",
           "power": {
             "source": "pd",
@@ -432,7 +406,6 @@
             "milliamps": 3250
           },
           "allocated_mw": 68250,
-          "short": false,
           "fault": null,
           "dfu": false,
           "advance_setup": false,
@@ -449,7 +422,8 @@
           "generation": 7,
           "occupied": true,
           "device": "MacBook Air (M1, 2020)",
-          "identification": null,
+          "model": "MacBookAir10,1",
+          "serial": "FVFXC2MHQ6L4",
           "ecid": "001a79d10e6bc01c",
           "usb": "apple",
           "mode": "restore",
@@ -458,10 +432,7 @@
             "pulse": false,
             "dim": false
           },
-          "request": null,
-          "waiting_for_power": false,
-          "powered": true,
-          "wrong_dfu_port": false,
+          "hint": "continue_on_device",
           "link": "usb2",
           "power": {
             "source": "pd",
@@ -469,7 +440,6 @@
             "milliamps": 3250
           },
           "allocated_mw": 68250,
-          "short": false,
           "fault": null,
           "dfu": false,
           "advance_setup": false,
@@ -478,7 +448,23 @@
           "enabled": true,
           "job": null,
           "awaiting": null,
-          "run": null,
+          "run": {
+            "ecid": "001a79d10e6bc01c",
+            "steps": [
+              {
+                "kind": "restore",
+                "state": "complete"
+              },
+              {
+                "kind": "set_region",
+                "state": "on_device",
+                "language": {
+                  "language": "en-AU",
+                  "locale": "en_AU"
+                }
+              }
+            ]
+          },
           "needs": null
         }
       ],

@@ -365,28 +365,26 @@ pub struct PortView {
     pub number: u8,
     pub generation: u32,
     pub occupied: bool,
-    /// The target's model, or a USB product's name.
+    /// The device's name: its model's, a USB product's, or `Apple Device`.
+    /// The identity fields stay through the restarts an operation causes.
     pub device: Option<String>,
-    pub identification: Option<Identification>,
-    /// The target's ECID, kept by the hub for as long as the attachment
-    /// lasts.
+    /// The model identifier, such as `Mac17,3`.
+    pub model: Option<String>,
+    /// The hardware serial number.
+    pub serial: Option<String>,
+    /// The target's ECID as sixteen hexadecimal digits.
     pub ecid: Option<String>,
     /// What the hub's host finds on the port's USB.
     pub usb: Option<Usb>,
     /// The Apple target's USB mode, when `usb` is `apple`.
     pub mode: Option<AppleMode>,
     pub light: Light,
-    pub request: Option<RequestProgress>,
-    pub waiting_for_power: bool,
-    pub powered: bool,
-    /// An identified Mac answered that its connector lacks DFU USB.
-    pub wrong_dfu_port: bool,
+    /// What the port is doing, or the next step it needs.
+    pub hint: Option<Hint>,
     pub link: Option<UsbLink>,
     pub power: Option<PortPower>,
     /// Brick capacity committed to this port.
     pub allocated_mw: u32,
-    /// The target reported a Capability Mismatch on a highest-power offer.
-    pub short: bool,
     /// Why the port faulted, in the words the hub's display uses.
     pub fault: Option<String>,
     /// The actions the target would take now.
@@ -402,18 +400,33 @@ pub struct PortView {
     /// The store's id for the image the port's restore waits for, while it
     /// waits. The images' `fetch` says how much of it is here.
     pub awaiting: Option<String>,
-    /// The last operation requested on this device, including work still to run.
+    /// The operation requested on this device while it runs, while its
+    /// restart is awaited, or once it ended short of success.
     pub run: Option<OperationRun>,
     /// The missing prerequisite the target's restore waits for.
     pub needs: Option<String>,
 }
 
-/// Why the port is waiting for a device identity.
+/// What a port's row says beside its device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Identification {
+pub enum Hint {
+    /// The device restarts after an operation or a Restart.
+    Restarting,
+    EnteringDfu,
+    /// DFU was sent and no host saw the device in DFU.
+    DfuNotConfirmed,
+    /// The port's restore waits for its image to download.
+    WaitingForImage,
+    /// A requested step needs someone at the device.
+    ContinueOnDevice,
+    WaitingForPower,
+    /// An Apple device answers the hub but stays off USB until it is unlocked.
+    Unlock,
+    /// The Mac reports that this connector lacks DFU USB.
+    NotDfuPort,
+    /// A new attachment whose device is not yet known.
     Identifying,
-    WaitingForUsb,
 }
 
 /// What a host finds on a port's USB.
@@ -452,15 +465,6 @@ pub struct PortPower {
 pub enum PowerSource {
     Pd,
     Usb,
-}
-
-/// An action under way on the device, or a DFU signal the host could not confirm.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RequestProgress {
-    EnteringDfu,
-    DfuUnconfirmed,
-    Restarting,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
