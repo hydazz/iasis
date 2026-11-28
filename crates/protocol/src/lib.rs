@@ -632,7 +632,7 @@ pub struct HostSession {
     pub id: u32,
     /// The host can prepare a restore when the button asks for one.
     pub restore_ready: bool,
-    /// The host is sharing Internet access on at least one of this hub's ports.
+    /// The host shares its Internet connection with targets that take it.
     pub internet_sharing: bool,
     /// Estimated seconds until the last active restore or revive on this hub finishes.
     pub restore_remaining_secs: Option<u32>,
