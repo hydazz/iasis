@@ -75,7 +75,7 @@ enum MenuBarStatus: String, CaseIterable {
         case .offline, .ready:
             nil
         case .busy:
-            NSImage(systemSymbolName: ActivityMark.turning, accessibilityDescription: nil)?
+            NSImage(systemSymbolName: "arrow.trianglehead.2.clockwise.rotate.90", accessibilityDescription: nil)?
                 .withSymbolConfiguration(.init(pointSize: 8, weight: .bold))
         case .fault:
             NSImage(systemSymbolName: "exclamationmark.circle.fill", accessibilityDescription: nil)?

@@ -45,7 +45,8 @@ fn port(number: u8) -> PortView {
         generation: 7,
         occupied: true,
         device: Some("MacBook Air (M1, 2020)".into()),
-        identification: None,
+        model: Some("MacBookAir10,1".into()),
+        serial: Some("TESTDEVICE23".into()),
         ecid: Some("00100000a5150007".into()),
         usb: Some(Usb::Apple),
         mode: Some(AppleMode::Dfu),
@@ -54,10 +55,7 @@ fn port(number: u8) -> PortView {
             pulse: false,
             dim: false,
         },
-        request: None,
-        waiting_for_power: false,
-        powered: true,
-        wrong_dfu_port: false,
+        hint: None,
         link: Some(UsbLink::Usb2),
         power: Some(PortPower {
             source: PowerSource::Pd,
@@ -65,7 +63,6 @@ fn port(number: u8) -> PortView {
             milliamps: 3_250,
         }),
         allocated_mw: 68_250,
-        short: false,
         fault: None,
         advance_setup: false,
         dfu: false,
@@ -81,7 +78,7 @@ fn port(number: u8) -> PortView {
 
 fn state() -> State {
     let working = PortView {
-        request: Some(RequestProgress::EnteringDfu),
+        hint: Some(Hint::WaitingForImage),
         job: Some(Job {
             operation: Operation::Restore,
             phase: RestorePhase::Running,
@@ -119,6 +116,13 @@ fn state() -> State {
         AppleMode::KisDfu,
         AppleMode::Restore,
     ];
+    let hints = [
+        Hint::EnteringDfu,
+        Hint::WaitingForPower,
+        Hint::Unlock,
+        Hint::NotDfuPort,
+        Hint::ContinueOnDevice,
+    ];
     let ports = vec![
         working,
         PortView {
@@ -126,15 +130,15 @@ fn state() -> State {
             mode: None,
             device: Some("USB Keyboard".into()),
             ecid: None,
-            request: Some(RequestProgress::DfuUnconfirmed),
+            model: None,
+            serial: None,
+            hint: Some(Hint::DfuNotConfirmed),
             link: Some(UsbLink::Usb3),
             power: Some(PortPower {
                 source: PowerSource::Usb,
                 millivolts: 5_000,
                 milliamps: 500,
             }),
-            short: true,
-            wrong_dfu_port: true,
             job: Some(Job {
                 operation: Operation::Revive,
                 phase: RestorePhase::Preparing,
@@ -153,7 +157,7 @@ fn state() -> State {
         PortView {
             usb: Some(Usb::Ambiguous),
             mode: None,
-            request: Some(RequestProgress::Restarting),
+            hint: Some(Hint::Restarting),
             link: Some(UsbLink::Usb),
             fault: Some("Overcurrent".into()),
             job: Some(Job {
@@ -170,9 +174,8 @@ fn state() -> State {
         PortView {
             usb: Some(Usb::Absent),
             mode: Some(AppleMode::Booted),
-            identification: Some(Identification::Identifying),
-            waiting_for_power: true,
-            powered: false,
+            device: None,
+            hint: Some(Hint::Identifying),
             link: None,
             power: None,
             job: Some(Job {
@@ -217,6 +220,13 @@ fn state() -> State {
         .enumerate()
         .map(|(index, mode)| PortView {
             mode: Some(*mode),
+            hint: Some(hints[index]),
+            run: (*mode == AppleMode::Restore).then(|| {
+                run(vec![
+                    step(StepKind::Restore, StepState::Complete),
+                    step(StepKind::SetRegion, StepState::OnDevice),
+                ])
+            }),
             light: Light {
                 hue: if index == 0 { Hue::Blue } else { Hue::Green },
                 pulse: false,

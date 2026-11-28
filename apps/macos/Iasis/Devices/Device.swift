@@ -12,37 +12,36 @@ struct Device: Identifiable, Equatable {
     let session: UInt32?
     let port: AgentState.Port
     let sharing: AgentState.Sharing.Port?
+    /// The host shares its internet connection over USB.
+    let sharingEnabled: Bool
     /// What the host lacks for this device's restore.
     var needs: AgentState.Prerequisite?
-
-    static let dfuPortHelp = "Connect the cable to the Mac’s DFU port."
-
-    var sharesInternet: Bool {
-        sharing?.active == true
-    }
 
     var id: ID {
         ID(hub: serial, port: port.number)
     }
 
+    var sharesInternet: Bool {
+        sharing?.active == true
+    }
+
     var run: AgentState.OperationRun? {
-        guard let run = port.run, run.inProgress || port.occupied && port.enabled else { return nil }
-        if let expected = run.ecid, let attached = port.ecid, expected != attached {
-            return nil
-        }
-        return run
+        port.run
+    }
+
+    /// A device is on the port, or the port holds one while it restarts.
+    var isPresent: Bool {
+        port.enabled && (port.occupied || port.device != nil)
     }
 
     var name: String {
         if !port.enabled {
             "Off"
-        } else if !port.occupied, run?.inProgress == true {
-            port.device ?? "Waiting for Device"
+        } else if let device = port.device {
+            device
         } else if !port.occupied {
             "Empty"
-        } else if let name = port.device {
-            name
-        } else if port.identification == .identifying {
+        } else if port.hint == .identifying {
             "Identifying…"
         } else {
             "Unknown Device"
@@ -55,50 +54,128 @@ struct Device: Identifiable, Equatable {
     }
 
     var symbol: String? {
-        port.occupied ? DeviceSymbol.kind(of: port.device ?? "") : nil
+        port.device.map(DeviceSymbol.kind)
     }
 
-    var activity: Activity {
-        if let run, run.inProgress, let activity = run.activity {
-            return port.awaiting == nil ? activity : Activity("Waiting for Image", .working(nil), symbol: DeviceSymbol.download)
+    /// The device's state as Apple Configurator names it.
+    var state: String? {
+        switch port.mode {
+        case .dfu, .kisDfu: "DFU"
+        case .portDfu: "Port DFU"
+        case .recovery: "Recovery"
+        case .kis: "Debug USB"
+        case .restore: "Restore"
+        case .booted: "Booted"
+        case nil: nil
         }
+    }
+
+    /// ECID as Apple Configurator shows it.
+    var ecid: String? {
+        port.ecid.flatMap { UInt64($0, radix: 16) }.map { "0x" + String($0, radix: 16, uppercase: true) }
+    }
+
+    /// What the row says beside the name: a fault, what the port waits for
+    /// or the device needs, or a state other than booted. An operation shows
+    /// its progress instead.
+    var note: Note? {
+        if let attention {
+            return attention
+        }
+        guard port.hint == nil, run?.inProgress != true, port.mode != .booted, let state else { return nil }
+        return Note(state)
+    }
+
+    /// A fault, or what the port waits for or the device needs.
+    var attention: Note? {
         if let fault = port.fault {
-            return Activity(fault, .failed)
+            return Note(fault, alert: true)
         }
-        guard port.occupied, port.enabled else { return .idle }
-        if port.awaiting != nil {
-            return Activity("Waiting for Image", .working(nil), symbol: DeviceSymbol.download)
+        return port.hint.flatMap { Note($0, run: run) }
+    }
+
+    /// The trailing mark: an operation's progress, or how it ended short of
+    /// success.
+    var mark: Mark {
+        if let run {
+            return run.mark(waitingForImage: port.awaiting != nil)
         }
-        if let job = port.job, job.phase == .preparing || job.phase == .running {
-            return Activity(job.phase, operation: job.operation)
+        switch port.job?.phase {
+        case .preparing, .running: return .progress(nil)
+        case .failed: return .failed
+        case .unconfirmed: return .unconfirmed
+        case .reported, nil: return .none
         }
-        switch port.request {
-        case .enteringDfu: return Activity("Entering DFU", .working(nil))
-        case .restarting: return Activity("Restarting", .working(nil))
-        case .dfuUnconfirmed: return Activity("DFU Not Confirmed", .uncertain)
-        case nil: break
-        }
-        if port.waitingForPower {
-            return Activity("Waiting for Power", .caution)
-        }
-        if let activity = run?.activity {
+    }
+
+    /// The operation in words, for menus and accessibility.
+    var activity: String? {
+        if let run, let activity = run.activity {
             return activity
         }
-        if let job = port.job {
-            return Activity(job.phase, operation: job.operation)
-        }
-        if port.identification == .waitingForUSB {
-            return Activity("Unlock for USB access", .none)
-        }
-        switch port.mode {
-        case .dfu, .kisDfu: return Activity("DFU", .none)
-        case .recovery: return Activity("Recovery", .none)
-        default: return .idle
-        }
+        return port.job.flatMap { $0.phase.title(for: $0.operation) }
     }
 
     var restoreTarget: RestoreTarget {
         RestoreTarget(port: port.number, generation: port.generation, ecid: port.ecid)
+    }
+}
+
+/// A short state beside a device's name, and what to do about it.
+struct Note: Equatable {
+    let text: String
+    let detail: String?
+    let alert: Bool
+
+    init(_ text: String, detail: String? = nil, alert: Bool = false) {
+        self.text = text
+        self.detail = detail
+        self.alert = alert
+    }
+
+    init?(_ hint: AgentState.Hint, run: AgentState.OperationRun?) {
+        switch hint {
+        case .identifying:
+            return nil
+        case .restarting:
+            self.init("Restarting")
+        case .enteringDfu:
+            self.init("Entering DFU")
+        case .dfuNotConfirmed:
+            self.init("DFU Not Confirmed", detail: "No host saw the device in DFU. Check the cable, or use the device’s own DFU procedure.")
+        case .waitingForImage:
+            self.init("Waiting for Image", detail: "The restore starts once its image has downloaded.")
+        case .continueOnDevice:
+            self.init("Continue on Device", detail: run?.steps.first { $0.state == .onDevice }?.error)
+        case .waitingForPower:
+            self.init("Waiting for Power", detail: "The hub can’t power this port yet. Check its power supply and what the other ports take.")
+        case .unlock:
+            self.init("Unlock to Identify Device")
+        case .notDfuPort:
+            self.init("Not the DFU Port", detail: "Connect the cable to the Mac’s DFU port to enter DFU or restore.")
+        }
+    }
+}
+
+/// An operation's mark at the end of its row.
+enum Mark: Equatable {
+    case none
+    /// Under way, with the fraction done when it is known.
+    case progress(Double?)
+    case failed
+    case unconfirmed
+}
+
+extension AgentState.RestorePhase {
+    /// The hub's own restore, when no run here describes it.
+    func title(for operation: AgentState.Operation) -> String? {
+        switch self {
+        case .preparing: "Preparing"
+        case .running: operation.running
+        case .reported: nil
+        case .failed: "\(operation.title) Failed"
+        case .unconfirmed: "\(operation.title) Outcome Unknown"
+        }
     }
 }
 
@@ -116,42 +193,6 @@ extension [Device] {
             }
         }
         return hubs
-    }
-}
-
-/// What a port is doing, in words and as one mark.
-struct Activity: Equatable {
-    enum Mark: Equatable {
-        case none, pending, skipped, onDevice
-        /// Under way, with the fraction done when it is known.
-        case working(Double?)
-        case done
-        case failed
-        case uncertain
-        case caution
-    }
-
-    static let idle = Activity("", .none)
-
-    let text: String
-    let mark: Mark
-    /// The work under way, in a ring that fills as it runs.
-    let symbol: String
-
-    init(_ phase: AgentState.RestorePhase, operation: AgentState.Operation) {
-        switch phase {
-        case .preparing: self.init("Preparing", .working(nil))
-        case .running: self.init(operation.running, .working(nil))
-        case .reported: self.init("\(operation.title) Complete", .done)
-        case .failed: self.init("\(operation.title) Failed", .failed)
-        case .unconfirmed: self.init("\(operation.title) Outcome Unknown", .uncertain)
-        }
-    }
-
-    init(_ text: String, _ mark: Mark, symbol: String = "circle") {
-        self.text = text
-        self.mark = mark
-        self.symbol = symbol
     }
 }
 
@@ -173,7 +214,15 @@ extension AgentState {
             return HubDevices(hub: hub, title: title, devices: hub.ports.map { port in
                 let portSharing = sharing.ports.first { $0.hub == hub.serial && $0.port == port.number }
                 let needs = missing.first { $0.id == port.needs }
-                return Device(hubTitle: title, serial: hub.serial, session: hub.session, port: port, sharing: portSharing, needs: needs)
+                return Device(
+                    hubTitle: title,
+                    serial: hub.serial,
+                    session: hub.session,
+                    port: port,
+                    sharing: portSharing,
+                    sharingEnabled: sharing.enabled,
+                    needs: needs
+                )
             })
         }
     }
@@ -296,15 +345,12 @@ struct RestoreConfirmation: Equatable {
 }
 
 extension AgentState.PortPower {
-    var title: String {
-        source == .pd ? "PD Contract" : "USB Allowance"
-    }
-
+    /// The PD contract, or the default USB allowance.
     var reading: String {
         let volts = scaled(millivolts, by: 1000)
         let current = (1 ..< 1000).contains(milliamps) ? "\(milliamps) mA" : "\(scaled(milliamps, by: 1000)) A"
         let watts = scaled(millivolts * milliamps, by: 1_000_000)
-        return "\(volts) V \(current) (\(watts) W)"
+        return "\(source == .pd ? "" : "USB ")\(volts) V \(current) (\(watts) W)"
     }
 }
 

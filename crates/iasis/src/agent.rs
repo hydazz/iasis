@@ -128,10 +128,12 @@ fn targets(status: &iasis_protocol::Status, selected: &[Target]) -> Result<Vec<T
             target.generation == status.ports[port.index()].generation,
             "the device on port {number} changed"
         );
+        // A port holds a restarting device's ECID before its new attachment
+        // learns it again.
         ensure!(
-            target
+            target.ecid.is_none_or(|id| status.ports[port.index()]
                 .ecid
-                .is_none_or(|id| status.ports[port.index()].ecid == Some(id)),
+                .is_none_or(|known| known == id)),
             "the device on port {number} is not the one selected"
         );
         targets.push(*target);
@@ -153,10 +155,9 @@ fn reserve(
     }
     let mut reserved = Vec::new();
     for (hub, targets) in hubs {
-        let mut slots = hub.work.ports.lock().unwrap();
         for target in targets {
             let work = make_run(hub, *target);
-            slots[target.port.index()].run = Some(work.clone());
+            hub.work.ports.lock().unwrap()[target.port.index()] = job::PortSlot::new(work.clone());
             reserved.push((hub.clone(), *target, work));
         }
     }
@@ -239,20 +240,6 @@ impl Agent {
                                     version: update::carried_text(&carried),
                                     required: false,
                                 });
-                            let slots = hub.work.ports.lock().unwrap();
-                            for (port, slot) in view.ports.iter_mut().zip(slots.iter()) {
-                                port.run = slot
-                                    .run
-                                    .as_ref()
-                                    .and_then(|run| run.visible(port, view.session));
-                                if slot.busy() {
-                                    port.identification = None;
-                                    port.restore = false;
-                                    port.advance_setup = false;
-                                    port.reboot = false;
-                                    port.dfu = false;
-                                }
-                            }
                             view.notice = notice.or(view.notice);
                             view
                         }
@@ -335,28 +322,34 @@ impl Agent {
     fn signal(&self, selections: &[Selection], action: PortAction) -> Result<()> {
         ensure!(!selections.is_empty(), "no ports selected");
         let _reserving = self.reserving.lock().unwrap();
-        let mut checked: Vec<(Arc<Link>, Vec<Target>)> = Vec::new();
+        let mut checked: Vec<(Arc<Attendance>, Arc<Link>, Vec<Target>)> = Vec::new();
         for selection in selections {
             let (hub, link, targets) = self.checked(selection, |actions| match action {
                 PortAction::Dfu => actions.dfu,
                 _ => actions.reboot,
             })?;
             ensure!(
-                !checked.iter().any(|(other, _)| Arc::ptr_eq(other, &link)),
+                !checked
+                    .iter()
+                    .any(|(_, other, _)| Arc::ptr_eq(other, &link)),
                 "a hub is named twice"
             );
             for target in &targets {
                 hub.work.ports.lock().unwrap()[target.port.index()].require_idle(target.port)?;
             }
-            checked.push((link, targets));
+            checked.push((hub, link, targets));
         }
         let mut failed = Vec::new();
-        for (link, targets) in checked {
+        for (hub, link, targets) in checked {
             for target in targets {
-                if let Err(error) =
-                    link.command_for_generation(target.port, target.generation, action)
-                {
-                    failed.push(format!("Port {}: {error:#}", target.port.number()));
+                match link.command_for_generation(target.port, target.generation, action) {
+                    Ok(_) => {
+                        let known = || link.status()?.ports[target.port.index()].ecid;
+                        if let Some(ecid) = target.ecid.or_else(known) {
+                            hub.work.signalled(target.port, ecid);
+                        }
+                    }
+                    Err(error) => failed.push(format!("Port {}: {error:#}", target.port.number())),
                 }
             }
         }
@@ -405,7 +398,7 @@ impl Agent {
             let mut slots = hub.work.ports.lock().unwrap();
             let slot = &mut slots[target.port.index()];
             slot.require_idle(target.port)?;
-            slot.run = Some(run.clone());
+            *slot = job::PortSlot::new(run.clone());
             link
         };
         let work = run.clone();
@@ -1645,8 +1638,12 @@ mod tests {
         assert!(restore_targets(&status, &[selected]).is_ok());
         status.ports[0].ecid = Some(43);
         assert!(restore_targets(&status, &[selected]).is_err());
+        // A new attachment learns its ECID after a client has seen it held.
         status.ports[0].ecid = None;
+        assert!(restore_targets(&status, &[selected]).is_ok());
+        status.ports[0].generation = 8;
         assert!(restore_targets(&status, &[selected]).is_err());
+        status.ports[0].generation = 7;
         assert!(
             restore_targets(
                 &status,
