@@ -35,7 +35,8 @@ struct IasisApp: App {
         Window("Indicator Lights", id: IndicatorLightsView.windowID) {
             IndicatorLightsView()
         }
-        .windowResizability(.contentSize)
+        .defaultSize(width: 440, height: 640)
+        .windowResizability(.contentMinSize)
         .defaultLaunchBehavior(.suppressed)
 
         Settings {
