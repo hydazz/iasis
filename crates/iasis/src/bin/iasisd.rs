@@ -9,10 +9,10 @@ use iasis::{
 #[command(
     name = "iasisd",
     version,
-    about = "Attend every Iasis hub: show each what its targets are doing, keep the restore images current and run the restores the hubs and clients ask for"
+    about = "Manage connected Iasis hubs, store restore images and run device restores."
 )]
 struct Arguments {
-    /// Attend one hub instead of every hub
+    /// Limit the agent to one hub
     #[arg(long, value_parser = parse_serial)]
     serial: Option<u64>,
 }
@@ -36,8 +36,7 @@ fn main() -> Result<()> {
         return Ok(());
     };
     let agent = Agent::new()?;
-    // A stopped agent gives its hubs up rather than leaving each to wait
-    // out the session lease before the next host.
+    // Release the lease so another host can claim the hub immediately.
     let releasing = agent.clone();
     ctrlc::set_handler(move || {
         releasing.release();
@@ -46,7 +45,6 @@ fn main() -> Result<()> {
     agent.run(&options)
 }
 
-/// The `iasisd` service, which the service manager starts and stops.
 #[cfg(windows)]
 mod service {
     use std::{
@@ -70,13 +68,11 @@ mod service {
 
     const NAME: &str = "iasisd";
 
-    /// The options, for the service's thread to take.
     static OPTIONS: Mutex<Option<Options>> = Mutex::new(None);
 
     define_windows_service!(entry, serve);
 
-    /// Run as the service until it stops, when the service manager started
-    /// this process. Otherwise give the options back, to run in a console.
+    /// Return the options for console startup when SCM did not launch this process.
     pub fn run(options: Options) -> Result<Option<Options>> {
         *OPTIONS.lock().unwrap() = Some(options);
         match service_dispatcher::start(NAME, entry) {
@@ -95,7 +91,6 @@ mod service {
     }
 
     fn serve(_: Vec<OsString>) {
-        // A stop request, or the agent's failure.
         let (ended, end) = mpsc::channel::<Option<anyhow::Error>>();
         let stopping = ended.clone();
         let status = match service_control_handler::register(NAME, move |control| match control {
@@ -138,7 +133,6 @@ mod service {
         {
             let agent = agent.clone();
             thread::spawn(move || {
-                // The agent runs until it fails.
                 let _ = ended.send(agent.run(&options).err());
             });
         }
@@ -152,8 +146,8 @@ mod service {
         report(ServiceState::Stopped, ServiceExitCode::Win32(0));
     }
 
-    /// End the process without reporting a stop, which the service manager
-    /// takes for a failure and restarts the service after.
+    /// SCM restarts a failed service only if the process exits without reporting a normal
+    /// stop.
     fn fail(error: &anyhow::Error) -> ! {
         log::error!("{error:#}");
         std::process::exit(1)

@@ -1,4 +1,4 @@
-"""Render the case previews: the main board's case and the CM5 build's."""
+"""Render both case sizes with the plain lid fitted."""
 
 import argparse
 from pathlib import Path

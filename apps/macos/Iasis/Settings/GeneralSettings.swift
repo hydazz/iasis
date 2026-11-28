@@ -35,7 +35,7 @@ struct GeneralSettings: View {
             } header: {
                 Text("Devices")
             } footer: {
-                Text("Finder opens a window when a device enters either mode, even when Iasis is closed.")
+                Text("The Finder setting also applies when Iasis is closed.")
             }
         }
         .formStyle(.grouped)
@@ -46,8 +46,7 @@ struct GeneralSettings: View {
         }
     }
 
-    /// Both settings live outside the app, where System Settings and
-    /// `defaults` change them too.
+    /// System Settings and defaults can change these values while Iasis is open.
     private func readSystemSettings() {
         opensAtLogin = OpenAtLogin.isEnabled
         revealsDevices = FinderReveal.isEnabled

@@ -12,7 +12,7 @@ enum SetupChoices {
         let locale: String
     }
 
-    /// Language tags and one supported Setup Assistant locale per region.
+    /// Setup Assistant accepts these language tags and locale identifiers.
     static let languages: [Language] = """
     ar bg bn ca cs da de el en en-AU en-CA en-GB en-IN en-PH en-US es es-419 es-US fi fr fr-CA gu he
     hi hr hu id it ja kk kk-Cyrl kn ko lt ml mr ms nb nl or pa pl pt-BR pt-PT ro ru sk sl sv ta te

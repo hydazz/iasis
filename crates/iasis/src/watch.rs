@@ -1,8 +1,5 @@
-//! A count of changes that threads wait on.
-//!
-//! Whoever learns something new advances the count. Whoever acts on change
-//! waits for the count to move, then looks at what it cares about. A wait
-//! can carry a deadline, and ends there with nothing changed.
+//! A change counter with deadline-aware waits. Taking a snapshot before checking state avoids
+//! losing wakeups.
 
 use std::{
     sync::{Condvar, Mutex},
@@ -20,13 +17,12 @@ impl Watch {
         *self.count.lock().unwrap()
     }
 
-    /// Wake every waiter.
     pub fn changed(&self) {
         *self.count.lock().unwrap() += 1;
         self.moved.notify_all();
     }
 
-    /// Wait for the count to pass `seen`, or for `until`. Returns the count.
+    /// Return the current count after it changes or the deadline passes.
     pub fn wait(&self, seen: u64, until: Option<Instant>) -> u64 {
         let mut count = self.count.lock().unwrap();
         while *count == seen {
@@ -69,7 +65,6 @@ mod tests {
         };
         watch.changed();
         assert_eq!(waiter.join().unwrap(), seen + 1);
-        // A change that came before the wait is not waited for again.
         assert_eq!(watch.wait(seen, None), seen + 1);
     }
 }

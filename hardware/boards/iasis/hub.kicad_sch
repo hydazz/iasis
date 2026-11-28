@@ -5,7 +5,7 @@
 	(uuid "cc3796ae-21f8-4507-bfee-f911f65d29ac")
 	(paper "A3")
 	(title_block
-		(title "USB 3.2 Gen 2 hub — target ports 1–5 and the controller")
+		(title "USB 3.2 Gen 2 hub")
 		(date "2026-10-19")
 		(rev "${VERSION}")
 	)
@@ -4262,7 +4262,7 @@
 			(embedded_fonts no)
 		)
 	)
-	(text "USB 3.2 Gen 2 hub — target ports 1–5 and the controller"
+	(text "USB 3.2 Gen 2 hub"
 		(exclude_from_sim no)
 		(at 25.4 20.32 0)
 		(effects
@@ -4274,7 +4274,7 @@
 		)
 		(uuid "68079b1d-acbb-41c4-bd29-27e38084b6bb")
 	)
-	(text "Configuration 3: CFG_STRAP1 10k; CFG_STRAP2/3, NON_REM and BC_EN 200k pull-downs.\nInternal ROM boot; all ports removable; battery charging detection off.\nHUB_SCL/SDA stay low during reset for autonomous attachment.\nRESET_N = AON_RESET_N AND HUB_RUN; HUB_RUN has a pull-up.\nThe selected host reaches the hub through the host-select mux (host-port sheet).\nHUB_UP_VBUS = EXT_VBUS (divided) OR CM5_HOST through U205 on 3V3_AON; MCU firmware is not needed to enumerate.\nPort 6 USB2 connects the RP2354. Target power is controlled independently of PRT_CTL1-6.\nUpstream TX uses C222/C223; downstream TX coupling is on the repeated port sheets.\nSuperSpeed lanes support native rate negotiation; USB2 D+/D- are never polarity swapped."
+	(text "Configuration 3 uses 10k on CFG_STRAP1 and 200k pulldowns on CFG_STRAP2/3, NON_REM and BC_EN.\nThe ROM configures all ports as removable with battery charging detection off.\nHUB_SCL/SDA stay low through reset for autonomous attachment.\nRESET_N = AON_RESET_N AND HUB_RUN. HUB_RUN has a pull-up.\nU205 drives HUB_UP_VBUS from divided EXT_VBUS or CM5_HOST so the hub can enumerate before the MCU starts.\nUSB 2 port 6 serves the RP2354. Each target has independent power control outside PRT_CTL1–6.\nC222/C223 AC-couple upstream TX. Each target sheet carries its downstream TX capacitors."
 		(exclude_from_sim no)
 		(at 287.02 172.72 0)
 		(effects

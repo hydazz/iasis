@@ -1,14 +1,10 @@
-//! RSM channel rings on an Apple Debug USB device, over RestoreKit's KIS
-//! transport.
+//! Apple RSM 1.x rings over KIS. For channel c, doorbell 0x10+c describes its type and ring
+//! sizes. Registers 0x20+2c and 0x40+2c hold the ring addresses. Doorbells 0x60+c and 0x70+c
+//! publish host and device offsets. The low 24 bits count words written. The high byte
+//! acknowledges the peer's ring in units of 1/256 of its capacity.
 //!
-//! RSM 1.x, channel c: configuration in doorbell 0x10+c (type in bits 24-31,
-//! ring sizes 0x800 << n with n in bits 4-7 from the device and 0-3 to it),
-//! ring addresses in 0x20+2c (to the device) and 0x40+2c, and each producer's
-//! offset in 0x60+c (written by the host) and 0x70+c (by the device): the
-//! head in words in bits 0-23 and, in bits 24-31, how far the producer has
-//! read the other ring, in 1/256ths of it. A ring holds commands: a word with
-//! the stream in bits 24-31 and the length in bits 0-23, then the payload
-//! padded to a word.
+//! Each command starts with an 8-bit stream ID and a 24-bit payload length. Payloads are
+//! padded to a word boundary.
 
 use std::{
     thread,
@@ -22,29 +18,23 @@ use restorekit::kis::Kis;
 /// A device that keeps its ring full this long has stopped reading it.
 const RING_FULL: Duration = Duration::from_secs(2);
 
-/// The address space of RSM ring memory.
 const RING_MEMORY: u32 = 0x0d;
-/// The most one memory request carries.
 const MAX_DATA: usize = 0x10000;
 
-/// RSM portal registers 0x100 to 0x1ff.
 const DOORBELLS: u16 = 0x100;
 const DOORBELL_COUNT: usize = 256;
 const MAGIC: u32 = u32::from_be_bytes(*b"RSM1");
 
-/// Claim the device's KIS interface with what Apple's host writes before it
-/// reads RSM doorbells.
+/// Initialise the KIS interface with the sequence used by Apple's RSM host.
 pub(super) fn open(info: &DeviceInfo) -> Result<Kis> {
     let mut kis = Kis::open(info).context("claim Debug USB")?;
-    // The RSM timeout Apple's host sets, 288000.
+    // Timeout observed on Apple's host.
     kis.write_register(0x0a, 288_000)?;
-    // Portal enable.
     kis.write_config(0x16, 0x30000)?;
     Ok(kis)
 }
 
-/// The doorbell block: empty while the device's RSM side is not up, as when
-/// it sleeps or is in DFU.
+/// The doorbell block is empty while the target sleeps or is in DFU.
 pub(super) fn doorbells(kis: &mut Kis) -> Result<Vec<u32>> {
     let block = kis.read_registers(DOORBELLS, DOORBELL_COUNT)?;
     Ok(if block.len() == DOORBELL_COUNT {
@@ -54,8 +44,7 @@ pub(super) fn doorbells(kis: &mut Kis) -> Result<Vec<u32>> {
     })
 }
 
-/// The channels of protocol 1.x in a doorbell block, with their types.
-/// Another magic, such as DFU's `aDFU`, or another version has none.
+/// Accept only RSM 1.x channels. DFU uses a different magic value.
 pub(super) fn channels(block: &[u32]) -> impl Iterator<Item = (usize, u8)> + '_ {
     let v1 = block.len() == DOORBELL_COUNT && block[0] == MAGIC && block[1] >> 16 == 1;
     (0..16)
@@ -64,7 +53,6 @@ pub(super) fn channels(block: &[u32]) -> impl Iterator<Item = (usize, u8)> + '_ 
         .map(|c| (c, (block[0x10 + c] >> 24) as u8))
 }
 
-/// Append one ring command.
 pub(super) fn command(ring: &mut Vec<u8>, stream: u8, payload: &[u8]) {
     let header = u32::from(stream) << 24 | payload.len() as u32;
     ring.extend_from_slice(&header.to_le_bytes());
@@ -72,7 +60,7 @@ pub(super) fn command(ring: &mut Vec<u8>, stream: u8, payload: &[u8]) {
     ring.resize(ring.len().next_multiple_of(4), 0);
 }
 
-/// Take the whole commands from the front of `bytes`.
+/// Consume complete commands and leave a partial command for the next read.
 fn commands(bytes: &mut Vec<u8>, out: &mut Vec<(u8, Vec<u8>)>) -> Result<()> {
     let mut at = 0;
     while let Some(header) = bytes.get(at..at + 4) {
@@ -90,17 +78,14 @@ fn commands(bytes: &mut Vec<u8>, out: &mut Vec<(u8, Vec<u8>)>) -> Result<()> {
     Ok(())
 }
 
-/// One RSM channel's rings, from the host's side.
 pub(super) struct Channel {
     index: u16,
     h2d: u64,
     h2d_len: u32,
     d2h: u64,
     d2h_len: u32,
-    /// Where the host writes next, and where it reads next.
     head: u32,
     tail: u32,
-    /// The offset doorbell as the host last wrote it.
     bell: u32,
     device_head: u32,
     /// How far the device has read the host's ring.
@@ -109,8 +94,7 @@ pub(super) struct Channel {
 }
 
 impl Channel {
-    /// Channel `index` as the doorbell block describes it, passing over
-    /// anything the device queued before.
+    /// Start at the current offsets to skip data left by a previous session.
     pub(super) fn open(block: &[u32], index: usize) -> Option<Self> {
         let config = block[0x10 + index];
         let wide = |at: usize| u64::from(block[at]) | u64::from(block[at + 1]) << 32;
@@ -140,23 +124,20 @@ impl Channel {
         Ok(())
     }
 
-    /// Read the device's offset doorbell. Returns whether it has queued
-    /// commands the host has not read.
+    /// Return whether the device has queued unread commands.
     pub(super) fn poll(&mut self, kis: &mut Kis) -> Result<bool> {
         let word = kis.read_registers(DOORBELLS + 0x70 + self.index, 1)?;
         self.device_offset(*word.first().context("RSM channel closed")?)?;
         Ok(self.device_head != self.tail)
     }
 
-    /// Whether the channel is still the one the host opened: a new boot stage
-    /// reinitialises it, which clears the host's offset doorbell.
+    /// A new boot stage clears the host offset doorbell and invalidates the channel.
     pub(super) fn alive(&mut self, kis: &mut Kis) -> Result<bool> {
         let word = kis.read_registers(DOORBELLS + 0x60 + self.index, 1)?;
         Ok(word.first() == Some(&self.bell))
     }
 
-    /// Queue encoded commands for the device, once its ring has room, and
-    /// tell it how far the host has read.
+    /// Wait for ring space before publishing commands and the read offset.
     pub(super) fn send(&mut self, kis: &mut Kis, ring: &[u8]) -> Result<()> {
         let total = u32::try_from(ring.len())?;
         let granule = self.h2d_len >> 8;
@@ -191,7 +172,6 @@ impl Channel {
         self.ring_bell(kis)
     }
 
-    /// Tell the device how far the host has written and read.
     pub(super) fn ring_bell(&mut self, kis: &mut Kis) -> Result<()> {
         self.bell = self.head >> 2 | (self.tail / (self.d2h_len >> 8)) << 24;
         let taken = kis.write_register(DOORBELLS + 0x60 + self.index, self.bell)?;
@@ -199,15 +179,11 @@ impl Channel {
         Ok(())
     }
 
-    /// Whether the host has read far enough since its last doorbell that the
-    /// device should hear of it.
     pub(super) fn read_unreported(&self) -> bool {
         let reported = (self.bell >> 24) * (self.d2h_len >> 8);
         (self.tail + self.d2h_len - reported) % self.d2h_len >= self.d2h_len / 8
     }
 
-    /// The commands the device has queued, as far as its offset doorbell
-    /// last read.
     pub(super) fn receive(&mut self, kis: &mut Kis, out: &mut Vec<(u8, Vec<u8>)>) -> Result<()> {
         while self.tail != self.device_head {
             let waiting = (self.device_head + self.d2h_len - self.tail) % self.d2h_len;
@@ -225,7 +201,7 @@ impl Channel {
 mod tests {
     use super::*;
 
-    /// The Neo's doorbell block at Setup Assistant (Linux probe, 24 Nov).
+    /// MacBook Neo doorbells captured in Setup Assistant.
     fn booted() -> Vec<u32> {
         let mut block = vec![0; DOORBELL_COUNT];
         block[..3].copy_from_slice(&[MAGIC, 0x0001_0001, 0x0001_0000]);

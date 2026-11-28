@@ -3,7 +3,7 @@
 	(generator "eeschema")
 	(generator_version "10.0")
 	(paper "A4")
-	(title_block (title "Ethernet — gigabit RJ45") (date "2026-10-24") (rev "${VERSION}"))
+	(title_block (title "Gigabit Ethernet") (date "2026-10-24") (rev "${VERSION}"))
 	(uuid "afa7f471-ee4f-4fd0-9c99-a733f4153688")
 	(lib_symbols     
 	
@@ -2147,8 +2147,8 @@
 (global_label "MDI3_N" (shape bidirectional) (at 172.72 96.52 180) (effects (font (size 1.27 1.27)) (justify right)) (uuid "25f2aa10-ed4b-4a34-89ec-01765b59937b") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 172.72 96.52 0) (hide yes) (effects (font (size 1.27 1.27)))))
 (global_label "ETH_LED3_N" (shape bidirectional) (at 238.76 83.82 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "9b7feda0-5b1c-489a-a25b-0e4b7075618f") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 238.76 83.82 0) (hide yes) (effects (font (size 1.27 1.27)))))
 (global_label "ETH_LED2_N" (shape bidirectional) (at 238.76 91.44 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "6fded126-b13e-4d29-a840-c7da48fdc8ba") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 238.76 91.44 0) (hide yes) (effects (font (size 1.27 1.27)))))
-(text "Ethernet — gigabit RJ45" (exclude_from_sim no) (at 25.4 20.32 0) (effects (font (size 2.54 2.54) (bold yes)) (justify left top)) (uuid "f944734b-9f04-4f18-815e-989654348a44"))
+(text "Gigabit Ethernet" (exclude_from_sim no) (at 25.4 20.32 0) (effects (font (size 2.54 2.54) (bold yes)) (justify left top)) (uuid "f944734b-9f04-4f18-815e-989654348a44"))
 (text "Gigabit RJ45" (exclude_from_sim no) (at 160.02 50.8 0) (effects (font (size 1.778 1.778) (bold yes)) (justify left top)) (uuid "a5227b64-3063-4cb1-85c9-b3c6ad5d72ce"))
-(text "J601 carries the magnetics. Its centre tap takes only C601 to ground and the MDI pairs have no ESD\narray, as on the CM5 IO board." (exclude_from_sim no) (at 25.4 182.88 0) (effects (font (size 1.27 1.27)) (justify left top)) (uuid "1aceb36c-3b29-4341-86bf-3a2c0622c379"))
+(text "J601 includes the magnetics. Only C601 connects its centre tap to ground.\nThe MDI pairs run directly to the jack, as on the CM5 IO Board." (exclude_from_sim no) (at 25.4 182.88 0) (effects (font (size 1.27 1.27)) (justify left top)) (uuid "1aceb36c-3b29-4341-86bf-3a2c0622c379"))
 (embedded_fonts no)
 )

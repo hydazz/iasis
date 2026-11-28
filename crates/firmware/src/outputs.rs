@@ -3,8 +3,8 @@ use iasis_protocol::PortError;
 
 use crate::{board::Controls, bus::Bus};
 
-// Bits 0..7 are U1181 QA..QH, 8..15 U1182 QA..QH. U1181 QH is HOST_EXT;
-// U1182 QA and QE..QH discharge ports 1..5, QB/QC select the shared current limit and QD enables the rail.
+// Chain order is U1181 QA–QH then U1182 QA–QH. U1181 QH selects the external host. U1182 QA
+// and QE–QH control discharge, QB/QC set the current limit and QD enables the shared rail.
 const HOST_EXT: u16 = 1 << 7;
 pub const PD_INPUT_OFF: u16 = 1 << 5;
 pub const PORT_STAGES_OFF: u16 = 1 << 6;
@@ -26,9 +26,8 @@ impl Outputs {
         isolate_input: bool,
         tier: Option<iasis_firmware::power::HostLimit>,
     ) -> Result<(), PortError> {
-        // Keep the host eFuse inputs biased even when only the charging path
-        // is used: OUT may be at most 21 V above IN. Per-port requests enforce
-        // the host allowance; withdrawing it must not discharge this rail.
+        // Keep the host eFuse inputs biased while charging. OUT can be at most 21 V above
+        // IN. Revoke host power with the individual port enables.
         let bits = tier.map_or(0, |tier| u16::from(tier.bits) << 9);
         let inhibit = if stages { 0 } else { PORT_STAGES_OFF };
         let value = (controls.shift & !(HOST_LIMIT_MASK | PORT_STAGES_OFF | PD_INPUT_OFF))
@@ -38,8 +37,8 @@ impl Outputs {
             | if isolate_input { PD_INPUT_OFF } else { 0 };
         if (controls.shift ^ value) & PD_INPUT_OFF != 0 && bits != controls.shift & HOST_LIMIT_MASK
         {
-            // Isolate before raising the tier, and set a funded tier before
-            // admitting the brick. Both intermediate words keep stages reset.
+            // Isolate the input before raising the limit. Set a funded limit before
+            // reconnecting it. Keep the stages in reset through both writes.
             let isolated_bits = if isolate_input {
                 controls.shift & HOST_LIMIT_MASK
             } else {
@@ -71,7 +70,6 @@ impl Outputs {
         Ok(())
     }
 
-    /// Hold the hub in reset, or release it to its pull-up.
     pub async fn hub_run(&mut self, bus: &mut Bus, run: bool) -> Result<(), PortError> {
         let direction = bus.register(0x20, 3).await?;
         if run {
@@ -88,8 +86,8 @@ impl Outputs {
         bus.select(None).await?;
         let mut value = bus.register(0x20, 1).await?;
         let direction = bus.register(0x20, 3).await?;
-        // Preserve the independent orientation and hub-run pins and their
-        // directions. Only P0/P1/P3 belong to the shift-register interface.
+        // Only P0, P1 and P3 drive the shift registers. Preserve hub-run and orientation
+        // pins.
         value &= !0x0b;
         bus.write(0x20, &[1, value]).await?;
         bus.write(0x20, &[3, direction & !0x0b]).await?;
@@ -119,10 +117,10 @@ impl Outputs {
         if self.shift_known && value == controls.shift {
             return Ok(());
         }
-        // A failed latch-edge write can have reached the expander. Re-send
-        // the full word on recovery even if the desired value is unchanged.
+        // A failed I²C write may have clocked the latch. Rewrite the whole word on
+        // recovery.
         self.shift_known = false;
-        // U1181 QA is bit 0; its QH' feeds U1182. Send bit 15 first.
+        // U1181 QH' feeds U1182. Bit 15 must shift out first.
         for bit in (0..16).rev() {
             let data = ((value >> bit) & 1) as u8;
             self.expander(bus, data).await?;

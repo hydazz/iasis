@@ -11,11 +11,11 @@ struct RestoreSettings: View {
             Section {
                 Toggle("Advance Setup After Erase", isOn: $model.restorePreferences.advanceAfterErase)
                 SetupPickers(settings: $model.restorePreferences.setup)
-                Toggle("Try Enrollment", isOn: $model.restorePreferences.setup.enroll)
+                Toggle("Request Enrollment", isOn: $model.restorePreferences.setup.enroll)
             } header: {
                 Text("iPhone and iPad Setup")
             } footer: {
-                Text("Enrollment may require sign-in or further setup on the device.")
+                Text("If Setup Assistant asks you to sign in, finish enrollment on the device.")
             }
             SupervisionSection(model: model)
         }

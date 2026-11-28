@@ -12,13 +12,11 @@ use iasis_protocol::{I2cFailure, I2cOperation, PortError, Status};
 
 use crate::{board::Controls, brick::Brick, outputs::Outputs};
 
-/// Everything reached through the management I²C bus. One lock orders the
-/// root expander, its shift registers and the muxed port branches.
+/// The expander, shift registers and mux share one I²C lock.
 pub struct Io {
     pub bus: Bus,
     pub controls: Controls,
     pub outputs: Result<Outputs, PortError>,
-    /// The root expander's inputs, read with the status.
     pub inputs: Option<Inputs>,
     pub brick: Brick,
 }
@@ -26,7 +24,6 @@ pub struct Io {
 pub type SharedIo = Mutex<NoopRawMutex, Io>;
 
 impl Io {
-    /// Select a target port's branch: its FUSB302 and TPS55288.
     pub async fn port(&mut self, index: usize) -> Result<&mut Bus, PortError> {
         self.bus.select(Some(index as u8)).await?;
         Ok(&mut self.bus)
@@ -40,8 +37,6 @@ impl Io {
             .await
     }
 
-    /// Read the root expander, the upstream port controller and the brick
-    /// into the status.
     pub async fn sample(&mut self, status: &mut Status) {
         let bus = &mut self.bus;
         let before = self.inputs.take();
@@ -58,7 +53,6 @@ impl Io {
             if bus.select(Some(5)).await.is_ok() {
                 status.upstream_fusb_device_id = bus.register(0x22, 1).await.ok();
             }
-            // Channel 6 is the hub's boot/configuration interface.
             let isolated = self.controls.shift & crate::outputs::PD_INPUT_OFF != 0;
             contract = self.brick.sample(bus, status, self.inputs, isolated).await;
             status.i2c_root_fault |= bus.select(None).await.is_err();
@@ -82,21 +76,15 @@ impl Io {
     }
 }
 
-/// A transfer that has not finished on the bus by then is stuck.
 const TRANSFER: Duration = Duration::from_millis(20);
-/// Commands already in the controller's FIFO reach their STOP within this.
+/// Time for queued commands to reach STOP.
 const SETTLE: Duration = Duration::from_millis(1);
 
-/// What the controller needs before its next transfer. Each repair is
-/// repeatable, so one that is itself dropped runs again in full.
+/// Recovery must be safe to restart if its own caller drops the future.
 #[derive(Clone, Copy)]
 enum Controller {
     Ready,
-    /// A transfer was dropped before it finished; `read` if it was reading.
-    Abandoned {
-        read: bool,
-    },
-    /// A transfer timed out. The mux and controller need a hardware reset.
+    Abandoned { read: bool },
     Stuck,
 }
 
@@ -112,7 +100,7 @@ pub struct Bus {
     recoveries: u32,
     isolated: u8,
     exposed: u8,
-    /// Mux mask known to be in effect; unknown after a failed select or reset.
+    /// A failed mux write can leave either selection active.
     selected: Option<u8>,
 }
 
@@ -144,16 +132,15 @@ impl Bus {
         bus
     }
 
-    /// Recreate the driver, which resets the controller: its FIFOs, abort
-    /// and stop flags and interrupt mask.
+    /// Recreating the driver resets the FIFOs, interrupt mask and abort and STOP flags.
     fn restart(&mut self) {
         self.i2c = None;
         let mut config = Config::default();
         config.sda_pullup = false;
         config.scl_pullup = false;
         config.frequency = 400_000;
-        // Bus owns these tokens for its lifetime. The previous driver and its
-        // cancelled transfer are gone before recreating it; no aliases escape.
+        // Bus owns the pins and peripheral. Dropping the old driver releases the only live
+        // copies before these tokens are cloned.
         self.i2c = Some(unsafe {
             I2c::new_async(
                 self.peripheral.clone_unchecked(),
@@ -178,15 +165,12 @@ impl Bus {
         }
     }
 
-    /// Finish what an earlier transfer left, then refuse transfers if the
-    /// root bus is stopped.
     async fn prepare(&mut self) -> Result<(), PortError> {
         match self.controller {
             Controller::Ready => {}
             Controller::Abandoned { read } => {
-                // A caller stopped waiting, which says nothing about the
-                // channel. The mux keeps its selection: `select` marks it
-                // unknown before writing it.
+                // Cancellation leaves the channel usable. An interrupted mux write leaves
+                // the selection unknown.
                 defmt::debug!(
                     "I2C settling a dropped {=str}",
                     if read { "read" } else { "write" }
@@ -200,10 +184,13 @@ impl Bus {
         self.stopped.map_or(Ok(()), Err)
     }
 
-    /// A transfer timed out: the exposed channels are quarantined and the
-    /// bus stops until a reset shows the root free.
+    /// Isolate every branch that could have been connected when the transfer stalled.
     async fn timeout(&mut self, error: PortError) {
-        defmt::warn!("I2C timeout {}; isolating {=u8:#04x}", error, self.exposed);
+        defmt::warn!(
+            "I2C timeout {} on channel mask {=u8:#04x}",
+            error,
+            self.exposed
+        );
         self.timeouts = self.timeouts.saturating_add(1);
         self.selected = None;
         self.isolated |= self.exposed;
@@ -212,8 +199,6 @@ impl Bus {
         self.reset().await;
     }
 
-    /// Reset the mux, which deselects every branch, and the controller, then
-    /// check the root with an empty selection.
     async fn reset(&mut self) {
         self.mux_reset.set_low();
         self.restart();
@@ -259,8 +244,8 @@ impl Bus {
         ) && bits == 0
             && !self.faulted()
         {
-            // Hardware reset already deselected the failed branch. Root access
-            // may continue; no other target or expander was reset.
+            // The mux reset already disconnected the stalled branch. Retry the root
+            // selection.
             self.write(0x70, &[0]).await?;
         } else {
             result?;
@@ -270,8 +255,8 @@ impl Bus {
         Ok(())
     }
 
-    /// Run one transfer. The controller is marked abandoned while it runs, so
-    /// a caller dropped mid-transfer leaves the next operation to settle it.
+    /// Mark the transfer before awaiting it so the next caller can finish an interrupted
+    /// transfer.
     async fn transfer(
         &mut self,
         address: u8,
@@ -286,8 +271,7 @@ impl Bus {
             let Ok(result) = done else {
                 let error = self.error(address, operation, I2cFailure::Timeout);
                 self.timeout(error).await;
-                // Expander register writes are idempotent. Retrying the
-                // same clock/latch level cannot create a second edge.
+                // Repeating an expander write holds the same latch and clock levels.
                 if address != 0x20 || self.faulted() {
                     return Err(error);
                 }
@@ -324,7 +308,6 @@ impl Bus {
         self.read_at(address, &[register], bytes).await
     }
 
-    /// Write a pointer of one or more bytes, then read from it.
     pub async fn read_at(
         &mut self,
         address: u8,
@@ -348,12 +331,9 @@ impl Bus {
     }
 }
 
-/// Let a dropped transfer end on the bus. Commands already in the FIFO run
-/// to their STOP. A transfer longer than the FIFO, dropped between refills,
-/// holds SCL low for commands that will not come, and the controller cannot
-/// be disabled until that transfer ends: a read ends with one more byte,
-/// not acknowledged, and a write with an abort. A bus still busy after that
-/// times out on its next transfer.
+/// A cancelled transfer may drain to STOP. If its FIFO empties between refills, the
+/// controller holds SCL low and cannot be disabled. Finish a read with a final byte and
+/// STOP, or abort a write.
 async fn settle(read: bool) {
     let i2c = pac::I2C0;
     i2c.ic_intr_mask()
@@ -372,7 +352,6 @@ async fn settle(read: bool) {
     idle(SETTLE).await;
 }
 
-/// Wait up to `limit` for the controller to leave the bus.
 async fn idle(limit: Duration) -> bool {
     let deadline = Instant::now() + limit;
     while pac::I2C0.ic_status().read().mst_activity() {

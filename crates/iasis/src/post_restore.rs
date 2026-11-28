@@ -350,14 +350,14 @@ pub(crate) fn advance(
         }
         ensure!(
             Instant::now() < deadline,
-            "the device did not become available for setup over USB"
+            "Timed out waiting for the device to connect over USB for setup"
         );
         thread::sleep(Duration::from_secs(1));
     };
     run.start();
     ensure!(
         device.product_type.as_deref().is_some_and(supports),
-        "only iPhones and iPads support this setup"
+        "Advance Setup requires an iPhone or iPad"
     );
     let supervisor = supervision.supervisor()?;
     device
@@ -377,7 +377,7 @@ pub(crate) fn advance(
             restorekit::Error::Lockdown {
                 code: -36 | -38 | sys::LOCKDOWN_E_MC_CHALLENGE_REQUIRED,
                 ..
-            } => anyhow::anyhow!("The device refused USB pairing with this host."),
+            } => anyhow::anyhow!("The device refused to pair with this host over USB."),
             other => anyhow::Error::new(other).context("opening a paired session"),
         })?
 }

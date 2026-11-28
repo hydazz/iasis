@@ -5,7 +5,6 @@ extension AgentState.OperationRun {
         steps.contains { $0.state == .active || $0.state == .pending }
     }
 
-    /// The step under way, or the one that ended short of success.
     var activity: String? {
         if let active = steps.first(where: { $0.state == .active }) {
             if let progress = active.activeRestoreProgress {

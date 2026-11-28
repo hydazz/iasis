@@ -41,13 +41,11 @@ enum MenuBarStatus: String, CaseIterable {
             )
             guard let badge, let context = NSGraphicsContext.current?.cgContext else { return true }
             let corner = CGRect(x: 10.5, y: 6.5, width: 8.5, height: 8.5)
-            // A gap sets the badge apart from the icon.
             context.setBlendMode(.clear)
             context.fillEllipse(in: corner.insetBy(dx: -1, dy: -1))
             context.setBlendMode(.normal)
             if self == .fault {
-                // A coloured badge makes the image no template, so the icon
-                // takes the menu bar's text colour here.
+                // The red badge disables template rendering. Apply the menu bar text color to the base icon.
                 context.setBlendMode(.sourceIn)
                 context.setFillColor(NSColor.labelColor.cgColor)
                 context.fill(bounds)
@@ -68,8 +66,6 @@ enum MenuBarStatus: String, CaseIterable {
         return image
     }
 
-    /// The symbol in the icon's corner: work under way, or something that
-    /// needs attention.
     private var badgeSymbol: NSImage? {
         switch self {
         case .offline, .ready:

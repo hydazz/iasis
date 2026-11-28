@@ -1,7 +1,4 @@
-//! The hub's side of the host session.
-//!
-//! One host at a time holds the hub. Its reports renew a short lease, so a
-//! host that stops reporting takes its view of the targets with it.
+//! Host reports renew an exclusive lease on the hub.
 
 use core::cell::Cell;
 use iasis_protocol::{
@@ -9,8 +6,6 @@ use iasis_protocol::{
     RestoreArm, Status,
 };
 
-/// The report's entry for a port, when it describes the attachment now on
-/// it. A report for an earlier attachment says nothing about this one.
 pub fn entry(report: &HostReport, index: usize, port: &PortStatus) -> Option<PortReport> {
     report.ports[index]
         .filter(|entry| entry.generation == port.generation && port.orientation.is_some())
@@ -44,8 +39,7 @@ impl Session {
         self.pending.take().filter(|arm| now < arm.expires)
     }
 
-    /// Take a report from the session's host, or from a new host while the
-    /// hub is free. A lapsed session cannot be resumed under its old identity.
+    /// A host must choose a new session ID after its lease expires.
     pub fn report(&self, session: HostSession, now: u64) -> bool {
         let active = self.active(now).map(|session| session.id);
         let id = session.id;
@@ -111,7 +105,6 @@ mod tests {
         assert!(!session.report(report(2, false).session, 3000));
         assert_eq!(session.active(4999), Some(sharing));
         assert_eq!(session.active(5000), None);
-        // The lapsed identity is refused; a new one takes the hub.
         assert!(!session.report(report(1, true).session, 5001));
         assert!(session.report(report(2, false).session, 5001));
         assert_eq!(session.active(5001), Some(report(2, false).session));
@@ -140,7 +133,6 @@ mod tests {
         };
         assert_eq!(entry(&report, 2, &port), report.ports[2]);
         assert_eq!(entry(&report, 1, &port), None);
-        // The target reattached, or left: the entry is about something else.
         port.generation = 9;
         assert_eq!(entry(&report, 2, &port), None);
         port.generation = 7;
@@ -175,7 +167,6 @@ mod tests {
         status.ports[1].restore_access = iasis_protocol::RestoreAccess::InDfu;
         assert!(session.apply(HostControl::Arm(arm), &status, 10));
         assert_eq!(session.take_arm(11), Some(arm));
-        // The same arm cannot be issued again; a later one can.
         assert!(!session.apply(HostControl::Arm(arm), &status, 12));
         arm.id = 2;
         status.ports[1].generation += 1;
@@ -189,7 +180,6 @@ mod tests {
         assert!(!session.apply(HostControl::Arm(arm), &status, 14));
         status.ports[1].restore = None;
         assert!(session.apply(HostControl::Arm(arm), &status, 15));
-        // Losing the host withdraws an arm nobody has taken.
         assert_eq!(session.take_arm(3010), None);
         assert!(session.report(report(2, true).session, 3011));
         assert!(!session.apply(HostControl::Arm(arm), &status, 3012));

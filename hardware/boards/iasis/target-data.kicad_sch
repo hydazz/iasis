@@ -3758,7 +3758,7 @@
 		)
 		(uuid "5722b0d8-c4d2-4e63-917d-51182c3033cf")
 	)
-	(text "SEL=1: CC1 / TX1 / RX1. SEL=0: CC2 / TX2 / RX2."
+	(text "SEL high selects CC1 / TX1 / RX1. Low selects CC2 / TX2 / RX2."
 		(exclude_from_sim no)
 		(at 96.52 218.44 0)
 		(effects
@@ -3793,7 +3793,7 @@
 		)
 		(uuid "a7c6d526-382b-419e-8f6e-869d3c7d0496")
 	)
-	(text "Route through both pads of each ESD channel at the connector.\nGround unused Dx / RPD_Gx. SBU switches protect USB 2.\nCC_FAULT_N directly inhibits the output switch."
+	(text "Route through both pads of each ESD channel at the connector.\nGround unused Dx / RPD_Gx. The SBU switches protect USB 2.\nCC_FAULT_N disables the output switch directly."
 		(exclude_from_sim no)
 		(at 187.96 205.74 0)
 		(effects
@@ -3804,7 +3804,7 @@
 		)
 		(uuid "eb4ef4dc-ba42-4821-afb2-ddef74d7eb75")
 	)
-	(text "Mux A-port P/N and receptacle TX1/TX2 are intentionally swapped.\nUSB 3 receivers correct lane polarity. One AC capacitor per hub TX."
+	(text "USB 3 receivers correct the reversed polarity on mux A and receptacle TX1/TX2.\nFit 1 AC coupling capacitor on each hub TX line."
 		(exclude_from_sim no)
 		(at 96.52 226.06 0)
 		(effects
