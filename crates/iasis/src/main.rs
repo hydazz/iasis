@@ -634,7 +634,7 @@ fn hub_text(hub: &HubView) -> String {
     text.push('\n');
     for port in &hub.ports {
         let line = format!(
-            "  {}  {:<28} {:<34}{:<7}{:<24}{}",
+            "  {}  {:<28} {:<34}{:<7}{:<23} {}",
             port.number,
             port_name(port),
             usb_text(port.usb, port.mode, port.ecid.as_deref()),
