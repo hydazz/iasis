@@ -500,7 +500,7 @@ struct Shared {
     /// Keep lease reports independent of the view lock and slow USB reads.
     reported: Mutex<(Seen, [RestoreAccess; PORT_COUNT])>,
     identified: Mutex<Identified>,
-    setup_finished: Mutex<[Option<Attachment>; PORT_COUNT]>,
+    trusted: Mutex<[Option<(Attachment, crate::post_restore::Trusted)>; PORT_COUNT]>,
     /// Each port's (ECID, serial), kept by [`crate::view::hold_serial`].
     serials: Mutex<[Option<(String, String)>; PORT_COUNT]>,
     identified_version: AtomicU64,
@@ -881,20 +881,28 @@ impl Shared {
         Ok(unnamed)
     }
 
-    /// Setup Assistant can finish on the device without a USB re-enumeration.
-    fn observe_setup(&self) {
+    /// Poll until setup finishes. Completing Setup Assistant does not re-enumerate the device.
+    fn observe_trusted(&self) {
         let Some((status, snapshot)) = self.view.lock().unwrap().sample.clone() else {
             return;
         };
-        let known = self.setup_finished.lock().unwrap().clone();
-        let mut finished = known.clone();
+        let known = self.trusted.lock().unwrap().clone();
+        let mut trusted = known.clone();
         for port in Port::ALL {
             let i = port.index();
             let device = snapshot.target(port);
-            if finished[i].is_some() && finished[i].as_ref() == device.map(|d| &d.attachment) {
+            if trusted[i]
+                .as_ref()
+                .is_some_and(|(attachment, _)| device.is_none_or(|d| &d.attachment != attachment))
+            {
+                trusted[i] = None;
+            }
+            if trusted[i]
+                .as_ref()
+                .is_some_and(|(_, read)| read.setup_finished)
+            {
                 continue;
             }
-            finished[i] = None;
             let busy = self.work.ports.lock().unwrap()[i].busy();
             if let Some(device) = device
                 && !busy
@@ -904,14 +912,14 @@ impl Shared {
                     Some(device),
                     &self.models,
                 )
-                && let Some(serial) = &device.serial_number
-                && crate::post_restore::finished(serial)
+                && let Some(udid) = &device.serial_number
+                && let Some(read) = crate::post_restore::read(udid)
             {
-                finished[i] = Some(device.attachment.clone());
+                trusted[i] = Some((device.attachment.clone(), read));
             }
         }
-        if finished != known {
-            *self.setup_finished.lock().unwrap() = finished;
+        if trusted != known {
+            *self.trusted.lock().unwrap() = trusted;
             self.changes.changed();
         }
     }
@@ -919,15 +927,15 @@ impl Shared {
     fn identify_until_stopped(&self) {
         let mut asked = None;
         let mut again = None;
-        let mut check_setup = Instant::now();
+        let mut check_trusted = Instant::now();
         let mut seen = self.changes.count();
         while !self.stop.load(Ordering::Relaxed) {
             let status = self.view.lock().unwrap().sample.as_ref().map(|(s, _)| *s);
             if let Some(status) = status {
                 let now = (self.inventory.version(), status.revision);
-                if asked.is_none_or(|(usb, _)| usb != now.0) || Instant::now() >= check_setup {
-                    self.observe_setup();
-                    check_setup = Instant::now() + Duration::from_secs(15);
+                if asked.is_none_or(|(usb, _)| usb != now.0) || Instant::now() >= check_trusted {
+                    self.observe_trusted();
+                    check_trusted = Instant::now() + Duration::from_secs(15);
                 }
                 if asked != Some(now) || again.is_some_and(|at| Instant::now() >= at) {
                     asked = Some(now);
@@ -937,7 +945,7 @@ impl Shared {
                     };
                 }
             }
-            let next = status.map(|_| again.map_or(check_setup, |at| at.min(check_setup)));
+            let next = status.map(|_| again.map_or(check_trusted, |at| at.min(check_trusted)));
             seen = self.changes.wait(seen, next);
         }
     }
@@ -978,7 +986,7 @@ impl Link {
             view: Mutex::default(),
             reported: Mutex::default(),
             identified: Mutex::default(),
-            setup_finished: Mutex::default(),
+            trusted: Mutex::default(),
             serials: Mutex::default(),
             identified_version: AtomicU64::new(0),
             failure: Mutex::default(),
@@ -1133,14 +1141,19 @@ impl Link {
         let jobs = self.shared.work.jobs.lock().unwrap();
         let awaiting = self.shared.work.awaiting.lock().unwrap();
         let slots = self.shared.work.ports.lock().unwrap();
-        let setup_finished = self.shared.setup_finished.lock().unwrap();
+        let trusted = self.shared.trusted.lock().unwrap();
         let mut serials = self.shared.serials.lock().unwrap();
         for (index, row) in hub.ports.iter_mut().enumerate() {
-            if let Some(finished) = &setup_finished[index]
-                && snapshot
-                    .target(Port::ALL[index])
-                    .is_some_and(|d| &d.attachment == finished)
-            {
+            let port = Port::ALL[index];
+            let read = trusted[index]
+                .as_ref()
+                .filter(|(attachment, _)| {
+                    snapshot
+                        .target(port)
+                        .is_some_and(|d| &d.attachment == attachment)
+                })
+                .map(|(_, read)| read);
+            if read.is_some_and(|read| read.setup_finished) {
                 row.advance_setup = false;
             }
             if let Some(job) = &jobs[index] {
@@ -1150,7 +1163,6 @@ impl Link {
                 .as_ref()
                 .filter(|awaiting| awaiting.generation == row.generation)
                 .map(|awaiting| awaiting.image.clone());
-            let port = Port::ALL[index];
             let state = &status.ports[index];
             let slot = &slots[index];
             // Keep the device identity through an operation and its restart unless another
@@ -1160,6 +1172,10 @@ impl Link {
             {
                 let live = snapshot.target(port);
                 crate::view::identify(row, Some(ecid), live, state.debug_actions, &host);
+            }
+            if let Some(read) = read {
+                row.serial = row.serial.take().or_else(|| read.serial.clone());
+                row.system = read.system.clone();
             }
             crate::view::hold_serial(row, &mut serials[index]);
             slot.describe(row, hub.session);

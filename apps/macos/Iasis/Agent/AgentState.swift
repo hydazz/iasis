@@ -73,6 +73,7 @@ nonisolated struct AgentState: Codable, Equatable {
         var device: String?
         var model: String?
         var serial: String?
+        var system: SystemVersion?
         var ecid: String?
         var usb: USB?
         var mode: AppleMode?
@@ -244,7 +245,7 @@ nonisolated struct AgentState: Codable, Equatable {
     struct OperationStep: Codable, Equatable {
         var kind: StepKind
         var state: StepState
-        var system: SystemImage?
+        var system: SystemVersion?
         var language: SetupLanguage?
         var progress: Progress?
         var estimatedCompletionAt: Date?
@@ -263,7 +264,7 @@ nonisolated struct AgentState: Codable, Equatable {
         case onDevice = "on_device"
     }
 
-    struct SystemImage: Codable, Equatable {
+    struct SystemVersion: Codable, Equatable {
         var os: String
         var version: String
         var build: String

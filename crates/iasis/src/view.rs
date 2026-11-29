@@ -57,6 +57,7 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
                     device: None,
                     model: None,
                     serial: None,
+                    system: None,
                     ecid: state.ecid.map(|id| format!("{id:016x}")),
                     usb: port_usb(state),
                     mode: state.observed.and_then(|seen| match seen.usb {
