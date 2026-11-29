@@ -39,6 +39,8 @@ Some cables keep the light white after you unplug the device. Check `iasis ports
 
 ### Screen
 
+<img src="../../../crates/firmware/screen.svg" alt="Annotated hub screen" width="560">
+
 Tap to select a port and read its power contract or restore progress. The screen shows measured port voltage and the current and watts agreed with the device. With **All** selected, a time estimate appears when the host can predict when the last device will finish.
 
 | Port Label                 | Meaning                                                                                         |
