@@ -29,6 +29,7 @@ config_roots = [
   "crates/iasis/windows",
   "hardware/case",
   "hardware/boards/*",
+  "hardware/renders",
 ]
 
 [hooks]
@@ -64,9 +65,6 @@ depends = [
   "//hardware/case:build",
   "//hardware/boards/...:fab",
 ]
-
-[tasks.preview]
-depends = ["//hardware/case:preview", "//hardware/boards/...:preview"]
 
 [tasks.lint]
 depends = [
@@ -171,21 +169,29 @@ run = 'uv run --locked python "{{ config_root }}/../../tools/board.py"'
 description = "Export JLCPCB fabrication and assembly files"
 run = 'uv run --locked python "{{ config_root }}/../../tools/fab.py"'
 
-[task_templates."pcb:preview"]
+[task_templates."pcb:ply"]
+description = "Export the board's coloured meshes for the renders"
+depends = [":step"]
 sources = [
   "*.3dshapes/*",
   "*.kicad_pcb",
   "*.kicad_pro",
   "../../shared/Iasis.3dshapes/*",
   "../../../.mise/config.toml",
-  "../../../pyproject.toml",
-  "../../../uv.lock",
+  "../../case/src/iasis_case/board.py",
+  "../../case/src/iasis_case/case.py",
+  "../../case/src/iasis_case/side.py",
   "../../tools/board.py",
-  "../../tools/preview.py",
+  "../../tools/ply.py",
   ".mise.toml",
+  "version.txt",
 ]
-outputs = ["board.png"]
-run = 'uv run --locked python "{{ config_root }}/../../tools/preview.py"'
+outputs = [
+  "../../../build/boards/{{ config_root | basename }}/parts.ply",
+  "../../../build/boards/{{ config_root | basename }}/pcb.ply",
+  "../../../build/boards/{{ config_root | basename }}/shells.ply",
+]
+run = 'uv run --locked python "{{ config_root }}/../../tools/ply.py"'
 
 [task_templates."pcb:lint"]
 description = "Check board layout, schematics and connectivity"

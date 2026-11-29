@@ -2,22 +2,6 @@
 depends = ["//hardware/boards/iasis:step", "//hardware/boards/cm5:step"]
 run = "uv run --locked iasis-case-build"
 
-[tasks.preview]
-depends = ["//hardware/boards/iasis:step", "//hardware/boards/cm5:step"]
-sources = [
-  "src/**/*.json",
-  "src/**/*.py",
-  "src/**/*.svg",
-  "../../.mise/config.toml",
-  "../../build/boards/cm5/board.step",
-  "../../build/boards/iasis/board.step",
-  "../../pyproject.toml",
-  "../../uv.lock",
-  ".mise.toml",
-]
-outputs = ["preview/case-cm5.png", "preview/case.png"]
-run = "uv run --locked iasis-case-preview"
-
 [tasks.test]
 description = "Check case fit and moving parts"
 depends = ["//hardware/boards/iasis:step", "//hardware/boards/cm5:step"]
