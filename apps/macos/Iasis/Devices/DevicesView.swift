@@ -105,7 +105,7 @@ struct DevicesView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .inspectorColumnWidth(min: 240, ideal: 280, max: 400)
+            .inspectorColumnWidth(min: 270, ideal: 280, max: 400)
         }
         .alert(
             browser.restorePrompt?.title ?? "",
