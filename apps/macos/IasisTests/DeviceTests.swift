@@ -176,9 +176,9 @@ struct DeviceTests {
         #expect(run.steps[0].detail == "iPadOS 27.2.1 (24B156)")
         #expect(run.steps[1].detail?.contains("en-AU") == true)
         #expect(run.steps[0].activeRestoreProgress?.percent == 43)
-        #expect(run.steps[0].activeRestoreProgress?.activityCaption == "Sending filesystem…")
+        #expect(run.steps[0].activeRestoreProgress?.activityCaption == "Sending filesystem")
         run.steps[0].progress?.name = "Sending Image"
-        #expect(run.steps[0].activeRestoreProgress?.activityCaption == "Sending image…")
+        #expect(run.steps[0].activeRestoreProgress?.activityCaption == "Sending image")
         run.steps[0].state = .failed
         #expect(run.steps[0].activeRestoreProgress == nil)
         run.steps[0].state = .complete

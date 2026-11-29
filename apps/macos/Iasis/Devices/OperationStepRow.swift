@@ -6,16 +6,25 @@ struct OperationStepRow: View {
 
     var body: some View {
         let progress = step.activeRestoreProgress
+        let caption = progress?.activityCaption
+        let finish = step.isActiveRestore ? step.estimatedCompletionAt : nil
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             mark
                 .frame(width: 16)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(step.kind.title)
-                    .foregroundStyle(step.state == .pending || step.state == .skipped ? .secondary : .primary)
-                if let detail = step.detail {
-                    Text(detail).font(.callout).foregroundStyle(.secondary)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(step.kind.title)
+                        .foregroundStyle(step.state == .pending || step.state == .skipped ? .secondary : .primary)
+                        .layoutPriority(1)
+                    if let detail = step.detail {
+                        Text(detail)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .help(detail)
+                    }
                 }
+                .lineLimit(1)
                 if let progress {
                     ProgressView(value: Double(progress.percent), total: 100)
                         .progressViewStyle(.linear)
@@ -25,13 +34,8 @@ struct OperationStepRow: View {
                 }
                 if let error = step.error {
                     Text(error).font(.callout).textSelection(.enabled)
-                } else if !waitingForImage {
-                    if let caption = progress?.activityCaption {
-                        Text(caption).font(.callout).foregroundStyle(.secondary)
-                    }
-                    if step.isActiveRestore, let finish = step.estimatedCompletionAt {
-                        RestoreTimeRemaining(estimate: RestoreEstimate(finish: finish))
-                    }
+                } else if !waitingForImage, caption != nil || finish != nil {
+                    ProgressDetail(caption: caption, finish: finish)
                 }
             }
         }
@@ -58,6 +62,30 @@ struct OperationStepRow: View {
         case .skipped:
             Image(systemName: "minus.circle").foregroundStyle(.secondary)
         }
+    }
+}
+
+/// Keep the time estimate visible when the phase name is too long.
+private struct ProgressDetail: View {
+    let caption: String?
+    let finish: Date?
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let minutes = finish.flatMap { RestoreEstimate(finish: $0).minutesRemaining(at: context.date) }
+            HStack(spacing: 0) {
+                if let caption {
+                    Text(caption).lineLimit(1)
+                }
+                if let minutes {
+                    Text("\(caption == nil ? "" : " — ")\(minutes == 0 ? "Less than a minute" : "About \(minutes) min")")
+                        .fixedSize()
+                }
+            }
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .monospacedDigit()
     }
 }
 
