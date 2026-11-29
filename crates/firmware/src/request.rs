@@ -163,14 +163,14 @@ mod tests {
     }
 
     #[test]
-    fn a_fault_a_disabled_port_or_a_restore_ends_the_request() {
+    fn a_fault_a_disabled_port_or_a_running_restore_ends_the_request() {
         let changes: [fn(&mut PortStatus); 3] = [
             |port| port.error = Some(PortError::Voltage),
             |port| port.enabled = false,
             |port| {
                 port.restore = Some(RestoreStatus {
                     ecid: 1,
-                    phase: RestorePhase::Preparing,
+                    phase: RestorePhase::Running,
                     progress: 0,
                 })
             },
@@ -182,5 +182,18 @@ mod tests {
             tracker.update(&port, 1001);
             assert_eq!(tracker.request(), None);
         }
+    }
+
+    #[test]
+    fn a_restore_being_prepared_keeps_the_request_it_sent() {
+        let mut tracker = dfu();
+        let mut port = attached(3);
+        port.restore = Some(RestoreStatus {
+            ecid: 1,
+            phase: RestorePhase::Preparing,
+            progress: 0,
+        });
+        tracker.update(&port, 1001);
+        assert!(tracker.request().is_some());
     }
 }

@@ -134,8 +134,8 @@ pub fn view(status: &Status, button: &Button, now: u64) -> View {
             Indicator::Attention
         } else {
             match port.restore.map(|r| (r.phase, r.progress)) {
-                None if port.fetch.is_some() => {
-                    Indicator::Progress((u32::from(port.fetch.unwrap_or(0)) * 23).div_ceil(100))
+                _ if let Some(percent) = fetching(port) => {
+                    Indicator::Progress((u32::from(percent) * 23).div_ceil(100))
                 }
                 Some((RestorePhase::Preparing, _) | (RestorePhase::Running, 0)) => {
                     Indicator::Activity(tick)
@@ -249,9 +249,19 @@ fn attention(port: &PortStatus) -> bool {
             .is_some_and(|r| matches!(r.phase, RestorePhase::Failed | RestorePhase::Unconfirmed))
 }
 
+fn fetching(port: &PortStatus) -> Option<u8> {
+    port.fetch.filter(|_| {
+        port.restore
+            .is_none_or(|job| job.phase == RestorePhase::Preparing)
+    })
+}
+
 pub fn label(port: &PortStatus) -> &'static str {
     if port.error.is_some() || port.state == PortState::Fault {
         return "ERR";
+    }
+    if fetching(port).is_some() {
+        return "IMG";
     }
     if let Some(job) = port.restore {
         return match job.phase {
@@ -261,9 +271,6 @@ pub fn label(port: &PortStatus) -> &'static str {
             RestorePhase::Unconfirmed => "UNKN",
             RestorePhase::Failed => "FAIL",
         };
-    }
-    if port.fetch.is_some() {
-        return "IMG";
     }
     if matches!(port.state, PortState::Ready | PortState::Contract) {
         // Prefer USB enumeration to an unconfirmed PD command.
@@ -344,6 +351,11 @@ fn details(status: &Status, port: &PortStatus) -> [String<32>; 2] {
     if port.state == PortState::Fault {
         return pair("Port fault", "");
     }
+    if let Some(percent) = fetching(port) {
+        let mut lines = pair("Fetching image", "");
+        write!(lines[1], "{percent}%").unwrap();
+        return lines;
+    }
     if let Some(job) = port.restore {
         return match job.phase {
             RestorePhase::Preparing => pair("Preparing", ""),
@@ -358,11 +370,6 @@ fn details(status: &Status, port: &PortStatus) -> [String<32>; 2] {
             RestorePhase::Unconfirmed => pair("Outcome unknown", "Check host"),
             RestorePhase::Failed => pair("Install failed", "Check host"),
         };
-    }
-    if let Some(percent) = port.fetch {
-        let mut lines = pair("Fetching image", "");
-        write!(lines[1], "{percent}%").unwrap();
-        return lines;
     }
     if port.state == PortState::WaitingPower {
         let mut lines = pair("Waiting for power", "");
@@ -921,7 +928,19 @@ mod tests {
             view(&status, &button, 0).lines,
             pair("Fetching image", "43%")
         );
+        status.ports[0].restore = Some(RestoreStatus {
+            ecid: 1,
+            phase: RestorePhase::Preparing,
+            progress: 0,
+        });
+        assert_eq!(label(&status.ports[0]), "IMG");
+        assert_eq!(
+            view(&status, &button, 0).lines,
+            pair("Fetching image", "43%")
+        );
         status.ports[0].fetch = None;
+        assert_eq!(label(&status.ports[0]), "PREP");
+        status.ports[0].restore = None;
         status.ports[0].observed = seen(AppleMode::Recovery);
         assert_eq!(label(&status.ports[0]), "REC");
         status.ports[0].observed = seen(AppleMode::Booted);
