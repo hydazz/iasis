@@ -10,7 +10,7 @@ mod run;
 pub(crate) use run::{PortWork, Run};
 
 use anyhow::{Context, Result, bail, ensure};
-use iasis_api::{PortView, StepState, SystemImage, Target};
+use iasis_api::{PortView, StepState, SystemVersion, Target};
 use iasis_protocol::{
     self as protocol, CommandError, CommandResult, DebugActions, Gesture, Port, PortAction,
     PortStatus, RestoreAccess, RestoreArm, RestoreDecision, RestorePhase, RestoreStatus, Status,
@@ -471,7 +471,7 @@ impl Job {
         );
         self.run.start_restore(timing.initial_finish());
         self.run.image(
-            SystemImage {
+            SystemVersion {
                 os: os.into(),
                 version: image.product_version.clone(),
                 build: image.build_version.clone(),

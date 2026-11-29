@@ -56,6 +56,9 @@ struct DeviceInspector: View {
 
     @ViewBuilder private var identity: some View {
         LabeledContent("State", value: device.state ?? "Unknown")
+        if let system = device.port.system {
+            LabeledContent(system.os, value: "\(system.version) (\(system.build))")
+        }
         if let serial = device.port.serial {
             LabeledContent("Serial Number", value: serial)
         }
