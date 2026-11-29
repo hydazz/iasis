@@ -181,7 +181,26 @@ impl Work {
     pub(crate) fn restoring(&self, port: Port) -> bool {
         self.jobs.lock().unwrap()[port.index()]
             .as_ref()
-            .is_some_and(|job| !finished(&job.status))
+            .is_some_and(|job| job.status.phase == RestorePhase::Running)
+    }
+
+    /// End a job that stopped before its worker reported.
+    pub(crate) fn end(&self, port: Port, phase: RestorePhase) {
+        let mut jobs = self.jobs.lock().unwrap();
+        if let Some(job) = jobs[port.index()]
+            .as_mut()
+            .filter(|job| !finished(&job.status))
+        {
+            job.status.phase = phase;
+            drop(jobs);
+            self.moved();
+        }
+    }
+
+    /// The device each port holds through an operation or its restart.
+    fn held(&self) -> [Option<u64>; PORT_COUNT] {
+        let ports = self.ports.lock().unwrap();
+        std::array::from_fn(|index| ports[index].held())
     }
 
     fn restore_remaining_secs(&self, now: DateTime<Utc>) -> Option<u32> {
@@ -392,14 +411,37 @@ fn finished(job: &RestoreStatus) -> bool {
     !matches!(job.phase, RestorePhase::Preparing | RestorePhase::Running)
 }
 
-/// Forget terminal jobs after the hub echoes them or the attachment ends. Generations restart
-/// from zero after a hub reboot.
-fn settle(jobs: &mut [Option<PortJob>; PORT_COUNT], status: &Status, restarted: bool) -> bool {
+/// A target can reconnect with a new attachment generation during a restore.
+/// Keep its job across the restart unless a different ECID appears.
+pub(crate) fn applies(
+    job: &PortJob,
+    generation: u32,
+    ecid: Option<u64>,
+    held: Option<u64>,
+) -> bool {
+    job.generation == generation
+        || (held == Some(job.status.ecid) && ecid.is_none_or(|ecid| ecid == job.status.ecid))
+}
+
+/// Keep failures visible until the target leaves. Keep success visible through its restart.
+/// A hub reboot resets attachment generations and invalidates all jobs.
+fn settle(
+    jobs: &mut [Option<PortJob>; PORT_COUNT],
+    status: &Status,
+    held: &[Option<u64>; PORT_COUNT],
+    restarted: bool,
+) -> bool {
     let mut settled = false;
-    for (slot, port) in jobs.iter_mut().zip(&status.ports) {
+    for ((slot, port), &held) in jobs.iter_mut().zip(&status.ports).zip(held) {
         let done = slot.as_ref().is_some_and(|job| {
-            finished(&job.status)
-                && (job.generation != port.generation || port.restore == Some(job.status))
+            let current = applies(job, port.generation, port.ecid, held);
+            match job.status.phase {
+                RestorePhase::Preparing | RestorePhase::Running => false,
+                RestorePhase::Reported => {
+                    held != Some(job.status.ecid) && (!current || port.restore == Some(job.status))
+                }
+                RestorePhase::Failed | RestorePhase::Unconfirmed => !current,
+            }
         });
         if restarted || done {
             settled |= slot.take().is_some();
@@ -419,6 +461,7 @@ fn compose(
     seen: &Seen,
     access: [RestoreAccess; PORT_COUNT],
     jobs: &[Option<PortJob>; PORT_COUNT],
+    held: &[Option<u64>; PORT_COUNT],
     awaiting: &[Option<Awaiting>; PORT_COUNT],
 ) -> [Option<PortReport>; PORT_COUNT] {
     let mut ports = [None; PORT_COUNT];
@@ -429,7 +472,7 @@ fn compose(
             restore_access: access[index],
             restore: jobs[index]
                 .as_ref()
-                .filter(|job| job.generation == generation)
+                .filter(|job| applies(job, generation, observed.ecid, held[index]))
                 .map(|job| job.status),
             fetch: awaiting[index]
                 .as_ref()
@@ -534,8 +577,13 @@ impl Shared {
         };
         let state_moved = was.is_none_or(|was| was.state() != status.state());
         let restarted = status.uptime_ms < view.uptime_ms;
-        let settled = settle(&mut self.work.jobs.lock().unwrap(), &status, restarted);
         if restarted {
+            settle(
+                &mut self.work.jobs.lock().unwrap(),
+                &status,
+                &[None; PORT_COUNT],
+                true,
+            );
             drop(view);
             self.fail(anyhow!("the hub restarted"));
             bail!("the hub restarted");
@@ -549,6 +597,8 @@ impl Shared {
         {
             reboot_ended |= slot.observe(port, &status.ports[port.index()], &snapshot, now);
         }
+        let held = self.work.held();
+        let settled = settle(&mut self.work.jobs.lock().unwrap(), &status, &held, false);
         let seen = view.observer.sample(&status, &snapshot, now);
         view.access = Port::ALL.map(|port| {
             let slot = &status.ports[port.index()];
@@ -576,6 +626,7 @@ impl Shared {
 
     fn send(&self) -> Result<(), Unsent> {
         let (seen, access) = *self.reported.lock().unwrap();
+        let held = self.work.held();
         let report = HostReport {
             session: HostSession {
                 id: self.session,
@@ -587,6 +638,7 @@ impl Shared {
                 &seen,
                 access,
                 &self.work.jobs.lock().unwrap(),
+                &held,
                 &self.work.awaiting.lock().unwrap(),
             ),
         };
@@ -1092,7 +1144,7 @@ impl Link {
                 row.advance_setup = false;
             }
             if let Some(job) = &jobs[index] {
-                crate::view::describe_job(row, job);
+                crate::view::describe_job(row, job, slots[index].held());
             }
             row.awaiting = awaiting[index]
                 .as_ref()
@@ -1783,26 +1835,21 @@ mod tests {
     }
 
     #[test]
-    fn a_job_is_reported_on_its_own_attachment_until_the_hub_has_its_result() {
+    fn a_job_follows_its_device_through_a_restart_and_keeps_its_outcome() {
         let job = |phase| RestoreStatus {
             ecid: 42,
             phase,
             progress: 50,
         };
-        let seen = Observed {
+        let seen = |ecid| Observed {
             usb: Usb::Apple(AppleMode::Booted),
-            ecid: None,
+            ecid,
         };
-        let mut status = attached([Some(3), Some(4), None, None, None]);
-        let view: Seen = [Some((3, seen)), Some((4, seen)), None, None, None];
         let on = |generation, phase| PortJob {
             generation,
             status: job(phase),
             operation: Operation::Restore,
         };
-        let mut jobs = [const { None }; PORT_COUNT];
-        jobs[0] = Some(on(3, RestorePhase::Running));
-        jobs[1] = Some(on(2, RestorePhase::Running));
         let fetch = |generation| {
             Some(Awaiting {
                 generation,
@@ -1811,28 +1858,55 @@ mod tests {
             })
         };
         let awaiting = [fetch(3), fetch(2), None, None, None];
-        let report = compose(&view, Default::default(), &jobs, &awaiting);
-        assert_eq!(report[0].unwrap().restore, Some(job(RestorePhase::Running)));
-        assert_eq!(report[1].unwrap().restore, None);
-        assert_eq!(report[0].unwrap().fetch, Some(40));
-        assert_eq!(report[1].unwrap().fetch, None);
-
-        settle(&mut jobs, &status, false);
-        assert!(jobs[0].is_some() && jobs[1].is_some());
-        jobs[0] = Some(on(3, RestorePhase::Reported));
-        jobs[1] = Some(on(2, RestorePhase::Failed));
-        settle(&mut jobs, &status, false);
+        let mut jobs = [const { None }; PORT_COUNT];
+        jobs[0] = Some(on(3, RestorePhase::Preparing));
+        jobs[1] = Some(on(2, RestorePhase::Running));
+        let view: Seen = [
+            Some((3, seen(None))),
+            Some((4, seen(None))),
+            None,
+            None,
+            None,
+        ];
+        let unheld = [None; PORT_COUNT];
+        let report = compose(&view, Default::default(), &jobs, &unheld, &awaiting);
         assert_eq!(
-            jobs,
-            [Some(on(3, RestorePhase::Reported)), None, None, None, None]
+            report[0].unwrap().restore,
+            Some(job(RestorePhase::Preparing))
         );
+        assert_eq!(report[0].unwrap().fetch, Some(40));
+        assert_eq!(report[1].unwrap().restore, None);
+        assert_eq!(report[1].unwrap().fetch, None);
+        let held = [None, Some(42), None, None, None];
+        let report = compose(&view, Default::default(), &jobs, &held, &awaiting);
+        assert_eq!(report[1].unwrap().restore, Some(job(RestorePhase::Running)));
+        let replaced: Seen = [None, Some((4, seen(Some(7)))), None, None, None];
+        let report = compose(&replaced, Default::default(), &jobs, &held, &awaiting);
+        assert_eq!(report[1].unwrap().restore, None);
+
+        let mut status = attached([Some(3), Some(4), None, None, None]);
+        assert!(!settle(&mut jobs, &status, &unheld, false));
+        assert!(jobs[0].is_some() && jobs[1].is_some());
+
+        jobs[0] = Some(on(3, RestorePhase::Reported));
         status.ports[0].restore = Some(job(RestorePhase::Reported));
-        settle(&mut jobs, &status, false);
-        assert_eq!(jobs, [const { None }; PORT_COUNT]);
+        let holding = [Some(42), None, None, None, None];
+        settle(&mut jobs, &status, &holding, false);
+        assert!(jobs[0].is_some());
+        settle(&mut jobs, &status, &unheld, false);
+        assert!(jobs[0].is_none());
+
+        jobs[0] = Some(on(3, RestorePhase::Failed));
+        status.ports[0].restore = Some(job(RestorePhase::Failed));
+        settle(&mut jobs, &status, &unheld, false);
+        assert!(jobs[0].is_some());
+        status.ports[0].generation = 5;
+        settle(&mut jobs, &status, &unheld, false);
+        assert!(jobs[0].is_none());
 
         // After a hub restart the same generation is another attachment.
-        jobs[0] = Some(on(3, RestorePhase::Running));
-        settle(&mut jobs, &status, true);
+        jobs[1] = Some(on(4, RestorePhase::Running));
+        settle(&mut jobs, &status, &unheld, true);
         assert_eq!(jobs, [const { None }; PORT_COUNT]);
     }
 
