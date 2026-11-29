@@ -7,9 +7,7 @@ Each case has 2 lid options. Use the windowed lid for the Adafruit 938 screen. B
 | Mainboard                 | 136.0 × 105.6 × 17.6 mm | None       |
 | Mainboard and CM5 Carrier | 212.6 × 105.6 × 20.1 mm | `cm5-`     |
 
-![Mainboard case with its plain lid, button and row of target sockets](preview/case.png)
-
-![Wider CM5 case with its plain lid and row of target sockets](preview/case-cm5.png)
+<img src="../renders/case.webp" alt="Mainboard case" width="440">
 
 ## Print
 
@@ -47,4 +45,4 @@ To remove the battery, unplug J104 and separate the boards before passing the pl
 
 ## CAD
 
-Run `mise run //hardware/case:test` for fit and motion checks. The `preview` task renders the cases with a graphics driver. Use `view` or `view-cm5` to inspect the matching assembly in OCP CAD Viewer. Switch lids under **Cover**. [Icon credits](src/iasis_case/icons/NOTICE).
+Run `mise run //hardware/case:test` for fit and motion checks. Use `view` or `view-cm5` to inspect the matching assembly in OCP CAD Viewer. Switch lids under **Cover**. [Icon credits](src/iasis_case/icons/NOTICE).

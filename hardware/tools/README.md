@@ -11,12 +11,12 @@ mise run deps
 
 The board tasks find `kicad-cli` on `PATH`. Set `KICAD_CLI` to use another executable. Run `mise run //hardware/boards/iasis:fab` for the mainboard, or replace `iasis` with `cm5` for the carrier.
 
-| Task      | Output                                                                                                        |
-| --------- | ------------------------------------------------------------------------------------------------------------- |
-| `fab`     | Gerbers and drills in `gerbers.zip`, BOM and placement CSVs, underside SVG and KiCad board, project and rules |
-| `step`    | Populated `board.step`                                                                                        |
-| `preview` | `board.png` beside the source PCB                                                                             |
-| `lint`    | `drc.json` and `erc.json`, including the PCB-to-schematic parity check                                        |
+| Task   | Output                                                                                                        |
+| ------ | ------------------------------------------------------------------------------------------------------------- |
+| `fab`  | Gerbers and drills in `gerbers.zip`, BOM and placement CSVs, underside SVG and KiCad board, project and rules |
+| `step` | Populated `board.step`                                                                                        |
+| `ply`  | Coloured meshes for the [renders](../renders/README.md): `pcb.ply`, `shells.ply` and `parts.ply`              |
+| `lint` | `drc.json` and `erc.json`, including the PCB-to-schematic parity check                                        |
 
 Each board writes to its own directory under `build/boards/`. Run `lint` before `fab` to check the design with refilled zones. Export uses the saved PCB. Set the revision in the board's `version.txt` for the title blocks and silkscreen.
 
