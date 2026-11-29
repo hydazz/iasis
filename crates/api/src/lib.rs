@@ -327,7 +327,10 @@ pub struct PortView {
     pub device: Option<String>,
     /// The model identifier, such as `Mac17,3`.
     pub model: Option<String>,
+    /// Hardware serial reported in recovery, by a booted Mac, or by a paired iPhone or iPad.
     pub serial: Option<String>,
+    /// Installed OS reported by a booted iPhone or iPad that trusts this host.
+    pub system: Option<SystemVersion>,
     /// ECID as a 16-digit hex string.
     pub ecid: Option<String>,
     pub usb: Option<Usb>,
@@ -476,7 +479,7 @@ pub struct OperationStep {
     pub kind: StepKind,
     pub state: StepState,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub system: Option<SystemImage>,
+    pub system: Option<SystemVersion>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<SetupLanguage>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -510,7 +513,7 @@ pub enum StepState {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SystemImage {
+pub struct SystemVersion {
     pub os: String,
     pub version: String,
     pub build: String,
