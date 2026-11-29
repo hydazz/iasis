@@ -18,9 +18,9 @@ use iasis_pd::{
     strikes::Strikes,
 };
 use iasis_protocol::{
-    CommandError, CommandResult, DEBUG_USB, DebugActions, Demand, FaultContract, FaultSample,
-    HostReport, Link, Orientation, PORT_COUNT, PortAction, PortCommand, PortError, PortFaults,
-    PortReport, PortState, PortStatus, RestorePhase, Supply,
+    AppleMode, CommandError, CommandResult, DEBUG_USB, DebugActions, Demand, FaultContract,
+    FaultSample, HostReport, Link, Orientation, PORT_COUNT, PortAction, PortCommand, PortError,
+    PortFaults, PortReport, PortState, PortStatus, RestorePhase, Supply, Usb,
 };
 use usbpd::{
     protocol_layer::message::data::{
@@ -427,6 +427,7 @@ impl Ports {
             offered: Cell::new(false),
             unanswered: Cell::new(false),
             restore_hold: Cell::new(false),
+            leave_debug_dfu: Cell::new(false),
             lowering: Cell::new(None),
             offers: Cell::new(Offers::default()),
             sink: Cell::new(SinkDemand::default()),
@@ -511,6 +512,7 @@ struct Port<'a> {
     /// Continue reserving only the contract after a restore until the old offer list fits
     /// the new grant.
     restore_hold: Cell<bool>,
+    leave_debug_dfu: Cell<bool>,
     lowering: Cell<Option<(Instant, Contract)>>,
     offers: Cell<Offers>,
     sink: Cell<SinkDemand>,
@@ -797,6 +799,7 @@ impl Port<'_> {
 
     async fn attachment(&self, int: &mut Input<'static>) -> Result<(), PortError> {
         self.shared.withdrawn.set(false);
+        self.leave_debug_dfu.set(false);
         self.hold(Supply::Off, None);
         let id = self.phy.init().await?;
         self.update(|status| {
@@ -946,6 +949,23 @@ impl Port<'_> {
                 return Err(error);
             }
             self.pins()?;
+            // A reboot out of Debug USB DFU can leave the USB 2 pair mapped to
+            // the debug controller. Reattach only after the host sees DFU end.
+            if self.leave_debug_dfu.get() {
+                let port = self.shared.snapshot();
+                if port.restore.is_some()
+                    || !port.request.is_some_and(|request| {
+                        request.action == PortAction::Reboot && request.pending(now_ms())
+                    })
+                {
+                    self.leave_debug_dfu.set(false);
+                } else if port
+                    .observed
+                    .is_some_and(|seen| seen.usb == Usb::Apple(AppleMode::Kis))
+                {
+                    return Ok(());
+                }
+            }
             if self.stopping() || !self.shared.grant.get().admitted() {
                 return Ok(());
             }
@@ -1055,6 +1075,12 @@ impl Port<'_> {
         // target.
         self.shared.action.set(None);
         self.update(|status| status.command_result = CommandResult::Unconfirmed);
+        let leave_debug_dfu = action == PortAction::Reboot
+            && self
+                .shared
+                .snapshot()
+                .observed
+                .is_some_and(|seen| seen.usb == Usb::Apple(AppleMode::KisDfu));
         let tracker = self.shared.tracker.get();
         if !mapping {
             self.shared.tracker.set(Tracker::sent(action, now_ms()));
@@ -1076,6 +1102,8 @@ impl Port<'_> {
         };
         defmt::info!("port {=usize} {} {}", self.index + 1, action, result);
         self.update(|status| status.command_result = result);
+        self.leave_debug_dfu
+            .set(leave_debug_dfu && sent == Tx::Sent);
         if matches!(result, CommandResult::Failed(_)) {
             self.shared.tracker.set(tracker);
         }
