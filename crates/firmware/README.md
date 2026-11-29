@@ -21,6 +21,8 @@ The agent restarts the RP2354 in its boot ROM, checks its chip ID and internal U
 
 To build just the firmware, run `mise run firmware:build`. It produces `target/thumbv8m.main-none-eabihf/release/IasisOS.uf2`. To install a particular image, pass its path after `update`.
 
+After changing the display, run `mise run firmware:screen` to redraw [its diagram](screen.svg).
+
 ## Recover a Hub
 
 Connect a computer to the external host port. A blank RP2354 starts in its boot ROM. To enter the ROM after a failed update or when IasisOS cannot start:
