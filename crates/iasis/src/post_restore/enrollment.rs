@@ -8,6 +8,8 @@ use super::{CStr, Handle, OnDevice, Plist, Session, Unconfirmed, c_int, ptr, sys
 const APPLY: &str = "DownloadAndApplyCloudConfiguration";
 // MCInstall accepts connections during first boot, before it can answer even a state query.
 const MANAGEMENT_TIMEOUT_MS: u32 = 300_000;
+/// An idle device answers in about 25 ms.
+const STATE_TIMEOUT_MS: u32 = 2_000;
 const RECEIVE_TIMEOUT: c_int = -5; // PROPERTY_LIST_SERVICE_E_RECEIVE_TIMEOUT
 const MCINSTALL: &CStr = c"com.apple.mobile.MCInstall";
 
@@ -140,6 +142,15 @@ fn configuration_applied(response: &Dictionary, setup_finished: bool) -> Result<
 
 const FINISHED: OnDevice =
     OnDevice("Setup Assistant has finished. Check the device's management profile.");
+
+/// Whether enrollment can still be requested, or `None` if the device doesn't answer. The device
+/// doesn't store whether a configuration is assigned. Only a request asks Apple.
+pub(super) fn left(session: &Session) -> Option<bool> {
+    let state = MobileConfig::open(session)
+        .and_then(|config| config.request("GetCloudConfiguration", STATE_TIMEOUT_MS))
+        .ok()?;
+    Some(matches!(configuration_applied(&state, false), Ok(false)))
+}
 
 pub(super) fn enroll(session: &Session) -> Result<()> {
     let config = MobileConfig::open(session)?;

@@ -345,8 +345,9 @@ pub struct PortView {
     /// Fault text shared with the hub screen.
     pub fault: Option<String>,
     pub dfu: bool,
-    /// Whether the device can advance through Setup Assistant.
-    pub advance_setup: bool,
+    /// Setup steps left on an idle, booted iPhone or iPad, including any the agent couldn't
+    /// check. Empty when none are left. `None` when the device can't take Advance Setup.
+    pub advance_setup: Option<Vec<StepKind>>,
     pub reboot: bool,
     /// Enables both restore and revive.
     pub restore: bool,
@@ -498,6 +499,11 @@ pub enum StepKind {
     SetRegion,
     Activate,
     RequestEnrollment,
+}
+
+impl StepKind {
+    /// The steps of Advance Setup. Enrollment is optional.
+    pub const SETUP: [Self; 3] = [Self::SetRegion, Self::Activate, Self::RequestEnrollment];
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
