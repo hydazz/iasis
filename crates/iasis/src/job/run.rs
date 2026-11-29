@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use chrono::{DateTime, Utc};
 use iasis_api::{
     Operation, OperationRun, OperationStep, PortView, Progress, SetupLanguage, SetupOptions,
-    StepKind, StepState, SystemImage, Target,
+    StepKind, StepState, SystemVersion, Target,
 };
 
 use crate::watch::Watch;
@@ -135,7 +135,7 @@ impl Run {
         self.update(|run| run.ecid = Some(format!("{ecid:016x}")));
     }
 
-    pub fn image(&self, system: SystemImage, setup: Option<&SetupOptions>) {
+    pub fn image(&self, system: SystemVersion, setup: Option<&SetupOptions>) {
         self.update(|run| {
             run.steps[0].system = Some(system);
             // A device first identified in recovery gets its setup plan with its image.
@@ -315,7 +315,7 @@ mod tests {
         assert_eq!(waiting.state, Active);
         assert!(waiting.estimated_completion_at.is_none() && waiting.progress.is_none());
         work.start_restore(estimate);
-        let image = SystemImage {
+        let image = SystemVersion {
             os: "iOS".into(),
             version: "26.2".into(),
             build: "23C55".into(),

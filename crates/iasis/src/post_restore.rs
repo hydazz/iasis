@@ -10,7 +10,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use iasis_api::{SetupLanguage, SetupOptions, StepKind, StepState};
+use iasis_api::{SetupLanguage, SetupOptions, StepKind, StepState, SystemVersion};
 use restorekit_sys as sys;
 
 #[derive(Debug, thiserror::Error)]
@@ -208,6 +208,15 @@ impl Plist {
         self.flag(c"SetupDone") || self.flag(c"SetupFinishedAllSteps")
     }
 
+    fn string(&self) -> Option<String> {
+        let string = unsafe { sys::plist_get_string_ptr(self.0, ptr::null_mut()) };
+        if string.is_null() {
+            return None;
+        }
+        let value = unsafe { CStr::from_ptr(string) }.to_str().ok()?;
+        (!value.is_empty()).then(|| value.to_owned())
+    }
+
     fn needs(&self, acceptance_flag: &CStr) -> bool {
         !self.setup_finished() && !self.flag(acceptance_flag)
     }
@@ -266,13 +275,10 @@ impl Session {
     }
 
     fn effective_language(&self) -> Result<SetupLanguage> {
-        let read = |key| -> Result<String> {
-            let node = self.international(key)?;
-            let string = unsafe { sys::plist_get_string_ptr(node.0, ptr::null_mut()) };
-            ensure!(!string.is_null(), "missing {}", key.to_string_lossy());
-            let value = unsafe { CStr::from_ptr(string) }.to_str()?;
-            ensure!(!value.is_empty(), "empty {}", key.to_string_lossy());
-            Ok(value.to_owned())
+        let read = |key: &CStr| -> Result<String> {
+            self.international(key)?
+                .string()
+                .with_context(|| format!("missing {}", key.to_string_lossy()))
         };
         Ok(SetupLanguage {
             language: read(c"Language")?,
@@ -318,14 +324,33 @@ impl Session {
     }
 }
 
-/// A menu hint from an existing trust relationship. An unreadable device
-/// can still be paired by the operator when setup is requested.
-pub(crate) fn finished(serial: &str) -> bool {
-    restorekit::recovery::with_existing_session(serial, |device, client| {
-        Session { device, client }
-            .buddy()
-            .is_ok_and(|buddy| buddy.setup_finished())
-    }) == Some(true)
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Trusted {
+    pub setup_finished: bool,
+    pub serial: Option<String>,
+    pub system: Option<SystemVersion>,
+}
+
+/// Use the existing pairing so a background read never prompts the user to trust the host.
+pub(crate) fn read(udid: &str) -> Option<Trusted> {
+    restorekit::recovery::with_existing_session(udid, |device, client| {
+        let session = Session { device, client };
+        let text = |key: &CStr| session.get(None, Some(key)).ok()?.string();
+        let system = text(c"ProductType")
+            .and_then(|kind| crate::images::system(&kind))
+            .zip(text(c"ProductVersion"))
+            .zip(text(c"BuildVersion"))
+            .map(|((os, version), build)| SystemVersion {
+                os: os.to_owned(),
+                version,
+                build,
+            });
+        Trusted {
+            setup_finished: session.buddy().is_ok_and(|buddy| buddy.setup_finished()),
+            serial: text(c"SerialNumber"),
+            system,
+        }
+    })
 }
 
 pub(crate) fn supports(product_type: &str) -> bool {
