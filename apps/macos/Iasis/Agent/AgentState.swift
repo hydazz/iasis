@@ -87,7 +87,8 @@ nonisolated struct AgentState: Codable, Equatable {
         var dfu: Bool
         var reboot: Bool
         var restore: Bool
-        var advanceSetup: Bool
+        /// Setup steps left, or nil when the device can't take Advance Setup.
+        var advanceSetup: [StepKind]?
         var enabled: Bool
         var job: Job?
         /// Image ID for a download blocking this port.

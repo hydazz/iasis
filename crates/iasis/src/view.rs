@@ -2,7 +2,7 @@
 
 use iasis_api::{
     AppleUsb, Diagnostics, Hint, HubView, Job, Operation, Pool, PortPower, PortUsb, PortView,
-    PowerSource, StepState, Supply, Usb, UsbDevice, UsbLink,
+    PowerSource, StepKind, StepState, Supply, Usb, UsbDevice, UsbLink,
 };
 use iasis_protocol::{
     DebugActions, Info, Link, Observed, Port, PortAction, PortState, PortStatus, RestorePhase,
@@ -78,7 +78,7 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
                         .map(|error| error.text().to_owned())
                         .or_else(|| (state.state == PortState::Fault).then(|| "Port fault".into())),
                     dfu: false,
-                    advance_setup: false,
+                    advance_setup: None,
                     reboot: false,
                     restore: restore & (1 << port.index()) != 0,
                     enabled: state.enabled,
@@ -145,7 +145,8 @@ pub(crate) fn describe_devices(
                 _ => UsbLink::Usb,
             });
         }
-        row.advance_setup = setup_ready(slot, seen, live, host.models);
+        row.advance_setup =
+            setup_ready(slot, seen, live, host.models).then(|| StepKind::SETUP.into());
         identify(row, ecid, live, slot.debug_actions, host);
     }
 }
@@ -321,7 +322,7 @@ pub(crate) fn describe_job(row: &mut PortView, job: &PortJob, held: Option<u64>)
         RestorePhase::Preparing | RestorePhase::Running
     ) {
         row.dfu = false;
-        row.advance_setup = false;
+        row.advance_setup = None;
         row.reboot = false;
         row.restore = false;
     }
