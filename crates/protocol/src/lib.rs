@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PORT_COUNT: usize = 5;
 /// Bump for a semantic change the schema cannot express, such as a change of units.
-const REVISION: &str = "iasis/1";
+const REVISION: &str = "iasis/2";
 /// Hash of the versioned message schemas and REVISION.
 pub const VERSION: u16 = {
     let key = Key::for_path::<Messages>(REVISION).to_bytes();
@@ -473,9 +473,16 @@ impl PortStatus {
         ) && self.restore_target_seen()
     }
 
-    pub fn restoring(&self) -> bool {
+    /// The host is preparing or running a restore on the target.
+    pub fn operating(&self) -> bool {
         self.restore
             .is_some_and(|job| matches!(job.phase, RestorePhase::Preparing | RestorePhase::Running))
+    }
+
+    /// During a restore, the port keeps its supply path and refuses DFU and reboot.
+    pub fn restoring(&self) -> bool {
+        self.restore
+            .is_some_and(|job| job.phase == RestorePhase::Running)
     }
 
     pub fn short(&self) -> bool {
@@ -613,7 +620,9 @@ pub enum HostControl {
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum RestorePhase {
+    /// The host can still send DFU and reboot while it prepares the target and image.
     Preparing,
+    /// A restore worker owns the target.
     Running,
     Reported,
     /// Job updates stopped before a terminal result.
@@ -977,17 +986,18 @@ impl Status {
     pub fn gesture_mask(&self, gesture: Gesture) -> u8 {
         let mut mask = 0;
         for (i, port) in self.ports.iter().enumerate() {
-            let offered = match gesture {
-                Gesture::Dfu => port.offers(PortAction::Dfu),
-                Gesture::Reboot => port.offers(PortAction::Reboot),
-                Gesture::Restore => {
-                    self.restore_session().is_some()
-                        && match port.restore_access {
-                            RestoreAccess::EnterDfu => port.offers(PortAction::Dfu),
-                            _ => port.restore_target_seen(),
-                        }
-                }
-            };
+            let offered = !port.operating()
+                && match gesture {
+                    Gesture::Dfu => port.offers(PortAction::Dfu),
+                    Gesture::Reboot => port.offers(PortAction::Reboot),
+                    Gesture::Restore => {
+                        self.restore_session().is_some()
+                            && match port.restore_access {
+                                RestoreAccess::EnterDfu => port.offers(PortAction::Dfu),
+                                _ => port.restore_target_seen(),
+                            }
+                    }
+                };
             mask |= u8::from(offered) << i;
         }
         mask & self.ready_mask()
@@ -1371,6 +1381,19 @@ mod tests {
         assert!(status.ports[0].offers(PortAction::MapDebugUsb));
         assert!(status.ports[2].offers(PortAction::UnmapDebugUsb));
         assert!(!status.ports[1].offers(PortAction::MapDebugUsb));
+        let job = |phase| {
+            Some(RestoreStatus {
+                ecid: 42,
+                phase,
+                progress: 0,
+            })
+        };
+        status.ports[4].restore = job(RestorePhase::Preparing);
+        assert_eq!(status.ready_mask(), 0b11111);
+        assert_eq!(status.gesture_mask(Gesture::Restore), 0b00001);
+        status.ports[4].restore = job(RestorePhase::Running);
+        assert_eq!(status.ready_mask(), 0b01111);
+        status.ports[4].restore = None;
         status.ports[0].pd_transition = true;
         assert_eq!(status.gesture_mask(Gesture::Dfu), 0);
         assert!(status.ports[2].dfu_on_another_port());

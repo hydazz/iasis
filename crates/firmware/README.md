@@ -41,7 +41,7 @@ On charging power, each port reserves enough for the largest offer a target coul
 
 The allocator divides spare power equally among ports that can use it. It advertises new shares one port at a time. PD offers encode current in 10 mA steps. After rounding, the highest voltage still offers the most power.
 
-A port preparing or running a restore keeps its supply path. On charging power it keeps its contract and advertised profiles while the input covers the contract. The hub rejects a request that would change the restore voltage or exceed the current budget. If the supply shrinks, the allocator keeps the smallest restore contracts first, then the smallest remaining loads. Other targets start again when their 5 V allowance fits.
+A port running a restore keeps its supply path. On charging power it keeps its contract and advertised profiles while the input covers the contract. The hub rejects a request that would change the restore voltage or exceed the current budget. If the supply shrinks, the allocator keeps the smallest restore contracts first, then the smallest remaining loads. Other targets start again when their 5 V allowance fits.
 
 ## Board Connections
 

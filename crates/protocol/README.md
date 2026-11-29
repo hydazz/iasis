@@ -54,9 +54,16 @@ Each report replaces the previous report. A port entry applies only to the match
 
 The port retains its last known target ECID across USB mode changes and host disconnects. A different target ECID replaces it. An ambiguous or non-Apple device clears it, as does finding that ECID on another connector. In Port DFU the observed ECID belongs to the port controller.
 
-After DFU or reboot, `request` records what the hub sent and when. Confirmed DFU clears it. A reboot clears after 15 seconds. After 15 seconds a DFU request clears when the host sees another mode or the settled attachment changes. A sustained unplug, port fault, disable or restore also clears the request.
+After DFU or reboot, `request` records what the hub sent and when. Confirmed DFU clears it. A reboot clears after 15 seconds. After 15 seconds a DFU request clears when the host sees another mode or the settled attachment changes. A sustained unplug, port fault, disable or running restore also clears the request.
 
-During a restore, report the target ECID, phase and overall percentage. Reserve 100 for completion. An entry for the current attachment clears the job if it omits it. Detach clears it too. After 5 seconds without a job update, `Preparing` and `Running` become `Unconfirmed`. Terminal results have no heartbeat timeout. While a job is preparing or running, the hub refuses DFU and reboot with `Busy`. The optional `fetch` percentage tracks the image download separately.
+Report the target ECID, restore phase and overall percentage. Reserve 100 for completion. Use `fetch` for image download progress.
+
+| Phase       | Port Behaviour                                                                                                                   |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `Preparing` | The host gets the image and puts the target into DFU or recovery. The port accepts DFU and reboot commands. The button skips it. |
+| `Running`   | The restore worker has started. The port keeps its supply path and returns `Busy` for DFU and reboot.                            |
+
+Keep reporting the job across target restarts. Detaching the target or omitting the job from its port entry clears it on the hub. Keep reporting success until the target returns, or failure until it leaves. After 5 seconds without an update, the hub marks a preparing or running job `Unconfirmed`. Terminal results have no heartbeat timeout.
 
 ## Confirm a Button Restore
 

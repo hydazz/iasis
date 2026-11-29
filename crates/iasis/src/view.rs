@@ -301,8 +301,15 @@ pub(crate) fn hint(row: &PortView, port: &PortStatus, context: &Context) -> Opti
     (context.agreed && port.dfu_on_another_port()).then_some(Hint::NotDfuPort)
 }
 
-pub(crate) fn describe_job(row: &mut PortView, job: &PortJob) {
-    if row.generation != job.generation || !row.occupied || row.fault.is_some() {
+pub(crate) fn describe_job(row: &mut PortView, job: &PortJob, held: Option<u64>) {
+    let ecid = row
+        .ecid
+        .as_deref()
+        .and_then(|id| u64::from_str_radix(id, 16).ok());
+    if !crate::host::applies(job, row.generation, ecid, held)
+        || !row.occupied
+        || row.fault.is_some()
+    {
         return;
     }
     row.job = Some(Job {
@@ -749,10 +756,10 @@ pub(crate) mod tests {
         };
         let mut view = hub(1, &info(), &status);
         view.ports[0].generation += 1;
-        describe_job(&mut view.ports[0], &job);
+        describe_job(&mut view.ports[0], &job, None);
         assert!(view.ports[0].job.is_none());
         view.ports[0].generation = 8;
-        describe_job(&mut view.ports[0], &job);
+        describe_job(&mut view.ports[0], &job, None);
         assert_eq!(view.ports[0].job.unwrap().operation, Operation::Revive);
     }
 }
