@@ -7,7 +7,7 @@ struct DeviceActionButtons: View {
     var body: some View {
         let ids = contextSelection ?? browser?.selection ?? []
         let devices = browser?.devices(in: ids) ?? []
-        let actions = DeviceActions(devices)
+        let actions = browser?.model.actions(for: devices) ?? DeviceActions()
         let fullMenu = contextSelection == nil
 
         Section {

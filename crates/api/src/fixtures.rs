@@ -60,7 +60,7 @@ fn port(number: u8) -> PortView {
         }),
         allocated_mw: 68_250,
         fault: None,
-        advance_setup: false,
+        advance_setup: None,
         dfu: false,
         reboot: true,
         restore: true,
@@ -179,6 +179,7 @@ fn state() -> State {
             hint: Some(Hint::Identifying),
             link: None,
             power: None,
+            advance_setup: Some(StepKind::SETUP.into()),
             job: Some(Job {
                 operation: Operation::Restore,
                 phase: RestorePhase::Reported,
@@ -221,6 +222,7 @@ fn state() -> State {
         .map(|(index, mode)| PortView {
             mode: Some(*mode),
             hint: Some(hints[index]),
+            advance_setup: (index == 0).then(Vec::new),
             run: (*mode == AppleMode::Restore).then(|| {
                 run(vec![
                     step(StepKind::Restore, StepState::Complete),

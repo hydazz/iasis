@@ -190,6 +190,10 @@ nonisolated struct SetupOptions: Codable, Equatable {
     var language: String
     var locale: String
     var enroll: Bool
+
+    var steps: [AgentState.StepKind] {
+        [.setRegion, .activate] + (enroll ? [.requestEnrollment] : [])
+    }
 }
 
 nonisolated struct AfterErase: Encodable, Equatable {
