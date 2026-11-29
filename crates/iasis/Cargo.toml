@@ -9,51 +9,45 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-anyhow = "1.0"
+anyhow = "1"
 base64 = "0.23"
-rpassword = "7"
-secrecy = "0.10"
+chrono = { workspace = true, features = ["now"] }
 clap = { version = "4.6", features = ["derive"] }
 ctrlc = { version = "3.5", features = ["termination"] }
+futures-core = "0.3"
 iasis-api.workspace = true
 iasis-protocol.workspace = true
 indicatif = { version = "0.18", default-features = false, features = ["unicode-width"] }
 keepawake = "0.6.1"
 log = { version = "0.4", features = ["std"] }
 nusb = "0.2.9"
+picoboot = { version = "0.4", default-features = false }
+picoboot-nusb = { version = "0.1", default-features = false, features = ["smol"] }
 plist = "1.10.3"
-serde = { workspace = true, features = ["std"] }
-serde_json = "1.0"
-tempfile = "3.27.0"
-thiserror = "2.0"
-zeroize = "1"
-zip = { version = "9.1.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }
-sha2 = "0.10"
-restorekit.workspace = true
-restorekit-sys.workspace = true
-reqwest = { version = "0.12", default-features = false, features = [
-  "blocking",
-  "rustls-tls-native-roots",
-] }
-futures-core = "0.3"
-picoboot = { version = "0.4.0", default-features = false }
-picoboot-nusb = { version = "0.1.0", default-features = false, features = ["smol"] }
-pollster = "1.0"
-process-wrap = { version = "11.0.0", default-features = false, features = [
+pollster = "1"
+process-wrap = { version = "11", default-features = false, features = [
   "job-object",
   "kill-on-drop",
   "process-group",
   "std",
 ] }
-chrono = { version = "0.4.45", default-features = false, features = ["now"] }
+reqwest = { version = "0.12", default-features = false, features = [
+  "blocking",
+  "rustls-tls-native-roots",
+] }
+restorekit.workspace = true
+restorekit-sys.workspace = true
+rpassword = "7"
+secrecy = "0.10"
+serde = { workspace = true, features = ["std"] }
+serde_json.workspace = true
+sha2 = "0.10"
+tempfile = "3.27"
+thiserror = "2"
+zeroize = "1"
+zip = { version = "9.1.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
-[target.'cfg(target_os = "macos")'.dependencies]
-core-foundation = "0.10"
-oslog = { version = "0.2", default-features = false }
-io-kit-sys = "0.5"
-system-configuration = "0.8"
-
-[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+[target.'cfg(unix)'.dependencies]
 nix = { version = "0.32", features = [
   "fs",
   "hostname",
@@ -64,9 +58,15 @@ nix = { version = "0.32", features = [
   "user",
 ] }
 pcap = "2.5"
-pktkit = { version = "=0.1.12", features = ["dhcp", "l2adapter", "slirp"] }
+pktkit = { version = "0.1.12", features = ["dhcp", "l2adapter", "slirp"] }
 
-[target.'cfg(target_os = "windows")'.dependencies]
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10"
+io-kit-sys = "0.5"
+oslog = { version = "0.2", default-features = false }
+system-configuration = "0.8"
+
+[target.'cfg(windows)'.dependencies]
 uds_windows = "1.2"
 windows-service = "0.8"
 windows-sys = { version = "0.61", features = [
@@ -90,41 +90,13 @@ section = "utils"
 depends = "$auto, udev, usbmuxd, systemd | systemd-standalone-sysusers | systemd-sysusers"
 recommends = "polkitd"
 maintainer-scripts = "debian/"
-assets = [
-  [
-    "target/release/iasis",
-    "usr/bin/",
-    "755",
-  ],
-  [
-    "target/release/iasisd",
-    "usr/libexec/iasis/",
-    "755",
-  ],
-  [
-    "target/release/iasis-gateway",
-    "usr/libexec/iasis/",
-    "755",
-  ],
-  [
-    "debian/70-iasis.rules",
-    "usr/lib/udev/rules.d/",
-    "644",
-  ],
-  [
-    "debian/com.hydaz.iasis.policy",
-    "usr/share/polkit-1/actions/",
-    "644",
-  ],
-  [
-    "debian/com.hydaz.iasis.rules",
-    "usr/share/polkit-1/rules.d/",
-    "644",
-  ],
-  [
-    "NOTICES.txt",
-    "usr/share/doc/iasis/",
-    "644",
-  ],
-]
 systemd-units = { unit-scripts = "debian/", unit-name = "iasisd" }
+assets = [
+  { source = "target/release/iasis", dest = "usr/bin/", mode = "755" },
+  { source = "target/release/iasisd", dest = "usr/libexec/iasis/", mode = "755" },
+  { source = "target/release/iasis-gateway", dest = "usr/libexec/iasis/", mode = "755" },
+  { source = "debian/70-iasis.rules", dest = "usr/lib/udev/rules.d/", mode = "644" },
+  { source = "debian/com.hydaz.iasis.policy", dest = "usr/share/polkit-1/actions/", mode = "644" },
+  { source = "debian/com.hydaz.iasis.rules", dest = "usr/share/polkit-1/rules.d/", mode = "644" },
+  { source = "NOTICES.txt", dest = "usr/share/doc/iasis/", mode = "644" },
+]
