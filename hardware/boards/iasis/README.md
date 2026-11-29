@@ -2,7 +2,7 @@
 
 The mainboard uses a Microchip USB7206C for the 5-port USB-C hub and an RP2354 for per-port power control and USB PD signalling. It has a separate USB-C charging input and a side connector for the optional [CM5 carrier](../cm5/README.md).
 
-![Top of the mainboard with the 5 target sockets along one edge, the button, and the host and power sockets](board.png)
+<img src="../../renders/mainboard.webp" alt="Iasis mainboard" width="520">
 
 ## Controls
 

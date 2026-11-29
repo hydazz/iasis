@@ -5,7 +5,7 @@ The carrier adds a Raspberry Pi Compute Module 5 host inside the [long case](../
 > [!WARNING]
 > The CM5 carrier has never been manufactured or tested.
 
-![CM5 carrier showing the module connectors, M.2 socket, Ethernet jack and USB-C sockets](board.png)
+<img src="../../renders/carrier.webp" alt="CM5 carrier" width="520">
 
 ## Parts and Power
 
