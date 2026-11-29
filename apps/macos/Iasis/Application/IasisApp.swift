@@ -22,7 +22,7 @@ struct IasisApp: App {
         Window("Iasis", id: DevicesView.windowID) {
             DevicesView(browser: browser)
         }
-        .defaultSize(width: 720, height: 520)
+        .defaultSize(width: 770, height: 475)
         .defaultLaunchBehavior(.suppressed)
         .commands {
             FileCommands(model: model)
