@@ -38,22 +38,21 @@ struct PortBadge: View {
 struct DeviceName: View {
     let device: Device
 
-    var lineLimit: Int? = 1
-
     var body: some View {
-        Text(device.name)
-            .foregroundStyle(device.port.device == nil ? .secondary : .primary)
-            .lineLimit(lineLimit)
-            .padding(.leading, 26)
-            .overlay(alignment: .topLeading) {
+        HStack(spacing: 6) {
+            ZStack {
                 if let symbol = device.symbol {
                     Image(systemName: symbol)
-                        .frame(width: 20)
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
                 }
             }
-            .help(device.name)
+            .frame(width: 20)
+            Text(device.name)
+                .foregroundStyle(device.port.device == nil ? .secondary : .primary)
+                .lineLimit(1)
+        }
+        .help(device.name)
     }
 }
 
