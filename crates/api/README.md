@@ -44,15 +44,16 @@ Restore, revive, DFU and reboot check the selection before acting. If a device h
 
 Hubs are identified by a 16-digit hexadecimal USB serial. Ports are numbered 1–5. Use the action flags on each port to enable controls. `restore` also covers revive. A port's `hint` describes what needs attention, and `needs` identifies an entry in the agent's `missing` list with instructions for fixing it.
 
-| Field                 | What a Client Needs to Know                                                                                                                                               |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `generation`, `ecid`  | The generation identifies the attachment. The ECID identifies an Apple device across mode changes.                                                                        |
-| `usb`, `mode`, `link` | What the host sees, the Apple USB mode and the link speed. A powered device can be absent from USB.                                                                       |
-| `job`, `run`          | The hub reports the current restore job. The agent records the requested steps and each step's outcome in `run`.                                                          |
-| `awaiting`            | ID of an IPSW being fetched for this port. Match it to `images.fetch` for download progress. Use the image ID for removal too. Several archives can share a build number. |
-| `light`, `fault`      | The physical light's colour, pulse and dimming, and any fault shown on the hub. See the [mainboard controls](../../hardware/boards/iasis/README.md#controls).             |
+| Field                 | What a Client Needs to Know                                                                                                                                                        |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `generation`, `ecid`  | The generation identifies the attachment. The ECID identifies an Apple device across mode changes.                                                                                 |
+| `usb`, `mode`, `link` | What the host sees, the Apple USB mode and the link speed. A powered device can be absent from USB.                                                                                |
+| `advance_setup`       | Setup steps left, including any the agent couldn't check. Enable Advance Setup if it lists a requested step. Empty means none are left. Null means setup is unavailable.           |
+| `job`, `run`          | The hub reports the restore job. The agent records each step and its outcome in `run`. It keeps a successful run for 5 seconds or until the restart wait ends, whichever is later. |
+| `awaiting`            | ID of an IPSW being fetched for this port. Match it to `images.fetch` for download progress. Use the image ID for removal too. Several archives can share a build number.          |
+| `light`, `fault`      | The physical light's colour, pulse and dimming, and any fault shown on the hub. See the [mainboard controls](../../hardware/boards/iasis/README.md#controls).                      |
 
-An `on_device` step needs a person at the device. Its `error` explains what to do. Earlier steps keep their outcomes. An enrollment acknowledgement means the device accepted the request. A restore estimate is an optional UTC timestamp. For a batch, show the latest estimate only while every active restore or revive has a future estimate.
+An `on_device` step needs a person at the device. Its `error` explains what to do. Earlier steps keep their outcomes. An enrollment acknowledgement means the device accepted the request. The step fails if no enrollment configuration is assigned to the device. Only a request can show this, so `advance_setup` lists the step for unassigned devices too. A restore estimate is an optional UTC timestamp. For a batch, show the latest estimate only while every active restore or revive has a future estimate.
 
 ## Change the API
 
