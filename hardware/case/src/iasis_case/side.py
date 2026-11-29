@@ -23,10 +23,10 @@ from .board import Board, load
 STEP = Path(__file__).resolve().parents[4] / "build" / "boards" / "cm5" / "board.step"
 GAP = 1.5  # main board left edge to side board right edge
 
-
-# Waveshare CM4-HEATSINK 19623, with 3 mm allowed for mounting above the module PCB.
-COOLER = (55.0, 40.0, 5.0)
-MODULE_TOP, BOSS_H, BOSS_D = 1.5 + 1.24, 3.0, 5.0
+# Module height includes the CM5 PCB, mounting gap and Waveshare CM4-HEATSINK 19623.
+MODULE, MODULE_SEAT = (55.0, 40.0, 1.24 + 3.0 + 5.0), 1.5
+# Allow 1.5 mm for components on top of the M.2 2280 card.
+CARD, CARD_STANDOFF = (22.0, 80.0, 0.8 + 1.5), "H701"
 CM5_HOLE_D = 2.7
 SCREW_HEAD = (4.5, 1.65)  # M2.5 pan head under the board, diameter and height
 
@@ -39,8 +39,7 @@ BASE = (Align.CENTER, Align.CENTER, Align.MIN)
 class Side:
     board: Board  # in its own coordinates
     place: Location  # side board coordinates to main board coordinates
-    cooler: Part
-    screws: Part  # the cooler screws' heads under the side board
+    fitted: dict[str, Part]  # envelopes for parts that aren't soldered to the board
 
     @property
     def body(self) -> Solid | Compound:
@@ -61,20 +60,21 @@ def assemble(main: Board, step: Path = STEP) -> Side:
         raise ValueError(f"expected the CM5's 4 {CM5_HOLE_D} mm holes, found {len(holes)}")
     c = sum(holes[1:], holes[0]) / 4
     span = [max(getattr(h, a) for h in holes) - min(getattr(h, a) for h in holes) for a in "XY"]
-    fins = COOLER[:2] if span[0] > span[1] else COOLER[1::-1]
-    seat = side.body.bounding_box().max.Z
-    cooler = Pos(c.X, c.Y, seat + MODULE_TOP + BOSS_H) * Box(
-        fins[0], fins[1], COOLER[2], align=BASE
-    )
-    for h in holes:
-        cooler += Pos(h.X, h.Y, seat + MODULE_TOP) * Cylinder(BOSS_D / 2, BOSS_H, align=BASE)
+    size = MODULE[:2] if span[0] > span[1] else MODULE[1::-1]
+    seat = side.body.bounding_box().max.Z + MODULE_SEAT
+    module = Pos(c.X, c.Y, seat) * Box(size[0], size[1], MODULE[2], align=BASE)
     under = (Align.CENTER, Align.CENTER, Align.MAX)
     screws = Part([
         Pos(h.X, h.Y, 0) * Cylinder(SCREW_HEAD[0] / 2, SCREW_HEAD[1], align=under)
         for h in holes
     ])  # fmt: skip
 
-    return Side(side, place, cooler.moved(place), screws.moved(place))
+    standoff = side.box(CARD_STANDOFF)
+    end = standoff.center()
+    card = Pos(end.X, end.Y - CARD[1] / 2, standoff.max.Z) * Box(*CARD, align=BASE)
+
+    fitted = {"CM5 and cooler": module, "cooler screws": screws, "M.2 card": card}
+    return Side(side, place, {name: shape.moved(place) for name, shape in fitted.items()})
 
 
 @dataclass
@@ -104,6 +104,11 @@ class Pair(Board):
         s = self.side
         return [(s.board.step, self.origin.inverse() * self.shift * s.place * s.board.origin)]
 
+    @property
+    def fitted(self) -> list[Compound]:
+        assert self.side is not None
+        return [self.parts[name] for name in self.side.fitted]
+
 
 def pair(main: Board, side: Side) -> Pair:
     bodies = Compound([main.body, side.body])
@@ -111,8 +116,9 @@ def pair(main: Board, side: Side) -> Pair:
     shift = Location((-c.X, -c.Y, 0))
     parts = {ref: p.moved(shift) for ref, p in main.parts.items()}
     parts |= {SIDE + ref: p.moved(shift * side.place) for ref, p in side.board.parts.items()}
-    extra = {"cooler": side.cooler, "cooler screws": side.screws}
-    parts |= {name: Compound([shape.moved(shift)], label=name) for name, shape in extra.items()}
+    parts |= {
+        name: Compound([shape.moved(shift)], label=name) for name, shape in side.fitted.items()
+    }
     outlines = (main.outline(), side.board.outline())
     radii = [e.radius for o in outlines for e in o.edges() if e.geom_type == GeomType.CIRCLE]
     return Pair(

@@ -20921,18 +20921,6 @@
 				(xyz -90 0 0)
 			)
 		)
-		(model "${KIPRJMOD}/CM5.3dshapes/M2_2280_card_envelope.step"
-			(opacity 0.4500)
-			(offset
-				(xyz 0.0000000000000002 -1.5 0)
-			)
-			(scale
-				(xyz 1 1 1)
-			)
-			(rotate
-				(xyz 0 0 0)
-			)
-		)
 	)
 	(footprint "Capacitor_SMD:C_1210_3225Metric"
 		(layer "F.Cu")
@@ -24190,17 +24178,6 @@
 			(uuid "33c525b8-3226-4195-99f2-8c5bc9a28717")
 		)
 		(embedded_fonts no)
-		(model "${KIPRJMOD}/CM5.3dshapes/RaspberryPi_CM5.step"
-			(offset
-				(xyz 20 -27.5 1.5)
-			)
-			(scale
-				(xyz 1 1 1)
-			)
-			(rotate
-				(xyz 0 0 -90)
-			)
-		)
 	)
 	(footprint "MountingHole:MountingHole_3.2mm_M3"
 		(layer "F.Cu")

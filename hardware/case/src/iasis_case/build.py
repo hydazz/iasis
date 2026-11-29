@@ -25,6 +25,7 @@ def write(
             printing.export("display-pins", pins, print_dir)
 
     extra: list[Shape] = [tray, lay.button, *case.feet(lay), *(f.hardware for f in lay.fasteners)]
+    extra += getattr(lay.board, "fitted", [])
     if lay.battery is not None:
         extra += [lay.battery.pack, lay.battery.lead, lay.battery.plug]
     for c in covers.values():
