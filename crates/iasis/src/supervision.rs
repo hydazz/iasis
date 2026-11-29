@@ -13,6 +13,8 @@ use restorekit::recovery::Supervisor;
 use secrecy::{ExposeSecret, SecretString};
 use zeroize::Zeroizing;
 
+use crate::permissions;
+
 /// The private key in supervision.pem is unencrypted. Restrict access to the agent.
 pub struct Supervision {
     file: PathBuf,
@@ -34,10 +36,10 @@ impl Supervision {
     /// existing key.
     pub fn open(file: &Path) -> Self {
         let held = (|| {
-            private_directory(file.parent().context("missing state directory")?)?;
+            permissions::private_directory(file.parent().context("missing state directory")?)?;
             match load(file)? {
                 Some(identity) => {
-                    private_file(file)?;
+                    permissions::private_file(file)?;
                     Ok(Some(identity))
                 }
                 None => create(file).map(Some),
@@ -137,83 +139,14 @@ fn identity_name(host: Option<String>) -> String {
 /// Flush and rename a private temporary file so readers see a complete identity.
 fn save(file: &Path, identity: &Supervisor) -> Result<()> {
     let directory = file.parent().context("missing state directory")?;
-    private_directory(directory)?;
+    permissions::private_directory(directory)?;
     let mut pem = tempfile::NamedTempFile::new_in(directory)?;
-    #[cfg(windows)]
-    restrict(pem.path(), false)?;
+    permissions::private_file(pem.path())?;
     pem.write_all(&identity.to_pem()?)?;
     pem.as_file().sync_all()?;
     pem.persist(file)
         .with_context(|| format!("saving {}", file.display()))?;
     Ok(())
-}
-
-fn private_file(file: &Path) -> Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(file, fs::Permissions::from_mode(0o600))?;
-    }
-    #[cfg(windows)]
-    restrict(file, false)?;
-    Ok(())
-}
-
-fn private_directory(directory: &Path) -> Result<()> {
-    fs::create_dir_all(directory)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(directory, fs::Permissions::from_mode(0o700))?;
-    }
-    #[cfg(windows)]
-    restrict(directory, true)?;
-    Ok(())
-}
-
-/// Replace inherited access with full control for the agent account and Administrators.
-#[cfg(windows)]
-fn restrict(path: &Path, directory: bool) -> Result<()> {
-    use std::ptr;
-
-    use windows_sys::Win32::{
-        Foundation::{CloseHandle, HANDLE, LocalFree},
-        Security::{
-            Authorization::ConvertSidToStringSidW, GetTokenInformation, TOKEN_QUERY, TOKEN_USER,
-            TokenUser,
-        },
-        System::Threading::{GetCurrentProcess, OpenProcessToken},
-    };
-
-    let failed = || anyhow!(io::Error::last_os_error());
-    let sid = unsafe {
-        let mut token: HANDLE = ptr::null_mut();
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
-            return Err(failed());
-        }
-        let mut size = 0;
-        GetTokenInformation(token, TokenUser, ptr::null_mut(), 0, &mut size);
-        let mut user = vec![0u8; size as usize];
-        let read = GetTokenInformation(token, TokenUser, user.as_mut_ptr().cast(), size, &mut size);
-        CloseHandle(token);
-        if read == 0 {
-            return Err(failed());
-        }
-        let user = &*(user.as_ptr() as *const TOKEN_USER);
-        let mut text = ptr::null_mut();
-        if ConvertSidToStringSidW(user.User.Sid, &mut text) == 0 {
-            return Err(failed());
-        }
-        let length = (0..).take_while(|&i| *text.add(i) != 0).count();
-        let sid = String::from_utf16_lossy(std::slice::from_raw_parts(text, length));
-        LocalFree(text.cast());
-        sid
-    };
-    let inherit = if directory { "OICI" } else { "" };
-    crate::acl::set(
-        path,
-        &format!("D:P(A;{inherit};FA;;;{sid})(A;{inherit};FA;;;BA)"),
-    )
 }
 
 fn host_name() -> Option<String> {
