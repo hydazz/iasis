@@ -9,7 +9,7 @@ use std::{
 mod run;
 pub(crate) use run::{PortWork, Run};
 
-use anyhow::{Context, Result, anyhow, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use iasis_api::{PortView, StepState, SystemImage, Target};
 use iasis_protocol::{
     self as protocol, CommandError, CommandResult, DebugActions, Gesture, Port, PortAction,
@@ -237,10 +237,16 @@ pub(crate) fn spawn(
             if let Err(error) = job.run(ticket) {
                 job.hub.work.awaiting(port, None);
                 log::warn!("Port {}: {error:#}", port.number());
-                job.run.stop(
-                    crate::post_restore::error_state(&error),
-                    format!("{error:#}"),
+                let state = crate::post_restore::error_state(&error);
+                job.hub.work.end(
+                    port,
+                    if state == StepState::Unconfirmed {
+                        RestorePhase::Unconfirmed
+                    } else {
+                        RestorePhase::Failed
+                    },
                 );
+                job.run.stop(state, format!("{error:#}"));
             }
         });
     if let Err(error) = spawned {
@@ -284,6 +290,9 @@ impl Job {
         );
         self.run.start_restore(timing.initial_finish());
         let taken = self.hub.work.take(self.port);
+        if let Some(ecid) = self.ecid {
+            self.report(ecid, RestorePhase::Preparing);
+        }
         let awake = crate::awake::hold("Preparing a restore");
         let (worker, tracker, image) = self.prepare(ticket)?;
         drop(awake);
@@ -355,6 +364,7 @@ impl Job {
         };
         let tracker = self.enter()?;
         self.run.identify(tracker.ecid);
+        self.report(tracker.ecid, RestorePhase::Preparing);
         let image = match image {
             Some(image) => image,
             // Recovery and DFU expose the chip and board identifiers needed to choose an
@@ -364,10 +374,12 @@ impl Job {
                 self.obtain(&model)?
             }
         };
-        if let Some(ticket) = ticket {
-            ticket
-                .arrive(self.port, tracker.ecid)
-                .map_err(|error| anyhow!(error))?;
+        if let Some(ticket) = ticket
+            && let Err(error) = ticket.arrive(self.port, tracker.ecid)
+        {
+            // A cancelled erase leaves no outcome on the port.
+            self.hub.work.job(self.port, None);
+            bail!(error);
         }
         let worker = self.launch(&tracker, &image)?;
         Ok((worker, tracker, image))
@@ -694,9 +706,7 @@ impl Job {
                         );
                         if ready {
                             self.generation = state.generation;
-                            self.hub
-                                .work
-                                .job(self.port, Some(self.preparing(tracker.ecid)));
+                            self.report(tracker.ecid, RestorePhase::Running);
                             let worker = self.host.engine.start(
                                 &image.ipsw,
                                 image.timing.starting_at(self.started),
@@ -704,9 +714,6 @@ impl Job {
                                 mode,
                                 self.after(&image.ipsw),
                             );
-                            if worker.is_err() {
-                                self.hub.work.job(self.port, None);
-                            }
                             return worker;
                         }
                         last = "Timed out waiting for the port to be ready";
@@ -825,16 +832,20 @@ impl Job {
         self.launch(tracker, image)
     }
 
-    fn preparing(&self, ecid: u64) -> PortJob {
-        PortJob {
-            generation: self.generation,
-            status: RestoreStatus {
-                ecid,
-                phase: RestorePhase::Preparing,
-                progress: 0,
-            },
-            operation: self.ask.operation,
-        }
+    /// Tell the hub where the job stands before its worker reports.
+    fn report(&self, ecid: u64, phase: RestorePhase) {
+        self.hub.work.job(
+            self.port,
+            Some(PortJob {
+                generation: self.generation,
+                status: RestoreStatus {
+                    ecid,
+                    phase,
+                    progress: 0,
+                },
+                operation: self.ask.operation,
+            }),
+        );
     }
 
     /// Report progress against the current attachment. Retry transport failures at most
@@ -996,7 +1007,7 @@ fn stale(error: &anyhow::Error) -> bool {
 
 fn phase(state: RestoreState) -> RestorePhase {
     match state {
-        RestoreState::Starting => RestorePhase::Preparing,
+        RestoreState::Starting => RestorePhase::Running,
         RestoreState::Running => RestorePhase::Running,
         RestoreState::RestoreReported => RestorePhase::Reported,
         RestoreState::Failed | RestoreState::TransportLost => RestorePhase::Failed,
