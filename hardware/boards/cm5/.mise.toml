@@ -4,8 +4,8 @@ extends = "pcb:step"
 [tasks.fab]
 extends = "pcb:fab"
 
-[tasks.preview]
-extends = "pcb:preview"
+[tasks.ply]
+extends = "pcb:ply"
 
 [tasks.lint]
 extends = "pcb:lint"
