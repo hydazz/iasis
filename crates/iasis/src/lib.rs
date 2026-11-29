@@ -1,7 +1,5 @@
 //! USB management of an Iasis hub.
 
-#[cfg(windows)]
-mod acl;
 pub mod agent;
 mod awake;
 pub mod dfu;
@@ -13,6 +11,7 @@ pub mod inventory;
 pub(crate) mod job;
 pub mod logging;
 pub mod native;
+mod permissions;
 mod post_restore;
 pub mod progress;
 pub mod restore;

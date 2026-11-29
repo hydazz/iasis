@@ -1116,7 +1116,6 @@ mod socket {
         fs,
         io::{BufRead, BufReader, Read, Write},
         net::Shutdown,
-        path::Path,
     };
 
     #[cfg(unix)]
@@ -1132,7 +1131,7 @@ mod socket {
         fs::remove_file(&path).ok();
         let listener = UnixListener::bind(&path)
             .with_context(|| format!("listening on {}", path.display()))?;
-        open_to_clients(&path)?;
+        crate::permissions::open_to_clients(&path)?;
         thread::Builder::new()
             .name("socket".into())
             .spawn(move || {
@@ -1169,28 +1168,6 @@ mod socket {
             path.display()
         );
         Ok(())
-    }
-
-    #[cfg(unix)]
-    fn open_to_clients(path: &Path) -> Result<()> {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = if cfg!(target_os = "linux") {
-            0o666
-        } else {
-            0o600
-        };
-        fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
-        Ok(())
-    }
-
-    /// Administrators and the console user can use the service's socket but cannot replace
-    /// it.
-    #[cfg(windows)]
-    fn open_to_clients(path: &Path) -> Result<()> {
-        crate::acl::set(
-            path,
-            "D:P(A;;FA;;;OW)(A;;FA;;;SY)(A;;FRFW;;;BA)(A;;FRFW;;;IU)",
-        )
     }
 
     fn send(stream: &mut UnixStream, reply: &Reply) -> Result<()> {
