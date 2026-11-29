@@ -4,7 +4,7 @@
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(target_os = "windows")]
+#[cfg(windows)]
 mod windows;
 #[cfg(target_os = "linux")]
 pub use linux::{linux_usb_id, ncm_interfaces, public_ncm_control};
@@ -325,16 +325,14 @@ pub fn locate(management: &Topology, devices: Vec<DeviceInfo>) -> Result<Snapsho
         ports: macos::ports()?,
         containers: Vec::new(),
     };
-    #[cfg(target_os = "windows")]
+    #[cfg(windows)]
     let host = Host {
         ports: Vec::new(),
         containers: windows::containers(&devices),
     };
-    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-    let host = Host::default();
-    #[cfg(target_os = "windows")]
+    #[cfg(windows)]
     let devices = windows::devices(devices);
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(unix)]
     let devices = devices.into_iter().map(UsbDevice::from);
     group_devices(management, devices, &host)
 }
@@ -355,7 +353,7 @@ const USB2_HUB: (u16, u16) = (0x0424, 0x4206);
 const SUPERSPEED_HUB: (u16, u16) = (0x0424, 0x7206);
 const DEBUG_USB: (u16, u16) = (restorekit::device::APPLE_VID, restorekit::device::KIS_PID);
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Host {
     ports: Vec<HostPort>,
     /// Hub Container IDs from their BOS descriptors.
