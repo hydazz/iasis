@@ -222,18 +222,21 @@ struct DeviceActions: Equatable {
 
     init() {}
 
-    init(_ devices: [Device]) {
+    init(_ devices: [Device], setup: SetupOptions) {
         guard !devices.isEmpty, devices.allSatisfy(\.port.occupied) else { return }
         if let hubs = devices.selections {
             if devices.allSatisfy(\.port.dfu) {
                 dfu = [.dfu(hubs: hubs)]
             }
-            if devices.allSatisfy(\.port.advanceSetup) {
-                advanceSetup = hubs
-            }
             if devices.allSatisfy(\.port.reboot) {
                 restart = [.reboot(hubs: hubs)]
             }
+        }
+        // Leave out devices that already have everything the settings request.
+        if devices.allSatisfy({ $0.port.advanceSetup != nil }) {
+            advanceSetup = devices.filter { device in
+                device.port.advanceSetup?.contains(where: setup.steps.contains) == true
+            }.selections ?? []
         }
         restore = RestoreConfirmation(devices)
     }

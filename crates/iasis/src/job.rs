@@ -167,7 +167,7 @@ impl PortSlot {
             .and_then(|run| run.visible(row, session, held));
         if self.busy() || self.restart.is_some_and(|restart| restart.operation) {
             row.restore = false;
-            row.advance_setup = false;
+            row.advance_setup = None;
             row.reboot = false;
             row.dfu = false;
         }
@@ -352,6 +352,11 @@ impl Job {
             },
             &self.host.supervision,
             &self.run,
+            |step| {
+                if let Some(link) = self.hub.link() {
+                    link.setup_step_done(self.port, tracker.ecid, step);
+                }
+            },
         )
     }
 

@@ -44,6 +44,10 @@ final class AgentModel {
         }
     }
 
+    func actions(for devices: [Device]) -> DeviceActions {
+        DeviceActions(devices, setup: restorePreferences.setup)
+    }
+
     func advanceSetup(_ hubs: [RestoreSelection]) {
         perform([.advanceSetup(hubs: hubs, setup: restorePreferences.setup)])
     }

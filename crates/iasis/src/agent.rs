@@ -374,19 +374,19 @@ impl Agent {
     }
 
     fn start_setup(&self, group: &Selection, target: Target, run: &PortWork) -> Result<()> {
-        let link = {
+        let (link, ecid) = {
             let _reserving = self.reserving.lock().unwrap();
             let (hub, link) = self.hub(&group.hub)?;
             ensure!(
                 link.session() == group.session,
                 "The hub reconnected. Select the devices again."
             );
-            setup_target(&link, &target, &self.models)?;
+            let ecid = setup_target(&link, &target, &self.models)?;
             let mut slots = hub.work.ports.lock().unwrap();
             let slot = &mut slots[target.port.index()];
             slot.require_idle(target.port)?;
             *slot = job::PortSlot::new(run.clone());
-            link
+            (link, ecid)
         };
         let work = run.clone();
         let supervision = self.supervision.clone();
@@ -399,6 +399,7 @@ impl Agent {
                     || setup_target(&link, &target, &models).map(Some),
                     &supervision,
                     &work,
+                    |step| link.setup_step_done(target.port, ecid, step),
                 );
                 if let Err(error) = result {
                     work.stop(
