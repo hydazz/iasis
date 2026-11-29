@@ -132,12 +132,14 @@ run = [
 run = "cargo fmt --all -- --check"
 
 [tasks."host:lint"]
-run = "cargo clippy --locked --all-targets -- -D warnings"
+env = { CARGO_BUILD_WARNINGS = "deny" }
+run = "cargo clippy --locked --all-targets"
 
 [tasks."firmware:lint"]
+env = { CARGO_BUILD_WARNINGS = "deny" }
 run = [
-  "cargo clippy --locked --release -p iasis-firmware --target thumbv8m.main-none-eabihf -- -D warnings",
-  "cargo clippy --locked -p iasis-firmware --examples -- -D warnings",
+  "cargo clippy --locked --release -p iasis-firmware --target thumbv8m.main-none-eabihf",
+  "cargo clippy --locked -p iasis-firmware --examples",
 ]
 
 [tasks."firmware:screen"]
