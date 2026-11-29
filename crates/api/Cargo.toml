@@ -6,9 +6,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-chrono = { version = "0.4.45", default-features = false, features = ["serde", "std"] }
+chrono = { workspace = true, features = ["serde", "std"] }
 iasis-protocol.workspace = true
 serde = { workspace = true, features = ["std"] }
 
 [dev-dependencies]
-serde_json = "1.0"
+serde_json.workspace = true
