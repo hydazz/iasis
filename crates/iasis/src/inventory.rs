@@ -93,8 +93,9 @@ impl Inventory {
 }
 
 fn follow(mut events: HotplugWatch, inventory: &Weak<Inventory>) {
+    let mut rescan_at = Instant::now() + RECONCILE;
     loop {
-        let event = next(&mut events, RECONCILE);
+        let event = next(&mut events, rescan_at);
         let Some(inventory) = inventory.upgrade() else {
             return;
         };
@@ -105,6 +106,7 @@ fn follow(mut events: HotplugWatch, inventory: &Weak<Inventory>) {
             None => {
                 drop(devices);
                 inventory.reconcile();
+                rescan_at = Instant::now() + RECONCILE;
                 continue;
             }
         };
@@ -114,7 +116,7 @@ fn follow(mut events: HotplugWatch, inventory: &Weak<Inventory>) {
     }
 }
 
-fn next(events: &mut HotplugWatch, timeout: Duration) -> Option<HotplugEvent> {
+fn next<S: Stream + Unpin>(events: &mut S, deadline: Instant) -> Option<S::Item> {
     struct Unpark(Thread);
     impl Wake for Unpark {
         fn wake(self: Arc<Self>) {
@@ -123,15 +125,33 @@ fn next(events: &mut HotplugWatch, timeout: Duration) -> Option<HotplugEvent> {
     }
     let waker = Waker::from(Arc::new(Unpark(thread::current())));
     let mut context = Context::from_waker(&waker);
-    let deadline = Instant::now() + timeout;
-    loop {
+    while Instant::now() < deadline {
         if let Poll::Ready(event) = Pin::new(&mut *events).poll_next(&mut context) {
             return event;
         }
-        let left = deadline.checked_duration_since(Instant::now())?;
-        if left.is_zero() {
-            return None;
+        thread::park_timeout(deadline.saturating_duration_since(Instant::now()));
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_due_rescan_leaves_queued_usb_events_for_the_next_poll() {
+        struct Events(u32);
+        impl Stream for Events {
+            type Item = u32;
+
+            fn poll_next(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<u32>> {
+                self.0 += 1;
+                Poll::Ready(Some(self.0))
+            }
         }
-        thread::park_timeout(left);
+
+        let mut events = Events(0);
+        assert_eq!(next(&mut events, Instant::now()), None);
+        assert_eq!(next(&mut events, Instant::now() + RECONCILE), Some(1));
     }
 }
