@@ -99,10 +99,16 @@ fn check_response(response: &Dictionary) -> Result<()> {
             .or_else(|| error.get("USEnglishDescription"))
             .and_then(Value::as_string)
             .unwrap_or("Request declined");
-        if domain == "MCCloudConfigErrorDomain" && code == 33000 {
-            return Err(OnDevice("Sign in on the device to continue enrollment.").into());
+        match (domain, code) {
+            ("MCCloudConfigErrorDomain", 33000) => {
+                return Err(OnDevice("Sign in on the device to continue enrollment.").into());
+            }
+            // When Apple has no configuration for the device, MCInstall requests a missing URL.
+            ("NSURLErrorDomain", -1002) => {
+                bail!("This device has no enrollment configuration assigned.")
+            }
+            _ => reasons.push(format!("{message} ({domain} {code})")),
         }
-        reasons.push(format!("{message} ({domain} {code})"));
     }
     if !reasons.is_empty() {
         bail!("{}", reasons.join(". "));
@@ -237,6 +243,20 @@ mod tests {
         ))
         .unwrap_err();
         assert_eq!(error_state(&credentials), StepState::OnDevice);
+    }
+
+    #[test]
+    fn a_missing_configuration_is_told_apart_from_a_network_failure() {
+        // The reply of an unassigned iPad on iPadOS 27.2.1.
+        let unassigned =
+            check_response(&refusal("NSURLErrorDomain", -1002, "unsupported URL")).unwrap_err();
+        assert_eq!(error_state(&unassigned), StepState::Failed);
+        assert_eq!(
+            unassigned.to_string(),
+            "This device has no enrollment configuration assigned."
+        );
+        let offline = check_response(&refusal("NSURLErrorDomain", -1009, "Offline")).unwrap_err();
+        assert_eq!(offline.to_string(), "Offline (NSURLErrorDomain -1009)");
     }
 
     #[test]
