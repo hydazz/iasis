@@ -42,6 +42,7 @@ fn port(number: u8) -> PortView {
         device: Some("MacBook Air (M1, 2020)".into()),
         model: Some("MacBookAir10,1".into()),
         serial: Some("FVFXC2MHQ6L4".into()),
+        system: None,
         ecid: Some("001a79d10e6bc01c".into()),
         usb: Some(Usb::Apple),
         mode: Some(AppleMode::Dfu),
@@ -80,7 +81,7 @@ fn state() -> State {
         }),
         run: Some(run(vec![
             OperationStep {
-                system: Some(SystemImage {
+                system: Some(SystemVersion {
                     os: "iPadOS".into(),
                     version: "26.2".into(),
                     build: "24C101".into(),
@@ -169,6 +170,11 @@ fn state() -> State {
         PortView {
             usb: Some(Usb::Absent),
             mode: Some(AppleMode::Booted),
+            system: Some(SystemVersion {
+                os: "iPadOS".into(),
+                version: "26.2".into(),
+                build: "24C101".into(),
+            }),
             device: None,
             hint: Some(Hint::Identifying),
             link: None,
