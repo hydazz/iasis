@@ -55,7 +55,7 @@ impl Session {
         Ok(())
     }
 
-    fn activation_state(&self) -> Result<bool> {
+    pub(super) fn activation_state(&self) -> Result<bool> {
         let state = self.get(None, Some(c"ActivationState"))?;
         if matches_string(state.0, c"Unactivated") {
             return Ok(false);

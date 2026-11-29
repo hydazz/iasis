@@ -381,6 +381,30 @@ struct DeviceTests {
         #expect(one.restore?.hubs == [RestoreSelection(hub: hub, session: 77, targets: [mac])])
     }
 
+    @Test func advanceSetupIsOfferedForTheStepsTheSettingsRequest() throws {
+        var state = try Fixtures.state
+        let setup = { SetupOptions(language: "en-AU", locale: "en_AU", enroll: $0) }
+        let offered = { (ports: [Int], enroll: Bool) in
+            let devices = state.devices.filter { ports.contains($0.port.number) }
+            return DeviceActions(devices, setup: setup(enroll)).advanceSetup.flatMap(\.targets).map(\.port)
+        }
+        state.hubs[0].ports[1].advanceSetup = [.requestEnrollment]
+        #expect(offered([2], false).isEmpty)
+        #expect(offered([2], true) == [2])
+
+        // A selection can include devices that need nothing.
+        state.hubs[0].ports[3].advanceSetup = [.activate, .requestEnrollment]
+        #expect(offered([2, 4], false) == [4])
+        #expect(offered([2, 4], true) == [2, 4])
+        state.hubs[0].ports[3].advanceSetup = []
+        #expect(offered([2, 4], false).isEmpty)
+        #expect(offered([2, 4], true) == [2])
+
+        // A device that can't take Advance Setup withholds it.
+        state.hubs[0].ports[3].advanceSetup = nil
+        #expect(offered([2, 4], true).isEmpty)
+    }
+
     @Test func hubsWithOneNameAreToldApart() throws {
         var state = try Fixtures.state
         var other = state.hubs[0]

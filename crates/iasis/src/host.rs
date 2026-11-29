@@ -13,6 +13,7 @@ use std::{
 
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::{DateTime, Utc};
+use iasis_api::StepKind;
 use iasis_protocol::{
     AppleMode, CommandError, CommandResult, DEBUG_USB, DFU_USB, DebugActions, HostControl,
     HostReport, HostSession, IDENTIFY_MS, Observed, PORT_COUNT, Port, PortAction, PortCommand,
@@ -25,6 +26,7 @@ use crate::{
     identity::{AppleDevice, models::Models},
     inventory::Inventory,
     job::{PortSlot, PortSlots},
+    post_restore::Trusted,
     restore::Operation,
     topology::{self, Attachment, Snapshot, UsbDevice},
     watch::Watch,
@@ -41,6 +43,7 @@ const UNREACHABLE: Duration = Duration::from_secs(2);
 const PLACE_RETRY: Duration = Duration::from_secs(1);
 const AGREE: Duration = Duration::from_millis(250);
 const IDENTIFY_INTERVAL: Duration = Duration::from_secs(2);
+const TRUSTED_INTERVAL: Duration = Duration::from_secs(15);
 /// The Neo relies on Debug USB for identification. Match its action list narrowly. Mapping
 /// Debug USB on an iPad hides its normal USB interface until power is cycled.
 const DEBUG_USB_ONLY: [u16; 10] = [
@@ -407,6 +410,15 @@ fn remember_models(snapshot: &Snapshot, models: &Models) {
     }
 }
 
+/// Take a finished step off the list, starting from every step if the device hasn't been read.
+fn finish_step(known: &mut Option<(Attachment, Trusted)>, attachment: &Attachment, step: StepKind) {
+    let (_, read) = match known {
+        Some(known) if &known.0 == attachment => known,
+        _ => known.insert((attachment.clone(), Trusted::unread())),
+    };
+    read.setup.retain(|left| *left != step);
+}
+
 fn finished(job: &RestoreStatus) -> bool {
     !matches!(job.phase, RestorePhase::Preparing | RestorePhase::Running)
 }
@@ -500,7 +512,7 @@ struct Shared {
     /// Keep lease reports independent of the view lock and slow USB reads.
     reported: Mutex<(Seen, [RestoreAccess; PORT_COUNT])>,
     identified: Mutex<Identified>,
-    trusted: Mutex<[Option<(Attachment, crate::post_restore::Trusted)>; PORT_COUNT]>,
+    trusted: Mutex<[Option<(Attachment, Trusted)>; PORT_COUNT]>,
     /// Each port's (ECID, serial), kept by [`crate::view::hold_serial`].
     serials: Mutex<[Option<(String, String)>; PORT_COUNT]>,
     identified_version: AtomicU64,
@@ -881,62 +893,87 @@ impl Shared {
         Ok(unnamed)
     }
 
-    /// Poll until setup finishes. Completing Setup Assistant does not re-enumerate the device.
-    fn observe_trusted(&self) {
-        let Some((status, snapshot)) = self.view.lock().unwrap().sample.clone() else {
-            return;
+    /// Read paired devices on a separate thread so a slow one can't delay identification.
+    fn read_trusted_until_stopped(&self) {
+        let mut asked = [const { None }; PORT_COUNT];
+        let mut seen = self.changes.count();
+        while !self.stop.load(Ordering::Relaxed) {
+            let sample = self.view.lock().unwrap().sample.clone();
+            let next = sample.and_then(|(status, snapshot)| {
+                for port in Port::ALL {
+                    self.read_trusted(port, &status, &snapshot, &mut asked[port.index()]);
+                }
+                asked.iter().flatten().map(|(_, again)| *again).min()
+            });
+            seen = self.changes.wait(seen, next);
+        }
+    }
+
+    /// Read a device as soon as it is idle, then every [`TRUSTED_INTERVAL`] until its details
+    /// are known and no setup steps are left. Finishing a step on the device does not
+    /// re-enumerate it.
+    fn read_trusted(
+        &self,
+        port: Port,
+        status: &Status,
+        snapshot: &Snapshot,
+        asked: &mut Option<(Attachment, Instant)>,
+    ) {
+        let i = port.index();
+        let target = snapshot.target(port);
+        let known = {
+            let known = &mut self.trusted.lock().unwrap()[i];
+            if known.as_ref().is_some_and(|(attachment, _)| {
+                target.is_none_or(|device| &device.attachment != attachment)
+            }) {
+                *known = None;
+            }
+            known.clone()
         };
-        let known = self.trusted.lock().unwrap().clone();
-        let mut trusted = known.clone();
-        for port in Port::ALL {
-            let i = port.index();
-            let device = snapshot.target(port);
-            if trusted[i]
-                .as_ref()
-                .is_some_and(|(attachment, _)| device.is_none_or(|d| &d.attachment != attachment))
-            {
-                trusted[i] = None;
-            }
-            if trusted[i]
-                .as_ref()
-                .is_some_and(|(_, read)| read.setup_finished)
-            {
-                continue;
-            }
-            let busy = self.work.ports.lock().unwrap()[i].busy();
-            if let Some(device) = device
-                && !busy
+        let last = known
+            .as_ref()
+            .map_or_else(Trusted::unread, |(_, read)| read.clone());
+        let readable = target.filter(|device| {
+            (!last.setup.is_empty() || last.system.is_none())
+                && !self.work.ports.lock().unwrap()[i].busy()
                 && crate::view::setup_ready(
                     &status.ports[i],
-                    observe(&snapshot, port),
+                    observe(snapshot, port),
                     Some(device),
                     &self.models,
                 )
-                && let Some(udid) = &device.serial_number
-                && let Some(read) = crate::post_restore::read(udid)
-            {
-                trusted[i] = Some((device.attachment.clone(), read));
+        });
+        let Some((device, udid)) = readable.and_then(|d| Some((d, d.serial_number.as_ref()?)))
+        else {
+            *asked = None;
+            return;
+        };
+        if asked.as_ref().is_some_and(|(attachment, again)| {
+            attachment == &device.attachment && Instant::now() < *again
+        }) {
+            return;
+        }
+        if let Some(read) = crate::post_restore::read(udid, &last) {
+            let read = Some((device.attachment.clone(), read));
+            let mut trusted = self.trusted.lock().unwrap();
+            // Keep any step a run finished during this read.
+            if trusted[i] == known && trusted[i] != read {
+                trusted[i] = read;
+                drop(trusted);
+                self.changes.changed();
             }
         }
-        if trusted != known {
-            *self.trusted.lock().unwrap() = trusted;
-            self.changes.changed();
-        }
+        *asked = Some((device.attachment.clone(), Instant::now() + TRUSTED_INTERVAL));
     }
 
     fn identify_until_stopped(&self) {
         let mut asked = None;
         let mut again = None;
-        let mut check_trusted = Instant::now();
         let mut seen = self.changes.count();
         while !self.stop.load(Ordering::Relaxed) {
             let status = self.view.lock().unwrap().sample.as_ref().map(|(s, _)| *s);
             if let Some(status) = status {
                 let now = (self.inventory.version(), status.revision);
-                if asked.is_none_or(|(usb, _)| usb != now.0) || Instant::now() >= check_trusted {
-                    self.observe_trusted();
-                    check_trusted = Instant::now() + Duration::from_secs(15);
-                }
                 if asked != Some(now) || again.is_some_and(|at| Instant::now() >= at) {
                     asked = Some(now);
                     again = match self.identify(&status) {
@@ -945,8 +982,7 @@ impl Shared {
                     };
                 }
             }
-            let next = status.map(|_| again.map_or(check_trusted, |at| at.min(check_trusted)));
-            seen = self.changes.wait(seen, next);
+            seen = self.changes.wait(seen, status.and(again));
         }
     }
 }
@@ -1025,6 +1061,7 @@ impl Link {
         let threads = [
             Shared::report as fn(&Shared),
             Shared::identify_until_stopped,
+            Shared::read_trusted_until_stopped,
         ]
         .map(|work| {
             let shared = shared.clone();
@@ -1124,6 +1161,20 @@ impl Link {
         }
     }
 
+    /// Record a finished setup step. The device can stop trusting this host before its next
+    /// read.
+    pub(crate) fn setup_step_done(&self, port: Port, ecid: u64, step: StepKind) {
+        let Some((_, snapshot)) = self.sample() else {
+            return;
+        };
+        if let Some(device) = snapshot.target(port)
+            && observe(&snapshot, port).ecid == Some(ecid)
+        {
+            let known = &mut self.shared.trusted.lock().unwrap()[port.index()];
+            finish_step(known, &device.attachment, step);
+        }
+    }
+
     /// Recompute available actions when the host's restore dependencies change.
     pub(crate) fn reassess(&self) {
         let _ = self.shared.refresh(None, None);
@@ -1153,8 +1204,8 @@ impl Link {
                         .is_some_and(|d| &d.attachment == attachment)
                 })
                 .map(|(_, read)| read);
-            if read.is_some_and(|read| read.setup_finished) {
-                row.advance_setup = false;
+            if let (Some(left), Some(read)) = (&mut row.advance_setup, read) {
+                left.clone_from(&read.setup);
             }
             if let Some(job) = &jobs[index] {
                 crate::view::describe_job(row, job, slots[index].held());
@@ -1621,6 +1672,28 @@ mod tests {
         run.stop(iasis_api::StepState::Failed, "Activation failed".into());
         assert!(!observe(&mut failed, 3_600_000));
         assert!(failed.run.is_some());
+    }
+
+    #[test]
+    fn finished_steps_leave_the_list_without_another_read() {
+        use StepKind::{Activate, RequestEnrollment, SetRegion};
+        let attachment = device(Port::ALL[0], 0x05ac, 0x12ab, Some(42)).attachment;
+        let left = |known: &Option<(Attachment, Trusted)>| known.as_ref().unwrap().1.setup.clone();
+
+        // Advance Setup can finish before the first read.
+        let mut known = None;
+        finish_step(&mut known, &attachment, SetRegion);
+        assert_eq!(left(&known), [Activate, RequestEnrollment]);
+
+        let read = Trusted {
+            setup: vec![RequestEnrollment],
+            serial: Some("C6P799KW46".into()),
+            system: None,
+        };
+        known = Some((attachment.clone(), read.clone()));
+        finish_step(&mut known, &attachment, RequestEnrollment);
+        assert!(left(&known).is_empty());
+        assert_eq!(known.as_ref().unwrap().1.serial, read.serial);
     }
 
     #[test]

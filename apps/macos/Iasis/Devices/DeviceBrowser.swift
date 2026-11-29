@@ -72,7 +72,7 @@ final class DeviceBrowser {
     }
 
     var actions: DeviceActions {
-        DeviceActions(selected)
+        model.actions(for: selected)
     }
 
     func devices(in ids: Set<Device.ID>) -> [Device] {
