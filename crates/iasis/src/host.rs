@@ -257,7 +257,7 @@ pub fn observe(snapshot: &Snapshot, port: Port) -> Observed {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(unix)]
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Medium {
     /// A physical device's IOKit registry entry or Linux attachment ID.
@@ -266,7 +266,7 @@ pub(crate) enum Medium {
     Tunnel(Arc<crate::tunnel::Session>),
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(unix)]
 fn sharing_target(status: &Status, snapshot: &Snapshot, port: Port) -> Option<u64> {
     let state = &status.ports[port.index()];
     let device = snapshot.target(port)?;
@@ -1106,7 +1106,7 @@ impl Link {
         )
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(unix)]
     pub(crate) fn sharing_targets(&self) -> Vec<(Port, Medium)> {
         let view = self.shared.view.lock().unwrap();
         let Some((status, snapshot)) = &view.sample else {

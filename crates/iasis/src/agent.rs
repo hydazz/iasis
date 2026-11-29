@@ -851,7 +851,7 @@ impl Agent {
     /// Watch USB arrivals and departures for as long as the agent socket is available.
     pub fn run(self: &Arc<Self>, options: &Options) -> Result<()> {
         socket::serve(self.clone())?;
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(unix)]
         {
             let agent = self.clone();
             thread::Builder::new()
