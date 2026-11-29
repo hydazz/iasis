@@ -114,7 +114,7 @@ struct RestoreEstimate {
 extension AgentState.Progress {
     var activityCaption: String? {
         guard let first = name.first else { return nil }
-        return first.uppercased() + name.dropFirst().lowercased() + "…"
+        return first.uppercased() + name.dropFirst().lowercased()
     }
 }
 
