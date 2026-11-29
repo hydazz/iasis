@@ -273,15 +273,4 @@
 		(uuid "3859043f-442f-49b9-9991-75ec3cdd6a89")
 	)
 	(embedded_fonts no)
-	(model "${KIPRJMOD}/CM5.3dshapes/RaspberryPi_CM5.step"
-		(offset
-			(xyz 20 -27.5 1.5)
-		)
-		(scale
-			(xyz 1 1 1)
-		)
-		(rotate
-			(xyz 0 0 -90)
-		)
-	)
 )
