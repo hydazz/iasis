@@ -1,7 +1,7 @@
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(unix)]
 mod gateway;
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(unix)]
 fn main() -> anyhow::Result<()> {
     iasis::logging::system();
     let args: Vec<_> = std::env::args().skip(1).collect();
@@ -28,7 +28,7 @@ fn main() -> anyhow::Result<()> {
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(windows)]
 fn main() -> std::process::ExitCode {
     eprintln!("USB internet sharing requires Linux or macOS");
     std::process::ExitCode::FAILURE

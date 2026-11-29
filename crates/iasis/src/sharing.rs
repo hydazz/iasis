@@ -15,10 +15,10 @@ use crate::watch::Watch;
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(unix)]
 mod supervisor;
 
-const SUPPORTED: bool = cfg!(any(target_os = "linux", target_os = "macos"));
+const SUPPORTED: bool = cfg!(unix);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Settings {
@@ -35,7 +35,7 @@ pub(crate) struct Sharing {
 
 struct Runtime {
     state: State,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(unix)]
     gateways: supervisor::Gateways,
 }
 
@@ -63,7 +63,7 @@ impl Sharing {
                         .then(|| "USB Internet Sharing requires a macOS or Linux host".into()),
                     ..State::default()
                 },
-                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                #[cfg(unix)]
                 gateways: Default::default(),
             }),
         }
@@ -91,7 +91,7 @@ impl Sharing {
         state.enabled = enabled;
         state.problem = None;
         state.ports.clear();
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(unix)]
         runtime.gateways.clear();
         drop(runtime);
         self.changes.changed();

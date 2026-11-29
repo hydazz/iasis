@@ -150,7 +150,7 @@ fn save(file: &Path, identity: &Supervisor) -> Result<()> {
 }
 
 fn host_name() -> Option<String> {
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(unix)]
     return nix::unistd::gethostname().ok()?.into_string().ok();
     #[cfg(windows)]
     return std::env::var("COMPUTERNAME").ok();
