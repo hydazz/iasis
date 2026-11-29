@@ -10,6 +10,13 @@
       groupSlug: "embassy",
     },
     {
+      description: "Follow RestoreKit's versions so each crate builds once",
+      matchManagers: ["cargo"],
+      matchPackageNames: ["reqwest", "sha2"],
+      matchUpdateTypes: ["major", "minor"],
+      enabled: false,
+    },
+    {
       description: "cadquery-ocp has no Python 3.15 wheels",
       matchDepNames: ["python"],
       allowedVersions: "<3.15",
