@@ -2,6 +2,8 @@
 
 The Mac app includes the host agent and command-line tools. See [Using Iasis](../README.md) to restore devices or configure a hub.
 
+<img src="screenshot.webp" alt="Iasis macOS app" width="680">
+
 ## Install
 
 Iasis runs on Apple silicon with macOS 26 or later. [Build the app](#build) in Xcode, or unzip a packaged `Iasis-<version>.zip` into Applications. To update an installed copy, replace it and open the new version.
