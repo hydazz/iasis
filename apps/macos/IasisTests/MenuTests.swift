@@ -122,8 +122,8 @@ struct MenuTests {
 
     @Test func advanceSetupRunsImmediatelyForTheEntireEligibleSelection() async throws {
         var state = try Fixtures.state
-        state.hubs[0].ports[1].advanceSetup = true
-        state.hubs[0].ports[3].advanceSetup = true
+        state.hubs[0].ports[1].advanceSetup = [.setRegion, .activate, .requestEnrollment]
+        state.hubs[0].ports[3].advanceSetup = [.activate, .requestEnrollment]
         let (model, agent) = try await started(state)
         let browser = DeviceBrowser(model: model)
         let pair = [state.devices[1], state.devices[3]]
@@ -141,7 +141,7 @@ struct MenuTests {
         context.performActionForItem(at: index)
         try await waitUntil { await agent.received == [.advanceSetup(hubs: hubs, setup: model.restorePreferences.setup)] }
 
-        state.hubs[0].ports[3].advanceSetup = false
+        state.hubs[0].ports[3].advanceSetup = nil
         await agent.publish(state)
         try await waitUntil { model.state == state }
         context.update()
@@ -149,6 +149,29 @@ struct MenuTests {
         #expect(context.item(withTitle: title) == nil)
         #expect(commands.item(withTitle: title)?.isEnabled == false)
         #expect(browser.actions.advanceSetup.isEmpty)
+    }
+
+    @Test func turningOnEnrollmentOffersAdvanceSetupAgain() async throws {
+        var state = try Fixtures.state
+        state.hubs[0].ports[1].advanceSetup = [.requestEnrollment]
+        let (model, agent) = try await started(state)
+        let browser = DeviceBrowser(model: model)
+        let device = state.devices[1]
+        browser.selection = [device.id]
+        let commands = NSHostingMenu(rootView: DeviceActionButtons(browser: browser))
+        commands.update()
+        let title = "Advance Setup"
+        #expect(commands.item(withTitle: title)?.isEnabled == false)
+
+        model.restorePreferences.setup.enroll = true
+        try await waitUntil {
+            commands.update()
+            return commands.item(withTitle: title)?.isEnabled == true
+        }
+        #expect(await agent.received.isEmpty)
+        commands.performActionForItem(at: commands.indexOfItem(withTitle: title))
+        let hubs = try #require([device].selections)
+        try await waitUntil { await agent.received == [.advanceSetup(hubs: hubs, setup: model.restorePreferences.setup)] }
     }
 
     @Test func theHubMenuUpdatesAHubThatRunsAnotherIasisOS() async throws {
@@ -291,7 +314,7 @@ struct MenuTests {
     func aReplacementCannotInheritTheOpenSubmenusActions(reconnectedHub: Bool) async throws {
         var state = try Fixtures.state
         state.hubs[0].ports[1].device = "iPad Air"
-        state.hubs[0].ports[1].advanceSetup = true
+        state.hubs[0].ports[1].advanceSetup = [.activate]
         let original = DeviceActions([state.devices[1]])
         let (model, agent) = try await started(state)
         let browser = DeviceBrowser(model: model)
@@ -357,7 +380,7 @@ struct MenuTests {
 
     private func started(_ state: AgentState) async throws -> (AgentModel, FakeAgent) {
         let agent = FakeAgent(reports: [state])
-        let model = AgentModel(agent: agent)
+        let model = AgentModel(agent: agent, preferencesFile: .temporaryDirectory.appending(path: UUID().uuidString))
         model.start()
         try await waitUntil { model.state != nil }
         return (model, agent)
