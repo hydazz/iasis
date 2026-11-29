@@ -10,7 +10,7 @@ https://datasheet.lcsc.com/datasheet/pdf/eae0dbe4b558713dce5995c355b822c6.pdf
 
 - Body: 6.4 × 6.6 mm, 6.0 mm maximum overall height
 - Terminals: two bottom pads, 1.9 × 3.6 mm, at the body ends
-- Terminal thickness (0.1 mm) is illustrative
+- Terminal thickness (0.1 mm) and colour are illustrative
 
 This is not manufacturer-supplied CAD.
 
@@ -46,7 +46,7 @@ Files are unmodified except for filenames. Applicable terms and redistribution r
 
 ## Reference-Design Model
 
-`SRP5030CC.stp` (Bourns SRP5030CC) comes from Raspberry Pi's published CM5 IO board design files (`cm5io-KiCAD.zip`). It is unmodified except for its filename and remains subject to its applicable terms.
+`SRP5030CC.stp` (Bourns SRP5030CC) comes from Raspberry Pi's published CM5 IO board design files (`cm5io-KiCAD.zip`). Its colour is fixed. It remains subject to its applicable terms.
 
 ## MIT-Licensed Raspberry Pi Model
 
