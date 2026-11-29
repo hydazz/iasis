@@ -65,7 +65,7 @@ impl PreparedIpsw {
         let metadata = file.metadata()?;
         ensure!(metadata.is_file(), "IPSW must be a regular file");
         let modified = metadata.modified()?;
-        let stamp = FileStamp::read(&metadata)?;
+        let stamp = FileStamp::read(&file, &metadata)?;
         let mut archive = zip::ZipArchive::new(file).context("reading IPSW ZIP directory")?;
         let mut manifest = None;
         let mut names = HashSet::new();
@@ -197,8 +197,9 @@ impl PreparedIpsw {
     }
 
     pub fn check_unchanged(&self) -> Result<()> {
-        let metadata = fs::metadata(&self.path).context("checking prepared IPSW")?;
-        let stamp = FileStamp::read(&metadata)?;
+        let file = File::open(&self.path).context("checking prepared IPSW")?;
+        let metadata = file.metadata()?;
+        let stamp = FileStamp::read(&file, &metadata)?;
         ensure!(
             metadata.is_file()
                 && metadata.len() == self.bytes
@@ -696,12 +697,12 @@ mod tests {
             .unwrap();
         bytes[offset] ^= 1;
         fs::write(&path, bytes).unwrap();
-        // A fast rewrite can preserve mtime on Windows, where it is the only file stamp.
+        // The changed payload has the same length and modification time.
         File::options()
             .write(true)
             .open(&path)
             .unwrap()
-            .set_modified(ready.modified + Duration::from_secs(1))
+            .set_modified(ready.modified)
             .unwrap();
         assert!(PreparedIpsw::open(&path).is_err());
         assert!(ready.check_unchanged().is_err());
