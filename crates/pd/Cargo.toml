@@ -6,5 +6,5 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-heapless = "0.9"
-usbpd = "3"
+heapless.workspace = true
+usbpd.workspace = true
