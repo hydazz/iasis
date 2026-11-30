@@ -22,7 +22,9 @@ struct GeneralSettings: View {
                     model.perform([.sharing(enabled: enabled)])
                 })
                 .disabled(model.state == nil)
-                if let problem = model.state?.sharing.problem {
+                if let approval = model.sharingApproval {
+                    SharingApprovalNotice(approval: approval, refresh: model.refreshSharingApproval)
+                } else if let problem = model.state?.sharing.problem {
                     Label(problem, systemImage: "exclamationmark.triangle")
                         .textSelection(.enabled)
                 }
@@ -40,7 +42,10 @@ struct GeneralSettings: View {
         }
         .formStyle(.grouped)
         .fixedSize(horizontal: false, vertical: true)
-        .onAppear(perform: readSystemSettings)
+        .onAppear {
+            readSystemSettings()
+            model.refreshSharingApproval()
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             readSystemSettings()
         }

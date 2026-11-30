@@ -8,6 +8,24 @@ use nix::{
     },
 };
 
+/// Include the active configuration in the preparation key. usbmuxd can switch it
+/// without assigning the device a new USB address.
+pub(super) fn usb_configurations() -> std::io::Result<std::collections::BTreeMap<u64, u8>> {
+    use nusb::MaybeFuture;
+    Ok(nusb::list_devices()
+        .wait()?
+        .filter_map(|device| {
+            if device.vendor_id() != 0x05ac {
+                return None;
+            }
+            let id = crate::topology::Attachment::of(&device).id()?;
+            let value =
+                std::fs::read_to_string(device.sysfs_path().join("bConfigurationValue")).ok()?;
+            Some((id, value.trim().parse().ok()?))
+        })
+        .collect())
+}
+
 /// Wake the gateway on link, IPv4 address or route changes so it can refresh its DNS
 /// settings.
 pub(super) fn follow_network(changed: impl Fn() + Send + 'static) -> Result<()> {

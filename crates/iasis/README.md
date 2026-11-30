@@ -1,6 +1,6 @@
 # Host Tools
 
-`iasis` controls the hubs connected to your computer. The background service, `iasisd`, handles USB, restore images and jobs for both the CLI and the [app](../../apps/README.md). Keep `iasis-gateway` alongside the service for USB internet sharing on Linux and macOS.
+`iasis` controls the hubs connected to your computer. The background service, `iasisd`, handles USB, restore images and jobs for both the CLI and the [app](../../apps/README.md). For USB internet sharing, keep `iasis-gateway` alongside the service on Linux. On macOS, use the [installed app and its sharing helper](../../apps/macos/README.md#permissions).
 
 ## Install
 

@@ -51,7 +51,15 @@ struct DevicesView: View {
         }
         .safeAreaBar(edge: .bottom, spacing: 0) {
             if let state {
-                AgentStatusBar(state: state)
+                VStack(spacing: 0) {
+                    if let approval = model.sharingApproval {
+                        SharingApprovalNotice(approval: approval, refresh: model.refreshSharingApproval)
+                            .font(.callout)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                    }
+                    AgentStatusBar(state: state)
+                }
             }
         }
         .toolbar {
@@ -164,7 +172,7 @@ struct DevicesView: View {
                             })
                     }
                 } header: {
-                    HubHeader(group: group, sharing: model.state?.sharing)
+                    HubHeader(group: group, sharing: model.sharingApproval == nil ? model.state?.sharing : nil)
                         .listRowSeparator(.hidden, edges: .bottom)
                 }
             }
