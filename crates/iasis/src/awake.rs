@@ -1,15 +1,16 @@
-//! Prevent idle sleep during a restore or firmware update. The display may still sleep.
+//! Prevent host idle sleep while an operation is in progress. The display may still sleep.
 
 use std::marker::PhantomData;
 
 /// Release on drop. Windows sleep requests belong to the thread that acquired them.
-pub(crate) struct Awake {
+#[must_use]
+pub struct Awake {
     _held: Option<keepawake::KeepAwake>,
     _thread: PhantomData<*const ()>,
 }
 
 /// A refused power assertion leaves the operation running.
-pub(crate) fn hold(reason: &str) -> Awake {
+pub fn hold(reason: &str) -> Awake {
     let held = keepawake::Builder::default()
         .idle(true)
         // Desktop suspend requests reach logind as user requests and require a blocking sleep
