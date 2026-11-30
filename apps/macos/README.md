@@ -23,9 +23,11 @@ To stop or re-enable the agent, open **System Settings > General > Login Items &
 
 ## Permissions
 
-For USB internet sharing, allow Iasis to access the local network when prompted. You can change this in **System Settings > Privacy & Security > Local Network**.
+The first time you turn on USB internet sharing, macOS asks for administrator approval to run the Iasis sharing helper. The helper needs privileged access to send and receive packets on each device’s USB network interface so the device can get online through your Mac.
 
-If a port reports a packet capture permission error, open `Install ChmodBPF.pkg` from the Wireshark disk image. Log out and back in for the new permission to take effect. See [Wireshark's macOS installation guide](https://www.wireshark.org/docs/wsug_html_chunked/ChBuildInstallOSXInstall.html).
+Choose **Options > Allow** in the **Background Items Added** notification and authenticate. If the notification is gone, choose **Open Login Items…** in Iasis and allow Iasis under **Background App Activity**.
+
+Devices can reach the internet and use the Mac's DNS server without local network access. To reach other servers on the local network, allow Iasis in **System Settings > Privacy & Security > Local Network** or choose **Allow** when prompted.
 
 To stop Finder opening a window each time a device enters DFU or recovery, turn off **Open Finder for DFU and Recovery** in **Settings > General**. This setting applies even when Iasis is closed.
 
@@ -41,4 +43,4 @@ mise run //apps/macos:lint
 
 A development build connects to a running agent. [Build the host tools](../../crates/iasis/README.md#build) and start `target/release/iasisd` before running the app in Xcode. If you already have the packaged app installed, turn off its agent in [Login Items](#login-items) first. Set `TEST_RUNNER_IASIS_LIVE_AGENT=1` to include the [agent socket](../../crates/api/README.md) in the test run.
 
-Before archiving, run `mise run host:build` on the Mac you're building for. Xcode embeds the resulting host tools from `target/release` in the app's `Contents/Helpers` and the launch agent in `Contents/Library/LaunchAgents`.
+Before archiving, run `mise run host:build` on the build Mac. Xcode signs and embeds the tools from `target/release` alongside the launch agent and sharing daemon plists.

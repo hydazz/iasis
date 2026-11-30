@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>BundleProgram</key>
+	<string>Contents/Helpers/iasis-gateway</string>
+	<key>Label</key>
+	<string>com.hydaz.Iasis.network</string>
+	<key>MachServices</key>
+	<dict>
+		<key>com.hydaz.Iasis.network</key>
+		<true/>
+	</dict>
+	<key>ProgramArguments</key>
+	<array>
+		<string>iasis-gateway</string>
+		<string>broker</string>
+	</array>
+</dict>
+</plist>

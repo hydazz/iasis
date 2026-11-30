@@ -269,24 +269,10 @@ pub(crate) enum Medium {
 #[cfg(unix)]
 fn sharing_target(status: &Status, snapshot: &Snapshot, port: Port) -> Option<u64> {
     let state = &status.ports[port.index()];
-    let device = snapshot.target(port)?;
-    if !state.occupied()
-        || state.restoring()
-        || device.vendor_id != 0x05ac
-        || device.is_host()
-        || device.apple.as_ref()?.mode != AppleMode::Booted
-    {
+    if !state.occupied() || state.restoring() {
         return None;
     }
-    #[cfg(target_os = "macos")]
-    {
-        // The Mac host only serves an existing public NCM interface.
-        Some(device.attachment.registry())
-    }
-    #[cfg(target_os = "linux")]
-    {
-        device.attachment.id()
-    }
+    snapshot.target(port)?.sharing_id()
 }
 
 /// Debounce USB observations for [`AGREE`]. A hub can report reattachment before the OS stops

@@ -1,4 +1,9 @@
-use std::{net::Ipv4Addr, thread};
+use std::{
+    io,
+    net::Ipv4Addr,
+    os::fd::{FromRawFd, OwnedFd},
+    thread,
+};
 
 use anyhow::{Context, Result};
 use core_foundation::{
@@ -13,6 +18,24 @@ use system_configuration::dynamic_store::{
 };
 
 type Changed = Box<dyn Fn() + Send>;
+
+pub(super) fn open_frames(target: u64) -> Result<OwnedFd> {
+    unsafe extern "C" {
+        fn iasis_network_open(target: u64) -> i32;
+    }
+    // A successful XPC reply transfers ownership of a duplicated socket.
+    let fd = unsafe { iasis_network_open(target) };
+    if fd >= 0 {
+        return Ok(unsafe { OwnedFd::from_raw_fd(fd) });
+    }
+    match -fd {
+        nix::libc::ENOTCONN => anyhow::bail!(
+            "Open Iasis Settings > General to approve the USB internet sharing helper."
+        ),
+        nix::libc::ENODEV => anyhow::bail!("The sharing helper couldn't open this USB attachment."),
+        error => Err(io::Error::from_raw_os_error(error)).context("Contacting the sharing helper"),
+    }
+}
 
 /// Call `changed` whenever the host's interfaces, IPv4 addresses, default
 /// route or resolvers change.

@@ -41,6 +41,8 @@ struct Inputs {
     read: Instant,
     network: Network,
     interfaces: BTreeMap<u64, String>,
+    #[cfg(target_os = "linux")]
+    configurations: BTreeMap<u64, u8>,
 }
 
 struct Network {
@@ -106,7 +108,10 @@ enum Gateway {
         subnet: Ipv4Addr,
     },
     #[cfg(target_os = "linux")]
-    Prepare(u64),
+    Prepare {
+        device_id: u64,
+        configuration: Option<u8>,
+    },
     #[cfg(target_os = "linux")]
     Tunnel {
         session: Arc<crate::tunnel::Session>,
@@ -134,16 +139,14 @@ enum Progress {
     #[cfg(target_os = "linux")]
     Prepared,
     #[cfg(target_os = "linux")]
-    Unsupported,
+    Waiting(Option<String>),
 }
 
 impl Worker {
     fn start(gateway: &Gateway, changes: &Arc<Watch>) -> Result<Self> {
         let executable = std::env::current_exe()?.with_file_name("iasis-gateway");
         let mut cmd = Command::new(&executable);
-        #[cfg(target_os = "linux")]
-        let mut frames = None;
-        match gateway {
+        let frames = match gateway {
             Gateway::Serve {
                 interface,
                 device_id,
@@ -154,10 +157,19 @@ impl Worker {
                     .arg(subnet.to_string())
                     .arg(device_id.to_string())
                     .arg(dns.to_string());
+                #[cfg(target_os = "macos")]
+                {
+                    Some(super::macos::open_frames(*device_id)?)
+                }
+                #[cfg(target_os = "linux")]
+                {
+                    None
+                }
             }
             #[cfg(target_os = "linux")]
-            Gateway::Prepare(device_id) => {
+            Gateway::Prepare { device_id, .. } => {
                 cmd.arg("prepare").arg(device_id.to_string());
+                None
             }
             #[cfg(target_os = "linux")]
             Gateway::Tunnel {
@@ -165,29 +177,29 @@ impl Worker {
                 dns,
                 subnet,
             } => {
-                use std::os::{fd::AsRawFd, unix::process::CommandExt};
-
-                let socket = session.attach()?;
-                let fd = socket.as_raw_fd();
                 cmd.arg("tunnel")
                     .arg(subnet.to_string())
                     .arg(dns.to_string());
-                // Pass the frame socket across exec as descriptor 3. If already at 3, clear
-                // close-on-exec explicitly. SAFETY: dup2 and fcntl are async-signal-safe.
-                unsafe {
-                    cmd.pre_exec(move || {
-                        let result = if fd == 3 {
-                            nix::libc::fcntl(3, nix::libc::F_SETFD, 0)
-                        } else {
-                            nix::libc::dup2(fd, 3)
-                        };
-                        if result == -1 {
-                            return Err(std::io::Error::last_os_error());
-                        }
-                        Ok(())
-                    });
-                }
-                frames = Some(socket);
+                Some(session.attach()?)
+            }
+        };
+        if let Some(socket) = &frames {
+            use std::os::{fd::AsRawFd, unix::process::CommandExt};
+            let fd = socket.as_raw_fd();
+            // The child inherits its frame socket on fd 3. Only async-signal-safe
+            // syscalls may run between fork and exec.
+            unsafe {
+                cmd.pre_exec(move || {
+                    let result = if fd == 3 {
+                        nix::libc::fcntl(3, nix::libc::F_SETFD, 0)
+                    } else {
+                        nix::libc::dup2(fd, 3)
+                    };
+                    if result == -1 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
             }
         }
         let mut child = cmd
@@ -196,12 +208,11 @@ impl Worker {
             .stderr(Stdio::piped())
             .spawn()
             .with_context(|| format!("starting {}", executable.display()))?;
-        #[cfg(target_os = "linux")]
         drop(frames);
         let stdout = child.stdout.take().unwrap();
         let phase = match gateway {
             #[cfg(target_os = "linux")]
-            Gateway::Prepare(_) => Phase::Preparing(stdout),
+            Gateway::Prepare { .. } => Phase::Preparing(stdout),
             _ => {
                 let (tx, rx) = mpsc::channel();
                 let changes = changes.clone();
@@ -231,10 +242,13 @@ impl Worker {
                 && let Phase::Preparing(stdout) = &mut self.phase
             {
                 let mut result = String::new();
-                stdout.take(64).read_to_string(&mut result)?;
+                stdout.take(1024).read_to_string(&mut result)?;
                 return match result.trim_end() {
                     "" => Ok(Progress::Prepared),
-                    "UNSUPPORTED" => Ok(Progress::Unsupported),
+                    "UNSUPPORTED" => Ok(Progress::Waiting(None)),
+                    message if let Some(problem) = message.strip_prefix("BLOCKED ") => {
+                        Ok(Progress::Waiting(Some(problem.to_owned())))
+                    }
                     other => bail!("unexpected USB preparation result {other:?}"),
                 };
             }
@@ -283,7 +297,7 @@ enum Service {
         problem: Option<String>,
     },
     #[cfg(target_os = "linux")]
-    Unsupported,
+    Waiting(Option<String>),
 }
 
 impl Service {
@@ -318,7 +332,7 @@ impl PortGateway {
             Service::Running { .. } => Some(Instant::now() + CHILD_HEALTH),
             Service::Retry { at, .. } => Some(*at),
             #[cfg(target_os = "linux")]
-            Service::Unsupported => None,
+            Service::Waiting(_) => None,
         }
     }
 
@@ -336,12 +350,14 @@ impl PortGateway {
                 #[cfg(target_os = "linux")]
                 Ok(Progress::Prepared) => Service::retry(None),
                 #[cfg(target_os = "linux")]
-                Ok(Progress::Unsupported) => Service::Unsupported,
+                Ok(Progress::Waiting(problem)) => Service::Waiting(problem),
                 Err(e) => Service::retry(Some(format!("{e:#}"))),
             };
         }
         match &self.service {
             Service::Retry { problem, .. } => (false, problem.clone()),
+            #[cfg(target_os = "linux")]
+            Service::Waiting(problem) => (false, problem.clone()),
             _ => (false, None),
         }
     }
@@ -351,30 +367,31 @@ pub(super) type Gateways = BTreeMap<(u64, u8), PortGateway>;
 
 fn reconcile(
     gateways: &mut Gateways,
-    targets: &[Target],
-    network: &Network,
-    interfaces: &BTreeMap<u64, String>,
+    inputs: &Inputs,
     changes: &Arc<Watch>,
 ) -> Result<Vec<PortState>> {
     let mut desired = BTreeMap::new();
-    for (serial, port, medium) in targets {
+    for (serial, port, medium) in &inputs.targets {
         let (serial, port) = (*serial, *port);
         let gateway = match medium {
             #[cfg(target_os = "linux")]
             Medium::Tunnel(session) => Gateway::Tunnel {
                 session: session.clone(),
-                dns: network.dns,
-                subnet: network.subnet(port)?,
+                dns: inputs.network.dns,
+                subnet: inputs.network.subnet(port)?,
             },
-            &Medium::Usb(device_id) => match interfaces.get(&device_id) {
+            &Medium::Usb(device_id) => match inputs.interfaces.get(&device_id) {
                 Some(interface) => Gateway::Serve {
                     interface: interface.clone(),
                     device_id,
-                    dns: network.dns,
-                    subnet: network.subnet(port)?,
+                    dns: inputs.network.dns,
+                    subnet: inputs.network.subnet(port)?,
                 },
                 #[cfg(target_os = "linux")]
-                None => Gateway::Prepare(device_id),
+                None => Gateway::Prepare {
+                    device_id,
+                    configuration: inputs.configurations.get(&device_id).copied(),
+                },
                 #[cfg(target_os = "macos")]
                 None => continue,
             },
@@ -451,17 +468,13 @@ impl Sharing {
                             read: Instant::now(),
                             network: Network::read(&mut resolver)?,
                             interfaces: topology::ncm_interfaces()?,
+                            #[cfg(target_os = "linux")]
+                            configurations: super::linux::usb_configurations()?,
                         },
                     };
                     let current = inputs.insert(current);
                     due = Some(current.read + REFRESH);
-                    reconcile(
-                        gateways,
-                        &targets,
-                        &current.network,
-                        &current.interfaces,
-                        &self.changes,
-                    )
+                    reconcile(gateways, current, &self.changes)
                 })()
             };
             let before = (state.problem.take(), std::mem::take(&mut state.ports));

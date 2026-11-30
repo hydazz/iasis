@@ -12,6 +12,7 @@
 		1A5100272F00000000A0E012 /* iasis-gateway in Embed Host Tools */ = {isa = PBXBuildFile; fileRef = 1A5100282F00000000A0E012 /* iasis-gateway */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		1A51002B2F00000000A0E012 /* NOTICES.txt in Resources */ = {isa = PBXBuildFile; fileRef = 1A51002C2F00000000A0E012 /* NOTICES.txt */; };
 		1A51002E2F00000000A0E012 /* com.hydaz.Iasis.agent.plist in Embed Launch Agent */ = {isa = PBXBuildFile; fileRef = 1A51002D2F00000000A0E012 /* com.hydaz.Iasis.agent.plist */; };
+		1A5100312F00000000A0E012 /* com.hydaz.Iasis.network.plist in Embed Launch Daemon */ = {isa = PBXBuildFile; fileRef = 1A5100302F00000000A0E012 /* com.hydaz.Iasis.network.plist */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -47,6 +48,16 @@
 			name = "Embed Launch Agent";
 			runOnlyForDeploymentPostprocessing = 1;
 		};
+		1A5100322F00000000A0E012 /* Embed Launch Daemon */ = {
+			isa = PBXCopyFilesBuildPhase;
+			dstPath = Contents/Library/LaunchDaemons;
+			dstSubfolder = Wrapper;
+			files = (
+				1A5100312F00000000A0E012 /* com.hydaz.Iasis.network.plist in Embed Launch Daemon */,
+			);
+			name = "Embed Launch Daemon";
+			runOnlyForDeploymentPostprocessing = 1;
+		};
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
@@ -58,6 +69,7 @@
 		1A5100282F00000000A0E012 /* iasis-gateway */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; name = "iasis-gateway"; path = "../../target/release/iasis-gateway"; sourceTree = SOURCE_ROOT; };
 		1A51002C2F00000000A0E012 /* NOTICES.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = NOTICES.txt; path = ../../crates/iasis/NOTICES.txt; sourceTree = SOURCE_ROOT; };
 		1A51002D2F00000000A0E012 /* com.hydaz.Iasis.agent.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = com.hydaz.Iasis.agent.plist; sourceTree = "<group>"; };
+		1A5100302F00000000A0E012 /* com.hydaz.Iasis.network.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = com.hydaz.Iasis.network.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -103,6 +115,7 @@
 			children = (
 				1A5100052F00000000A0E012 /* Version.xcconfig */,
 				1A51002D2F00000000A0E012 /* com.hydaz.Iasis.agent.plist */,
+				1A5100302F00000000A0E012 /* com.hydaz.Iasis.network.plist */,
 			);
 			path = Config;
 			sourceTree = "<group>";
@@ -139,6 +152,7 @@
 				1A5100102F00000000A0E012 /* Resources */,
 				1A5100242F00000000A0E012 /* Embed Host Tools */,
 				1A51002F2F00000000A0E012 /* Embed Launch Agent */,
+				1A5100322F00000000A0E012 /* Embed Launch Daemon */,
 			);
 			buildRules = (
 			);
@@ -389,7 +403,7 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				INFOPLIST_KEY_LSUIElement = YES;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
-				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Iasis shares this Mac's internet connection with devices over USB to help them activate.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Devices connected over USB can use Iasis to reach servers on your local network.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -427,7 +441,7 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				INFOPLIST_KEY_LSUIElement = YES;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
-				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Iasis shares this Mac's internet connection with devices over USB to help them activate.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Devices connected over USB can use Iasis to reach servers on your local network.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
