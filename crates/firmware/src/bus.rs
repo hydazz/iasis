@@ -10,7 +10,7 @@ use embassy_time::{Duration, Instant, Timer, with_timeout};
 use iasis_firmware::power::Inputs;
 use iasis_protocol::{I2cFailure, I2cOperation, PortError, Status};
 
-use crate::{board::Controls, brick::Brick, outputs::Outputs};
+use crate::{board::Controls, brick::Brick, log::log, outputs::Outputs};
 
 /// The expander, shift registers and mux share one I²C lock.
 pub struct Io {
@@ -39,16 +39,13 @@ impl Io {
 
     pub async fn sample(&mut self, status: &mut Status) {
         let bus = &mut self.bus;
-        let before = self.inputs.take();
+        self.inputs = None;
         self.brick.forget(status);
         status.upstream_fusb_device_id = None;
         let mut contract = None;
         status.i2c_root_fault = bus.select(None).await.is_err();
         if !status.i2c_root_fault {
             self.inputs = bus.register(0x20, 0).await.ok().map(Inputs);
-            if self.inputs != before {
-                defmt::info!("expander inputs {=?}", self.inputs.map(|inputs| inputs.0));
-            }
             status.i2c_root_fault |= self.inputs.is_none();
             if bus.select(Some(5)).await.is_ok() {
                 status.upstream_fusb_device_id = bus.register(0x22, 1).await.ok();
@@ -171,10 +168,6 @@ impl Bus {
             Controller::Abandoned { read } => {
                 // Cancellation leaves the channel usable. An interrupted mux write leaves
                 // the selection unknown.
-                defmt::debug!(
-                    "I2C settling a dropped {=str}",
-                    if read { "read" } else { "write" }
-                );
                 settle(read).await;
                 self.restart();
                 self.controller = Controller::Ready;
@@ -184,13 +177,10 @@ impl Bus {
         self.stopped.map_or(Ok(()), Err)
     }
 
-    /// Isolate every branch that could have been connected when the transfer stalled.
+    /// Isolate every branch that could have been connected when the transfer stalled. The
+    /// error names them.
     async fn timeout(&mut self, error: PortError) {
-        defmt::warn!(
-            "I2C timeout {} on channel mask {=u8:#04x}",
-            error,
-            self.exposed
-        );
+        log!(Warning, "{error}; isolating those mux channels");
         self.timeouts = self.timeouts.saturating_add(1);
         self.selected = None;
         self.isolated |= self.exposed;
@@ -214,9 +204,9 @@ impl Bus {
         .await;
         if matches!(probe, Ok(Ok(()))) && self.stopped.take().is_some() {
             self.recoveries = self.recoveries.saturating_add(1);
-            defmt::info!("I2C root recovered");
+            log!(Info, "I2C mux answers again after its reset");
         } else if self.stopped.is_some() {
-            defmt::error!("I2C root stopped");
+            log!(Error, "I2C mux doesn't answer after its reset");
         }
         self.controller = Controller::Ready;
     }

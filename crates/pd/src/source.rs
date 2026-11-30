@@ -282,9 +282,18 @@ pub enum Refusal {
 impl Refusal {
     pub fn text(self) -> &'static str {
         match self {
-            Self::Invalid(_) => "invalid",
-            Self::Unfunded => "unfunded",
-            Self::Restoring => "restoring",
+            Self::Invalid(RequestError::ObjectPosition) => "it names a PDO that isn't offered",
+            Self::Invalid(RequestError::OperatingCurrentExceeded) => {
+                "its operating current is more than the PDO offers"
+            }
+            Self::Invalid(RequestError::MaximumCurrentExceeded) => {
+                "its maximum current is more than the PDO offers"
+            }
+            Self::Invalid(RequestError::MaximumBelowOperating) => {
+                "its maximum current is below its operating current"
+            }
+            Self::Unfunded => "the supply can't cover it",
+            Self::Restoring => "it would change the voltage during a restore",
         }
     }
 }

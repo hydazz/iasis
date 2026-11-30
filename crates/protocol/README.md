@@ -4,7 +4,7 @@ Host tools read hub status and control the target ports through the RP2354's USB
 
 ## Open a Hub
 
-The management device uses the development IDs `1209:0001`. Its USB serial number is the RP2354 chip ID. Send vendor control transfers on endpoint 0 with recipient `Interface`, `wIndex = 0` and `wValue = VERSION`. When a request carries data, the payload is a single postcard message of up to 1408 bytes.
+The management device uses the development IDs `1209:0001`. Its USB serial number is the RP2354 chip ID. Send vendor control transfers on endpoint 0 with recipient `Interface`, `wIndex = 0` and `wValue = VERSION`. Requests with a payload use a single postcard message of up to 1408 bytes, except for the log format below.
 
 | Request                            | Direction | Payload       |
 | ---------------------------------- | --------- | ------------- |
@@ -15,10 +15,11 @@ The management device uses the development IDs `1209:0001`. Its USB serial numbe
 | 6, report targets                  | OUT       | `HostReport`  |
 | 7, arm an erase or end the session | OUT       | `HostControl` |
 | 8, change a setting                | OUT       | `Setting`     |
+| 9, [read the log](#read-the-log)   | IN        | Log entries   |
 
-Read `Info` first. It gives the firmware version, its 20-byte GNU build ID, the hub name and the protocol version. Requests 1 and 3 accept any version so a client can identify and update a hub. Append new `Info` fields at the end and use `Info::decode` to read the known prefix. All other messages require an exact version match and consume the entire payload. A wire schema change updates `VERSION` automatically. Bump `REVISION` for a change of meaning, such as a change of units.
+Read `Info` first. It gives the firmware version, its 20-byte GNU build ID, the hub name and the protocol version. Requests 1 and 3 accept any protocol version. Request 9 uses `wValue` for the log position. Append new `Info` fields at the end and use `Info::decode` to read the known prefix. All other messages require an exact version match and consume the entire payload. A wire schema change updates `VERSION` automatically. Bump `REVISION` for a change of meaning, such as a change of units.
 
-On macOS and Linux, clients can read `Info` and `Status` and hold a host session without claiming interface 0. Claim it for port commands, settings and updates.
+On macOS and Linux, reading `Info`, `Status` or the log requires no claim on interface 0. The same applies to holding a host session. Claim it for port commands, settings and updates.
 
 ## Read Status
 
@@ -29,6 +30,26 @@ A change of state advances `Status.revision`, a wrapping `u32`. One client can c
 The hub's `supply` is the preferred path for a new target. A port's `supply` is its actual path. `charging_budget_mw` is the budget left for charging after the shared host-powered ports have been accounted for. `allocated_mw` includes voltage tolerance. Connector and input voltages are estimates from the board's dividers. Thermistors report raw ADC counts. Missing samples are `None`.
 
 On a trip, `fault_sample` keeps the first fault's uptime, connector voltage, protection inputs and active and pending contracts. Cleanup failures leave that sample intact. The port clears it on successful attachment, re-enabling or release from a fault hold.
+
+## Read the Log
+
+Request 9 reads the hub's 64 KiB RAM log. Reads leave the log intact, so multiple clients can follow it independently. Request at least 228 bytes for the header and the longest entry. Shorter requests stall. Firmware without log support stalls request 9.
+
+Set `wValue` to the low 16 bits of the byte position since boot. The reply starts with a fixed little-endian header.
+
+| Bytes | Field       | What It Gives                                                                         |
+| ----- | ----------- | ------------------------------------------------------------------------------------- |
+| 0–3   | `boot`      | A random ID for this start. Compare positions and uptimes only within a boot.         |
+| 4–11  | `oldest`    | Position of the oldest entry the hub has                                              |
+| 12–19 | `start`     | Position of the first entry in this reply                                             |
+| 20–27 | `uptime_us` | Hub uptime when it prepared the reply, in microseconds. Use it to set entries' times. |
+
+1. Start at position 0. On the first reply or a change of `boot`, use `oldest` as the next position.
+2. Within the same boot, resume at the end of the last entry read. If that position is below `oldest`, record the gap and resume at `oldest`.
+3. Check the full `start` before consuming entries. Positions 64 KiB apart have the same `wValue`. If `start` differs from the expected position, request that position again.
+4. Advance by the number of entry bytes consumed. An empty payload after the header means you've caught up.
+
+Each entry is a newline-terminated ASCII line containing uptime in microseconds, a level (`E` for error, `W` for warning or `I` for info) and a message. Display the message as written. Its wording can change between releases.
 
 ## Send a Command
 

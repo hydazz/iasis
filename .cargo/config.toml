@@ -1,9 +1,7 @@
 [target."thumbv8m.main-none-eabihf"]
-rustflags = ["-C", "link-arg=--nmagic", "-C", "link-arg=-Tlink.x", "-C", "link-arg=-Tdefmt.x"]
+rustflags = ["-C", "link-arg=--nmagic", "-C", "link-arg=-Tlink.x"]
 
 [env]
 MACOSX_DEPLOYMENT_TARGET = { value = "26.0", force = true }
-DEFMT_LOG = "info"
-DEFMT_RTT_BUFFER_SIZE = "4096"
 # Use the system libpcap on macOS.
 LIBPCAP_NO_PKG_CONFIG = "1"
