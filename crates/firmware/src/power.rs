@@ -96,8 +96,9 @@ pub fn brick_input_fault(asserted: bool, bus_mv: Option<u16>) -> bool {
 }
 
 impl HostLimit {
+    /// Bus power for the tier through the 5.16 V logic rail and its 92.4% buck.
     fn cost_mw(self) -> u32 {
-        (u32::from(self.upper_ma) * 5350).div_ceil(1000)
+        (u32::from(self.upper_ma) * 5164).div_ceil(924)
     }
 }
 
@@ -164,7 +165,7 @@ fn presence_limit(allowance_ma: u16, brick_mw: u32) -> Option<HostLimit> {
 pub struct Allocation {
     pub tier: Option<HostLimit>,
     pub shares: [Grant; 5],
-    /// Connector power left for the stages after reserving presence.
+    /// Bus power left for the stages after reserving presence.
     pub stage_mw: u32,
 }
 
@@ -530,8 +531,9 @@ mod tests {
     #[test]
     fn the_brick_and_host_both_have_to_cover_the_tier() {
         assert_eq!(presence_limit(3000, 0), None);
-        assert_eq!(presence_limit(3000, 3000).unwrap().upper_ma, 550);
-        assert_eq!(presence_limit(3000, 8000).unwrap().upper_ma, 1450);
+        assert_eq!(presence_limit(3000, 3073).unwrap().upper_ma, 170);
+        assert_eq!(presence_limit(3000, 3074).unwrap().upper_ma, 550);
+        assert_eq!(presence_limit(3000, 8104).unwrap().upper_ma, 1450);
         assert_eq!(presence_limit(3000, 11_000).unwrap().upper_ma, 1890);
         assert_eq!(presence_limit(1500, 11_000).unwrap().upper_ma, 550);
         assert_eq!(presence_limit(0, 11_000), None);

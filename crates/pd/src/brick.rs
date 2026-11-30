@@ -40,6 +40,13 @@ impl Gear {
         FIXED_MV[usize::from(self.selector)]
     }
 
+    /// Voltage the gear is budgeted to hold at the input connector at its full current: 3%
+    /// under the PDO for the supply's regulation and the cable drop.
+    fn input_mv(self) -> u32 {
+        u32::from(self.pdo_mv) * 97 / 100
+    }
+
+    /// The gear's budget voltage while the bus reads inside its window.
     pub fn budget_mv(self, measured_mv: u32) -> Option<u32> {
         let source = supply_window(self.pdo_mv);
         // The ADC is downstream of the input cable and board. Allow 750 mV cable drop plus
@@ -47,9 +54,7 @@ impl Gear {
         let board_drop_mv = (u32::from(self.current_50ma) * 50 * 60).div_ceil(1000);
         let low = (source.start() - 750 - board_drop_mv).max(u32::from(MIN_BUS_MV));
         let high = (*source.end()).min(*supply_window(MAX_BRICK_MV).end());
-        (low..=high)
-            .contains(&measured_mv)
-            .then(|| u32::from(self.pdo_mv) * 95 / 100)
+        (low..=high).contains(&measured_mv).then(|| self.input_mv())
     }
 
     /// The Source must limit its offers to the attached cable (PD §8.6.1.2.2).
@@ -128,8 +133,7 @@ impl Capabilities {
         let mut budget = None;
         for gear in self.gears[1..].iter().flatten() {
             let ma = gear.current_50ma(current)?;
-            let mv = u32::from(gear.pdo_mv) * 95 / 100;
-            let mw = crate::power::charging_budget_mw(mv as u16, ma, false);
+            let mw = crate::power::charging_budget_mw(gear.input_mv() as u16, ma, false);
             budget = Some(budget.unwrap_or(u32::MAX).min(mw));
         }
         budget
@@ -262,11 +266,11 @@ mod tests {
         assert!(!caps.unconstrained);
         let gear = caps.best().unwrap();
         assert_eq!(gear.nominal_mv(), 20_000);
-        assert_eq!(gear.budget_mv(20_280), Some(19_285));
-        assert_eq!(gear.budget_mv(19_770), Some(19_285));
-        assert_eq!(gear.budget_mv(21_500), Some(19_285));
+        assert_eq!(gear.budget_mv(20_280), Some(19_691));
+        assert_eq!(gear.budget_mv(19_770), Some(19_691));
+        assert_eq!(gear.budget_mv(21_500), Some(19_691));
         assert_eq!(gear.budget_mv(21_501), None);
-        assert_eq!(gear.budget_mv(17_753), Some(19_285));
+        assert_eq!(gear.budget_mv(17_753), Some(19_691));
         assert_eq!(gear.budget_mv(17_752), None);
         assert_eq!(gear.current_50ma(100), Some(94));
         assert_eq!(gear.current_50ma(60), Some(60));
@@ -298,7 +302,7 @@ mod tests {
         assert_eq!(selection.select(&caps, None, 600, true), Action::Wait);
         assert_eq!(
             caps.presence_budget_mw(30),
-            Some(crate::power::charging_budget_mw(8550, 30, false))
+            Some(crate::power::charging_budget_mw(8730, 30, false))
         );
         assert_eq!(caps.presence_budget_mw(0), None);
         assert_eq!(

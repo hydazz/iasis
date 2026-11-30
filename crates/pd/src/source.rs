@@ -10,6 +10,16 @@ use usbpd::protocol_layer::message::data::{
 
 const RAILS_MV: [u16; 4] = [5000, 9000, 15_000, 20_000];
 
+/// Loss between the bus and the connector as a series resistance. The bench measured about
+/// I² × 0.16 Ω through the stage and output path on every rail.
+const PATH_MOHM: u64 = 160;
+
+/// Converter setpoint for a nominal rail. 5 V is set 100 mV high for the drop to the
+/// connector.
+pub const fn setpoint_mv(mv: u16) -> u16 {
+    if mv == 5000 { 5100 } else { mv }
+}
+
 /// Write an operating current without rounding or trailing zeros.
 pub fn write_current(out: &mut impl core::fmt::Write, ma: u16) -> core::fmt::Result {
     if (1..1000).contains(&ma) {
@@ -41,13 +51,13 @@ impl Contract {
         limit_ma: 900,
     };
 
-    /// Budget for the upper voltage tolerance on every rail. At 5 V the upper bound is 5.35
-    /// V and the port limit is 3 A.
+    /// Bus power the contract can draw: the converter's setpoint at the current limit plus
+    /// the stage and output path loss.
     pub fn cost_mw(self) -> u32 {
-        let nominal_mw = (u32::from(self.millivolts) * u32::from(self.limit_ma)).div_ceil(1000);
-        (nominal_mw * 105)
-            .max(nominal_mw.min(15_000) * 107)
-            .div_ceil(100)
+        let ma = u64::from(self.limit_ma);
+        let output_uw = u64::from(setpoint_mv(self.millivolts)) * ma;
+        let loss_uw = PATH_MOHM * ma * ma / 1000;
+        (output_uw + loss_uw).div_ceil(1000) as u32
     }
 
     pub fn permitted(self, budget_mw: u32, input_mv: u16) -> bool {
@@ -137,8 +147,7 @@ impl Offers {
         SourceCapabilities::new_with_pdos(pdos)
     }
 
-    /// Largest contract the sink can request from this advertisement, including voltage
-    /// tolerance.
+    /// Cost of the largest contract the sink can request from this advertisement.
     pub fn cost_mw(&self) -> u32 {
         self.iter()
             .map(|supply| {
@@ -172,37 +181,52 @@ impl Offers {
     }
 }
 
-/// A port shares one power allocation across its supported voltages (USB PD 3.2 §3.2.4,
-/// Table 3.2). Keep the highest rail's offer strictly above the others so rounding cannot
-/// move a sink to a lower voltage at the same budget.
+/// Largest 10 mA step on the rail, up to 3 A, whose contract the budget funds.
+fn funded_ma(mv: u16, budget_mw: u32) -> u16 {
+    let funded = |steps: u16| {
+        let ma = steps * 10;
+        let contract = Contract {
+            millivolts: mv,
+            operating_ma: ma,
+            limit_ma: ma,
+        };
+        contract.cost_mw() <= budget_mw
+    };
+    let (mut low, mut high) = (0_u16, 300);
+    while low < high {
+        let mid = low + (high - low).div_ceil(2);
+        if funded(mid) {
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
+    }
+    low * 10
+}
+
+/// A port shares one allocation across its supported voltages. Each rail offers the most
+/// current the allocation funds. Keep the highest rail's offer strictly above the others in
+/// nominal power so rounding cannot move a sink to a lower voltage at the same budget.
 pub fn fixed_offers(budget_mw: u32, input_mv: u16, unconstrained: bool) -> Offers {
     if !Contract::USB_DEFAULT.permitted(budget_mw, input_mv) {
         return Offers::default();
     }
-    // USB PD 3.2 Table 3.3 shows how to round a shared allocation to each rail's 10 mA
-    // step.
-    let tolerance = if budget_mw < 15_000 * 107 / 100 {
-        107
-    } else {
-        105
-    };
-    let pdp_mw = budget_mw.saturating_mul(100) / tolerance;
-    let rail_ma = |mv: u16, mw: u32| (mw / (u32::from(mv) / 1000)).min(3000) / 10 * 10;
     let supported = |mv: u16| supports_voltage(mv, input_mv);
     let Some(highest) = RAILS_MV.into_iter().rev().find(|&mv| supported(mv)) else {
         return Offers::default();
     };
-    let ceiling_mw = u32::from(highest) / 1000 * rail_ma(highest, pdp_mw);
+    let ceiling_mw = u32::from(highest) / 1000 * u32::from(funded_ma(highest, budget_mw));
     let mut offers = Offers::default();
     for (i, mv) in RAILS_MV.into_iter().enumerate() {
         if !supported(mv) {
             break;
         }
-        let mut ma = rail_ma(mv, pdp_mw);
+        let mut ma = funded_ma(mv, budget_mw);
         if mv != highest && ceiling_mw > 0 {
-            ma = ma.min(rail_ma(mv, ceiling_mw - 1));
+            let below = (ceiling_mw - 1) / (u32::from(mv) / 1000) / 10 * 10;
+            ma = ma.min(below.min(3000) as u16);
         }
-        offers.0[i] = Some(fixed(mv, ma as u16));
+        offers.0[i] = Some(fixed(mv, ma));
     }
     offers.0[0] = offers.0[0].map(|first| {
         first
@@ -212,8 +236,8 @@ pub fn fixed_offers(budget_mw: u32, input_mv: u16, unconstrained: bool) -> Offer
     offers
 }
 
-/// Find the smallest budget whose rounded offer still covers this contract on its selected
-/// rail.
+/// Find the smallest budget whose offer still covers this contract on its selected rail. A
+/// lower rail can need more than the contract's cost to stay below the highest rail's offer.
 pub(crate) fn holding_mw(contract: Contract, input_mv: u16) -> u32 {
     let holds = |budget_mw| {
         fixed_offers(budget_mw, input_mv, false)
@@ -360,6 +384,11 @@ pub fn fixed_contract(
 mod tests {
     use super::*;
 
+    /// Budget voltage of a 20 V gear.
+    const INPUT_MV: u16 = 19_400;
+    /// Budget voltage of a 9 V gear.
+    const LOW_INPUT_MV: u16 = 8730;
+
     fn request(position: u32, operating_ma: u32, maximum_ma: u32) -> FixedVariableSupply {
         FixedVariableSupply((position << 28) | ((operating_ma / 10) << 10) | (maximum_ma / 10))
     }
@@ -406,25 +435,44 @@ mod tests {
     }
 
     #[test]
-    fn qualified_rails_share_the_present_pdp_even_below_fifteen_watts() {
-        // The 20 W example for a port rated above 45 W in USB PD 3.2 Table 3.3.
-        let shared = fixed_offers(21_000, 19_000, false);
-        assert_eq!(amps(shared), [3000, 2220, 1330, 1000]);
-        // At 12 W, rounding each rail independently would tie the 5 V and 15 V offers with
-        // 20 V.
-        let low = fixed_offers(12_840, 19_000, false);
-        assert_eq!(amps(low), [2390, 1330, 790, 600]);
-        assert_eq!(amps(fixed_offers(12_840, 8550, false)), [2390, 1330, 0, 0]);
+    fn a_contract_costs_its_setpoint_power_and_the_path_loss() {
+        assert_eq!(RAILS_MV.map(setpoint_mv), [5100, 9000, 15_000, 20_000]);
+        // The TPS55288 reference is 0.8 V + code × 20 mV.
+        assert_eq!(
+            RAILS_MV.map(|mv| (setpoint_mv(mv) - 800) / 20),
+            [215, 410, 710, 960]
+        );
+        assert_eq!(contract(5000, 3000).cost_mw(), 16_740);
+        assert_eq!(contract(20_000, 3000).cost_mw(), 61_440);
+        assert_eq!(contract(20_000, 850).cost_mw(), 17_116);
+        assert_eq!(Contract::USB_DEFAULT.cost_mw(), 4720);
+        assert_eq!(max_port_cost_mw(INPUT_MV), 61_440);
+        assert_eq!(max_port_cost_mw(LOW_INPUT_MV), 28_440);
+        assert_eq!(max_port_cost_mw(5000), 0);
+    }
+
+    #[test]
+    fn qualified_rails_share_one_budget_and_lower_rails_lose_more_of_it() {
+        // The budget for 20 V 1 A. The other rails carry more current through the same path.
+        let shared = fixed_offers(contract(20_000, 1000).cost_mw(), INPUT_MV, false);
+        assert_eq!(amps(shared), [3000, 2150, 1320, 1000]);
+        // The budget funds 15 V 400 mA, which would tie with 20 V 300 mA.
+        assert!(contract(15_000, 400).permitted(6030, INPUT_MV));
+        let tied = fixed_offers(6030, INPUT_MV, false);
+        assert_eq!(amps(tied), [1140, 660, 390, 300]);
+        assert_eq!(
+            amps(fixed_offers(6030, LOW_INPUT_MV, false)),
+            [1140, 660, 0, 0]
+        );
         assert_eq!(fixed_offers(63_000, 5000, false), Offers::default());
-        assert_eq!(amps(fixed_offers(u32::MAX, 19_000, false)), [3000; 4]);
+        assert_eq!(amps(fixed_offers(u32::MAX, INPUT_MV, false)), [3000; 4]);
 
         let floor = Contract::USB_DEFAULT.cost_mw();
-        assert_eq!(floor, 4815);
         assert_eq!(
-            amps(fixed_offers(floor, 19_000, false)),
-            [870, 480, 290, 220]
+            amps(fixed_offers(floor, INPUT_MV, false)),
+            [900, 510, 300, 230]
         );
-        assert_eq!(fixed_offers(floor - 1, 19_000, false), Offers::default());
+        assert_eq!(fixed_offers(floor - 1, INPUT_MV, false), Offers::default());
     }
 
     #[test]
@@ -432,20 +480,22 @@ mod tests {
         let watts = |supply: FixedSupply| {
             u32::from(supply.raw_voltage()) * 50 * u32::from(supply.raw_max_current()) * 10
         };
-        for budget in Contract::USB_DEFAULT.cost_mw()..=63_000 {
-            let objects = fixed_offers(budget, 19_000, false);
+        for budget in Contract::USB_DEFAULT.cost_mw()..=max_port_cost_mw(INPUT_MV) + 1000 {
+            let objects = fixed_offers(budget, INPUT_MV, false);
             let top = objects.get(4).unwrap();
             for (i, mv) in RAILS_MV.into_iter().enumerate() {
                 let supply = objects.get(i as u8 + 1).unwrap();
                 let ma = u32::from(supply.raw_max_current()) * 10;
                 let rdo = request(i as u32 + 1, ma, ma);
                 let selected = fixed_contract(&objects, rdo).unwrap();
-                assert!(selected.permitted(budget, 19_000));
-                let (_, upper_mv) = voltage_window(mv);
-                assert!(ma * u32::from(upper_mv) <= budget * 1000);
-                if mv != 20_000 {
+                assert!(selected.permitted(budget, INPUT_MV));
+                // Another 10 mA is past the port limit, unfunded or level with the top rail.
+                let unfunded = contract(mv, ma as u16 + 10).cost_mw() > budget;
+                if mv == 20_000 {
+                    assert!(ma == 3000 || unfunded);
+                } else {
                     assert!(watts(supply) < watts(top));
-                    assert!(ma == 3000 || (ma + 10) * u32::from(mv) >= watts(top));
+                    assert!(ma == 3000 || unfunded || (ma + 10) * u32::from(mv) >= watts(top));
                 }
             }
         }
@@ -455,24 +505,24 @@ mod tests {
     fn a_restore_keeps_its_advertisement_while_its_contract_is_funded() {
         let brick = |budget_mw| Funding::Brick {
             budget_mw,
-            input_mv: 19_000,
+            input_mv: INPUT_MV,
         };
-        let offered = fixed_offers(63_000, 19_000, true);
+        let offered = fixed_offers(max_port_cost_mw(INPUT_MV), INPUT_MV, true);
         let held = contract(20_000, 1500);
         // A smaller budget still covers the active restore contract even though the old
         // advertisement includes unfunded 3 A offers.
-        let shrunk = fixed_offers(held.cost_mw(), 19_000, true);
+        let shrunk = fixed_offers(held.cost_mw(), INPUT_MV, true);
         assert_eq!(
             advertisement(shrunk, offered, Some(held), brick(held.cost_mw())),
             offered
         );
-        let full = fixed_offers(u32::MAX, 19_000, true);
+        let full = fixed_offers(u32::MAX, INPUT_MV, true);
         assert_eq!(
             advertisement(full, offered, Some(held), brick(u32::MAX)),
             offered
         );
         let less = held.cost_mw() - 1;
-        let lower = fixed_offers(less, 19_000, true);
+        let lower = fixed_offers(less, INPUT_MV, true);
         assert_eq!(
             advertisement(lower, offered, Some(held), brick(less)),
             lower
@@ -487,19 +537,19 @@ mod tests {
         );
         let low_input = Funding::Brick {
             budget_mw: u32::MAX,
-            input_mv: 8550,
+            input_mv: LOW_INPUT_MV,
         };
-        let nine = fixed_offers(u32::MAX, 8550, true);
+        let nine = fixed_offers(u32::MAX, LOW_INPUT_MV, true);
         assert_eq!(advertisement(nine, offered, Some(held), low_input), nine);
     }
 
     #[test]
     fn a_request_against_an_earlier_advertisement_is_judged_by_the_present_funding() {
-        let offered = fixed_offers(63_000, 19_000, false);
+        let offered = fixed_offers(max_port_cost_mw(INPUT_MV), INPUT_MV, false);
         let held = contract(20_000, 1500);
         let funding = Funding::Brick {
             budget_mw: held.cost_mw(),
-            input_mv: 19_000,
+            input_mv: INPUT_MV,
         };
         assert_eq!(
             evaluate(&offered, request(4, 1500, 1500), funding, None),
@@ -535,11 +585,12 @@ mod tests {
 
     #[test]
     fn a_connected_sink_sees_capacity_released_by_its_peers() {
-        let floor = fixed_offers(Contract::USB_DEFAULT.cost_mw(), 19_000, false);
-        let full = fixed_offers(70_443, 19_000, false);
+        let pool = crate::power::charging_budget_mw(INPUT_MV, 94, false);
+        let floor = fixed_offers(Contract::USB_DEFAULT.cost_mw(), INPUT_MV, false);
+        let full = fixed_offers(pool, INPUT_MV, false);
         let funding = Funding::Brick {
-            budget_mw: 70_443,
-            input_mv: 19_000,
+            budget_mw: pool,
+            input_mv: INPUT_MV,
         };
         assert_eq!(advertisement(full, floor, None, funding), full);
     }
@@ -550,12 +601,12 @@ mod tests {
             for ma in (0..=3000).step_by(10) {
                 let held = contract(mv, ma);
                 let floor = held.cost_mw().max(Contract::USB_DEFAULT.cost_mw());
-                let holding = holding_mw(held, 19_000);
+                let holding = holding_mw(held, INPUT_MV);
                 let rdo = request(i as u32 + 1, u32::from(ma), u32::from(ma));
-                let objects = fixed_offers(holding, 19_000, false);
+                let objects = fixed_offers(holding, INPUT_MV, false);
                 assert_eq!(fixed_contract(&objects, rdo), Ok(held));
                 assert!(
-                    fixed_contract(&fixed_offers(holding - 1, 19_000, false), rdo).is_err()
+                    fixed_contract(&fixed_offers(holding - 1, INPUT_MV, false), rdo).is_err()
                         || holding == floor
                 );
                 if mv == 20_000 {
@@ -571,20 +622,20 @@ mod tests {
 
     #[test]
     fn requests_for_absent_offers_are_rejected() {
-        let low_input = fixed_offers(25_000, 8550, false);
+        let low_input = fixed_offers(25_000, LOW_INPUT_MV, false);
         for position in [0, 3, 4, 7] {
             assert_eq!(
                 fixed_contract(&low_input, request(position, 0, 0)),
                 Err(RequestError::ObjectPosition)
             );
         }
-        assert!(!contract(20_000, 1000).permitted(25_000, 8550));
+        assert!(!contract(20_000, 1000).permitted(25_000, LOW_INPUT_MV));
     }
 
     #[test]
     fn capability_mismatch_reports_demand_without_raising_the_limit() {
-        let pdos = fixed_offers(31_500, 20_000, false);
-        assert_eq!(amps(pdos), [3000, 3000, 1990, 1500]);
+        let pdos = fixed_offers(contract(20_000, 1500).cost_mw(), 20_000, false);
+        assert_eq!(amps(pdos), [3000, 3000, 1980, 1500]);
         let reported = fixed_contract(&pdos, mismatch(request(4, 1000, 3000))).unwrap();
         assert_eq!((reported.operating_ma, reported.limit_ma), (1000, 1500));
         assert_eq!(
