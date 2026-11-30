@@ -29,7 +29,7 @@ A change of state advances `Status.revision`, a wrapping `u32`. One client can c
 
 The hub's `supply` is the preferred path for a new target. A port's `supply` is its actual path. `charging_budget_mw` is the budget left for charging after the shared host-powered ports have been accounted for. `allocated_mw` includes the loss between the charging input and the connector. Connector and input voltages are estimates from the board's dividers. Thermistors report raw ADC counts. Missing samples are `None`.
 
-The `power` pin in `faults` can pulse without a fault.
+`host_power_short` stays set while ports wait for host power or retry after an overload. A waiting port reports `WaitingPower` without a port error. The `power` pin in `faults` can pulse without a fault.
 
 On a trip, `fault_sample` keeps the first fault's uptime, connector voltage, protection inputs and active and pending contracts. Cleanup failures leave that sample intact. The port clears it on successful attachment, re-enabling or release from a fault hold.
 

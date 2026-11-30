@@ -110,7 +110,8 @@ fn describe(report: &mut String, hub: &HubNow) -> fmt::Result {
     )?;
     writeln!(
         report,
-        "  host: Rp {}, current limit {} A, eFuse fault pin {} ({} assertions since boot)",
+        "  host: Rp {}, current limit {} A, eFuse fault pin {} ({} assertions since boot), \
+         power short: {}",
         HostRp(status.host_allowance_ma),
         Milli(status.host_limit_ma.into()),
         if status.host_limiter_fault {
@@ -118,7 +119,8 @@ fn describe(report: &mut String, hub: &HubNow) -> fmt::Result {
         } else {
             "clear"
         },
-        status.host_limiter_assertions
+        status.host_limiter_assertions,
+        yes(status.host_power_short)
     )?;
     writeln!(
         report,

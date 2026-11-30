@@ -135,7 +135,7 @@ struct Note: Equatable {
         case .continueOnDevice:
             self.init("Continue on Device", detail: run?.steps.first { $0.state == .onDevice }?.error)
         case .waitingForPower:
-            self.init("Waiting for Power", detail: "The hub can't power this port yet. Check the power supply and how much power the other ports are using.")
+            self.init("Waiting for Power", detail: "Disconnect some devices or give the hub more power. If a supply is already connected, use one with a higher power rating.")
         case .unlock:
             self.init("Unlock to Identify Device")
         case .notDfuPort:
