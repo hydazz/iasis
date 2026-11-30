@@ -377,7 +377,7 @@ fn details(status: &Status, port: &PortStatus) -> [String<32>; 2] {
             lines[1].push_str(error.text()).unwrap();
         } else if status.supply == Supply::Brick {
             lines[1].push_str("Charging power in use").unwrap();
-        } else if status.host_allowance_ma == 0 {
+        } else if status.host_allowance_ma == 0 || status.host_power_short {
             lines[1].push_str("Connect power supply").unwrap();
         } else {
             write!(lines[1], "Host offers {}mA", status.host_allowance_ma).unwrap();
@@ -473,6 +473,8 @@ fn overview(status: &Status) -> String<32> {
             let minutes = seconds.saturating_add(30) / 60;
             write!(line, "About {minutes} min left").unwrap();
         }
+    } else if status.supply == Supply::HostPresence && status.host_power_short {
+        line.push_str("Connect power supply").unwrap();
     } else if status.supply == Supply::Brick {
         if let Some(mv) = status.bus_mv {
             write!(line, "{}.{}V  ", mv / 1000, mv % 1000 / 100).unwrap();
@@ -1346,7 +1348,7 @@ mod tests {
 
     #[test]
     fn waiting_explains_the_budget_without_repeating_selection() {
-        let status = Status {
+        let mut status = Status {
             ports: [PortStatus {
                 enabled: true,
                 state: PortState::WaitingPower,
@@ -1363,6 +1365,18 @@ mod tests {
                 pair("Waiting for power", "Connect power supply")
             );
         }
+
+        // Host power carries some devices but not all of them.
+        status.supply = Supply::HostPresence;
+        status.host_allowance_ma = 1500;
+        status.host_power_short = true;
+        let waiting = pair("Waiting for power", "Connect power supply");
+        assert_eq!(details(&status, &status.ports[0]), waiting);
+        let all = Button::default();
+        let overview = pair("", "Connect power supply");
+        assert_eq!(view(&status, &all, 0).lines, overview);
+        status.supply = Supply::Brick;
+        assert_ne!(view(&status, &all, 0).lines, overview);
     }
 
     #[test]

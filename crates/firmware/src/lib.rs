@@ -10,6 +10,7 @@ pub mod hub;
 pub mod message;
 pub mod panel;
 pub mod power;
+pub mod rail;
 pub mod request;
 pub mod settings;
 pub mod settle;

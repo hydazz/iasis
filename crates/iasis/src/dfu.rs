@@ -26,6 +26,8 @@ pub enum Signal {
     Disabled,
     NoAttachment,
     NoTargetPower,
+    /// The hub's host power limit has no room for this device.
+    HostPowerShort,
     WaitingPower,
     Fault,
     Busy,
@@ -52,6 +54,9 @@ impl Signal {
             Self::NoAttachment => "No device detected on this USB-C port.",
             Self::NoTargetPower => {
                 "To power the target ports, connect a power supply or use a USB-C host offering 1.5 A or 3 A."
+            }
+            Self::HostPowerShort => {
+                "The hub has reached its shared USB power limit. Connect a power supply to the hub or disconnect some devices."
             }
             Self::WaitingPower => {
                 "The hub can't power this port yet. Check the power supply and the load on the other ports."
@@ -188,6 +193,7 @@ impl Assessment {
             | Signal::Disabled
             | Signal::NoAttachment
             | Signal::NoTargetPower
+            | Signal::HostPowerShort
             | Signal::WaitingPower
             | Signal::Busy
             | Signal::Settling
@@ -412,6 +418,8 @@ pub fn assess(
     {
         if status.supply == Supply::Off && status.charging_budget_mw == 0 {
             Signal::NoTargetPower
+        } else if status.supply == Supply::HostPresence && status.host_power_short {
+            Signal::HostPowerShort
         } else {
             Signal::WaitingPower
         }
@@ -830,6 +838,10 @@ mod tests {
         st.supply = Supply::Off;
         st.host_allowance_ma = 500;
         assert_eq!(report(&st, &s, None).signal, Signal::NoTargetPower);
+        st.supply = Supply::HostPresence;
+        st.host_allowance_ma = 1500;
+        st.host_power_short = true;
+        assert_eq!(report(&st, &s, None).signal, Signal::HostPowerShort);
         st.supply = Supply::Brick;
         st.charging_budget_mw = 60_000;
         assert_eq!(report(&st, &s, None).signal, Signal::WaitingPower);

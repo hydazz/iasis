@@ -11,6 +11,7 @@
       "brick_input_fault": false,
       "host_limiter_fault": false,
       "host_limiter_assertions": 0,
+      "host_power_short": false,
       "ports": [
         {
           "vbus_mv": 30037,

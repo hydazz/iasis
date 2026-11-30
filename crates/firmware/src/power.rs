@@ -1,5 +1,7 @@
 //! Board voltage sensing and power allocation between the host and charging input.
 
+use core::ops::RangeInclusive;
+
 use iasis_pd::{
     Contract,
     brick::{MAX_BRICK_MV, MIN_BUS_MV, supply_window},
@@ -29,8 +31,10 @@ pub fn safe_zero(mv: Option<u16>) -> bool {
 }
 
 /// Allow voltage drop through a bus-powered hub on the host path.
+pub const PRESENCE_MV: RangeInclusive<u16> = 4400..=5350;
+
 pub fn safe_presence(mv: Option<u16>) -> bool {
-    mv.is_some_and(|mv| (4400..=5350).contains(&mv))
+    mv.is_some_and(|mv| PRESENCE_MV.contains(&mv))
 }
 
 pub fn brick_overvoltage(bus_mv: Option<u16>) -> bool {

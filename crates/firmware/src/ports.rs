@@ -12,6 +12,7 @@ use embassy_sync::{blocking_mutex::raw::NoopRawMutex, signal::Signal};
 use embassy_time::{Duration, Instant, Timer, with_deadline};
 use iasis_firmware::{
     power,
+    rail::{Change, HostRail, Load, OutOfRange},
     request::Tracker,
     settle::{Settle, Settling},
     vbus::Recorder,
@@ -43,6 +44,7 @@ use usbpd::{
 };
 
 use crate::{
+    board,
     bus::{Io, SharedIo},
     log::{self, log},
     phy::{self, PdPhy, Phy, Tx},
@@ -64,7 +66,6 @@ const SETTLE: Duration = Duration::from_millis(250);
 const STABLE: Duration = Duration::from_millis(10);
 /// tSrcRecover.
 const RECOVER: Duration = Duration::from_millis(700);
-const UNDERVOLTAGE: Duration = Duration::from_millis(20);
 /// Retain the old current limit and its reservation while the sink reduces draw after
 /// PS_RDY.
 const SINK_SETTLE: Duration = Duration::from_millis(500);
@@ -269,6 +270,8 @@ impl Shared {
 
 pub struct Ports {
     ports: [Shared; PORT_COUNT],
+    supply: Cell<Supply>,
+    rail: RefCell<HostRail>,
     input: RefCell<Recorder>,
     captured: Signal<NoopRawMutex, ()>,
     last_offer_update: Cell<Instant>,
@@ -285,6 +288,8 @@ impl Ports {
         }
         Self {
             ports,
+            supply: Cell::default(),
+            rail: RefCell::default(),
             input: RefCell::default(),
             captured: Signal::new(),
             last_offer_update: Cell::new(Instant::MIN),
@@ -324,6 +329,59 @@ impl Ports {
         if pins_before.unwrap_or(clear) != pins {
             log!(Info, port index, "{pins}");
         }
+    }
+
+    /// Judge the rail behind the host-powered ports, after sampling all of them. A port's
+    /// switch opens here, so a busy I²C bus can't keep the rail low. `withdrawn` stops its
+    /// task, then [`Port::waiting`] keeps it off host power.
+    pub fn sample_rail(&self, limiting: bool) {
+        let on = board::host_switches();
+        let loads = core::array::from_fn(|index| {
+            let port = &self.ports[index];
+            let status = port.status.get();
+            Load {
+                on: on[index],
+                present: status.orientation.is_some() || status.state == PortState::Discharging,
+                vbus_mv: port.vbus.get().mv,
+                limited: port.pins.get().is_some_and(|pins| pins.power),
+                restoring: status.restoring(),
+            }
+        });
+        let change = self.rail.borrow_mut().take(now_ms(), limiting, loads);
+        match change {
+            Some(Change::Shed {
+                port: index,
+                rail_mv,
+            }) => {
+                board::open_host_switch(index);
+                let port = &self.ports[index];
+                log!(
+                    Warning,
+                    port index,
+                    "host power cut, host eFuse fault pin asserted with the host rail about {} V",
+                    Milli(rail_mv.into())
+                );
+                // A port that was already stopping has another reason to be off.
+                if port.withdrawn.get() || !port.status.get().enabled {
+                    self.rail.borrow_mut().forget(index);
+                }
+                port.recorder
+                    .borrow_mut()
+                    .capture(Instant::now().as_micros());
+                port.withdrawn.set(true);
+                port.wake.signal(());
+            }
+            Some(Change::Retry(index)) => {
+                log!(Info, port index, "can try host power again");
+                self.ports[index].wake.signal(());
+            }
+            None => {}
+        }
+    }
+
+    /// Host power hasn't carried every device yet.
+    pub fn host_power_short(&self) -> bool {
+        self.rail.borrow().short()
     }
 
     /// Record the charging input's voltage.
@@ -383,6 +441,13 @@ impl Ports {
         input_mv: u16,
         unconstrained: bool,
     ) {
+        if self.supply.replace(supply) != supply {
+            self.rail.borrow_mut().reset();
+            // A port's own grant can stay the same.
+            for port in &self.ports {
+                port.wake.signal(());
+            }
+        }
         for (port, share) in self.ports.iter().zip(shares) {
             let grant = Grant {
                 supply: match share {
@@ -405,7 +470,7 @@ impl Ports {
         }
     }
 
-    /// Flash erasure is safe before any port has entered its attachment debounce.
+    /// Flash erasure is safe while no port is debouncing an attachment or powering one.
     pub fn idle(&self) -> bool {
         self.ports.iter().all(|port| {
             matches!(
@@ -463,6 +528,18 @@ impl Ports {
             } else if !present {
                 port.report.set(None);
             }
+            // The host has stopped reporting this restore.
+            let active =
+                port.status.get().restore.filter(|job| {
+                    matches!(job.phase, RestorePhase::Preparing | RestorePhase::Running)
+                });
+            if let Some(mut job) = active
+                && now >= port.feedback_deadline.get()
+            {
+                job.phase = RestorePhase::Unconfirmed;
+                port.update(|status| status.restore = Some(job));
+                port.wake.signal(());
+            }
             let mut tracker = port.tracker.get();
             tracker.update(&port.snapshot(), now);
             port.tracker.set(tracker);
@@ -480,6 +557,9 @@ impl Ports {
         let port = &self.ports[command.port.index()];
         let mut status = port.status.get();
         status.command_id = command.id;
+        if matches!(command.action, PortAction::Enable | PortAction::Disable) {
+            self.rail.borrow_mut().forget(port.index);
+        }
         status.command_result = match command.action {
             PortAction::Enable => {
                 status.enabled = true;
@@ -521,6 +601,7 @@ impl Ports {
     pub async fn run(&self, io: &SharedIo, index: usize, mut int: Input<'static>) -> ! {
         let port = Port {
             shared: &self.ports[index],
+            rail: &self.rail,
             last_offer_update: &self.last_offer_update,
             io,
             index,
@@ -620,6 +701,7 @@ impl usbpd::timers::Timer for Clock {
 
 struct Port<'a> {
     shared: &'a Shared,
+    rail: &'a RefCell<HostRail>,
     last_offer_update: &'a Cell<Instant>,
     io: &'a SharedIo,
     index: usize,
@@ -683,6 +765,18 @@ impl Port<'_> {
     fn voltage_valid(&self) -> bool {
         let (supply, millivolts) = self.shared.expected.get();
         power::holds(supply, millivolts, self.vbus())
+    }
+
+    /// The shared rail has no room for this port. Charging power doesn't wait for it.
+    fn waiting(&self) -> bool {
+        self.shared.grant.get().supply == Supply::HostPresence
+            && self.rail.borrow().waiting(self.index)
+    }
+
+    /// An overload on the shared rail explains this port's low voltage.
+    fn rail_low(&self) -> bool {
+        self.supply.get() == Supply::HostPresence
+            && self.rail.borrow().explains(now_ms(), self.vbus())
     }
 
     fn transitioning(&self, transition: bool) {
@@ -930,6 +1024,24 @@ impl Port<'_> {
         }
     }
 
+    /// Start an attachment, and the time allowed to identify its device.
+    fn begin(&self, orientation: Orientation) {
+        let generation = self.status().generation.wrapping_add(1);
+        log!(
+            Info,
+            port self.index,
+            "attachment {generation}: Rd on {orientation}"
+        );
+        self.update(|status| {
+            status.orientation = Some(orientation);
+            status.generation = generation;
+            status.attached_ms = now_ms() as u32;
+            status.command_result = CommandResult::Idle;
+            status.state = PortState::Debouncing;
+        });
+        self.publish();
+    }
+
     async fn attachment(&self, int: &mut Input<'static>) -> Result<End, PortError> {
         self.shared.withdrawn.set(false);
         self.leave_debug_dfu.set(false);
@@ -952,22 +1064,9 @@ impl Port<'_> {
 
         // Debounce Rd for tCCDebounce and verify vSafe0V before enabling VBUS.
         self.phy.attach(orientation).await?;
-        let generation = self.status().generation.wrapping_add(1);
-        log!(
-            Info,
-            port self.index,
-            "attachment {generation}: Rd on {orientation}"
-        );
-        self.update(|status| {
-            status.orientation = Some(orientation);
-            status.generation = generation;
-            status.attached_ms = now_ms() as u32;
-            status.command_result = CommandResult::Idle;
-            status.state = PortState::Debouncing;
-        });
-        self.publish();
+        self.begin(orientation);
         let debounced = Instant::now() + CC_DEBOUNCE;
-        let bleed_until = Instant::now() + BLEED;
+        let mut bleed_until = Instant::now() + BLEED;
         let mut stage_step = 0;
         let mut stage_due = Instant::now();
         let mut next = None;
@@ -993,13 +1092,36 @@ impl Port<'_> {
             if !grant.admitted() {
                 continue;
             }
-            let supply = grant.supply;
-            if self.supply.get() == Supply::Off {
-                self.hold(supply, None);
-                self.update(|status| status.supply = supply);
+            if self.waiting() {
+                // Flash can be erased while a port shows as waiting, so it can't be bleeding.
+                if Instant::now() < bleed_until {
+                    sooner(&mut next, bleed_until);
+                } else {
+                    self.update(|status| {
+                        status.state = PortState::WaitingPower;
+                        status.error = None;
+                        status.fault_sample = None;
+                    });
+                }
+                continue;
             }
             if let Some(end) = self.stopping() {
                 return Ok(end);
+            }
+            // The wait can outlast the times to identify a device and to discharge VBUS.
+            if self.status().state == PortState::WaitingPower {
+                self.begin(orientation);
+                bleed_until = Instant::now() + BLEED;
+                next = Some(Instant::now());
+                continue;
+            }
+            let supply = grant.supply;
+            if self.supply.get() == Supply::Off {
+                if supply == Supply::Brick {
+                    self.rail.borrow_mut().forget(self.index);
+                }
+                self.hold(supply, None);
+                self.update(|status| status.supply = supply);
             }
             if supply == Supply::Brick && stage_step < 3 && Instant::now() >= stage_due {
                 let bus = io.port(self.index).await?;
@@ -1107,7 +1229,8 @@ impl Port<'_> {
     /// Monitor faults, detach and deadlines alongside the PD engine.
     async fn supervise(&self) -> Result<End, PortError> {
         let mut open_since = None;
-        let mut invalid_since = None;
+        let mut out_of_range = OutOfRange::default();
+        let supply = self.supply.get();
         loop {
             if let Some(error) = self.phy.failure().or(self.fault.take()) {
                 return Err(error);
@@ -1145,9 +1268,8 @@ impl Port<'_> {
             } else if now - *open_since.get_or_insert(now) >= DISCONNECT {
                 return Ok(End::CcOpen(When::Attached));
             }
-            if transition || self.voltage_valid() {
-                invalid_since = None;
-            } else if now - *invalid_since.get_or_insert(now) >= UNDERVOLTAGE {
+            let in_range = transition || self.voltage_valid();
+            if out_of_range.take(now.as_micros(), supply, in_range, self.rail_low()) {
                 return Err(PortError::Voltage);
             }
             if !transition
@@ -1163,20 +1285,10 @@ impl Port<'_> {
             if pd_silent_at.is_some_and(|at| Instant::now() >= at) {
                 self.update(|status| status.debug_actions = DebugActions::Silent);
             }
-            let expired = now_ms() >= self.shared.feedback_deadline.get();
             self.update(|status| {
                 status.pd_write_retries = self.phy.retries();
                 (status.hard_resets_sent, status.hard_resets_received) = self.phy.hard_resets();
                 status.requests_rejected = self.rejected.get();
-                if let Some(restore) = &mut status.restore
-                    && matches!(
-                        restore.phase,
-                        RestorePhase::Preparing | RestorePhase::Running
-                    )
-                    && expired
-                {
-                    restore.phase = RestorePhase::Unconfirmed;
-                }
             });
             self.publish();
 
@@ -1184,23 +1296,14 @@ impl Port<'_> {
             if let Some(since) = open_since {
                 sooner(&mut next, since + DISCONNECT);
             }
-            if let Some(since) = invalid_since {
-                sooner(&mut next, since + UNDERVOLTAGE);
+            if let Some(due) = out_of_range.due(supply) {
+                sooner(&mut next, Instant::from_micros(due));
             }
             if let Some((due, _)) = self.lowering.get().filter(|_| !transition) {
                 sooner(&mut next, due);
             }
             if let Some(at) = pd_silent_at.filter(|&at| Instant::now() < at) {
                 sooner(&mut next, at);
-            }
-            if self.status().restore.is_some_and(|restore| {
-                matches!(
-                    restore.phase,
-                    RestorePhase::Preparing | RestorePhase::Running
-                )
-            }) {
-                let silent = Instant::from_millis(self.shared.feedback_deadline.get());
-                sooner(&mut next, silent);
             }
             select3(self.phy.changed(), self.shared.wake.wait(), until(next)).await;
         }
@@ -1347,12 +1450,9 @@ impl Port<'_> {
 
     async fn change_rail(&self, target: Contract) -> Result<(), PortError> {
         Timer::after(SOURCE_TRANSITION).await;
+        // A contract doesn't change the host rail. `supervise` judges its voltage.
         if self.supply.get() == Supply::HostPresence {
-            return if self.voltage_valid() {
-                Ok(())
-            } else {
-                Err(PortError::Voltage)
-            };
+            return Ok(());
         }
         let from_mv = self.operating_voltage();
         if target.millivolts == from_mv {
@@ -1517,6 +1617,11 @@ impl Port<'_> {
         outcome: Result<End, PortError>,
     ) -> Option<(PortError, Option<Orientation>)> {
         let now = Instant::now();
+        // VBUS can also fail to start on an overloaded rail.
+        let outcome = match outcome {
+            Err(PortError::Voltage) if self.rail_low() => Ok(End::Unfunded),
+            outcome => outcome,
+        };
         if matches!(outcome, Err(_) | Ok(End::CcOpen(_)))
             && !self.shared.recorder.borrow_mut().capture(now.as_micros())
         {

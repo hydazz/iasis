@@ -39,6 +39,10 @@ For supply requirements, limits and recovery after a trip, see [mainboard power]
 
 On host power, IasisOS reserves 650 mA for the board before programming the shared target current limit. A valid host CC reading lasts 50 ms. A separate timer cuts the port switches if the allowance expires while I²C is busy. The 5 V / 0 mA PD offer lets the hub exchange Apple commands with a charged target.
 
+If the shared host rail stays below 4.4 V for 20 ms under current limiting, the hub switches off the newest port first. Ports running a restore go last. A port below 3.67 V, or low while the rail is healthy, can still fault.
+
+After 1 second on a stable rail, the hub retries 1 waiting port. It pauses retries during a host-powered restore. If the rail overloads within 30 seconds of a retry, the interval increases to 30 seconds for the rest of that shortage. Unplugging a device or cycling its port clears its wait. Changing supplies clears the wait on all ports.
+
 On charging power, each port reserves enough for the largest offer a target could accept. During renegotiation it keeps the larger of that reservation and the existing contract until the target moves down. This lets the next target start as soon as its 5 V / 900 mA allowance fits. A target that never answers PD keeps its starting allowance.
 
 The allocator divides spare power equally among ports that can use it. It advertises new shares one port at a time. PD offers encode current in 10 mA steps. After rounding, the highest voltage still offers the most power.

@@ -92,16 +92,28 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
                 }
             })
             .into(),
-        notice: (status.supply == iasis_protocol::Supply::Off
-            && status.upstream_orientation.is_some()
-            && status.host_allowance_ma == 0
-            && status.upstream_error.is_none()
-            && !status.brick_input_fault
-            && status
-                .ports
-                .iter()
-                .any(|p| p.state == PortState::WaitingPower && p.occupied()))
-        .then(|| dfu::Signal::NoTargetPower.description().to_owned()),
+        notice: power_shortage(status).map(|signal| signal.description().to_owned()),
+    }
+}
+
+fn power_shortage(status: &Status) -> Option<dfu::Signal> {
+    match status.supply {
+        iasis_protocol::Supply::HostPresence if status.host_power_short => {
+            Some(dfu::Signal::HostPowerShort)
+        }
+        iasis_protocol::Supply::Off
+            if status.upstream_orientation.is_some()
+                && status.host_allowance_ma == 0
+                && status.upstream_error.is_none()
+                && !status.brick_input_fault
+                && status
+                    .ports
+                    .iter()
+                    .any(|p| p.state == PortState::WaitingPower && p.occupied()) =>
+        {
+            Some(dfu::Signal::NoTargetPower)
+        }
+        _ => None,
     }
 }
 
@@ -228,12 +240,12 @@ pub(crate) fn name(
 }
 
 pub(crate) fn restore_power_warning(status: &Status) -> Option<&'static str> {
-    (status.host_limiter_fault
+    ((status.host_limiter_fault || status.host_power_short)
         && status
             .ports
             .iter()
             .any(|p| p.supply == iasis_protocol::Supply::HostPresence && p.occupied()))
-    .then_some("The hub has reached its shared USB power limit. Connect a power supply to the hub or disconnect some devices.")
+    .then(|| dfu::Signal::HostPowerShort.description())
 }
 
 pub(crate) struct Context {
@@ -500,6 +512,10 @@ pub(crate) mod tests {
             port.supply = Supply::HostPresence;
         }
         assert!(restore_power_warning(&status).is_none());
+        // The flag clears once the hub switches a port off, but the limit still applies.
+        status.host_power_short = true;
+        assert!(restore_power_warning(&status).is_some());
+        status.host_power_short = false;
         status.host_limiter_fault = true;
         assert!(restore_power_warning(&status).is_some());
 
@@ -524,6 +540,37 @@ pub(crate) mod tests {
         status.ports[0].orientation = Some(Orientation::Cc1);
         assert!(hub(1, &info(), &status).notice.is_some());
         status.supply = iasis_protocol::Supply::Brick;
+        assert!(hub(1, &info(), &status).notice.is_none());
+    }
+
+    #[test]
+    fn a_host_power_shortage_asks_for_a_power_supply_and_faults_no_port() {
+        use iasis_protocol::{Hue, Orientation, Supply};
+        let mut status = Status {
+            supply: Supply::HostPresence,
+            host_allowance_ma: 1500,
+            host_power_short: true,
+            ..Status::default()
+        };
+        status.ports[0].enabled = true;
+        status.ports[0].state = PortState::WaitingPower;
+        status.ports[0].orientation = Some(Orientation::Cc1);
+        let view = hub(1, &info(), &status);
+        let notice = view.notice.unwrap();
+        assert!(notice.contains("Connect a power supply"));
+        let row = &view.ports[0];
+        assert!(row.occupied && row.fault.is_none() && row.light.hue == Hue::Amber);
+        let waiting = hint(row, &status.ports[0], &context(IDENTIFYING_MS));
+        assert_eq!(waiting, Some(Hint::WaitingForPower));
+
+        // The notice lasts while the hub tries the port again.
+        status.ports[0].state = PortState::Starting;
+        assert_eq!(hub(1, &info(), &status).notice, Some(notice));
+        status.host_power_short = false;
+        assert!(hub(1, &info(), &status).notice.is_none());
+        // A supply that's already connected is too small instead.
+        status.host_power_short = true;
+        status.supply = Supply::Brick;
         assert!(hub(1, &info(), &status).notice.is_none());
     }
 

@@ -319,6 +319,24 @@ pub fn allow_host_requests(allowed: bool) -> bool {
     previous
 }
 
+/// Whether each port's host switch is on.
+pub fn host_switches() -> [bool; 5] {
+    core::array::from_fn(|index| {
+        let pin = TARGET_ENABLES[index * 2 + 1];
+        pac::SIO.gpio_out(pin / 32).value().read() & (1 << (pin % 32)) != 0
+    })
+}
+
+/// Open a port's host switch without waiting for the I²C lock. The caller has to stop the
+/// port's task from closing it again.
+pub fn open_host_switch(index: usize) {
+    let pin = TARGET_ENABLES[index * 2 + 1];
+    pac::SIO
+        .gpio_out(pin / 32)
+        .value_clr()
+        .write_value(1 << (pin % 32));
+}
+
 pub fn panicked(location: Option<&core::panic::Location<'static>>) -> ! {
     let detail = location.map_or([0; 2], |at| {
         let file = at.file();
