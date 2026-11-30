@@ -217,7 +217,7 @@ private struct HubHeader: View {
                 }
                 if let pool = group.hub.pool {
                     Label("\(wholeWatts(pool.allocatedMw)) W of \(wholeWatts(pool.budgetMw)) W", systemImage: "powerplug.portrait")
-                        .help("Power reserved for all ports, including voltage tolerance")
+                        .help("Power reserved for all ports, including conversion loss")
                 }
             }
             .labelStyle(.titleAndIcon)

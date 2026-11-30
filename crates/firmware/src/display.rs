@@ -1197,7 +1197,7 @@ mod tests {
         );
         let brick = view(&status, &button, 0);
         assert_eq!(brick.cells, ["20V", "9.0V", "", "5.0V", ""]);
-        assert_eq!(brick.lines, pair("", "20.1V  60/68W"));
+        assert_eq!(brick.lines, pair("", "20.1V  58/68W"));
 
         let host = Status {
             supply: Supply::HostPresence,
