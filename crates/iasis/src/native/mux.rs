@@ -17,10 +17,10 @@ use windows as platform;
 
 pub(crate) use platform::{lease, missing, missing_for};
 
-/// Probe away from client request threads. The service check can block for seconds.
+/// Probe away from client request threads. The Linux check can block for seconds.
 pub(crate) fn probe() {
-    #[cfg(target_os = "linux")]
-    linux::probe();
+    #[cfg(not(target_os = "macos"))]
+    platform::probe();
 }
 
 pub(crate) struct Lease {

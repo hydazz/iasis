@@ -70,12 +70,25 @@ struct HubMenuItems: View {
 }
 
 struct HelpCommands: Commands {
+    let model: AgentModel
     @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
         CommandGroup(replacing: .help) {
             Button("Indicator Lights") {
                 openWindow(id: IndicatorLightsView.windowID)
+            }
+            Divider()
+            Button("Save Diagnostic Report…") {
+                let panel = NSSavePanel()
+                // UTType.log has no filename extension.
+                panel.allowedContentTypes = [UTType(filenameExtension: "log") ?? .log]
+                panel.nameFieldStringValue = "Iasis Diagnostic Report \(Date.now.formatted(.iso8601.year().month().day())).log"
+                panel.isExtensionHidden = false
+                panel.message = "The report may include ECIDs and serial numbers."
+                if panel.runModal() == .OK, let file = panel.url {
+                    model.saveReport(to: file)
+                }
             }
         }
     }

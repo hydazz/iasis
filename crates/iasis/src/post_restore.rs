@@ -101,7 +101,7 @@ fn check(code: c_int) -> Result<()> {
     }
     ensure!(
         code == sys::LOCKDOWN_E_SUCCESS,
-        "{}",
+        "{} (lockdown error {code})",
         unsafe { CStr::from_ptr(sys::lockdownd_strerror(code)) }.to_string_lossy()
     );
     Ok(())
@@ -142,7 +142,7 @@ impl Session {
         })?;
         ensure!(
             !node.0.is_null(),
-            "device did not return {}",
+            "the device did not return {}",
             key.or(domain)
                 .unwrap_or(c"lockdown values")
                 .to_string_lossy()

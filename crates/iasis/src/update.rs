@@ -43,6 +43,15 @@ pub fn carried_text(build: &Build) -> String {
     format!("{}+{build}", env!("CARGO_PKG_VERSION"))
 }
 
+/// This agent's version and its bundled firmware's, for the log and reports.
+pub(crate) fn versions() -> String {
+    let firmware = carried().map_or("missing or unreadable".into(), |build| carried_text(&build));
+    format!(
+        "Iasis {}, bundled IasisOS {firmware}",
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
 /// Erase and write whole sectors. Missing pages within a sector stay erased.
 pub struct Image {
     runs: Vec<(u32, Vec<u8>)>,
@@ -79,7 +88,7 @@ impl Image {
                 word(block, 16) as usize == PAGE
                     && address.is_multiple_of(PAGE as u32)
                     && FLASH.contains(&address),
-                "the image writes outside IasisOS's flash at {address:#010x}"
+                "the image has an invalid block at {address:#010x}"
             );
             ensure!(
                 pages.insert(address),

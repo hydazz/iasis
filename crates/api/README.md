@@ -20,14 +20,15 @@ printf '{"op":"state"}\n' | nc -U /run/iasis/agent.sock
 
 Each reply occupies a single line and contains `"ok"`, an object with an `error` string, or a named result such as `{"state":{…}}`. A `watch` request streams the initial state and each change on the same connection. Open another connection to issue further commands.
 
-| Requests                                              | Use                                                                   |
-| ----------------------------------------------------- | --------------------------------------------------------------------- |
-| `state`, `watch`, `diagnostics`                       | Read agent state or query one hub's live USB and firmware diagnostics |
-| `plan`, `restore`, `revive`, `advance_setup`          | Preview an installation, submit work and follow each device           |
-| `dfu`, `reboot`, `power`, `debug_usb`                 | Control a device or port                                              |
-| `rename`, `brightness`, `update`                      | Change hub settings or write firmware                                 |
-| `catalog`, `releases`, `download`, `import`, `remove` | Find, fetch, import or remove an IPSW                                 |
-| `sharing`, `import_supervision`, `export_supervision` | Configure USB internet sharing or transfer a supervision identity     |
+| Requests                                              | Use                                                                           |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `state`, `watch`, `diagnostics`                       | Read agent state or query one hub's live USB and firmware diagnostics         |
+| `report`                                              | Read recent events as a [report](../iasis/README.md#save-a-diagnostic-report) |
+| `plan`, `restore`, `revive`, `advance_setup`          | Preview an installation, submit work and follow each device                   |
+| `dfu`, `reboot`, `power`, `debug_usb`                 | Control a device or port                                                      |
+| `rename`, `brightness`, `update`                      | Change hub settings or write firmware                                         |
+| `catalog`, `releases`, `download`, `import`, `remove` | Find, fetch, import or remove an IPSW                                         |
+| `sharing`, `import_supervision`, `export_supervision` | Configure USB internet sharing or transfer a supervision identity             |
 
 Use the [request examples](fixtures/requests.json) and [reply examples](fixtures/replies.json) for field names and encodings. For `import` or `update` with a byte count, write exactly that many raw file bytes immediately after the newline. Read the reply before sending another request. The agent closes the connection if an upload is refused with bytes outstanding.
 

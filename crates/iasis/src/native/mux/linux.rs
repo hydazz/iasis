@@ -46,28 +46,16 @@ pub(crate) fn missing_for(_: crate::identity::AppleMode) -> Option<iasis_api::Pr
 
 /// Probe ListDevices within [`ANSWER`] and cache the result for clients.
 pub(crate) fn probe() {
-    let stalled = match list_devices(Instant::now() + ANSWER) {
-        Ok(()) => false,
-        Err(error) => {
-            let stalled = error.kind() == io::ErrorKind::WouldBlock;
-            // An absent socket is normal when udev has no Apple device to serve.
-            if !stalled
-                && !matches!(
-                    error.kind(),
-                    io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-                )
-            {
-                log::debug!("usbmuxd at {SOCKET}: {error}");
-            }
-            stalled
-        }
-    };
-    if STALLED.swap(stalled, Ordering::Relaxed) != stalled {
-        if stalled {
-            log::warn!("usbmuxd at {SOCKET} did not answer ListDevices within {ANSWER:?}");
-        } else {
-            log::info!("usbmuxd at {SOCKET} answers again");
-        }
+    let answer = list_devices(Instant::now() + ANSWER);
+    let stalled = matches!(&answer, Err(error) if error.kind() == io::ErrorKind::WouldBlock);
+    if STALLED.swap(stalled, Ordering::Relaxed) == stalled {
+        return;
+    }
+    match answer {
+        Ok(()) => log::info!("usbmuxd at {SOCKET} answers again"),
+        Err(_) if stalled => log::warn!("usbmuxd at {SOCKET} isn't answering"),
+        // An absent socket is normal when udev has no Apple device to serve.
+        Err(error) => log::info!("usbmuxd at {SOCKET} can't be reached: {error}"),
     }
 }
 

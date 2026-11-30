@@ -79,6 +79,7 @@ impl Supervision {
         let identity = Supervisor::from_pkcs12(pkcs12, password.expose_secret())?;
         save(&self.file, &identity)?;
         *self.identity.lock().unwrap() = Ok(Some(Arc::new(identity)));
+        log::info!("Supervision identity imported");
         Ok(())
     }
 
@@ -86,7 +87,9 @@ impl Supervision {
         let identity = self
             .supervisor()?
             .context("The agent has no supervision identity")?;
-        Ok(identity.to_pkcs12(password.expose_secret())?)
+        let archive = identity.to_pkcs12(password.expose_secret())?;
+        log::info!("Supervision identity exported");
+        Ok(archive)
     }
 
     pub fn state(&self) -> iasis_api::Supervision {

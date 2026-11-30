@@ -61,6 +61,10 @@ impl Inventory {
         self.devices.lock().unwrap().values().cloned().collect()
     }
 
+    pub(crate) fn lists(&self, id: &DeviceId) -> bool {
+        self.devices.lock().unwrap().contains_key(id)
+    }
+
     /// Refresh immediately when the hub detects a change before the OS delivers its event.
     pub fn reconcile(&self) {
         let listed = match enumerate() {

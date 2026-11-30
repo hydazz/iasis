@@ -13,7 +13,8 @@ use anyhow::{Context, Result, bail, ensure};
 use iasis_api::{PortView, StepState, SystemVersion, Target};
 use iasis_protocol::{
     self as protocol, CommandError, CommandResult, DebugActions, Gesture, Port, PortAction,
-    PortStatus, RestoreAccess, RestoreArm, RestoreDecision, RestorePhase, RestoreStatus, Status,
+    PortMask, PortStatus, RestoreAccess, RestoreArm, RestoreDecision, RestorePhase, RestoreStatus,
+    Status,
 };
 
 use restorekit::PostRestoreAction;
@@ -27,6 +28,7 @@ use crate::{
         models::{DeviceModel, Models},
     },
     images::{Lease, Store},
+    logging::hub_port,
     restore::{Operation, PreparedIpsw, RestoreEngine, RestoreState, Timing, Worker},
     topology::Snapshot,
     watch::Watch,
@@ -139,15 +141,18 @@ impl PortSlot {
                 return false;
             }
             let reason = if replaced {
-                "another device appeared"
+                "another device appeared, or this one is on another port"
             } else if returned {
-                "the device returned"
+                "the device is listed"
             } else if !status.enabled {
                 "the port was turned off"
             } else {
                 "the wait expired"
             };
-            log::info!("Port {}: restart hold ended: {reason}", port.number());
+            log::info!(
+                "{ecid:016x}: restart wait on port {} ended: {reason}",
+                port.number()
+            );
             self.restart = None;
             changed = true;
         }
@@ -236,7 +241,6 @@ pub(crate) fn spawn(
         .spawn(move || {
             if let Err(error) = job.run(ticket) {
                 job.hub.work.awaiting(port, None);
-                log::warn!("Port {}: {error:#}", port.number());
                 let state = crate::post_restore::error_state(&error);
                 job.hub.work.end(
                     port,
@@ -246,7 +250,7 @@ pub(crate) fn spawn(
                         RestorePhase::Failed
                     },
                 );
-                job.run.stop(state, format!("{error:#}"));
+                job.run.fail(&error);
             }
         });
     if let Err(error) = spawned {
@@ -256,6 +260,11 @@ pub(crate) fn spawn(
         );
     }
 }
+
+/// The batch's erase wasn't confirmed, so this job didn't start its restore.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+struct Cancelled(String);
 
 struct TargetImage {
     ipsw: Lease,
@@ -384,7 +393,7 @@ impl Job {
         {
             // A cancelled erase leaves no outcome on the port.
             self.hub.work.job(self.port, None);
-            bail!(error);
+            bail!(Cancelled(error));
         }
         let worker = self.launch(&tracker, &image)?;
         Ok((worker, tracker, image))
@@ -394,6 +403,10 @@ impl Job {
         self.hub
             .link()
             .context("The agent is not connected to this hub")
+    }
+
+    fn hub_port(&self) -> String {
+        hub_port(self.hub.work.hub, self.port)
     }
 
     /// Prefer the saved model for this ECID, then the DFU or recovery descriptor.
@@ -475,6 +488,13 @@ impl Job {
             self.started,
         );
         self.run.start_restore(timing.initial_finish());
+        log::info!(
+            "{}: using {os} {} ({}) for model {}, chip {chip:#x}, board {board:#x}",
+            self.hub_port(),
+            image.product_version,
+            image.build_version,
+            model.identifier().unwrap_or("unknown")
+        );
         self.run.image(
             SystemVersion {
                 os: os.into(),
@@ -505,7 +525,9 @@ impl Job {
                 }
                 (Some(_), Some(_)) => bail!("another device is on port {number}"),
                 (None, _) if state.occupied() => {
-                    bail!("the device on port {number} changed")
+                    bail!(
+                        "the attachment on port {number} changed before the device was identified"
+                    )
                 }
                 _ => false,
             },
@@ -515,7 +537,11 @@ impl Job {
             *absent = None;
         } else {
             let since = absent.get_or_insert_with(Instant::now);
-            ensure!(since.elapsed() < ABSENCE, "the target left port {number}");
+            ensure!(
+                since.elapsed() < ABSENCE,
+                "no matching device seen on port {number} for {} s",
+                ABSENCE.as_secs()
+            );
         }
         Ok(())
     }
@@ -581,7 +607,6 @@ impl Job {
             }
             RestoreAccess::EnterDfu => {
                 let result = link.command_for_generation(port, self.generation, PortAction::Dfu)?;
-                log::info!("Port {} DFU signalling: {result:?}", port.number());
                 (
                     Attempt::new(serial, port, &assessment, &snapshot, result),
                     result == CommandResult::Acknowledged,
@@ -594,7 +619,7 @@ impl Job {
                 if !engine.request_recovery(ecid)? {
                     return Ok(None);
                 }
-                log::info!("Port {} entering recovery", port.number());
+                log::info!("{}: asked {ecid:016x} to enter recovery", self.hub_port());
                 // Verify the ECID after the restart into recovery.
                 (
                     Attempt::new(
@@ -753,12 +778,8 @@ impl Job {
                             "Multiple devices match the selection. Check the connections and retry."
                         )
                     }
-                    Observation::Replaced { ecid } => {
-                        bail!("another device ({ecid:016x}) took the target's place")
-                    }
-                    Observation::Moved { port } => {
-                        bail!("the target moved to port {}", port.number())
-                    }
+                    Observation::Replaced { ecid } => bail!(replaced(ecid)),
+                    Observation::Moved { port } => bail!(moved(port)),
                     Observation::HubChanged => bail!("the hub changed"),
                     Observation::IdentityMissing { .. } => {
                         last = "Iasis couldn't identify the device. Reconnect it and try again.";
@@ -801,20 +822,13 @@ impl Job {
                             self.generation,
                             PortAction::Dfu,
                         ) {
-                            Ok(result) => {
-                                log::info!(
-                                    "Port {} DFU signalling to restore again: {result:?}",
-                                    self.port.number()
-                                );
+                            Ok(_) => {
                                 signalled = true;
                                 deadline = Instant::now() + DFU_ENTRY;
                             }
                             // Recheck the ECID before signalling a device whose attachment
                             // changed.
-                            Err(error) if stale(&error) => log::info!(
-                                "Port {} changed before the DFU request. Waiting for the device.",
-                                self.port.number()
-                            ),
+                            Err(error) if stale(&error) => {}
                             Err(error) => return Err(error),
                         }
                     }
@@ -903,10 +917,11 @@ impl Job {
                     match restart(observed.as_ref(), relaunches) {
                         Ok(()) => {
                             relaunches += 1;
-                            log::info!(
-                                "Port {} restore failed for {:016x}. Waiting for DFU or recovery before retry {relaunches} of {RELAUNCHES}.",
-                                self.port.number(),
-                                tracker.ecid
+                            log::warn!(
+                                "{}: waiting for {:016x} in DFU or recovery to retry the {} ({relaunches} of {RELAUNCHES})",
+                                self.hub_port(),
+                                tracker.ecid,
+                                job.operation
                             );
                             self.started = Instant::now();
                             self.run.start_restore(
@@ -918,13 +933,15 @@ impl Job {
                                     continue;
                                 }
                                 Err(error) => {
-                                    log::warn!("Port {}: {error:#}", self.port.number())
+                                    log::warn!("{}: retry not started: {error:#}", self.hub_port());
                                 }
                             }
                         }
-                        Err(reason) => {
-                            log::info!("Port {}: not restarting: {reason}", self.port.number())
-                        }
+                        Err(reason) => log::warn!(
+                            "{}: the {} won't be retried: {reason}",
+                            self.hub_port(),
+                            job.operation
+                        ),
                     }
                 }
                 return job;
@@ -976,31 +993,35 @@ fn again(
             DebugActions::Pending => Again::Wait,
             _ => Again::Launch,
         },
-        Observation::Replaced { ecid } => {
-            bail!("another device ({ecid:016x}) took the target's place")
-        }
-        Observation::Moved { port } => bail!("the target moved to port {}", port.number()),
+        Observation::Replaced { ecid } => bail!(replaced(*ecid)),
+        Observation::Moved { port } => bail!(moved(*port)),
         Observation::HubChanged => bail!("the hub changed"),
         _ => Again::Wait,
     })
 }
 
+fn replaced(ecid: u64) -> String {
+    format!("another device ({ecid:016x}) took the target's place")
+}
+
+fn moved(port: Port) -> String {
+    format!("the target moved to port {}", port.number())
+}
+
 /// Only retry the selected device on its original port while it is still in DFU or recovery.
 fn restart(observed: Option<&Observation>, relaunches: u32) -> Result<(), String> {
     if relaunches >= RELAUNCHES {
-        return Err(format!("All {relaunches} restore retries have been used"));
+        return Err(format!("all {relaunches} restore retries have been used"));
     }
-    match observed {
-        Some(
-            observed @ (Observation::Moved { .. }
-            | Observation::Replaced { .. }
-            | Observation::HubChanged
-            | Observation::Present {
-                mode: AppleMode::Booted,
-            }),
-        ) => Err(format!("{observed:?}")),
-        _ => Ok(()),
-    }
+    Err(match observed {
+        Some(Observation::Moved { port }) => moved(*port),
+        Some(Observation::Replaced { ecid }) => replaced(*ecid),
+        Some(Observation::HubChanged) => "the hub changed".into(),
+        Some(Observation::Present {
+            mode: AppleMode::Booted,
+        }) => "the target booted".into(),
+        _ => return Ok(()),
+    })
 }
 
 fn stale(error: &anyhow::Error) -> bool {
@@ -1150,7 +1171,7 @@ const REARMS: usize = 3;
 pub(crate) fn confirm_erase(link: &Link, ready: &[(Port, u64)]) -> Result<()> {
     ensure!(
         !ready.is_empty(),
-        "No devices reached DFU or recovery. The erase was cancelled."
+        "No device was ready to erase. The erase was cancelled."
     );
     let hub = link.hub();
     let mut arms = 0;
@@ -1182,8 +1203,9 @@ pub(crate) fn confirm_erase(link: &Link, ready: &[(Port, u64)]) -> Result<()> {
         )?;
         arms += 1;
         log::info!(
-            "Waiting for button confirmation to erase port mask {:05b}",
-            arm.ports
+            "Hub {:016x}: waiting for the button to confirm erasing {}",
+            hub.serial(),
+            PortMask(arm.ports)
         );
         // The firmware owns the deadline. This timeout covers a hub that stops responding.
         let deadline = Instant::now() + Duration::from_millis(protocol::RESTORE_ARM_MS + 2000);
@@ -1205,11 +1227,11 @@ pub(crate) fn confirm_erase(link: &Link, ready: &[(Port, u64)]) -> Result<()> {
         match held {
             Held::Confirmed => break,
             Held::Changed(port) if arms <= REARMS => log::info!(
-                "Port {} reconnected before the button hold. Requesting erase confirmation again.",
-                port.number()
+                "{} was no longer ready, so the erase needs confirming again",
+                hub_port(hub.serial(), port)
             ),
             Held::Changed(port) => bail!(
-                "The device on port {} changed. The erase was cancelled.",
+                "The erase was cancelled because port {} was no longer ready.",
                 port.number()
             ),
         }
@@ -1471,15 +1493,18 @@ mod tests {
             }
         }
         assert!(restart(Some(&recovery), RELAUNCHES).is_err());
-        for gone in [
-            Observation::Moved { port: Port::ALL[1] },
-            Observation::Replaced { ecid: 43 },
-            Observation::HubChanged,
-            Observation::Present {
-                mode: AppleMode::Booted,
-            },
+        let port = Port::ALL[1];
+        let booted = AppleMode::Booted;
+        for (gone, reason) in [
+            (Observation::Moved { port }, "the target moved to port 2"),
+            (
+                Observation::Replaced { ecid: 43 },
+                "another device (000000000000002b) took the target's place",
+            ),
+            (Observation::HubChanged, "the hub changed"),
+            (Observation::Present { mode: booted }, "the target booted"),
         ] {
-            assert_eq!(restart(Some(&gone), 0), Err(format!("{gone:?}")));
+            assert_eq!(restart(Some(&gone), 0), Err(reason.into()));
         }
     }
 }
