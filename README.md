@@ -18,6 +18,15 @@ Iasis is an open-source 5-port USB-C hub with 10 Gbps connectivity, USB Power De
 | [USB Protocol](crates/protocol/README.md)          | Communicating directly with the hub                                   |
 | [Board Tools](hardware/tools/README.md)            | Checking boards and exporting fabrication files                       |
 
+## Restore Times
+
+Elapsed time with the image already downloaded. Macs restoring together share the upstream link (480 Mbps for USB 2, 10 Gbps for USB 3).
+
+| Image        | Image Transfer | Measured On |     1 Mac |       5 Macs |
+| ------------ | -------------- | ----------- | --------: | -----------: |
+| macOS 27.0   | USB 2          | M1 Air      | 13–15 min |    48–58 min |
+| macOS 27.2.1 | USB 3          | M5 Air      |   4–5 min | 7 min 29 sec |
+
 ## Credits
 
 - [RestoreKit](https://github.com/fcjr/restorekit) - Restore engine and DFU dongle schematics
