@@ -74,10 +74,10 @@ The [linker script](memory.x) uses Embassy's Apache-2.0 [RP235x layout](https://
 
 An I²C transaction times out after 20 ms. IasisOS resets the mux and I²C controller and isolates the affected branch until reboot. A timeout on channel 7 affects both the screen and charging-input controller. An unrecoverable root fault cuts target power and leaves USB diagnostics available.
 
-To read the RTT trace, connect an SWD probe and attach with the ELF from the installed build.
+The hub logs PD traffic, attachment changes, power faults and USB events. Read it with [request 9](../protocol/README.md#read-the-log).
 
-```sh
-probe-rs attach --chip RP235x target/thumbv8m.main-none-eabihf/release/iasis-firmware
-```
+A port fault, CC disconnect or loss of charging input can trigger a capture of up to 128 timestamped VBUS samples, including 32 after the event. Each input or port can trigger once every 5 seconds. After a USB reset, disconnect or suspend, the hub also reads the USB7206C registers and logs the delay between the event and the read.
 
-The default trace level is `info`. Set `DEFMT_LOG` when building to change it. If the probe falls behind, the firmware drops trace messages.
+Each port and the hub have separate log allowances of 128 entries, replenished at 16 per second. The firmware counts dropped entries. Errors bypass the allowance.
+
+Restarting clears the log. The next boot records the reset cause when available. A panic records the source file and line. A HardFault records the fault status and address. Use the ELF from the recorded build to look up the address. A watchdog reset gives no location, and a RESET button press can look like power-on.
