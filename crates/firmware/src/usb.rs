@@ -15,6 +15,8 @@ use embassy_usb_driver::{
 pub use iasis_firmware::host_session::Session;
 use iasis_protocol::{self as protocol, Info, PortCommand, Status};
 
+use crate::{hublink::Wanted, log::log};
+
 /// Allow several USB frames for each stage, including host scheduling delays.
 const STAGE: Duration = Duration::from_millis(50);
 
@@ -139,6 +141,17 @@ pub struct Management<'a> {
     pub settings: &'a RefCell<crate::SettingsStore>,
     pub ports: &'a crate::ports::Ports,
     pub session: &'a Session,
+    /// Ask the policy loop to read the USB hub's registers.
+    pub wanted: &'a Cell<Option<Wanted>>,
+}
+
+impl Management<'_> {
+    /// This device sits on the USB hub's internal port. Its events don't show what the hub's
+    /// upstream link or other ports did.
+    fn read_hub_after(&self, event: &'static str) {
+        self.wanted
+            .set(Some(Wanted::after(self.wanted.get(), event)));
+    }
 }
 
 fn matches(request: &Request) -> bool {
@@ -155,12 +168,24 @@ impl Handler for Management<'_> {
     }
 
     fn reset(&mut self) {
+        // Losing the connection can hold the data lines low like a reset.
+        log!(Info, "RP2354 USB reset or disconnect");
+        self.read_hub_after("RP2354 USB reset or disconnect");
         self.session.disconnect();
         self.configured = false;
         self.suspended = false;
     }
 
     fn configured(&mut self, configured: bool) {
+        log!(
+            Info,
+            "RP2354 USB {}",
+            if configured {
+                "configured"
+            } else {
+                "unconfigured"
+            }
+        );
         self.configured = configured;
         if !configured {
             self.session.disconnect();
@@ -170,7 +195,11 @@ impl Handler for Management<'_> {
     fn suspended(&mut self, suspended: bool) {
         self.suspended = suspended;
         if suspended {
+            log!(Info, "RP2354 USB suspended");
+            self.read_hub_after("RP2354 USB suspend");
             self.session.disconnect();
+        } else {
+            log!(Info, "RP2354 USB resumed");
         }
     }
 
@@ -183,6 +212,11 @@ impl Handler for Management<'_> {
             return None;
         }
         let result = match request.request {
+            protocol::GET_LOG => {
+                let room = buffer.len().min(usize::from(request.length));
+                let reply = crate::log::reply(request.value, &mut buffer[..room]);
+                return Some(reply.map_or(InResponse::Rejected, InResponse::Accepted));
+            }
             protocol::GET_INFO => protocol::encode(
                 &Info {
                     name: self.settings.borrow().settings.name,

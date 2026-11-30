@@ -3,14 +3,17 @@
 pub mod button;
 pub mod display;
 pub mod egg;
+pub mod history;
 pub mod host_input;
 pub mod host_session;
 pub mod hub;
+pub mod message;
 pub mod panel;
 pub mod power;
 pub mod request;
 pub mod settings;
 pub mod settle;
+pub mod vbus;
 
 #[cfg(test)]
 mod stage_test;
