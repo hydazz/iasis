@@ -402,7 +402,7 @@ pub fn assess(
         || status.brick_input_fault
         || p.error.is_some()
         || p.state == PortState::Fault
-        || p.faults.is_some_and(|f| f.power || f.cc)
+        || p.faults.is_some_and(|f| f.cc)
     {
         Signal::Fault
     } else if !p.enabled || p.state == PortState::Disabled {
@@ -836,6 +836,27 @@ mod tests {
         st.ports[0].error = Some(PortError::DischargeTimeout);
         assert_eq!(report(&st, &s, None).signal, Signal::Fault);
         assert!(report(&st, &s, None).transport_result.is_none());
+    }
+
+    #[test]
+    fn a_power_pin_pulse_is_not_a_fault() {
+        // On host power, a port's eFuse asserts its pin near its current limit and while the
+        // shared rail sags. The firmware leaves both to the eFuse.
+        let mut st = status();
+        let s = snapshot();
+        let pins = |power, cc| Some(PortFaults { power, cc });
+        st.ports[0].faults = pins(true, false);
+        assert_eq!(report(&st, &s, None).signal, Signal::Available);
+        st.ports[0].error = Some(PortError::Voltage);
+        assert_eq!(report(&st, &s, None).signal, Signal::Fault);
+        st.ports[0].error = None;
+        st.ports[0].state = PortState::Fault;
+        assert_eq!(report(&st, &s, None).signal, Signal::Fault);
+
+        // Tripped CC protection can hide a device before the port has an error.
+        st.ports[0].state = PortState::Unattached;
+        st.ports[0].faults = pins(false, true);
+        assert_eq!(report(&st, &s, None).signal, Signal::Fault);
     }
 
     #[test]
