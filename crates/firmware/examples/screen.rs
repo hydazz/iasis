@@ -36,8 +36,8 @@ const READY: [u16; 12] = [0x0606, 0x0106, 0x0105, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 const OVER: [u16; 5] = [20, 80, 30, 30, 20];
 const LINKS: [Link; 5] = [Link::Usb2, Link::Usb2, Link::Usb2, Link::Usb3, Link::Usb3];
 
-/// Model a 20 V, 4.7 A supply at 19 V under load.
-const CHARGER_MV: u16 = 19_000;
+/// Budget voltage of a 20 V, 4.7 A supply.
+const CHARGER_MV: u16 = 19_400;
 const CHARGER_50MA: u8 = 94;
 
 fn main() -> io::Result<()> {
