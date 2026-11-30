@@ -12,7 +12,11 @@ use nusb::DeviceInfo;
 use picoboot::{Picoboot, RebootType};
 use picoboot_nusb::UsbDevice;
 
-use crate::{hubs, inventory::Inventory};
+use crate::{
+    history::{Hex, reason},
+    hubs,
+    inventory::Inventory,
+};
 
 /// The final 2 sectors are reserved for settings in the firmware linker script.
 const FLASH: std::ops::Range<u32> = 0x1000_0000..0x1000_0000 + 2040 * 1024;
@@ -79,11 +83,11 @@ impl Image {
                 word(block, 16) as usize == PAGE
                     && address.is_multiple_of(PAGE as u32)
                     && FLASH.contains(&address),
-                "the image writes outside IasisOS's flash at {address:#010x}"
+                reason!("the image has an invalid block at {}", Hex(address))
             );
             ensure!(
                 pages.insert(address),
-                "the image writes {address:#010x} twice"
+                reason!("the image writes {} twice", Hex(address))
             );
             let sector = address - address % SECTOR;
             let offset = (address - sector) as usize;
@@ -140,7 +144,7 @@ async fn flash(rom: DeviceInfo, image: &Image) -> Result<()> {
         let written = device.flash_read(*address, bytes.len() as u32).await?;
         ensure!(
             written == *bytes,
-            "flash at {address:#010x} does not hold what was written"
+            reason!("flash at {} does not hold what was written", Hex(*address))
         );
     }
     device

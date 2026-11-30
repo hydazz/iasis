@@ -13,7 +13,10 @@ use restorekit::recovery::Supervisor;
 use secrecy::{ExposeSecret, SecretString};
 use zeroize::Zeroizing;
 
-use crate::permissions;
+use crate::{
+    history::{Explained, Reason, history, private},
+    permissions,
+};
 
 /// The private key in supervision.pem is unencrypted. Restrict access to the agent.
 pub struct Supervision {
@@ -56,6 +59,11 @@ impl Supervision {
     fn holding(file: &Path, identity: Result<Option<Supervisor>>) -> Self {
         if let Err(error) = &identity {
             log::error!("Supervision identity unusable: {error:#}");
+            history!(
+                Error,
+                "supervision identity unusable: {}",
+                Reason::from(error)
+            );
         }
         Self {
             file: file.to_owned(),
@@ -76,9 +84,23 @@ impl Supervision {
     }
 
     pub fn import(&self, pkcs12: &[u8], password: &SecretString) -> Result<()> {
-        let identity = Supervisor::from_pkcs12(pkcs12, password.expose_secret())?;
-        save(&self.file, &identity)?;
-        *self.identity.lock().unwrap() = Ok(Some(Arc::new(identity)));
+        let imported = (|| {
+            let identity = Supervisor::from_pkcs12(pkcs12, password.expose_secret())?;
+            save(&self.file, &identity)?;
+            anyhow::Ok(identity)
+        })();
+        match &imported {
+            Ok(_) => history!(Info, "supervision identity imported"),
+            Err(error) => {
+                log::warn!("Supervision identity import failed: {error:#}");
+                history!(
+                    Warning,
+                    "supervision identity import failed: {}",
+                    Reason::from(error)
+                );
+            }
+        }
+        *self.identity.lock().unwrap() = Ok(Some(Arc::new(imported?)));
         Ok(())
     }
 
@@ -86,7 +108,9 @@ impl Supervision {
         let identity = self
             .supervisor()?
             .context("The agent has no supervision identity")?;
-        Ok(identity.to_pkcs12(password.expose_secret())?)
+        let archive = identity.to_pkcs12(password.expose_secret())?;
+        history!(Info, "supervision identity exported");
+        Ok(archive)
     }
 
     pub fn state(&self) -> iasis_api::Supervision {
@@ -112,11 +136,14 @@ fn load(file: &Path) -> Result<Option<Supervisor>> {
     let pem = match fs::read(file) {
         Ok(pem) => Zeroizing::new(pem),
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error).with_context(|| format!("reading {}", file.display())),
+        Err(error) => {
+            return Err(error).with_context(|| private!("reading {}", file.display()));
+        }
     };
-    Supervisor::from_pem(&pem)
-        .map(Some)
-        .map_err(|error| anyhow!("{}: {error}", file.display()))
+    Supervisor::from_pem(&pem).map(Some).map_err(|error| {
+        let message = format!("{}: {error}", file.display());
+        Explained::new("the identity file isn't usable", message).into()
+    })
 }
 
 fn create(file: &Path) -> Result<Supervisor> {
@@ -124,6 +151,7 @@ fn create(file: &Path) -> Result<Supervisor> {
     let identity = Supervisor::generate(&name)?;
     save(file, &identity)?;
     log::info!("Created supervision identity {name}");
+    history!(Info, "supervision identity created");
     Ok(identity)
 }
 
@@ -145,7 +173,7 @@ fn save(file: &Path, identity: &Supervisor) -> Result<()> {
     pem.write_all(&identity.to_pem()?)?;
     pem.as_file().sync_all()?;
     pem.persist(file)
-        .with_context(|| format!("saving {}", file.display()))?;
+        .with_context(|| private!("saving {}", file.display()))?;
     Ok(())
 }
 

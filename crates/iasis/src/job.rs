@@ -21,6 +21,7 @@ use restorekit::PostRestoreAction;
 use crate::{
     agent::Attendance,
     dfu::{self, Attempt, Outcome, Signal},
+    history::{Explained, Reason, Token, history, private, reason},
     host::{Awaiting, Link, PortJob},
     identity::{
         AppleMode, Observation, TargetTracker,
@@ -139,15 +140,22 @@ impl PortSlot {
                 return false;
             }
             let reason = if replaced {
-                "another device appeared"
+                "another device appeared, or this one is on another port"
             } else if returned {
-                "the device returned"
+                "the device is listed"
             } else if !status.enabled {
                 "the port was turned off"
             } else {
                 "the wait expired"
             };
             log::info!("Port {}: restart hold ended: {reason}", port.number());
+            history!(
+                Info,
+                "{} {} restart wait ended: {}",
+                self.run.as_ref().and_then(|run| run.hub()),
+                port,
+                reason
+            );
             self.restart = None;
             changed = true;
         }
@@ -246,13 +254,14 @@ pub(crate) fn spawn(
                         RestorePhase::Failed
                     },
                 );
-                job.run.stop(state, format!("{error:#}"));
+                job.run.fail(&error);
             }
         });
     if let Err(error) = spawned {
         work.stop(
             StepState::Failed,
             format!("Could not start the operation: {error}"),
+            Reason::of(&error),
         );
     }
 }
@@ -306,6 +315,7 @@ impl Job {
                     StepState::Failed
                 },
                 job.message,
+                job.reason,
             );
             return Ok(());
         }
@@ -380,10 +390,11 @@ impl Job {
             }
         };
         if let Some(ticket) = ticket
-            && let Err(error) = ticket.arrive(self.port, tracker.ecid)
+            && let Err(mut error) = ticket.arrive(self.port, tracker.ecid)
         {
             // A cancelled erase leaves no outcome on the port.
             self.hub.work.job(self.port, None);
+            error.cancelled = true;
             bail!(error);
         }
         let worker = self.launch(&tracker, &image)?;
@@ -475,6 +486,13 @@ impl Job {
             self.started,
         );
         self.run.start_restore(timing.initial_finish());
+        history!(
+            Info,
+            "{} {} device model {}",
+            self.hub.label,
+            self.port,
+            model.identifier().and_then(Token::model)
+        );
         self.run.image(
             SystemVersion {
                 os: os.into(),
@@ -492,7 +510,7 @@ impl Job {
     /// Follow the same ECID across generations and allow temporary absence during a restart.
     fn still_here(&mut self, absent: &mut Option<Instant>) -> Result<()> {
         let status = self.hub.link().and_then(|link| link.status());
-        let number = self.port.number();
+        let port = self.port;
         let here = match status.map(|status| status.ports[self.port.index()]) {
             Some(state) if state.generation == self.generation && state.occupied() => {
                 self.ecid = self.ecid.or(state.ecid);
@@ -503,9 +521,12 @@ impl Job {
                     self.generation = state.generation;
                     true
                 }
-                (Some(_), Some(_)) => bail!("another device is on port {number}"),
+                (Some(_), Some(_)) => bail!(reason!("another device is on {}", port)),
                 (None, _) if state.occupied() => {
-                    bail!("the device on port {number} changed")
+                    bail!(reason!(
+                        "the attachment on {} changed before the device was identified",
+                        port
+                    ))
                 }
                 _ => false,
             },
@@ -515,7 +536,10 @@ impl Job {
             *absent = None;
         } else {
             let since = absent.get_or_insert_with(Instant::now);
-            ensure!(since.elapsed() < ABSENCE, "the target left port {number}");
+            ensure!(
+                since.elapsed() < ABSENCE,
+                reason!("no matching device seen on {} for {}", port, ABSENCE)
+            );
         }
         Ok(())
     }
@@ -540,7 +564,10 @@ impl Job {
                 }
                 last = BOOTED_UNREACHABLE;
             }
-            ensure!(Instant::now() < deadline, "Port {}: {last}", port.number());
+            ensure!(
+                Instant::now() < deadline,
+                Explained::new(last, format!("Port {}: {last}", port.number()))
+            );
             seen = self
                 .host
                 .changes
@@ -562,16 +589,14 @@ impl Job {
         let engine = &self.host.engine;
         let access = assessment
             .actions(state, crate::native::mux::missing_for)
-            .restore
-            .map_err(anyhow::Error::msg)?;
+            .restore?;
         let expected = self.ecid.or(state.ecid);
         if let Some(expected) = expected {
             ensure!(
                 state.ecid.is_none_or(|id| id == expected)
                     && assessment.ecid.is_none_or(|id| id == expected)
                     && !snapshot.ecid_elsewhere(port, expected),
-                "the selected device is no longer on port {}",
-                port.number()
+                reason!("the selected device is no longer on {}", port)
             );
         }
         self.ecid = expected.or(assessment.ecid);
@@ -590,11 +615,17 @@ impl Job {
                 )
             }
             RestoreAccess::EnterRecovery => {
-                let ecid = assessment.ecid.with_context(|| assessment.describe())?;
+                let ecid = assessment.ecid.with_context(|| assessment.refusal())?;
                 if !engine.request_recovery(ecid)? {
                     return Ok(None);
                 }
                 log::info!("Port {} entering recovery", port.number());
+                history!(
+                    Info,
+                    "{} {} recovery requested from the running device",
+                    self.hub.label,
+                    port
+                );
                 // Verify the ECID after the restart into recovery.
                 (
                     Attempt::new(
@@ -609,7 +640,7 @@ impl Job {
                     RECOVERY_ENTRY,
                 )
             }
-            RestoreAccess::Unavailable => bail!("{}", assessment.describe()),
+            RestoreAccess::Unavailable => bail!(assessment.refusal()),
         };
         drop(link);
         let deadline = Instant::now() + deadline;
@@ -664,7 +695,7 @@ impl Job {
                 Some(Outcome::IdentityChanged | Outcome::HubRestarted | Outcome::TargetUnclear)
             )
         {
-            bail!("{}", assessment.describe());
+            bail!(assessment.refusal());
         }
         // Ignore the old recovery enumeration while waiting for DFU.
         let arrived = match entry {
@@ -753,12 +784,8 @@ impl Job {
                             "Multiple devices match the selection. Check the connections and retry."
                         )
                     }
-                    Observation::Replaced { ecid } => {
-                        bail!("another device ({ecid:016x}) took the target's place")
-                    }
-                    Observation::Moved { port } => {
-                        bail!("the target moved to port {}", port.number())
-                    }
+                    Observation::Replaced { ecid } => return Err(replaced(ecid)),
+                    Observation::Moved { port } => return Err(moved(port)),
                     Observation::HubChanged => bail!("the hub changed"),
                     Observation::IdentityMissing { .. } => {
                         last = "Iasis couldn't identify the device. Reconnect it and try again.";
@@ -768,7 +795,7 @@ impl Job {
                     }
                 }
             }
-            ensure!(Instant::now() < deadline, "{last}");
+            ensure!(Instant::now() < deadline, last);
             seen = self
                 .host
                 .changes
@@ -903,6 +930,15 @@ impl Job {
                     match restart(observed.as_ref(), relaunches) {
                         Ok(()) => {
                             relaunches += 1;
+                            history!(
+                                Warning,
+                                "{} {} restore failed: {}; waiting to retry ({} of {})",
+                                self.hub.label,
+                                self.port,
+                                job.reason,
+                                relaunches,
+                                RELAUNCHES
+                            );
                             log::info!(
                                 "Port {} restore failed for {:016x}. Waiting for DFU or recovery before retry {relaunches} of {RELAUNCHES}.",
                                 self.port.number(),
@@ -918,12 +954,26 @@ impl Job {
                                     continue;
                                 }
                                 Err(error) => {
-                                    log::warn!("Port {}: {error:#}", self.port.number())
+                                    log::warn!("Port {}: {error:#}", self.port.number());
+                                    history!(
+                                        Warning,
+                                        "{} {} retry not started: {}",
+                                        self.hub.label,
+                                        self.port,
+                                        Reason::from(&error)
+                                    );
                                 }
                             }
                         }
                         Err(reason) => {
-                            log::info!("Port {}: not restarting: {reason}", self.port.number())
+                            log::info!("Port {}: not restarting: {reason}", self.port.number());
+                            history!(
+                                Warning,
+                                "{} {} restore won't be retried: {}",
+                                self.hub.label,
+                                self.port,
+                                reason
+                            );
                         }
                     }
                 }
@@ -976,31 +1026,35 @@ fn again(
             DebugActions::Pending => Again::Wait,
             _ => Again::Launch,
         },
-        Observation::Replaced { ecid } => {
-            bail!("another device ({ecid:016x}) took the target's place")
-        }
-        Observation::Moved { port } => bail!("the target moved to port {}", port.number()),
+        Observation::Replaced { ecid } => return Err(replaced(*ecid)),
+        Observation::Moved { port } => return Err(moved(*port)),
         Observation::HubChanged => bail!("the hub changed"),
         _ => Again::Wait,
     })
 }
 
+fn replaced(ecid: u64) -> anyhow::Error {
+    private!("another device ({ecid:016x}) took the target's place").into()
+}
+
+fn moved(port: Port) -> anyhow::Error {
+    reason!("the target moved to {}", port).into()
+}
+
 /// Only retry the selected device on its original port while it is still in DFU or recovery.
-fn restart(observed: Option<&Observation>, relaunches: u32) -> Result<(), String> {
+fn restart(observed: Option<&Observation>, relaunches: u32) -> Result<(), Reason> {
     if relaunches >= RELAUNCHES {
-        return Err(format!("All {relaunches} restore retries have been used"));
+        return Err(reason!("all {} restore retries have been used", relaunches));
     }
-    match observed {
-        Some(
-            observed @ (Observation::Moved { .. }
-            | Observation::Replaced { .. }
-            | Observation::HubChanged
-            | Observation::Present {
-                mode: AppleMode::Booted,
-            }),
-        ) => Err(format!("{observed:?}")),
-        _ => Ok(()),
-    }
+    Err(match observed {
+        Some(Observation::Moved { port }) => reason!("the target moved to {}", *port),
+        Some(Observation::Replaced { .. }) => "another device took the target's place".into(),
+        Some(Observation::HubChanged) => "the hub changed".into(),
+        Some(Observation::Present {
+            mode: AppleMode::Booted,
+        }) => "the target booted".into(),
+        _ => return Ok(()),
+    })
 }
 
 fn stale(error: &anyhow::Error) -> bool {
@@ -1084,7 +1138,7 @@ pub(crate) struct Gate {
 struct Gathering {
     pending: usize,
     ready: Vec<(Port, u64)>,
-    verdict: Option<Result<(), String>>,
+    verdict: Option<Result<(), Explained>>,
 }
 
 /// Dropping a ticket removes a failed preparation from the batch.
@@ -1112,14 +1166,14 @@ impl Gate {
         state.ready.clone()
     }
 
-    pub(crate) fn decide(&self, verdict: Result<(), String>) {
+    pub(crate) fn decide(&self, verdict: Result<(), Explained>) {
         self.state.lock().unwrap().verdict = Some(verdict);
         self.moved.notify_all();
     }
 }
 
 impl Ticket {
-    fn arrive(mut self, port: Port, ecid: u64) -> Result<(), String> {
+    fn arrive(mut self, port: Port, ecid: u64) -> Result<(), Explained> {
         let gate = self.0.take().expect("a ticket is used once");
         let mut state = gate.state.lock().unwrap();
         state.ready.push((port, ecid));
@@ -1150,7 +1204,7 @@ const REARMS: usize = 3;
 pub(crate) fn confirm_erase(link: &Link, ready: &[(Port, u64)]) -> Result<()> {
     ensure!(
         !ready.is_empty(),
-        "No devices reached DFU or recovery. The erase was cancelled."
+        "No device was ready to erase. The erase was cancelled."
     );
     let hub = link.hub();
     let mut arms = 0;
@@ -1208,10 +1262,10 @@ pub(crate) fn confirm_erase(link: &Link, ready: &[(Port, u64)]) -> Result<()> {
                 "Port {} reconnected before the button hold. Requesting erase confirmation again.",
                 port.number()
             ),
-            Held::Changed(port) => bail!(
-                "The device on port {} changed. The erase was cancelled.",
-                port.number()
-            ),
+            Held::Changed(port) => bail!(reason!(
+                "The erase was cancelled because {} was no longer ready.",
+                port
+            )),
         }
     }
     // Losing the session invalidates a confirmation.
@@ -1233,10 +1287,10 @@ fn arm_for(session: u32, ready: &[(Port, u64)], status: &Status) -> Result<Optio
         let state = &status.ports[port.index()];
         match state.ecid {
             Some(now) if now == ecid => {}
-            Some(_) => bail!(
-                "A different device is on port {}. The erase was cancelled.",
-                port.number()
-            ),
+            Some(_) => bail!(reason!(
+                "A different device is on {}. The erase was cancelled.",
+                port
+            )),
             None => return Ok(None),
         }
         arm.ports |= 1 << port.index();
@@ -1471,15 +1525,19 @@ mod tests {
             }
         }
         assert!(restart(Some(&recovery), RELAUNCHES).is_err());
-        for gone in [
-            Observation::Moved { port: Port::ALL[1] },
-            Observation::Replaced { ecid: 43 },
-            Observation::HubChanged,
-            Observation::Present {
-                mode: AppleMode::Booted,
-            },
+        let port = Port::ALL[1];
+        let booted = AppleMode::Booted;
+        for (gone, reason) in [
+            (Observation::Moved { port }, "the target moved to port 2"),
+            (
+                Observation::Replaced { ecid: 43 },
+                "another device took the target's place",
+            ),
+            (Observation::HubChanged, "the hub changed"),
+            (Observation::Present { mode: booted }, "the target booted"),
         ] {
-            assert_eq!(restart(Some(&gone), 0), Err(format!("{gone:?}")));
+            let refused = restart(Some(&gone), 0).unwrap_err();
+            assert_eq!(refused.to_string(), reason);
         }
     }
 }

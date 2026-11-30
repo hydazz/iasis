@@ -2,6 +2,7 @@
 
 use std::{
     collections::HashSet,
+    ffi::CStr,
     fs::{self, File},
     io::{self, BufRead, BufReader, Read},
     path::{Path, PathBuf},
@@ -13,11 +14,15 @@ use std::{
 
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{DateTime, SubsecRound, TimeDelta, Utc};
-use iasis_protocol::AppleMode;
+use iasis_protocol::{AppleMode, LogLevel};
 use restorekit::PostRestoreAction;
 
 use crate::{
-    identity::models::DeviceModel, native::Record, supervision::Supervision, watch::Watch,
+    history::{self, Reason, Token, history, private, reason},
+    identity::models::DeviceModel,
+    native::{Cause, Record},
+    supervision::Supervision,
+    watch::Watch,
 };
 use serde::{Deserialize, Serialize};
 
@@ -25,6 +30,7 @@ mod estimate;
 use estimate::{Estimate, History, Sample};
 mod integrity;
 use integrity::{FileStamp, Integrity};
+pub(crate) mod message;
 mod progress;
 pub(crate) use estimate::Timing;
 pub use iasis_api::{Operation, Progress};
@@ -87,7 +93,10 @@ impl PreparedIpsw {
                 .name()
                 .context("reading IPSW member name")?
                 .into_owned();
-            ensure!(names.insert(name.clone()), "duplicate IPSW member: {name}");
+            ensure!(
+                names.insert(name.clone()),
+                private!("duplicate IPSW member: {name}")
+            );
             if name == "BuildManifest.plist" {
                 let mut bytes = Vec::new();
                 entry
@@ -99,7 +108,7 @@ impl PreparedIpsw {
                 );
             } else if check_members {
                 io::copy(&mut entry, &mut io::sink())
-                    .with_context(|| format!("checking IPSW member {name}"))?;
+                    .with_context(|| private!("checking IPSW member {name}"))?;
             }
         }
         let manifest = manifest.context("IPSW has no BuildManifest.plist")?;
@@ -112,7 +121,7 @@ impl PreparedIpsw {
                 .and_then(plist::Value::as_string)
                 .filter(|value| !value.is_empty())
                 .map(str::to_owned)
-                .with_context(|| format!("BuildManifest has no {key}"))
+                .with_context(|| private!("BuildManifest has no {key}"))
         };
         let product_types = manifest
             .get("SupportedProductTypes")
@@ -155,7 +164,7 @@ impl PreparedIpsw {
                     identity
                         .get(key)
                         .and_then(manifest_id)
-                        .with_context(|| format!("erase BuildIdentity has invalid {key}"))
+                        .with_context(|| private!("erase BuildIdentity has invalid {key}"))
                 };
                 erase_hardware.insert((id("ApChipID")?, id("ApBoardID")?));
             }
@@ -259,6 +268,19 @@ pub enum RestoreState {
     Failed,
 }
 
+impl std::fmt::Display for RestoreState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Starting => "starting",
+            Self::Running => "running",
+            Self::RestoreReported => "reported complete",
+            Self::Unconfirmed => "unconfirmed",
+            Self::TransportLost => "connection lost",
+            Self::Failed => "failed",
+        })
+    }
+}
+
 impl RestoreState {
     pub fn is_terminal(self) -> bool {
         matches!(
@@ -277,6 +299,8 @@ pub struct RestoreStatus {
     pub progress: Progress,
     pub estimated_completion_at: Option<DateTime<Utc>>,
     pub message: String,
+    #[serde(skip)]
+    pub(crate) reason: Reason,
     pub exit_code: Option<i32>,
 }
 
@@ -376,7 +400,10 @@ impl RestoreEngine {
         );
         ensure!(
             Self::starts_from(mode),
-            "The device is in {mode:?}. Put it in DFU or recovery to start a restore."
+            reason!(
+                "The device is in {} mode. Put it in DFU or recovery to start a restore.",
+                mode
+            )
         );
         ipsw.check_unchanged()?;
         fs::create_dir_all(&self.scratch).context("creating the restore scratch directory")?;
@@ -387,7 +414,7 @@ impl RestoreEngine {
             .context("preparing temporary storage for the restore")?;
         ensure!(
             self.active.lock().unwrap().insert(ecid),
-            "ECID {ecid:016x} already has an active restore"
+            private!("ECID {ecid:016x} already has an active restore")
         );
         let operation = timing.operation;
         let mut command =
@@ -401,8 +428,17 @@ impl RestoreEngine {
             progress: progress::starting(),
             estimated_completion_at: Some(timing.initial_finish()),
             message: String::new(),
+            reason: Reason::default(),
             exit_code: None,
         }));
+        let device = history::device(ecid);
+        history!(
+            Info,
+            "{} {} worker started from {}",
+            device,
+            operation,
+            mode
+        );
         let worker = Worker(status.clone());
         let (active, changes) = (self.active.clone(), self.changes.clone());
         let history = self.history.clone();
@@ -410,9 +446,37 @@ impl RestoreEngine {
             .name(format!("restore-{ecid:x}"))
             .spawn(move || {
                 let _awake = crate::awake::hold(&format!("{operation:?} of {ecid:016x}"));
-                let (state, message) = run_worker(command, &status, &changes, &history, timing)
-                    .unwrap_or_else(|error| (RestoreState::Failed, format!("{error:#}")));
+                let (state, message, reason) = run_worker(
+                    command, &status, &changes, &history, timing,
+                )
+                .unwrap_or_else(|error| {
+                    let reason = Reason::from(&error);
+                    (RestoreState::Failed, format!("{error:#}"), reason)
+                });
                 log::info!("{ecid:016x}: {message}");
+                match state {
+                    RestoreState::RestoreReported => {
+                        history!(Info, "{} {} worker reported success", device, operation);
+                    }
+                    // This can be retried. The operation records it if it isn't.
+                    RestoreState::TransportLost => {
+                        history!(
+                            Warning,
+                            "{} {} worker failed and can be retried: {}",
+                            device,
+                            operation,
+                            reason
+                        );
+                    }
+                    _ => history!(
+                        Error,
+                        "{} {} worker result {}: {}",
+                        device,
+                        operation,
+                        state,
+                        reason
+                    ),
+                }
                 // Release the ECID and scratch directory before publishing the result.
                 drop(directory);
                 active.lock().unwrap().remove(&ecid);
@@ -424,7 +488,7 @@ impl RestoreEngine {
                         percent: 100,
                     };
                 }
-                (status.state, status.message) = (state, message);
+                (status.state, status.message, status.reason) = (state, message, reason);
                 drop(status);
                 changes.changed();
             });
@@ -453,7 +517,7 @@ fn run_worker(
     changes: &Arc<Watch>,
     history: &History,
     timing: Timing,
-) -> Result<(RestoreState, String)> {
+) -> Result<(RestoreState, String, Reason)> {
     use process_wrap::std::*;
 
     // The multiplexer serves this restore until its worker exits.
@@ -497,16 +561,27 @@ fn run_worker(
     Ok(match terminal.lock().unwrap().take() {
         Some((Record::Finished, sample)) if exit.success() => {
             timing.remember(history, sample);
-            (RestoreState::RestoreReported, "Restore completed".into())
+            (
+                RestoreState::RestoreReported,
+                "Restore completed".into(),
+                Reason::default(),
+            )
         }
         Some((
             Record::Failed {
                 summary,
                 tail,
                 retryable,
+                cause,
             },
             _,
         )) => {
+            let reason = match cause {
+                Cause::Device(status) => history::device_status(status),
+                Cause::Restore(status) => reason!("the restore failed with status {}", status),
+                Cause::NoFinalStatus => history::NO_FINAL_STATUS.into(),
+                Cause::Other => Reason::default(),
+            };
             if tail != summary {
                 log::warn!("{ecid:016x}: {tail}");
             }
@@ -517,14 +592,24 @@ fn run_worker(
                     RestoreState::Failed
                 },
                 summary,
+                reason,
             )
         }
-        _ => {
-            log::warn!("{ecid:016x}: restore process exited without a result ({exit})");
+        ended => {
+            let status = history::exit_status(exit);
+            // A worker can still fail after it reports success.
+            let reason = match ended {
+                Some((Record::Finished, _)) => {
+                    reason!("the worker reported success, then {}", status)
+                }
+                _ => reason!("the worker {} without a result", status),
+            };
+            log::warn!("{ecid:016x}: {reason}");
             (
                 RestoreState::Unconfirmed,
                 "The restore process ended without a confirmed result. Check the device before trying again."
                     .into(),
+                reason,
             )
         }
     })
@@ -538,6 +623,8 @@ fn follow_records(
     mut estimate: Estimate,
 ) {
     let ecid = status.lock().unwrap().ecid;
+    let device = history::device(ecid);
+    let mut recorded = Recorded::default();
     let mut forecast = status
         .lock()
         .unwrap()
@@ -553,9 +640,11 @@ fn follow_records(
             Ok(record) => record,
             Err(error) => {
                 log::warn!("{ecid:016x}: unreadable worker record {line:?}: {error}");
+                history!(Warning, "{} worker sent an unreadable record", device);
                 continue;
             }
         };
+        recorded.add(device, &record);
         let now = Instant::now();
         let mut state = status.lock().unwrap();
         let before = state.progress.clone();
@@ -588,6 +677,7 @@ fn follow_records(
                 log::info!("{ecid:016x}: obliteration {status}: {detail}");
                 continue;
             }
+            Record::Checkpoint { .. } | Record::Message { .. } => continue,
             Record::Finished | Record::Failed { .. } => {
                 *terminal.lock().unwrap() = Some((record, estimate.sample(now)));
                 continue;
@@ -617,6 +707,115 @@ fn follow_records(
 fn finishing_deadline(forecast: DateTime<Utc>, observed: DateTime<Utc>) -> DateTime<Utc> {
     let allowance = TimeDelta::seconds(15);
     forecast.max(observed.trunc_subsecs(0).min(forecast) + allowance)
+}
+
+const STEPS: [&str; 9] = [
+    "finding the device",
+    "preparing",
+    "uploading the filesystem",
+    "checking the filesystem",
+    "writing firmware",
+    "writing the baseband",
+    "updating firmware",
+    "uploading an image",
+    "streaming the filesystem",
+];
+
+/// idevicerestore's fixed name for a device operation.
+fn operation_name(code: u32) -> &'static str {
+    // SAFETY: it returns a string literal for every code.
+    let name = unsafe { CStr::from_ptr(restorekit_sys::restore_progress_string(code)) };
+    name.to_str().unwrap_or("unknown")
+}
+
+/// The messages the history keeps from each worker, in case one repeats without end.
+const MESSAGES: u32 = 2000;
+
+/// What the history has already recorded from a worker.
+#[derive(Default)]
+struct Recorded {
+    /// Quarters of each step, so progress adds at most 5 events a step.
+    quarters: [Option<u8>; STEPS.len()],
+    operation: Option<u32>,
+    messages: u32,
+}
+
+impl Recorded {
+    fn add(&mut self, device: history::Label, record: &Record) {
+        match record {
+            Record::Step { step, progress, .. } => {
+                let Some(quarter) = self.quarters.get_mut(*step as usize) else {
+                    return;
+                };
+                let now = (progress.clamp(0.0, 1.0) * 4.0) as u8;
+                if quarter.is_none_or(|before| before < now) {
+                    *quarter = Some(now);
+                    let name = STEPS[*step as usize];
+                    history!(Info, "{} restore: {}, {}%", device, name, now * 25);
+                }
+            }
+            Record::DeviceOperation { code } if self.operation != Some(*code) => {
+                self.operation = Some(*code);
+                let name = operation_name(*code);
+                history!(Info, "{} device operation {}: {}", device, *code, name);
+            }
+            Record::Checkpoint {
+                id,
+                name,
+                result,
+                noted,
+            } => {
+                let name = Token::symbol(name);
+                let failed = result.is_some_and(|result| result != 0);
+                let level = if *noted || failed {
+                    LogLevel::Warning
+                } else {
+                    LogLevel::Info
+                };
+                let note = if *noted {
+                    ", error or warning text in the system log"
+                } else {
+                    ""
+                };
+                let result = match result {
+                    Some(result) => reason!("result {}", *result),
+                    None => "started".into(),
+                };
+                history!(
+                    (level),
+                    "{} checkpoint {} {}: {}{}",
+                    device,
+                    *id,
+                    name,
+                    result,
+                    note
+                );
+            }
+            Record::Message { level, message } => {
+                self.messages = self.messages.saturating_add(1);
+                match self.messages {
+                    ..MESSAGES => {
+                        history!((*level), "{} idevicerestore: {}", device, *message);
+                    }
+                    MESSAGES => history!(
+                        Warning,
+                        "{} idevicerestore: more messages are only in the system log",
+                        device
+                    ),
+                    _ => {}
+                }
+            }
+            Record::Obliteration { status, .. } => {
+                let status = match status.as_str() {
+                    "confirmed" => "confirmed",
+                    "failed" => "failed",
+                    _ => "unconfirmed",
+                };
+                history!(Info, "{} effaceable storage erase {}", device, status);
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Tag each child diagnostic with its target ECID.
@@ -1045,6 +1244,7 @@ printf '%s\n' '{FINISHED}'
             progress: progress::starting(),
             estimated_completion_at: None,
             message: String::new(),
+            reason: Reason::default(),
             exit_code: None,
         });
         let records = br#"{"record":"step","step":3,"name":"verifying filesystem","progress":1.0}
@@ -1079,39 +1279,50 @@ case "$1" in
     confirmed) echo '{FINISHED}' ;;
     diagnostic) echo '{FINISHED}' >&2 ;;
     exit) echo '{FINISHED}'; exit 1 ;;
-    failed) echo '{{"record":"failed","summary":"Unable to discover device mode","tail":"restore failed","retryable":false}}'; exit 1 ;;
-    dropped) echo '{{"record":"failed","summary":"USB disconnected","tail":"USB disconnected","retryable":true}}'; exit 1 ;;
+    failed) echo '{{"record":"failed","summary":"Unable to discover device mode","tail":"001a2b3c4d5e6f70: Could not read data (-256)","retryable":false,"cause":{{"restore":-11}}}}'; exit 1 ;;
+    dropped) echo '{{"record":"failed","summary":"USB disconnected","tail":"001a2b3c4d5e6f70","retryable":true,"cause":{{"device":6}}}}'; exit 1 ;;
     silent) exit 0 ;;
 esac
 "#
             ),
         );
-        for (arg, expected, message) in [
+        let unnamed = Reason::default().to_string();
+        for (arg, expected, message, recorded) in [
             (
                 "confirmed",
                 RestoreState::RestoreReported,
                 "Restore completed",
+                unnamed.as_str(),
             ),
             (
                 "diagnostic",
                 RestoreState::Unconfirmed,
                 "without a confirmed result",
+                "the worker exited with code 0 without a result",
             ),
             (
                 "exit",
                 RestoreState::Unconfirmed,
                 "without a confirmed result",
+                "the worker reported success, then exited with code 1",
             ),
-            ("dropped", RestoreState::TransportLost, "USB disconnected"),
+            (
+                "dropped",
+                RestoreState::TransportLost,
+                "USB disconnected",
+                "device status 6, Disk Failure",
+            ),
             (
                 "failed",
                 RestoreState::Failed,
                 "Unable to discover device mode",
+                "the restore failed with status -11",
             ),
             (
                 "silent",
                 RestoreState::Unconfirmed,
                 "without a confirmed result",
+                "the worker exited with code 0 without a result",
             ),
         ] {
             let mut cmd = Command::new(&program);
@@ -1124,15 +1335,17 @@ esac
                 progress: progress::starting(),
                 estimated_completion_at: None,
                 message: String::new(),
+                reason: Reason::default(),
                 exit_code: None,
             }));
             let timings_file = temp.path().join(format!("{arg}.json"));
             let history = History::open(timings_file.clone());
             let model = (1, 1);
             let timing = history.timing(Some(model), Operation::Restore, true, Instant::now());
-            let (state, said) =
+            let (state, said, reason) =
                 run_worker(cmd, &status, &Arc::default(), &history, timing).unwrap();
             assert_eq!(state, expected, "{arg}");
+            assert_eq!(reason.to_string(), recorded, "{arg}");
             assert_eq!(
                 status.lock().unwrap().progress.name,
                 "uploading image",
@@ -1145,6 +1358,113 @@ esac
                 "{arg}"
             );
         }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_workers_steps_and_messages_are_recorded_without_anything_private() {
+        use crate::history::tests::{ECID, PRIVATE, shared};
+        let temp = tempfile::tempdir().unwrap();
+        let quoted = |text: &str| text.replace('\'', "'\\''");
+        let json = |text: &str| serde_json::to_string(text).unwrap();
+        let mut script = String::new();
+        let manifest = HashSet::from(["RestoreRamDisk".into()]);
+        for private in PRIVATE {
+            for line in [format!("error: {private}"), format!("ApNonce={private}")] {
+                script += &format!("printf '%s\\n' '{}' >&2\n", quoted(&line));
+            }
+            let message = |level, format, line: String| Record::Message {
+                level,
+                message: message::Message::new(format, &line, &manifest).unwrap(),
+            };
+            let checkpoint = |name: &str, result| Record::Checkpoint {
+                id: 1567,
+                name: name.into(),
+                result,
+                noted: result == Some(-1),
+            };
+            let records = [
+                message(
+                    LogLevel::Warning,
+                    "Unable to send %s component: %s",
+                    "Unable to send RestoreRamDisk component: Broken pipe".into(),
+                ),
+                message(
+                    LogLevel::Info,
+                    "Device %s has successfully entered %s mode",
+                    format!("Device {private} has successfully entered {private} mode"),
+                ),
+                checkpoint("format_effaceable_storage", None),
+                checkpoint(private, Some(-1)),
+                Record::Obliteration {
+                    status: "confirmed".into(),
+                    detail: private.into(),
+                },
+                Record::Step {
+                    step: 8,
+                    name: private.into(),
+                    progress: 0.5,
+                },
+            ];
+            let records = records.map(|record| serde_json::to_string(&record).unwrap());
+            for record in records
+                .iter()
+                .chain([&format!(r#"{{"record":{}}}"#, json(private))])
+            {
+                script += &format!("printf '%s\\n' '{}'\n", quoted(record));
+            }
+        }
+        script += "echo '{\"record\":\"device_operation\",\"code\":25}'\n";
+        let failed = Record::Failed {
+            summary: PRIVATE.join(" "),
+            tail: PRIVATE.join("\n"),
+            retryable: false,
+            cause: Cause::Restore(-11),
+        };
+        let failed = serde_json::to_string(&failed).unwrap();
+        script += &format!("printf '%s\\n' '{}'\nexit 1\n", quoted(&failed));
+        let path = temp.path().join("image.ipsw");
+        archive(&path, Some(MANIFEST));
+        let engine = native(
+            executable(temp.path(), &script),
+            temp.path().join("scratch"),
+        );
+        let job = finish(
+            &engine
+                .start(
+                    &PreparedIpsw::open(&path).unwrap(),
+                    engine.timing(Some((1, 1)), Operation::Restore, true, Instant::now()),
+                    ECID,
+                    AppleMode::Dfu,
+                    PostRestoreAction::Reboot,
+                )
+                .unwrap(),
+        );
+        assert_eq!(job.state, RestoreState::Failed);
+        assert_eq!(job.message, PRIVATE.join(" "));
+        assert_eq!(job.reason.to_string(), "the restore failed with status -11");
+
+        let events = shared(history::device(ECID), "");
+        for expected in [
+            "restore worker started from DFU",
+            "restore: streaming the filesystem, 50%",
+            "device operation 25: ",
+            "checkpoint 1567 format_effaceable_storage: started",
+            "checkpoint 1567 unknown: result -1, error or warning text in the system log",
+            "effaceable storage erase confirmed",
+            "idevicerestore: Unable to send RestoreRamDisk component: Broken pipe",
+            "idevicerestore: Device <redacted> has successfully entered <redacted> mode",
+            "worker sent an unreadable record",
+            "restore worker result failed: the restore failed with status -11",
+        ] {
+            assert!(
+                events.iter().any(|event| event.contains(expected)),
+                "{expected}: {events:#?}"
+            );
+        }
+        // Progress repeats in every record but is kept once a quarter.
+        let steps = events.iter().filter(|event| event.contains("streaming"));
+        assert_eq!(steps.count(), 1);
     }
 
     #[test]
@@ -1188,10 +1508,11 @@ esac
             progress: progress::starting(),
             estimated_completion_at: None,
             message: String::new(),
+            reason: Reason::default(),
             exit_code: None,
         }));
         let started = Instant::now();
-        let (state, _) = run_worker(
+        let (state, ..) = run_worker(
             Command::new(&program),
             &status,
             &Arc::default(),

@@ -12,7 +12,10 @@ use io_kit_sys::{
 };
 
 use super::HostPort;
-use crate::Topology;
+use crate::{
+    Topology,
+    history::{os_error, reason},
+};
 
 struct Object(io_object_t);
 
@@ -53,8 +56,9 @@ pub(super) fn ports() -> io::Result<Vec<HostPort>> {
         )
     };
     if result != 0 {
-        return Err(io::Error::other(format!(
-            "IOKit port enumeration failed: {result:#x}"
+        return Err(io::Error::other(reason!(
+            "IOKit port enumeration failed: {}",
+            os_error(result as u32)
         )));
     }
     let iterator = Object(iterator);
@@ -81,8 +85,9 @@ pub(super) fn ports() -> io::Result<Vec<HostPort>> {
         let result =
             unsafe { IORegistryEntryGetPath(entry.0, c"IOService".as_ptr(), path.as_mut_ptr()) };
         if result != 0 {
-            return Err(io::Error::other(format!(
-                "IOKit port path failed: {result:#x}"
+            return Err(io::Error::other(reason!(
+                "IOKit port path failed: {}",
+                os_error(result as u32)
             )));
         }
         let path = unsafe { CStr::from_ptr(path.as_ptr()) }
@@ -156,8 +161,9 @@ pub fn ncm_interfaces() -> io::Result<BTreeMap<u64, String>> {
         )
     };
     if result != 0 {
-        return Err(io::Error::other(format!(
-            "IOKit network enumeration failed: {result:#x}"
+        return Err(io::Error::other(reason!(
+            "IOKit network enumeration failed: {}",
+            os_error(result as u32)
         )));
     }
     let iterator = Object(iterator);

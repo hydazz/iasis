@@ -1,7 +1,7 @@
 use std::{fs, io, path::Path};
 
 use super::HostPort;
-use crate::Topology;
+use crate::{Topology, history::Reason};
 
 #[cfg(target_os = "linux")]
 pub(super) fn host(management: &Topology, devices: &[nusb::DeviceInfo]) -> io::Result<super::Host> {
@@ -13,13 +13,13 @@ pub(super) fn host(management: &Topology, devices: &[nusb::DeviceInfo]) -> io::R
         .ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::NotFound,
-                "Iasis management device disappeared",
+                Reason::from("Iasis management device disappeared"),
             )
         })?;
     let hub = device
         .sysfs_path()
         .parent()
-        .ok_or_else(|| io::Error::other("management device has no parent hub"))?;
+        .ok_or_else(|| io::Error::other(Reason::from("management device has no parent hub")))?;
     // Linux 6.4 and later expose the BOS read at enumeration.
     let containers = devices
         .iter()
@@ -75,7 +75,7 @@ fn read_port(path: &Path) -> io::Result<HostPort> {
         .file_name()
         .and_then(|name| name.to_str())
         .and_then(parse_port_name)
-        .ok_or_else(|| io::Error::other("invalid sysfs USB port name"))?;
+        .ok_or_else(|| io::Error::other(Reason::from("invalid sysfs USB port name")))?;
     let peer = match fs::canonicalize(path.join("peer")) {
         Ok(path) => Some(path.to_string_lossy().into_owned()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,

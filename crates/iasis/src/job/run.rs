@@ -1,6 +1,6 @@
 //! The work requested for one attachment, shared by its port and submitting client.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use chrono::{DateTime, Utc};
 use iasis_api::{
@@ -8,11 +8,19 @@ use iasis_api::{
     StepKind, StepState, SystemVersion, Target,
 };
 
-use crate::watch::Watch;
+use iasis_protocol::{LogLevel, Port};
+
+use crate::{
+    history::{self, Explained, Label, Reason, Token, history},
+    watch::Watch,
+};
 
 pub(crate) type PortWork = Arc<Run>;
 
 pub(crate) struct Run {
+    /// Set once the run is reserved. The history records only reserved runs.
+    hub: OnceLock<Label>,
+    port: Port,
     session: Option<u32>,
     generation: u32,
     state: Mutex<OperationRun>,
@@ -53,6 +61,8 @@ impl Run {
         changes: Arc<Watch>,
     ) -> PortWork {
         Arc::new(Self {
+            hub: OnceLock::new(),
+            port: target.port,
             session,
             generation: target.generation,
             changes,
@@ -89,6 +99,34 @@ impl Run {
         Self::new(target, session, setup_steps(settings), changes)
     }
 
+    /// Record this run's steps from here on.
+    pub fn on(&self, hub: Label) {
+        if self.hub.set(hub).is_ok() {
+            let first = self.state.lock().unwrap().steps[0].kind;
+            match self.ecid() {
+                Some(ecid) => history!(
+                    Info,
+                    "{} {} {}: requested for {}",
+                    hub,
+                    self.port,
+                    first,
+                    history::device(ecid)
+                ),
+                None => history!(
+                    Info,
+                    "{} {} {}: requested for an unidentified device",
+                    hub,
+                    self.port,
+                    first
+                ),
+            }
+        }
+    }
+
+    pub fn hub(&self) -> Option<Label> {
+        self.hub.get().copied()
+    }
+
     pub fn snapshot(&self) -> OperationRun {
         self.state.lock().unwrap().clone()
     }
@@ -123,19 +161,67 @@ impl Run {
     }
 
     fn update(&self, edit: impl FnOnce(&mut OperationRun)) {
+        self.change(None, edit);
+    }
+
+    /// The reason and level apply to steps this change stops.
+    fn change(&self, why: Option<(LogLevel, &Reason)>, edit: impl FnOnce(&mut OperationRun)) {
         let mut state = self.state.lock().unwrap();
         let before = state.clone();
         edit(&mut state);
-        if *state != before {
-            self.changes.changed();
+        if *state == before {
+            return;
+        }
+        if let Some(hub) = self.hub() {
+            let states = before.steps.iter().map(|step| Some(step.state));
+            let states = states.chain(std::iter::repeat(None));
+            for (step, before) in state.steps.iter().zip(states) {
+                if Some(step.state) != before {
+                    self.record(hub, step, why);
+                }
+            }
+        }
+        self.changes.changed();
+    }
+
+    fn record(&self, hub: Label, step: &OperationStep, why: Option<(LogLevel, &Reason)>) {
+        let (port, kind, state) = (self.port, step.kind, step.state);
+        match (state, why) {
+            (StepState::Pending, _) => {}
+            (StepState::Failed | StepState::Unconfirmed | StepState::OnDevice, _) => {
+                let unknown = Reason::default();
+                let (level, reason) = why.unwrap_or((LogLevel::Error, &unknown));
+                history!((level), "{} {} {}: {}: {}", hub, port, kind, state, *reason);
+            }
+            _ => history!(Info, "{} {} {}: {}", hub, port, kind, state),
         }
     }
 
     pub fn identify(&self, ecid: u64) {
+        if let Some(hub) = self.hub().filter(|_| self.ecid() != Some(ecid)) {
+            let device = history::device(ecid);
+            history!(
+                Info,
+                "{} {} device identified as {}",
+                hub,
+                self.port,
+                device
+            );
+        }
         self.update(|run| run.ecid = Some(format!("{ecid:016x}")));
     }
 
     pub fn image(&self, system: SystemVersion, setup: Option<&SetupOptions>) {
+        if let Some(hub) = self.hub() {
+            history!(
+                Info,
+                "{} {} image version {} (build {})",
+                hub,
+                self.port,
+                Token::version(&system.version),
+                Token::build(&system.build)
+            );
+        }
         self.update(|run| {
             run.steps[0].system = Some(system);
             // A device first identified in recovery gets its setup plan with its image.
@@ -207,8 +293,24 @@ impl Run {
         });
     }
 
-    pub fn stop(&self, state: StepState, reason: String) {
-        self.update(|run| {
+    /// Show the full error to the operator. Record only its shareable reason in history.
+    pub fn fail(&self, error: &anyhow::Error) {
+        let state = crate::post_restore::error_state(error);
+        let explained = error.downcast_ref::<Explained>();
+        let level = if state == StepState::OnDevice || explained.is_some_and(|e| e.cancelled) {
+            LogLevel::Warning
+        } else {
+            LogLevel::Error
+        };
+        self.end(level, state, format!("{error:#}"), &error.into());
+    }
+
+    pub fn stop(&self, state: StepState, message: String, reason: Reason) {
+        self.end(LogLevel::Error, state, message, &reason);
+    }
+
+    fn end(&self, level: LogLevel, state: StepState, message: String, reason: &Reason) {
+        self.change(Some((level, reason)), |run| {
             let mut remaining = run
                 .steps
                 .iter_mut()
@@ -216,7 +318,7 @@ impl Run {
             if let Some(current) = remaining.next() {
                 current.estimated_completion_at = None;
                 current.state = state;
-                current.error = Some(reason);
+                current.error = Some(message);
             }
             for step in remaining {
                 step.state = StepState::Skipped;
@@ -228,6 +330,63 @@ impl Run {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_step_records_its_reason_and_nothing_private() {
+        use crate::history::{Explained, tests as history};
+        let settings = SetupOptions {
+            region: SetupLanguage {
+                language: "en-AU".into(),
+                locale: "en_AU".into(),
+            },
+            enroll: true,
+        };
+        let hub = crate::history::hub(history::HUB);
+        for private in history::PRIVATE {
+            let run = Run::setup(
+                Target {
+                    port: Port::ALL[3],
+                    generation: 1,
+                    ecid: Some(history::ECID),
+                },
+                None,
+                &settings,
+                Default::default(),
+            );
+            run.on(hub);
+            run.identify(history::ECID);
+            run.image(
+                SystemVersion {
+                    os: private.into(),
+                    version: private.into(),
+                    build: private.into(),
+                },
+                Some(&settings),
+            );
+            run.start();
+            let message = format!("{private} declined the request");
+            run.fail(&Explained::new("the device declined the request", message).into());
+            let error = run.snapshot().steps[0].error.clone();
+            assert_eq!(error.unwrap(), format!("{private} declined the request"));
+        }
+        let events = history::shared(hub, "");
+        for expected in [
+            "port 4 Set region: requested for device ",
+            "port 4 Set region: in progress",
+            "port 4 Set region: failed: the device declined the request",
+            "port 4 image version unknown (build unknown)",
+        ] {
+            assert!(
+                events.iter().any(|event| event.contains(expected)),
+                "{expected}: {events:#?}"
+            );
+        }
+        // The language and region stay out of it too.
+        assert!(
+            !events.iter().any(|event| event.contains("en")
+                && (event.contains("en-AU") || event.contains("en_AU")))
+        );
+    }
 
     #[test]
     fn activation_is_part_of_setup_with_or_without_enrollment() {
@@ -264,6 +423,7 @@ mod tests {
             run.stop(
                 StepState::Skipped,
                 "Setup Assistant is already complete.".into(),
+                Reason::default(),
             );
             assert!(run.snapshot().succeeded());
             assert!(
@@ -342,7 +502,7 @@ mod tests {
         work.complete();
         work.start();
         assert_eq!(states(), [Complete, Active, Pending, Pending]);
-        work.stop(Failed, "Unsupported locale".into());
+        work.stop(Failed, "Unsupported locale".into(), Reason::default());
         assert_eq!(states(), [Complete, Failed, Skipped, Skipped]);
         let snapshot = work.snapshot();
         assert_eq!(snapshot.steps[0].system, Some(image));

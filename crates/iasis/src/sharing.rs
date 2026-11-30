@@ -9,7 +9,9 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::watch::Watch;
+#[cfg(unix)]
+use crate::history::{Explained, Reason, reason};
+use crate::{history::history, watch::Watch};
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -26,6 +28,43 @@ struct Settings {
 }
 
 use iasis_api::Sharing as State;
+
+/// What the history calls the gateway process's messages, which can hold addresses and
+/// interface names.
+#[cfg(unix)]
+const PROBLEMS: &[(&str, &str)] = &[
+    (
+        "couldn't open this USB attachment",
+        "the sharing helper couldn't open the attachment",
+    ),
+    (
+        "interface disappeared",
+        "the USB Ethernet interface disappeared",
+    ),
+    ("attachment disappeared", "the USB attachment disappeared"),
+    ("attachment changed", "the USB attachment changed"),
+    ("packet capture", "no permission to capture packets"),
+    ("read USB Ethernet", "USB Ethernet read failed"),
+];
+
+/// Name a message from the gateway process, with the operating system's text for its code.
+#[cfg(unix)]
+fn problem(text: &str) -> Explained {
+    let name = PROBLEMS.iter().find(|(part, _)| text.contains(part));
+    let code = text.split_once("(os error ");
+    let code = code.and_then(|(_, rest)| rest.split_once(')')?.0.parse().ok());
+    let cause = code.map(|code| Reason::of(&io::Error::from_raw_os_error(code)));
+    let reason = match (name, cause) {
+        (Some((_, name)), Some(cause)) => reason!("{}: {}", *name, cause),
+        (Some((_, name)), None) => (*name).into(),
+        (None, Some(cause)) => cause,
+        (None, None) => {
+            log::warn!("Internet sharing: {text}");
+            Reason::default()
+        }
+    };
+    Explained::new(reason, text.to_owned())
+}
 
 pub(crate) struct Sharing {
     file: PathBuf,
@@ -88,6 +127,11 @@ impl Sharing {
         let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
         serde_json::to_writer(&mut tmp, &Settings { enabled })?;
         tmp.persist(&self.file)?;
+        history!(
+            Info,
+            "internet sharing turned {}",
+            if enabled { "on" } else { "off" }
+        );
         state.enabled = enabled;
         state.problem = None;
         state.ports.clear();
@@ -96,5 +140,28 @@ impl Sharing {
         drop(runtime);
         self.changes.changed();
         Ok(())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::history::tests::PRIVATE;
+
+    #[test]
+    fn a_gateway_message_keeps_its_name_and_code_but_nothing_else() {
+        let reason = |text: &str| problem(text).reason().to_string();
+        for private in PRIVATE {
+            let text = format!("{private}: USB Ethernet interface disappeared on {private}");
+            assert_eq!(problem(&text).to_string(), text);
+            assert_eq!(reason(&text), "the USB Ethernet interface disappeared");
+            assert_eq!(reason(private), Reason::default().to_string());
+        }
+        let refused = io::Error::from_raw_os_error(1);
+        assert_eq!(
+            reason(&format!("open en5: packet capture: {refused}")),
+            format!("no permission to capture packets: {refused}")
+        );
+        assert_eq!(reason(&format!("en5: {refused}")), refused.to_string());
     }
 }

@@ -6,13 +6,14 @@ use std::{
     process::Command,
 };
 
+use iasis_protocol::LogLevel;
 use serde::{Deserialize, Serialize};
 
 use restorekit::PostRestoreAction;
 
 use crate::{
     identity::{AppleMode, Identity, IdentitySource},
-    restore::Operation,
+    restore::{Operation, message::Message},
     topology::Snapshot,
 };
 
@@ -35,6 +36,18 @@ pub(crate) enum Record {
     DeviceOperation {
         code: u32,
     },
+    /// A check the device makes. It has a result once it's complete.
+    Checkpoint {
+        id: u32,
+        name: String,
+        result: Option<i32>,
+        noted: bool,
+    },
+    /// One of idevicerestore's log messages.
+    Message {
+        level: LogLevel,
+        message: Message,
+    },
     /// Erase verification reported by the device.
     Obliteration {
         status: String,
@@ -45,7 +58,20 @@ pub(crate) enum Record {
         summary: String,
         tail: String,
         retryable: bool,
+        cause: Cause,
     },
+}
+
+/// Why a restore failed, without the text in [`Record::Failed`].
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Cause {
+    /// The status the device reported.
+    Device(u64),
+    /// idevicerestore's return code, or RestoreKit's -1 for its own failures.
+    Restore(i32),
+    NoFinalStatus,
+    Other,
 }
 
 /// Dispatch private worker modes before parsing the host CLI.
@@ -166,6 +192,7 @@ pub(crate) fn identify(snapshot: &mut Snapshot, mask: u8) {
 
 mod worker {
     use std::{
+        collections::HashSet,
         error::Error,
         ffi::{OsStr, OsString},
         fs::{self, File},
@@ -175,9 +202,12 @@ mod worker {
         thread,
     };
 
+    use iasis_protocol::LogLevel;
+    use log::Level;
     use restorekit::{Completion, Event, Mode, PostRestoreAction, Restore};
 
-    use super::Record;
+    use super::{Cause, Record};
+    use crate::restore::message::{self, Message};
 
     type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -227,6 +257,10 @@ mod worker {
             after,
             ..Restore::new(ipsw, ecid, mode)
         };
+        let manifest = message::manifest(ipsw).unwrap_or_else(|error| {
+            log::warn!("Couldn't read the IPSW's manifest for the log: {error:#}");
+            HashSet::new()
+        });
         let result = restore.attempt(&mut |event| match event {
             Event::RestoreStep {
                 step,
@@ -243,7 +277,31 @@ mod worker {
             Event::Obliteration { status, detail } => {
                 send(&Record::Obliteration { status, detail });
             }
-            Event::LogLine { level, line } => log::log!(relayed(level, &line), "{line}"),
+            Event::LogLine {
+                level,
+                format,
+                line,
+            } => {
+                let checkpoint = checkpoint(&line);
+                let level = relayed(level, checkpoint.as_ref());
+                log::log!(level, "{line}");
+                match (checkpoint, level) {
+                    (Some(checkpoint), _) => send(&checkpoint),
+                    (None, Level::Error | Level::Warn | Level::Info) => {
+                        if let Some(message) = Message::new(&format, &line, &manifest) {
+                            // A restore can continue after an error, and its outcome is
+                            // recorded separately.
+                            let level = if level == Level::Info {
+                                LogLevel::Info
+                            } else {
+                                LogLevel::Warning
+                            };
+                            send(&Record::Message { level, message });
+                        }
+                    }
+                    _ => {}
+                }
+            }
             _ => {}
         });
         let record = ending(result);
@@ -254,22 +312,32 @@ mod worker {
         }
     }
 
+    /// Read a checkpoint message without its notes, which are free text from the device.
+    pub(super) fn checkpoint(line: &str) -> Option<Record> {
+        let (_, message) = line.split_once("CHECKPOINT_JSON ")?;
+        let message: serde_json::Value = serde_json::from_str(message).ok()?;
+        // The device also sends a result of 0 when it starts a checkpoint.
+        let complete = message["CHECKPOINT_COMPLETE"] == true;
+        let noted = |key| message.get(key).is_some();
+        Some(Record::Checkpoint {
+            id: message["CHECKPOINT_ID"].as_u64()?.try_into().ok()?,
+            name: message["CHECKPOINT_NAME"].as_str().unwrap_or("").into(),
+            result: message["CHECKPOINT_RESULT"]
+                .as_i64()
+                .filter(|_| complete)
+                .map(|result| result.try_into().unwrap_or(i32::MIN)),
+            noted: noted("CHECKPOINT_ERROR") || noted("CHECKPOINT_WARNING"),
+        })
+    }
+
     /// Promote failed or warning checkpoints from the device to the agent's warning log.
-    pub(super) fn relayed(level: i32, line: &str) -> log::Level {
-        use log::Level;
+    pub(super) fn relayed(level: i32, checkpoint: Option<&Record>) -> log::Level {
         use restorekit_sys::{LL_ERROR, LL_INFO, LL_NOTICE, LL_VERBOSE, LL_WARNING};
 
-        const CHECKPOINT: &str = "CHECKPOINT_JSON ";
-        let checkpoint = line.find(CHECKPOINT).and_then(|at| {
-            serde_json::from_str::<serde_json::Value>(&line[at + CHECKPOINT.len()..]).ok()
-        });
-        if let Some(checkpoint) = checkpoint {
-            let result = checkpoint["CHECKPOINT_RESULT"].as_i64().unwrap_or(0);
-            let noted = checkpoint.get("CHECKPOINT_ERROR").is_some()
-                || checkpoint.get("CHECKPOINT_WARNING").is_some();
-            if result != 0 || noted {
-                return Level::Warn;
-            }
+        if let Some(Record::Checkpoint { result, noted, .. }) = checkpoint
+            && (result.unwrap_or(0) != 0 || *noted)
+        {
+            return Level::Warn;
         }
         match level {
             LL_ERROR => Level::Error,
@@ -310,6 +378,12 @@ mod worker {
             summary,
             tail,
             retryable: error.is_transient_restore_failure(),
+            cause: match &error {
+                restorekit::Error::DeviceReportedFailure { status, .. } => Cause::Device(status.0),
+                restorekit::Error::RestoreFailed { status, .. } => Cause::Restore(*status),
+                restorekit::Error::NoFinalStatus => Cause::NoFinalStatus,
+                _ => Cause::Other,
+            },
         }
     }
 
@@ -363,6 +437,7 @@ mod tests {
             summary,
             tail,
             retryable: false,
+            cause: Cause::Device(6),
         } = worker::ending(Err(Error::DeviceReportedFailure {
             status: DeviceStatus(6),
             log_tail: "Could not read data (-256). Aborting.".into(),
@@ -383,6 +458,7 @@ mod tests {
             summary,
             tail,
             retryable: true,
+            cause: Cause::Restore(-11),
         } = worker::ending(Err(Error::RestoreFailed {
             status: -11,
             log_tail: "Could not read data (-256). Aborting.\nUnable to restore device".into(),
@@ -399,7 +475,7 @@ mod tests {
         use log::Level;
         use restorekit_sys::{LL_DEBUG, LL_ERROR, LL_INFO, LL_VERBOSE};
 
-        let relayed = worker::relayed;
+        let relayed = |level, line| worker::relayed(level, worker::checkpoint(line).as_ref());
         assert_eq!(
             relayed(LL_ERROR, "Could not read data (-256). Aborting."),
             Level::Error
@@ -417,5 +493,25 @@ mod tests {
         assert_eq!(relayed(LL_VERBOSE, failed), Level::Warn);
         let warned = r#"CHECKPOINT_JSON {"CHECKPOINT_ID":1,"CHECKPOINT_RESULT":0,"CHECKPOINT_WARNING":"slow"}"#;
         assert_eq!(relayed(LL_VERBOSE, warned), Level::Warn);
+        assert_eq!(
+            worker::checkpoint(failed),
+            Some(Record::Checkpoint {
+                id: 4914,
+                name: String::new(),
+                result: Some(-1),
+                noted: true,
+            })
+        );
+        let started = r#"CHECKPOINT_JSON {"CHECKPOINT_ID":1567,"CHECKPOINT_NAME":"check_mounted","CHECKPOINT_RESULT":0,"CHECKPOINT_COMPLETE":false}"#;
+        assert_eq!(
+            worker::checkpoint(started),
+            Some(Record::Checkpoint {
+                id: 1567,
+                name: "check_mounted".into(),
+                result: None,
+                noted: false,
+            })
+        );
+        assert_eq!(worker::checkpoint("Status: Restore Finished"), None);
     }
 }

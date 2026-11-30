@@ -27,6 +27,7 @@ nonisolated enum AgentRequest: Encodable, Equatable {
     case remove(image: String)
     case catalog
     case diagnostics(hub: String)
+    case report
 
     /// Number of binary payload bytes following the JSON line.
     var payload: Int64 {
@@ -127,6 +128,8 @@ nonisolated enum AgentRequest: Encodable, Equatable {
         case let .diagnostics(hub):
             try fields.encode("diagnostics", forKey: .op)
             try fields.encode(hub, forKey: .hub)
+        case .report:
+            try fields.encode("report", forKey: .op)
         }
     }
 }
@@ -139,9 +142,10 @@ nonisolated enum AgentReply: Decodable, Equatable {
     case releases([AgentState.Release])
     case plan([AgentState.Planned])
     case supervision(String)
+    case report(String)
 
     private enum CodingKeys: String, CodingKey {
-        case error, state, catalog, releases, plan, supervision
+        case error, state, catalog, releases, plan, supervision, report
     }
 
     init(line: Data) throws {
@@ -163,6 +167,8 @@ nonisolated enum AgentReply: Decodable, Equatable {
                 self = .plan(planned)
             } else if let identity = try fields.decodeIfPresent(String.self, forKey: .supervision) {
                 self = .supervision(identity)
+            } else if let report = try fields.decodeIfPresent(String.self, forKey: .report) {
+                self = .report(report)
             } else {
                 self = try .state(fields.decode(AgentState.self, forKey: .state))
             }

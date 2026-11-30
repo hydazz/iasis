@@ -17,6 +17,8 @@ use system_configuration::dynamic_store::{
     SCDynamicStore, SCDynamicStoreBuilder, SCDynamicStoreCallBackContext,
 };
 
+use crate::history::Explained;
+
 type Changed = Box<dyn Fn() + Send>;
 
 pub(super) fn open_frames(target: u64) -> Result<OwnedFd> {
@@ -29,9 +31,10 @@ pub(super) fn open_frames(target: u64) -> Result<OwnedFd> {
         return Ok(unsafe { OwnedFd::from_raw_fd(fd) });
     }
     match -fd {
-        nix::libc::ENOTCONN => anyhow::bail!(
-            "Open Iasis Settings > General to approve the USB internet sharing helper."
-        ),
+        nix::libc::ENOTCONN => anyhow::bail!(Explained::new(
+            "the sharing helper gave no usable reply",
+            "Open Iasis Settings > General to approve the USB internet sharing helper.".into(),
+        )),
         nix::libc::ENODEV => anyhow::bail!("The sharing helper couldn't open this USB attachment."),
         error => Err(io::Error::from_raw_os_error(error)).context("Contacting the sharing helper"),
     }

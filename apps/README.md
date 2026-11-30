@@ -57,6 +57,10 @@ On a Mac, turn on **Share Internet over USB** in **Settings > General** and [app
 
 Devices use the host's internet connection over the same cable they use to charge and restore. While any port is sharing, Iasis prevents host idle sleep. The display can still sleep. Sharing resumes when a device restarts. If a device can't get online, check **Internet Sharing** in its inspector or run `iasis sharing` to see which ports the host is serving.
 
+## Save a Diagnostic Report
+
+On a Mac, choose **Help > Save Diagnostic Report…**. From the command line, run [`iasis report`](../crates/iasis/README.md#save-a-diagnostic-report).
+
 ## Hub Settings
 
 Choose a hub in **Settings > Hubs** to name it or change the brightness of its lights. The hub remembers both settings when you move it to another host. To install the bundled IasisOS, wait for restores to finish and choose **Update to** beside the firmware version. The hub disconnects and its ports briefly lose power during the update.

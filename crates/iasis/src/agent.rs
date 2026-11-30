@@ -24,6 +24,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
     Hub,
+    history::{self, Explained, Label, Reason, Token, history, report::HubNow},
     home::Home,
     host::{Link, Work},
     identity::models::Models,
@@ -32,6 +33,7 @@ use crate::{
     job::{self, Gate, PortWork, Run},
     parse_serial,
     restore::RestoreEngine,
+    topology::Functions,
     update, view,
     watch::Watch,
 };
@@ -48,6 +50,9 @@ pub struct Options {
 
 /// A physical hub can reconnect while its jobs are still running.
 pub(crate) struct Attendance {
+    pub(crate) label: Label,
+    /// The hub's own USB devices, with which of them this computer last listed.
+    listed: Mutex<(Functions, [Option<bool>; 3])>,
     pub(crate) work: Arc<Work>,
     link: Mutex<Option<Arc<Link>>>,
     notice: Mutex<Option<String>>,
@@ -56,8 +61,10 @@ pub(crate) struct Attendance {
 }
 
 impl Attendance {
-    fn new(changes: Arc<Watch>) -> Self {
+    fn new(serial: u64, changes: Arc<Watch>) -> Self {
         Self {
+            label: history::hub(serial),
+            listed: Mutex::default(),
             work: Arc::new(Work::new(changes)),
             link: Mutex::default(),
             notice: Mutex::default(),
@@ -72,6 +79,40 @@ impl Attendance {
             .unwrap()
             .clone()
             .filter(|link| link.alive())
+    }
+
+    /// Record which of the hub's USB devices this computer lists. One can go while another
+    /// stays, and that doesn't show why.
+    fn record_usb(&self, inventory: &Inventory) {
+        let mut listed = self.listed.lock().unwrap();
+        // Keep the last device found for each, so it's reported when it goes.
+        if let Some(now) = self.link().and_then(|link| link.functions()) {
+            let Functions { usb2, superspeed } = &mut listed.0;
+            *usb2 = now.usb2.or(usb2.take());
+            *superspeed = now.superspeed.or(superspeed.take());
+        }
+        let lists = |id: &Option<nusb::DeviceId>| id.as_ref().map(|id| inventory.lists(id));
+        let now = [
+            Some(self.present.load(Ordering::Relaxed)),
+            lists(&listed.0.usb2),
+            lists(&listed.0.superspeed),
+        ];
+        if std::mem::replace(&mut listed.1, now) != now {
+            let [management, usb2, superspeed] = now.map(|it| match it {
+                Some(true) => "yes",
+                Some(false) => "no",
+                None => "unknown",
+            });
+            history!(
+                Info,
+                "{} USB devices listed: IasisOS {}, last known USB 2 hub {}, last known \
+                 SuperSpeed hub {}",
+                self.label,
+                management,
+                usb2,
+                superspeed
+            );
+        }
     }
 }
 
@@ -180,6 +221,9 @@ impl Agent {
         let home = Home::locate()?;
         // Acquire the agent lock before cleaning up files a previous process left behind.
         socket::vacant(&home)?;
+        if let Err(error) = history::open(&home) {
+            log::error!("Reports will have no history: {error:#}");
+        }
         let changes = Arc::<Watch>::default();
         let supervision = Arc::new(crate::supervision::Supervision::open(&home.supervision()));
         Ok(Arc::new(Self {
@@ -363,8 +407,12 @@ impl Agent {
         for group in selections {
             for &target in &group.targets {
                 let run = Run::setup(target, Some(group.session), setup, self.changes.clone());
+                if let Ok(serial) = parse_serial(&group.hub) {
+                    run.on(history::hub(serial));
+                }
                 if let Err(error) = self.start_setup(group, target, &run) {
-                    run.stop(iasis_api::StepState::Failed, format!("{error:#}"));
+                    log::warn!("Port {}: {error:#}", target.port.number());
+                    run.fail(&error);
                 }
                 submitted.push(run);
             }
@@ -402,10 +450,8 @@ impl Agent {
                     |step| link.setup_step_done(target.port, ecid, step),
                 );
                 if let Err(error) = result {
-                    work.stop(
-                        crate::post_restore::error_state(&error),
-                        format!("{error:#}"),
-                    );
+                    log::warn!("Port {}: {error:#}", target.port.number());
+                    work.fail(&error);
                 }
             })
             .context("starting device setup")?;
@@ -416,7 +462,7 @@ impl Agent {
     fn checked(
         &self,
         selection: &Selection,
-        takes: impl Fn(crate::dfu::Actions) -> Result<(), String>,
+        takes: impl Fn(crate::dfu::Actions) -> Result<(), Explained>,
     ) -> Result<(Arc<Attendance>, Arc<Link>, Vec<Target>)> {
         let (hub, link) = self.hub(&selection.hub)?;
         ensure!(
@@ -462,6 +508,28 @@ impl Agent {
         let (_, link) = self.hub(serial)?;
         let (status, snapshot) = link.observe()?;
         Ok(view::diagnostics(link.hub().serial(), status, &snapshot))
+    }
+
+    /// Read each hub's newest log entries first, so the report has them.
+    fn report(&self) -> Result<String> {
+        let hubs: Vec<_> = self.hubs.lock().unwrap().values().cloned().collect();
+        let hubs: Vec<_> = hubs
+            .into_iter()
+            .map(|hub| {
+                let link = hub.link();
+                if let Some(link) = &link {
+                    history::follow(link.hub());
+                }
+                let info = link.as_ref().map(|link| *link.hub().info());
+                HubNow {
+                    label: hub.label,
+                    listed: hub.present.load(Ordering::Relaxed),
+                    info: info.or(*hub.outdated.lock().unwrap()),
+                    sample: link.and_then(|link| link.sample()),
+                }
+            })
+            .collect();
+        history::report::report(&hubs)
     }
 
     /// An unidentified target has no image offer until its model is known.
@@ -559,6 +627,7 @@ impl Agent {
         let mut tickets = gate.map(Vec::into_iter);
         let mut all = Vec::new();
         for (hub, target, work) in reserved {
+            work.on(hub.label);
             *hub.notice.lock().unwrap() = None;
             all.push(work.clone());
             let ticket = tickets.as_mut().and_then(Iterator::next);
@@ -570,6 +639,12 @@ impl Agent {
 
     /// Prepare every selected target before asking the hub to confirm erasure.
     fn hold(&self, hub: &Arc<Attendance>, targets: Vec<Target>) -> Result<()> {
+        history!(
+            Info,
+            "{} erase of {} devices requested by button",
+            hub.label,
+            targets.len() as u32
+        );
         let (gate, tickets) = Gate::new(targets.len());
         let ask = job::Ask {
             after: self.home.button_after_erase()?,
@@ -583,15 +658,25 @@ impl Agent {
             let verdict = hub
                 .link()
                 .context("The agent is not connected to this hub")
-                .and_then(|link| job::confirm_erase(&link, &ready))
-                .map_err(|error| format!("{error:#}"));
-            if let Err(error) = &verdict {
-                log::warn!("Restore hold: {error}");
+                .and_then(|link| job::confirm_erase(&link, &ready));
+            match &verdict {
+                Ok(()) => history!(Info, "{} erase confirmed", hub.label),
+                Err(error) => {
+                    log::warn!("Restore hold: {error:#}");
+                    history!(
+                        Warning,
+                        "{} erase not confirmed: {}",
+                        hub.label,
+                        Reason::from(error)
+                    );
+                }
             }
-            confirming.decide(verdict);
+            confirming
+                .decide(verdict.map_err(|error| Explained::new(&error, format!("{error:#}"))));
         });
         if let Err(error) = spawned {
-            gate.decide(Err(format!("confirming the erase: {error}")));
+            let message = format!("confirming the erase: {error}");
+            gate.decide(Err(Explained::new(Reason::of(&error), message)));
         }
         Ok(())
     }
@@ -651,6 +736,26 @@ impl Agent {
         update::write(serial, &image, &self.inventory)?;
         log::info!("Hub {serial:016x}: IasisOS written");
         Ok(())
+    }
+
+    /// Record an update's outcome. [`Self::update`] can fail at any of its steps.
+    fn record_update(&self, serial: &str, result: &Result<()>) {
+        let Ok(serial) = parse_serial(serial) else {
+            return;
+        };
+        let label = history::hub(serial);
+        match result {
+            Ok(()) => history!(Info, "{} IasisOS written and checked", label),
+            Err(error) => {
+                log::warn!("Hub {serial:016x}: update failed: {error:#}");
+                history!(
+                    Error,
+                    "{} IasisOS update failed: {}",
+                    label,
+                    Reason::from(error)
+                );
+            }
+        }
     }
 
     fn handle(
@@ -720,9 +825,34 @@ impl Agent {
             Request::Rename { hub, name } => self
                 .hub(&hub)
                 .and_then(|(_, link)| Ok(link.hub().rename(&name)?)),
-            Request::Update { hub, bytes } => self.update(&hub, bytes, payload),
+            Request::Update { hub, bytes } => {
+                let result = self.update(&hub, bytes, payload);
+                self.record_update(&hub, &result);
+                result
+            }
             Request::Download { model, build } => self.store.download(&model, build.as_deref()),
-            Request::Import { name, bytes } => self.store.import(&name, payload, bytes).map(|_| ()),
+            Request::Import { name, bytes } => {
+                let imported = self.store.import(&name, payload, bytes);
+                match &imported {
+                    Ok(image) => history!(
+                        Info,
+                        "image version {} (build {}) imported",
+                        Token::version(&image.product_version),
+                        Token::build(&image.build_version)
+                    ),
+                    Err(error) => {
+                        log::warn!("Image import failed: {error:#}");
+                        history!(Warning, "image import failed: {}", Reason::from(error));
+                    }
+                }
+                imported.map(drop)
+            }
+            Request::Report => {
+                return match self.report() {
+                    Ok(report) => Reply::Report(report),
+                    Err(error) => Reply::Error(format!("{error:#}")),
+                };
+            }
             Request::Remove { image } => self.store.remove(&image),
             Request::Sharing { enabled } => self.sharing.configure(enabled),
             Request::ImportSupervision { pkcs12, password } => {
@@ -757,13 +887,28 @@ impl Agent {
 
     /// Serve button requests for the lifetime of this hub session.
     fn attend(&self, device: &DeviceInfo, hub: &Arc<Attendance>) -> Result<()> {
+        let opened = Hub::open(device).context(
+            "Couldn't open the hub's management interface. Check for another running agent.",
+        )?;
+        // A hub with another protocol version still has a log, which each retry reads.
+        history::follow(&opened);
+        let info = *opened.info();
         let link = Arc::new(Link::open(
-            device,
+            opened,
             hub.work.clone(),
             self.models.clone(),
             self.inventory.clone(),
         )?);
         log::info!("Connected to hub {:016x}", link.hub().serial());
+        history!(
+            Info,
+            "{} connected, IasisOS {}.{}.{}+{}",
+            hub.label,
+            info.firmware[0],
+            info.firmware[1],
+            info.firmware[2],
+            info.build
+        );
         *hub.link.lock().unwrap() = Some(link.clone());
         *hub.notice.lock().unwrap() = None;
         *hub.outdated.lock().unwrap() = None;
@@ -825,7 +970,13 @@ impl Agent {
     /// A newly available host service can enable actions on an existing attachment.
     fn follow_prerequisites(&self) {
         crate::native::mux::probe();
+        let record = |missing: bool| {
+            if let Some(state) = crate::native::mux::state(missing) {
+                history!(Info, "{}", state);
+            }
+        };
         let mut missing = crate::native::mux::missing();
+        record(missing.is_some());
         loop {
             thread::sleep(PREREQUISITES);
             crate::native::mux::probe();
@@ -834,6 +985,7 @@ impl Agent {
                 continue;
             }
             missing = now;
+            record(missing.is_some());
             let links: Vec<Arc<Link>> = self
                 .hubs
                 .lock()
@@ -903,21 +1055,32 @@ impl Agent {
                     ..
                 } = attendants.remove(&serial).unwrap();
                 ended.insert(serial, (device, Instant::now()));
-                let (message, outdated) = match thread.join() {
-                    Ok(Ok(())) => (String::new(), None),
+                let (message, reason, outdated) = match thread.join() {
+                    Ok(Ok(())) => (String::new(), Reason::default(), None),
                     Ok(Err(error)) => (
                         format!("{error:#}"),
+                        Reason::from(&error),
                         match error.downcast_ref() {
                             Some(&crate::Error::Firmware(info)) => Some(info),
                             _ => None,
                         },
                     ),
-                    Err(_) => ("Hub monitor thread panicked".into(), None),
+                    Err(_) => (
+                        "Hub monitor thread panicked".into(),
+                        "the hub's monitor thread panicked".into(),
+                        None,
+                    ),
                 };
                 if errors.get(&serial) != Some(&message)
                     || started.elapsed() > Duration::from_secs(5)
                 {
                     log::warn!("Hub {serial:016x}: {message}");
+                    history!(
+                        Warning,
+                        "{} connection failed or ended: {}",
+                        history::hub(serial),
+                        reason
+                    );
                 }
                 if let Some(hub) = self.hubs.lock().unwrap().get(&serial) {
                     *hub.notice.lock().unwrap() = Some(message.clone());
@@ -937,7 +1100,7 @@ impl Agent {
                 };
                 let hub = hubs
                     .entry(serial)
-                    .or_insert_with(|| Arc::new(Attendance::new(self.changes.clone())))
+                    .or_insert_with(|| Arc::new(Attendance::new(serial, self.changes.clone())))
                     .clone();
                 hub.present.store(true, Ordering::Relaxed);
                 if attendants.contains_key(&serial) {
@@ -978,6 +1141,9 @@ impl Agent {
                 .values()
                 .map(|hub| hub.present.load(Ordering::Relaxed))
                 .collect();
+            for hub in hubs.values() {
+                hub.record_usb(&self.inventory);
+            }
             drop(hubs);
             if was != now {
                 self.changes.changed();
@@ -1380,7 +1546,7 @@ mod socket {
         use crate::restore::Operation;
         use iasis_api::StepState;
         let (mut server, reader) = UnixStream::pair().unwrap();
-        let hub = Arc::new(Attendance::new(Arc::default()));
+        let hub = Arc::new(Attendance::new(1, Arc::default()));
         let selection = [(
             hub.clone(),
             vec![Target {
@@ -1406,7 +1572,11 @@ mod socket {
                 )),
                 2 => {}
                 3 => {
-                    submitted[0].stop(StepState::Failed, "Device disconnected".into());
+                    submitted[0].stop(
+                        StepState::Failed,
+                        "Device disconnected".into(),
+                        Reason::default(),
+                    );
                     let next = reserve(&selection, make_run).unwrap();
                     next[0].2.start();
                     next[0].2.complete();
@@ -1493,8 +1663,8 @@ mod tests {
 
     #[test]
     fn a_busy_port_refuses_the_group_and_preserves_earlier_results() {
-        let first = Arc::new(Attendance::new(Arc::default()));
-        let second = Arc::new(Attendance::new(Arc::default()));
+        let first = Arc::new(Attendance::new(1, Arc::default()));
+        let second = Arc::new(Attendance::new(2, Arc::default()));
         let a = Target {
             port: Port::ALL[0],
             generation: 9,
@@ -1526,7 +1696,11 @@ mod tests {
             .is_err()
         );
         assert!(!second.work.ports.lock().unwrap()[b.port.index()].busy());
-        previous.stop(iasis_api::StepState::Failed, "Device disconnected".into());
+        previous.stop(
+            iasis_api::StepState::Failed,
+            "Device disconnected".into(),
+            Reason::default(),
+        );
         let manual = Run::setup(
             b,
             None,

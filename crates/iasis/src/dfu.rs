@@ -8,6 +8,7 @@ use iasis_protocol::{
 use serde::Serialize;
 
 use crate::{
+    history::{Explained, Reason, reason},
     identity::{AppleMode, Observation, TargetTracker},
     topology::{Companion, Snapshot, UsbDevice},
 };
@@ -164,7 +165,7 @@ impl Assessment {
         port: &PortStatus,
         missing: impl Fn(AppleMode) -> Option<Prerequisite>,
     ) -> Actions {
-        let refused = |signal: Signal| Err(self.reason(signal));
+        let refusal = |signal: Signal| Explained::from(self.reason(signal));
         let hub = dfu_signal(port);
         // Include an idle restore OS left on USB after an interrupted job.
         let wants_dfu = match self.signal {
@@ -173,16 +174,16 @@ impl Assessment {
             _ => false,
         };
         let dfu = if !wants_dfu {
-            refused(self.signal)
+            Err(refusal(self.signal))
         } else if hub != Signal::Available {
-            refused(hub)
+            Err(refusal(hub))
         } else if !self.ready {
-            refused(Signal::Settling)
+            Err(refusal(Signal::Settling))
         } else {
             Ok(())
         };
         let reboot = match self.signal {
-            Signal::Restoring if port.restoring() => refused(Signal::Restoring),
+            Signal::Restoring if port.restoring() => Err(refusal(Signal::Restoring)),
             signal @ (Signal::HostComputer
             | Signal::Fault
             | Signal::Disabled
@@ -191,9 +192,9 @@ impl Assessment {
             | Signal::WaitingPower
             | Signal::Busy
             | Signal::Settling
-            | Signal::NoPdContract) => refused(signal),
+            | Signal::NoPdContract) => Err(refusal(signal)),
             _ if port.debug_actions == DebugActions::Pending || !self.ready => {
-                refused(Signal::Settling)
+                Err(refusal(Signal::Settling))
             }
             _ if !port.offers(PortAction::Reboot) => {
                 Err("The device doesn't support a restart request on this connection.".into())
@@ -219,11 +220,14 @@ impl Assessment {
             Signal::AlreadyDfu | Signal::AlreadyRecovery | Signal::Recoverable => {
                 Err("Iasis hasn't identified the device's ECID yet.".into())
             }
-            signal => Err(self.reason(signal)),
+            signal => Err(refusal(signal)),
         };
         let needs = path.as_ref().ok().and_then(|&(_, mode)| missing(mode));
         let restore = match (path, &needs) {
-            (Ok(_), Some(needs)) => Err(needs.reason.clone()),
+            (Ok(_), Some(needs)) => Err(Explained::new(
+                "a service the restore needs isn't available",
+                needs.reason.clone(),
+            )),
             (path, _) => path.map(|(access, _)| access),
         };
         Actions {
@@ -234,11 +238,21 @@ impl Assessment {
         }
     }
 
-    fn reason(&self, signal: Signal) -> String {
+    fn reason(&self, signal: Signal) -> Reason {
         match (signal, self.port_error) {
-            (Signal::Fault, Some(error)) => format!("Port fault ({error:?})."),
+            (Signal::Fault, Some(error)) => reason!("Port fault: {}.", error),
             _ => signal.description().into(),
         }
+    }
+
+    /// Why the device can't be used. [`Assessment::describe`] adds its ECID.
+    pub(crate) fn refusal(&self) -> Explained {
+        let reason = self.reason(self.signal);
+        let reason = match self.outcome {
+            Some(outcome) => reason!("{} {}", reason, outcome.description()),
+            None => reason,
+        };
+        Explained::new(reason, self.describe())
     }
 
     /// A device behind Debug USB may disappear briefly on its way into DFU.
@@ -273,7 +287,7 @@ impl Assessment {
         }
         match (self.signal, self.outcome) {
             (Signal::AlreadyDfu, _) | (Signal::Available | Signal::PortDfu, Some(_)) => {}
-            _ => parts.push(self.reason(self.signal)),
+            _ => parts.push(self.reason(self.signal).to_string()),
         }
         if let Some(outcome) = self.outcome {
             if outcome == Outcome::Dfu {
@@ -290,10 +304,10 @@ impl Assessment {
 
 /// Available actions and refusal reasons shared by the UI and command handlers.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Actions {
-    pub dfu: Result<(), String>,
-    pub reboot: Result<(), String>,
-    pub restore: Result<RestoreAccess, String>,
+pub(crate) struct Actions {
+    pub dfu: Result<(), Explained>,
+    pub reboot: Result<(), Explained>,
+    pub restore: Result<RestoreAccess, Explained>,
     pub needs: Option<Prerequisite>,
 }
 
@@ -537,6 +551,8 @@ mod tests {
     }
     fn snapshot() -> Snapshot {
         Snapshot {
+            functions: Default::default(),
+            unmapped: None,
             upstream_mbps: None,
             hub: Topology {
                 bus: "00".into(),
@@ -1013,7 +1029,7 @@ mod tests {
         assert_eq!(iphone.needs, None);
         let lacks = |mode| (mode == AppleMode::Booted).then(lacking);
         let without = report(&st, &usb, None).actions(&st.ports[0], lacks);
-        assert_eq!(without.restore, Err("Restart usbmuxd.".into()));
+        assert_eq!(without.restore.unwrap_err().to_string(), "Restart usbmuxd.");
         assert_eq!(without.needs, Some(lacking()));
 
         st.ports[0].debug_actions = status().ports[0].debug_actions;

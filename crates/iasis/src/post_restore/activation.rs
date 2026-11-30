@@ -12,6 +12,7 @@ use super::{
     Handle, OnDevice, Plist, Session, Unconfirmed, c_int, check, lockdownd_set_value,
     matches_string, ptr, sys,
 };
+use crate::history::reason;
 
 const ACTIVATION: &str = "https://albert.apple.com/deviceservices/deviceActivation";
 const HANDSHAKE: &str = "https://albert.apple.com/deviceservices/drmHandshake";
@@ -83,7 +84,10 @@ impl Session {
         };
         ensure!(
             code == 0,
-            "the device could not start an activation session ({code})"
+            reason!(
+                "starting an activation session failed (mobileactivation error {})",
+                code
+            )
         );
         Ok(handshake)
     }
@@ -100,7 +104,10 @@ impl Session {
         };
         ensure!(
             code == 0,
-            "the device rejected the activation handshake ({code})"
+            reason!(
+                "creating the activation request failed (mobileactivation error {})",
+                code
+            )
         );
         Ok(info)
     }
@@ -162,7 +169,7 @@ impl Session {
                 content_type,
                 "text/xml" | "application/xml" | "application/x-apple-plist"
             ),
-            "Apple did not return an activation record"
+            "the activation service did not return an activation record"
         );
         let headers = Plist::strings(
             response
@@ -176,7 +183,10 @@ impl Session {
         };
         ensure!(
             code == 0,
-            "the device rejected Apple's activation record ({code})"
+            reason!(
+                "applying the activation record failed (mobileactivation error {})",
+                code
+            )
         );
         ensure!(
             self.activation_state()

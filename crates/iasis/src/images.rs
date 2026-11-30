@@ -15,7 +15,12 @@ use iasis_api::{CatalogModel, Fetch, Images, Offer, Release};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{identity::models::DeviceModel, restore::PreparedIpsw, watch::Watch};
+use crate::{
+    history::{Explained, Reason, Token, history, private, reason},
+    identity::models::DeviceModel,
+    restore::PreparedIpsw,
+    watch::Watch,
+};
 
 const CATALOG: &str = "https://api.ipsw.me";
 /// Leave room for the catalog of all devices and releases.
@@ -50,7 +55,7 @@ impl Firmware {
         let (host, path) = rest.split_once('/').context("image address has no path")?;
         ensure!(
             IMAGE_HOSTS.contains(&host),
-            "The image URL points outside Apple's servers ({host})"
+            private!("The image URL points outside Apple's servers ({host})")
         );
         let name = path.rsplit('/').next().unwrap_or_default();
         ensure!(
@@ -67,8 +72,7 @@ impl Firmware {
     fn download_name(&self) -> Result<&str> {
         ensure!(
             self.sha256.is_some(),
-            "the catalog lists no SHA-256 for build {}",
-            self.build
+            private!("the catalog lists no SHA-256 for build {}", self.build)
         );
         self.file_name()
     }
@@ -302,7 +306,7 @@ impl Catalog for Network {
                     digest = Sha256::new();
                     have = 0;
                 }
-                status => bail!("The image server returned HTTP {status}"),
+                status => bail!(reason!("The image server returned HTTP {}", status)),
             }
             loop {
                 let count = response.read(&mut buffer).context("receiving the image")?;
@@ -319,8 +323,10 @@ impl Catalog for Network {
         }
         ensure!(
             have == firmware.bytes,
-            "The download ended after {have} of {} bytes",
-            firmware.bytes
+            private!(
+                "The download ended after {have} of {} bytes",
+                firmware.bytes
+            )
         );
         file.sync_all()?;
         let digest = digest.finalize();
@@ -384,7 +390,7 @@ struct Download {
     name: String,
     firmware: Firmware,
     /// Keep the error visible until the next request retries the download.
-    error: Option<String>,
+    error: Option<Explained>,
     /// Cancel when the last restore stops waiting, unless the user explicitly requested this
     /// download.
     waiting: usize,
@@ -694,7 +700,23 @@ impl Inner {
             let Some(firmware) = firmware else {
                 continue;
             };
+            let build = Token::build(&firmware.build);
+            history!(
+                Info,
+                "image version {} (build {}) download started",
+                Token::version(&firmware.version),
+                build
+            );
             let result = self.fetch(&firmware);
+            match &result {
+                Ok(()) => history!(Info, "image build {} downloaded", build),
+                Err(error) => history!(
+                    Warning,
+                    "image build {} download failed: {}",
+                    build,
+                    Reason::from(error)
+                ),
+            }
             let mut state = self.lock();
             state.fetch = None;
             match result {
@@ -702,7 +724,7 @@ impl Inner {
                     .downloads
                     .retain(|download| download.firmware != firmware),
                 Err(error) => {
-                    let error = format!("{error:#}");
+                    let error = Explained::new(&error, format!("{error:#}"));
                     for download in &mut state.downloads {
                         if download.firmware == firmware {
                             log::error!(
@@ -784,9 +806,11 @@ impl Inner {
         let ipsw = PreparedIpsw::open_stored(&path)?;
         ensure!(
             ipsw.build_version == firmware.build,
-            "the archive is build {}, not the {} listed",
-            ipsw.build_version,
-            firmware.build
+            private!(
+                "the archive is build {}, not the {} listed",
+                ipsw.build_version,
+                firmware.build
+            )
         );
         log::info!("{} ({}) is ready", firmware.version, firmware.build);
         let image = Image {
@@ -1000,7 +1024,7 @@ impl Store {
             bytes: download.firmware.bytes,
             models: vec![download.name.clone()],
             ready: false,
-            error: download.error.clone(),
+            error: download.error.as_ref().map(ToString::to_string),
             path: None,
 
             in_use: false,
@@ -1276,10 +1300,12 @@ impl Store {
             }
             (Err(error), None) => return Err(error),
         };
-        let firmware = releases
-            .into_iter()
-            .next()
-            .with_context(|| format!("Apple isn't signing a release for {}", device.name))?;
+        let firmware = releases.into_iter().next().with_context(|| {
+            Explained::new(
+                "the image catalog lists no signed release",
+                format!("Apple isn't signing a release for {}", device.name),
+            )
+        })?;
         Ok(Pick::Fetch(Wanted {
             device,
             firmware,
@@ -1312,8 +1338,7 @@ impl Store {
         if let Some(image) = here {
             ensure!(
                 image.ipsw.erases(*chip, *board),
-                "The image for {} doesn't support this device",
-                device.name
+                private!("The image for {} doesn't support this device", device.name)
             );
             let image = image.ipsw.clone();
             return Ok(Poll::Ready(self.lease(&mut state, image)));
@@ -1322,9 +1347,10 @@ impl Store {
             .downloads
             .iter()
             .find(|download| download.firmware == *firmware)
-            .with_context(|| format!("the image for {} was removed", device.name))?;
+            .with_context(|| private!("the image for {} was removed", device.name))?;
         if let Some(error) = &download.error {
-            bail!("{}: {error}", device.name);
+            let message = format!("{}: {error}", device.name);
+            bail!(Explained::new(error.reason().clone(), message));
         }
         Ok(Poll::Coming(
             state
@@ -1390,7 +1416,7 @@ impl Store {
             .context("receiving the archive")?;
         ensure!(
             received == bytes,
-            "the archive ended after {received} of {bytes} bytes"
+            private!("the archive ended after {received} of {bytes} bytes")
         );
         part.as_file().sync_all()?;
         let received = PreparedIpsw::open(part.path())?;
@@ -1410,7 +1436,7 @@ impl Store {
             .join(format!("{}-{name}", received.build_version));
         part.persist_noclobber(&kept)
             .map_err(|error| error.error)
-            .with_context(|| format!("{} is already in the store", kept.display()))?;
+            .with_context(|| private!("saving {} in the store", kept.display()))?;
         let ipsw = PreparedIpsw::open_stored(&kept)?;
         let image = Image {
             name: file_id(&kept).to_owned(),

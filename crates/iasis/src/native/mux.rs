@@ -15,7 +15,7 @@ use macos as platform;
 #[cfg(windows)]
 use windows as platform;
 
-pub(crate) use platform::{lease, missing, missing_for};
+pub(crate) use platform::{lease, missing, missing_for, state};
 
 /// Probe away from client request threads. The service check can block for seconds.
 pub(crate) fn probe() {

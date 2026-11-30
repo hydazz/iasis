@@ -4,6 +4,7 @@ use anyhow::{Context, Result, bail, ensure};
 use plist::{Dictionary, Value};
 
 use super::{CStr, Handle, OnDevice, Plist, Session, Unconfirmed, c_int, ptr, sys};
+use crate::history::{Explained, Reason, Token, reason};
 
 const APPLY: &str = "DownloadAndApplyCloudConfiguration";
 // MCInstall accepts connections during first boot, before it can answer even a state query.
@@ -43,10 +44,13 @@ impl MobileConfig {
             .map(Self)
     }
 
-    fn request(&self, kind: &str, timeout_ms: u32) -> Result<Dictionary> {
+    fn request(&self, kind: &'static str, timeout_ms: u32) -> Result<Dictionary> {
         let request = Plist::strings([("RequestType", kind)])?;
         let code = unsafe { property_list_service_send_xml_plist(self.0, request.0) };
-        ensure!(code == 0, "could not send {kind} to the device ({code})");
+        ensure!(
+            code == 0,
+            reason!("could not send {} to the device ({})", kind, code)
+        );
         let mut reply = Plist(ptr::null_mut());
         let code = unsafe {
             property_list_service_receive_plist_with_timeout(self.0, &mut reply.0, timeout_ms)
@@ -61,7 +65,14 @@ impl MobileConfig {
             code != RECEIVE_TIMEOUT,
             Unconfirmed("The device did not respond to the management check.")
         );
-        ensure!(code == 0, "the device did not acknowledge {kind} ({code})");
+        ensure!(
+            code == 0,
+            reason!(
+                "no readable reply to {} (property list service error {})",
+                kind,
+                code
+            )
+        );
         let response: Dictionary = reply
             .xml()
             .and_then(|xml| Ok(plist::from_bytes(&xml)?))
@@ -78,7 +89,7 @@ fn check_response(response: &Dictionary) -> Result<()> {
     if status == Some("Acknowledged") {
         return Ok(());
     }
-    let mut reasons = Vec::new();
+    let (mut messages, mut reasons) = (Vec::new(), Vec::new());
     for error in response
         .get("ErrorChain")
         .and_then(Value::as_array)
@@ -105,13 +116,21 @@ fn check_response(response: &Dictionary) -> Result<()> {
             }
             // When Apple has no configuration for the device, MCInstall requests a missing URL.
             ("NSURLErrorDomain", -1002) => {
-                bail!("This device has no enrollment configuration assigned.")
+                bail!(Explained::new(
+                    "NSURLErrorDomain -1002, as when no enrollment configuration is assigned",
+                    "This device has no enrollment configuration assigned.".into()
+                ))
             }
-            _ => reasons.push(format!("{message} ({domain} {code})")),
+            _ => {
+                messages.push(format!("{message} ({domain} {code})"));
+                let code = i32::try_from(code).ok();
+                reasons.push(reason!("{} {}", Token::domain(domain), code));
+            }
         }
     }
     if !reasons.is_empty() {
-        bail!("{}", reasons.join(". "));
+        let reason = reason!("the device declined the request: {}", Reason::list(reasons));
+        bail!(Explained::new(reason, messages.join(". ")));
     }
     ensure!(
         status == Some("Error"),

@@ -24,6 +24,14 @@ pub(crate) fn missing() -> Option<iasis_api::Prerequisite> {
     })
 }
 
+pub(crate) fn state(missing: bool) -> Option<&'static str> {
+    Some(if missing {
+        "Apple's usbmuxd not found"
+    } else {
+        "Apple's usbmuxd found"
+    })
+}
+
 /// Other restore modes can use the private mux.
 pub(crate) fn missing_for(mode: crate::identity::AppleMode) -> Option<iasis_api::Prerequisite> {
     (mode == crate::identity::AppleMode::Booted)

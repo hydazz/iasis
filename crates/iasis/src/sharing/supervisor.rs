@@ -20,9 +20,11 @@ use super::linux::{Resolver, follow_network};
 use super::macos::{Resolver, follow_network};
 use anyhow::{Context, Result, bail, ensure};
 use iasis_api::SharingPort as PortState;
+use iasis_protocol::Port;
 
-use super::Sharing;
+use super::{Sharing, problem};
 use crate::{
+    history::{self, Explained, Label, Reason, history, private, reason},
     host::{Link, Medium},
     topology,
     watch::Watch,
@@ -33,7 +35,7 @@ const CHILD_HEALTH: Duration = Duration::from_secs(1);
 const REFRESH: Duration = Duration::from_secs(30);
 const RETRY: Duration = Duration::from_secs(5);
 
-type Target = (u64, u8, Medium);
+type Target = (u64, Port, Medium);
 
 struct Inputs {
     network_version: u64,
@@ -139,7 +141,7 @@ enum Progress {
     #[cfg(target_os = "linux")]
     Prepared,
     #[cfg(target_os = "linux")]
-    Waiting(Option<String>),
+    Waiting(Option<Explained>),
 }
 
 impl Worker {
@@ -207,7 +209,7 @@ impl Worker {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .with_context(|| format!("starting {}", executable.display()))?;
+            .with_context(|| private!("starting {}", executable.display()))?;
         drop(frames);
         let stdout = child.stdout.take().unwrap();
         let phase = match gateway {
@@ -246,10 +248,10 @@ impl Worker {
                 return match result.trim_end() {
                     "" => Ok(Progress::Prepared),
                     "UNSUPPORTED" => Ok(Progress::Waiting(None)),
-                    message if let Some(problem) = message.strip_prefix("BLOCKED ") => {
-                        Ok(Progress::Waiting(Some(problem.to_owned())))
+                    message if let Some(text) = message.strip_prefix("BLOCKED ") => {
+                        Ok(Progress::Waiting(Some(problem(text))))
                     }
-                    other => bail!("unexpected USB preparation result {other:?}"),
+                    other => bail!(private!("unexpected USB preparation result {other:?}")),
                 };
             }
             let mut error = String::new();
@@ -259,8 +261,8 @@ impl Worker {
                 .unwrap()
                 .take(8192)
                 .read_to_string(&mut error)?;
-            ensure!(error.trim().is_empty(), "{}", error.trim());
-            bail!("USB gateway exited with {status}");
+            ensure!(error.trim().is_empty(), problem(error.trim()));
+            bail!(reason!("USB gateway {}", history::exit_status(status)));
         }
         if let Phase::Starting(rx) = &self.phase
             && rx.try_recv().is_ok()
@@ -290,25 +292,25 @@ enum Service {
     /// Keep the last failure visible while a gateway is retrying.
     Running {
         worker: Worker,
-        problem: Option<String>,
+        problem: Option<Explained>,
     },
     Retry {
         at: Instant,
-        problem: Option<String>,
+        problem: Option<Explained>,
     },
     #[cfg(target_os = "linux")]
-    Waiting(Option<String>),
+    Waiting(Option<Explained>),
 }
 
 impl Service {
-    fn start(gateway: &Gateway, changes: &Arc<Watch>, problem: Option<String>) -> Self {
+    fn start(gateway: &Gateway, changes: &Arc<Watch>, problem: Option<Explained>) -> Self {
         match Worker::start(gateway, changes) {
             Ok(worker) => Self::Running { worker, problem },
-            Err(e) => Self::retry(Some(format!("{e:#}"))),
+            Err(e) => Self::retry(Some(explained(&e))),
         }
     }
 
-    fn retry(problem: Option<String>) -> Self {
+    fn retry(problem: Option<Explained>) -> Self {
         Self::Retry {
             at: Instant::now() + RETRY,
             problem,
@@ -316,15 +318,70 @@ impl Service {
     }
 }
 
+fn explained(error: &anyhow::Error) -> Explained {
+    Explained::new(error, format!("{error:#}"))
+}
+
 pub(super) struct PortGateway {
+    hub: Label,
+    port: Port,
     gateway: Gateway,
     service: Service,
+    recorded: Option<(bool, bool, Option<Reason>)>,
+}
+
+impl Drop for PortGateway {
+    fn drop(&mut self) {
+        history!(Info, "{} {} internet sharing ended", self.hub, self.port);
+    }
 }
 
 impl PortGateway {
-    fn start(gateway: Gateway, changes: &Arc<Watch>) -> Self {
+    fn start(hub: u64, port: Port, gateway: Gateway, changes: &Arc<Watch>) -> Self {
         let service = Service::start(&gateway, changes, None);
-        Self { gateway, service }
+        Self {
+            hub: history::hub(hub),
+            port,
+            gateway,
+            service,
+            recorded: None,
+        }
+    }
+
+    /// Record what changed. A retry that fails for the same reason changes nothing.
+    fn record(&mut self, active: bool, problem: Option<&Explained>) {
+        #[cfg(target_os = "linux")]
+        let unsupported = matches!(self.service, Service::Waiting(None));
+        #[cfg(not(target_os = "linux"))]
+        let unsupported = false;
+        let problem = problem.map(|problem| problem.reason().clone());
+        let now = (active, unsupported, problem);
+        if self.recorded.as_ref() == Some(&now) {
+            return;
+        }
+        let (hub, port) = (self.hub, self.port);
+        match &now {
+            (true, ..) => history!(Info, "{} {} internet sharing active", hub, port),
+            (false, true, _) => history!(
+                Info,
+                "{} {} internet sharing isn't supported on this device in its current mode",
+                hub,
+                port
+            ),
+            (false, false, None) => {
+                history!(Info, "{} {} internet sharing starting", hub, port);
+            }
+            (false, false, Some(reason)) => {
+                history!(
+                    Warning,
+                    "{} {} internet sharing stopped: {}",
+                    hub,
+                    port,
+                    *reason
+                );
+            }
+        }
+        self.recorded = Some(now);
     }
 
     fn due(&self) -> Option<Instant> {
@@ -336,7 +393,7 @@ impl PortGateway {
         }
     }
 
-    fn status(&mut self, changes: &Arc<Watch>) -> (bool, Option<String>) {
+    fn status(&mut self, changes: &Arc<Watch>) -> (bool, Option<Explained>) {
         if let Service::Retry { at, problem } = &mut self.service
             && Instant::now() >= *at
         {
@@ -351,7 +408,7 @@ impl PortGateway {
                 Ok(Progress::Prepared) => Service::retry(None),
                 #[cfg(target_os = "linux")]
                 Ok(Progress::Waiting(problem)) => Service::Waiting(problem),
-                Err(e) => Service::retry(Some(format!("{e:#}"))),
+                Err(e) => Service::retry(Some(explained(&e))),
             };
         }
         match &self.service {
@@ -363,7 +420,7 @@ impl PortGateway {
     }
 }
 
-pub(super) type Gateways = BTreeMap<(u64, u8), PortGateway>;
+pub(super) type Gateways = BTreeMap<(u64, Port), PortGateway>;
 
 fn reconcile(
     gateways: &mut Gateways,
@@ -378,14 +435,14 @@ fn reconcile(
             Medium::Tunnel(session) => Gateway::Tunnel {
                 session: session.clone(),
                 dns: inputs.network.dns,
-                subnet: inputs.network.subnet(port)?,
+                subnet: inputs.network.subnet(port.number())?,
             },
             &Medium::Usb(device_id) => match inputs.interfaces.get(&device_id) {
                 Some(interface) => Gateway::Serve {
                     interface: interface.clone(),
                     device_id,
                     dns: inputs.network.dns,
-                    subnet: inputs.network.subnet(port)?,
+                    subnet: inputs.network.subnet(port.number())?,
                 },
                 #[cfg(target_os = "linux")]
                 None => Gateway::Prepare {
@@ -405,13 +462,14 @@ fn reconcile(
         .map(|((serial, port), gateway)| {
             let entry = gateways
                 .entry((serial, port))
-                .or_insert_with(|| PortGateway::start(gateway, changes));
+                .or_insert_with(|| PortGateway::start(serial, port, gateway, changes));
             let (active, problem) = entry.status(changes);
+            entry.record(active, problem.as_ref());
             PortState {
                 hub: format!("{serial:016x}"),
-                port,
+                port: port.number(),
                 active,
-                problem,
+                problem: problem.map(|problem| problem.to_string()),
             }
         })
         .collect())
@@ -434,6 +492,7 @@ impl Sharing {
             log::warn!("Host networks are read every {REFRESH:?}: {error:#}");
         }
         let mut inputs: Option<Inputs> = None;
+        let mut stopped: Option<Reason> = None;
         loop {
             let seen = self.changes.count();
             let hubs = attended();
@@ -442,7 +501,7 @@ impl Sharing {
                 .flat_map(|(serial, link)| {
                     link.sharing_targets()
                         .into_iter()
-                        .map(|(port, device)| (*serial, port.number(), device))
+                        .map(|(port, device)| (*serial, port, device))
                 })
                 .collect();
             let mut runtime = self.inner.lock().unwrap();
@@ -477,19 +536,28 @@ impl Sharing {
                     reconcile(gateways, current, &self.changes)
                 })()
             };
-            let before = (state.problem.take(), std::mem::take(&mut state.ports));
+            let before = state.clone();
+            (state.problem, state.ports) = (None, Vec::new());
+            let mut reason = None;
             match result {
                 Ok(ports) => state.ports = ports,
                 Err(error) => {
                     gateways.clear();
+                    reason = Some(Reason::from(&error));
                     state.problem = Some(format!("{error:#}"));
                     due = Some(Instant::now() + RETRY);
                 }
             }
+            if stopped != reason {
+                if let Some(reason) = &reason {
+                    history!(Warning, "internet sharing stopped: {}", *reason);
+                }
+                stopped = reason;
+            }
             for at in gateways.values().filter_map(PortGateway::due) {
                 due = Some(due.map_or(at, |due| due.min(at)));
             }
-            let moved = before != (state.problem.clone(), state.ports.clone());
+            let moved = before != *state;
             for (_, link) in &hubs {
                 link.set_internet_sharing(state.enabled && state.problem.is_none());
             }

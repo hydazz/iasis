@@ -13,6 +13,8 @@ use anyhow::{Context, Result, ensure};
 use iasis_api::{SetupLanguage, SetupOptions, StepKind, StepState, SystemVersion};
 use restorekit_sys as sys;
 
+use crate::history::{lockdown_error, private, reason};
+
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
 struct Unconfirmed(&'static str);
@@ -30,6 +32,11 @@ pub(crate) fn error_state(error: &anyhow::Error) -> StepState {
     } else {
         StepState::Failed
     }
+}
+
+pub(crate) fn fixed_text(error: &anyhow::Error) -> Option<&'static str> {
+    let on_device = error.downcast_ref::<OnDevice>().map(|reason| reason.0);
+    on_device.or_else(|| error.downcast_ref::<Unconfirmed>().map(|reason| reason.0))
 }
 
 const INTERNATIONAL: &CStr = c"com.apple.international";
@@ -99,23 +106,24 @@ fn check(code: c_int) -> Result<()> {
     if let Some(reason) = interaction {
         return Err(OnDevice(reason).into());
     }
-    ensure!(
-        code == sys::LOCKDOWN_E_SUCCESS,
-        "{}",
-        unsafe { CStr::from_ptr(sys::lockdownd_strerror(code)) }.to_string_lossy()
-    );
+    ensure!(code == sys::LOCKDOWN_E_SUCCESS, lockdown_error(code));
     Ok(())
+}
+
+/// The names of services, domains and keys are fixed text.
+fn text(name: &'static CStr) -> &'static str {
+    name.to_str().unwrap_or("unknown")
 }
 
 impl Session {
     fn service(
         &self,
-        name: &CStr,
+        name: &'static CStr,
         connect: unsafe extern "C" fn(sys::idevice_t, Handle, *mut Handle) -> c_int,
     ) -> Result<Handle> {
         let mut descriptor = ptr::null_mut();
         check(unsafe { lockdownd_start_service(self.client, name.as_ptr(), &mut descriptor) })
-            .with_context(|| format!("opening {}", name.to_string_lossy()))?;
+            .with_context(|| reason!("opening {}", text(name)))?;
         let mut client = ptr::null_mut();
         let code = unsafe {
             let code = connect(self.device, descriptor, &mut client);
@@ -124,13 +132,12 @@ impl Session {
         };
         ensure!(
             code == 0,
-            "could not connect to {} ({code})",
-            name.to_string_lossy()
+            reason!("could not connect to {} ({})", text(name), code)
         );
         Ok(client)
     }
 
-    fn get(&self, domain: Option<&CStr>, key: Option<&CStr>) -> Result<Plist> {
+    fn get(&self, domain: Option<&'static CStr>, key: Option<&'static CStr>) -> Result<Plist> {
         let mut node = Plist(ptr::null_mut());
         check(unsafe {
             sys::lockdownd_get_value(
@@ -142,10 +149,10 @@ impl Session {
         })?;
         ensure!(
             !node.0.is_null(),
-            "device did not return {}",
-            key.or(domain)
-                .unwrap_or(c"lockdown values")
-                .to_string_lossy()
+            reason!(
+                "the device did not return {}",
+                text(key.or(domain).unwrap_or(c"lockdown values"))
+            )
         );
         Ok(node)
     }
@@ -159,18 +166,18 @@ impl Session {
         Ok(state)
     }
 
-    fn international(&self, key: &CStr) -> Result<Plist> {
+    fn international(&self, key: &'static CStr) -> Result<Plist> {
         self.get(Some(INTERNATIONAL), Some(key))
     }
 
-    fn set(&self, key: &CStr, value: &CStr) -> Result<()> {
+    fn set(&self, key: &'static CStr, value: &CStr) -> Result<()> {
         let node = unsafe { plist_new_string(value.as_ptr()) };
         ensure!(!node.is_null(), "could not allocate a plist string");
         // lockdownd_set_value takes ownership through its request dictionary.
         check(unsafe {
             lockdownd_set_value(self.client, INTERNATIONAL.as_ptr(), key.as_ptr(), node)
         })
-        .with_context(|| format!("setting {}", key.to_string_lossy()))
+        .with_context(|| reason!("setting {}", text(key)))
     }
 }
 
@@ -263,7 +270,7 @@ impl Session {
             }
             tag = tag
                 .rsplit_once('-')
-                .with_context(|| format!("the device does not support language {language}"))?
+                .with_context(|| private!("the device does not support language {language}"))?
                 .0;
         }
     }
@@ -272,16 +279,16 @@ impl Session {
         let value = CString::new(locale)?;
         ensure!(
             self.international(c"SupportedLocales")?.contains(&value),
-            "the device does not support regional format {locale}"
+            private!("the device does not support regional format {locale}")
         );
         Ok(value)
     }
 
     fn effective_language(&self) -> Result<SetupLanguage> {
-        let read = |key: &CStr| -> Result<String> {
+        let read = |key: &'static CStr| -> Result<String> {
             self.international(key)?
                 .string()
-                .with_context(|| format!("missing {}", key.to_string_lossy()))
+                .with_context(|| reason!("missing {}", text(key)))
         };
         Ok(SetupLanguage {
             language: read(c"Language")?,
@@ -348,7 +355,7 @@ impl Trusted {
 pub(crate) fn read(udid: &str, known: &Trusted) -> Option<Trusted> {
     restorekit::recovery::with_existing_session(udid, |device, client| {
         let session = Session { device, client };
-        let text = |key: &CStr| session.get(None, Some(key)).ok()?.string();
+        let text = |key: &'static CStr| session.get(None, Some(key)).ok()?.string();
         let system = text(c"ProductType")
             .and_then(|kind| crate::images::system(&kind))
             .zip(text(c"ProductVersion"))
@@ -463,6 +470,7 @@ fn advance_session(
         run.stop(
             StepState::Skipped,
             "Setup Assistant is already complete.".into(),
+            "Setup Assistant is already complete".into(),
         );
         return Ok(());
     }

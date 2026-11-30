@@ -14,13 +14,13 @@ pub(crate) use macos::host_serial;
 pub use macos::ncm_interfaces;
 
 use iasis_protocol::{PORT_COUNT, Port};
-use nusb::{DeviceInfo, MaybeFuture};
+use nusb::{DeviceId, DeviceInfo, MaybeFuture};
 use serde::Serialize;
 use thiserror::Error;
 
 pub use iasis_api::{Companion, Speed};
 
-use crate::{Topology, identity::AppleDevice};
+use crate::{Topology, history::Reason, identity::AppleDevice};
 
 const MANAGEMENT_PORT: u8 = 6;
 
@@ -263,11 +263,23 @@ impl PortDevices {
     }
 }
 
+/// The USB 2 and SuperSpeed hubs inside an Iasis hub, as the host lists them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Functions {
+    pub usb2: Option<DeviceId>,
+    pub superspeed: Option<DeviceId>,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Snapshot {
     pub hub: Topology,
     pub upstream_mbps: Option<u16>,
     pub ports: [PortDevices; PORT_COUNT],
+    #[serde(skip)]
+    pub(crate) functions: Functions,
+    /// Why the hub's ports couldn't be found, if they're empty only because of that.
+    #[serde(skip)]
+    pub(crate) unmapped: Option<Reason>,
 }
 
 impl Snapshot {
@@ -276,6 +288,8 @@ impl Snapshot {
         hub.port_chain.pop();
         Self {
             upstream_mbps: None,
+            functions: Functions::default(),
+            unmapped: None,
             ports: Port::ALL.map(|port| {
                 let mut usb2 = hub.clone();
                 usb2.port_chain.push(port.number());
@@ -558,6 +572,11 @@ fn group_devices(
         Ok(found) => found.or(usb2).and_then(|d| mbps(d.speed)),
         Err(_) => None,
     };
+    let id = |device: &UsbDevice| Some(device.info.as_ref()?.id());
+    let functions = Functions {
+        usb2: usb2.and_then(id),
+        superspeed: superspeed.as_ref().ok().copied().flatten().and_then(id),
+    };
     // A USB 3 hub numbers each connector's USB 2 and SuperSpeed ports alike.
     let superspeed = superspeed.map(|found| found.map(|d| d.topology.clone()));
     let mut ports = Port::ALL.map(|port| {
@@ -596,9 +615,11 @@ fn group_devices(
         });
     }
     Ok(Snapshot {
+        unmapped: None,
         hub,
         upstream_mbps,
         ports,
+        functions,
     })
 }
 

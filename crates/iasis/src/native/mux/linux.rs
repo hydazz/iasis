@@ -39,6 +39,14 @@ pub(crate) fn missing() -> Option<iasis_api::Prerequisite> {
         })
 }
 
+pub(crate) fn state(missing: bool) -> Option<&'static str> {
+    Some(if missing {
+        "usbmuxd didn't answer within 3 s"
+    } else {
+        "usbmuxd answered or couldn't be reached"
+    })
+}
+
 /// Every restore eventually needs usbmuxd, regardless of the device's initial mode.
 pub(crate) fn missing_for(_: crate::identity::AppleMode) -> Option<iasis_api::Prerequisite> {
     missing()
