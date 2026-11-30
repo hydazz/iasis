@@ -326,6 +326,7 @@ async fn main(_spawner: Spawner) {
                 );
             }
             let fault = host_limiter_fault.is_low();
+            ports.sample_rail(fault);
             if fault && !asserted {
                 assertions = assertions.saturating_add(1);
             }
@@ -604,6 +605,7 @@ async fn main(_spawner: Spawner) {
             next.host = host;
             ports.host(None, next.host.is_some(), now);
             next.ports = ports.statuses();
+            next.host_power_short = ports.host_power_short();
             let pending = session.take_arm(now);
             let events = button.replay(&next, pending, &mut edges.borrow_mut(), now);
             for event in events {

@@ -276,7 +276,7 @@ pub struct HubView {
     pub restores: bool,
     pub brightness: u8,
     pub ports: Vec<PortView>,
-    /// Hub access error or the last button restore error.
+    /// Hub access error, the last button restore error or why the hub needs a power supply.
     pub notice: Option<String>,
 }
 

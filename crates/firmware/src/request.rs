@@ -3,7 +3,7 @@
 use iasis_protocol::{PortAction, PortStatus, Request, Usb};
 
 /// A reboot can disconnect the target for about 1 second. Allow time for it to return.
-const VACANT_MS: u64 = 3000;
+pub const VACANT_MS: u64 = 3000;
 
 #[derive(Clone, Copy, Default)]
 pub struct Tracker {
