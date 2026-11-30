@@ -1211,7 +1211,7 @@ fn print_status(status: &Status) {
         ma => format!("{ma} mA (upper limit)"),
     };
     println!(
-        "supply {:?}  upstream host allowance {} mA  shared host-port limiter {}, FAULT {} ({} since boot)  isolated I²C branches {:02x}  recoveries {}  button {:?}",
+        "supply {:?}  upstream host allowance {} mA  shared host-port limiter {}, FAULT {} ({} since boot)  host power short {}  isolated I²C branches {:02x}  recoveries {}  button {:?}",
         status.supply,
         status.host_allowance_ma,
         host_limiter,
@@ -1221,6 +1221,7 @@ fn print_status(status: &Status) {
             "clear"
         },
         status.host_limiter_assertions,
+        status.host_power_short,
         status.i2c_isolated,
         status.i2c_recoveries,
         status.button

@@ -957,6 +957,9 @@ pub struct Status {
     pub host_limiter_fault: bool,
     /// Assertions of that output seen in the 1 ms readings since boot.
     pub host_limiter_assertions: u32,
+    /// Host power couldn't carry every device. At least one port is waiting for power or has
+    /// just tried it again.
+    pub host_power_short: bool,
     pub ports: [PortStatus; PORT_COUNT],
     /// Uncalibrated input bus voltage from the ADC divider.
     pub bus_mv: Option<u16>,
@@ -1183,6 +1186,7 @@ mod tests {
             brick_input_fault: true,
             host_limiter_fault: true,
             host_limiter_assertions: u32::MAX,
+            host_power_short: true,
             ports: [PortStatus {
                 vbus_mv: Some(u16::MAX),
                 vbus_ok: true,

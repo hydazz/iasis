@@ -61,7 +61,9 @@ For charging, connect a USB-C PD supply with a fixed 9, 12, 15 or 20 V profile t
 | USB-C host advertising 3 A                            | 5 V, up to 1890 mA shared                                              |
 | Charging supply                                       | 5, 9, 15 or 20 V, up to 3 A per port, within the supply's power budget |
 
-On host power, use charged targets. The hub signals `No charging` with a 5 V / 0 mA USB PD offer. USB peripherals and devices in recovery can still draw current. Each host-powered port has a nominal 0.51 A limit and can trip below 500 mA. If targets drop out together, connect a charging supply or disconnect some targets before retrying. Use a charging supply with hosts that enforce the USB 2 suspend-current limit. Rev A exceeds that limit on host power.
+On host power, use charged devices. The hub offers 5 V at 0 mA over PD to signal `No charging`. USB peripherals and devices in recovery can still draw current. Each port has a nominal 0.51 A limit and can trip below 500 mA. Rev A exceeds the USB 2 suspend-current limit on host power. Connect a charging supply if the host enforces it.
+
+A dim amber light means the port is waiting for power. If the devices reach the shared host limit, the newest port switches off first. Ports running a restore go last. Disconnect some devices or connect a charging supply. Otherwise the hub retries one port at a time once the rail recovers and host-powered restores finish.
 
 The hub requests the highest-power fixed profile its supply offers up to 20 V. With a 9 or 12 V input, targets can request 5 or 9 V. A 20 V supply adds 15 and 20 V. The hub shares the available power after board and cable losses, reserving 35 W if the [CM5 carrier](../cm5/README.md) is powered. A charging port needs 5 V at 900 mA to start. An amber port waits while other devices give up power.
 
