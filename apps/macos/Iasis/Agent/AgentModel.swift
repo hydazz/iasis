@@ -1,13 +1,17 @@
 import AppKit
 import Observation
 import OSLog
+import ServiceManagement
 
 @Observable
 final class AgentModel {
     private(set) var state: AgentState?
     private(set) var importing: Importing?
     private(set) var updating: Set<String> = []
+    private(set) var sharingApproval: SharingApproval?
     private let agent: any AgentService
+    private let sharingService: (any SharingService)?
+    private var updatingSharingService = false
     /// Only a packaged app can restart its agent.
     private let restartAgent: (() async -> Void)?
     private var restartedAgent = false
@@ -18,7 +22,12 @@ final class AgentModel {
     private let preferencesFile: URL
     private var savedPreferences: RestorePreferences
 
-    init(agent: any AgentService, preferencesFile: URL = RestorePreferences.file, restartAgent: (() async -> Void)? = nil) {
+    init(
+        agent: any AgentService,
+        preferencesFile: URL = RestorePreferences.file,
+        sharingService: (any SharingService)? = nil,
+        restartAgent: (() async -> Void)? = nil
+    ) {
         self.preferencesFile = preferencesFile
         do {
             savedPreferences = try JSONDecoder().decode(RestorePreferences.self, from: Data(contentsOf: preferencesFile))
@@ -29,6 +38,7 @@ final class AgentModel {
             savedPreferences = RestorePreferences()
         }
         self.agent = agent
+        self.sharingService = sharingService
         self.restartAgent = restartAgent
     }
 
@@ -67,7 +77,11 @@ final class AgentModel {
                         if state.version != Self.version, await replaceAgent(running: state.version) {
                             break
                         }
+                        let sharingChanged = self.state?.sharing.enabled != state.sharing.enabled
                         self.state = state
+                        if sharingChanged {
+                            refreshSharingApproval()
+                        }
                     }
                 } catch is DecodingError {
                     // Local builds with the same version can have different wire formats.
@@ -78,7 +92,35 @@ final class AgentModel {
                     Log.agent.debug("Couldn't connect to the agent. \(error.localizedDescription)")
                 }
                 state = nil
+                sharingApproval = nil
                 try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+
+    func refreshSharingApproval() {
+        guard state?.sharing.enabled == true, let sharingService else {
+            sharingApproval = nil
+            return
+        }
+        guard !updatingSharingService else { return }
+        guard sharingService.needsUpdate else {
+            sharingApproval = SharingApproval(sharingService)
+            return
+        }
+        updatingSharingService = true
+        Task {
+            defer { updatingSharingService = false }
+            guard state?.sharing.enabled == true else { return }
+            do {
+                try await sharingService.update()
+                if state?.sharing.enabled == true {
+                    sharingApproval = SharingApproval(sharingService)
+                }
+            } catch {
+                if state?.sharing.enabled == true {
+                    sharingApproval = sharingService.status == .requiresApproval ? .required : .failed(error.localizedDescription)
+                }
             }
         }
     }

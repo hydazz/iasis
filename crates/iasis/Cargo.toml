@@ -81,6 +81,9 @@ windows-sys = { version = "0.61", features = [
   "Win32_System_Threading",
 ] }
 
+[build-dependencies]
+cc = "1.12"
+
 [package.metadata.deb]
 maintainer = "hydazz <hydazz@users.noreply.github.com>"
 copyright = "hydazz"

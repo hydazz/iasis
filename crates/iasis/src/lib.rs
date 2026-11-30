@@ -1,7 +1,7 @@
 //! USB management of an Iasis hub.
 
 pub mod agent;
-mod awake;
+pub mod awake;
 pub mod dfu;
 pub mod home;
 pub mod host;

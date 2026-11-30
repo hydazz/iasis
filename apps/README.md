@@ -53,9 +53,9 @@ To back up the identity or use it on another host, export the certificate **and 
 
 ## USB Internet Sharing
 
-On a Mac, turn on **Share Internet over USB** in **Settings > General** and allow [local network access](macos/README.md#permissions). On [Linux](../crates/iasis/README.md#linux), run `iasis sharing on`. Sharing requires a device with a supported USB Ethernet interface. Windows hosts don't support sharing.
+On a Mac, turn on **Share Internet over USB** in **Settings > General** and [approve sharing on first use](macos/README.md#permissions). On [Linux](../crates/iasis/README.md#linux), run `iasis sharing on`. Sharing requires a device with a supported USB Ethernet interface. Windows hosts don't support sharing.
 
-Devices use the host's internet connection over the same cable they use to charge and restore. Sharing resumes when a device restarts. If a device can't get online, check **Internet Sharing** in its inspector or run `iasis sharing` to see which ports the host is serving.
+Devices use the host's internet connection over the same cable they use to charge and restore. While any port is sharing, Iasis prevents host idle sleep. The display can still sleep. Sharing resumes when a device restarts. If a device can't get online, check **Internet Sharing** in its inspector or run `iasis sharing` to see which ports the host is serving.
 
 ## Hub Settings
 

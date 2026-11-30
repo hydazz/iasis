@@ -1,4 +1,4 @@
-use std::{ffi::CStr, io};
+use std::{collections::BTreeMap, ffi::CStr, io};
 
 use core_foundation::{
     base::{CFType, TCFType},
@@ -137,7 +137,7 @@ fn location_id(id: u32) -> Option<Topology> {
     })
 }
 
-pub fn ncm_interfaces() -> io::Result<std::collections::BTreeMap<u64, String>> {
+pub fn ncm_interfaces() -> io::Result<BTreeMap<u64, String>> {
     use io_kit_sys::{
         IOObjectConformsTo, IORegistryEntryGetParentEntry, IORegistryEntryGetRegistryEntryID,
     };
@@ -161,7 +161,7 @@ pub fn ncm_interfaces() -> io::Result<std::collections::BTreeMap<u64, String>> {
         )));
     }
     let iterator = Object(iterator);
-    let mut interfaces = std::collections::BTreeMap::new();
+    let mut candidates = Vec::new();
     loop {
         let id = unsafe { IOIteratorNext(iterator.0) };
         if id == 0 {
@@ -188,18 +188,41 @@ pub fn ncm_interfaces() -> io::Result<std::collections::BTreeMap<u64, String>> {
             if unsafe { IOObjectConformsTo(ancestor.0, c"IOUSBHostDevice".as_ptr()) } != 0 {
                 let mut device_id = 0;
                 if unsafe { IORegistryEntryGetRegistryEntryID(ancestor.0, &mut device_id) } == 0 {
-                    interfaces.insert(device_id, name);
+                    candidates.push((device_id, name));
                 }
                 break;
             }
         }
     }
-    Ok(interfaces)
+    Ok(unique_interfaces(&candidates))
+}
+
+fn unique_interfaces(candidates: &[(u64, String)]) -> BTreeMap<u64, String> {
+    candidates
+        .iter()
+        .filter(|(device, name)| {
+            candidates
+                .iter()
+                .filter(|(other, bsd)| other == device || bsd == name)
+                .count()
+                == 1
+        })
+        .cloned()
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn multiple_interfaces_or_owners_leave_an_attachment_unassigned() {
+        let bindings = [(10, "en4"), (10, "en5"), (11, "en5"), (12, "en6")];
+        assert_eq!(
+            unique_interfaces(&bindings.map(|(id, name)| (id, name.into()))),
+            BTreeMap::from([(12, "en6".into())]),
+        );
+    }
 
     #[test]
     fn reads_native_host_port_registry() {

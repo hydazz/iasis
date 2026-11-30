@@ -11,7 +11,12 @@ struct IasisApp: App {
     }
 
     init() {
-        let model = AgentModel(agent: AgentClient(), restartAgent: BundledAgent.isBundled ? { await BundledAgent.restart() } : nil)
+        let bundled = BundledAgent.isBundled
+        let model = AgentModel(
+            agent: AgentClient(),
+            sharingService: bundled ? BundledSharingService() : nil,
+            restartAgent: bundled ? { await BundledAgent.restart() } : nil
+        )
         model.start()
         _browser = State(initialValue: DeviceBrowser(model: model))
     }
