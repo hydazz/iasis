@@ -180,5 +180,8 @@
   {
     "op": "diagnostics",
     "hub": "80000000a515000f"
+  },
+  {
+    "op": "report"
   }
 ]

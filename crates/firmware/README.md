@@ -74,7 +74,7 @@ The [linker script](memory.x) uses Embassy's Apache-2.0 [RP235x layout](https://
 
 An I²C transaction times out after 20 ms. IasisOS resets the mux and I²C controller and isolates the affected branch until reboot. A timeout on channel 7 affects both the screen and charging-input controller. An unrecoverable root fault cuts target power and leaves USB diagnostics available.
 
-The hub logs PD traffic, attachment changes, power faults and USB events. Read it with [request 9](../protocol/README.md#read-the-log).
+The hub logs PD traffic, attachment changes, power faults and USB events. Read it with [request 9](../protocol/README.md#read-the-log) or [save a diagnostic report](../iasis/README.md#save-a-diagnostic-report).
 
 A port fault, CC disconnect or loss of charging input can trigger a capture of up to 128 timestamped VBUS samples, including 32 after the event. Each input or port can trigger once every 5 seconds. After a USB reset, disconnect or suspend, the hub also reads the USB7206C registers and logs the delay between the event and the read.
 

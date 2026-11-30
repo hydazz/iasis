@@ -34,6 +34,7 @@ pub(crate) enum Record {
     },
     DeviceOperation {
         code: u32,
+        name: String,
     },
     /// Erase verification reported by the device.
     Obliteration {
@@ -239,7 +240,9 @@ mod worker {
                     progress,
                 });
             }
-            Event::DeviceOperation { code, .. } => send(&Record::DeviceOperation { code }),
+            Event::DeviceOperation { code, name } => {
+                send(&Record::DeviceOperation { code, name });
+            }
             Event::Obliteration { status, detail } => {
                 send(&Record::Obliteration { status, detail });
             }
@@ -254,22 +257,23 @@ mod worker {
         }
     }
 
-    /// Promote failed or warning checkpoints from the device to the agent's warning log.
+    /// idevicerestore logs the device's checkpoints at verbose, but they show where a restore
+    /// failed. Keep each one's start and end, and warn of those that fail or carry a note.
     pub(super) fn relayed(level: i32, line: &str) -> log::Level {
         use log::Level;
         use restorekit_sys::{LL_ERROR, LL_INFO, LL_NOTICE, LL_VERBOSE, LL_WARNING};
 
-        const CHECKPOINT: &str = "CHECKPOINT_JSON ";
-        let checkpoint = line.find(CHECKPOINT).and_then(|at| {
-            serde_json::from_str::<serde_json::Value>(&line[at + CHECKPOINT.len()..]).ok()
-        });
-        if let Some(checkpoint) = checkpoint {
-            let result = checkpoint["CHECKPOINT_RESULT"].as_i64().unwrap_or(0);
-            let noted = checkpoint.get("CHECKPOINT_ERROR").is_some()
-                || checkpoint.get("CHECKPOINT_WARNING").is_some();
-            if result != 0 || noted {
+        if let Some((_, checkpoint)) = line.split_once("CHECKPOINT_JSON ")
+            && let Ok(checkpoint) = serde_json::from_str::<serde_json::Value>(checkpoint)
+        {
+            let failed = checkpoint["CHECKPOINT_RESULT"].as_i64().unwrap_or(0) != 0;
+            let noted = |key| checkpoint.get(key).is_some();
+            if failed || noted("CHECKPOINT_ERROR") || noted("CHECKPOINT_WARNING") {
                 return Level::Warn;
             }
+        }
+        if line.starts_with("Checkpoint started") || line.starts_with("Checkpoint completed") {
+            return Level::Info;
         }
         match level {
             LL_ERROR => Level::Error,
@@ -395,7 +399,7 @@ mod tests {
     }
 
     #[test]
-    fn the_agent_hears_idevicerestore_at_its_levels_and_failing_checkpoints() {
+    fn the_agent_hears_idevicerestore_at_its_levels_and_each_checkpoint() {
         use log::Level;
         use restorekit_sys::{LL_DEBUG, LL_ERROR, LL_INFO, LL_VERBOSE};
 
@@ -417,5 +421,11 @@ mod tests {
         assert_eq!(relayed(LL_VERBOSE, failed), Level::Warn);
         let warned = r#"CHECKPOINT_JSON {"CHECKPOINT_ID":1,"CHECKPOINT_RESULT":0,"CHECKPOINT_WARNING":"slow"}"#;
         assert_eq!(relayed(LL_VERBOSE, warned), Level::Warn);
+        for line in [
+            "Checkpoint started   id: 0x61F (format_effaceable_storage)",
+            "Checkpoint completed id: 0x61F (format_effaceable_storage) result=0",
+        ] {
+            assert_eq!(relayed(LL_VERBOSE, line), Level::Info);
+        }
     }
 }

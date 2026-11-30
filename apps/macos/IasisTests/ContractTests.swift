@@ -54,6 +54,7 @@ struct ContractTests {
             .remove(image: "26B131-UniversalMac_27.2.1_26B131_Restore.ipsw"),
             .catalog,
             .diagnostics(hub: hub),
+            .report,
         ]
         let lines = try requests.map { try $0.line() }
         let sent = Data("[".utf8) + lines.joined(separator: Data(",".utf8)) + Data("]".utf8)
@@ -73,6 +74,7 @@ struct ContractTests {
         case let .releases(releases): try written(["releases": releases])
         case let .plan(planned): try written(["plan": planned])
         case let .supervision(identity): try written(["supervision": identity])
+        case let .report(report): try written(["report": report])
         }
     }
 

@@ -457,6 +457,7 @@ fn requests() -> Vec<Request> {
         },
         Request::Catalog,
         Request::Diagnostics { hub: hub() },
+        Request::Report,
     ]
 }
 
@@ -509,6 +510,7 @@ fn replies() -> Vec<Reply> {
             },
         ]),
         Reply::Supervision(PKCS12.into()),
+        Reply::Report("Iasis report, 2026-11-30T12:00:00.000Z\n".into()),
     ]
 }
 

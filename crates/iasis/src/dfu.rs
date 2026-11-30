@@ -236,7 +236,7 @@ impl Assessment {
 
     fn reason(&self, signal: Signal) -> String {
         match (signal, self.port_error) {
-            (Signal::Fault, Some(error)) => format!("Port fault ({error:?})."),
+            (Signal::Fault, Some(error)) => format!("Port fault: {error}."),
             _ => signal.description().into(),
         }
     }
@@ -537,6 +537,8 @@ mod tests {
     }
     fn snapshot() -> Snapshot {
         Snapshot {
+            functions: Default::default(),
+            unmapped: None,
             upstream_mbps: None,
             hub: Topology {
                 bus: "00".into(),

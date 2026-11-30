@@ -238,6 +238,8 @@ pub(crate) mod tests {
 
     pub(super) fn snapshot() -> Snapshot {
         Snapshot {
+            functions: Default::default(),
+            unmapped: None,
             upstream_mbps: None,
             hub: Topology {
                 bus: "1".into(),

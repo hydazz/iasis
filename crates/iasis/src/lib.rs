@@ -3,6 +3,7 @@
 pub mod agent;
 pub mod awake;
 pub mod dfu;
+mod history;
 pub mod home;
 pub mod host;
 pub mod identity;
@@ -24,7 +25,7 @@ pub mod update;
 pub mod view;
 pub mod watch;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use iasis_protocol::{self as protocol, CommandError, Info, Port, PortCommand, Status};
 use nusb::{
@@ -38,6 +39,13 @@ pub use iasis_api::Topology;
 
 const TIMEOUT: Duration = Duration::from_secs(2);
 
+/// nusb reports Windows' general failure code as a stall.
+const STALLED: &str = if cfg!(windows) {
+    "stalled or failed (Windows error 31)"
+} else {
+    "stalled"
+};
+
 #[derive(Debug, Error)]
 pub enum Error {
     #[error("USB access: {0}")]
@@ -50,7 +58,7 @@ pub enum Error {
     Serial,
     #[error("could not encode Iasis request")]
     Encode,
-    #[error("port command failed: {0:?}")]
+    #[error("port command failed: {0}")]
     Command(CommandError),
     #[error("The port command timed out before the hub reported a result")]
     CommandTimeout,
@@ -134,8 +142,8 @@ impl Hub {
             .ok_or(Error::Serial)?;
         let handle = device.open().wait()?;
         let interface = handle.claim_interface(protocol::INTERFACE).wait()?;
-        let info =
-            Info::decode(&read(&interface, protocol::GET_INFO)?).map_err(|_| Error::Protocol)?;
+        let info = Info::decode(&read(&interface, protocol::GET_INFO, protocol::VERSION)?)
+            .map_err(|_| Error::Protocol)?;
         Ok(Self {
             device: handle,
             interface,
@@ -176,7 +184,23 @@ impl Hub {
 
     pub fn status(&self) -> Result<Status, Error> {
         self.current()?;
-        decode(&read(&self.interface, protocol::GET_STATUS)?)
+        decode(&read(
+            &self.interface,
+            protocol::GET_STATUS,
+            protocol::VERSION,
+        )?)
+    }
+
+    /// Read the log from the position with these low 16 bits. This works with any firmware
+    /// that keeps a log, whatever its protocol version.
+    pub(crate) fn log(&self, low: u16) -> Result<history::LogReply, Error> {
+        let asked = Instant::now();
+        let data = read(&self.interface, protocol::GET_LOG, low)?;
+        Ok(history::LogReply {
+            data,
+            took: asked.elapsed(),
+            received: chrono::Utc::now(),
+        })
     }
 
     pub fn rename(&self, name: &str) -> Result<(), Error> {
@@ -246,12 +270,12 @@ impl Hub {
     }
 }
 
-fn read(interface: &Interface, request: u8) -> Result<Vec<u8>, Error> {
+fn read(interface: &Interface, request: u8, value: u16) -> Result<Vec<u8>, Error> {
     let request = ControlIn {
         control_type: ControlType::Vendor,
         recipient: Recipient::Interface,
         request,
-        value: protocol::VERSION,
+        value,
         index: protocol::INTERFACE.into(),
         length: protocol::MAX_PACKET as u16,
     };
