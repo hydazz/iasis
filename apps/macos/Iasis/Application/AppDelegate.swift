@@ -3,6 +3,7 @@ import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var openWindow: OpenWindowAction?
+    private weak var model: AgentModel?
     private var showDevicesOnActivation = false
     private var statusMenu: StatusMenu?
     private var observers: [any NSObjectProtocol] = []
@@ -10,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func installStatusMenu(browser: DeviceBrowser, openWindow: OpenWindowAction, openSettings: OpenSettingsAction) {
         self.openWindow = openWindow
         guard statusMenu == nil else { return }
+        model = browser.model
         statusMenu = StatusMenu(browser: browser, showDevices: showDevices) {
             openSettings()
             NSApp.activate()
@@ -26,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidBecomeActive(_: Notification) {
+        model?.refreshSharingApproval()
         guard showDevicesOnActivation else { return }
         showDevicesOnActivation = false
         openWindow?(id: DevicesView.windowID)

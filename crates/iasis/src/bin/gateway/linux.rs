@@ -3,7 +3,7 @@ use std::{
     time::Duration,
 };
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use nix::{
     libc,
     sys::{
@@ -171,9 +171,10 @@ pub(crate) fn prepare_usb(target: u64) -> Result<()> {
         && let Some(interface) = iasis::topology::public_ncm_control(product, &active)
     {
         let value = active.configuration_value();
-        bail!(
-            "USB configuration {value} is active, but Linux has no network interface for USB interface {interface}. Check cdc_ncm support for 05ac:{product:04x}."
+        println!(
+            "BLOCKED USB configuration {value} is active, but Linux has no network interface for USB interface {interface}. Check cdc_ncm support for 05ac:{product:04x}."
         );
+        return Ok(());
     }
     for config in device.configurations() {
         if iasis::topology::public_ncm_control(product, &config).is_some() {
@@ -187,9 +188,10 @@ pub(crate) fn prepare_usb(target: u64) -> Result<()> {
                         .active_configuration()
                         .map(|active| active.configuration_value())
                         .unwrap_or_default();
-                    bail!(
-                        "USB Ethernet needs configuration {value}. Another program, such as usbmuxd, is holding the device in configuration {active}."
-                    )
+                    println!(
+                        "BLOCKED USB Ethernet needs configuration {value}. Another program, such as usbmuxd, is holding the device in configuration {active}."
+                    );
+                    Ok(())
                 }
                 Err(error) => {
                     Err(error).with_context(|| format!("select USB network configuration {value}"))

@@ -5,15 +5,16 @@ mod platform;
 #[cfg(target_os = "macos")]
 #[path = "macos.rs"]
 mod platform;
+#[cfg(target_os = "macos")]
+pub(super) use platform::broker;
 #[cfg(target_os = "linux")]
 pub(super) use platform::prepare_usb;
 
 use std::{
     collections::HashSet,
-    fs::File,
     io::{self, Read, Write},
     net::Ipv4Addr,
-    os::fd::{AsFd, AsRawFd, BorrowedFd},
+    os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd},
     sync::Arc,
 };
 
@@ -23,7 +24,9 @@ use nix::{
     ifaddrs::getifaddrs,
     poll::{PollFd, PollFlags, PollTimeout, poll},
     sys::resource::{Resource, getrlimit, setrlimit},
-    sys::socket::{MsgFlags, SockaddrStorage, recv},
+    sys::socket::{
+        MsgFlags, SockType, SockaddrStorage, UnixAddr, getpeername, getsockopt, recv, sockopt,
+    },
 };
 use pcap::{Active, Capture, Direction, Error, Linktype};
 use pktkit::{Frame, MacAddr};
@@ -36,47 +39,73 @@ pub(super) enum Link<'a> {
     Interface { name: &'a str, target: u64 },
     /// One Ethernet frame per socket message.
     #[cfg(target_os = "linux")]
-    Tunnel(std::os::fd::OwnedFd),
+    Tunnel(OwnedFd),
 }
 
-impl Link<'_> {
-    /// The agent's socket, on descriptor 3.
+/// The connected frame socket inherited from the agent.
+pub(super) fn frame_socket() -> Result<OwnedFd> {
+    getpeername::<UnixAddr>(3).context("descriptor 3 must be a connected Unix frame socket")?;
+    // SAFETY: getpeername validated the inherited descriptor above.
+    let fd = unsafe { BorrowedFd::borrow_raw(3) };
+    #[cfg(target_os = "macos")]
+    let expected = SockType::Datagram;
     #[cfg(target_os = "linux")]
-    pub(super) fn tunnel() -> Result<Self> {
-        use nix::libc;
-        use std::os::fd::FromRawFd;
-
-        let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
-        // SAFETY: fstat fills `stat` when it succeeds.
-        let socket = unsafe { libc::fstat(3, stat.as_mut_ptr()) } == 0
-            && unsafe { stat.assume_init() }.st_mode & libc::S_IFMT == libc::S_IFSOCK;
-        ensure!(socket, "descriptor 3 is not the agent's frame socket");
-        // SAFETY: the agent opened descriptor 3 for this process alone.
-        Ok(Self::Tunnel(unsafe {
-            std::os::fd::OwnedFd::from_raw_fd(3)
-        }))
-    }
+    let expected = SockType::SeqPacket;
+    ensure!(
+        getsockopt(&fd, sockopt::SockType)? == expected,
+        "invalid frame socket type"
+    );
+    // SAFETY: descriptor 3 was passed to the worker for its exclusive use.
+    Ok(unsafe { OwnedFd::from_raw_fd(3) })
 }
 
 enum Frames {
     Capture(Capture<Active>),
-    #[cfg(target_os = "linux")]
-    Socket(std::os::fd::OwnedFd, Vec<u8>),
+    Socket(OwnedFd, Vec<u8>),
 }
 
 enum Next<'a> {
     Frame(&'a [u8]),
     Skipped,
     Drained,
-    #[cfg(target_os = "linux")]
     Closed,
 }
 
+/// A Darwin datagram socket records ECONNRESET on peer close but may leave an
+/// already sleeping poll blocked. On timeout the caller probes the frame source.
+fn poll_frames(fds: &mut [PollFd<'_>], buffered: bool) -> Result<bool> {
+    let timeout = if buffered {
+        PollTimeout::ZERO
+    } else if cfg!(target_os = "macos") {
+        PollTimeout::from(1000u16)
+    } else {
+        PollTimeout::NONE
+    };
+    loop {
+        match poll(fds, timeout) {
+            Ok(count) => return Ok(count == 0),
+            Err(Errno::EINTR) => continue,
+            Err(err) => return Err(err.into()),
+        }
+    }
+}
+
 impl Frames {
+    fn socket(fd: OwnedFd) -> Result<Self> {
+        use nix::fcntl::{FcntlArg, OFlag, fcntl};
+        let flags = OFlag::from_bits_retain(fcntl(&fd, FcntlArg::F_GETFL)?);
+        fcntl(&fd, FcntlArg::F_SETFL(flags | OFlag::O_NONBLOCK))?;
+        Ok(Self::Socket(fd, vec![0; 0x10000]))
+    }
+
+    fn worker_socket(fd: OwnedFd) -> Result<(Self, OwnedFd)> {
+        let tx = fd.try_clone()?;
+        Ok((Self::socket(fd)?, tx))
+    }
+
     fn as_fd(&self) -> BorrowedFd<'_> {
         match self {
             Self::Capture(capture) => capture.as_fd(),
-            #[cfg(target_os = "linux")]
             Self::Socket(socket, _) => socket.as_fd(),
         }
     }
@@ -91,15 +120,27 @@ impl Frames {
                 Err(Error::TimeoutExpired) => Ok(Next::Drained),
                 Err(err) => bail!("read USB Ethernet: {err}"),
             },
-            #[cfg(target_os = "linux")]
             Self::Socket(socket, buffer) => {
                 match recv(socket.as_raw_fd(), buffer, MsgFlags::MSG_DONTWAIT) {
-                    Ok(0) => Ok(Next::Closed),
+                    Ok(0) | Err(Errno::ECONNRESET) => Ok(Next::Closed),
                     Ok(size) => Ok(Next::Frame(&buffer[..size])),
                     Err(Errno::EAGAIN | Errno::EINTR) => Ok(Next::Drained),
                     Err(err) => bail!("read the agent's frames: {err}"),
                 }
             }
+        }
+    }
+}
+
+fn write_frame(fd: BorrowedFd<'_>, frame: &[u8]) -> io::Result<()> {
+    loop {
+        match nix::unistd::write(fd, frame) {
+            Ok(size) if size == frame.len() => return Ok(()),
+            Ok(_) => return Err(io::Error::other("short Ethernet frame write")),
+            Err(Errno::EINTR) => continue,
+            // A full transmit queue drops a frame, as on physical Ethernet.
+            Err(Errno::EAGAIN | Errno::ENOBUFS) => return Ok(()),
+            Err(err) => return Err(err.into()),
         }
     }
 }
@@ -151,7 +192,11 @@ fn verify_attachment(link: &str, id: u64) -> Result<()> {
 }
 
 fn capture(link: &str) -> Result<Capture<Active>> {
-    let result = Capture::from_device(link)?
+    let device = Capture::from_device(link)?;
+    // USB 3 bursts can fill Darwin's default BPF buffer before the relay runs.
+    #[cfg(target_os = "macos")]
+    let device = device.buffer_size(4 * 1024 * 1024);
+    let result = device
         .promisc(true)
         .snaplen(65535)
         .immediate_mode(true)
@@ -203,42 +248,29 @@ pub(super) fn run(link: Link, network: Ipv4Addr, dns: Ipv4Addr) -> Result<()> {
     );
     let (mut frames, tx) = match link {
         Link::Interface { name, target } => {
-            let (rx, tx) = platform::open_link(name, target)?;
+            #[cfg(target_os = "linux")]
+            let pair = {
+                let (rx, tx) = platform::open_link(name, target)?;
+                (Frames::Capture(rx), tx)
+            };
+            #[cfg(target_os = "macos")]
+            let pair = Frames::worker_socket(frame_socket()?)?;
             verify_attachment(name, target)?;
-            (Frames::Capture(rx), File::from(tx))
+            pair
         }
         #[cfg(target_os = "linux")]
-        Link::Tunnel(socket) => {
-            let flags = nix::fcntl::fcntl(&socket, nix::fcntl::FcntlArg::F_GETFL)?;
-            let flags =
-                nix::fcntl::OFlag::from_bits_truncate(flags) | nix::fcntl::OFlag::O_NONBLOCK;
-            nix::fcntl::fcntl(&socket, nix::fcntl::FcntlArg::F_SETFL(flags))?;
-            let tx = File::from(socket.try_clone()?);
-            (Frames::Socket(socket, vec![0; 0x10000]), tx)
-        }
+        Link::Tunnel(socket) => Frames::worker_socket(socket)?,
     };
     let output = Arc::new(move |frame: &Frame| {
-        let data = frame.as_bytes();
-        loop {
-            match (&tx).write(data) {
-                Ok(size) if size == data.len() => return Ok(()),
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                // A full transmit queue drops a frame, as on physical Ethernet.
-                Err(e)
-                    if e.kind() == io::ErrorKind::WouldBlock
-                        || e.raw_os_error() == Some(nix::libc::ENOBUFS) =>
-                {
-                    return Ok(());
-                }
-                result => {
-                    log::error!("USB Ethernet write failed: {result:?}");
-                    std::process::exit(1);
-                }
-            }
+        if let Err(err) = write_frame(tx.as_fd(), frame.as_bytes()) {
+            log::error!("USB Ethernet write failed: {err}");
+            std::process::exit(1);
         }
+        Ok(())
     });
     let mut gateway = Gateway::new(network, dns, addresses.mac, output)?;
     let mut owner = io::stdin().lock();
+    let _awake = iasis::awake::hold(&format!("USB internet sharing on {network}/24"));
     println!("READY");
     io::stdout().flush()?;
 
@@ -246,17 +278,7 @@ pub(super) fn run(link: Link, network: Ipv4Addr, dns: Ipv4Addr) -> Result<()> {
     loop {
         let mut fds = [owner.as_fd(), routes.as_fd(), frames.as_fd()]
             .map(|fd| PollFd::new(fd, PollFlags::POLLIN));
-        let timeout = if buffered {
-            PollTimeout::ZERO
-        } else {
-            PollTimeout::NONE
-        };
-        if let Err(err) = poll(&mut fds, timeout) {
-            if err == Errno::EINTR {
-                continue;
-            }
-            return Err(err.into());
-        }
+        let idle = poll_frames(&mut fds, buffered)?;
         let [stdin_ready, routes_ready, received] = fds.map(|fd| fd.any().unwrap_or(true));
         if stdin_ready && owner.read(&mut [0; 64])? == 0 {
             return Ok(());
@@ -269,7 +291,7 @@ pub(super) fn run(link: Link, network: Ipv4Addr, dns: Ipv4Addr) -> Result<()> {
                 addresses = Addresses::read(interface.map(|(name, _)| name))?;
             }
         }
-        if received || buffered {
+        if received || buffered || idle {
             // Bound each batch so an unplug or parent exit is observed even on a busy link.
             buffered = true;
             for _ in 0..64 {
@@ -282,7 +304,6 @@ pub(super) fn run(link: Link, network: Ipv4Addr, dns: Ipv4Addr) -> Result<()> {
                         buffered = false;
                         break;
                     }
-                    #[cfg(target_os = "linux")]
                     Next::Closed => return Ok(()),
                 }
             }

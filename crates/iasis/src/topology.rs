@@ -129,6 +129,24 @@ impl Attachment {
 }
 
 impl UsbDevice {
+    #[cfg(unix)]
+    pub(crate) fn sharing_id(&self) -> Option<u64> {
+        if self.vendor_id != restorekit::device::APPLE_VID
+            || self.apple.as_ref()?.mode != crate::identity::AppleMode::Booted
+            || self.is_host()
+        {
+            return None;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            Some(self.attachment.registry())
+        }
+        #[cfg(target_os = "linux")]
+        {
+            self.attachment.id()
+        }
+    }
+
     /// Apple uses product strings for both hardware families and recovery transports.
     pub(crate) fn product_name(&self) -> Option<&str> {
         let name = self.product.as_deref()?.trim();
@@ -314,6 +332,61 @@ pub fn discover(management: &Topology) -> Result<Snapshot, Error> {
     locate(management, nusb::list_devices().wait()?.collect())
 }
 
+/// Resolve a current Iasis target to its public USB Ethernet interface.
+#[cfg(target_os = "macos")]
+pub fn sharing_interface(target: u64) -> std::io::Result<String> {
+    use std::io;
+
+    let interface = ncm_interfaces()?.remove(&target).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            "no public USB Ethernet interface for this attachment",
+        )
+    })?;
+    let devices: Vec<_> = nusb::list_devices()
+        .wait()
+        .map_err(io::Error::other)?
+        .collect();
+    let management = crate::hubs(devices.iter().cloned(), None)
+        .into_iter()
+        .filter(|device| {
+            device
+                .serial_number()
+                .is_some_and(|serial| crate::parse_serial(serial).is_ok())
+        })
+        .map(|device| UsbDevice::from(device).topology);
+    let devices: Vec<_> = devices.into_iter().map(UsbDevice::from).collect();
+    let host = Host {
+        ports: macos::ports()?,
+        containers: Vec::new(),
+    };
+    if !on_sharing_port(target, management, &devices, &host) {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "USB attachment is not an Iasis port target",
+        ));
+    }
+    Ok(interface)
+}
+
+#[cfg(target_os = "macos")]
+fn on_sharing_port(
+    target: u64,
+    management: impl IntoIterator<Item = Topology>,
+    devices: &[UsbDevice],
+    host: &Host,
+) -> bool {
+    management
+        .into_iter()
+        .filter_map(|management| group_devices(&management, devices.iter().cloned(), host).ok())
+        .filter(|snapshot| usb2_hub(&snapshot.hub, devices).is_some())
+        .flat_map(|snapshot| snapshot.ports)
+        .filter(|port| port.target().and_then(UsbDevice::sharing_id) == Some(target))
+        .take(2)
+        .count()
+        == 1
+}
+
 /// Leave SuperSpeed paths unassigned when the host's companion link and container IDs
 /// disagree.
 pub fn locate(management: &Topology, devices: Vec<DeviceInfo>) -> Result<Snapshot, Error> {
@@ -352,6 +425,14 @@ fn hub_path(management: &Topology) -> Result<&[u8], Error> {
 const USB2_HUB: (u16, u16) = (0x0424, 0x4206);
 const SUPERSPEED_HUB: (u16, u16) = (0x0424, 0x7206);
 const DEBUG_USB: (u16, u16) = (restorekit::device::APPLE_VID, restorekit::device::KIS_PID);
+
+fn usb2_hub<'a>(topology: &Topology, devices: &'a [UsbDevice]) -> Option<&'a UsbDevice> {
+    let mut present = devices
+        .iter()
+        .filter(|device| device.topology == *topology && !is_superspeed(device.speed));
+    let hub = present.next()?;
+    (present.next().is_none() && (hub.vendor_id, hub.product_id) == USB2_HUB).then_some(hub)
+}
 
 #[derive(Debug)]
 struct Host {
@@ -468,9 +549,7 @@ fn group_devices(
         port_chain: hub_path(management)?.to_vec(),
     };
     let devices: Vec<_> = devices.into_iter().collect();
-    let usb2 = devices.iter().find(|d| {
-        d.topology == hub && (d.vendor_id, d.product_id) == USB2_HUB && !is_superspeed(d.speed)
-    });
+    let usb2 = usb2_hub(&hub, &devices);
     let superspeed = match usb2 {
         Some(usb2) => superspeed_hub(usb2, &devices, host),
         None => Err(Companion::Unavailable),
@@ -739,10 +818,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_host_link_pairs_hub_functions_without_container_ids() {
+    fn root_companions() -> Host {
         // macOS records companions for root ports but not hub ports.
-        let host = Host {
+        Host {
             ports: vec![
                 HostPort {
                     path: "root-1".into(),
@@ -756,7 +834,12 @@ mod tests {
                 },
             ],
             containers: Vec::new(),
-        };
+        }
+    }
+
+    #[test]
+    fn a_host_link_pairs_hub_functions_without_container_ids() {
+        let host = root_companions();
         let management = location("00", &[1, 6]);
         let target = device("00", &[2, 1], Speed::SuperPlus);
         let mut usb3 = hub("00", &[2], Speed::SuperPlus);
@@ -782,5 +865,58 @@ mod tests {
         let other = place(vec![usb2, usb3, target], &host);
         assert_eq!(other.ports[0].superspeed, Companion::Ambiguous);
         assert!(other.ports[0].devices.is_empty());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn sharing_binds_an_attachment_to_one_target_of_a_recognized_hub() {
+        let management = location("00", &[1, 6]);
+        let host = root_companions();
+        let apple = |pid, path: &[u8], speed, registry| UsbDevice {
+            vendor_id: 0x05ac,
+            product_id: pid,
+            serial_number: Some("target".into()),
+            apple: AppleDevice::from_usb(0x05ac, pid, 0, None, Some("target")),
+            attachment: Attachment { registry },
+            ..device("00", path, speed)
+        };
+        let mut devices = vec![
+            hub("00", &[1], Speed::High),
+            hub("00", &[2], Speed::Super),
+            apple(0x12ab, &[1, 1], Speed::High, 10),
+            apple(0x1881, &[1, 2], Speed::High, 11),
+            apple(0x12ab, &[1, 2, 1], Speed::High, 12),
+            apple(0x12ab, &[2, 2], Speed::Super, 13),
+            apple(0x12ab, &[3, 1], Speed::High, 14),
+            apple(0x1281, &[1, 3], Speed::High, 15),
+            apple(0x12ab, &[1, 6], Speed::High, 16),
+        ];
+        let allowed =
+            |id, devices: &[UsbDevice]| on_sharing_port(id, [management.clone()], devices, &host);
+        assert!(allowed(10, &devices));
+        assert!(allowed(13, &devices));
+        for denied in [11, 12, 14, 15, 16, 99] {
+            assert!(!allowed(denied, &devices), "attachment {denied}");
+        }
+        devices.retain(|device| device.attachment.registry() != 13);
+        assert!(allowed(12, &devices));
+        assert!(!allowed(13, &devices));
+        assert!(!on_sharing_port(10, [], &devices, &host));
+        assert!(!on_sharing_port(
+            10,
+            [location("00", &[1, 4])],
+            &devices,
+            &host
+        ));
+        assert!(!on_sharing_port(
+            10,
+            [management.clone(), management.clone()],
+            &devices,
+            &host
+        ));
+        devices[0].product_id = 0;
+        assert!(!allowed(10, &devices));
+        devices.push(hub("00", &[1], Speed::High));
+        assert!(!allowed(10, &devices));
     }
 }
