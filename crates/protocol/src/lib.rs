@@ -235,6 +235,7 @@ pub struct PortStatus {
     pub vbus_mv: Option<u16>,
     /// Connector voltage is within the window for the active supply and contract.
     pub vbus_ok: bool,
+    /// Fault pins as last read. `power` can pulse without a fault.
     pub faults: Option<PortFaults>,
     pub fusb_device_id: Option<u8>,
     pub enabled: bool,
@@ -1063,7 +1064,7 @@ impl Status {
         let mut mask = 0;
         for (i, port) in self.ports.iter().enumerate() {
             if matches!(port.state, PortState::Ready | PortState::Contract)
-                && port.faults.is_none_or(|f| !f.power && !f.cc)
+                && port.faults.is_none_or(|f| !f.cc)
                 && port.error.is_none()
                 && !port.restoring()
             {
@@ -1350,10 +1351,18 @@ mod tests {
         assert!(arm.prepared(&status));
         let mut moved = status;
         moved.ports[2].generation = 14;
-        let mut fault = status;
-        fault.ports[2].faults = Some(PortFaults {
+        // The power pin can pulse without a fault.
+        status.ports[2].faults = Some(PortFaults {
             power: true,
             cc: false,
+        });
+        assert!(arm.prepared(&status));
+        let mut fault = status;
+        fault.ports[2].error = Some(PortError::Voltage);
+        let mut cc_fault = status;
+        cc_fault.ports[2].faults = Some(PortFaults {
+            power: false,
+            cc: true,
         });
         let mut gone = status;
         gone.ports[2].state = PortState::Discharging;
@@ -1362,7 +1371,7 @@ mod tests {
             usb: Usb::Apple(AppleMode::Booted),
             ecid: Some(42),
         });
-        for changed in [moved, fault, gone, left] {
+        for changed in [moved, fault, cc_fault, gone, left] {
             assert!(!arm.prepared(&changed));
             assert_eq!(arm.changed(&changed), Some(Port::ALL[2]));
         }
