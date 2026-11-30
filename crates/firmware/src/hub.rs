@@ -1,6 +1,8 @@
 //! USB7206C register access follows section 4 of Microchip
 //! [AN2935](https://ww1.microchip.com/downloads/aemDocuments/documents/UNG/ApplicationNotes/ApplicationNotes/AN2935-Configuration-of-USB7206-USB7206C-USB7216-USB7216C-USB7252-USB7252C-00002935.pdf).
 
+use core::fmt;
+
 use iasis_protocol::{Link, PORT_COUNT};
 
 pub const ADDRESS: u8 = 0x2d;
@@ -16,6 +18,12 @@ pub const USB3_MAX_POWER: u32 = 0xbfd2_e560;
 pub const USB2_SPEEDS: u32 = 0xbf80_3195;
 /// USB30_HUB_DN_SPEED_IND1 and IND2, laid out the same way.
 pub const USB3_SPEEDS: u32 = 0xbf80_3852;
+/// USB2_LINK_STATE1 and USB2_LINK_STATE2 use 2 bits per physical port. Port 0 is upstream.
+pub const USB2_LINK_STATES: u32 = 0xbf80_3100;
+/// USB2_HUB_STAT, USB2_DN_SPEED41, USB2_DN_SPEED75 and USB2_SUSP_IND.
+pub const USB2_STATUS: u32 = 0xbf80_3194;
+/// USB30_HUB_STAT, followed by the 2 bytes at [`USB3_SPEEDS`]. Only its host bit is used.
+pub const USB3_STATUS: u32 = 0xbf80_3851;
 /// The low byte of RUNTIME_FLAGS.
 pub const RUNTIME_FLAGS: u32 = 0xbfd2_3400;
 /// Keeps the slave interface clocked while the upstream port is suspended.
@@ -51,6 +59,69 @@ pub fn links(usb2: [u8; 2], usb3: [u8; 2]) -> [Link; PORT_COUNT] {
             Link::Down
         }
     })
+}
+
+/// What the status registers held when they were read.
+#[derive(Clone, Copy)]
+pub struct State {
+    pub links: [u8; 2],
+    pub usb2: [u8; 4],
+    pub usb3: [u8; 3],
+}
+
+pub struct Usb2(pub State);
+pub struct Usb3(pub State);
+
+fn field(pair: [u8; 2], at: usize) -> usize {
+    (usize::from(u16::from_le_bytes(pair)) >> at) & 3
+}
+
+fn detected(status: u8) -> &'static str {
+    if status & 1 != 0 { "host" } else { "no host" }
+}
+
+impl fmt::Display for Usb2 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let [status, speed41, speed75, suspended] = self.0.usb2;
+        write!(
+            f,
+            "{}, {}, upstream L{}, connected",
+            detected(status),
+            if suspended & 1 != 0 {
+                "inactive"
+            } else {
+                "active"
+            },
+            field(self.0.links, 0)
+        )?;
+        if status & 0x7e == 0 {
+            f.write_str(" none")?;
+        }
+        for port in 1..=6 {
+            if status & (1 << port) != 0 {
+                let speed = ["-", "LS", "FS", "HS"][field([speed41, speed75], (port - 1) * 2)];
+                write!(f, " {port}:{speed}/L{}", field(self.0.links, port * 2))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Display for Usb3 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let [status, low, high] = self.0.usb3;
+        write!(f, "{}, linked", detected(status))?;
+        if [low, high] == [0; 2] {
+            f.write_str(" none")?;
+        }
+        for port in 1..=PORT_COUNT {
+            let speed = field([low, high], (port - 1) * 2);
+            if speed != 0 {
+                write!(f, " {port}:{}", ["", "5G", "10G", "20G"][speed])?;
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

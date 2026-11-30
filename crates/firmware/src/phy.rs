@@ -12,11 +12,15 @@ use embassy_rp::gpio::Input;
 use embassy_sync::{blocking_mutex::raw::NoopRawMutex, mutex::Mutex, signal::Signal};
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use heapless::{Deque, Vec};
+use iasis_firmware::message::Message;
 use iasis_pd::apple;
 use iasis_protocol::{I2cFailure, Orientation, PortError};
 use usbpd_traits::{Driver, DriverRxError, DriverTxError};
 
-use crate::bus::{Bus, SharedIo};
+use crate::{
+    bus::{Bus, SharedIo},
+    log::log,
+};
 
 const ADDRESS: u8 = 0x22;
 const SWITCHES0: u8 = 0x02;
@@ -94,11 +98,11 @@ pub enum Tx {
 }
 
 impl Tx {
-    pub fn text(self) -> &'static str {
+    fn text(self) -> &'static str {
         match self {
-            Self::Sent => "sent",
-            Self::Unanswered => "unanswered",
-            Self::Collision => "collided",
+            Self::Sent => "GoodCRC received",
+            Self::Unanswered => "no GoodCRC",
+            Self::Collision => "collision",
         }
     }
 }
@@ -315,6 +319,34 @@ impl<'a> Phy<'a> {
     }
 
     pub async fn service(&self) -> Result<(), PortError> {
+        let mut frames = Vec::<(bool, Packet), 4>::new();
+        let mut hard_reset = false;
+        let mut cc = None;
+        let result = self.read(&mut frames, &mut hard_reset, &mut cc).await;
+        // Format entries once the bus is free, including what a failed read had already
+        // taken from the controller.
+        for (debug, packet) in &frames {
+            self.log_message("RX", *debug, packet, "");
+        }
+        if hard_reset {
+            log!(Warning, port self.channel, "RX Hard Reset");
+        }
+        // The comparator means nothing while Rp alternates between the lines.
+        if let Some(open) = cc
+            && !self.toggling.get()
+        {
+            let text = if open { "open" } else { "not open" };
+            log!(Info, port self.channel, "CC comparator {text}");
+        }
+        result
+    }
+
+    async fn read(
+        &self,
+        frames: &mut Vec<(bool, Packet), 4>,
+        hard_reset: &mut bool,
+        cc: &mut Option<bool>,
+    ) -> Result<(), PortError> {
         let mut io = self.io.lock().await;
         let bus = io.port(self.channel).await?;
         let mut status = [0; 7];
@@ -333,8 +365,8 @@ impl<'a> Phy<'a> {
         if interrupt & 0x20 != 0 {
             status0 = bus.register(ADDRESS, STATUS0).await?;
         }
-        if a & 0x01 != 0 {
-            defmt::info!("port {=usize} hard reset received", self.channel + 1);
+        *hard_reset = a & 0x01 != 0;
+        if *hard_reset {
             self.hard_reset.set(true);
             self.resets_received
                 .set(self.resets_received.get().saturating_add(1));
@@ -358,7 +390,10 @@ impl<'a> Phy<'a> {
             completed = true;
         }
         let open = status0 & 0x20 != 0;
-        line |= self.cc_open.replace(open) != open;
+        if self.cc_open.replace(open) != open {
+            *cc = Some(open);
+            line = true;
+        }
         // GCRCSENT marks a complete RX packet, as in the Linux fusb302 driver.
         if b & 0x01 != 0 {
             while status1 & 0x20 == 0 {
@@ -374,6 +409,9 @@ impl<'a> Phy<'a> {
                 // Apple debug replies arrive over SOP′ Debug or SOP″ Debug.
                 let debug = matches!(head[0] >> 5, 0b100 | 0b011);
                 let id = ((header >> 9) & 7) as u8;
+                let mut packet = Packet::new();
+                let _ = packet.extend_from_slice(&head[1..]);
+                let _ = packet.extend_from_slice(&rest[..body]);
                 if debug && good_crc && self.query.get() == Query::Sent(id) {
                     self.query.set(Query::Acknowledged);
                 }
@@ -384,10 +422,10 @@ impl<'a> Phy<'a> {
                     self.query.set(Query::Closed);
                     self.answered.signal(());
                 }
+                if !good_crc && let Err((debug, packet)) = frames.push((debug, packet.clone())) {
+                    self.log_message("RX", debug, &packet, "");
+                }
                 if head[0] & 0xe0 == 0xe0 && !good_crc && !vendor {
-                    let mut packet = Packet::new();
-                    let _ = packet.extend_from_slice(&head[1..]);
-                    let _ = packet.extend_from_slice(&rest[..body]);
                     let mut inbox = self.inbox.borrow_mut();
                     if inbox.is_full() {
                         inbox.pop_front();
@@ -411,6 +449,20 @@ impl<'a> Phy<'a> {
             self.completed.signal(());
         }
         Ok(())
+    }
+
+    fn log_message(&self, direction: &str, debug: bool, message: &[u8], result: &str) {
+        if let [low, high, body @ ..] = message {
+            let header = u16::from_le_bytes([*low, *high]);
+            let sop = if debug { " SOP Debug" } else { "" };
+            let before = if result.is_empty() { "" } else { ", " };
+            log!(
+                Info,
+                port self.channel,
+                "{direction}{sop} {}{before}{result}",
+                Message { header, body }
+            );
+        }
     }
 
     /// Finish each service pass before returning to the caller. Reading the interrupt
@@ -456,38 +508,39 @@ impl<'a> Phy<'a> {
         frame
             .extend_from_slice(&TRAILER)
             .map_err(|_| PortError::Protocol)?;
-        for _ in 0..3 {
+        for attempt in 1..=3 {
             self.sent.set(None);
             self.in_flight.set(true);
             let written = {
                 let mut io = self.io.lock().await;
                 io.port(self.channel).await?.write(ADDRESS, &frame).await
             };
-            let result = match written {
+            let (result, text) = match written {
                 Ok(()) => {
                     let completion = async {
                         loop {
                             if let Some(result) = self.sent.take() {
-                                return result;
+                                return (result, result.text());
                             }
                             if self.hard_reset.get() {
-                                return Tx::Unanswered;
+                                return (Tx::Unanswered, "result unknown, Hard Reset received");
                             }
                             self.completed.wait().await;
                         }
                     };
                     with_timeout(Duration::from_millis(20), completion)
                         .await
-                        .unwrap_or(Tx::Unanswered)
+                        .unwrap_or((Tx::Unanswered, "no result within 20 ms"))
                 }
                 Err(PortError::I2c {
-                    failure: I2cFailure::NoAcknowledge | I2cFailure::OtherAbort(_),
+                    failure: failure @ (I2cFailure::NoAcknowledge | I2cFailure::OtherAbort(_)),
                     ..
                 }) => {
                     // A busy PHY rejects FIFO writes before TXON. Retry the entire frame.
-                    defmt::debug!(
-                        "port {=usize} retrying PD frame on busy line",
-                        self.channel + 1
+                    log!(
+                        Info,
+                        port self.channel,
+                        "FUSB302B FIFO write {attempt} of 3 failed: {failure}"
                     );
                     self.retries.set(self.retries.get().saturating_add(1));
                     self.line.signal(());
@@ -496,14 +549,10 @@ impl<'a> Phy<'a> {
                 }
                 Err(error) => return Err(error),
             };
+            self.log_message("TX", sop != SOP, message, text);
             if result == Tx::Sent {
                 self.in_flight.set(false);
             } else {
-                defmt::debug!(
-                    "port {=usize} frame {=str}",
-                    self.channel + 1,
-                    result.text()
-                );
                 self.flush().await?;
             }
             return Ok(result);
@@ -530,7 +579,8 @@ impl<'a> Phy<'a> {
         // Rd reads as open at 3 A Rp until the threshold is raised.
         write(bus, MEASURE, OPEN_THRESHOLD_3A).await?;
         write(bus, CONTROL0, CONTRACT_RP).await?;
-        defmt::info!("port {=usize} contract Rp", self.channel + 1);
+        drop(io);
+        log!(Info, port self.channel, "Rp set to 3 A for the contract");
         Ok(())
     }
 
@@ -631,8 +681,8 @@ impl Driver for PdPhy<'_, '_> {
         let _transmitter = self.phy.transmitter.lock().await;
         self.phy.hard_sent.set(false);
         // Count only resets initiated here. The engine also sends one in reply to the sink.
-        if !self.phy.answering.take() {
-            defmt::info!("port {=usize} hard reset sent", self.phy.channel + 1);
+        let answering = self.phy.answering.take();
+        if !answering {
             self.phy
                 .resets_sent
                 .set(self.phy.resets_sent.get().saturating_add(1));
@@ -654,7 +704,14 @@ impl Driver for PdPhy<'_, '_> {
             }
         };
         // tHardResetComplete bounds the wait for an idle line.
-        let _ = with_timeout(Duration::from_millis(5), sent).await;
+        let sent = with_timeout(Duration::from_millis(5), sent).await;
+        log!(
+            Warning,
+            port self.phy.channel,
+            "TX Hard Reset{}, {}",
+            if answering { " in reply" } else { "" },
+            if sent.is_ok() { "sent" } else { "not confirmed within 5 ms" }
+        );
         Ok(())
     }
 }

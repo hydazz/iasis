@@ -2,6 +2,10 @@
 
 //! USB management messages shared by the host and RP2354.
 
+mod display;
+
+pub use display::{HostRp, Milli, PortMask};
+
 use postcard_schema::{
     Schema,
     key::Key,
@@ -30,6 +34,12 @@ pub const PORT_COMMAND: u8 = 4;
 pub const HOST_REPORT: u8 = 6;
 pub const HOST_CONTROL: u8 = 7;
 pub const SETTINGS: u8 = 8;
+/// Read the hub log. `wValue` is the low 16 bits of the position to read from, and
+/// [`VERSION`] doesn't cover the reply, so any host can read any hub's log. A hub that
+/// doesn't hold that position replies from its oldest entry.
+pub const GET_LOG: u8 = 9;
+/// The longest entry, with its newline.
+pub const LOG_ENTRY_MAX: usize = 200;
 /// Interface 1 announces the latest status revision as a little-endian u32. Read status for
 /// the matching state.
 pub const EVENT_INTERFACE: u8 = 1;
@@ -47,8 +57,7 @@ pub const REQUEST_MS: u64 = 15_000;
 pub const DEVELOPMENT_VID: u16 = 0x1209;
 pub const DEVELOPMENT_PID: u16 = 0x0001;
 
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 #[serde(try_from = "u8", into = "u8")]
 pub struct Port(u8);
 
@@ -90,7 +99,6 @@ impl From<Port> for u8 {
 
 /// Append new fields at the end. Existing readers use Info::decode to read their known
 /// prefix from any firmware version.
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Info {
     pub protocol: u16,
@@ -108,8 +116,84 @@ impl Info {
     }
 }
 
+/// The start of every [`GET_LOG`] reply, followed by whole entries. Reading changes nothing,
+/// so a failed read can be repeated. This layout is fixed. A different one needs another
+/// request number.
+///
+/// Each entry is `<uptime in microseconds> <level> <text>\n` in printable ASCII. The text is
+/// for people and can change in any release.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LogHeader {
+    /// Random at each start. Compare positions and uptimes only within one boot.
+    pub boot: u32,
+    /// Position of the oldest entry the hub holds. A position counts every byte logged since
+    /// boot. The hub holds less than 64 KiB, so each has different low 16 bits.
+    pub oldest: u64,
+    /// Position of the first byte after this header. The log lost any entries between the
+    /// position a reader wanted and `oldest`.
+    pub start: u64,
+    /// Hub uptime when it prepared this reply, in microseconds.
+    pub uptime_us: u64,
+}
+
+impl LogHeader {
+    pub const BYTES: usize = 28;
+
+    pub fn encode(self) -> [u8; Self::BYTES] {
+        let mut bytes = [0; Self::BYTES];
+        bytes[..4].copy_from_slice(&self.boot.to_le_bytes());
+        bytes[4..12].copy_from_slice(&self.oldest.to_le_bytes());
+        bytes[12..20].copy_from_slice(&self.start.to_le_bytes());
+        bytes[20..].copy_from_slice(&self.uptime_us.to_le_bytes());
+        bytes
+    }
+
+    /// Split a reply into its header and entries.
+    pub fn decode(reply: &[u8]) -> Result<(Self, &[u8]), Malformed> {
+        let (boot, rest) = reply.split_first_chunk().ok_or(Malformed)?;
+        let (oldest, rest) = rest.split_first_chunk().ok_or(Malformed)?;
+        let (start, rest) = rest.split_first_chunk().ok_or(Malformed)?;
+        let (uptime_us, entries) = rest.split_first_chunk().ok_or(Malformed)?;
+        let header = Self {
+            boot: u32::from_le_bytes(*boot),
+            oldest: u64::from_le_bytes(*oldest),
+            start: u64::from_le_bytes(*start),
+            uptime_us: u64::from_le_bytes(*uptime_us),
+        };
+        Ok((header, entries))
+    }
+}
+
+/// [`VERSION`] doesn't cover this either. The hub sends only its letter.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogLevel {
+    /// A failure worth keeping when older entries are dropped.
+    Error,
+    Warning,
+    Info,
+}
+
+impl LogLevel {
+    pub const fn letter(self) -> char {
+        match self {
+            Self::Error => 'E',
+            Self::Warning => 'W',
+            Self::Info => 'I',
+        }
+    }
+
+    pub fn read(letter: &str) -> Option<Self> {
+        match letter {
+            "E" => Some(Self::Error),
+            "W" => Some(Self::Warning),
+            "I" => Some(Self::Info),
+            _ => None,
+        }
+    }
+}
+
 /// The GNU build ID of the linked IasisOS image.
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Build(pub [u8; 20]);
 
@@ -122,14 +206,12 @@ impl core::fmt::Display for Build {
     }
 }
 
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct PortFaults {
     pub power: bool,
     pub cc: bool,
 }
 
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct FaultSample {
     pub uptime_ms: u64,
@@ -140,7 +222,6 @@ pub struct FaultSample {
     pub target: Option<FaultContract>,
 }
 
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct FaultContract {
     pub millivolts: u16,
@@ -148,7 +229,6 @@ pub struct FaultContract {
     pub limit_ma: u16,
 }
 
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct PortStatus {
     /// VBUS estimated from the connector's uncalibrated divider.
@@ -203,7 +283,6 @@ pub struct PortStatus {
 pub const USB_DEFAULT_MA: u16 = 900;
 
 /// Sink demand inferred from accepted requests on the charging supply.
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Demand {
     /// No accepted request on brick power.
@@ -217,7 +296,6 @@ pub enum Demand {
     Shortfall,
 }
 
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 #[serde(rename_all = "snake_case")]
 pub enum AppleMode {
@@ -231,7 +309,6 @@ pub enum AppleMode {
     Booted,
 }
 
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 #[serde(rename_all = "snake_case")]
 pub enum Usb {
@@ -244,7 +321,6 @@ pub enum Usb {
     Apple(AppleMode),
 }
 
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Observed {
     pub usb: Usb,
@@ -268,7 +344,6 @@ impl Observed {
 }
 
 /// DFU or reboot sent over PD. Only USB enumeration can confirm the target's mode.
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Request {
     pub action: PortAction,
@@ -283,7 +358,6 @@ impl Request {
 }
 
 /// The USB link reported by the downstream hub port.
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Link {
     Down,
@@ -295,7 +369,6 @@ pub const MAX_ACTIONS: usize = 12;
 
 /// Get Action List describes a single connector. Different ports on the same Mac can report
 /// different actions.
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum DebugActions {
     #[default]
@@ -306,7 +379,6 @@ pub enum DebugActions {
     Listed([u16; MAX_ACTIONS]),
 }
 
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 #[serde(rename_all = "snake_case")]
 pub enum Hue {
@@ -319,7 +391,6 @@ pub enum Hue {
     Purple,
 }
 
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Light {
     pub hue: Hue,
@@ -497,7 +568,6 @@ impl PortStatus {
     }
 }
 
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Gesture {
     Dfu,
@@ -505,7 +575,6 @@ pub enum Gesture {
     Restore,
 }
 
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct ButtonEvent {
     pub id: u32,
@@ -515,7 +584,6 @@ pub struct ButtonEvent {
     pub generations: [u32; PORT_COUNT],
 }
 
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct RestoreArm {
     pub session: u32,
@@ -546,7 +614,6 @@ impl RestoreArm {
     }
 }
 
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum RestoreDecision {
     Confirmed(RestoreArm),
@@ -569,7 +636,6 @@ impl RestoreDecision {
     }
 }
 
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct HostSession {
     pub id: u32,
@@ -580,7 +646,6 @@ pub struct HostSession {
 }
 
 /// Restore routes available to the host on this attachment.
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum RestoreAccess {
     #[default]
@@ -591,7 +656,6 @@ pub enum RestoreAccess {
     InRecovery,
 }
 
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct PortReport {
     pub generation: u32,
@@ -603,21 +667,18 @@ pub struct PortReport {
 }
 
 /// Full snapshot. Each accepted report replaces the previous one and renews the session.
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct HostReport {
     pub session: HostSession,
     pub ports: [Option<PortReport>; PORT_COUNT],
 }
 
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum HostControl {
     Arm(RestoreArm),
     End(u32),
 }
 
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum RestorePhase {
     /// The host can still send DFU and reboot while it prepares the target and image.
@@ -630,7 +691,6 @@ pub enum RestorePhase {
     Failed,
 }
 
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct RestoreStatus {
     pub ecid: u64,
@@ -639,7 +699,6 @@ pub struct RestoreStatus {
     pub progress: u8,
 }
 
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Supply {
     #[default]
@@ -651,13 +710,6 @@ pub enum Supply {
 /// A hub name that fits the screen. An empty name selects the factory default.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct HubName([u8; HUB_NAME_MAX]);
-
-#[cfg(feature = "defmt")]
-impl defmt::Format for HubName {
-    fn format(&self, f: defmt::Formatter<'_>) {
-        defmt::write!(f, "{=str}", self.as_str());
-    }
-}
 
 impl Schema for HubName {
     const SCHEMA: &'static NamedType = &NamedType {
@@ -712,7 +764,6 @@ impl<'de> Deserialize<'de> for HubName {
     }
 }
 
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Settings {
     pub name: HubName,
@@ -728,14 +779,12 @@ impl Default for Settings {
     }
 }
 
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Setting {
     Name(HubName),
     Brightness(u8),
 }
 
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum PortState {
     #[default]
@@ -750,14 +799,12 @@ pub enum PortState {
     Fault,
 }
 
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Orientation {
     Cc1,
     Cc2,
 }
 
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum PortError {
     I2c {
@@ -810,12 +857,11 @@ impl PortError {
             Self::Voltage => "VBUS out of range",
             Self::DischargeTimeout => "Discharge timeout",
             Self::Protocol => "PD protocol error",
-            Self::PdTimeout => "PD timed out",
+            Self::PdTimeout => "PD failed",
         }
     }
 }
 
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum I2cOperation {
     Read { register: u8 },
@@ -824,7 +870,6 @@ pub enum I2cOperation {
     DisplayWrite { control: u8 },
 }
 
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum I2cFailure {
     NoAcknowledge,
@@ -835,7 +880,6 @@ pub enum I2cFailure {
     Timeout,
 }
 
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum PortAction {
     Enable,
@@ -864,7 +908,6 @@ impl PortAction {
     }
 }
 
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum CommandError {
     StaleAttachment,
@@ -875,7 +918,6 @@ pub enum CommandError {
     Unsupported,
 }
 
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum CommandResult {
     #[default]
@@ -889,7 +931,6 @@ pub enum CommandResult {
     Failed(CommandError),
 }
 
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct PortCommand {
     pub port: Port,
@@ -898,7 +939,6 @@ pub struct PortCommand {
     pub action: PortAction,
 }
 
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Status {
     pub uptime_ms: u64,
@@ -1465,6 +1505,37 @@ mod tests {
         let mut text = Text([0; 32], 0);
         core::fmt::write(&mut text, format_args!("{}", info.build)).unwrap();
         assert_eq!(&text.0[..text.1], b"abababab");
+    }
+
+    #[test]
+    fn a_log_reply_keeps_its_layout() {
+        let header = LogHeader {
+            boot: 0x0403_0201,
+            oldest: 0x0c0b_0a09_0807_0605,
+            start: 0x1413_1211_100f_0e0d,
+            uptime_us: 0x1c1b_1a19_1817_1615,
+        };
+        let mut reply = [0; LogHeader::BYTES + 8];
+        reply[..LogHeader::BYTES].copy_from_slice(&header.encode());
+        reply[LogHeader::BYTES..].copy_from_slice(b"1 I one\n");
+        for (index, byte) in reply[..LogHeader::BYTES].iter().enumerate() {
+            assert_eq!(usize::from(*byte), index + 1);
+        }
+        assert_eq!(LogHeader::decode(&reply), Ok((header, &b"1 I one\n"[..])));
+        assert_eq!(
+            LogHeader::decode(&reply[..LogHeader::BYTES]),
+            Ok((header, &[][..]))
+        );
+        assert_eq!(
+            LogHeader::decode(&reply[..LogHeader::BYTES - 1]),
+            Err(Malformed)
+        );
+        for level in [LogLevel::Error, LogLevel::Warning, LogLevel::Info] {
+            let mut text = [0; 4];
+            let letter = level.letter().encode_utf8(&mut text);
+            assert_eq!(LogLevel::read(letter), Some(level));
+        }
+        assert_eq!(LogLevel::read("D"), None);
     }
 
     struct Text([u8; 32], usize);

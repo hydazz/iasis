@@ -6,10 +6,14 @@ use embassy_rp::{
     pac,
 };
 use embassy_time::{Duration, Instant};
+use iasis_protocol::Build;
 
 const PASSWORD: u32 = 0x5afe_0000;
 static HOST_ALLOWED: AtomicBool = AtomicBool::new(false);
+/// The first scratch register says what the others hold. Each use overwrites the last.
 const HANDOFF: u32 = 0x4941_5302;
+const PANICKED: u32 = 0x4941_5311;
+const FAULTED: u32 = 0x4941_5312;
 /// GPIO pairs (charging, host), in physical port order.
 const TARGET_ENABLES: [usize; 10] = [3, 39, 38, 37, 34, 35, 29, 31, 26, 27];
 const HOST_ENABLES: [u32; 2] = {
@@ -24,17 +28,91 @@ const HOST_ENABLES: [u32; 2] = {
 };
 const RETAINED_PINS: [usize; 3] = [22, 30, 32];
 
+unsafe extern "C" {
+    // Defined by memory.x at the descriptor in the linker's build-ID note.
+    static __iasis_build_id: [u8; 20];
+}
+
+pub fn build() -> Build {
+    // SAFETY: the linker places the 20-byte ID in flash.
+    Build(unsafe { __iasis_build_id })
+}
+
+fn build_word() -> u32 {
+    let Build([a, b, c, d, ..]) = build();
+    u32::from_be_bytes([a, b, c, d])
+}
+
+#[derive(Clone, Copy)]
+pub enum Cause {
+    /// The file and line, unless another build panicked.
+    Panic(Option<(&'static str, u32)>),
+    /// The stacked program counter and the fault status register.
+    Fault { pc: u32, cfsr: u32 },
+}
+
+/// Why the previous run stopped itself. The scratch registers keep it through [`stop`]'s
+/// reset. A watchdog timeout, the RESET button and power loss clear them.
+#[derive(Clone, Copy)]
+pub struct Stopped {
+    pub cause: Cause,
+    pub uptime_s: u32,
+    /// The start of the build ID.
+    pub build: u32,
+}
+
+impl Stopped {
+    fn check(words: &[u32]) -> u32 {
+        !words.iter().fold(0, |sum, word| sum ^ word)
+    }
+
+    fn save(kind: u32, detail: [u32; 2]) {
+        let uptime_s = Instant::now().as_secs() as u32;
+        let mut words = [kind, build_word(), uptime_s, detail[0], detail[1], 0];
+        words[5] = Self::check(&words[..5]);
+        for (index, word) in words.into_iter().enumerate().rev() {
+            pac::POWMAN.scratch(index).write_value(word);
+        }
+    }
+
+    fn take() -> Option<Self> {
+        let words: [u32; 6] = core::array::from_fn(|index| pac::POWMAN.scratch(index).read());
+        let [kind, build, uptime_s, a, b, check] = words;
+        if check != Self::check(&words[..5]) {
+            return None;
+        }
+        let cause = match kind {
+            PANICKED if build == build_word() && a != 0 => {
+                let (length, line) = (b >> 16, b & 0xffff);
+                // SAFETY: this build saved the address of its own file name, which is in flash.
+                let file = unsafe { core::slice::from_raw_parts(a as *const u8, length as usize) };
+                Cause::Panic(Some((core::str::from_utf8(file).ok()?, line)))
+            }
+            PANICKED => Cause::Panic(None),
+            FAULTED => Cause::Fault { pc: a, cfsr: b },
+            _ => return None,
+        };
+        Some(Self {
+            cause,
+            uptime_s,
+            build,
+        })
+    }
+}
+
 pub struct Handoff {
     pub retained: bool,
     pub levels: u32,
     pub reset_reason: u32,
     pub watchdog_reason: u8,
     pub shift: u16,
+    pub stopped: Option<Stopped>,
 }
 
 impl Handoff {
     pub fn take() -> Self {
         let power = pac::POWMAN;
+        let stopped = Stopped::take();
         let reason = power.chip_reset().read();
         let watchdog = pac::WATCHDOG.reason().read();
         let levels = power.scratch(1).read();
@@ -54,6 +132,7 @@ impl Handoff {
             reset_reason: reason.0,
             watchdog_reason: watchdog.0 as u8,
             shift: if retained { shift as u16 } else { 0 },
+            stopped,
         }
     }
 }
@@ -240,7 +319,27 @@ pub fn allow_host_requests(allowed: bool) -> bool {
     previous
 }
 
-pub fn panic_reset() -> ! {
+pub fn panicked(location: Option<&core::panic::Location<'static>>) -> ! {
+    let detail = location.map_or([0; 2], |at| {
+        let file = at.file();
+        [
+            file.as_ptr() as u32,
+            (file.len() as u32) << 16 | at.line().min(0xffff),
+        ]
+    });
+    stop(PANICKED, detail)
+}
+
+pub fn faulted(pc: u32) -> ! {
+    // SAFETY: reading the status has no side effects.
+    let cfsr = unsafe { (*cortex_m::peripheral::SCB::PTR).cfsr.read() };
+    stop(FAULTED, [pc, cfsr])
+}
+
+/// Switch off every power pin, save why this run stopped and restart. With the pins off,
+/// this reset can leave POWMAN and its scratch registers alone. A hang can't switch them
+/// off, so a watchdog timeout resets POWMAN too.
+fn stop(kind: u32, detail: [u32; 2]) -> ! {
     cortex_m::interrupt::disable();
     pac::POWMAN.scratch(0).write_value(0);
     for pin in TARGET_ENABLES {
@@ -249,7 +348,13 @@ pub fn panic_reset() -> ! {
     output(22, false);
     output(30, true);
     output(32, false);
-    configure_failure_reset();
+    Stopped::save(kind, detail);
+    pac::POWMAN
+        .wdsel()
+        .write_value(pac::powman::regs::Wdsel(PASSWORD));
+    pac::PSM
+        .wdsel()
+        .write_value(pac::psm::regs::Wdsel(u32::MAX));
     pac::WATCHDOG.ctrl().write(|w| w.set_trigger(true));
     loop {
         cortex_m::asm::wfi();
