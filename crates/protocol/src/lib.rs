@@ -250,7 +250,7 @@ pub struct PortStatus {
     pub restore: Option<RestoreStatus>,
     pub pd_source_pdos: [u32; 4],
     pub pd_request: Option<u32>,
-    /// Brick capacity committed to this port, including voltage tolerance.
+    /// Brick capacity committed to this port, including the stage and output path loss.
     pub allocated_mw: u32,
     pub contract_mv: u16,
     pub contract_ma: u16,

@@ -32,9 +32,16 @@ async fn reference(bus: &mut Bus) -> Result<u16, PortError> {
     Ok(u16::from_le_bytes(bytes))
 }
 
+/// VOUT_FS=3 gives 0.8 V + code × 20 mV.
+fn reference_code(millivolts: u16) -> Result<u16, PortError> {
+    match millivolts {
+        5000 | 9000 | 15_000 | 20_000 => Ok((iasis_pd::setpoint_mv(millivolts) - 800) / 20),
+        _ => Err(PortError::Protocol),
+    }
+}
+
 async fn set_reference(bus: &mut Bus, code: u16) -> Result<(), PortError> {
-    // VOUT_FS=3 gives 0.8 V + code × 20 mV. The high-byte write latches both bytes even
-    // when its value stays the same.
+    // The high-byte write latches both bytes even when its value stays the same.
     let [low, high] = code.to_le_bytes();
     bus.write(ADDRESS, &[0, low, high]).await?;
     let raw = reference(bus).await?;
@@ -74,7 +81,12 @@ pub async fn five_volts(bus: &mut Bus) -> Result<(), PortError> {
     .await?;
     write_checked(bus, 3, 1).await?; // 2.5 mV/µs, 128 µs OCP response.
     write_checked(bus, 4, 3).await?;
-    set_reference(bus, 215).await?; // 5.10 V with the connector isolated.
+    // The connector is still isolated.
+    set_reference(
+        bus,
+        reference_code(iasis_pd::Contract::USB_DEFAULT.millivolts)?,
+    )
+    .await?;
     write_checked(bus, MODE, ON).await
 }
 
@@ -98,13 +110,7 @@ fn current_limit(milliamps: u16) -> Result<u8, PortError> {
 }
 
 pub async fn set_contract(bus: &mut Bus, millivolts: u16, milliamps: u16) -> Result<(), PortError> {
-    let code = match millivolts {
-        5000 => 215,  // 5.10 V
-        9000 => 410,  // 9.00 V
-        15000 => 710, // 15.00 V
-        20000 => 960, // 20.00 V
-        _ => return Err(PortError::Protocol),
-    };
+    let code = reference_code(millivolts)?;
     let limit = current_limit(milliamps)?;
     expect_on(bus).await?;
     check_status(bus).await?;
