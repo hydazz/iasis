@@ -88,6 +88,10 @@ impl Sharing {
         let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
         serde_json::to_writer(&mut tmp, &Settings { enabled })?;
         tmp.persist(&self.file)?;
+        log::info!(
+            "Internet sharing turned {}",
+            if enabled { "on" } else { "off" }
+        );
         state.enabled = enabled;
         state.problem = None;
         state.ports.clear();

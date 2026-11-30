@@ -20,10 +20,12 @@ use super::linux::{Resolver, follow_network};
 use super::macos::{Resolver, follow_network};
 use anyhow::{Context, Result, bail, ensure};
 use iasis_api::SharingPort as PortState;
+use iasis_protocol::Port;
 
 use super::Sharing;
 use crate::{
     host::{Link, Medium},
+    logging::hub_port,
     topology,
     watch::Watch,
 };
@@ -33,7 +35,7 @@ const CHILD_HEALTH: Duration = Duration::from_secs(1);
 const REFRESH: Duration = Duration::from_secs(30);
 const RETRY: Duration = Duration::from_secs(5);
 
-type Target = (u64, u8, Medium);
+type Target = (u64, Port, Medium);
 
 struct Inputs {
     network_version: u64,
@@ -260,7 +262,7 @@ impl Worker {
                 .take(8192)
                 .read_to_string(&mut error)?;
             ensure!(error.trim().is_empty(), "{}", error.trim());
-            bail!("USB gateway exited with {status}");
+            bail!("USB gateway ended ({status})");
         }
         if let Phase::Starting(rx) = &self.phase
             && rx.try_recv().is_ok()
@@ -317,14 +319,52 @@ impl Service {
 }
 
 pub(super) struct PortGateway {
+    /// Its hub and port, as the log names them.
+    hub_port: String,
     gateway: Gateway,
     service: Service,
+    logged: Option<(bool, bool, Option<String>)>,
+}
+
+impl Drop for PortGateway {
+    fn drop(&mut self) {
+        log::info!("{}: internet sharing ended", self.hub_port);
+    }
 }
 
 impl PortGateway {
-    fn start(gateway: Gateway, changes: &Arc<Watch>) -> Self {
+    fn start(hub: u64, port: Port, gateway: Gateway, changes: &Arc<Watch>) -> Self {
         let service = Service::start(&gateway, changes, None);
-        Self { gateway, service }
+        Self {
+            hub_port: hub_port(hub, port),
+            gateway,
+            service,
+            logged: None,
+        }
+    }
+
+    /// Log what changed. A retry with the same problem changes nothing.
+    fn log(&mut self, active: bool, problem: Option<&str>) {
+        #[cfg(target_os = "linux")]
+        let unsupported = matches!(self.service, Service::Waiting(None));
+        #[cfg(not(target_os = "linux"))]
+        let unsupported = false;
+        let now = (active, unsupported, problem.map(str::to_owned));
+        if self.logged.as_ref() == Some(&now) {
+            return;
+        }
+        let port = &self.hub_port;
+        match &now {
+            (true, ..) => log::info!("{port}: internet sharing active"),
+            (false, true, _) => log::info!(
+                "{port}: internet sharing isn't supported on this device in its current mode"
+            ),
+            (false, false, None) => log::info!("{port}: internet sharing starting"),
+            (false, false, Some(problem)) => {
+                log::warn!("{port}: internet sharing stopped: {problem}");
+            }
+        }
+        self.logged = Some(now);
     }
 
     fn due(&self) -> Option<Instant> {
@@ -363,7 +403,7 @@ impl PortGateway {
     }
 }
 
-pub(super) type Gateways = BTreeMap<(u64, u8), PortGateway>;
+pub(super) type Gateways = BTreeMap<(u64, Port), PortGateway>;
 
 fn reconcile(
     gateways: &mut Gateways,
@@ -378,14 +418,14 @@ fn reconcile(
             Medium::Tunnel(session) => Gateway::Tunnel {
                 session: session.clone(),
                 dns: inputs.network.dns,
-                subnet: inputs.network.subnet(port)?,
+                subnet: inputs.network.subnet(port.number())?,
             },
             &Medium::Usb(device_id) => match inputs.interfaces.get(&device_id) {
                 Some(interface) => Gateway::Serve {
                     interface: interface.clone(),
                     device_id,
                     dns: inputs.network.dns,
-                    subnet: inputs.network.subnet(port)?,
+                    subnet: inputs.network.subnet(port.number())?,
                 },
                 #[cfg(target_os = "linux")]
                 None => Gateway::Prepare {
@@ -405,11 +445,12 @@ fn reconcile(
         .map(|((serial, port), gateway)| {
             let entry = gateways
                 .entry((serial, port))
-                .or_insert_with(|| PortGateway::start(gateway, changes));
+                .or_insert_with(|| PortGateway::start(serial, port, gateway, changes));
             let (active, problem) = entry.status(changes);
+            entry.log(active, problem.as_deref());
             PortState {
                 hub: format!("{serial:016x}"),
-                port,
+                port: port.number(),
                 active,
                 problem,
             }
@@ -442,7 +483,7 @@ impl Sharing {
                 .flat_map(|(serial, link)| {
                     link.sharing_targets()
                         .into_iter()
-                        .map(|(port, device)| (*serial, port.number(), device))
+                        .map(|(port, device)| (*serial, port, device))
                 })
                 .collect();
             let mut runtime = self.inner.lock().unwrap();
@@ -477,19 +518,24 @@ impl Sharing {
                     reconcile(gateways, current, &self.changes)
                 })()
             };
-            let before = (state.problem.take(), std::mem::take(&mut state.ports));
+            let before = state.clone();
+            (state.problem, state.ports) = (None, Vec::new());
             match result {
                 Ok(ports) => state.ports = ports,
                 Err(error) => {
                     gateways.clear();
-                    state.problem = Some(format!("{error:#}"));
+                    let problem = format!("{error:#}");
+                    if before.problem.as_ref() != Some(&problem) {
+                        log::warn!("Internet sharing stopped: {problem}");
+                    }
+                    state.problem = Some(problem);
                     due = Some(Instant::now() + RETRY);
                 }
             }
             for at in gateways.values().filter_map(PortGateway::due) {
                 due = Some(due.map_or(at, |due| due.min(at)));
             }
-            let moved = before != (state.problem.clone(), state.ports.clone());
+            let moved = before != *state;
             for (_, link) in &hubs {
                 link.set_internet_sharing(state.enabled && state.problem.is_none());
             }

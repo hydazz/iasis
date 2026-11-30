@@ -7,7 +7,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail, ensure};
-use chrono::Utc;
+use chrono::{Local, Utc};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use iasis::{
     agent::Client,
@@ -91,6 +91,11 @@ enum Command {
     },
     /// Install the bundled IasisOS or a UF2 file. The ports briefly lose power
     Update { file: Option<PathBuf> },
+    /// Save recent host and hub events as a diagnostic report
+    Report {
+        /// Output path (default: a dated log in the current folder). Use - for stdout
+        file: Option<PathBuf>,
+    },
     /// Show USB devices and link speeds by port
     Ports {
         #[arg(long)]
@@ -351,6 +356,27 @@ fn main() -> Result<()> {
             }
             writing.finish_and_clear();
             running(&mut agent, &hub, session)
+        }
+        Some(Command::Report { file }) => {
+            let report = match agent.ask(&Request::Report)? {
+                Reply::Report(report) => report,
+                Reply::Error(error) => bail!(error),
+                _ => bail!("The agent returned no report"),
+            };
+            if file.as_deref() == Some(Path::new("-")) {
+                return match io::stdout().write_all(report.as_bytes()) {
+                    // The reader, such as `head`, has enough.
+                    Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+                    written => Ok(written?),
+                };
+            }
+            let file = file.unwrap_or_else(|| {
+                let made = Local::now().format("%Y%m%d-%H%M%S");
+                format!("iasis-report-{made}.log").into()
+            });
+            std::fs::write(&file, report).with_context(|| format!("writing {}", file.display()))?;
+            println!("Saved {}", file.display());
+            Ok(())
         }
         Some(Command::Status { json, watch }) => {
             let hub = hub()?;
@@ -1307,7 +1333,7 @@ fn print_status(status: &Status) {
         status.charging_budget_mw
     );
     for (bank, adc) in ["A", "B"].into_iter().zip(status.thermistor_adc) {
-        match adc.and_then(hub_temperature) {
+        match adc.and_then(view::temperature) {
             Some(celsius) => println!("hub temperature {bank}  {celsius:.1} °C"),
             None => println!("hub temperature {bank}  unavailable (ADC {adc:?})"),
         }
@@ -1316,15 +1342,6 @@ fn print_status(status: &Status) {
         "upstream CC {:?}  orientation {:?}  error {:?}",
         status.upstream_cc, status.upstream_orientation, status.upstream_error
     );
-}
-
-fn hub_temperature(adc: u16) -> Option<f64> {
-    if !(1..4095).contains(&adc) {
-        return None;
-    }
-    // The NTC and its pull-up are both 10 kΩ at 25 °C and share the ADC reference.
-    let resistance_ratio = f64::from(adc) / f64::from(4095 - adc);
-    Some((1.0 / 298.15 + resistance_ratio.ln() / 3380.0).recip() - 273.15)
 }
 
 #[cfg(test)]
@@ -1403,13 +1420,5 @@ mod tests {
             "PD 20 V 780 mA (15.6 W)"
         );
         assert_eq!(reading(PowerSource::Pd, 20_000, 0), "PD 20 V 0 A (0 W)");
-    }
-
-    #[test]
-    fn thermistor_matches_nominal_divider_and_rejects_rails() {
-        assert!((hub_temperature(2048).unwrap() - 25.0).abs() < 0.1);
-        assert!((hub_temperature(1204).unwrap() - 50.0).abs() < 0.2);
-        assert_eq!(hub_temperature(0), None);
-        assert_eq!(hub_temperature(4095), None);
     }
 }

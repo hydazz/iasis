@@ -703,13 +703,14 @@ impl Inner {
                     .retain(|download| download.firmware != firmware),
                 Err(error) => {
                     let error = format!("{error:#}");
+                    log::warn!(
+                        "{} ({}) did not download: {error}",
+                        firmware.version,
+                        firmware.build
+                    );
+                    // A cancelled download has already left the list.
                     for download in &mut state.downloads {
                         if download.firmware == firmware {
-                            log::error!(
-                                "{} ({}) did not download: {error}",
-                                firmware.version,
-                                firmware.build
-                            );
                             download.error = Some(error.clone());
                         }
                     }
@@ -1410,7 +1411,7 @@ impl Store {
             .join(format!("{}-{name}", received.build_version));
         part.persist_noclobber(&kept)
             .map_err(|error| error.error)
-            .with_context(|| format!("{} is already in the store", kept.display()))?;
+            .with_context(|| format!("saving {} in the store", kept.display()))?;
         let ipsw = PreparedIpsw::open_stored(&kept)?;
         let image = Image {
             name: file_id(&kept).to_owned(),

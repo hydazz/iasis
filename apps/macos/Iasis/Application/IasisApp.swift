@@ -36,7 +36,7 @@ struct IasisApp: App {
             InspectorCommands()
             DeviceCommands()
             HubCommands(model: model)
-            HelpCommands()
+            HelpCommands(model: model)
         }
 
         Window("Indicator Lights", id: IndicatorLightsView.windowID) {

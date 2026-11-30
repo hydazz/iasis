@@ -81,6 +81,10 @@ actor FakeAgent: AgentService {
         ""
     }
 
+    func report() async throws -> String {
+        ""
+    }
+
     func plan(_ hubs: [RestoreSelection]) async throws -> [AgentState.Planned] {
         requests.append(.plan(hubs: hubs))
         return []

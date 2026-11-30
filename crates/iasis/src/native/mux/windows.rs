@@ -1,7 +1,7 @@
 //! Prefer Apple's usbmuxd. The private Windows instance uses WinUSB for Macs in restore mode
 //! only. Booted devices need Apple's service, which Apple Devices runs in the login session.
 
-use std::{io, process::Command};
+use std::{io, process::Command, sync::Mutex};
 
 use restorekit::usbmuxd::{DriverBinding, MuxPort, UsbmuxdGuard, mux_port};
 
@@ -22,6 +22,19 @@ pub(crate) fn missing() -> Option<iasis_api::Prerequisite> {
         reason: "Install Apple Devices and sign in to Windows to restore or revive a running iPhone or iPad."
             .into(),
     })
+}
+
+/// Log whether Apple's service is there at first, and when that changes.
+pub(super) fn probe() {
+    static FOUND: Mutex<Option<bool>> = Mutex::new(None);
+    let found = mux_port() == MuxPort::Apple;
+    let before = FOUND.lock().unwrap().replace(found);
+    if before != Some(found) {
+        log::info!(
+            "Apple's usbmuxd {}",
+            if found { "found" } else { "not found" }
+        );
+    }
 }
 
 /// Other restore modes can use the private mux.

@@ -53,9 +53,7 @@ pub(super) fn ports() -> io::Result<Vec<HostPort>> {
         )
     };
     if result != 0 {
-        return Err(io::Error::other(format!(
-            "IOKit port enumeration failed: {result:#x}"
-        )));
+        return Err(failed("IOKit port enumeration", result));
     }
     let iterator = Object(iterator);
     let mut ports = Vec::new();
@@ -81,9 +79,7 @@ pub(super) fn ports() -> io::Result<Vec<HostPort>> {
         let result =
             unsafe { IORegistryEntryGetPath(entry.0, c"IOService".as_ptr(), path.as_mut_ptr()) };
         if result != 0 {
-            return Err(io::Error::other(format!(
-                "IOKit port path failed: {result:#x}"
-            )));
+            return Err(failed("IOKit port path", result));
         }
         let path = unsafe { CStr::from_ptr(path.as_ptr()) }
             .to_string_lossy()
@@ -95,6 +91,19 @@ pub(super) fn ports() -> io::Result<Vec<HostPort>> {
         });
     }
     Ok(ports)
+}
+
+/// IOKit's codes aren't errno values.
+fn failed(what: &str, code: i32) -> io::Error {
+    unsafe extern "C" {
+        fn mach_error_string(code: i32) -> *const std::ffi::c_char;
+    }
+    // SAFETY: it returns static text for every code.
+    let text = unsafe { CStr::from_ptr(mach_error_string(code)) };
+    io::Error::other(format!(
+        "{what} failed: {} ({code:#010x})",
+        text.to_string_lossy()
+    ))
 }
 
 fn property(entry: &Object, key: &str) -> Option<CFType> {
@@ -156,9 +165,7 @@ pub fn ncm_interfaces() -> io::Result<BTreeMap<u64, String>> {
         )
     };
     if result != 0 {
-        return Err(io::Error::other(format!(
-            "IOKit network enumeration failed: {result:#x}"
-        )));
+        return Err(failed("IOKit network enumeration", result));
     }
     let iterator = Object(iterator);
     let mut candidates = Vec::new();
@@ -231,6 +238,15 @@ mod tests {
             assert!(port.path.starts_with("IOService:/"));
             assert!(!port.topology.port_chain.is_empty());
         }
+    }
+
+    #[test]
+    fn an_iokit_error_gives_its_name_and_code() {
+        assert_eq!(
+            failed("IOKit port path", 0xe000_02c5_u32 as i32).to_string(),
+            "IOKit port path failed: (iokit/common) exclusive access and device already open \
+             (0xe00002c5)"
+        );
     }
 
     #[test]

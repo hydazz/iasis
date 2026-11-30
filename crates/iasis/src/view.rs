@@ -403,6 +403,16 @@ fn port_power(port: &PortStatus) -> Option<PortPower> {
     })
 }
 
+/// A hub thermistor reading in degrees Celsius.
+pub fn temperature(adc: u16) -> Option<f64> {
+    if !(1..4095).contains(&adc) {
+        return None;
+    }
+    // The NTC and its pull-up are both 10 kΩ at 25 °C and share the ADC reference.
+    let resistance_ratio = f64::from(adc) / f64::from(4095 - adc);
+    Some((1.0 / 298.15 + resistance_ratio.ln() / 3380.0).recip() - 273.15)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -738,6 +748,7 @@ pub(crate) mod tests {
         status.ports[0].state = PortState::Ready;
         status.ports[0].generation = 3;
         let run = Run::restore(
+            1,
             Target {
                 port: Port::ALL[0],
                 generation: 3,
@@ -784,5 +795,13 @@ pub(crate) mod tests {
         view.ports[0].generation = 8;
         describe_job(&mut view.ports[0], &job, None);
         assert_eq!(view.ports[0].job.unwrap().operation, Operation::Revive);
+    }
+
+    #[test]
+    fn thermistor_matches_nominal_divider_and_rejects_rails() {
+        assert!((temperature(2048).unwrap() - 25.0).abs() < 0.1);
+        assert!((temperature(1204).unwrap() - 50.0).abs() < 0.2);
+        assert_eq!(temperature(0), None);
+        assert_eq!(temperature(4095), None);
     }
 }
