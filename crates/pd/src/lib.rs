@@ -11,6 +11,6 @@ pub mod strikes;
 
 pub use source::{
     Contract, Funding, Offers, Refusal, RequestError, advertisement, evaluate, fixed_contract,
-    fixed_offers, host_offers, max_port_cost_mw, nominal_limit_ma, valid_window, voltage_window,
-    write_current,
+    fixed_offers, host_offers, max_port_cost_mw, nominal_limit_ma, setpoint_mv, valid_window,
+    voltage_window, write_current,
 };

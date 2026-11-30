@@ -4,30 +4,17 @@ use usbpd::protocol_layer::message::data::request::FixedVariableSupply;
 
 use crate::source::{Contract, Offers};
 
-fn input_drop_mv(current_50ma: u8) -> u32 {
-    let ma = u32::from(current_50ma) * 50;
-    // Type-C §4.4.1 permits 750 mV round-trip drop at cable rated current.
-    // Only a contract above 3 A establishes that the cable is rated for 5 A.
-    let cable_mohm = if ma > 3000 { 150 } else { 250 };
-    (ma * (cable_mohm + 60)).div_ceil(1000)
-}
-
-/// Target connector power from a qualified fixed input. `input_mv` is the
-/// source's lower steady-state voltage, before cable and board drops.
+/// Bus power for the charging stages from a qualified fixed input. `input_mv` is the
+/// voltage the gear is budgeted to hold at the input connector. Contracts are charged at
+/// the bus through [`Contract::cost_mw`].
 pub fn charging_budget_mw(input_mv: u16, current_50ma: u8, side_power: bool) -> u32 {
     let ma = u32::from(current_50ma) * 50;
-    let bus_mv = u32::from(input_mv).saturating_sub(input_drop_mv(current_50ma));
+    // 60 mΩ from the input connector to the bus.
+    let bus_mv = u32::from(input_mv).saturating_sub((ma * 60).div_ceil(1000));
     let bus_mw = bus_mv * ma / 1000;
-    // 3.5 W board and UI at 5 V, 92.4% logic buck, 150 mW bus quiescent.
-    let logic_mw = (3500_u32 * 1000).div_ceil(924) + 150;
-    // TPS55288 typical curves at 400 kHz give 450 mW idle plus output power divided by 0.93
-    // in forced PWM. Budget for all 5 stages.
-    let stage_idle_mw = 5 * 450;
-    let reserve_mw = logic_mw + stage_idle_mw + if side_power { 35_000 } else { 0 };
-    // The modeled 60 mΩ output path drops 180 mV at 3 A. This costs the largest share of
-    // power at 5 V.
-    let stage_mw = bus_mw.saturating_sub(reserve_mw) * 93 / 100;
-    stage_mw * 5000 / 5180
+    // 3 W board and UI at 5 V, 92.4% logic buck, 150 mW bus quiescent.
+    let logic_mw = (3000_u32 * 1000).div_ceil(924) + 150;
+    bus_mw.saturating_sub(logic_mw + if side_power { 35_000 } else { 0 })
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -266,6 +253,11 @@ pub fn allocate(pool_mw: u32, input_mv: u16, ports: [PortDemand; 5]) -> [Grant; 
 mod tests {
     use super::*;
 
+    /// Budget voltage of a 20 V gear.
+    const INPUT_MV: u16 = 19_400;
+    /// Budget voltage of a 9 V gear.
+    const LOW_INPUT_MV: u16 = 8730;
+
     fn sink() -> PortDemand {
         PortDemand {
             attached: true,
@@ -290,12 +282,12 @@ mod tests {
     }
 
     fn advertised(grant: u32) -> u32 {
-        crate::fixed_offers(grant, 19_000, false).cost_mw()
+        crate::fixed_offers(grant, INPUT_MV, false).cost_mw()
     }
 
     #[test]
     fn a_newcomer_shares_unused_watts_before_charging_peers_grow() {
-        let pool = charging_budget_mw(19_000, 94, false);
+        let pool = charging_budget_mw(INPUT_MV, 94, false);
         let floor = Contract::USB_DEFAULT.cost_mw();
         let mut ports = [PortDemand::default(); 5];
         let held = contract(20_000, 1500);
@@ -306,15 +298,15 @@ mod tests {
             ..sink()
         };
         ports[1] = sink();
-        let grants = shares(pool, 19_000, ports);
+        let grants = shares(pool, INPUT_MV, ports);
         assert!(grants[1] > floor);
         assert_eq!(grants[0], grants[1]);
         ports[1].demand = DemandState::Silent;
-        let grants = shares(pool, 19_000, ports);
-        assert_eq!(grants[0], crate::max_port_cost_mw(19_000));
+        let grants = shares(pool, INPUT_MV, ports);
+        assert_eq!(grants[0], crate::max_port_cost_mw(INPUT_MV));
         assert_eq!(grants[1], floor);
         assert_eq!(
-            allocate(pool, 19_000, ports),
+            allocate(pool, INPUT_MV, ports),
             [
                 Grant::Brick { mw: grants[0] },
                 Grant::Brick { mw: grants[1] },
@@ -330,10 +322,10 @@ mod tests {
         let pool = 60_000;
         let mut ports = [PortDemand::default(); 5];
         ports[4] = sink();
-        assert_eq!(shares(pool, 19_000, ports), [0, 0, 0, 0, pool]);
+        assert_eq!(shares(pool, INPUT_MV, ports), [0, 0, 0, 0, pool]);
 
         ports[2] = sink();
-        assert_eq!(shares(pool, 19_000, ports), [0, 0, pool / 2, 0, pool / 2]);
+        assert_eq!(shares(pool, INPUT_MV, ports), [0, 0, pool / 2, 0, pool / 2]);
         ports[4].active = Some(Contract::USB_DEFAULT);
         ports[4].demand = DemandState::AtLimit;
         let satisfied = contract(5000, 1000);
@@ -341,24 +333,24 @@ mod tests {
         ports[2].demand = DemandState::Satisfied;
         // A lower voltage rail may need a grant just above the contract's cost to survive
         // PDO rounding.
-        let holding = crate::source::holding_mw(satisfied, 19_000);
+        let holding = crate::source::holding_mw(satisfied, INPUT_MV);
         assert_eq!(
-            shares(pool, 19_000, ports),
+            shares(pool, INPUT_MV, ports),
             [0, 0, holding, 0, pool - holding]
         );
 
         ports[2].attached = false;
         assert_eq!(
-            shares(pool, 19_000, ports),
+            shares(pool, INPUT_MV, ports),
             [0, 0, 0, 0, pool - satisfied.cost_mw()]
         );
         ports[2].active = None;
-        assert_eq!(shares(pool, 19_000, ports), [0, 0, 0, 0, pool]);
+        assert_eq!(shares(pool, INPUT_MV, ports), [0, 0, 0, 0, pool]);
     }
 
     #[test]
     fn a_reply_to_more_headroom_does_not_withdraw_it_again() {
-        let pool = charging_budget_mw(19_000, 94, false);
+        let pool = charging_budget_mw(INPUT_MV, 94, false);
         let mut ports = [PortDemand::default(); 5];
         ports[1] = sink();
         ports[4] = sink();
@@ -370,27 +362,27 @@ mod tests {
         let mut demand = SinkDemand::default();
         for (rdo, expected_ma) in [
             (0x2304_1104, 3000), // 2.6 A from a 3 A offer
-            (0x2704_112c, 2620), // wants 3 A back
+            (0x2704_112c, 2600), // wants 3 A back
             (0x2704_b12c, 3000), // temporarily takes the full 3 A
             (0x2304_1104, 3000),
             (0x2304_1104, 3000),
             (0x2303_20c8, 3000), // sink requests 2 A on the same profiles
         ] {
-            let offers = crate::fixed_offers(shares(pool, 19_000, ports)[1], 19_000, false);
+            let offers = crate::fixed_offers(shares(pool, INPUT_MV, ports)[1], INPUT_MV, false);
             assert_eq!((offers.raw()[1] & 0x3ff) * 10, expected_ma);
             demand.accept(&offers, FixedVariableSupply(rdo));
             ports[1].active =
                 Some(crate::fixed_contract(&offers, FixedVariableSupply(rdo)).unwrap());
             ports[1].demand = demand.state();
         }
-        // The least grant that keeps 9 V 2 A rounds the 9 V offer to 2020 mA.
-        let offers = crate::fixed_offers(shares(pool, 19_000, ports)[1], 19_000, false);
-        assert_eq!((offers.raw()[1] & 0x3ff) * 10, 2020);
+        // The least grant that keeps 9 V 2 A.
+        let offers = crate::fixed_offers(shares(pool, INPUT_MV, ports)[1], INPUT_MV, false);
+        assert_eq!((offers.raw()[1] & 0x3ff) * 10, 2000);
     }
 
     #[test]
     fn a_request_beyond_the_offers_says_nothing_of_demand() {
-        let offers = crate::fixed_offers(u32::MAX, 19_000, false);
+        let offers = crate::fixed_offers(u32::MAX, INPUT_MV, false);
         let mut demand = SinkDemand::default();
         // Invalid position 9 shares its low 3 bits with valid position 1.
         demand.accept(&offers, FixedVariableSupply((9 << 28) | (300 << 10) | 300));
@@ -400,52 +392,62 @@ mod tests {
     }
 
     #[test]
-    fn five_connected_macs_can_each_request_the_measured_two_amp_profile() {
-        let pool = charging_budget_mw(19_000, 94, false);
-        let each = shares(pool, 19_000, [sink(); 5]);
+    fn five_connected_macs_can_each_request_the_port_limit_at_5_v() {
+        let pool = charging_budget_mw(INPUT_MV, 94, false);
+        let each = shares(pool, INPUT_MV, [sink(); 5]);
         assert_eq!(each, [pool / 5; 5]);
         for share in each {
-            let objects = crate::source::fixed_offers(share, 19_000, false);
-            let rdo = (1 << 28) | (200 << 10) | 200;
+            let objects = crate::source::fixed_offers(share, INPUT_MV, false);
+            assert_eq!(
+                objects.raw().map(|p| (p & 0x3ff) * 10),
+                [3000, 1850, 1130, 850]
+            );
+            let rdo = (1 << 28) | (300 << 10) | 300;
             let accepted =
                 crate::source::fixed_contract(&objects, FixedVariableSupply(rdo)).unwrap();
-            assert_eq!(accepted, contract(5000, 2000));
-            assert!(accepted.permitted(share, 19_000));
+            assert_eq!(accepted, contract(5000, 3000));
+            assert!(accepted.permitted(share, INPUT_MV));
         }
-        assert!(contract(5000, 2000).cost_mw() * 5 <= pool);
+        assert!(contract(5000, 3000).cost_mw() * 5 <= pool);
+
+        let mut alone = [PortDemand::default(); 5];
+        alone[2] = sink();
+        let largest = contract(20_000, 3000).cost_mw();
+        assert_eq!(shares(pool, INPUT_MV, alone), [0, 0, largest, 0, 0]);
     }
 
     #[test]
     fn a_satisfied_sink_meets_a_newcomer_at_the_level_and_regains_what_it_leaves() {
         let first = contract(20_000, 2400);
-        let pool = charging_budget_mw(19_000, 94, false);
+        let pool = charging_budget_mw(INPUT_MV, 94, false);
         let mut ports = [PortDemand::default(); 5];
         ports[0] = sink();
         ports[0].active = Some(first);
         ports[0].demand = DemandState::Satisfied;
-        let alone = shares(pool, 19_000, ports);
+        let alone = shares(pool, INPUT_MV, ports);
         assert_eq!(alone[0], first.cost_mw());
         ports[0].advertised_mw = advertised(alone[0]);
         ports[1] = sink();
-        let asked = shares(pool, 19_000, ports);
+        let asked = shares(pool, INPUT_MV, ports);
         assert_eq!(asked, [pool / 2, pool - ports[0].held_mw(), 0, 0, 0]);
-        let offers = crate::fixed_offers(asked[0], 19_000, false);
+        let offers = crate::fixed_offers(asked[0], INPUT_MV, false);
         let ma = offers.get(4).unwrap().raw_max_current() * 10;
         ports[0].active = Some(contract(20_000, ma));
         ports[0].advertised_mw = advertised(asked[0]);
         ports[0].demand = DemandState::AtLimit;
-        assert_eq!(shares(pool, 19_000, ports)[1], pool / 2);
+        assert_eq!(shares(pool, INPUT_MV, ports)[1], pool / 2);
         let small = contract(9000, 1500);
         ports[1].active = Some(small);
         ports[1].demand = DemandState::Satisfied;
-        let holding = crate::source::holding_mw(small, 19_000);
-        assert_eq!(shares(pool, 19_000, ports)[..2], [pool - holding, holding]);
-        assert!(pool - holding > first.cost_mw());
+        let holding = crate::source::holding_mw(small, INPUT_MV);
+        let regained = crate::max_port_cost_mw(INPUT_MV).min(pool - holding);
+        assert_eq!(shares(pool, INPUT_MV, ports)[..2], [regained, holding]);
+        assert!(regained > first.cost_mw());
     }
 
     #[test]
     fn a_newcomer_waits_for_its_peers_to_move_and_a_sink_without_pd_keeps_its_start() {
-        let pool = charging_budget_mw(19_000, 94, false);
+        let pool = charging_budget_mw(INPUT_MV, 94, false);
         let starting = Contract::USB_DEFAULT.cost_mw();
         let mut ports = [PortDemand::default(); 5];
         for (i, grant) in [
@@ -459,7 +461,7 @@ mod tests {
                 ..sink()
             };
         }
-        let disconnected = shares(pool, 19_000, ports);
+        let disconnected = shares(pool, INPUT_MV, ports);
         let advertise = |ports: &mut [PortDemand; 5], grants: [u32; 5]| {
             for i in [0, 1, 3] {
                 ports[i].advertised_mw = advertised(grants[i]);
@@ -468,17 +470,17 @@ mod tests {
         advertise(&mut ports, disconnected);
 
         ports[2] = sink();
-        let asked = shares(pool, 19_000, ports);
+        let asked = shares(pool, INPUT_MV, ports);
         assert_eq!(asked, [pool / 4, pool / 4, 0, pool / 4, 0]);
         // The 5 V sink already drew less than its new offer. Only the excess reservation is
         // free.
         advertise(&mut ports, asked);
         let still_held: u32 = [0, 1, 3].map(|i| ports[i].held_mw()).iter().sum();
-        let started = shares(pool, 19_000, ports)[2];
+        let started = shares(pool, INPUT_MV, ports)[2];
         assert!(started >= starting && started <= pool - still_held);
         for i in [0, 1, 3] {
             let rail = ports[i].active.unwrap().millivolts;
-            let offers = crate::fixed_offers(asked[i], 19_000, false);
+            let offers = crate::fixed_offers(asked[i], INPUT_MV, false);
             let position = [5000, 9000, 15_000, 20_000]
                 .iter()
                 .position(|&mv| mv == rail);
@@ -489,16 +491,16 @@ mod tests {
                 * 10;
             ports[i].active = Some(contract(rail, ma));
         }
-        assert_eq!(shares(pool, 19_000, ports)[2], pool / 4);
+        assert_eq!(shares(pool, INPUT_MV, ports)[2], pool / 4);
 
         let held = ports[3].active;
         ports[3].active = Some(contract(5000, 3000));
-        assert_eq!(shares(pool, 19_000, ports)[2], pool / 4);
+        assert_eq!(shares(pool, INPUT_MV, ports)[2], pool / 4);
         ports[3].active = held;
 
         ports[2].active = Some(Contract::USB_DEFAULT);
         ports[2].demand = DemandState::Silent;
-        let grants = shares(pool, 19_000, ports);
+        let grants = shares(pool, INPUT_MV, ports);
         assert_eq!(grants[2], starting);
         for i in [0, 1, 3] {
             assert!(grants[i] > pool / 4);
@@ -507,7 +509,8 @@ mod tests {
 
     #[test]
     fn a_first_full_power_request_can_redistribute_without_mismatch() {
-        let pool = charging_budget_mw(19_000, 94, false);
+        // The pool leaves the newcomer the recorded 20 V / 340 mA beside a 20 V / 3 A peer.
+        let pool = contract(20_000, 3000).cost_mw() + contract(20_000, 340).cost_mw();
         let mut ports = [PortDemand::default(); 5];
         ports[0] = PortDemand {
             active: Some(contract(20_000, 3000)),
@@ -515,38 +518,41 @@ mod tests {
             ..sink()
         };
         ports[1] = sink();
-        let initial = shares(pool, 19_000, ports);
-        let offers = crate::fixed_offers(initial[1], 19_000, false);
+        let initial = shares(pool, INPUT_MV, ports);
+        let offers = crate::fixed_offers(initial[1], INPUT_MV, false);
         let rdo = 0x4300_8822; // 20 V / 340 mA, Capability Mismatch clear.
         let request = crate::fixed_contract(&offers, FixedVariableSupply(rdo)).unwrap();
         let mut demand = SinkDemand::default();
         demand.accept(&offers, FixedVariableSupply(rdo));
         ports[1].demand = demand.state();
         ports[1].active = Some(request);
-        let cut = shares(pool, 19_000, ports);
+        let cut = shares(pool, INPUT_MV, ports);
         assert_eq!(cut, [pool / 2, initial[1], 0, 0, 0]);
-        ports[0].pending = Some(contract(20_000, 1670));
-        assert_eq!(shares(pool, 19_000, ports), cut);
+        let level = crate::fixed_offers(cut[0], INPUT_MV, false);
+        let ma = level.get(4).unwrap().raw_max_current() * 10;
+        ports[0].pending = Some(contract(20_000, ma));
+        assert_eq!(shares(pool, INPUT_MV, ports), cut);
         ports[0].active = ports[0].pending.take();
-        assert_eq!(shares(pool, 19_000, ports), [pool / 2, pool / 2, 0, 0, 0]);
+        assert_eq!(shares(pool, INPUT_MV, ports), [pool / 2, pool / 2, 0, 0, 0]);
     }
 
     #[test]
     fn an_underpowered_sink_can_renegotiate_a_share_from_a_peer_at_its_limit() {
-        let pool = charging_budget_mw(19_000, 94, false);
         let large = contract(20_000, 3000);
+        // The pool leaves the newcomer the recorded 20 V / 340 mA.
+        let pool = large.cost_mw() + contract(20_000, 340).cost_mw();
         let mut ports = [PortDemand::default(); 5];
         ports[0] = sink();
         ports[0].active = Some(large);
         ports[0].demand = DemandState::AtLimit;
         ports[1] = sink();
-        let initial = shares(pool, 19_000, ports);
+        let initial = shares(pool, INPUT_MV, ports);
         assert_eq!(initial, [pool / 2, pool - large.cost_mw(), 0, 0, 0]);
         let kept = [large.cost_mw(), pool - large.cost_mw(), 0, 0, 0];
 
         // An M5 joining an M3 at 20 V / 3 A requested 20 V / 340 mA with Capability
         // Mismatch.
-        let offers = crate::fixed_offers(initial[1], 19_000, false);
+        let offers = crate::fixed_offers(initial[1], INPUT_MV, false);
         let rdo = 0x4700_8822;
         let mut demand = SinkDemand::default();
         // A mismatch alone can occur while the selected rail still has headroom.
@@ -558,21 +564,21 @@ mod tests {
         assert_eq!(accepted, contract(20_000, 340));
         ports[1].active = Some(accepted);
         ports[1].demand = demand.state();
-        let cut = shares(pool, 19_000, ports);
+        let cut = shares(pool, INPUT_MV, ports);
         assert_eq!(cut, [pool / 2, initial[1], 0, 0, 0]);
 
         ports[0].restoring = true;
-        assert_eq!(shares(pool, 19_000, ports), kept);
+        assert_eq!(shares(pool, INPUT_MV, ports), kept);
         ports[0].restoring = false;
         ports[0].demand = DemandState::Satisfied;
-        assert_eq!(shares(pool, 19_000, ports), cut);
+        assert_eq!(shares(pool, INPUT_MV, ports), cut);
         ports[0].demand = DemandState::AtLimit;
         let lower = contract(15_000, 2000);
         ports[0].pending = Some(lower);
-        assert_eq!(shares(pool, 19_000, ports), cut);
+        assert_eq!(shares(pool, INPUT_MV, ports), cut);
         ports[0].active = Some(lower);
         ports[0].pending = None;
-        assert!(shares(pool, 19_000, ports)[1] >= pool / 2);
+        assert!(shares(pool, INPUT_MV, ports)[1] >= pool / 2);
     }
 
     #[test]
@@ -580,7 +586,7 @@ mod tests {
         let mut port = sink();
         assert_eq!(port.allocated_mw(false), 0);
         port.active = Some(contract(5000, 0));
-        assert_eq!(port.allocated_mw(true), 4815);
+        assert_eq!(port.allocated_mw(true), 4720);
         port.attached = false;
         assert_eq!(port.allocated_mw(true), 0);
     }
@@ -591,7 +597,7 @@ mod tests {
         let mut ports = [PortDemand::default(); 5];
         ports[0] = sink();
         ports[1] = sink();
-        let offered = shares(pool, 19_000, ports)[1];
+        let offered = shares(pool, INPUT_MV, ports)[1];
         ports[1].advertised_mw = offered;
         ports[1].active = Some(Contract::USB_DEFAULT);
         assert_eq!(ports[1].allocated_mw(true), offered);
@@ -600,25 +606,26 @@ mod tests {
         ports[0].demand = DemandState::Shortfall;
         ports[2] = sink();
         // Lowering a grant cannot recall the unanswered offer on the wire.
-        let asked = shares(pool, 19_000, ports);
+        let asked = shares(pool, INPUT_MV, ports);
         assert!(asked[1] < offered);
         assert!(asked[0].max(ports[0].held_mw()) + offered + asked[2] <= pool);
         ports[1].advertised_mw = 0;
         ports[1].demand = DemandState::Silent;
         assert_eq!(
-            shares(pool, 19_000, ports)[1],
+            shares(pool, INPUT_MV, ports)[1],
             Contract::USB_DEFAULT.cost_mw()
         );
-        ports[1].pending = Some(contract(20_000, 780));
-        assert_eq!(ports[1].allocated_mw(true), 16_380);
+        let requested = contract(20_000, 780);
+        ports[1].pending = Some(requested);
+        assert_eq!(ports[1].allocated_mw(true), requested.cost_mw());
         ports[1].active = ports[1].pending.take();
         ports[1].pending = Some(Contract::USB_DEFAULT);
-        assert_eq!(ports[1].allocated_mw(true), 16_380);
+        assert_eq!(ports[1].allocated_mw(true), requested.cost_mw());
     }
 
     #[test]
     fn simultaneous_pd_attachments_settle_on_a_weak_input() {
-        let pool = charging_budget_mw(8550, 60, false);
+        let pool = charging_budget_mw(LOW_INPUT_MV, 60, false);
         let share = pool / 3;
         for order in [[0, 1, 2], [2, 1, 0], [1, 2, 0]] {
             let mut ports = [PortDemand::default(); 5];
@@ -627,30 +634,29 @@ mod tests {
             for port in &mut ports[..3] {
                 port.advertised_mw = share;
             }
-            let mut offers = [crate::fixed_offers(share, 8550, false); 3];
+            let mut offers = [crate::fixed_offers(share, LOW_INPUT_MV, false); 3];
+            let level = contract(9000, offers[0].get(2).unwrap().raw_max_current() * 10);
             let mut settled = false;
             for _ in 0..12 {
                 for i in order {
-                    let grants = shares(pool, 8550, ports);
+                    let grants = shares(pool, LOW_INPUT_MV, ports);
                     let offer = offers[i].raw()[1] & 0x3ff;
                     let rdo = (2 << 28) | (offer << 10) | offer;
                     let request =
                         crate::fixed_contract(&offers[i], FixedVariableSupply(rdo)).unwrap();
                     if ports[i].advertised_mw > 0 {
-                        assert!(request.permitted(grants[i], 8550));
+                        assert!(request.permitted(grants[i], LOW_INPUT_MV));
                         ports[i].advertised_mw = 0;
                     }
-                    if request.permitted(grants[i], 8550) {
+                    if request.permitted(grants[i], LOW_INPUT_MV) {
                         sinks[i].accept(&offers[i], FixedVariableSupply(rdo));
                         ports[i].active = Some(request);
                         ports[i].demand = sinks[i].state();
                     }
-                    offers[i] = crate::fixed_offers(grants[i], 8550, false);
+                    offers[i] = crate::fixed_offers(grants[i], LOW_INPUT_MV, false);
                 }
-                if ports[..3]
-                    .iter()
-                    .all(|p| p.active == Some(contract(9000, 510)))
-                    && shares(pool, 8550, ports) == [share, share, share, 0, 0]
+                if ports[..3].iter().all(|p| p.active == Some(level))
+                    && shares(pool, LOW_INPUT_MV, ports) == [share, share, share, 0, 0]
                 {
                     settled = true;
                     break;
@@ -662,38 +668,49 @@ mod tests {
 
     #[test]
     fn three_macs_at_their_wire_limits_keep_stable_offers_on_a_9v_brick() {
-        let pool = charging_budget_mw(8550, 60, false);
+        let pool = charging_budget_mw(LOW_INPUT_MV, 60, false);
         let share = pool / 3;
-        // One 10 mA step keeps 5 V below the 9 V rail's offered power.
-        let offers = crate::fixed_offers(share, 8550, false);
-        assert_eq!(offers.raw().map(|p| (p & 0x3ff) * 10), [910, 510, 0, 0]);
+        let offers = crate::fixed_offers(share, LOW_INPUT_MV, false);
+        assert_eq!(offers.raw().map(|p| (p & 0x3ff) * 10), [1390, 810, 0, 0]);
+        let limit = |position: u8| u32::from(offers.get(position).unwrap().raw_max_current());
         let mut ports = [PortDemand::default(); 5];
         let mut demand = [SinkDemand::default(); 3];
         ports[..3].fill(PortDemand {
-            active: Some(contract(9000, 510)),
+            active: Some(contract(9000, limit(2) as u16 * 10)),
             demand: DemandState::AtLimit,
             ..sink()
         });
         // The 3 Macs alternate rails and change the mismatch bit. Each keeps requesting the
-        // selected rail's limit. The recorded 5 V ceiling was 930 mA.
-        for (i, rdo) in [
-            (0, 0x2300_cc33),
-            (1, 0x2300_cc33),
-            (2, 0x2300_cc33),
-            (0, 0x1701_6d2c),
-            (1, 0x2700_cc33),
-            (2, 0x2700_cd2c),
-            (0, 0x2300_cc33),
-            (1, 0x1701_6c5b),
-            (2, 0x1701_6d2c),
-            (1, 0x2300_cc33),
-            (2, 0x2300_cc33),
+        // selected rail's limit, some with a 3 A maximum. The requests follow a recorded
+        // exchange with each current set to the offer.
+        for (i, position, mismatch, three_amps) in [
+            (0, 2, false, false),
+            (1, 2, false, false),
+            (2, 2, false, false),
+            (0, 1, true, true),
+            (1, 2, true, false),
+            (2, 2, true, true),
+            (0, 2, false, false),
+            (1, 1, true, false),
+            (2, 1, true, true),
+            (1, 2, false, false),
+            (2, 2, false, false),
         ] {
-            demand[i].accept(&offers, FixedVariableSupply(rdo));
-            ports[i].active =
-                Some(crate::fixed_contract(&offers, FixedVariableSupply(rdo)).unwrap());
+            let maximum = if three_amps { 300 } else { limit(position) };
+            let rdo = FixedVariableSupply(
+                (u32::from(position) << 28)
+                    | (u32::from(mismatch) << 26)
+                    | (3 << 24)
+                    | (limit(position) << 10)
+                    | maximum,
+            );
+            demand[i].accept(&offers, rdo);
+            ports[i].active = Some(crate::fixed_contract(&offers, rdo).unwrap());
             ports[i].demand = demand[i].state();
-            assert_eq!(shares(pool, 8550, ports), [share, share, share, 0, 0]);
+            assert_eq!(
+                shares(pool, LOW_INPUT_MV, ports),
+                [share, share, share, 0, 0]
+            );
         }
         assert!(demand.iter().all(|d| d.state() == DemandState::Shortfall));
     }
@@ -716,20 +733,20 @@ mod tests {
 
         let level = (pool - peer.cost_mw()) / 2;
         let asked = [level, peer.cost_mw(), 0, 0, 0];
-        assert_eq!(shares(pool, 19_000, ports), asked);
+        assert_eq!(shares(pool, INPUT_MV, ports), asked);
         ports[0].pending = Some(reduced);
-        assert_eq!(shares(pool, 19_000, ports), asked);
+        assert_eq!(shares(pool, INPUT_MV, ports), asked);
         ports[0].active = Some(reduced);
         ports[0].pending = Some(old);
-        assert_eq!(shares(pool, 19_000, ports), asked);
+        assert_eq!(shares(pool, INPUT_MV, ports), asked);
         ports[0].pending = None;
         assert_eq!(
-            shares(pool, 19_000, ports),
+            shares(pool, INPUT_MV, ports),
             [level, peer.cost_mw(), floor, 0, 0]
         );
         ports[0].active = Some(contract(20_000, 1300));
         assert_eq!(
-            shares(pool, 19_000, ports),
+            shares(pool, INPUT_MV, ports),
             [level, peer.cost_mw(), level, 0, 0]
         );
     }
@@ -740,7 +757,7 @@ mod tests {
         let mut ports = [sink(); 5];
         ports[4].active = Some(Contract::USB_DEFAULT);
         for count in 0..=5 {
-            let admitted = shares(count * floor, 19_000, ports);
+            let admitted = shares(count * floor, INPUT_MV, ports);
             assert_eq!(
                 admitted.iter().filter(|&&mw| mw >= floor).count(),
                 count as usize
@@ -748,7 +765,7 @@ mod tests {
             assert_eq!(admitted[4], if count == 0 { 0 } else { floor });
             if count > 0 {
                 assert_eq!(
-                    shares(count * floor - 1, 19_000, ports)
+                    shares(count * floor - 1, INPUT_MV, ports)
                         .into_iter()
                         .filter(|&mw| mw > 0)
                         .count(),
@@ -767,19 +784,19 @@ mod tests {
         let floor = Contract::USB_DEFAULT.cost_mw();
         let pool = live.cost_mw() + 3 * floor;
         assert_eq!(
-            shares(pool, 19_000, ports),
+            shares(pool, INPUT_MV, ports),
             [floor, floor, floor, 0, live.cost_mw()]
         );
         ports[4].restoring = false;
         assert_eq!(
-            shares(pool, 19_000, ports),
+            shares(pool, INPUT_MV, ports),
             [floor, floor, floor, 0, pool / 5]
         );
 
         ports[4].restoring = true;
         ports[0].active = Some(live);
         assert_eq!(
-            shares(live.cost_mw(), 19_000, ports),
+            shares(live.cost_mw(), INPUT_MV, ports),
             [0, 0, 0, 0, live.cost_mw()]
         );
     }
@@ -788,7 +805,7 @@ mod tests {
     fn a_restore_keeps_power_on_a_shrink_while_its_contract_fits_under_a_larger_list() {
         let restore = contract(20_000, 1500);
         let peer = contract(20_000, 1000);
-        let offers = crate::fixed_offers(45_000, 19_000, false);
+        let offers = crate::fixed_offers(45_000, INPUT_MV, false);
         let mut ports = [PortDemand::default(); 5];
         ports[0] = PortDemand {
             active: Some(restore),
@@ -806,7 +823,7 @@ mod tests {
         assert!(offers.cost_mw() > restore.cost_mw());
         let pool = (restore.cost_mw() + offers.cost_mw()) / 2;
         assert!(pool < offers.cost_mw() && pool < restore.cost_mw() + peer.cost_mw());
-        let grants = allocate(pool, 19_000, ports);
+        let grants = allocate(pool, INPUT_MV, ports);
         let Grant::Brick { mw: granted } = grants[0] else {
             panic!("restore withdrawn: {grants:?}");
         };
@@ -816,7 +833,7 @@ mod tests {
         // existing contract.
         let funding = crate::Funding::Brick {
             budget_mw: granted.max(ports[0].held_mw()),
-            input_mv: 19_000,
+            input_mv: INPUT_MV,
         };
         let ma = u32::from(offers.get(4).unwrap().raw_max_current());
         let top = FixedVariableSupply((4 << 28) | (ma << 10) | ma);
@@ -833,20 +850,20 @@ mod tests {
 
     #[test]
     fn a_sink_changing_rails_at_the_same_funding_is_sent_nothing_new() {
-        // Trace from 2 Airs and an ESP. The ESP never answers PD. The second Air alternates
-        // between 20 V / 1.56 A and 5 V / 3 A.
-        let pool = charging_budget_mw(19_000, 94, false);
+        // 2 Airs and an ESP. The ESP never answers PD. The second Air alternates between the
+        // 20 V limit and 5 V / 3 A, as in a recorded exchange.
+        let pool = charging_budget_mw(INPUT_MV, 94, false);
         let starting = Contract::USB_DEFAULT.cost_mw();
         let level = (pool - starting) / 2;
-        let offers = crate::fixed_offers(level, 19_000, false);
+        let offers = crate::fixed_offers(level, INPUT_MV, false);
         assert_eq!(
             offers.raw().map(|p| (p & 0x3ff) * 10),
-            [3000, 3000, 2070, 1560]
+            [3000, 3000, 2640, 2010]
         );
         let mut ports = [PortDemand::default(); 5];
         for i in [0, 1] {
             ports[i] = PortDemand {
-                active: Some(contract(20_000, 1560)),
+                active: Some(contract(20_000, 2010)),
                 advertised_mw: offers.cost_mw(),
                 demand: DemandState::AtLimit,
                 ..sink()
@@ -857,28 +874,28 @@ mod tests {
             demand: DemandState::Silent,
             ..sink()
         };
-        assert_eq!(shares(pool, 19_000, ports)[..3], [level, level, starting]);
+        assert_eq!(shares(pool, INPUT_MV, ports)[..3], [level, level, starting]);
         let mut demand = SinkDemand::default();
         for _ in 0..3 {
-            for (position, ma) in [(1, 300), (4, 156)] {
+            for (position, ma) in [(1, 300), (4, 201)] {
                 let rdo = FixedVariableSupply((position << 28) | (ma << 10) | ma);
                 demand.accept(&offers, rdo);
                 ports[1].active = Some(crate::fixed_contract(&offers, rdo).unwrap());
                 ports[1].demand = demand.state();
-                let grant = shares(pool, 19_000, ports)[1];
-                assert_eq!(crate::fixed_offers(grant, 19_000, false), offers);
+                let grant = shares(pool, INPUT_MV, ports)[1];
+                assert_eq!(crate::fixed_offers(grant, INPUT_MV, false), offers);
             }
         }
     }
 
     #[test]
     fn a_restore_on_a_small_kept_list_leaves_the_rest_to_its_peers() {
-        let pool = charging_budget_mw(19_000, 94, false);
+        let pool = charging_budget_mw(INPUT_MV, 94, false);
         let starting = Contract::USB_DEFAULT.cost_mw();
-        let kept = crate::fixed_offers(starting, 19_000, false);
+        let kept = crate::fixed_offers(starting, INPUT_MV, false);
         let mut ports = [PortDemand::default(); 5];
         ports[0] = PortDemand {
-            active: Some(contract(5000, 870)),
+            active: Some(contract(5000, 900)),
             advertised_mw: kept.cost_mw(),
             demand: DemandState::AtLimit,
             restoring: true,
@@ -886,16 +903,16 @@ mod tests {
         };
         let level = (pool - starting) / 2;
         ports[1] = PortDemand {
-            active: Some(contract(20_000, 1560)),
+            active: Some(contract(20_000, 2010)),
             advertised_mw: advertised(level),
             demand: DemandState::AtLimit,
             ..sink()
         };
-        let grants = shares(pool, 19_000, ports);
+        let grants = shares(pool, INPUT_MV, ports);
         assert_eq!(grants[0], kept.cost_mw().max(starting));
         assert_eq!(
             grants[1],
-            crate::max_port_cost_mw(19_000).min(pool - grants[0])
+            crate::max_port_cost_mw(INPUT_MV).min(pool - grants[0])
         );
         assert!(grants[1] > level);
     }
@@ -924,8 +941,8 @@ mod tests {
                     restoring: i == 4,
                 });
                 let held = ports.map(PortDemand::held_mw);
-                for pool in (0..=80_000).step_by(1301) {
-                    let grants = shares(pool, 19_000, ports);
+                for pool in (0..=90_000).step_by(1301) {
+                    let grants = shares(pool, INPUT_MV, ports);
                     let mut retained = 0;
                     let mut before_isolation = 0;
                     for i in 0..5 {
@@ -933,7 +950,7 @@ mod tests {
                         before_isolation += cost;
                         if grants[i] > 0 {
                             assert!(ports[i].attached);
-                            assert!(Contract::USB_DEFAULT.permitted(grants[i], 19_000));
+                            assert!(Contract::USB_DEFAULT.permitted(grants[i], INPUT_MV));
                             retained += cost;
                         }
                     }
@@ -946,9 +963,9 @@ mod tests {
 
     #[test]
     fn allocations_include_logic_and_side_power_reserves() {
-        assert_eq!(charging_budget_mw(8550, 60, false), 14_965);
-        assert_eq!(charging_budget_mw(19_000, 94, false), 70_443);
-        assert_eq!(charging_budget_mw(19_000, 94, true), 39_024);
-        assert_eq!(charging_budget_mw(8550, 60, true), 0);
+        assert_eq!(charging_budget_mw(LOW_INPUT_MV, 60, false), 22_253);
+        assert_eq!(charging_budget_mw(INPUT_MV, 94, false), 86_457);
+        assert_eq!(charging_budget_mw(INPUT_MV, 94, true), 51_457);
+        assert_eq!(charging_budget_mw(LOW_INPUT_MV, 60, true), 0);
     }
 }
