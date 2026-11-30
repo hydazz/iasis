@@ -1,6 +1,10 @@
 //! Per-port USB-C attachment, PD negotiation and fault recovery.
 
-use core::{cell::Cell, future::pending};
+use core::{
+    cell::{Cell, RefCell},
+    fmt,
+    future::pending,
+};
 
 use embassy_futures::select::{Either3, select, select3};
 use embassy_rp::gpio::Input;
@@ -10,6 +14,7 @@ use iasis_firmware::{
     power,
     request::Tracker,
     settle::{Settle, Settling},
+    vbus::Recorder,
 };
 use iasis_pd::{
     Contract, Funding, Offers,
@@ -19,8 +24,9 @@ use iasis_pd::{
 };
 use iasis_protocol::{
     AppleMode, CommandError, CommandResult, DEBUG_USB, DebugActions, Demand, FaultContract,
-    FaultSample, HostReport, Link, Orientation, PORT_COUNT, PortAction, PortCommand, PortError,
-    PortFaults, PortReport, PortState, PortStatus, RestorePhase, Supply, Usb,
+    FaultSample, HostReport, Link, LogLevel, Milli, Orientation, PORT_COUNT, PortAction,
+    PortCommand, PortError, PortFaults, PortReport, PortState, PortStatus, RestorePhase, Supply,
+    Usb,
 };
 use usbpd::{
     protocol_layer::message::data::{
@@ -38,6 +44,7 @@ use usbpd::{
 
 use crate::{
     bus::{Io, SharedIo},
+    log::{self, log},
     phy::{self, PdPhy, Phy, Tx},
     stage,
 };
@@ -123,6 +130,50 @@ enum Watch {
     Holding(Orientation),
 }
 
+/// Why an attachment ended without a fault. The first condition found ends it, so this
+/// doesn't rule out others.
+#[derive(Clone, Copy)]
+enum End {
+    /// The comparator read CC open. That doesn't prove the device was unplugged.
+    CcOpen(When),
+    Debouncing,
+    NotRd,
+    Disabled,
+    NoSupply,
+    SupplyChanged,
+    Unfunded,
+    Withdrawn,
+    NotEnabled,
+    DebugUsbHeld,
+}
+
+/// When the comparator read CC open.
+#[derive(Clone, Copy)]
+enum When {
+    Starting,
+    Transition,
+    Attached,
+}
+
+impl fmt::Display for End {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::CcOpen(When::Starting) => "CC read open once while VBUS was starting",
+            Self::CcOpen(When::Transition) => "CC read open once during a contract change",
+            Self::CcOpen(When::Attached) => "CC read open for 10 ms",
+            Self::Debouncing => "CC read open before VBUS was on",
+            Self::NotRd => "CC wasn't Rd after the debounce",
+            Self::Disabled => "port turned off",
+            Self::NoSupply => "no target supply",
+            Self::SupplyChanged => "supply changed",
+            Self::Unfunded => "supply can't cover the port",
+            Self::Withdrawn => "supply withdrawn",
+            Self::NotEnabled => "starting power refused",
+            Self::DebugUsbHeld => "Debug USB still mapped after a reboot",
+        })
+    }
+}
+
 async fn until(deadline: Option<Instant>) {
     match deadline {
         Some(deadline) => Timer::at(deadline).await,
@@ -136,8 +187,10 @@ fn sooner(next: &mut Option<Instant>, at: Instant) {
 
 #[derive(Default)]
 struct Shared {
+    index: usize,
     status: Cell<PortStatus>,
     vbus: Cell<Reading>,
+    recorder: RefCell<Recorder>,
     expected: Cell<(Supply, u16)>,
     pins: Cell<Option<PortFaults>>,
     link: Cell<Option<Link>>,
@@ -158,11 +211,14 @@ struct Shared {
 
 impl Shared {
     fn update(&self, change: impl FnOnce(&mut PortStatus)) {
-        let mut status = self.status.get();
-        let restoring = status.restoring();
+        let before = self.status.get();
+        let mut status = before;
         change(&mut status);
         self.status.set(status);
-        if status.restoring() != restoring {
+        if status.state != before.state {
+            log!(Info, port self.index, "{}", status.state);
+        }
+        if status.restoring() != before.restoring() {
             self.reoffer.signal(());
         }
     }
@@ -213,17 +269,24 @@ impl Shared {
 
 pub struct Ports {
     ports: [Shared; PORT_COUNT],
+    input: RefCell<Recorder>,
+    captured: Signal<NoopRawMutex, ()>,
     last_offer_update: Cell<Instant>,
 }
 
 impl Ports {
     pub fn new() -> Self {
-        let ports: [Shared; PORT_COUNT] = Default::default();
+        let ports = core::array::from_fn(|index| Shared {
+            index,
+            ..Shared::default()
+        });
         for port in &ports {
             port.update(|status| status.enabled = true);
         }
         Self {
             ports,
+            input: RefCell::default(),
+            captured: Signal::new(),
             last_offer_update: Cell::new(Instant::MIN),
         }
     }
@@ -241,15 +304,56 @@ impl Ports {
                 power::holds(supply, millivolts, mv),
             )
         };
-        let tripped = port.pins.replace(Some(pins)) != Some(pins);
+        let clear = PortFaults {
+            power: false,
+            cc: false,
+        };
+        let pins_before = port.pins.replace(Some(pins));
+        let tripped = pins_before != Some(pins);
+        let at = Instant::now();
         port.vbus.set(Reading {
             mv: vbus,
             conversion: before.conversion.wrapping_add(1),
-            at: Instant::now(),
+            at,
         });
+        self.record(&port.recorder, at, vbus);
         port.converted.signal(());
         if tripped || class(before.mv) != class(vbus) {
             port.wake.signal(());
+        }
+        if pins_before.unwrap_or(clear) != pins {
+            log!(Info, port index, "{pins}");
+        }
+    }
+
+    /// Record the charging input's voltage.
+    pub fn sample_input(&self, at: Instant, mv: Option<u16>) {
+        self.record(&self.input, at, mv);
+    }
+
+    fn record(&self, recorder: &RefCell<Recorder>, at: Instant, mv: Option<u16>) {
+        if recorder.borrow_mut().take(at.as_micros(), mv) {
+            self.captured.signal(());
+        }
+    }
+
+    pub fn capture_input(&self) {
+        if !self.input.borrow_mut().capture(Instant::now().as_micros()) {
+            log!(
+                Info,
+                "charging input voltage not captured, less than 5 s after the last"
+            );
+        }
+    }
+
+    /// Log captured readings a line at a time, between other tasks' work.
+    pub async fn log_captures(&self) -> ! {
+        loop {
+            self.captured.wait().await;
+            for port in &self.ports {
+                log_capture(&port.recorder, port.index).await;
+            }
+            log_capture(&self.input, log::HUB).await;
         }
     }
 
@@ -366,9 +470,10 @@ impl Ports {
     }
 
     pub fn command(&self, command: PortCommand) -> PortStatus {
-        defmt::info!(
-            "port {=u8} command {=u32} {}",
-            command.port.number(),
+        log!(
+            Info,
+            port command.port.index(),
+            "command {}: {}",
             command.id,
             command.action
         );
@@ -458,6 +563,25 @@ impl Ports {
             }
         }
     }
+}
+
+async fn log_capture(recorder: &RefCell<Recorder>, index: usize) {
+    let what = if index == log::HUB {
+        "charging input"
+    } else {
+        "VBUS"
+    };
+    for number in 0.. {
+        {
+            let recorder = recorder.borrow();
+            let Some(line) = recorder.line(number) else {
+                break;
+            };
+            log::capture(index, format_args!("{what} {line}"));
+        }
+        Timer::after_millis(1).await;
+    }
+    recorder.borrow_mut().release();
 }
 
 pub async fn shutdown(io: &mut Io, brick: bool) {
@@ -577,13 +701,22 @@ impl Port<'_> {
         self.phy.wait(int, other).await
     }
 
-    fn stopping(&self) -> bool {
+    fn stopping(&self) -> Option<End> {
         let grant = self.shared.grant.get();
-        !self.status().enabled
-            || grant.supply == Supply::Off
-            || (self.supply.get() != Supply::Off
-                && (grant.supply != self.supply.get() || !grant.admitted()))
-            || self.shared.withdrawn.get()
+        let supplied = self.supply.get() != Supply::Off;
+        if !self.status().enabled {
+            Some(End::Disabled)
+        } else if grant.supply == Supply::Off {
+            Some(End::NoSupply)
+        } else if supplied && grant.supply != self.supply.get() {
+            Some(End::SupplyChanged)
+        } else if supplied && !grant.admitted() {
+            Some(End::Unfunded)
+        } else if self.shared.withdrawn.get() {
+            Some(End::Withdrawn)
+        } else {
+            None
+        }
     }
 
     fn pins(&self) -> Result<(), PortError> {
@@ -686,7 +819,7 @@ impl Port<'_> {
     /// Reserve the starting load and close the switch without yielding to the allocator.
     fn enable_default(&self, io: &mut Io) -> bool {
         let grant = self.shared.grant.get();
-        if self.stopping()
+        if self.stopping().is_some()
             || !grant.admitted()
             || (grant.supply == Supply::Brick
                 && !Contract::USB_DEFAULT.permitted(grant.budget_mw(), grant.input_mv))
@@ -797,7 +930,7 @@ impl Port<'_> {
         }
     }
 
-    async fn attachment(&self, int: &mut Input<'static>) -> Result<(), PortError> {
+    async fn attachment(&self, int: &mut Input<'static>) -> Result<End, PortError> {
         self.shared.withdrawn.set(false);
         self.leave_debug_dfu.set(false);
         self.hold(Supply::Off, None);
@@ -808,8 +941,8 @@ impl Port<'_> {
         });
         self.phy.toggle().await?;
         let orientation = loop {
-            if self.stopping() {
-                return Ok(());
+            if let Some(end) = self.stopping() {
+                return Ok(end);
             }
             self.attend(int, None).await?;
             if let Some(orientation) = self.phy.toggled() {
@@ -819,10 +952,15 @@ impl Port<'_> {
 
         // Debounce Rd for tCCDebounce and verify vSafe0V before enabling VBUS.
         self.phy.attach(orientation).await?;
-        defmt::info!("port {=usize} attached on {}", self.index + 1, orientation);
+        let generation = self.status().generation.wrapping_add(1);
+        log!(
+            Info,
+            port self.index,
+            "attachment {generation}: Rd on {orientation}"
+        );
         self.update(|status| {
             status.orientation = Some(orientation);
-            status.generation = status.generation.wrapping_add(1);
+            status.generation = generation;
             status.attached_ms = now_ms() as u32;
             status.command_result = CommandResult::Idle;
             status.state = PortState::Debouncing;
@@ -835,8 +973,11 @@ impl Port<'_> {
         let mut next = None;
         loop {
             self.attend(int, next.take()).await?;
-            if self.stopping() || self.phy.cc_open() {
-                return Ok(());
+            if let Some(end) = self.stopping() {
+                return Ok(end);
+            }
+            if self.phy.cc_open() {
+                return Ok(End::Debouncing);
             }
             self.pins()?;
             // A recently disconnected sink can leave charge on VBUS. Stop bleeding after
@@ -857,8 +998,8 @@ impl Port<'_> {
                 self.hold(supply, None);
                 self.update(|status| status.supply = supply);
             }
-            if self.stopping() {
-                return Ok(());
+            if let Some(end) = self.stopping() {
+                return Ok(end);
             }
             if supply == Supply::Brick && stage_step < 3 && Instant::now() >= stage_due {
                 let bus = io.port(self.index).await?;
@@ -888,7 +1029,7 @@ impl Port<'_> {
             }
         }
         if !self.phy.is_rd().await? {
-            return Ok(());
+            return Ok(End::NotRd);
         }
 
         {
@@ -897,15 +1038,18 @@ impl Port<'_> {
             io.controls
                 .orientation(self.index, orientation == Orientation::Cc1);
             if !self.enable_default(&mut io) {
-                return Ok(());
+                return Ok(self.stopping().unwrap_or(End::NotEnabled));
             }
         }
         self.update(|status| status.state = PortState::Starting);
         let deadline = Instant::now() + VBUS_ON;
         while !self.voltage_valid() {
             self.attend(int, Some(deadline)).await?;
-            if self.stopping() || self.phy.cc_open() {
-                return Ok(());
+            if let Some(end) = self.stopping() {
+                return Ok(end);
+            }
+            if self.phy.cc_open() {
+                return Ok(End::CcOpen(When::Starting));
             }
             self.pins()?;
             if Instant::now() >= deadline {
@@ -934,14 +1078,34 @@ impl Port<'_> {
         };
         let mut source = Source::<_, Clock, _>::new(driver, policy, false);
         match select3(source.run(), self.supervise(), self.phy.run(int)).await {
-            Either3::First(_) => Err(self.fault.take().unwrap_or(PortError::PdTimeout)),
+            Either3::First(stopped) => {
+                match stopped {
+                    Ok(_) => log!(Info, port self.index, "PD engine finished"),
+                    // The engine returns this if one of `Policy`'s power changes fails,
+                    // which sets `fault`, or if it runs out of Hard Resets.
+                    Err(usbpd::source::policy_engine::Error::PortPartnerUnresponsive) => {
+                        let why = match self.fault.get() {
+                            Some(_) => "power change failed",
+                            None => "Hard Reset limit reached",
+                        };
+                        log!(Info, port self.index, "PD engine stopped: {why}");
+                    }
+                    Err(usbpd::source::policy_engine::Error::ReconnectionRequired) => {
+                        log!(Info, port self.index, "PD engine stopped: error recovery");
+                    }
+                    Err(usbpd::source::policy_engine::Error::Protocol(error)) => {
+                        log!(Info, port self.index, "PD engine stopped: {error}");
+                    }
+                }
+                Err(self.fault.take().unwrap_or(PortError::PdTimeout))
+            }
             Either3::Second(result) => result,
             Either3::Third(error) => Err(error),
         }
     }
 
     /// Monitor faults, detach and deadlines alongside the PD engine.
-    async fn supervise(&self) -> Result<(), PortError> {
+    async fn supervise(&self) -> Result<End, PortError> {
         let mut open_since = None;
         let mut invalid_since = None;
         loop {
@@ -963,18 +1127,23 @@ impl Port<'_> {
                     .observed
                     .is_some_and(|seen| seen.usb == Usb::Apple(AppleMode::Kis))
                 {
-                    return Ok(());
+                    return Ok(End::DebugUsbHeld);
                 }
             }
-            if self.stopping() || !self.shared.grant.get().admitted() {
-                return Ok(());
+            if let Some(end) = self.stopping() {
+                return Ok(end);
+            }
+            if !self.shared.grant.get().admitted() {
+                return Ok(End::Unfunded);
             }
             let now = Instant::now();
             let transition = self.status().pd_transition;
             if !self.phy.cc_open() {
                 open_since = None;
-            } else if transition || now - *open_since.get_or_insert(now) >= DISCONNECT {
-                return Ok(());
+            } else if transition {
+                return Ok(End::CcOpen(When::Transition));
+            } else if now - *open_since.get_or_insert(now) >= DISCONNECT {
+                return Ok(End::CcOpen(When::Attached));
             }
             if transition || self.voltage_valid() {
                 invalid_since = None;
@@ -1042,17 +1211,12 @@ impl Port<'_> {
         let listed = reply.as_deref().and_then(apple::actions);
         let discovery = self.discovery.get().take(sent != Tx::Collision, listed);
         self.discovery.set(discovery);
-        defmt::debug!(
-            "port {=usize} action list {=str}",
-            self.index + 1,
-            sent.text()
-        );
         let result = match discovery {
             Discovery::Asking { .. } => return Ok(()),
             Discovery::Listed(list) => DebugActions::Listed(list),
             Discovery::Silent => DebugActions::Silent,
         };
-        defmt::info!("port {=usize} debug actions {}", self.index + 1, result);
+        log!(Info, port self.index, "Apple debug actions: {result}");
         self.update(|status| status.debug_actions = result);
         Ok(())
     }
@@ -1100,7 +1264,7 @@ impl Port<'_> {
             Tx::Unanswered => CommandResult::Unconfirmed,
             Tx::Collision => CommandResult::Failed(CommandError::Transmission),
         };
-        defmt::info!("port {=usize} {} {}", self.index + 1, action, result);
+        log!(Info, port self.index, "{action} command: {result}");
         self.update(|status| status.command_result = result);
         self.leave_debug_dfu
             .set(leave_debug_dfu && sent == Tx::Sent);
@@ -1111,7 +1275,12 @@ impl Port<'_> {
     }
 
     fn accept(&self, request: FixedVariableSupply) -> bool {
-        if self.stopping() || !self.powered.get() {
+        if let Some(end) = self.stopping() {
+            log!(Info, port self.index, "rejecting Request: {end}");
+            return false;
+        }
+        if !self.powered.get() {
+            log!(Info, port self.index, "rejecting Request: VBUS is off");
             return false;
         }
         let keep_mv = self.status().restoring().then(|| self.operating_voltage());
@@ -1122,11 +1291,7 @@ impl Port<'_> {
                 true
             }
             Err(refusal) => {
-                defmt::info!(
-                    "port {=usize} rejected PD request ({=str})",
-                    self.index + 1,
-                    refusal.text()
-                );
+                log!(Info, port self.index, "rejecting Request: {}", refusal.text());
                 false
             }
         }
@@ -1146,11 +1311,13 @@ impl Port<'_> {
             sink.accept(&self.offers.get(), request);
             self.sink.set(sink);
             self.hold(self.supply.get(), Some(target));
-            defmt::info!(
-                "port {=usize} contract {=u16} mV {=u16} mA",
-                self.index + 1,
-                target.millivolts,
-                target.operating_ma
+            log!(
+                Info,
+                port self.index,
+                "contract {} V {} A, limit {} A",
+                Milli(target.millivolts.into()),
+                Milli(target.operating_ma.into()),
+                Milli(target.limit_ma.into())
             );
             self.update(|status| {
                 status.pd_request = Some(request.0);
@@ -1170,6 +1337,9 @@ impl Port<'_> {
         {
             let mut io = self.io.lock().await;
             stage::set_limit(io.port(self.index).await?, target.limit_ma).await?;
+            drop(io);
+            let limit = Milli(iasis_pd::nominal_limit_ma(target.limit_ma).into());
+            log!(Info, port self.index, "converter current limit {limit} A");
         }
         self.enforced.set(target);
         Ok(())
@@ -1197,6 +1367,13 @@ impl Port<'_> {
             return Ok(());
         }
 
+        log!(
+            Info,
+            port self.index,
+            "changing VBUS from {} to {} V",
+            Milli(from_mv.into()),
+            Milli(target.millivolts.into())
+        );
         {
             let mut io = self.io.lock().await;
             if target.millivolts > 5000 {
@@ -1219,9 +1396,19 @@ impl Port<'_> {
         );
         let deadline = Instant::now() + SETTLE;
         loop {
-            with_deadline(deadline, self.shared.converted.wait())
+            if with_deadline(deadline, self.shared.converted.wait())
                 .await
-                .map_err(|_| PortError::PdTimeout)?;
+                .is_err()
+            {
+                log!(
+                    Info,
+                    port self.index,
+                    "VBUS not confirmed stable at {} V within {} ms",
+                    Milli(target.millivolts.into()),
+                    SETTLE.as_millis()
+                );
+                return Err(PortError::PdTimeout);
+            }
             let reading = self.shared.vbus.get();
             match settle.take(
                 reading.conversion,
@@ -1258,6 +1445,7 @@ impl Port<'_> {
 
     /// A PD hard reset requires vSafe0V and tSrcRecover before returning to vSafe5V.
     async fn power_cycle(&self) -> Result<(), PortError> {
+        log!(Info, port self.index, "cycling VBUS for Hard Reset");
         self.hold(self.supply.get(), None);
         // Discard the old offers along with the contract.
         self.offered.set(false);
@@ -1326,9 +1514,16 @@ impl Port<'_> {
     /// Remove Rp and discharge VBUS. Keep the original fault and CC pin for recovery.
     async fn finish(
         &self,
-        outcome: Result<(), PortError>,
+        outcome: Result<End, PortError>,
     ) -> Option<(PortError, Option<Orientation>)> {
-        let wanted = self.stopping() || (self.powered.get() && !self.shared.grant.get().admitted());
+        let now = Instant::now();
+        if matches!(outcome, Err(_) | Ok(End::CcOpen(_)))
+            && !self.shared.recorder.borrow_mut().capture(now.as_micros())
+        {
+            log!(Info, port self.index, "VBUS not captured, less than 5 s after the last");
+        }
+        let wanted = self.stopping().is_some()
+            || (self.powered.get() && !self.shared.grant.get().admitted());
         let before = self.shared.snapshot();
         let snapshot = |contract: Contract| FaultContract {
             millivolts: contract.millivolts,
@@ -1357,6 +1552,23 @@ impl Port<'_> {
             let mut io = self.io.lock().await;
             if let Ok(bus) = io.port(self.index).await {
                 *converter_status = stage::status(bus).await.ok();
+            }
+        }
+        let (ended, fault) = if before.orientation.is_some() {
+            ("attachment ended", "attachment ended by a fault")
+        } else {
+            (
+                "stopped waiting for a device",
+                "waiting for a device failed",
+            )
+        };
+        match (outcome, error) {
+            (Ok(end), _) => log!(Info, port self.index, "{ended}: {end}"),
+            (Err(_), Some(error)) if wanted => {
+                log!(Info, port self.index, "{ended}, with an error while stopping: {error}");
+            }
+            (Err(error), None) | (Err(_), Some(error)) => {
+                log!(Error, port self.index, "{fault}: {error}");
             }
         }
 
@@ -1391,13 +1603,15 @@ impl Port<'_> {
             }
         });
         let released = self.release().await;
-        let error = error.or(released.err()).filter(|_| !wanted);
-        match error {
-            Some(error) => {
-                defmt::warn!("port {=usize} attachment ended ({})", self.index + 1, error)
-            }
-            None => defmt::info!("port {=usize} attachment ended", self.index + 1),
+        if let Err(error) = released {
+            let level = if wanted {
+                LogLevel::Info
+            } else {
+                LogLevel::Error
+            };
+            log::write(level, self.index, format_args!("shutdown failed: {error}"));
         }
+        let error = error.or(released.err()).filter(|_| !wanted);
         self.update(|status| {
             status.supply = Supply::Off;
             status.restore = status.restore.filter(|_| error.is_some()).map(|mut job| {
@@ -1464,7 +1678,16 @@ impl Port<'_> {
         supply: Option<Supply>,
         int: &mut Input<'static>,
     ) {
-        defmt::warn!("port {=usize} held off", self.index + 1);
+        log!(
+            Error,
+            port self.index,
+            "held off after {}",
+            if supply.is_some() {
+                "repeated faults"
+            } else {
+                "a fault that isn't retried"
+            }
+        );
         self.update(|status| status.state = PortState::Fault);
         self.publish();
         self.shared.rearm.set(false);
@@ -1540,16 +1763,6 @@ impl DevicePolicyManager for Policy<'_, '_> {
         };
         self.port.quiet.set(Instant::now());
         self.accepted = self.port.accept(*request);
-        defmt::info!(
-            "port {=usize} request {=u32:#010x} {=str}",
-            self.port.index + 1,
-            request.0,
-            if self.accepted {
-                "accepted"
-            } else {
-                "rejected"
-            }
-        );
         if self.accepted {
             CapabilityResponse::Accept
         } else {
