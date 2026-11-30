@@ -16,7 +16,10 @@ const SOURCE_CAPABILITIES: u8 = 0x60;
 
 #[derive(Default)]
 pub struct Brick {
-    pub status: Option<u8>,
+    /// The last PD status read, for the log.
+    pub pd_status: Option<u8>,
+    /// Pending log entry with the requested selector and input voltage at the time.
+    pub asked: Option<(u8, u32)>,
     /// Unconstrained Power bit in the 5 V source PDO.
     pub unconstrained: bool,
     selection: Selection,
@@ -38,7 +41,6 @@ impl Brick {
     /// Discard the previous contract before sampling. A disconnected controller cannot
     /// revoke it.
     pub fn forget(&mut self, status: &mut Status) {
-        self.status = None;
         self.unconstrained = false;
         self.gear = None;
         self.admission_mw = None;
@@ -76,10 +78,7 @@ impl Brick {
         }
         bus.select(Some(CHANNEL)).await.ok()?;
         let pd = bus.register(ADDRESS, PD_STATUS).await.ok()?;
-        if self.status != Some(pd) {
-            defmt::info!("brick controller status {=u8:#04x}", pd);
-        }
-        self.status = Some(pd);
+        self.pd_status = Some(pd);
         if pd & 0x18 == 0 || inputs.brick_fault() {
             return None;
         }
@@ -125,7 +124,7 @@ impl Brick {
         };
         match action {
             Action::Request(selector) => {
-                defmt::info!("brick request {=u8:#04x} at {=u32} mV", selector, mv);
+                self.asked = Some((selector, mv));
                 if bus.write(ADDRESS, &[REQUEST, selector]).await.is_err() {
                     self.selection.forget_request();
                 }

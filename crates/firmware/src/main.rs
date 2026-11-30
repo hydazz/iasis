@@ -5,6 +5,7 @@ mod board;
 mod brick;
 mod bus;
 mod hublink;
+mod log;
 mod oled;
 mod outputs;
 mod phy;
@@ -15,13 +16,11 @@ mod usb;
 
 use core::{
     cell::{Cell, RefCell},
-    fmt::Write,
+    fmt::{self, Write},
 };
 
-use defmt_rtt as _;
-
 use embassy_executor::Spawner;
-use embassy_futures::join::{join, join_array, join3, join5};
+use embassy_futures::join::{join, join_array, join4, join5};
 use embassy_rp::{
     adc::{Adc, Channel},
     bind_interrupts, dma,
@@ -38,7 +37,12 @@ use embassy_usb::{Builder, Config, msos};
 use embassy_usb_driver::{Endpoint, EndpointIn};
 use iasis_firmware::button::{Button, Edges};
 use iasis_firmware::power::{self, HostLimit, Inputs};
-use iasis_protocol::{self as protocol, Info, PortFaults, Status, Supply};
+use iasis_firmware::{history, message::Pdos};
+use iasis_protocol::{
+    self as protocol, HostRp, Info, LogLevel, Milli, PortFaults, PortMask, Status, Supply,
+};
+
+use log::log;
 
 include!(concat!(env!("OUT_DIR"), "/config.rs"));
 
@@ -48,11 +52,6 @@ static PICOTOOL_ENTRIES: [embassy_rp::binary_info::EntryAddr; 2] = [
     embassy_rp::binary_info::rp_program_name!(c"IasisOS"),
     embassy_rp::binary_info::rp_cargo_version!(),
 ];
-
-unsafe extern "C" {
-    // Defined by memory.x at the descriptor in the linker's build-ID note.
-    static __iasis_build_id: [u8; 20];
-}
 
 const FLASH_BYTES: usize = 2 * 1024 * 1024;
 type SettingsStore =
@@ -88,6 +87,7 @@ bind_interrupts!(struct Irqs {
 async fn main(_spawner: Spawner) {
     let handoff = board::Handoff::take();
     let p = embassy_rp::init(Default::default());
+    log::start();
     let mut controls = board::Controls::new(
         [
             p.PIN_3.into(),
@@ -170,10 +170,18 @@ async fn main(_spawner: Spawner) {
     let info = Info {
         protocol: protocol::VERSION,
         firmware: FIRMWARE_VERSION,
-        build: protocol::Build(unsafe { __iasis_build_id }),
+        build: board::build(),
         debug_assertions: cfg!(debug_assertions),
         name: protocol::HubName::default(),
     };
+    let run = Run {
+        info,
+        reset_reason: handoff.reset_reason,
+        watchdog_reason: handoff.watchdog_reason,
+        retained: handoff.retained,
+        stopped: handoff.stopped,
+    };
+    run.log(true);
     let initial = Status {
         settings: settings.borrow().settings,
         reset_reason: handoff.reset_reason,
@@ -187,6 +195,7 @@ async fn main(_spawner: Spawner) {
     let update = Cell::new(false);
     let command = Cell::new(None);
     let ports = ports::Ports::new();
+    let wanted = Cell::new(None);
     let session = usb::Session::default();
     let mut management = usb::Management {
         info,
@@ -198,6 +207,7 @@ async fn main(_spawner: Spawner) {
         suspended: false,
         settings: &settings,
         ports: &ports,
+        wanted: &wanted,
     };
 
     let mut config = Config::new(protocol::DEVELOPMENT_VID, protocol::DEVELOPMENT_PID);
@@ -320,11 +330,13 @@ async fn main(_spawner: Spawner) {
                 assertions = assertions.saturating_add(1);
             }
             asserted = fault;
+            let bus_mv = adc
+                .blocking_read(&mut channels[5])
+                .ok()
+                .and_then(power::millivolts);
+            ports.sample_input(Instant::now(), bus_mv);
             measured.set(Measured {
-                bus_mv: adc
-                    .blocking_read(&mut channels[5])
-                    .ok()
-                    .and_then(power::millivolts),
+                bus_mv,
                 thermistor_adc: [
                     adc.blocking_read(&mut channels[6]).ok(),
                     adc.blocking_read(&mut channels[7]).ok(),
@@ -369,9 +381,14 @@ async fn main(_spawner: Spawner) {
         let mut oled = oled::Oled::new();
         let mut links_due = 0;
         let mut reclaim_due = 0;
+        let mut state_due = Instant::MIN;
+        let mut drops_due = Instant::MIN;
+        // The last values logged.
+        let (mut inputs_logged, mut pd_status_logged) = (None, None);
+        let mut pdos_logged = [0; 7];
         loop {
             if update.get() {
-                defmt::info!("entering the bootloader");
+                log!(Info, "entering the bootloader for an update");
                 // Give the control status stage time to complete before disconnecting.
                 Timer::after_millis(100).await;
                 let mut io = io.lock().await;
@@ -389,6 +406,17 @@ async fn main(_spawner: Spawner) {
             if hub_readable && Instant::now().as_millis() >= links_due {
                 ports.links(hublink::links(&io).await);
                 links_due = Instant::now().as_millis() + 500;
+            }
+            if Instant::now() >= drops_due {
+                log::report_drops();
+                drops_due = Instant::now() + Duration::from_millis(500);
+            }
+            if hub_readable
+                && Instant::now() >= state_due
+                && let Some(wanted) = wanted.take()
+            {
+                hublink::log_state(&io, wanted).await;
+                state_due = Instant::now() + hublink::APART;
             }
             next.bus_mv = readings.bus_mv;
             next.thermistor_adc = readings.thermistor_adc;
@@ -487,20 +515,77 @@ async fn main(_spawner: Spawner) {
                 iasis_pd::power::capacity(allocation.stage_mw)
             };
             next.host_limit_ma = allocation.tier.map_or(0, |tier| tier.upper_ma);
-            if next.supply != published.supply {
-                defmt::info!(
-                    "target supply {} with {=u32} mW for charging",
-                    next.supply,
-                    next.charging_budget_mw
-                );
-            }
             ports.grant(
                 next.supply,
                 allocation.shares,
                 input_mv,
                 board.brick.unconstrained,
             );
+            let pd_status = board.brick.pd_status;
+            let asked = board.brick.asked.take();
             drop(guard);
+            // Format entries once the bus is free.
+            if inputs != inputs_logged {
+                inputs_logged = inputs;
+                match inputs {
+                    Some(inputs) => log!(Info, "TCA6408A inputs {:#04x}", inputs.0),
+                    None => log!(Warning, "TCA6408A inputs unreadable"),
+                }
+            }
+            if pd_status != pd_status_logged {
+                pd_status_logged = pd_status;
+                if let Some(status) = pd_status {
+                    log!(Info, "CH224Q PD status {status:#04x}");
+                }
+            }
+            let pdos = next.brick_source_pdos;
+            if pdos != pdos_logged && pdos != [0; 7] {
+                pdos_logged = pdos;
+                log!(Info, "charger PDOs {}", Pdos(&pdos));
+            }
+            if let Some((selector, mv)) = asked {
+                let volts = Milli(mv);
+                log!(Info, "CH224Q request {selector:#04x}, input {volts} V");
+            }
+            if (next.supply, next.host_limit_ma) != (published.supply, published.host_limit_ma) {
+                log!(
+                    Info,
+                    "target supply: {}, {} W for charging, host current limit {} A",
+                    next.supply,
+                    Milli(next.charging_budget_mw),
+                    Milli(next.host_limit_ma.into())
+                );
+            }
+            if next.host_allowance_ma != published.host_allowance_ma {
+                log!(Info, "host Rp: {}", HostRp(next.host_allowance_ma));
+            }
+            if next.host_limiter_fault != published.host_limiter_fault {
+                log!(
+                    Info,
+                    "host eFuse fault pin {}, {} assertions since boot",
+                    if next.host_limiter_fault {
+                        "asserted"
+                    } else {
+                        "clear"
+                    },
+                    next.host_limiter_assertions
+                );
+            }
+            if next.brick_input_fault != published.brick_input_fault {
+                log!(
+                    Warning,
+                    "charging input fault flag {}",
+                    if next.brick_input_fault {
+                        "set"
+                    } else {
+                        "cleared"
+                    }
+                );
+            }
+            let lost_brick = published.supply == Supply::Brick && next.supply != Supply::Brick;
+            if lost_brick || (next.brick_input_fault && !published.brick_input_fault) {
+                ports.capture_input();
+            }
             next.uptime_ms = Instant::now().as_millis();
             oled.tick(&io, &next, &button, next.uptime_ms).await;
             next.i2c_root_fault |= io.lock().await.bus.faulted();
@@ -508,7 +593,13 @@ async fn main(_spawner: Spawner) {
             let now = Instant::now().as_millis();
             let host = session.active(now);
             if host.map(|host| host.id) != next.host.map(|host| host.id) {
-                defmt::info!("host session {=?}", host.map(|host| host.id));
+                match host {
+                    Some(_) => {
+                        log!(Info, "host session started");
+                        run.log(false);
+                    }
+                    None => log!(Info, "host session ended"),
+                }
             }
             next.host = host;
             ports.host(None, next.host.is_some(), now);
@@ -518,11 +609,13 @@ async fn main(_spawner: Spawner) {
             for event in events {
                 match event {
                     iasis_firmware::button::Event::Decision(decision) => {
-                        defmt::info!("erase arm {}", decision);
+                        let mask = PortMask(decision.arm().ports);
+                        log!(Info, "erase of {mask} {decision}");
                         next.restore_decision = Some(decision);
                     }
                     iasis_firmware::button::Event::Action(event) => {
-                        defmt::info!("button {} on ports {=u8:#07b}", event.gesture, event.ports);
+                        let mask = PortMask(event.ports);
+                        log!(Info, "button: {} on {mask}", event.gesture);
                         let action = match event.gesture {
                             protocol::Gesture::Dfu => Some(protocol::PortAction::Dfu),
                             protocol::Gesture::Reboot => Some(protocol::PortAction::Reboot),
@@ -581,7 +674,7 @@ async fn main(_spawner: Spawner) {
         }
     };
     join(
-        join3(measure, presses, announce),
+        join4(measure, presses, announce, ports.log_captures()),
         join5(
             guard,
             upstream::run(&io, &upstream),
@@ -593,12 +686,102 @@ async fn main(_spawner: Spawner) {
     .await;
 }
 
-defmt::timestamp!("{=u64:us}", Instant::now().as_micros());
+/// What started this run. It's repeated for each host session, in case the ring has dropped
+/// it, but only its first copy counts as a failure.
+struct Run {
+    info: Info,
+    reset_reason: u32,
+    watchdog_reason: u8,
+    retained: bool,
+    stopped: Option<board::Stopped>,
+}
+
+impl Run {
+    /// A chip reset clears WATCHDOG_REASON. After any other reset, CHIP_RESET is out of date.
+    fn chip_reset(&self) -> Option<embassy_rp::pac::powman::regs::ChipReset> {
+        (self.watchdog_reason == 0)
+            .then_some(embassy_rp::pac::powman::regs::ChipReset(self.reset_reason))
+    }
+
+    fn log(&self, first: bool) {
+        let [major, minor, patch] = self.info.firmware;
+        let hung = self
+            .chip_reset()
+            .is_some_and(|reset| reset.had_watchdog_reset_powman_async());
+        let cause = match self.chip_reset() {
+            _ if self.retained => "update",
+            _ if self.stopped.is_some() => "panic or HardFault",
+            _ if hung => "watchdog timeout",
+            Some(reset) if reset.had_por() => "power on",
+            Some(reset) if reset.had_bor() => "brownout",
+            // The power-on supervisor also pulls RUN low.
+            Some(reset) if reset.had_run_low() => "power on or RESET button",
+            _ => "unknown",
+        };
+        log!(
+            Info,
+            "IasisOS {major}.{minor}.{patch}+{}{} {}, reset cause: {cause} (CHIP_RESET \
+             {:#010x}, WATCHDOG_REASON {})",
+            self.info.build,
+            if self.info.debug_assertions {
+                " debug"
+            } else {
+                ""
+            },
+            if first { "started" } else { "running" },
+            self.reset_reason,
+            self.watchdog_reason,
+        );
+        let level = if first {
+            LogLevel::Error
+        } else {
+            LogLevel::Info
+        };
+        if let Some(stopped) = self.stopped {
+            log::write(
+                level,
+                log::HUB,
+                format_args!(
+                    "previous run of build {:08x} {} after {} s",
+                    stopped.build,
+                    Cause(stopped.cause),
+                    stopped.uptime_s
+                ),
+            );
+        } else if hung {
+            log::write(
+                level,
+                log::HUB,
+                format_args!(
+                    "previous run hung at an unknown location until the watchdog reset it"
+                ),
+            );
+        }
+    }
+}
+
+struct Cause(board::Cause);
+
+impl fmt::Display for Cause {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            board::Cause::Panic(Some((file, line))) => {
+                write!(f, "panicked at {}:{line}", history::source(file))
+            }
+            board::Cause::Panic(None) => f.write_str("panicked at an unknown line"),
+            board::Cause::Fault { pc, cfsr } => {
+                write!(f, "hit a HardFault at {pc:#010x}, CFSR {cfsr:#010x}")
+            }
+        }
+    }
+}
 
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
-    if let Some(at) = info.location() {
-        defmt::error!("panic at {=str}:{=u32}", at.file(), at.line());
-    }
-    board::panic_reset()
+    board::panicked(info.location())
+}
+
+#[cortex_m_rt::exception(trampoline = true)]
+unsafe fn HardFault(frame: &cortex_m_rt::ExceptionFrame) -> ! {
+    board::faulted(frame.pc())
 }
