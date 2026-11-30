@@ -197,6 +197,16 @@ final class AgentModel {
         }
     }
 
+    func saveReport(to file: URL) {
+        Task {
+            do {
+                try await Data(agent.report().utf8).write(to: file, options: .atomic)
+            } catch {
+                report(error)
+            }
+        }
+    }
+
     @discardableResult
     func send(_ request: AgentRequest) async -> Bool {
         do {

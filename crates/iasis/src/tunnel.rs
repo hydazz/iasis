@@ -29,6 +29,7 @@ use nusb::{DeviceInfo, descriptors::ConfigurationDescriptor};
 use crate::{
     host::Work,
     identity::{AppleDevice, AppleMode, Identity, IdentitySource},
+    logging::hub_port,
     topology::{self, Attachment, Snapshot, Speed, UsbDevice},
     watch::Watch,
 };
@@ -272,7 +273,8 @@ impl Tunnel {
             };
             let problem = result.err().map(|error| format!("{error:#}"));
             if let Some(problem) = problem.as_ref().filter(|_| problem != reported) {
-                log::warn!("Port {} Debug USB: {problem}", self.port.number());
+                let port = hub_port(self.work.hub, self.port);
+                log::warn!("{port}: Debug USB tunnel: {problem}");
             }
             reported = problem;
             let until = Instant::now() + wait;
@@ -312,8 +314,8 @@ impl Tunnel {
         let session = Arc::new(self.session(&device, control.is_some()));
         let model = session.device.apple.as_ref().and_then(|a| a.model.clone());
         log::info!(
-            "Port {}: {} running behind Debug USB",
-            self.port.number(),
+            "{}: {} running behind Debug USB",
+            hub_port(self.work.hub, self.port),
             model.as_deref().unwrap_or("a Mac")
         );
         self.publish(Some(session.clone()));
@@ -514,7 +516,7 @@ mod tests {
 
     #[test]
     fn a_tunnelled_mac_names_the_port_while_its_debug_usb_enumeration_lasts() {
-        let tunnels = Tunnels::new(Arc::default(), Arc::new(Work::new(Arc::default())));
+        let tunnels = Tunnels::new(Arc::default(), Arc::new(Work::new(1, Arc::default())));
         let port = Port::ALL[1];
         let debug = debug_usb(41);
         let mut device = debug.clone();

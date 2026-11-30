@@ -97,6 +97,8 @@ pub enum Request {
     Diagnostics {
         hub: String,
     },
+    /// Current hub state and recent host and firmware events as plain text.
+    Report,
 }
 
 impl Request {
@@ -123,6 +125,8 @@ pub enum Reply {
     /// The supervision identity as a PKCS #12 archive, in base64.
     Supervision(String),
     Diagnostics(Box<Diagnostics>),
+    /// The report's text, which can be more than 10 MB.
+    Report(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -426,6 +430,15 @@ pub enum Operation {
     Revive,
 }
 
+impl std::fmt::Display for Operation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Restore => "restore",
+            Self::Revive => "revive",
+        })
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Progress {
     pub name: String,
@@ -525,25 +538,35 @@ pub struct SystemVersion {
     pub build: String,
 }
 
+impl std::fmt::Display for StepKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Restore => "Restore",
+            Self::Revive => "Revive",
+            Self::SetRegion => "Set region",
+            Self::Activate => "Activate",
+            Self::RequestEnrollment => "Request enrollment",
+        })
+    }
+}
+
+impl std::fmt::Display for StepState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Pending => "pending",
+            Self::Active => "in progress",
+            Self::Complete => "complete",
+            Self::Failed => "failed",
+            Self::Unconfirmed => "unconfirmed",
+            Self::OnDevice => "continue on device",
+            Self::Skipped => "skipped",
+        })
+    }
+}
+
 impl std::fmt::Display for OperationStep {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let name = match self.kind {
-            StepKind::Restore => "Restore",
-            StepKind::Revive => "Revive",
-            StepKind::SetRegion => "Set region",
-            StepKind::Activate => "Activate",
-            StepKind::RequestEnrollment => "Request enrollment",
-        };
-        let state = match self.state {
-            StepState::Pending => "pending",
-            StepState::Active => "in progress",
-            StepState::Complete => "complete",
-            StepState::Failed => "failed",
-            StepState::Unconfirmed => "unconfirmed",
-            StepState::OnDevice => "continue on device",
-            StepState::Skipped => "skipped",
-        };
-        write!(f, "{name}: {state}")?;
+        write!(f, "{}: {}", self.kind, self.state)?;
         if let Some(os) = &self.system {
             write!(f, " · {} {} ({})", os.os, os.version, os.build)?;
         }
@@ -693,6 +716,19 @@ pub enum Speed {
     High,
     Super,
     SuperPlus,
+}
+
+impl std::fmt::Display for Speed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Unknown => "unknown speed",
+            Self::Low => "Low Speed",
+            Self::Full => "Full Speed",
+            Self::High => "High Speed",
+            Self::Super => "SuperSpeed",
+            Self::SuperPlus => "SuperSpeed+",
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -19,16 +19,17 @@ use iasis_protocol::{
     HostReport, HostSession, IDENTIFY_MS, Observed, PORT_COUNT, Port, PortAction, PortCommand,
     PortReport, PortStatus, RestoreAccess, RestoreArm, RestorePhase, RestoreStatus, Status, Usb,
 };
-use nusb::{DeviceInfo, transfer::TransferError};
+use nusb::transfer::TransferError;
 
 use crate::{
-    Error, Events, Hub, dfu,
+    Error, Events, Hub, STALLED, dfu, history,
     identity::{AppleDevice, models::Models},
     inventory::Inventory,
     job::{PortSlot, PortSlots},
+    logging::hub_port,
     post_restore::Trusted,
     restore::Operation,
-    topology::{self, Attachment, Snapshot, UsbDevice},
+    topology::{self, Attachment, Functions, Snapshot, UsbDevice},
     watch::Watch,
 };
 
@@ -38,6 +39,8 @@ const REPORT_GAP: Duration = Duration::from_millis(100);
 /// Poll measurements as well as changes that missed their interrupt.
 const HEALTH: Duration = Duration::from_secs(1);
 const COALESCE: Duration = Duration::from_millis(20);
+/// Read the hub's log at most this often, however fast its status changes.
+const LOG_GAP: Duration = Duration::from_millis(100);
 /// Abandon a persistently unreachable session before its lease expires.
 const UNREACHABLE: Duration = Duration::from_secs(2);
 const PLACE_RETRY: Duration = Duration::from_secs(1);
@@ -52,6 +55,7 @@ const DEBUG_USB_ONLY: [u16; 10] = [
 
 /// Port jobs and image downloads survive a lost hub session.
 pub(crate) struct Work {
+    pub hub: u64,
     pub ports: PortSlots,
     jobs: Mutex<[Option<PortJob>; PORT_COUNT]>,
     awaiting: Mutex<[Option<Awaiting>; PORT_COUNT]>,
@@ -87,8 +91,9 @@ impl Drop for Tunnelled {
 }
 
 impl Work {
-    pub(crate) fn new(changes: Arc<Watch>) -> Self {
+    pub(crate) fn new(hub: u64, changes: Arc<Watch>) -> Self {
         Self {
+            hub,
             ports: PortSlots::default(),
             jobs: Mutex::default(),
             awaiting: Mutex::default(),
@@ -110,8 +115,8 @@ impl Work {
             while self.tunnelled[port.index()].load(Ordering::SeqCst) {
                 if Instant::now() >= deadline {
                     log::warn!(
-                        "Port {} still has a device on the Debug USB tunnel",
-                        port.number()
+                        "{}: the Debug USB tunnel still has the device",
+                        hub_port(self.hub, port)
                     );
                     break;
                 }
@@ -363,19 +368,60 @@ fn presentable(
 }
 
 enum Unsent {
+    /// A stall. The hub stalls reports that aren't from its current session.
     Refused,
     Unreachable(anyhow::Error),
+}
+
+fn refused() -> anyhow::Error {
+    anyhow!("The host session report {STALLED}")
 }
 
 #[derive(Default)]
 struct View {
     observer: Observer,
+    /// The devices last logged for each port.
+    listed: [Vec<String>; PORT_COUNT],
+    unmapped: Option<String>,
     access: [RestoreAccess; PORT_COUNT],
     /// A fall in hub uptime identifies a restart.
     uptime_ms: u64,
     sample: Option<(Status, Snapshot)>,
     /// Remember which attachments have already been asked to enable Debug USB.
     presented: [Option<u32>; PORT_COUNT],
+}
+
+impl View {
+    /// Log changes to the devices matched to each port. If the ports can't be found, their
+    /// devices haven't necessarily gone.
+    fn log_usb(&mut self, hub: u64, snapshot: &Snapshot) {
+        if self.unmapped != snapshot.unmapped {
+            self.unmapped = snapshot.unmapped.clone();
+            match &self.unmapped {
+                Some(error) => {
+                    log::warn!("Hub {hub:016x}: can't match USB devices to ports: {error}");
+                }
+                None => log::info!("Hub {hub:016x}: USB devices matched to ports again"),
+            }
+        }
+        if self.unmapped.is_some() {
+            return;
+        }
+        for (slot, before) in snapshot.ports.iter().zip(&mut self.listed) {
+            let now: Vec<_> = slot.devices.iter().map(UsbDevice::to_string).collect();
+            if now == *before {
+                continue;
+            }
+            let port = hub_port(hub, slot.port);
+            if now.is_empty() {
+                log::info!("{port}: no matching USB device");
+            }
+            for device in &now {
+                log::info!("{port}: USB device {device}");
+            }
+            *before = now;
+        }
+    }
 }
 
 /// Identification timeouts need a refresh even if the hub hasn't changed.
@@ -562,8 +608,10 @@ impl Shared {
 
     /// On a mapping failure, clear the old identities before the next report.
     fn unplaced(&self, error: &topology::Error) -> Snapshot {
-        log::warn!("Hub {:016x}: {error}", self.hub.serial());
-        Snapshot::vacant(self.hub.topology())
+        Snapshot {
+            unmapped: Some(error.to_string()),
+            ..Snapshot::vacant(self.hub.topology())
+        }
     }
 
     fn refresh(&self, read: Option<Status>, placed: Option<Snapshot>) -> Result<()> {
@@ -587,6 +635,9 @@ impl Shared {
             bail!("the hub restarted");
         }
         view.uptime_ms = status.uptime_ms;
+        if usb_moved {
+            view.log_usb(self.hub.serial(), &snapshot);
+        }
         let now = Instant::now();
         let mut reboot_ended = false;
         for (port, slot) in Port::ALL
@@ -654,7 +705,7 @@ impl Shared {
         self.failure
             .lock()
             .unwrap()
-            .get_or_insert(format!("{error:#}"));
+            .get_or_insert_with(|| format!("{error:#}"));
         self.alive.store(false, Ordering::Relaxed);
         self.stop.store(true, Ordering::Relaxed);
         self.changes.changed();
@@ -669,6 +720,7 @@ impl Shared {
     /// enumeration or a slow client.
     fn report(&self) {
         let mut reached = Instant::now();
+        let mut missed = None;
         let mut sent = reached;
         let mut seen = self.changes.count();
         while !self.stop.load(Ordering::Relaxed) {
@@ -681,14 +733,31 @@ impl Shared {
                 self.work.unreported.store(false, Ordering::Relaxed);
                 sent = now;
                 match self.send() {
-                    Ok(()) => reached = now,
+                    Ok(()) => {
+                        reached = now;
+                        if let Some(since) = missed.take() {
+                            log::info!(
+                                "Hub {:016x}: session reports work again after {:.3} s",
+                                self.hub.serial(),
+                                Instant::elapsed(&since).as_secs_f64()
+                            );
+                        }
+                    }
                     Err(Unsent::Refused) => {
-                        return self.fail(anyhow!("The hub released the host session"));
+                        return self.fail(refused());
                     }
-                    Err(Unsent::Unreachable(error)) if reached.elapsed() >= UNREACHABLE => {
-                        return self.fail(error.context("the hub stopped answering"));
+                    Err(Unsent::Unreachable(error)) => {
+                        if missed.replace(missed.unwrap_or(now)).is_none() {
+                            log::warn!(
+                                "Hub {:016x}: session report failed: {error:#}",
+                                self.hub.serial()
+                            );
+                        }
+                        if reached.elapsed() >= UNREACHABLE {
+                            return self.fail(error.context("session reports kept failing"));
+                        }
+                        self.unreported.store(true, Ordering::Relaxed);
                     }
-                    Err(Unsent::Unreachable(_)) => self.unreported.store(true, Ordering::Relaxed),
                 }
             }
             let mut until = sent + HEARTBEAT;
@@ -755,6 +824,7 @@ impl Shared {
     /// Read changes on interrupt and fall back to polling every [`HEALTH`].
     fn follow(&self, mut events: Option<Events>) {
         let mut read = Instant::now();
+        let mut logged = read;
         let mut attached = None;
         while !self.stop.load(Ordering::Relaxed) {
             if let Some(early) = COALESCE.checked_sub(read.elapsed()) {
@@ -775,6 +845,14 @@ impl Shared {
                 return;
             }
             read = Instant::now();
+            if logged.elapsed() >= LOG_GAP {
+                history::follow(&self.hub);
+                logged = Instant::now();
+                // Both requests can time out.
+                if self.stop.load(Ordering::Relaxed) {
+                    return;
+                }
+            }
             let Ok(status) = self.hub.status() else {
                 continue;
             };
@@ -979,16 +1057,13 @@ pub struct Link {
 }
 
 impl Link {
-    /// Claim the management interface and start the exclusive host session.
+    /// Start the exclusive host session on a claimed hub.
     pub(crate) fn open(
-        device: &DeviceInfo,
+        hub: Hub,
         work: Arc<Work>,
         models: Arc<Models>,
         inventory: Arc<Inventory>,
     ) -> Result<Self> {
-        let hub = Hub::open(device).context(
-            "Couldn't claim the hub's management interface. Check for another running agent.",
-        )?;
         let session = (RandomState::new().hash_one(hub.serial()) as u32).max(1);
         let shared = Arc::new(Shared {
             hub,
@@ -1032,7 +1107,9 @@ impl Link {
         match shared.send() {
             Ok(()) => {}
             Err(Unsent::Refused) => {
-                bail!("The hub already has a host session. Check for another running agent.")
+                bail!(
+                    "The first host session report {STALLED}. The hub may have another session. Check for another running agent."
+                )
             }
             Err(Unsent::Unreachable(error)) => return Err(error),
         }
@@ -1092,6 +1169,12 @@ impl Link {
         )
     }
 
+    pub(crate) fn functions(&self) -> Option<Functions> {
+        let view = self.shared.view.lock().unwrap();
+        let (_, snapshot) = view.sample.as_ref()?;
+        Some(snapshot.functions.clone())
+    }
+
     #[cfg(unix)]
     pub(crate) fn sharing_targets(&self) -> Vec<(Port, Medium)> {
         let view = self.shared.view.lock().unwrap();
@@ -1136,8 +1219,7 @@ impl Link {
             match self.shared.send() {
                 Ok(()) => return Ok(()),
                 Err(Unsent::Refused) => {
-                    self.shared
-                        .fail(anyhow!("The hub released the host session"));
+                    self.shared.fail(refused());
                 }
                 Err(Unsent::Unreachable(error)) if started.elapsed() >= UNREACHABLE => {
                     return Err(error);
@@ -1304,6 +1386,21 @@ impl Link {
         generation: u32,
         action: PortAction,
     ) -> Result<CommandResult> {
+        let result = self.run_command(port, generation, action);
+        let port = hub_port(self.hub().serial(), port);
+        match &result {
+            Ok(result) => log::info!("{port}: {action} command: {result}"),
+            Err(error) => log::warn!("{port}: {action} command: {error:#}"),
+        }
+        result
+    }
+
+    fn run_command(
+        &self,
+        port: Port,
+        generation: u32,
+        action: PortAction,
+    ) -> Result<CommandResult> {
         let hub = self.hub();
         // Power commands address the physical port. Device commands bind to an attachment.
         let attachment = !matches!(action, PortAction::Enable | PortAction::Disable);
@@ -1367,7 +1464,7 @@ impl Link {
         self.shared
             .hub
             .host_control(HostControl::Arm(arm))
-            .context("The hub rejected the erase confirmation request")?;
+            .context("The erase confirmation request failed")?;
         Ok(arm)
     }
 }
@@ -1409,6 +1506,8 @@ mod tests {
 
     fn snapshot() -> Snapshot {
         Snapshot {
+            functions: Default::default(),
+            unmapped: None,
             upstream_mbps: None,
             hub: Topology {
                 bus: "1".into(),
@@ -1462,6 +1561,7 @@ mod tests {
 
     fn reported(after: restorekit::PostRestoreAction, now: Instant) -> PortSlot {
         let run = crate::job::Run::restore(
+            1,
             iasis_api::Target {
                 port: Port::ALL[0],
                 generation: 29,
@@ -1480,9 +1580,10 @@ mod tests {
 
     #[test]
     fn each_hub_counts_down_to_its_last_active_restore() {
-        let work = Work::new(Default::default());
+        let work = Work::new(1, Default::default());
         let start = |hub: &Work, port: Port| {
             let run = crate::job::Run::restore(
+                hub.hub,
                 iasis_api::Target {
                     port,
                     generation: 1,
@@ -1501,7 +1602,7 @@ mod tests {
         let predict = |run: &crate::job::Run, finish| {
             run.progress(&iasis_api::Progress::default(), Some(at(finish)));
         };
-        let other_hub = Work::new(Default::default());
+        let other_hub = Work::new(2, Default::default());
         let other = start(&other_hub, Port::ALL[0]);
         predict(&other, 2_000);
         let first = start(&work, Port::ALL[0]);
@@ -1634,6 +1735,7 @@ mod tests {
 
         let mut failed = reported(restorekit::PostRestoreAction::Shutdown, now);
         let run = crate::job::Run::setup(
+            1,
             iasis_api::Target {
                 port,
                 generation: 29,

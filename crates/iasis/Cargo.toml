@@ -11,7 +11,7 @@ publish.workspace = true
 [dependencies]
 anyhow = "1"
 base64 = "0.23"
-chrono = { workspace = true, features = ["now"] }
+chrono = { workspace = true, features = ["clock"] }
 clap = { version = "4.6", features = ["derive"] }
 ctrlc = { version = "3.5", features = ["termination"] }
 futures-core = "0.3"
@@ -47,6 +47,9 @@ thiserror = "2"
 zeroize = "1"
 zip = { version = "9.1.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
+[dev-dependencies]
+iasis-firmware = { path = "../firmware" }
+
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.32", features = [
   "fs",
@@ -70,6 +73,7 @@ system-configuration = "0.8"
 uds_windows = "1.2"
 windows-service = "0.8"
 windows-sys = { version = "0.61", features = [
+  "Wdk_System_SystemServices",
   "Win32_Devices_DeviceAndDriverInstallation",
   "Win32_Devices_Properties",
   "Win32_Foundation",
@@ -78,6 +82,7 @@ windows-sys = { version = "0.61", features = [
   "Win32_System_EventLog",
   "Win32_System_IO",
   "Win32_System_Ioctl",
+  "Win32_System_SystemInformation",
   "Win32_System_Threading",
 ] }
 
