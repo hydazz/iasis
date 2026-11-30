@@ -170,8 +170,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Use the GNU Rust host
-        run: rustup set default-host x86_64-pc-windows-gnu
+      - name: Use the LLVM-MinGW Rust host
+        run: rustup set default-host x86_64-pc-windows-gnullvm
 
       - name: Setup Mise
         uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
@@ -185,7 +185,7 @@ jobs:
       - name: Setup MSYS2
         uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
         with:
-          msystem: MINGW64
+          msystem: CLANG64
           release: false
           update: true
           path-type: inherit

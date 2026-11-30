@@ -68,14 +68,14 @@ Allow room for an extracted image per active restore. Logs are in the cache unde
 
 ## Build
 
-Install [mise](https://mise.jdx.dev/). On macOS install the Xcode command line tools first. On Windows, set the Rust host with `rustup set default-host x86_64-pc-windows-gnu` before installing the toolchain.
+Install [mise](https://mise.jdx.dev/). On macOS install the Xcode command line tools first. On Windows, set the Rust host with `rustup set default-host x86_64-pc-windows-gnullvm` before installing the toolchain.
 
 ```sh
 mise bootstrap packages apply
 mise install
 ```
 
-On Windows, run `mise run bootstrap` to install the MinGW packages, then build in the MSYS2 MINGW64 shell. From the repo root:
+On Windows, run `mise run bootstrap` to install the CLANG64 build tools, then build in the MSYS2 CLANG64 shell. From the repo root:
 
 ```sh
 mise run host:build
