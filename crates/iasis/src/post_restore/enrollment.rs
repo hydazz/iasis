@@ -61,7 +61,10 @@ impl MobileConfig {
             code != RECEIVE_TIMEOUT,
             Unconfirmed("The device did not respond to the management check.")
         );
-        ensure!(code == 0, "the device did not acknowledge {kind} ({code})");
+        ensure!(
+            code == 0,
+            "no readable reply to {kind} (property list service error {code})"
+        );
         let response: Dictionary = reply
             .xml()
             .and_then(|xml| Ok(plist::from_bytes(&xml)?))

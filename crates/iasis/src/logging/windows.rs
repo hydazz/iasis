@@ -7,8 +7,6 @@ use windows_sys::Win32::{
     },
 };
 
-use super::category;
-
 /// The installer registers a Windows event source with a message file for plain text.
 pub(super) struct System {
     source: HANDLE,
@@ -41,7 +39,7 @@ impl Log for System {
             Level::Warn => EVENTLOG_WARNING_TYPE,
             _ => EVENTLOG_INFORMATION_TYPE,
         };
-        let text: Vec<u16> = format!("{}: {}", category(record), record.args())
+        let text: Vec<u16> = format!("{}: {}", record.target(), record.args())
             .encode_utf16()
             .chain([0])
             .collect();

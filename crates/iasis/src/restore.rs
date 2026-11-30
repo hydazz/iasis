@@ -14,10 +14,14 @@ use std::{
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{DateTime, SubsecRound, TimeDelta, Utc};
 use iasis_protocol::AppleMode;
+use log::Level;
 use restorekit::PostRestoreAction;
 
 use crate::{
-    identity::models::DeviceModel, native::Record, supervision::Supervision, watch::Watch,
+    identity::{mode_name, models::DeviceModel},
+    native::Record,
+    supervision::Supervision,
+    watch::Watch,
 };
 use serde::{Deserialize, Serialize};
 
@@ -376,7 +380,8 @@ impl RestoreEngine {
         );
         ensure!(
             Self::starts_from(mode),
-            "The device is in {mode:?}. Put it in DFU or recovery to start a restore."
+            "The device is in {} mode. Put it in DFU or recovery to start a restore.",
+            mode_name(mode)
         );
         ipsw.check_unchanged()?;
         fs::create_dir_all(&self.scratch).context("creating the restore scratch directory")?;
@@ -403,6 +408,12 @@ impl RestoreEngine {
             message: String::new(),
             exit_code: None,
         }));
+        log::info!(
+            "{ecid:016x}: starting the {operation} from {} with {} ({})",
+            mode_name(mode),
+            ipsw.product_version,
+            ipsw.build_version
+        );
         let worker = Worker(status.clone());
         let (active, changes) = (self.active.clone(), self.changes.clone());
         let history = self.history.clone();
@@ -412,7 +423,14 @@ impl RestoreEngine {
                 let _awake = crate::awake::hold(&format!("{operation:?} of {ecid:016x}"));
                 let (state, message) = run_worker(command, &status, &changes, &history, timing)
                     .unwrap_or_else(|error| (RestoreState::Failed, format!("{error:#}")));
-                log::info!("{ecid:016x}: {message}");
+                let (level, outcome) = match state {
+                    RestoreState::RestoreReported => (Level::Info, "reported success"),
+                    // The operation's own failure is an error if it isn't retried.
+                    RestoreState::TransportLost => (Level::Warn, "failed and can be retried"),
+                    RestoreState::Unconfirmed => (Level::Error, "has no confirmed result"),
+                    _ => (Level::Error, "failed"),
+                };
+                log::log!(level, "{ecid:016x}: {operation} {outcome}: {message}");
                 // Release the ECID and scratch directory before publishing the result.
                 drop(directory);
                 active.lock().unwrap().remove(&ecid);
@@ -519,8 +537,13 @@ fn run_worker(
                 summary,
             )
         }
-        _ => {
-            log::warn!("{ecid:016x}: restore process exited without a result ({exit})");
+        ended => {
+            // A worker can still fail after it reports success.
+            let when = match ended {
+                Some((Record::Finished, _)) => "after it reported success",
+                _ => "without a result",
+            };
+            log::warn!("{ecid:016x}: the worker ended {when} ({exit})");
             (
                 RestoreState::Unconfirmed,
                 "The restore process ended without a confirmed result. Check the device before trying again."
@@ -577,15 +600,19 @@ fn follow_records(
                     None
                 }
             }
-            Record::DeviceOperation { code } => {
+            Record::DeviceOperation { code, name } => {
                 if last_operation == Some(code) {
                     continue;
                 }
+                log::info!("{ecid:016x}: device operation {code}: {name}");
                 last_operation = Some(code);
                 estimate.device_operation(code, now)
             }
-            Record::Obliteration { status, detail } => {
-                log::info!("{ecid:016x}: obliteration {status}: {detail}");
+            Record::Obliteration { status, mut detail } => {
+                if detail.is_empty() {
+                    detail = "the device didn't report it".into();
+                }
+                log::info!("{ecid:016x}: effaceable storage erase {status}: {detail}");
                 continue;
             }
             Record::Finished | Record::Failed { .. } => {
@@ -640,6 +667,8 @@ fn log_lines(input: impl Read, ecid: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use crate::{history::tests::ECID, logging::tests::Seen};
     use std::io::Write;
     use std::time::Duration;
     #[cfg(unix)]
@@ -1048,7 +1077,7 @@ printf '%s\n' '{FINISHED}'
             exit_code: None,
         });
         let records = br#"{"record":"step","step":3,"name":"verifying filesystem","progress":1.0}
-{"record":"device_operation","code":25}"#;
+{"record":"device_operation","code":25,"name":"modifying persistent boot-args"}"#;
         let before = Utc::now().timestamp();
         follow_records(
             &records[..],
@@ -1074,7 +1103,7 @@ printf '%s\n' '{FINISHED}'
             &format!(
                 r#"
 printf '%s\n' '{{"record":"step","step":2,"name":"uploading filesystem","progress":0.5}}' '{{"record":"step","step":7,"name":"uploading image","progress":1.0}}'
-echo '{{"record":"device_operation","code":25}}'
+echo '{{"record":"device_operation","code":25,"name":"modifying persistent boot-args"}}'
 case "$1" in
     confirmed) echo '{FINISHED}' ;;
     diagnostic) echo '{FINISHED}' >&2 ;;
@@ -1144,6 +1173,68 @@ esac
                 expected == RestoreState::RestoreReported,
                 "{arg}"
             );
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_workers_lines_are_logged_unchanged_and_its_records_when_they_change() {
+        let seen = Seen::install();
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("image.ipsw");
+        archive(&path, Some(MANIFEST));
+        let program = executable(
+            temp.path(),
+            r#"
+printf '%s\n' \
+    'error: Could not read data (-256). Aborting.' \
+    'Found serial number FVFXJ0ABCDEF' >&2
+printf '%s\n' \
+    '{"record":"step","step":8,"name":"streaming filesystem","progress":0.25}' \
+    '{"record":"device_operation","code":25,"name":"modifying persistent boot-args"}' \
+    '{"record":"device_operation","code":25,"name":"modifying persistent boot-args"}' \
+    '{"record":"obliteration","status":"unconfirmed","detail":""}' \
+    'not a record' \
+    '{"record":"failed","summary":"Disk Failure","tail":"Disk Failure","retryable":false}'
+exit 1
+"#,
+        );
+        let engine = native(program, temp.path().join("scratch"));
+        let job = finish(
+            &engine
+                .start(
+                    &PreparedIpsw::open(&path).unwrap(),
+                    engine.timing(Some((1, 1)), Operation::Restore, true, Instant::now()),
+                    ECID,
+                    AppleMode::Dfu,
+                    PostRestoreAction::Reboot,
+                )
+                .unwrap(),
+        );
+        assert_eq!(job.state, RestoreState::Failed);
+
+        let expected = [
+            "INFO starting the restore from DFU with 26.0 (25A354)",
+            "ERROR Could not read data (-256). Aborting.",
+            "INFO Found serial number FVFXJ0ABCDEF",
+            "INFO device operation 25: modifying persistent boot-args",
+            "INFO effaceable storage erase unconfirmed: the device didn't report it",
+            r#"WARN unreadable worker record "not a record": "#,
+            "ERROR restore failed: Disk Failure",
+        ];
+        // The worker's lines are read on their own thread.
+        let logged = || seen.mentioning(&format!(" iasis::restore {ECID:016x}: "));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while logged().len() < expected.len() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        let logged = logged();
+        assert_eq!(logged.len(), expected.len(), "{logged:#?}");
+        for text in expected {
+            let (level, text) = text.split_once(' ').unwrap();
+            let text = format!("{level} iasis::restore {ECID:016x}: {text}");
+            let found = logged.iter().any(|line| line.starts_with(&text));
+            assert!(found, "{text}: {logged:#?}");
         }
     }
 

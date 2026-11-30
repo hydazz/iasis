@@ -16,6 +16,8 @@ nonisolated protocol AgentService: Sendable {
     /// Returns a base64-encoded, password-protected PKCS #12 archive.
     func exportSupervision(password: String) async throws -> String
 
+    func report() async throws -> String
+
     /// Reports cumulative bytes sent. The agent validates the archive before returning.
     func importImage(_ file: URL, progress: @escaping @Sendable (Int64) -> Void) async throws
 }
@@ -84,6 +86,13 @@ nonisolated struct AgentClient: AgentService {
             throw AgentError.unavailable
         }
         return archive
+    }
+
+    func report() async throws -> String {
+        guard case let .report(report) = try await answer(to: .report) else {
+            throw AgentError.unavailable
+        }
+        return report
     }
 
     func importImage(_ file: URL, progress: @escaping @Sendable (Int64) -> Void) async throws {
@@ -182,11 +191,15 @@ nonisolated struct AgentClient: AgentService {
                     continuation.finish()
                     return
                 }
-                pending.append(contentsOf: buffer[..<count])
-                while let end = pending.firstIndex(of: 0x0A) {
-                    continuation.yield(Data(pending[pending.startIndex ..< end]))
-                    pending.removeSubrange(pending.startIndex ... end)
+                // A report can be many reads long, so search each read once.
+                var unread = buffer[..<count]
+                while let end = unread.firstIndex(of: 0x0A) {
+                    pending.append(contentsOf: unread[..<end])
+                    continuation.yield(pending)
+                    pending = Data()
+                    unread = unread[(end + 1)...]
                 }
+                pending.append(contentsOf: unread)
             }
         }
         return lines

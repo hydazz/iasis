@@ -2,8 +2,6 @@ use std::io::Write;
 
 use log::{Level, Log, Metadata, Record};
 
-use super::category;
-
 /// Prefix stderr lines with syslog priority when writing to the systemd journal.
 pub(super) struct System {
     journal: bool,
@@ -34,7 +32,7 @@ impl Log for System {
         } else {
             String::new()
         };
-        let line = format!("{prefix}{}: {}\n", category(record), record.args());
+        let line = format!("{prefix}{}: {}\n", record.target(), record.args());
         let _ = std::io::stderr().lock().write_all(line.as_bytes());
     }
 

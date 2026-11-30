@@ -7,12 +7,16 @@ use iasis_api::{
     Operation, OperationRun, OperationStep, PortView, Progress, SetupLanguage, SetupOptions,
     StepKind, StepState, SystemVersion, Target,
 };
+use log::Level;
 
-use crate::watch::Watch;
+use super::Cancelled;
+use crate::{logging::hub_port, watch::Watch};
 
 pub(crate) type PortWork = Arc<Run>;
 
 pub(crate) struct Run {
+    /// Its hub and port, as the log names them.
+    hub_port: String,
     session: Option<u32>,
     generation: u32,
     state: Mutex<OperationRun>,
@@ -47,23 +51,31 @@ fn setup_steps(settings: &SetupOptions) -> Vec<OperationStep> {
 
 impl Run {
     fn new(
+        hub: u64,
         target: Target,
         session: Option<u32>,
         steps: Vec<OperationStep>,
         changes: Arc<Watch>,
     ) -> PortWork {
+        let hub_port = hub_port(hub, target.port);
+        let ecid = target.ecid.map(|id| format!("{id:016x}"));
+        let kinds: Vec<_> = steps.iter().map(|step| step.kind.to_string()).collect();
+        log::info!(
+            "{hub_port}: requested for {}: {}",
+            ecid.as_deref().unwrap_or("an unidentified device"),
+            kinds.join(", ")
+        );
         Arc::new(Self {
+            hub_port,
             session,
             generation: target.generation,
             changes,
-            state: Mutex::new(OperationRun {
-                ecid: target.ecid.map(|id| format!("{id:016x}")),
-                steps,
-            }),
+            state: Mutex::new(OperationRun { ecid, steps }),
         })
     }
 
     pub fn restore(
+        hub: u64,
         target: Target,
         session: Option<u32>,
         operation: Operation,
@@ -77,16 +89,17 @@ impl Run {
         if let Some(setup) = setup {
             steps.extend(setup_steps(setup));
         }
-        Self::new(target, session, steps, changes)
+        Self::new(hub, target, session, steps, changes)
     }
 
     pub fn setup(
+        hub: u64,
         target: Target,
         session: Option<u32>,
         settings: &SetupOptions,
         changes: Arc<Watch>,
     ) -> PortWork {
-        Self::new(target, session, setup_steps(settings), changes)
+        Self::new(hub, target, session, setup_steps(settings), changes)
     }
 
     pub fn snapshot(&self) -> OperationRun {
@@ -123,15 +136,35 @@ impl Run {
     }
 
     fn update(&self, edit: impl FnOnce(&mut OperationRun)) {
+        self.change(Level::Error, edit);
+    }
+
+    /// Log each step whose state changes. `stopped` is the level for one that can't go on.
+    fn change(&self, stopped: Level, edit: impl FnOnce(&mut OperationRun)) {
         let mut state = self.state.lock().unwrap();
         let before = state.clone();
         edit(&mut state);
-        if *state != before {
-            self.changes.changed();
+        if *state == before {
+            return;
         }
+        let states = before.steps.iter().map(|step| step.state);
+        let states = states.chain(std::iter::repeat(StepState::Pending));
+        for (step, before) in state.steps.iter().zip(states) {
+            if step.state != before {
+                let level = match step.state {
+                    StepState::Failed | StepState::Unconfirmed | StepState::OnDevice => stopped,
+                    _ => Level::Info,
+                };
+                log::log!(level, "{}: {step}", self.hub_port);
+            }
+        }
+        self.changes.changed();
     }
 
     pub fn identify(&self, ecid: u64) {
+        if self.ecid() != Some(ecid) {
+            log::info!("{}: device identified as {ecid:016x}", self.hub_port);
+        }
         self.update(|run| run.ecid = Some(format!("{ecid:016x}")));
     }
 
@@ -207,8 +240,22 @@ impl Run {
         });
     }
 
-    pub fn stop(&self, state: StepState, reason: String) {
-        self.update(|run| {
+    pub fn fail(&self, error: &anyhow::Error) {
+        let state = crate::post_restore::error_state(error);
+        let level = if state == StepState::OnDevice || error.is::<Cancelled>() {
+            Level::Warn
+        } else {
+            Level::Error
+        };
+        self.end(level, state, format!("{error:#}"));
+    }
+
+    pub fn stop(&self, state: StepState, message: String) {
+        self.end(Level::Error, state, message);
+    }
+
+    fn end(&self, level: Level, state: StepState, message: String) {
+        self.change(level, |run| {
             let mut remaining = run
                 .steps
                 .iter_mut()
@@ -216,7 +263,7 @@ impl Run {
             if let Some(current) = remaining.next() {
                 current.estimated_completion_at = None;
                 current.state = state;
-                current.error = Some(reason);
+                current.error = Some(message);
             }
             for step in remaining {
                 step.state = StepState::Skipped;
@@ -228,6 +275,54 @@ impl Run {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        history::tests::{ECID, HUB},
+        logging::tests::Seen,
+    };
+    use iasis_protocol::Port;
+
+    #[test]
+    fn a_run_logs_each_change_and_a_cancelled_erase_is_only_a_warning() {
+        let seen = Seen::install();
+        let logged = |port, error: anyhow::Error| {
+            let target = Target {
+                port,
+                generation: 1,
+                ecid: None,
+            };
+            let run = Run::restore(
+                HUB,
+                target,
+                None,
+                Operation::Restore,
+                None,
+                Default::default(),
+            );
+            for _ in 0..2 {
+                run.start();
+                run.identify(ECID);
+            }
+            run.fail(&error);
+            seen.mentioning(&hub_port(HUB, port))
+        };
+        assert_eq!(
+            logged(Port::ALL[3], anyhow::anyhow!("the hub restarted")),
+            [
+                "INFO iasis::job::run Hub 0123456789abcdef port 4: requested for an \
+                 unidentified device: Restore",
+                "INFO iasis::job::run Hub 0123456789abcdef port 4: Restore: in progress",
+                "INFO iasis::job::run Hub 0123456789abcdef port 4: device identified as \
+                 00100000a5150006",
+                "ERROR iasis::job::run Hub 0123456789abcdef port 4: Restore: failed · the hub \
+                 restarted",
+            ]
+        );
+        let cancelled = Cancelled("erase cancelled".into());
+        assert_eq!(
+            logged(Port::ALL[4], cancelled.into()).pop().unwrap(),
+            "WARN iasis::job::run Hub 0123456789abcdef port 5: Restore: failed · erase cancelled"
+        );
+    }
 
     #[test]
     fn activation_is_part_of_setup_with_or_without_enrollment() {
@@ -240,8 +335,9 @@ mod tests {
                 enroll,
             };
             let run = Run::setup(
+                1,
                 Target {
-                    port: iasis_protocol::Port::ALL[0],
+                    port: Port::ALL[0],
                     generation: 1,
                     ecid: Some(1),
                 },
@@ -285,8 +381,9 @@ mod tests {
             enroll: true,
         };
         let work = Run::restore(
+            1,
             Target {
-                port: iasis_protocol::Port::ALL[0],
+                port: Port::ALL[0],
                 generation: 1,
                 ecid: Some(42),
             },

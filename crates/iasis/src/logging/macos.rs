@@ -2,8 +2,6 @@ use std::{collections::HashMap, sync::Mutex};
 
 use log::{Level, Log, Metadata, Record};
 
-use super::category;
-
 pub(super) struct System {
     logs: Mutex<HashMap<String, oslog::OsLog>>,
 }
@@ -29,7 +27,7 @@ impl Log for System {
             Level::Debug => oslog::Level::Info,
             Level::Trace => oslog::Level::Debug,
         };
-        let category = category(record);
+        let category = record.target();
         let mut logs = self.logs.lock().unwrap();
         logs.entry(category.to_owned())
             .or_insert_with(|| oslog::OsLog::new("com.hydaz.Iasis", category))

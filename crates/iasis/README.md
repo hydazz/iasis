@@ -56,15 +56,33 @@ iasis images fetch Macmini9,1
 
 See `iasis --help` for commands and `iasis restore --help` for setup and enrollment options.
 
+## Save a Diagnostic Report
+
+Run `iasis report` to save a dated log in the current folder. Use `iasis report <file>` to choose a path or `iasis report -` to write to stdout.
+
+A report lists software versions, connected hubs and their devices, and a recent event log. It may include ECIDs and serial numbers.
+
+Agent events use the host clock. Hub events have an estimated time and these fields:
+
+| Field  | Meaning                                                |
+| ------ | ------------------------------------------------------ |
+| `boot` | ID for this boot of the hub                            |
+| `up`   | Hub uptime at the event                                |
+| `log`  | Position in the hub log. A gap indicates lost entries. |
+| `read` | Delay between the estimated event time and the read    |
+| `±`    | Uncertainty in the estimated time                      |
+
+The agent keeps about 8 MiB of recent history, plus up to 3 MiB from before and after the latest error. To follow events live, open the newest log in the [state folder](#files) under `history/`.
+
 ## Files
 
-| Host    | Settings and Supervision Identity               | IPSWs and Restore Logs             |
+| Host    | State Folder                                    | Cache Folder                       |
 | ------- | ----------------------------------------------- | ---------------------------------- |
 | macOS   | `~/Library/Application Support/com.hydaz.Iasis` | `~/Library/Caches/com.hydaz.Iasis` |
 | Linux   | `/var/lib/iasis`                                | `/var/cache/iasis`                 |
 | Windows | `%ProgramData%\Iasis\state`                     | `%ProgramData%\Iasis\cache`        |
 
-Allow room for an extracted image per active restore. Logs are in the cache under `restores/`. Purging the Debian package deletes both directories. The Windows uninstaller keeps the state directory.
+Settings, the supervision identity and diagnostic history live in the state folder. The cache holds IPSWs. Allow room for an extracted image per active restore. `restores/` in the cache holds temporary files for active restores. Purging the Debian package deletes both directories. The Windows uninstaller keeps the state directory.
 
 ## Build
 
