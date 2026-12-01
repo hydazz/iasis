@@ -57,7 +57,7 @@ fn downshift_increases_the_output_limit_only_after_voltage_confirmation() {
     let mut bus = bus::Bus::default();
     run(async {
         stage::off(&mut bus).await.unwrap();
-        stage::five_volts(&mut bus).await.unwrap();
+        stage::five_volts(&mut bus, 900).await.unwrap();
         stage::check_status(&mut bus).await.unwrap();
         stage::set_contract(&mut bus, 20_000, 1500).await.unwrap();
         stage::settled(&mut bus, 1500).await.unwrap();
@@ -89,7 +89,7 @@ fn downshift_increases_the_output_limit_only_after_voltage_confirmation() {
             710
         );
         stage::off(&mut bus).await.unwrap();
-        stage::five_volts(&mut bus).await.unwrap();
+        stage::five_volts(&mut bus, 900).await.unwrap();
         assert_eq!(bus.registers[6], 0xbf); // Forced PWM from the first enable.
     });
 }
@@ -99,7 +99,7 @@ fn a_falling_transition_keeps_the_old_limit_through_the_slew() {
     let mut bus = bus::Bus::default();
     run(async {
         stage::off(&mut bus).await.unwrap();
-        stage::five_volts(&mut bus).await.unwrap();
+        stage::five_volts(&mut bus, 900).await.unwrap();
         stage::set_contract(&mut bus, 20_000, 3000).await.unwrap();
         stage::settled(&mut bus, 3000).await.unwrap();
         assert_eq!(bus.registers[2], 0x80 | 65);
@@ -120,7 +120,7 @@ fn converter_faults_report_the_register_values_that_tripped_the_guard() {
     let mut bus = bus::Bus::default();
     run(async {
         assert_eq!(
-            stage::five_volts(&mut bus).await,
+            stage::five_volts(&mut bus, 900).await,
             Err(PortError::ConverterMode {
                 raw: 0,
                 expected: 0x3f,
@@ -128,7 +128,7 @@ fn converter_faults_report_the_register_values_that_tripped_the_guard() {
             })
         );
         stage::off(&mut bus).await.unwrap();
-        stage::five_volts(&mut bus).await.unwrap();
+        stage::five_volts(&mut bus, 900).await.unwrap();
         bus.registers[7] = 0xa2;
         assert_eq!(
             stage::set_contract(&mut bus, 5000, 2000).await,
@@ -146,7 +146,7 @@ fn converter_faults_report_the_register_values_that_tripped_the_guard() {
         bus.ignore_write = Some(0);
         bus.registers[0..2].copy_from_slice(&960u16.to_le_bytes());
         assert_eq!(
-            stage::five_volts(&mut bus).await,
+            stage::five_volts(&mut bus, 900).await,
             Err(PortError::StageReadback {
                 register: 0,
                 raw: 960,

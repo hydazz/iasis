@@ -409,10 +409,10 @@ fn port_power(port: &PortStatus) -> Option<PortPower> {
             milliamps: port.contract_ma,
         });
     }
-    (port.allocated_mw > 0).then_some(PortPower {
+    (port.type_c_ma > 0).then_some(PortPower {
         source: PowerSource::Usb,
         millivolts: 5000,
-        milliamps: iasis_protocol::USB_DEFAULT_MA,
+        milliamps: port.type_c_ma,
     })
 }
 
@@ -580,15 +580,18 @@ pub(crate) mod tests {
         let mut port = PortStatus {
             state: PortState::Ready,
             supply: iasis_protocol::Supply::Brick,
-            allocated_mw: 4815,
             ..PortStatus::default()
         };
+        // The port is charging, but VBUS hasn't started.
+        port.allocated_mw = 4720;
+        assert_eq!(port_power(&port), None);
+        port.type_c_ma = 3_000;
         assert_eq!(
             port_power(&port),
             Some(PortPower {
                 source: PowerSource::Usb,
                 millivolts: 5_000,
-                milliamps: 900
+                milliamps: 3_000
             })
         );
         port.supply = iasis_protocol::Supply::HostPresence;
