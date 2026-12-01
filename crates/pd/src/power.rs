@@ -23,30 +23,41 @@ pub enum DemandState {
     Unknown,
     /// Retain the USB starting allowance after unanswered PD offers.
     Silent,
-    Satisfied,
+    /// The sink chose this contract when it was offered more.
+    Satisfied(Contract),
     AtLimit,
     /// A larger share could increase the sink's highest-power offer.
     Shortfall,
 }
 
-/// Classify demand from the contract a request makes, its Capability Mismatch bit and the
-/// offers the sink actually received.
-fn classify(offers: &Offers, request: FixedVariableSupply) -> Option<(Contract, DemandState)> {
+/// What a request says about the sink's demand.
+enum Ask {
+    /// Less than its offer at that voltage.
+    Less(Contract),
+    /// All its share allows, or more.
+    More { short: bool },
+    /// All of a rail at the port's 3 A limit, with a more powerful one on offer. A larger
+    /// share can't raise that rail. Macs ask for 5 V / 3 A while asleep.
+    Rest,
+}
+
+/// Read demand from the contract a request makes, its Capability Mismatch bit and the offers
+/// the sink actually received.
+fn ask(offers: &Offers, request: FixedVariableSupply) -> Option<Ask> {
     let position = request.object_position();
     let offer = offers.get(position)?;
     let contract = crate::fixed_contract(offers, request).ok()?;
-    let full = contract.limit_ma >= offer.raw_max_current() * 10;
-    let state = if !full && !request.capability_mismatch() {
-        DemandState::Satisfied
-    } else if full
-        && offers.highest(position)
-        && offers.iter().any(|supply| supply.raw_max_current() < 300)
-    {
-        DemandState::Shortfall
+    let offered_ma = offer.raw_max_current() * 10;
+    let full = contract.limit_ma >= offered_ma;
+    let highest = offers.highest(position);
+    Some(if !full && !request.capability_mismatch() {
+        Ask::Less(contract)
+    } else if full && offered_ma >= 3000 && !highest {
+        Ask::Rest
     } else {
-        DemandState::AtLimit
-    };
-    Some((contract, state))
+        let short = full && highest && offers.iter().any(|supply| supply.raw_max_current() < 300);
+        Ask::More { short }
+    })
 }
 
 /// A request at the advertised ceiling does not reveal the sink's full demand.
@@ -58,23 +69,29 @@ pub struct SinkDemand {
 
 impl SinkDemand {
     pub fn accept(&mut self, offers: &Offers, request: FixedVariableSupply) {
-        let Some((contract, class)) = classify(offers, request) else {
-            return;
-        };
-        if class != DemandState::Satisfied {
-            self.state = class;
-            return;
+        match ask(offers, request) {
+            Some(Ask::Less(contract)) => {
+                let requested_mw =
+                    u32::from(contract.millivolts) * u32::from(contract.limit_ma) / 1000;
+                let lower = self
+                    .last_unconstrained_mw
+                    .is_none_or(|old| requested_mw < old);
+                // A sink can ask for less and still object when its offer is cut to that, so
+                // the same request again doesn't make it satisfied.
+                if lower || matches!(self.state, DemandState::Satisfied(_)) {
+                    self.state = DemandState::Satisfied(contract);
+                } else if self.state == DemandState::Shortfall {
+                    self.state = DemandState::AtLimit;
+                }
+                self.last_unconstrained_mw = Some(requested_mw);
+            }
+            Some(Ask::More { short: true }) => self.state = DemandState::Shortfall,
+            Some(Ask::More { short: false }) => self.state = DemandState::AtLimit,
+            Some(Ask::Rest) if self.state == DemandState::Unknown => {
+                self.state = DemandState::AtLimit;
+            }
+            Some(Ask::Rest) | None => {}
         }
-        let requested_mw = u32::from(contract.millivolts) * u32::from(contract.limit_ma) / 1000;
-        if self
-            .last_unconstrained_mw
-            .is_none_or(|old| requested_mw < old)
-        {
-            self.state = DemandState::Satisfied;
-        } else if self.state == DemandState::Shortfall {
-            self.state = DemandState::AtLimit;
-        }
-        self.last_unconstrained_mw = Some(requested_mw);
     }
 
     pub fn state(&self) -> DemandState {
@@ -211,9 +228,9 @@ pub fn allocate(pool_mw: u32, input_mv: u16, ports: [PortDemand; 5]) -> [Grant; 
         }
         floored += floor;
         floors[i] = floor;
-        let wanted = match (port.demand, port.contract()) {
-            (DemandState::Satisfied, Some(held)) => crate::source::holding_mw(held, input_mv),
-            (DemandState::Silent, _) => start,
+        let wanted = match port.demand {
+            DemandState::Satisfied(wanted) => crate::source::holding_mw(wanted, input_mv),
+            DemandState::Silent => start,
             _ => port_max,
         };
         let usable = if port.restoring && port.advertised_mw > 0 {
@@ -332,7 +349,7 @@ mod tests {
         ports[4].demand = DemandState::AtLimit;
         let satisfied = contract(5000, 1000);
         ports[2].active = Some(satisfied);
-        ports[2].demand = DemandState::Satisfied;
+        ports[2].demand = DemandState::Satisfied(satisfied);
         // A lower voltage rail may need a grant just above the contract's cost to survive
         // PDO rounding.
         let holding = crate::source::holding_mw(satisfied, INPUT_MV);
@@ -401,7 +418,10 @@ mod tests {
         demand.accept(&offers, FixedVariableSupply((4 << 28) | (150 << 10)));
         assert_eq!(demand.state(), DemandState::Shortfall);
         demand.accept(&offers, FixedVariableSupply((4 << 28) | (100 << 10)));
-        assert_eq!(demand.state(), DemandState::Satisfied);
+        assert_eq!(
+            demand.state(),
+            DemandState::Satisfied(contract(20_000, 1000))
+        );
         assert_eq!(demand.last_unconstrained_mw, Some(20_000));
     }
 
@@ -437,7 +457,7 @@ mod tests {
         let mut ports = [PortDemand::default(); 5];
         ports[0] = sink();
         ports[0].active = Some(first);
-        ports[0].demand = DemandState::Satisfied;
+        ports[0].demand = DemandState::Satisfied(first);
         let alone = shares(pool, INPUT_MV, ports);
         assert_eq!(alone[0], crate::source::holding_mw(first, INPUT_MV));
         ports[0].advertised_mw = advertised(alone[0]);
@@ -452,7 +472,7 @@ mod tests {
         assert_eq!(shares(pool, INPUT_MV, ports)[1], pool / 2);
         let small = contract(9000, 1500);
         ports[1].active = Some(small);
-        ports[1].demand = DemandState::Satisfied;
+        ports[1].demand = DemandState::Satisfied(small);
         let holding = crate::source::holding_mw(small, INPUT_MV);
         let regained = crate::max_port_cost_mw(INPUT_MV).min(pool - holding);
         assert_eq!(shares(pool, INPUT_MV, ports)[..2], [regained, holding]);
@@ -584,7 +604,7 @@ mod tests {
         ports[0].restoring = true;
         assert_eq!(shares(pool, INPUT_MV, ports), kept);
         ports[0].restoring = false;
-        ports[0].demand = DemandState::Satisfied;
+        ports[0].demand = DemandState::Satisfied(large);
         assert_eq!(shares(pool, INPUT_MV, ports), cut);
         ports[0].demand = DemandState::AtLimit;
         let lower = contract(15_000, 2000);
@@ -692,22 +712,67 @@ mod tests {
             (offers.raw().map(|pdo| (pdo & 0x3ff) * 10), demand.state())
         };
         let same = 0x1203_fcff; // PDO 1, 2.55 A, maximum 2.55 A
-        assert_eq!(
-            ask(&mut ports, same),
-            ([3000, 1850, 1130, 850], DemandState::Satisfied)
-        );
+        let satisfied = DemandState::Satisfied(contract(5000, 2550));
+        assert_eq!(ask(&mut ports, same), ([3000, 1850, 1130, 850], satisfied));
         let (kept, state) = ask(&mut ports, same);
-        assert_eq!(state, DemandState::Satisfied);
+        assert_eq!(state, satisfied);
         assert!((2560..2600).contains(&kept[0]), "{kept:?}");
-        assert_eq!(ask(&mut ports, same), (kept, DemandState::Satisfied));
+        assert_eq!(ask(&mut ports, same), (kept, satisfied));
         let smaller = shares(pool, INPUT_MV, ports);
         assert!(smaller[4] < pool / 5 && smaller[0] > pool / 5);
 
         // Running iPadOS, it took all of the 15 V offer.
         let ma = kept[2] / 10;
         let (_, state) = ask(&mut ports, (3 << 28) | (ma << 10) | ma);
-        assert_ne!(state, DemandState::Satisfied);
+        assert_ne!(state, satisfied);
         assert_eq!(shares(pool, INPUT_MV, ports)[4], pool / 5);
+    }
+
+    #[test]
+    fn a_sink_asleep_at_5_v_keeps_the_share_it_asked_for_awake() {
+        // A MacBook Neo beside an M5 Air on a 96 W supply. Awake, it asked for 15 V / 2.33 A
+        // from 2.79 A. Asleep, it asked for 5 V / 3 A, and once with Capability Mismatch
+        // after a new offer.
+        let pool = charging_budget_mw(INPUT_MV, 94, false);
+        let mut ports = [PortDemand::default(); 5];
+        ports[0] = PortDemand {
+            active: Some(contract(20_000, 2120)),
+            demand: DemandState::AtLimit,
+            ..sink()
+        };
+        ports[1] = sink();
+        let mut demand = SinkDemand::default();
+        let mut ask = |ports: &mut [PortDemand; 5], rdo: u32| {
+            let offers = crate::fixed_offers(shares(pool, INPUT_MV, *ports)[1], INPUT_MV, false);
+            let request = FixedVariableSupply(rdo);
+            demand.accept(&offers, request);
+            ports[1].active = Some(crate::fixed_contract(&offers, request).unwrap());
+            ports[1].advertised_mw = offers.cost_mw();
+            ports[1].demand = demand.state();
+            offers.raw().map(|pdo| (pdo & 0x3ff) * 10)
+        };
+        let (awake, asleep, mismatch) = (0x3303_a4e9, 0x1304_b12c, 0x1704_b12c);
+        assert_eq!(ask(&mut ports, awake), [3000, 3000, 2790, 2120]);
+        let wanted = DemandState::Satisfied(contract(15_000, 2330));
+        assert_eq!(ports[1].demand, wanted);
+        let kept = ask(&mut ports, asleep);
+        assert_eq!(kept[..3], [3000, 3000, 2340]);
+        for rdo in [awake, asleep, mismatch, asleep, awake] {
+            assert_eq!(ask(&mut ports, rdo), kept);
+            assert_eq!(ports[1].demand, wanted);
+        }
+        // Its peer has the rest.
+        let held = crate::source::holding_mw(contract(15_000, 2330), INPUT_MV);
+        assert_eq!(shares(pool, INPUT_MV, ports), [pool - held, held, 0, 0, 0]);
+
+        // Taking the step above what it asked for asks for more.
+        ask(&mut ports, (3 << 28) | (234 << 10) | 234);
+        assert_eq!(ports[1].demand, DemandState::AtLimit);
+        // The first request of a sink that attaches asleep says nothing of what it wants.
+        let mut demand = SinkDemand::default();
+        let offers = crate::fixed_offers(pool / 2, INPUT_MV, false);
+        demand.accept(&offers, FixedVariableSupply(asleep));
+        assert_eq!(demand.state(), DemandState::AtLimit);
     }
 
     #[test]
@@ -847,7 +912,7 @@ mod tests {
         ports[0].demand = DemandState::AtLimit;
         ports[1] = sink();
         ports[1].active = Some(peer);
-        ports[1].demand = DemandState::Satisfied;
+        ports[1].demand = DemandState::Satisfied(peer);
         ports[2] = sink();
 
         let kept = crate::source::holding_mw(peer, INPUT_MV);
@@ -927,7 +992,7 @@ mod tests {
         ports[0] = PortDemand {
             active: Some(restore),
             advertised_mw: offers.cost_mw(),
-            demand: DemandState::Satisfied,
+            demand: DemandState::Satisfied(restore),
             restoring: true,
             ..sink()
         };
@@ -1053,7 +1118,7 @@ mod tests {
                     demand: [
                         DemandState::Unknown,
                         DemandState::Shortfall,
-                        DemandState::Satisfied,
+                        DemandState::Satisfied(contract(9000, 2000)),
                         DemandState::AtLimit,
                     ][i % 4],
                     restoring: i == 4,

@@ -250,7 +250,7 @@ impl Shared {
             },
             demand: match self.demand.get().demand {
                 DemandState::Unknown | DemandState::Silent => Demand::Unknown,
-                DemandState::Satisfied => Demand::Satisfied,
+                DemandState::Satisfied(_) => Demand::Satisfied,
                 DemandState::AtLimit => Demand::AtLimit,
                 DemandState::Shortfall => Demand::Shortfall,
             },
