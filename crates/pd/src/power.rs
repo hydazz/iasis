@@ -362,7 +362,7 @@ mod tests {
         let mut demand = SinkDemand::default();
         for (rdo, expected_ma) in [
             (0x2304_1104, 3000), // 2.6 A from a 3 A offer
-            (0x2704_112c, 2600), // wants 3 A back
+            (0x2704_112c, 2610), // wants 3 A back
             (0x2704_b12c, 3000), // temporarily takes the full 3 A
             (0x2304_1104, 3000),
             (0x2304_1104, 3000),
@@ -375,9 +375,9 @@ mod tests {
                 Some(crate::fixed_contract(&offers, FixedVariableSupply(rdo)).unwrap());
             ports[1].demand = demand.state();
         }
-        // The least grant that keeps 9 V 2 A.
+        // The least grant that leaves a step above 9 V 2 A.
         let offers = crate::fixed_offers(shares(pool, INPUT_MV, ports)[1], INPUT_MV, false);
-        assert_eq!((offers.raw()[1] & 0x3ff) * 10, 2000);
+        assert_eq!((offers.raw()[1] & 0x3ff) * 10, 2010);
     }
 
     #[test]
@@ -425,7 +425,7 @@ mod tests {
         ports[0].active = Some(first);
         ports[0].demand = DemandState::Satisfied;
         let alone = shares(pool, INPUT_MV, ports);
-        assert_eq!(alone[0], first.cost_mw());
+        assert_eq!(alone[0], crate::source::holding_mw(first, INPUT_MV));
         ports[0].advertised_mw = advertised(alone[0]);
         ports[1] = sink();
         let asked = shares(pool, INPUT_MV, ports);
@@ -592,6 +592,48 @@ mod tests {
     }
 
     #[test]
+    fn a_sink_that_asks_for_less_keeps_a_smaller_share_until_it_takes_more() {
+        // An iPad 9 asked for 5 V / 2.55 A from 3 A beside four Macs. Its offer was cut to
+        // 2.55 A, it asked for the same again, and it was given 3 A back.
+        let pool = charging_budget_mw(INPUT_MV, 94, false);
+        let mac = PortDemand {
+            active: Some(contract(20_000, 850)),
+            demand: DemandState::Shortfall,
+            ..sink()
+        };
+        let mut ports = [mac; 5];
+        ports[4] = sink();
+        let mut demand = SinkDemand::default();
+        let mut ask = |ports: &mut [PortDemand; 5], rdo: u32| {
+            let grants = shares(pool, INPUT_MV, *ports);
+            let offers = crate::fixed_offers(grants[4], INPUT_MV, false);
+            let request = FixedVariableSupply(rdo);
+            demand.accept(&offers, request);
+            ports[4].active = Some(crate::fixed_contract(&offers, request).unwrap());
+            ports[4].advertised_mw = offers.cost_mw();
+            ports[4].demand = demand.state();
+            (offers.raw().map(|pdo| (pdo & 0x3ff) * 10), demand.state())
+        };
+        let same = 0x1203_fcff; // PDO 1, 2.55 A, maximum 2.55 A
+        assert_eq!(
+            ask(&mut ports, same),
+            ([3000, 1850, 1130, 850], DemandState::Satisfied)
+        );
+        let (kept, state) = ask(&mut ports, same);
+        assert_eq!(state, DemandState::Satisfied);
+        assert!((2560..2600).contains(&kept[0]), "{kept:?}");
+        assert_eq!(ask(&mut ports, same), (kept, DemandState::Satisfied));
+        let smaller = shares(pool, INPUT_MV, ports);
+        assert!(smaller[4] < pool / 5 && smaller[0] > pool / 5);
+
+        // Running iPadOS, it took all of the 15 V offer.
+        let ma = kept[2] / 10;
+        let (_, state) = ask(&mut ports, (3 << 28) | (ma << 10) | ma);
+        assert_ne!(state, DemandState::Satisfied);
+        assert_eq!(shares(pool, INPUT_MV, ports)[4], pool / 5);
+    }
+
+    #[test]
     fn a_first_offer_stays_funded_until_the_reply_or_failed_transmission() {
         let pool = 60_000;
         let mut ports = [PortDemand::default(); 5];
@@ -731,8 +773,9 @@ mod tests {
         ports[1].demand = DemandState::Satisfied;
         ports[2] = sink();
 
-        let level = (pool - peer.cost_mw()) / 2;
-        let asked = [level, peer.cost_mw(), 0, 0, 0];
+        let kept = crate::source::holding_mw(peer, INPUT_MV);
+        let level = (pool - kept) / 2;
+        let asked = [level, kept, 0, 0, 0];
         assert_eq!(shares(pool, INPUT_MV, ports), asked);
         ports[0].pending = Some(reduced);
         assert_eq!(shares(pool, INPUT_MV, ports), asked);
@@ -745,10 +788,7 @@ mod tests {
             [level, peer.cost_mw(), floor, 0, 0]
         );
         ports[0].active = Some(contract(20_000, 1300));
-        assert_eq!(
-            shares(pool, INPUT_MV, ports),
-            [level, peer.cost_mw(), level, 0, 0]
-        );
+        assert_eq!(shares(pool, INPUT_MV, ports), [level, kept, level, 0, 0]);
     }
 
     #[test]
