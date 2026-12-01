@@ -236,15 +236,17 @@ pub fn fixed_offers(budget_mw: u32, input_mv: u16, unconstrained: bool) -> Offer
     offers
 }
 
-/// Find the smallest budget whose offer still covers this contract on its selected rail. A
-/// lower rail can need more than the contract's cost to stay below the highest rail's offer.
+/// Leave one 10 mA step above the contract when the rail permits it. A sink at
+/// its limit can request more. Lower rails also have to stay below the highest
+/// rail's advertised power.
 pub(crate) fn holding_mw(contract: Contract, input_mv: u16) -> u32 {
+    let wanted = (u32::from(contract.limit_ma) + 10).min(3000);
     let holds = |budget_mw| {
         fixed_offers(budget_mw, input_mv, false)
             .iter()
             .any(|supply| {
                 u32::from(supply.raw_voltage()) * 50 == u32::from(contract.millivolts)
-                    && u32::from(supply.raw_max_current()) * 10 >= u32::from(contract.limit_ma)
+                    && u32::from(supply.raw_max_current()) * 10 >= wanted
             })
     };
     let mut low = contract.cost_mw().max(Contract::USB_DEFAULT.cost_mw());
@@ -596,21 +598,21 @@ mod tests {
     }
 
     #[test]
-    fn the_holding_budget_keeps_a_contract_on_its_rail() {
+    fn the_holding_budget_offers_one_step_more_than_the_contract() {
         for (i, mv) in RAILS_MV.into_iter().enumerate() {
+            let offered = |budget_mw| {
+                let supply = fixed_offers(budget_mw, INPUT_MV, false).get(i as u8 + 1);
+                supply.map_or(0, |supply| supply.raw_max_current() * 10)
+            };
             for ma in (0..=3000).step_by(10) {
                 let held = contract(mv, ma);
                 let floor = held.cost_mw().max(Contract::USB_DEFAULT.cost_mw());
+                let step = (ma + 10).min(3000);
                 let holding = holding_mw(held, INPUT_MV);
-                let rdo = request(i as u32 + 1, u32::from(ma), u32::from(ma));
-                let objects = fixed_offers(holding, INPUT_MV, false);
-                assert_eq!(fixed_contract(&objects, rdo), Ok(held));
-                assert!(
-                    fixed_contract(&fixed_offers(holding - 1, INPUT_MV, false), rdo).is_err()
-                        || holding == floor
-                );
+                assert!(offered(holding) >= step);
+                assert!(offered(holding - 1) < step || holding == floor);
                 if mv == 20_000 {
-                    assert_eq!(holding, floor);
+                    assert_eq!(holding, contract(mv, step).cost_mw().max(floor));
                 }
                 assert!(
                     holding - floor < 500,
