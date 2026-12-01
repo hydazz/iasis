@@ -27,7 +27,7 @@ Physical ports are numbered 1–5. Arrays follow connector order, and bit 0 in a
 
 A change of state advances `Status.revision`, a wrapping `u32`. One client can claim interface 1 for change notifications, usually the host that holds the session. Its interrupt IN endpoint `0x81` sends the latest revision as 4 little-endian bytes. Changes can coalesce. Read status after a notification and periodically for fresh measurements or a missed notification. Uptime, thermistor counts, input and port voltages and upstream CC levels do not advance the revision.
 
-The hub's `supply` is the preferred path for a new target. A port's `supply` is its actual path. `charging_budget_mw` is the budget left for charging after the shared host-powered ports have been accounted for. `allocated_mw` includes the loss between the charging input and the connector. Connector and input voltages are estimates from the board's dividers. Thermistors report raw ADC counts. Missing samples are `None`.
+The hub's `supply` is the preferred path for a new target. A port's `supply` is its actual path. `charging_budget_mw` is the budget left for charging after the shared host-powered ports have been accounted for. `allocated_mw` includes the loss between the charging input and the connector. `type_c_ma` is what a target can draw at 5 V from the charging supply before a PD contract, or 0. Connector and input voltages are estimates from the board's dividers. Thermistors report raw ADC counts. Missing samples are `None`.
 
 `host_power_short` stays set while ports wait for host power or retry after an overload. A waiting port reports `WaitingPower` without a port error. The `power` pin in `faults` can pulse without a fault.
 

@@ -62,7 +62,7 @@ pub async fn off(bus: &mut Bus) -> Result<(), PortError> {
     Ok(())
 }
 
-pub async fn five_volts(bus: &mut Bus) -> Result<(), PortError> {
+pub async fn five_volts(bus: &mut Bus, milliamps: u16) -> Result<(), PortError> {
     let mode = bus.register(ADDRESS, MODE).await?;
     if mode != OFF {
         return Err(PortError::ConverterMode {
@@ -73,20 +73,11 @@ pub async fn five_volts(bus: &mut Bus) -> Result<(), PortError> {
     }
     // FB/INT reports short circuit and overvoltage only.
     write_checked(bus, 5, FAULT_BITS).await?;
-    write_checked(
-        bus,
-        2,
-        current_limit(iasis_pd::Contract::USB_DEFAULT.limit_ma)?,
-    )
-    .await?;
+    write_checked(bus, 2, current_limit(milliamps)?).await?;
     write_checked(bus, 3, 1).await?; // 2.5 mV/µs, 128 µs OCP response.
     write_checked(bus, 4, 3).await?;
     // The connector is still isolated.
-    set_reference(
-        bus,
-        reference_code(iasis_pd::Contract::USB_DEFAULT.millivolts)?,
-    )
-    .await?;
+    set_reference(bus, reference_code(5000)?).await?;
     write_checked(bus, MODE, ON).await
 }
 
