@@ -13,6 +13,7 @@
 		1A51002B2F00000000A0E012 /* NOTICES.txt in Resources */ = {isa = PBXBuildFile; fileRef = 1A51002C2F00000000A0E012 /* NOTICES.txt */; };
 		1A51002E2F00000000A0E012 /* com.hydaz.Iasis.agent.plist in Embed Launch Agent */ = {isa = PBXBuildFile; fileRef = 1A51002D2F00000000A0E012 /* com.hydaz.Iasis.agent.plist */; };
 		1A5100312F00000000A0E012 /* com.hydaz.Iasis.network.plist in Embed Launch Daemon */ = {isa = PBXBuildFile; fileRef = 1A5100302F00000000A0E012 /* com.hydaz.Iasis.network.plist */; };
+		1A5100332F00000000A0E012 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 1A5100372F00000000A0E012 /* Sparkle */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -70,6 +71,7 @@
 		1A51002C2F00000000A0E012 /* NOTICES.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = NOTICES.txt; path = ../../crates/iasis/NOTICES.txt; sourceTree = SOURCE_ROOT; };
 		1A51002D2F00000000A0E012 /* com.hydaz.Iasis.agent.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = com.hydaz.Iasis.agent.plist; sourceTree = "<group>"; };
 		1A5100302F00000000A0E012 /* com.hydaz.Iasis.network.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = com.hydaz.Iasis.network.plist; sourceTree = "<group>"; };
+		1A5100382F00000000A0E012 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -89,6 +91,7 @@
 		1A5100092F00000000A0E012 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			files = (
+				1A5100332F00000000A0E012 /* Sparkle in Frameworks */,
 			);
 		};
 		1A51000A2F00000000A0E012 /* Frameworks */ = {
@@ -114,6 +117,7 @@
 			isa = PBXGroup;
 			children = (
 				1A5100052F00000000A0E012 /* Version.xcconfig */,
+				1A5100382F00000000A0E012 /* Info.plist */,
 				1A51002D2F00000000A0E012 /* com.hydaz.Iasis.agent.plist */,
 				1A5100302F00000000A0E012 /* com.hydaz.Iasis.network.plist */,
 			);
@@ -160,6 +164,9 @@
 				1A5100072F00000000A0E012 /* Iasis */,
 			);
 			name = Iasis;
+			packageProductDependencies = (
+				1A5100372F00000000A0E012 /* Sparkle */,
+			);
 			productName = Iasis;
 			productReference = 1A5100042F00000000A0E012 /* Iasis.app */;
 			productType = "com.apple.product-type.application";
@@ -213,6 +220,9 @@
 			);
 			mainGroup = 1A51000B2F00000000A0E012;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				1A5100362F00000000A0E012 /* XCRemoteSwiftPackageReference "Sparkle" */,
+			);
 			preferredProjectObjectVersion = 110;
 			productRefGroup = 1A51000D2F00000000A0E012 /* Products */;
 			projectDirPath = "";
@@ -400,6 +410,7 @@
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Config/Info.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				INFOPLIST_KEY_LSUIElement = YES;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
@@ -438,6 +449,7 @@
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Config/Info.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				INFOPLIST_KEY_LSUIElement = YES;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
@@ -524,6 +536,25 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		1A5100362F00000000A0E012 /* XCRemoteSwiftPackageReference "Sparkle" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/sparkle-project/Sparkle";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 2.10.1;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		1A5100372F00000000A0E012 /* Sparkle */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 1A5100362F00000000A0E012 /* XCRemoteSwiftPackageReference "Sparkle" */;
+			productName = Sparkle;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 1A5100002F00000000A0E012 /* Project object */;
 	validationLevel = 1;

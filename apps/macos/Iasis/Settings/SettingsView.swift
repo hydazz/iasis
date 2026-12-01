@@ -1,12 +1,14 @@
+import Sparkle
 import SwiftUI
 
 struct SettingsView: View {
     let model: AgentModel
+    let updater: SPUUpdater
 
     var body: some View {
         TabView {
             Tab("General", systemImage: "gearshape") {
-                GeneralSettings(model: model)
+                GeneralSettings(model: model, updater: updater)
             }
             Tab("Restore", systemImage: DeviceSymbol.restore) {
                 RestoreSettings(model: model)
