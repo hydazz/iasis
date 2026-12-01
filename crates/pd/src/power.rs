@@ -29,13 +29,14 @@ pub enum DemandState {
     Shortfall,
 }
 
-/// Classify demand from the requested maximum, the Capability Mismatch bit and the offers
-/// the sink actually received.
-pub fn classify(offers: &Offers, request: FixedVariableSupply) -> Option<DemandState> {
+/// Classify demand from the contract a request makes, its Capability Mismatch bit and the
+/// offers the sink actually received.
+fn classify(offers: &Offers, request: FixedVariableSupply) -> Option<(Contract, DemandState)> {
     let position = request.object_position();
     let offer = offers.get(position)?;
-    let full = request.raw_max_operating_current() >= offer.raw_max_current();
-    Some(if !full && !request.capability_mismatch() {
+    let contract = crate::fixed_contract(offers, request).ok()?;
+    let full = contract.limit_ma >= offer.raw_max_current() * 10;
+    let state = if !full && !request.capability_mismatch() {
         DemandState::Satisfied
     } else if full
         && offers.highest(position)
@@ -44,7 +45,8 @@ pub fn classify(offers: &Offers, request: FixedVariableSupply) -> Option<DemandS
         DemandState::Shortfall
     } else {
         DemandState::AtLimit
-    })
+    };
+    Some((contract, state))
 }
 
 /// A request at the advertised ceiling does not reveal the sink's full demand.
@@ -56,17 +58,14 @@ pub struct SinkDemand {
 
 impl SinkDemand {
     pub fn accept(&mut self, offers: &Offers, request: FixedVariableSupply) {
-        let Some(class) = classify(offers, request) else {
+        let Some((contract, class)) = classify(offers, request) else {
             return;
         };
         if class != DemandState::Satisfied {
             self.state = class;
             return;
         }
-        let offer = offers.get(request.object_position()).expect("classified");
-        let maximum_ma = u32::from(request.raw_max_operating_current()) * 10;
-        let millivolts = u32::from(offer.raw_voltage()) * 50;
-        let requested_mw = millivolts * maximum_ma / 1000;
+        let requested_mw = u32::from(contract.millivolts) * u32::from(contract.limit_ma) / 1000;
         if self
             .last_unconstrained_mw
             .is_none_or(|old| requested_mw < old)
@@ -392,6 +391,18 @@ mod tests {
         assert_eq!(demand.state(), DemandState::Unknown);
         demand.accept(&offers, FixedVariableSupply((1 << 28) | (300 << 10) | 300));
         assert_eq!(demand.state(), DemandState::AtLimit);
+    }
+
+    #[test]
+    fn a_request_with_no_maximum_is_read_by_its_operating_current() {
+        // USB PD 3.2 deprecates the maximum field and tells a source to ignore it.
+        let offers = crate::fixed_offers(contract(20_000, 1500).cost_mw(), INPUT_MV, false);
+        let mut demand = SinkDemand::default();
+        demand.accept(&offers, FixedVariableSupply((4 << 28) | (150 << 10)));
+        assert_eq!(demand.state(), DemandState::Shortfall);
+        demand.accept(&offers, FixedVariableSupply((4 << 28) | (100 << 10)));
+        assert_eq!(demand.state(), DemandState::Satisfied);
+        assert_eq!(demand.last_unconstrained_mw, Some(20_000));
     }
 
     #[test]
