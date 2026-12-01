@@ -125,16 +125,18 @@ impl PortDemand {
 
     /// The larger of the live offer and the contract stays reserved through renegotiation.
     /// A restore can refuse an unfunded offer and reserve only its contract.
+    /// A powered port holds at least the USB default, which its smallest offer needs.
     pub fn held_mw(self) -> u32 {
         let advertised = if self.restoring {
             0
         } else {
             self.advertised_mw
         };
-        self.contract_mw().max(advertised)
+        let start = self.active.map_or(0, |_| Contract::USB_DEFAULT.cost_mw());
+        self.contract_mw().max(advertised).max(start)
     }
 
-    /// Include the USB starting allowance on admitted charging ports.
+    /// Include the USB starting allowance on an admitted port that has yet to turn on.
     pub fn allocated_mw(self, admitted: bool) -> u32 {
         let committed = self.held_mw();
         if self.attached && admitted {
@@ -173,7 +175,8 @@ fn fair_shares(budget: u32, floors: [u32; 5], caps: [u32; 5]) -> [u32; 5] {
 /// Allocate the next PD offers within the charging budget. A lower grant requests
 /// renegotiation. Its old reservation remains committed until the sink accepts less. If the
 /// budget falls, keep restore contracts first and retain smaller commitments within each
-/// group.
+/// group. A port that has left keeps its reservation until its switch opens, but takes no
+/// attached port's place.
 pub fn allocate(pool_mw: u32, input_mv: u16, ports: [PortDemand; 5]) -> [Grant; 5] {
     let start = Contract::USB_DEFAULT.cost_mw();
     let port_max = crate::source::max_port_cost_mw(input_mv);
@@ -184,7 +187,7 @@ pub fn allocate(pool_mw: u32, input_mv: u16, ports: [PortDemand; 5]) -> [Grant; 
     let mut kept = [false; 5];
     let mut holding = 0;
     for i in order {
-        if held[i] > 0 && holding + held[i] <= pool_mw {
+        if ports[i].attached && held[i] > 0 && holding + held[i] <= pool_mw {
             kept[i] = true;
             holding += held[i];
         }
@@ -582,13 +585,76 @@ mod tests {
     }
 
     #[test]
-    fn an_admitted_port_keeps_its_usb_allowance_on_a_zero_current_contract() {
+    fn a_powered_port_holds_its_usb_allowance_on_a_smaller_contract() {
+        let start = Contract::USB_DEFAULT.cost_mw();
         let mut port = sink();
         assert_eq!(port.allocated_mw(false), 0);
-        port.active = Some(contract(5000, 0));
-        assert_eq!(port.allocated_mw(true), 4720);
+        assert_eq!((port.held_mw(), port.allocated_mw(true)), (0, start));
+        for milliamps in [0, 100, 900] {
+            port.active = Some(contract(5000, milliamps));
+            assert_eq!((port.held_mw(), port.allocated_mw(true)), (start, start));
+            port.restoring = true;
+            assert_eq!(port.held_mw(), start);
+            port.restoring = false;
+        }
+        // The allowance stays reserved until the port's switch opens.
         port.attached = false;
+        assert_eq!(port.allocated_mw(true), start);
+        port.active = None;
         assert_eq!(port.allocated_mw(true), 0);
+    }
+
+    #[test]
+    fn a_restore_drawing_less_than_the_usb_default_keeps_power_when_the_pool_shrinks() {
+        let start = Contract::USB_DEFAULT.cost_mw();
+        let peer = contract(20_000, 1000);
+        let mut ports = [PortDemand::default(); 5];
+        ports[0] = PortDemand {
+            active: Some(contract(5000, 500)),
+            demand: DemandState::AtLimit,
+            restoring: true,
+            ..sink()
+        };
+        ports[1] = PortDemand {
+            active: Some(peer),
+            demand: DemandState::AtLimit,
+            ..sink()
+        };
+        let fits = peer.cost_mw() + start;
+        for pool in [fits, fits - 1] {
+            let grants = allocate(pool, INPUT_MV, ports);
+            assert!(
+                matches!(grants[0], Grant::Brick { mw } if mw >= start),
+                "{pool} mW: {grants:?}"
+            );
+        }
+        // Too small for both, the pool keeps the restore.
+        assert_eq!(allocate(fits - 1, INPUT_MV, ports)[1], Grant::Off);
+    }
+
+    #[test]
+    fn a_port_awaiting_isolation_does_not_displace_an_attached_one_when_the_pool_shrinks() {
+        let leaving = contract(5000, 3000);
+        let staying = contract(20_000, 1000);
+        let mut ports = [PortDemand::default(); 5];
+        ports[0] = PortDemand {
+            active: Some(leaving),
+            ..Default::default()
+        };
+        ports[1] = PortDemand {
+            active: Some(staying),
+            demand: DemandState::AtLimit,
+            ..sink()
+        };
+        assert!(leaving.cost_mw() < staying.cost_mw());
+        let pool = staying.cost_mw() + 1000;
+        // Nothing more is granted until the leaving port's switch opens.
+        assert_eq!(
+            shares(pool, INPUT_MV, ports),
+            [0, staying.cost_mw(), 0, 0, 0]
+        );
+        ports[0].active = None;
+        assert_eq!(shares(pool, INPUT_MV, ports), [0, pool, 0, 0, 0]);
     }
 
     #[test]
@@ -964,13 +1030,14 @@ mod tests {
             Some(Contract::USB_DEFAULT),
             Some(contract(5000, 2000)),
             Some(contract(15_000, 1800)),
+            Some(contract(5000, 0)),
         ];
         for mask in 0..32 {
-            for phase in 0..4 {
+            for phase in 0..5 {
                 let ports = core::array::from_fn(|i| PortDemand {
                     attached: mask & (1 << i) != 0,
-                    active: contracts[(phase + i) % 4],
-                    pending: if i == 2 { contracts[3 - phase] } else { None },
+                    active: contracts[(phase + i) % 5],
+                    pending: if i == 2 { contracts[4 - phase] } else { None },
                     advertised_mw: 0,
                     demand: [
                         DemandState::Unknown,
