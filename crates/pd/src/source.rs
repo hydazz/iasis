@@ -315,9 +315,6 @@ impl Refusal {
             Self::Invalid(RequestError::MaximumCurrentExceeded) => {
                 "its maximum current is more than the PDO offers"
             }
-            Self::Invalid(RequestError::MaximumBelowOperating) => {
-                "its maximum current is below its operating current"
-            }
             Self::Unfunded => "the supply can't cover it",
             Self::Restoring => "it would change the voltage during a restore",
         }
@@ -353,7 +350,6 @@ pub enum RequestError {
     ObjectPosition,
     OperatingCurrentExceeded,
     MaximumCurrentExceeded,
-    MaximumBelowOperating,
 }
 
 pub fn fixed_contract(
@@ -365,12 +361,11 @@ pub fn fixed_contract(
         .ok_or(RequestError::ObjectPosition)?;
     let offered_ma = offer.raw_max_current() * 10;
     let operating_ma = request.raw_operating_current() * 10;
-    let maximum_ma = request.raw_max_operating_current() * 10;
+    // Older PD sinks can use the requested maximum. PD 3.2 uses operating current
+    // for both fields. Ignore a maximum below operating current.
+    let maximum_ma = (request.raw_max_operating_current() * 10).max(operating_ma);
     if operating_ma > offered_ma {
         return Err(RequestError::OperatingCurrentExceeded);
-    }
-    if maximum_ma < operating_ma {
-        return Err(RequestError::MaximumBelowOperating);
     }
     if maximum_ma > offered_ma && !request.capability_mismatch() {
         return Err(RequestError::MaximumCurrentExceeded);
@@ -648,10 +643,10 @@ mod tests {
             fixed_contract(&pdos, mismatch(request(4, 1510, 1510))),
             Err(RequestError::OperatingCurrentExceeded)
         );
-        assert_eq!(
-            fixed_contract(&pdos, request(1, 500, 490)),
-            Err(RequestError::MaximumBelowOperating)
-        );
+        for maximum_ma in [490, 0] {
+            let lower = fixed_contract(&pdos, request(1, 500, maximum_ma)).unwrap();
+            assert_eq!((lower.operating_ma, lower.limit_ma), (500, 500));
+        }
     }
 
     #[test]
