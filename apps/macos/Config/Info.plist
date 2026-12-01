@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>SUAllowsAutomaticUpdates</key>
+    <false/>
+    <key>SUEnableAutomaticChecks</key>
+    <true/>
+    <key>SUFeedURL</key>
+    <string>https://hydazz.github.io/iasis/appcast.xml</string>
+    <key>SUPublicEDKey</key>
+    <string>W+lUQmGNooMd6nEbjPCPuJh3/2Qm0vpiDt/vQcim/J0=</string>
+    <key>SURequireSignedFeed</key>
+    <true/>
+    <key>SUShowReleaseNotes</key>
+    <false/>
+    <key>SUVerifyUpdateBeforeExtraction</key>
+    <true/>
+</dict>
+</plist>

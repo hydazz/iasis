@@ -1,5 +1,19 @@
+import Sparkle
 import SwiftUI
 import UniformTypeIdentifiers
+
+struct UpdateCommands: Commands {
+    let updater: SPUUpdater
+    @State private var canCheckForUpdates = false
+
+    var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            Button("Check for Updates…", action: updater.checkForUpdates)
+                .disabled(!canCheckForUpdates)
+                .onReceive(updater.publisher(for: \.canCheckForUpdates)) { canCheckForUpdates = $0 }
+        }
+    }
+}
 
 struct FileCommands: Commands {
     let model: AgentModel
