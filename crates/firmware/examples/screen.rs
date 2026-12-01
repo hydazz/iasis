@@ -81,15 +81,18 @@ fn status() -> Status {
 }
 
 fn settle(budget: u32) -> [u32; 5] {
-    let mut ports = CONTRACTS.map(|(millivolts, milliamps)| PortDemand {
-        attached: true,
-        active: Some(Contract {
+    let mut ports = CONTRACTS.map(|(millivolts, milliamps)| {
+        let contract = Contract {
             millivolts,
             operating_ma: milliamps,
             limit_ma: milliamps,
-        }),
-        demand: DemandState::Satisfied,
-        ..Default::default()
+        };
+        PortDemand {
+            attached: true,
+            active: Some(contract),
+            demand: DemandState::Satisfied(contract),
+            ..Default::default()
+        }
     });
     // Each round can shrink what the last one advertised.
     for _ in 0..8 {
