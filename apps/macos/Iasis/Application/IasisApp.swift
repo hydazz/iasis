@@ -1,3 +1,4 @@
+import Sparkle
 import SwiftUI
 
 @main
@@ -30,6 +31,7 @@ struct IasisApp: App {
         .defaultSize(width: 770, height: 475)
         .defaultLaunchBehavior(.suppressed)
         .commands {
+            UpdateCommands(updater: delegate.updates.updater)
             FileCommands(model: model)
             InspectorCommands()
             DeviceCommands()
@@ -45,7 +47,7 @@ struct IasisApp: App {
         .defaultLaunchBehavior(.suppressed)
 
         Settings {
-            SettingsView(model: model)
+            SettingsView(model: model, updater: delegate.updates.updater)
         }
     }
 }

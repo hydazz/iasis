@@ -6,7 +6,9 @@ The Mac app includes the host agent and command-line tools. See [Using Iasis](..
 
 ## Install
 
-Iasis runs on Apple silicon with macOS 26 or later. [Build the app](#build) in Xcode, or unzip a packaged `Iasis-<version>.zip` into Applications. To update an installed copy, replace it and open the new version.
+Iasis runs on Apple silicon with macOS 26 or later. [Build the app](#build) in Xcode, or unzip a packaged `Iasis-<version>.zip` into Applications.
+
+Choose **Iasis > Check for Updates…** to check for a new release. Use **Settings > General > Automatically Check for Updates** to control background checks. Finish active restore jobs before installing an update. To update manually, replace Iasis in Applications and open the new copy.
 
 Link the bundled command to make `iasis` available in Terminal.
 
