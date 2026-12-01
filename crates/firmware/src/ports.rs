@@ -72,8 +72,10 @@ const SINK_SETTLE: Duration = Duration::from_millis(500);
 const STAGE_REST: Duration = Duration::from_millis(250);
 /// Wait for a stable offer and a quiet sink before advertising changes.
 const OFFER_SETTLE: Duration = Duration::from_secs(1);
-/// Treat an unanswered source offer as USB-only after this delay. Keep offering in case the
-/// sink is slow.
+/// Allow up to 4 peers to renegotiate in sequence before starting on the available power.
+const MAKE_ROOM: Duration = Duration::from_secs(8);
+/// Report no Apple debug actions without a contract by then. Keep offering in case the sink
+/// is slow.
 const PD_SILENT: Duration = Duration::from_secs(1);
 /// Apple sinks can request again about 100 ms after PS_RDY. Leave a quiet interval before
 /// Apple debug traffic.
@@ -96,8 +98,16 @@ impl Grant {
 
     fn budget_mw(self) -> u32 {
         match self.share {
-            Share::Brick { mw } => mw,
+            Share::Brick { mw, .. } => mw,
             _ => 0,
+        }
+    }
+
+    /// What a sink can draw without PD if the port starts or its current rises now.
+    fn start(self) -> Contract {
+        match self.share {
+            Share::Brick { start, .. } => start,
+            _ => Contract::USB_DEFAULT,
         }
     }
 }
@@ -233,15 +243,13 @@ impl Shared {
     fn snapshot(&self) -> PortStatus {
         let status = self.status.get();
         let grant = self.grant.get();
+        let demand = self.demand.get();
         let view = self
             .report
             .get()
             .filter(|entry| entry.generation == status.generation);
         PortStatus {
-            allocated_mw: self
-                .demand
-                .get()
-                .allocated_mw(matches!(grant.share, Share::Brick { .. })),
+            allocated_mw: demand.allocated_mw(matches!(grant.share, Share::Brick { .. })),
             vbus_mv: self.vbus.get().mv,
             vbus_ok: {
                 let (supply, millivolts) = self.expected.get();
@@ -452,7 +460,11 @@ impl Ports {
                 input_mv,
                 unconstrained,
             };
-            if port.grant.replace(grant) != grant {
+            let before = port.grant.replace(grant);
+            if before != grant {
+                if share == Share::Waiting && before.share != Share::Waiting {
+                    log!(Info, port port.index, "waiting for its share of charging power");
+                }
                 let path = port.status.get().supply;
                 if path != Supply::Off && (grant.supply != path || !grant.admitted()) {
                     port.withdrawn.set(true);
@@ -627,7 +639,9 @@ impl Ports {
             quiet: Cell::new(Instant::MIN),
             fault: Cell::new(None),
             stage_on: Cell::new(false),
+            booked: Cell::new(false),
             powered: Cell::new(false),
+            room_by: Cell::new(Instant::MIN),
         };
         let mut strikes = Strikes::default();
         loop {
@@ -713,7 +727,9 @@ struct Port<'a> {
     phy: Phy<'a>,
     supply: Cell<Supply>,
     contract: Cell<Option<Contract>>,
-    /// Keep enforcing and funding the old limit until the sink has reduced its draw.
+    /// What the sink can draw, and the converter's limit. Without a contract, it's the port's
+    /// Type-C current. Keep enforcing and funding the old limit until the sink has reduced its
+    /// draw.
     enforced: Cell<Contract>,
     /// Reserve the accepted request through PS_RDY.
     pending: Cell<Option<(Contract, FixedVariableSupply)>>,
@@ -736,7 +752,11 @@ struct Port<'a> {
     /// Set before converter startup and clear only after shutdown. FB/INT shares a line
     /// with the host eFuse.
     stage_on: Cell<bool>,
+    /// `enforced` is reserved, from before VBUS starts until its switch opens.
+    booked: Cell<bool>,
     powered: Cell<bool>,
+    /// Until then, wait for peers to make room for a higher Type-C current.
+    room_by: Cell<Instant>,
 }
 
 impl Port<'_> {
@@ -787,7 +807,12 @@ impl Port<'_> {
     }
 
     fn transitioning(&self, transition: bool) {
-        self.update(|status| status.pd_transition = transition);
+        self.update(|status| {
+            status.pd_transition = transition;
+            if transition {
+                status.type_c_ma = 0;
+            }
+        });
         self.shared.wake.signal(());
     }
 
@@ -900,7 +925,7 @@ impl Port<'_> {
             && status.orientation.is_some()
             && !matches!(status.state, PortState::Fault | PortState::Discharging);
         // Keep budgeting for a withdrawn port until its switch opens.
-        let on_brick = self.powered.get() && self.supply.get() == Supply::Brick;
+        let on_brick = self.booked.get() && self.supply.get() == Supply::Brick;
         PortDemand {
             attached,
             active: on_brick.then(|| self.enforced.get()),
@@ -913,25 +938,73 @@ impl Port<'_> {
             } else {
                 DemandState::Unknown
             },
+            seeking: !on_brick
+                && attached
+                && !status.restoring()
+                && Instant::now() < self.room_by.get(),
             restoring: status.restoring() || self.restore_hold.get(),
         }
     }
 
-    /// Reserve the starting load and close the switch without yielding to the allocator.
-    fn enable_default(&self, io: &mut Io) -> bool {
+    /// Reserve what the sink can draw before a contract. The allocator can't take it back
+    /// while the pool covers it.
+    fn book(&self) {
+        self.enforced.set(self.shared.grant.get().start());
+        self.booked.set(true);
+        self.publish();
+    }
+
+    /// Check the grant and close the switch without yielding to the allocator.
+    fn close(&self, io: &mut Io) -> bool {
         let grant = self.shared.grant.get();
+        let start = self.enforced.get();
         if self.stopping().is_some()
             || !grant.admitted()
             || (grant.supply == Supply::Brick
-                && !Contract::USB_DEFAULT.permitted(grant.budget_mw(), grant.input_mv))
+                && !start.permitted(grant.budget_mw(), grant.input_mv))
         {
             return false;
         }
-        self.enforced.set(Contract::USB_DEFAULT);
         self.powered.set(true);
-        self.publish();
         io.controls.target(self.index, grant.supply);
+        if grant.supply == Supply::Brick {
+            self.update(|status| status.type_c_ma = start.limit_ma);
+            let current = Milli(start.limit_ma.into());
+            log!(Info, port self.index, "allowing {current} A at 5 V without a contract");
+        }
         true
+    }
+
+    /// The grant covers a higher Type-C current, and nothing else is changing the limit.
+    fn can_rise(&self) -> bool {
+        self.supply.get() == Supply::Brick
+            && self.contract.get().is_none()
+            && self.pending.get().is_none()
+            && !self.status().pd_transition
+            && self.shared.grant.get().start().limit_ma > self.enforced.get().limit_ma
+    }
+
+    /// Raise the converter limit before advertising the higher current on CC.
+    async fn rise(&self) -> Result<(), PortError> {
+        let mut io = self.io.lock().await;
+        let bus = io.port(self.index).await?;
+        // A Request or Hard Reset can arrive before the bus is free.
+        if !self.can_rise() {
+            return Ok(());
+        }
+        self.book();
+        let milliamps = self.enforced.get().limit_ma;
+        stage::set_limit(bus, milliamps).await?;
+        drop(io);
+        self.phy.set_current(milliamps).await?;
+        self.update(|status| {
+            if status.contract_mv == 0 && !status.pd_transition {
+                status.type_c_ma = milliamps;
+            }
+        });
+        let current = Milli(milliamps.into());
+        log!(Info, port self.index, "allowing {current} A at 5 V without a contract");
+        Ok(())
     }
 
     async fn vbus_within(&self, limit: Duration, reached: impl Fn(Option<u16>) -> bool) -> bool {
@@ -1070,6 +1143,7 @@ impl Port<'_> {
 
         // Debounce Rd for tCCDebounce and verify vSafe0V before enabling VBUS.
         self.phy.attach(orientation).await?;
+        self.room_by.set(Instant::now() + MAKE_ROOM);
         self.begin(orientation);
         let debounced = Instant::now() + CC_DEBOUNCE;
         let mut bleed_until = Instant::now() + BLEED;
@@ -1095,10 +1169,13 @@ impl Port<'_> {
                 sooner(&mut next, bleed_until);
             }
             let grant = self.shared.grant.get();
-            if !grant.admitted() {
-                continue;
-            }
-            if self.waiting() {
+            if !grant.admitted() || self.waiting() {
+                let room_by = self.room_by.get();
+                if Instant::now() < room_by {
+                    sooner(&mut next, room_by);
+                } else {
+                    self.publish();
+                }
                 // Flash can be erased while a port shows as waiting, so it can't be bleeding.
                 if Instant::now() < bleed_until {
                     sooner(&mut next, bleed_until);
@@ -1127,8 +1204,10 @@ impl Port<'_> {
                     self.rail.borrow_mut().forget(self.index);
                 }
                 self.hold(supply, None);
+                self.book();
                 self.update(|status| status.supply = supply);
             }
+            let start_ma = self.enforced.get().limit_ma;
             if supply == Supply::Brick && stage_step < 3 && Instant::now() >= stage_due {
                 let bus = io.port(self.index).await?;
                 match stage_step {
@@ -1138,7 +1217,7 @@ impl Port<'_> {
                     }
                     1 => {
                         self.stage_on.set(true);
-                        stage::five_volts(bus).await?;
+                        stage::five_volts(bus, start_ma).await?;
                         stage_due = Instant::now() + Duration::from_millis(20);
                     }
                     2 => stage::check_status(bus).await?,
@@ -1146,6 +1225,9 @@ impl Port<'_> {
                 }
                 stage_step += 1;
             }
+            drop(io);
+            // Some sinks read Rp as soon as VBUS starts.
+            self.phy.set_current(start_ma).await?;
             let stage_ready = supply != Supply::Brick || stage_step == 3;
             if !stage_ready {
                 sooner(&mut next, stage_due);
@@ -1165,7 +1247,7 @@ impl Port<'_> {
             io.discharge(self.index, false).await?;
             io.controls
                 .orientation(self.index, orientation == Orientation::Cc1);
-            if !self.enable_default(&mut io) {
+            if !self.close(&mut io) {
                 return Ok(self.stopping().unwrap_or(End::NotEnabled));
             }
         }
@@ -1198,11 +1280,13 @@ impl Port<'_> {
             accepted: false,
             candidate: None,
             ask_due: Instant::MIN,
+            offering_again: false,
         };
         let driver = PdPhy {
             phy: &self.phy,
             offered: &self.offered,
             unanswered: &self.unanswered,
+            repeating: false,
         };
         let mut source = Source::<_, Clock, _>::new(driver, policy, false);
         self.send_action.reset();
@@ -1292,6 +1376,9 @@ impl Port<'_> {
             {
                 self.apply_limit(target).await?;
                 self.lowering.set(None);
+            }
+            if self.can_rise() {
+                self.rise().await?;
             }
             let pd_silent_at = (self.contract.get().is_none()
                 && self.status().debug_actions == DebugActions::Pending)
@@ -1583,10 +1670,10 @@ impl Port<'_> {
 
     /// A PD hard reset requires vSafe0V and tSrcRecover before returning to vSafe5V.
     async fn power_cycle(&self) -> Result<(), PortError> {
-        log!(Info, port self.index, "cycling VBUS for Hard Reset");
         self.hold(self.supply.get(), None);
-        // Discard the old offers along with the contract.
+        // Discard the old offers and any silence along with the contract.
         self.offered.set(false);
+        self.unanswered.set(false);
         self.offers.set(Offers::default());
         self.lowering.set(None);
         self.sink.set(SinkDemand::default());
@@ -1597,6 +1684,8 @@ impl Port<'_> {
             status.contract_mv = 0;
             status.contract_ma = 0;
         });
+        // The allocator has to see the sink's reset before `cycle` books its new start.
+        self.publish();
         self.transitioning(true);
         let result = self.cycle().await;
         self.transitioning(false);
@@ -1610,8 +1699,6 @@ impl Port<'_> {
             let mut io = self.io.lock().await;
             io.controls.target(self.index, Supply::Off);
             self.pending.set(None);
-            self.enforced.set(Contract::USB_DEFAULT);
-            self.publish();
             if self.stage_on.get() {
                 stage::off(io.port(self.index).await?).await?;
                 self.stage_on.set(false);
@@ -1625,13 +1712,18 @@ impl Port<'_> {
             return Err(PortError::DischargeTimeout);
         }
         Timer::after(RECOVER).await;
+        // The old contract stays reserved until here, so peers can't take its power. By now
+        // the allocator has granted a share to a sink that hasn't asked for anything yet.
+        self.book();
+        let start_ma = self.enforced.get().limit_ma;
+        self.phy.set_current(start_ma).await?;
         {
             let mut io = self.io.lock().await;
             io.high_voltage(self.index, false).await?;
             io.discharge(self.index, false).await?;
             if supply == Supply::Brick {
                 self.stage_on.set(true);
-                stage::five_volts(io.port(self.index).await?).await?;
+                stage::five_volts(io.port(self.index).await?, start_ma).await?;
             }
         }
         self.phy.pd_reset().await?;
@@ -1640,7 +1732,7 @@ impl Port<'_> {
             let mut io = self.io.lock().await;
             stage::check_status(io.port(self.index).await?).await?;
         }
-        if !self.enable_default(&mut *self.io.lock().await) {
+        if !self.close(&mut *self.io.lock().await) {
             return Err(PortError::Protocol);
         }
         if !self.vbus_within(VBUS_ON, |_| self.voltage_valid()).await {
@@ -1733,6 +1825,7 @@ impl Port<'_> {
                 status.generation = status.generation.wrapping_add(1);
             }
             status.state = PortState::Discharging;
+            status.type_c_ma = 0;
             status.pd_transition = false;
             status.pd_source_pdos = [0; 4];
             status.pd_request = None;
@@ -1777,6 +1870,7 @@ impl Port<'_> {
         let mut io = self.io.lock().await;
         io.controls.target(self.index, Supply::Off);
         let powered = self.powered.replace(false);
+        self.booked.set(false);
         self.publish();
         // The shared enable holds every converter in reset off brick power.
         if io.controls.shift & crate::outputs::PORT_STAGES_OFF != 0 {
@@ -1884,6 +1978,8 @@ struct Policy<'a, 'p> {
     /// Offers that differ from the advertised ones, and since when.
     candidate: Option<(Offers, Instant)>,
     ask_due: Instant,
+    /// Retry an unanswered offer without interrupting VBUS.
+    offering_again: bool,
 }
 
 impl DevicePolicyManager for Policy<'_, '_> {
@@ -1920,11 +2016,13 @@ impl DevicePolicyManager for Policy<'_, '_> {
     }
 
     async fn transition_power(&mut self, _request: &PowerSource) -> Result<(), ()> {
-        // The policy engine also calls this for a USB-only sink already at vSafe5V.
+        // After 50 unanswered offers the engine waits for a Hard Reset. Returning an
+        // error here restarts offers without cycling power on a slow sink.
         if !core::mem::take(&mut self.accepted) {
             self.port.offered.set(false);
             self.port.publish();
-            return Ok(());
+            self.offering_again = true;
+            return Err(());
         }
         let moved = self.port.transition().await;
         self.port.quiet.set(Instant::now());
@@ -1932,9 +2030,14 @@ impl DevicePolicyManager for Policy<'_, '_> {
     }
 
     async fn hard_reset(&mut self) -> Result<(), ()> {
-        let cycled = self.port.power_cycle().await;
-        self.port.quiet.set(Instant::now());
-        cycled.map_err(|error| self.port.fail(error))
+        if core::mem::take(&mut self.offering_again) {
+            return Ok(());
+        }
+        let port = self.port;
+        log!(Info, port port.index, "cycling VBUS for Hard Reset");
+        let cycled = port.power_cycle().await;
+        port.quiet.set(Instant::now());
+        cycled.map_err(|error| port.fail(error))
     }
 
     /// The PD engine runs this future in Ready and cancels it on an incoming message. PD

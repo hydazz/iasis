@@ -254,6 +254,9 @@ pub struct PortStatus {
     pub pd_request: Option<u32>,
     /// Brick capacity committed to this port, including the stage and output path loss.
     pub allocated_mw: u32,
+    /// What the sink can draw at 5 V from the charging supply while it has no PD contract.
+    /// Otherwise 0.
+    pub type_c_ma: u16,
     pub contract_mv: u16,
     pub contract_ma: u16,
     pub pd_transition: bool,
@@ -281,9 +284,6 @@ pub struct PortStatus {
     /// Image download progress in percent while the host is fetching it.
     pub fetch: Option<u8>,
 }
-
-/// Default current reserved for a charging port at 5 V before PD negotiation.
-pub const USB_DEFAULT_MA: u16 = 900;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 #[serde(rename_all = "snake_case")]
@@ -1205,6 +1205,7 @@ mod tests {
                 pd_source_pdos: [u32::MAX; 4],
                 pd_request: Some(u32::MAX),
                 allocated_mw: u32::MAX,
+                type_c_ma: u16::MAX,
                 contract_mv: u16::MAX,
                 contract_ma: u16::MAX,
                 pd_transition: true,

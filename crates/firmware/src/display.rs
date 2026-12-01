@@ -13,7 +13,6 @@ use embedded_graphics::{
     text::{Baseline, Text},
 };
 use heapless::{String, Vec};
-use iasis_pd::Contract;
 use iasis_protocol::{
     AppleMode, CommandError, CommandResult, Gesture, Link, Port, PortAction, PortError, PortState,
     PortStatus, RestorePhase, Status, Supply, Usb,
@@ -446,9 +445,8 @@ fn readings(port: &PortStatus) -> [String<32>; 2] {
     }
     let (kind, mv, ma) = if port.contract_mv > 0 {
         ("PD", port.contract_mv, port.contract_ma)
-    } else if port.supply == Supply::Brick && port.allocated_mw > 0 {
-        let usb = Contract::USB_DEFAULT;
-        ("USB", usb.millivolts, usb.operating_ma)
+    } else if port.type_c_ma > 0 {
+        ("USB", 5000, port.type_c_ma)
     } else {
         return lines;
     };
@@ -831,9 +829,9 @@ mod tests {
 
     #[test]
     fn power_rows_center_the_whole_line() {
-        let usb = PortStatus {
+        let usb = |type_c_ma| PortStatus {
             state: PortState::Ready,
-            allocated_mw: Contract::USB_DEFAULT.cost_mw(),
+            type_c_ma,
             ..contract(0, 0)
         };
         for (port, row) in [
@@ -841,7 +839,9 @@ mod tests {
             (contract(20_000, 220), "PD 20V 220mA (4W)"),
             (contract(5000, 30), "PD 5V 30mA (0W)"),
             (contract(5000, 0), "PD 5V 0A (0W)"),
-            (usb, "USB 5V 900mA (5W)"),
+            (usb(900), "USB 5V 900mA (5W)"),
+            (usb(1500), "USB 5V 1.5A (8W)"),
+            (usb(3000), "USB 5V 3A (15W)"),
         ] {
             let mut status = Status::default();
             status.ports[0] = port;
@@ -1188,6 +1188,7 @@ mod tests {
         status.ports[3] = PortStatus {
             state: PortState::Ready,
             allocated_mw: iasis_pd::Contract::USB_DEFAULT.cost_mw(),
+            type_c_ma: 900,
             ..contract(0, 0)
         };
         for (port, mv) in [(0, 20_038), (1, 9011), (3, 5038), (4, 5038)] {

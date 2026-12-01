@@ -1248,7 +1248,7 @@ fn print_status(status: &Status) {
     for port in Port::ALL {
         let state = &status.ports[port.index()];
         println!(
-            "port {}  {:?}  {:?}  generation {}  VBUS {:?} mV ({})  allocated {} mW  contract {} mV / {} mA  faults {:?}  error {:?}  command {} {:?}",
+            "port {}  {:?}  {:?}  generation {}  VBUS {:?} mV ({})  allocated {} mW  Type-C {} mA  contract {} mV / {} mA  faults {:?}  error {:?}  command {} {:?}",
             port.number(),
             state.state,
             state.orientation,
@@ -1260,6 +1260,7 @@ fn print_status(status: &Status) {
                 "out of window"
             },
             state.allocated_mw,
+            state.type_c_ma,
             state.contract_mv,
             state.contract_ma,
             state.faults,

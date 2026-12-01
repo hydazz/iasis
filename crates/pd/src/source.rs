@@ -44,12 +44,26 @@ pub struct Contract {
 }
 
 impl Contract {
-    /// The 5 V allowance before a sink negotiates a contract.
-    pub const USB_DEFAULT: Self = Self {
-        millivolts: 5000,
-        operating_ma: 900,
-        limit_ma: 900,
-    };
+    /// What a sink can draw without PD at each Type-C current, highest first.
+    pub const TYPE_C: [Self; 3] = [Self::at_5v(3000), Self::at_5v(1500), Self::USB_DEFAULT];
+    /// Default Type-C current. A charging port needs at least this to start.
+    pub const USB_DEFAULT: Self = Self::at_5v(900);
+
+    const fn at_5v(milliamps: u16) -> Self {
+        Self {
+            millivolts: 5000,
+            operating_ma: milliamps,
+            limit_ma: milliamps,
+        }
+    }
+
+    /// The highest Type-C current the budget covers, or the default.
+    pub fn type_c(budget_mw: u32) -> Self {
+        Self::TYPE_C
+            .into_iter()
+            .find(|contract| contract.cost_mw() <= budget_mw)
+            .unwrap_or(Self::USB_DEFAULT)
+    }
 
     /// Bus power the contract can draw: the converter's setpoint at the current limit plus
     /// the stage and output path loss.
@@ -446,6 +460,38 @@ mod tests {
         assert_eq!(max_port_cost_mw(INPUT_MV), 61_440);
         assert_eq!(max_port_cost_mw(LOW_INPUT_MV), 28_440);
         assert_eq!(max_port_cost_mw(5000), 0);
+    }
+
+    #[test]
+    fn a_type_c_current_is_one_the_budget_covers() {
+        assert_eq!(
+            Contract::TYPE_C.map(Contract::cost_mw),
+            [16_740, 8010, 4720]
+        );
+        for (budget, milliamps) in [
+            (u32::MAX, 3000),
+            (16_740, 3000),
+            (16_739, 1500),
+            (8010, 1500),
+            (8009, 900),
+            (4720, 900),
+            (0, 900),
+        ] {
+            assert_eq!(Contract::type_c(budget), contract(5000, milliamps));
+        }
+    }
+
+    #[test]
+    fn offers_on_a_type_c_current_budget_still_cover_that_current() {
+        for input_mv in [INPUT_MV, LOW_INPUT_MV] {
+            for held in Contract::TYPE_C {
+                for budget in held.cost_mw()..held.cost_mw() + 3000 {
+                    let offers = fixed_offers(budget, input_mv, false);
+                    let ma = offers.get(1).unwrap().raw_max_current() * 10;
+                    assert!(ma >= held.limit_ma, "{input_mv} mV, {budget} mW: {ma} mA");
+                }
+            }
+        }
     }
 
     #[test]

@@ -330,15 +330,6 @@ mod tests {
     }
 
     #[test]
-    fn the_usb_allowance_the_hub_reports_is_the_one_it_funds() {
-        let usb = iasis_pd::Contract::USB_DEFAULT;
-        assert_eq!(
-            (usb.millivolts, usb.operating_ma),
-            (5000, iasis_protocol::USB_DEFAULT_MA)
-        );
-    }
-
-    #[test]
     fn brick_ceiling_allows_spr_tolerance_but_excludes_epr() {
         for mv in [9000, 15_000, 20_000, 21_500] {
             assert!(!brick_overvoltage(Some(mv)));

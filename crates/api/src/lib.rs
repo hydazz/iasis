@@ -402,7 +402,7 @@ pub enum UsbLink {
     Usb3,
 }
 
-/// Negotiated PD contract or default USB allowance. Actual current draw is unknown.
+/// PD contract, or what the device can draw without one. Actual draw is unknown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PortPower {
     pub source: PowerSource,

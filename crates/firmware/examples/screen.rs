@@ -98,7 +98,7 @@ fn settle(budget: u32) -> [u32; 5] {
     for _ in 0..8 {
         let grants = allocate(budget, CHARGER_MV, ports);
         for (port, grant) in ports.iter_mut().zip(grants) {
-            let Grant::Brick { mw } = grant else {
+            let Grant::Brick { mw, .. } = grant else {
                 panic!("a port lost power");
             };
             port.advertised_mw = fixed_offers(mw, CHARGER_MV, false).cost_mw();

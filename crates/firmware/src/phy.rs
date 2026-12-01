@@ -48,16 +48,10 @@ const SEND_HARD_RESET: u8 = 0x40;
 const IDLE_ROLES: u8 = 0xb0;
 /// Source, DFP, revision 2.0 GoodCRC headers, automatic GoodCRC.
 const PD_ROLES: u8 = 0xb4;
-const DEFAULT_RP: u8 = 0x04;
-/// USB Type-C §4.6.2.4 allows 3 A Rp after the first acknowledged PS_RDY. The explicit PD
-/// 2.0 contract still sets the current limit.
-const CONTRACT_RP: u8 = 0x0c;
-/// Comparator code for 1.6 V, above the Rd range at default Rp.
-const OPEN_THRESHOLD: u8 = 0x26;
-/// Comparator code for 2.6 V, above the Rd range at 3 A Rp.
-const OPEN_THRESHOLD_3A: u8 = 0x3d;
 /// Flush RX and enable SOP, SOP′ Debug and SOP″ Debug.
 const RECEIVE: u8 = 0x64;
+/// Data message type.
+const SOURCE_CAPABILITIES: u8 = 1;
 const REJECT: u8 = 4;
 const PS_RDY: u8 = 6;
 const NOT_SUPPORTED: u8 = 16;
@@ -66,6 +60,39 @@ const SOP: [u8; 4] = [0x12, 0x12, 0x12, 0x13];
 const SOP_DEBUG_PP: [u8; 4] = [0x12, 0x16, 0x1b, 0x13];
 /// JAM_CRC, EOP, TXOFF, TXON. Nothing transmits until TXON arrives.
 const TRAILER: [u8; 4] = [0xff, 0x14, 0xfe, 0xa1];
+
+/// A Type-C current. The comparator codes are 42 mV steps from 42 mV.
+#[derive(Clone, Copy, Eq, PartialEq)]
+struct Rp {
+    name: &'static str,
+    /// HOST_CUR in CONTROL0.
+    control: u8,
+    /// Between the Ra and Rd ranges.
+    ra: u8,
+    /// Between the Rd range and an open line.
+    open: u8,
+}
+
+impl Rp {
+    const DEFAULT: Self = Self {
+        name: "default",
+        control: 0x04,
+        ra: 4,      // 0.21 V
+        open: 0x26, // 1.64 V
+    };
+    const MEDIUM: Self = Self {
+        name: "1.5 A",
+        control: 0x08,
+        ra: 9,      // 0.42 V
+        open: 0x26, // 1.64 V
+    };
+    const HIGH: Self = Self {
+        name: "3 A",
+        control: 0x0c,
+        ra: 18,     // 0.80 V
+        open: 0x3d, // 2.60 V
+    };
+}
 
 type Packet = Vec<u8, 30>;
 pub type Objects = Vec<u32, 7>;
@@ -84,7 +111,7 @@ pub async fn write(bus: &mut Bus, register: u8, value: u8) -> Result<(), PortErr
 
 /// Remove Rp and stop PD on the selected branch.
 pub async fn release(bus: &mut Bus) -> Result<(), PortError> {
-    write(bus, CONTROL0, TX_FLUSH | DEFAULT_RP).await?;
+    write(bus, CONTROL0, TX_FLUSH | Rp::DEFAULT.control).await?;
     write(bus, CONTROL2, 0).await?;
     write(bus, SWITCHES1, IDLE_ROLES).await?;
     write(bus, SWITCHES0, 0).await
@@ -96,7 +123,7 @@ pub struct Phy<'a> {
     toggling: Cell<bool>,
     toggle: Cell<Option<Orientation>>,
     cc_open: Cell<bool>,
-    rp: Cell<u8>,
+    rp: Cell<Rp>,
     hard_reset: Cell<bool>,
     hard_sent: Cell<bool>,
     sent: Cell<Option<Tx>>,
@@ -130,7 +157,7 @@ impl<'a> Phy<'a> {
             toggling: Cell::new(false),
             toggle: Cell::new(None),
             cc_open: Cell::new(false),
-            rp: Cell::new(DEFAULT_RP),
+            rp: Cell::new(Rp::DEFAULT),
             hard_reset: Cell::new(false),
             hard_sent: Cell::new(false),
             sent: Cell::new(None),
@@ -164,7 +191,7 @@ impl<'a> Phy<'a> {
         self.toggling.set(false);
         self.toggle.set(None);
         self.cc_open.set(false);
-        self.rp.set(DEFAULT_RP);
+        self.rp.set(Rp::DEFAULT);
         self.hard_reset.set(false);
         self.hard_sent.set(false);
         self.sent.set(None);
@@ -184,7 +211,7 @@ impl<'a> Phy<'a> {
         Timer::after_millis(1).await;
         for (register, value) in [
             (POWER, 0x0f),
-            (CONTROL0, DEFAULT_RP),
+            (CONTROL0, Rp::DEFAULT.control),
             (CONTROL3, RETRIES),
             // Comparator change and collision.
             (MASK, 0xdd),
@@ -226,36 +253,36 @@ impl<'a> Phy<'a> {
         write(bus, CONTROL2, 0).await?;
         write(bus, RESET, 0x02).await?;
         write(bus, SWITCHES0, 0xc0 | (line << 2)).await?;
-        write(bus, MEASURE, OPEN_THRESHOLD).await?;
-        write(bus, CONTROL0, TX_FLUSH | DEFAULT_RP).await?;
+        write(bus, MEASURE, Rp::DEFAULT.open).await?;
+        write(bus, CONTROL0, TX_FLUSH | Rp::DEFAULT.control).await?;
         write(bus, CONTROL1, RECEIVE).await?;
         write(bus, SWITCHES1, PD_ROLES | line).await?;
         self.set_up();
         Ok(())
     }
 
-    /// Rd, as opposed to Ra or an open line, at default Rp.
+    /// Rd, as opposed to Ra or an open line.
     pub async fn is_rd(&self) -> Result<bool, PortError> {
+        let rp = self.rp.get();
         let mut io = self.io.lock().await;
         let bus = io.port(self.channel).await?;
-        write(bus, MEASURE, 4).await?;
+        write(bus, MEASURE, rp.ra).await?;
         Timer::after_micros(300).await;
         let above_ra = bus.register(ADDRESS, STATUS0).await? & 0x20 != 0;
-        write(bus, MEASURE, OPEN_THRESHOLD).await?;
+        write(bus, MEASURE, rp.open).await?;
         Timer::after_micros(300).await;
         let below_open = bus.register(ADDRESS, STATUS0).await? & 0x20 == 0;
         Ok(above_ra && below_open)
     }
 
+    /// Reset PD but keep Rp, as a Hard Reset has to.
     pub async fn pd_reset(&self) -> Result<(), PortError> {
         let mut io = self.io.lock().await;
         let bus = io.port(self.channel).await?;
         write(bus, RESET, 0x02).await?;
-        write(bus, CONTROL0, TX_FLUSH | DEFAULT_RP).await?;
-        write(bus, MEASURE, OPEN_THRESHOLD).await?;
+        write(bus, CONTROL0, TX_FLUSH | self.rp.get().control).await?;
         write(bus, CONTROL1, RECEIVE).await?;
         drop(io);
-        self.rp.set(DEFAULT_RP);
         self.hard_reset.set(false);
         self.hard_sent.set(false);
         self.sent.set(None);
@@ -470,7 +497,7 @@ impl<'a> Phy<'a> {
         }
     }
 
-    async fn send(&self, sop: [u8; 4], message: &[u8]) -> Result<Tx, PortError> {
+    async fn send(&self, sop: [u8; 4], message: &[u8], repeating: bool) -> Result<Tx, PortError> {
         let _transmitter = self.transmitter.lock().await;
         // A cancelled sender may leave a partial or retrying frame. Flush it before
         // accepting completion for this message.
@@ -526,7 +553,9 @@ impl<'a> Phy<'a> {
                 }
                 Err(error) => return Err(error),
             };
-            self.log_message("TX", sop != SOP, message, text);
+            if !repeating || result != Tx::Unanswered {
+                self.log_message("TX", sop != SOP, message, text);
+            }
             if result == Tx::Sent {
                 self.in_flight.set(false);
             } else {
@@ -540,31 +569,40 @@ impl<'a> Phy<'a> {
     async fn flush(&self) -> Result<(), PortError> {
         let mut io = self.io.lock().await;
         let bus = io.port(self.channel).await?;
-        write(bus, CONTROL0, TX_FLUSH | self.rp.get()).await?;
+        write(bus, CONTROL0, TX_FLUSH | self.rp.get().control).await?;
         drop(io);
         Timer::after_millis(1).await;
         self.in_flight.set(false);
         Ok(())
     }
 
-    async fn set_contract_rp(&self) -> Result<(), PortError> {
-        if self.rp.replace(CONTRACT_RP) == CONTRACT_RP {
+    /// Show the Type-C current for this 5 V allowance.
+    pub async fn set_current(&self, milliamps: u16) -> Result<(), PortError> {
+        let rp = match milliamps {
+            3000.. => Rp::HIGH,
+            1500.. => Rp::MEDIUM,
+            _ => Rp::DEFAULT,
+        };
+        let old = self.rp.replace(rp);
+        if old == rp {
             return Ok(());
         }
         let mut io = self.io.lock().await;
         let bus = io.port(self.channel).await?;
-        // Rd reads as open at 3 A Rp until the threshold is raised.
-        write(bus, MEASURE, OPEN_THRESHOLD_3A).await?;
-        write(bus, CONTROL0, CONTRACT_RP).await?;
+        // Rd has to stay below the open threshold on both sides of the change.
+        write(bus, MEASURE, old.open.max(rp.open)).await?;
+        write(bus, CONTROL0, rp.control).await?;
+        write(bus, MEASURE, rp.open).await?;
         drop(io);
-        log!(Info, port self.channel, "Rp set to 3 A for the contract");
+        log!(Info, port self.channel, "Rp set to {}", rp.name);
         Ok(())
     }
 
     pub async fn send_debug(&self, objects: &[u32]) -> Result<Tx, PortError> {
         let id = self.debug_id.get();
         self.debug_id.set((id + 1) & 7);
-        self.send(SOP_DEBUG_PP, &apple::message(id, objects)).await
+        self.send(SOP_DEBUG_PP, &apple::message(id, objects), false)
+            .await
     }
 
     pub fn reported_mapping(&self) -> Option<bool> {
@@ -611,6 +649,8 @@ pub struct PdPhy<'a, 'p> {
     pub phy: &'a Phy<'p>,
     pub offered: &'a Cell<bool>,
     pub unanswered: &'a Cell<bool>,
+    /// The last message was an offer that got no GoodCRC. Repeats of it aren't logged.
+    pub repeating: bool,
 }
 
 impl Driver for PdPhy<'_, '_> {
@@ -649,9 +689,13 @@ impl Driver for PdPhy<'_, '_> {
             message[0] = (message[0] & !0x1f) | REJECT;
         }
         let ps_rdy = control && message[0] & 0x1f == PS_RDY;
-        let result = match self.phy.send(SOP, &message).await {
+        let offer = !control && message[0] & 0x1f == SOURCE_CAPABILITIES;
+        let repeating = offer && self.repeating;
+        let result = match self.phy.send(SOP, &message, repeating).await {
             Ok(Tx::Sent) => {
-                if ps_rdy && let Err(error) = self.phy.set_contract_rp().await {
+                // USB Type-C §4.6.2.4 allows 3 A Rp after the first acknowledged PS_RDY. The
+                // explicit PD 2.0 contract still sets the current limit.
+                if ps_rdy && let Err(error) = self.phy.set_current(3000).await {
                     self.phy.fail(error);
                 }
                 Ok(())
@@ -667,6 +711,10 @@ impl Driver for PdPhy<'_, '_> {
                 Err(DriverTxError::Discarded)
             }
         };
+        self.repeating = offer && matches!(result, Err(DriverTxError::Discarded));
+        if self.repeating && !repeating {
+            log!(Info, port self.phy.channel, "repeating the offer until it's answered");
+        }
         if result.is_err() {
             // Release the reservation when the sink does not acknowledge.
             self.offered.set(false);

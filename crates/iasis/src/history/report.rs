@@ -174,6 +174,10 @@ fn describe_port(
         writeln!(report, "    device: {device}")?;
     }
     let contract_now = match state.contract_mv {
+        0 if state.type_c_ma > 0 => format!(
+            "no contract, {} A allowed at 5 V",
+            Milli(state.type_c_ma.into())
+        ),
         0 => "no contract".into(),
         mv => format!(
             "contract {} V {} A",
