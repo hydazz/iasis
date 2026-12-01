@@ -54,7 +54,11 @@ Hubs are identified by a 16-digit hexadecimal USB serial. Ports are numbered 1â€
 | `awaiting`            | ID of an IPSW being fetched for this port. Match it to `images.fetch` for download progress. Use the image ID for removal too. Several archives can share a build number.          |
 | `light`, `fault`      | The physical light's colour, pulse and dimming, and any fault shown on the hub. See the [mainboard controls](../../hardware/boards/iasis/README.md#controls).                      |
 
-An `on_device` step needs a person at the device. Its `error` explains what to do. Earlier steps keep their outcomes. An enrollment acknowledgement means the device accepted the request. The step fails if no enrollment configuration is assigned to the device. Only a request can show this, so `advance_setup` lists the step for unassigned devices too. A restore estimate is an optional UTC timestamp. For a batch, show the latest estimate only while every active restore or revive has a future estimate.
+For an `on_device` step, show the instructions in `error`. Earlier steps keep their outcomes.
+
+An enrollment acknowledgement means the device accepted the request. `advance_setup` can offer enrollment before the agent knows whether a configuration is assigned. If none is assigned, the enrollment step fails.
+
+A restore estimate is an optional UTC timestamp. For a batch, show the latest estimate only while every active restore or revive has a future estimate.
 
 ## Change the API
 
