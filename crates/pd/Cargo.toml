@@ -8,3 +8,6 @@ publish.workspace = true
 [dependencies]
 heapless.workspace = true
 usbpd.workspace = true
+
+[dev-dependencies]
+usbpd-traits = "2"

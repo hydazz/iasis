@@ -65,7 +65,9 @@ On host power, use charged devices. The hub offers 5 V at 0 mA over PD to signal
 
 A dim amber light means the port is waiting for power. If the devices reach the shared host limit, the newest port switches off first. Ports running a restore go last. Disconnect some devices or connect a charging supply. Otherwise the hub retries one port at a time once the rail recovers and host-powered restores finish.
 
-The hub requests the highest-power fixed profile its supply offers up to 20 V. With a 9 or 12 V input, targets can request 5 or 9 V. A 20 V supply adds 15 and 20 V. The hub shares the available power after board and cable losses, reserving 35 W if the [CM5 carrier](../cm5/README.md) is powered. A charging port needs 5 V at 900 mA to start. An amber port waits while other devices give up power.
+With a charging supply, the hub requests the highest-power fixed profile up to 20 V. A 9 or 12 V supply offers targets 5 or 9 V. A 20 V supply adds 15 and 20 V. The hub shares the power left after board and cable losses and reserves 35 W for a powered [CM5 carrier](../cm5/README.md).
+
+A new device can wait a few seconds for its 5 V, 900 mA starting allowance. Devices without a PD contract can draw up to 3 A at 5 V when power allows. If a flat Lightning device starts at a lower current, cycle its port once more power is free.
 
 Connecting the supply moves devices onto charging power as capacity allows. Devices already preparing or running a restore or revive on host power stay there until the job ends. If available power falls, active restores take priority while their contracts fit.
 
