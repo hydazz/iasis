@@ -1,9 +1,12 @@
+import Sparkle
 import SwiftUI
 
 struct GeneralSettings: View {
     let model: AgentModel
+    let updater: SPUUpdater
     @State private var opensAtLogin = false
     @State private var revealsDevices = true
+    @State private var automaticallyChecksForUpdates = false
 
     var body: some View {
         Form {
@@ -14,6 +17,12 @@ struct GeneralSettings: View {
                     OpenAtLogin.set(opens)
                     readSystemSettings()
                 })
+                Toggle("Automatically Check for Updates", isOn: Binding {
+                    automaticallyChecksForUpdates
+                } set: { enabled in
+                    updater.automaticallyChecksForUpdates = enabled
+                })
+                .onReceive(updater.publisher(for: \.automaticallyChecksForUpdates)) { automaticallyChecksForUpdates = $0 }
             }
             Section {
                 Toggle("Share Internet over USB", isOn: Binding {

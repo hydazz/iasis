@@ -265,6 +265,8 @@ jobs:
             -project "${PROJECT}" \
             -scheme "${SCHEME}" \
             -configuration Release \
+            -clonedSourcePackagesDirPath "${RUNNER_TEMP}/SourcePackages" \
+            -disableAutomaticPackageResolution \
             -destination "generic/platform=macOS" \
             -archivePath "${RUNNER_TEMP}/${APP_NAME}.xcarchive" \
             ARCHS=arm64 \
@@ -296,21 +298,75 @@ jobs:
           codesign --verify --deep --strict --verbose=2 "${APP_PATH}"
           spctl --assess --type execute --verbose=2 "${APP_PATH}"
 
-      - name: Create ZIP
-        run: |
-          mkdir -p dist
-          ditto -c -k --keepParent \
-            "${RUNNER_TEMP}/export/${APP_NAME}.app" \
-            "dist/${APP_NAME}-${VERSION}.zip"
-
-      - name: Upload release asset
+      - name: Publish release asset
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload \
-            "${RELEASE_TAG}" \
-            "dist/${APP_NAME}-${VERSION}.zip" \
-            --clobber
+          asset="${APP_NAME}-${VERSION}.zip"
+          release_assets="$(gh release view "${RELEASE_TAG}" --json assets --jq '.assets[].name')"
+          mkdir -p dist
+          if grep -Fxq -- "${asset}" <<< "${release_assets}"; then
+            gh release download "${RELEASE_TAG}" --pattern "${asset}" --dir dist
+          else
+            ditto -c -k --keepParent "${RUNNER_TEMP}/export/${APP_NAME}.app" "dist/${asset}"
+            gh release upload "${RELEASE_TAG}" "dist/${asset}"
+          fi
+
+      - name: Generate appcast
+        if: github.event.release.prerelease == false
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          mkdir -p pages
+          printf '%s\n' "${SPARKLE_PRIVATE_KEY:?Set the SPARKLE_PRIVATE_KEY repository secret}" |
+            "${RUNNER_TEMP}/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_appcast" --ed-key-file - --maximum-deltas 0 \
+              --download-url-prefix "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/" \
+              -o pages/appcast.xml dist
+          xmllint --xpath '//item/enclosure/@*[local-name()="edSignature"]' pages/appcast.xml >/dev/null
+
+      - name: Upload appcast for Pages
+        if: github.event.release.prerelease == false
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: pages
+
+  appcast:
+    name: Publish appcast
+    needs: macos
+    if: github.event.release.prerelease == false
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    concurrency:
+      group: macos-appcast
+      queue: max
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Select latest stable Mac release
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Release jobs can finish out of order when an older tag is rerun.
+          latest_tag="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases" --jq '
+            .[]
+            | select(.draft == false and .prerelease == false)
+            | .tag_name as $tag
+            | select($tag | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))
+            | select(any(.assets[]; .state == "uploaded" and .name == ("Iasis-" + ($tag | ltrimstr("v")) + ".zip")))
+            | .tag_name' | sort -V | tail -1)"
+          test -n "${latest_tag}"
+          echo "tag=${latest_tag}" >> "${GITHUB_OUTPUT}"
+
+      - name: Deploy appcast to Pages
+        id: deployment
+        if: steps.latest.outputs.tag == env.RELEASE_TAG
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
   board:
     name: Board

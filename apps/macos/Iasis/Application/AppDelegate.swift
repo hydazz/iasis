@@ -1,7 +1,9 @@
 import AppKit
+import Sparkle
 import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    let updates = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: nil, userDriverDelegate: nil)
     private var openWindow: OpenWindowAction?
     private weak var model: AgentModel?
     private var showDevicesOnActivation = false
@@ -35,6 +37,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_: Notification) {
+        updates.startUpdater()
+
         // Session restoration would bypass the Open at Login setting.
         NSApp.disableRelaunchOnLogin()
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.willCloseNotification] {
