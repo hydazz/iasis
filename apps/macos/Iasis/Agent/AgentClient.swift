@@ -120,27 +120,32 @@ nonisolated struct AgentClient: AgentService {
         setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
         let message = try request.line()
         var sent: Int64 = 0
-        if write(message, to: descriptor) {
-            while sent < request.payload, let chunk = try file.read(upToCount: 1 << 20), !chunk.isEmpty {
-                guard write(chunk, to: descriptor) else { break }
+        let transmission = Result {
+            guard write(message, to: descriptor) else { return }
+            while sent < request.payload {
+                let remaining = Int(min(request.payload - sent, 1 << 20))
+                guard let chunk = try file.read(upToCount: remaining), !chunk.isEmpty, write(chunk, to: descriptor) else { break }
                 sent += Int64(chunk.count)
                 if sent % (32 << 20) == 0 || sent == request.payload {
                     progress(sent)
                 }
             }
         }
+        shutdown(descriptor, SHUT_WR)
         var line = Data()
         var byte: UInt8 = 0
         while read(descriptor, &byte, 1) == 1, byte != 0x0A {
             line.append(byte)
         }
         guard !line.isEmpty else {
+            try transmission.get()
             throw AgentError.unavailable
         }
         let answer = try AgentReply(line: line)
         if case .error = answer {
             return answer
         }
+        try transmission.get()
         guard sent == request.payload else {
             throw AgentError.refused("The upload ended before the whole image reached the agent.")
         }
