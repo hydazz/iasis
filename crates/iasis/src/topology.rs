@@ -29,14 +29,28 @@ use crate::{
 
 const MANAGEMENT_PORT: u8 = 6;
 
+/// Underlying errors are part of the message, not its source, so a context chain names them
+/// once.
 #[derive(Debug, Error)]
 pub enum Error {
     #[error("Iasis management topology must identify USB2 hub port 6 on a known bus")]
     InvalidManagementTopology,
     #[error("USB enumeration: {0}")]
-    Usb(#[from] nusb::Error),
+    Usb(nusb::Error),
     #[error("host USB port enumeration: {0}")]
-    Host(#[from] std::io::Error),
+    Host(std::io::Error),
+}
+
+impl From<nusb::Error> for Error {
+    fn from(error: nusb::Error) -> Self {
+        Self::Usb(error)
+    }
+}
+
+impl From<std::io::Error> for Error {
+    fn from(error: std::io::Error) -> Self {
+        Self::Host(error)
+    }
 }
 
 fn is_superspeed(speed: Speed) -> bool {

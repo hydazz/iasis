@@ -46,12 +46,13 @@ const STALLED: &str = if cfg!(windows) {
     "stalled"
 };
 
+/// USB errors are part of the message, not its source, so a context chain names them once.
 #[derive(Debug, Error)]
 pub enum Error {
     #[error("USB access: {0}")]
-    Usb(#[from] nusb::Error),
+    Usb(nusb::Error),
     #[error("USB transfer: {0}")]
-    Transfer(#[from] nusb::transfer::TransferError),
+    Transfer(nusb::transfer::TransferError),
     #[error("invalid Iasis response")]
     Protocol,
     #[error("the hub has no Iasis serial number")]
@@ -69,6 +70,18 @@ pub enum Error {
     /// Firmware version mismatch. Identification and bootloader entry remain available.
     #[error("This hub's firmware is incompatible with the agent. Run `iasis update`.")]
     Firmware(Info),
+}
+
+impl From<nusb::Error> for Error {
+    fn from(error: nusb::Error) -> Self {
+        Self::Usb(error)
+    }
+}
+
+impl From<nusb::transfer::TransferError> for Error {
+    fn from(error: nusb::transfer::TransferError) -> Self {
+        Self::Transfer(error)
+    }
 }
 
 pub fn hubs(devices: impl IntoIterator<Item = DeviceInfo>, serial: Option<u64>) -> Vec<DeviceInfo> {
@@ -297,4 +310,19 @@ pub fn parse_serial(value: &str) -> Result<u64, String> {
         return Err("The serial number must contain 16 hexadecimal digits".into());
     }
     u64::from_str_radix(value, 16).map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_usb_error_is_named_once_in_a_context_chain() {
+        let error = anyhow::Error::from(Error::Transfer(nusb::transfer::TransferError::Cancelled))
+            .context("session report failed");
+        assert_eq!(
+            format!("{error:#}"),
+            "session report failed: USB transfer: transfer was cancelled"
+        );
+    }
 }
