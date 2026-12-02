@@ -360,7 +360,7 @@ impl Snapshot {
             .iter()
             .filter(|other| other.port != port)
             .flat_map(|other| &other.devices)
-            .any(|device| device.apple.as_ref().and_then(AppleDevice::ecid) == Some(ecid))
+            .any(|device| device.apple.as_ref().and_then(AppleDevice::target_ecid) == Some(ecid))
     }
 
     pub fn query_identities(&mut self) {
