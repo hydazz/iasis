@@ -1717,8 +1717,7 @@ impl Port<'_> {
                 job
             });
             if let Some(error) = error {
-                status.error = Some(error);
-                status.fault_sample = Some(sample);
+                status.latch_fault(error, sample);
                 status.recoveries = status.recoveries.saturating_add(1);
             }
         });
