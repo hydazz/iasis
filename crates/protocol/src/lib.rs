@@ -256,7 +256,6 @@ pub struct PortStatus {
     pub contract_mv: u16,
     pub contract_ma: u16,
     pub pd_transition: bool,
-    pub demand: Demand,
     pub fault_sample: Option<FaultSample>,
     /// Faults that ended an attachment since boot, including latched faults.
     pub recoveries: u16,
@@ -282,20 +281,6 @@ pub struct PortStatus {
 
 /// Default current reserved for a charging port at 5 V before PD negotiation.
 pub const USB_DEFAULT_MA: u16 = 900;
-
-/// Sink demand inferred from accepted requests on the charging supply.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub enum Demand {
-    /// No accepted request on brick power.
-    #[default]
-    Unknown,
-    /// The sink has requested less than the advertised limit.
-    Satisfied,
-    /// The sink has reached an offer limit or reported a capability mismatch.
-    AtLimit,
-    /// The sink reached a highest-power offer and the pool could increase its share.
-    Shortfall,
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 #[serde(rename_all = "snake_case")]
@@ -555,10 +540,6 @@ impl PortStatus {
     pub fn restoring(&self) -> bool {
         self.restore
             .is_some_and(|job| job.phase == RestorePhase::Running)
-    }
-
-    pub fn short(&self) -> bool {
-        self.occupied() && self.demand == Demand::Shortfall
     }
 
     pub fn latch_fault(&mut self, error: PortError, sample: FaultSample) {
@@ -1210,7 +1191,6 @@ mod tests {
                 contract_mv: u16::MAX,
                 contract_ma: u16::MAX,
                 pd_transition: true,
-                demand: Demand::Shortfall,
                 fault_sample: Some(FaultSample {
                     state: PortState::Contract,
                     vbus_mv: Some(u16::MAX),
