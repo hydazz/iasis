@@ -463,8 +463,8 @@ pub(crate) fn applies(
     ecid: Option<u64>,
     held: Option<u64>,
 ) -> bool {
-    job.generation == generation
-        || (held == Some(job.status.ecid) && ecid.is_none_or(|ecid| ecid == job.status.ecid))
+    ecid.is_none_or(|ecid| ecid == job.status.ecid)
+        && (job.generation == generation || held == Some(job.status.ecid))
 }
 
 /// Keep failures visible until the target leaves. Keep success visible through its restart.
@@ -482,7 +482,7 @@ fn settle(
             match job.status.phase {
                 RestorePhase::Preparing | RestorePhase::Running => false,
                 RestorePhase::Reported => {
-                    held != Some(job.status.ecid) && (!current || port.restore == Some(job.status))
+                    !current || (held != Some(job.status.ecid) && port.restore == Some(job.status))
                 }
                 RestorePhase::Failed | RestorePhase::Unconfirmed => !current,
             }
@@ -497,8 +497,15 @@ fn settle(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Awaiting {
     pub generation: u32,
+    pub ecid: Option<u64>,
     pub image: String,
     pub percent: u8,
+}
+
+impl Awaiting {
+    fn applies(&self, generation: u32, ecid: Option<u64>) -> bool {
+        self.generation == generation && self.ecid.zip(ecid).is_none_or(|(a, b)| a == b)
+    }
 }
 
 fn compose(
@@ -516,11 +523,11 @@ fn compose(
             restore_access: access[index],
             restore: jobs[index]
                 .as_ref()
-                .filter(|job| applies(job, generation, observed.ecid, held[index]))
+                .filter(|job| applies(job, generation, observed.identity(None), held[index]))
                 .map(|job| job.status),
             fetch: awaiting[index]
                 .as_ref()
-                .filter(|awaiting| awaiting.generation == generation)
+                .filter(|awaiting| awaiting.applies(generation, observed.identity(None)))
                 .map(|awaiting| awaiting.percent),
         });
     }
@@ -1275,19 +1282,26 @@ impl Link {
             if let (Some(left), Some(read)) = (&mut row.advance_setup, read) {
                 left.clone_from(&read.setup);
             }
+            let state = &status.ports[index];
+            let ecid = observe(snapshot, port).identity(state.ecid);
+            let slot = &slots[index];
+            if state
+                .restore
+                .is_some_and(|job| ecid.is_some_and(|id| id != job.ecid))
+            {
+                row.job = None;
+            }
             if let Some(job) = &jobs[index] {
-                crate::view::describe_job(row, job, slots[index].held());
+                crate::view::describe_job(row, job, ecid, slot.held());
             }
             row.awaiting = awaiting[index]
                 .as_ref()
-                .filter(|awaiting| awaiting.generation == row.generation)
+                .filter(|awaiting| awaiting.applies(row.generation, ecid))
                 .map(|awaiting| awaiting.image.clone());
-            let state = &status.ports[index];
-            let slot = &slots[index];
             // Keep the device identity through an operation and its restart unless another
             // device appears.
             if row.ecid.is_none()
-                && let Some(ecid) = slot.held()
+                && let Some(ecid) = slot.held().filter(|held| ecid.is_none_or(|id| id == *held))
             {
                 let live = snapshot.target(port);
                 crate::view::identify(row, Some(ecid), live, state.debug_actions, &host);
@@ -2030,6 +2044,7 @@ mod tests {
         let fetch = |generation| {
             Some(Awaiting {
                 generation,
+                ecid: Some(42),
                 image: "iPad.ipsw".into(),
                 percent: 40,
             })
@@ -2057,8 +2072,16 @@ mod tests {
         let held = [None, Some(42), None, None, None];
         let report = compose(&view, Default::default(), &jobs, &held, &awaiting);
         assert_eq!(report[1].unwrap().restore, Some(job(RestorePhase::Running)));
-        let replaced: Seen = [None, Some((4, seen(Some(7)))), None, None, None];
+        let replaced: Seen = [
+            Some((3, seen(Some(8)))),
+            Some((4, seen(Some(7)))),
+            None,
+            None,
+            None,
+        ];
         let report = compose(&replaced, Default::default(), &jobs, &held, &awaiting);
+        assert_eq!(report[0].unwrap().restore, None);
+        assert_eq!(report[0].unwrap().fetch, None);
         assert_eq!(report[1].unwrap().restore, None);
 
         let mut status = attached([Some(3), Some(4), None, None, None]);
@@ -2080,6 +2103,13 @@ mod tests {
         status.ports[0].generation = 5;
         settle(&mut jobs, &status, &unheld, false);
         assert!(jobs[0].is_none());
+
+        for phase in [RestorePhase::Failed, RestorePhase::Reported] {
+            jobs[0] = Some(on(5, phase));
+            status.ports[0].ecid = Some(8);
+            settle(&mut jobs, &status, &holding, false);
+            assert!(jobs[0].is_none());
+        }
 
         // After a hub restart the same generation is another attachment.
         jobs[1] = Some(on(4, RestorePhase::Running));
