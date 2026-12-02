@@ -46,6 +46,11 @@ impl AppleDevice {
         }
     }
 
+    /// Port DFU exposes the port controller's ECID.
+    pub(crate) fn target_ecid(&self) -> Option<u64> {
+        self.ecid().filter(|_| self.mode != AppleMode::PortDfu)
+    }
+
     /// Decode Apple USB descriptors. DFU and recovery serials carry the ECID, chip and board
     /// IDs.
     pub(crate) fn from_usb(
@@ -146,7 +151,7 @@ pub enum Observation {
 }
 
 impl TargetTracker {
-    /// Pin the ECID to its connector. A device that moves must be selected again.
+    /// Track the identified device on the connector where its operation started.
     pub fn pin(hub_serial: u64, snapshot: &Snapshot, port: Port) -> Result<Self, SelectionError> {
         let Some(device) = snapshot.target(port).and_then(|d| d.apple.as_ref()) else {
             return Err(
@@ -193,10 +198,8 @@ impl TargetTracker {
                 Observation::Ambiguous
             };
         };
-        match device.ecid() {
-            Some(ecid) if ecid == self.ecid && device.mode != AppleMode::PortDfu => {
-                Observation::Present { mode: device.mode }
-            }
+        match device.target_ecid() {
+            Some(ecid) if ecid == self.ecid => Observation::Present { mode: device.mode },
             Some(ecid) if ecid != self.ecid => Observation::Replaced { ecid },
             _ => Observation::IdentityMissing { mode: device.mode },
         }
@@ -217,7 +220,7 @@ fn matching_ports(snapshot: &Snapshot, ecid: u64) -> Vec<Port> {
         .filter(|port| {
             targets(&port.devices)
                 .iter()
-                .any(|device| device.ecid() == Some(ecid))
+                .any(|device| device.target_ecid() == Some(ecid))
         })
         .map(|port| port.port)
         .collect()
@@ -384,6 +387,15 @@ pub(crate) mod tests {
                 mode: AppleMode::Recovery
             }
         );
+        snapshot.ports[0].devices = vec![device(0xf014, Some(99))];
+        snapshot.ports[1].devices = vec![device(0xf014, Some(42))];
+        assert_eq!(
+            target.observe(9, &snapshot),
+            Observation::IdentityMissing {
+                mode: AppleMode::PortDfu
+            }
+        );
+        assert!(!snapshot.ecid_elsewhere(Port::ALL[0], 42));
         snapshot.ports[0].devices[0].apple = Some(AppleDevice {
             model: None,
             mode: AppleMode::Restore,
