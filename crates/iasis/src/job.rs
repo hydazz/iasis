@@ -454,6 +454,7 @@ impl Job {
                 self.port,
                 Some(Awaiting {
                     generation: self.generation,
+                    ecid: self.ecid,
                     image: image.into(),
                     percent: percent.min(100) as u8,
                 }),
@@ -514,16 +515,16 @@ impl Job {
         let status = self.hub.link().and_then(|link| link.status());
         let number = self.port.number();
         let here = match status.map(|status| status.ports[self.port.index()]) {
-            Some(state) if state.generation == self.generation && state.occupied() => {
-                self.ecid = self.ecid.or(state.ecid);
-                true
-            }
             Some(state) => match (self.ecid, state.ecid) {
-                (Some(ecid), Some(now)) if ecid == now => {
+                (Some(ecid), Some(now)) => {
+                    ensure!(ecid == now, "another device is on port {number}");
                     self.generation = state.generation;
                     true
                 }
-                (Some(_), Some(_)) => bail!("another device is on port {number}"),
+                _ if state.generation == self.generation && state.occupied() => {
+                    self.ecid = self.ecid.or(state.ecid);
+                    true
+                }
                 (None, _) if state.occupied() => {
                     bail!(
                         "the attachment on port {number} changed before the device was identified"
