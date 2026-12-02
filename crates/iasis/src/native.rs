@@ -98,6 +98,8 @@ pub(crate) fn worker_command(
 pub(crate) fn identify(snapshot: &mut Snapshot, mask: u8) {
     use restorekit::{UsbMode, device};
 
+    #[cfg(target_os = "macos")]
+    let remote = std::cell::LazyCell::new(device::remote_ecids);
     for slot in &mut snapshot.ports {
         if mask & (1 << slot.port.index()) == 0 {
             continue;
@@ -140,7 +142,8 @@ pub(crate) fn identify(snapshot: &mut Snapshot, mask: u8) {
                 .map(|ecid| (ecid, IdentitySource::Bos));
             #[cfg(target_os = "macos")]
             let read = read.or_else(|| {
-                device::remote_ecid(&info).map(|ecid| (ecid, IdentitySource::ServiceDiscovery))
+                let ecid = remote.get(info.serial_number()?)?;
+                Some((*ecid, IdentitySource::ServiceDiscovery))
             });
             if let Some((ecid, source)) = read {
                 apple.identity = Identity::Known { ecid, source };
@@ -176,7 +179,7 @@ mod worker {
         thread,
     };
 
-    use restorekit::{Completion, Event, Mode, PostRestoreAction, Restore};
+    use restorekit::{Event, Mode, Obliteration, PostRestoreAction, Restore};
 
     use super::Record;
 
@@ -290,8 +293,8 @@ mod worker {
         "Unable to restore device",
     ];
 
-    /// Require a final status from the restore OS before reporting success.
-    pub(super) fn ending(result: restorekit::Result<Completion>) -> Record {
+    /// Name a failure the device reported, else the error's last useful line.
+    pub(super) fn ending(result: restorekit::Result<Obliteration>) -> Record {
         let error = match result {
             Ok(_) => return Record::Finished,
             Err(error) => error,
@@ -349,19 +352,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_device_finishing_its_restore_is_finished() {
-        use restorekit::{Completion, DeviceStatus, Error, Obliteration};
+    fn a_failed_restore_names_what_the_device_reported() {
+        use restorekit::{DeviceStatus, Error, Obliteration};
 
         assert_eq!(
-            worker::ending(Ok(Completion::Finished(Obliteration::Unconfirmed))),
+            worker::ending(Ok(Obliteration::Unconfirmed)),
             Record::Finished
-        );
-        let Record::Failed { summary, .. } = worker::ending(Err(Error::NoFinalStatus)) else {
-            panic!("finished without the device's final status");
-        };
-        assert_eq!(
-            summary,
-            "the restore ended without the device's final status"
         );
         let Record::Failed {
             summary,
