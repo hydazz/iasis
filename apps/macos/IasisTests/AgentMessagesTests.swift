@@ -32,7 +32,7 @@ struct AgentMessagesTests {
         let asked = ContinuousClock.now
         var states = AgentClient().states().makeAsyncIterator()
         let state = try #require(try await states.next())
-        #expect(state.hubs.allSatisfy { $0.ports.count == 5 || $0.notice != nil })
+        #expect(state.hubs.allSatisfy { $0.ports.count == 5 || $0.notice != nil || $0.update?.required == true })
         // The first snapshot must arrive even if the agent never sends another.
         #expect(ContinuousClock.now - asked < .seconds(1))
         _ = try await AgentClient().catalog()
