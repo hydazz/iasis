@@ -1463,6 +1463,9 @@ mod socket {
             let sent = stream
                 .write_all(&line)
                 .and_then(|()| std::io::copy(&mut source.take(request.payload()), stream));
+            if !matches!(sent, Ok(bytes) if bytes == request.payload()) {
+                let _ = stream.shutdown(Shutdown::Write);
+            }
             // Prefer the agent's reason for rejecting an upload over a broken-pipe error.
             match (self.receive(), sent) {
                 (Ok(Reply::Error(error)), _) => bail!(error),
@@ -1473,6 +1476,39 @@ mod socket {
                 (Err(_), Err(error)) => Err(error).context("sending to the agent"),
             }
         }
+    }
+
+    #[test]
+    fn a_short_upload_delivers_eof_and_the_agents_reply() {
+        let (server, stream) = UnixStream::pair().unwrap();
+        server
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let server = thread::spawn(move || {
+            converse(
+                server,
+                &Watch::default(),
+                |request, _, payload| {
+                    assert_eq!(request.payload(), 8);
+                    let mut bytes = Vec::new();
+                    payload.read_to_end(&mut bytes).unwrap();
+                    assert_eq!(bytes, b"ipsw");
+                    Reply::Error("received 4 of 8 bytes".into())
+                },
+                State::default,
+            )
+            .unwrap();
+        });
+        let mut client = Client {
+            reader: BufReader::new(stream),
+        };
+        let request = Request::Import {
+            name: "Mini.ipsw".into(),
+            bytes: 8,
+        };
+        let error = client.upload(&request, &mut &b"ipsw"[..]).unwrap_err();
+        server.join().unwrap();
+        assert_eq!(error.to_string(), "received 4 of 8 bytes");
     }
 
     #[test]
