@@ -26,8 +26,6 @@ pub enum DemandState {
     /// The sink chose this contract when it was offered more.
     Satisfied(Contract),
     AtLimit,
-    /// A larger share could increase the sink's highest-power offer.
-    Shortfall,
 }
 
 /// What a request says about the sink's demand.
@@ -35,7 +33,7 @@ enum Ask {
     /// Less than its offer at that voltage.
     Less(Contract),
     /// All its share allows, or more.
-    More { short: bool },
+    More,
     /// All of a rail at the port's 3 A limit, with a more powerful one on offer. A larger
     /// share can't raise that rail. Macs ask for 5 V / 3 A while asleep.
     Rest,
@@ -49,14 +47,12 @@ fn ask(offers: &Offers, request: FixedVariableSupply) -> Option<Ask> {
     let contract = crate::fixed_contract(offers, request).ok()?;
     let offered_ma = offer.raw_max_current() * 10;
     let full = contract.limit_ma >= offered_ma;
-    let highest = offers.highest(position);
     Some(if !full && !request.capability_mismatch() {
         Ask::Less(contract)
-    } else if full && offered_ma >= 3000 && !highest {
+    } else if full && offered_ma >= 3000 && !offers.highest(position) {
         Ask::Rest
     } else {
-        let short = full && highest && offers.iter().any(|supply| supply.raw_max_current() < 300);
-        Ask::More { short }
+        Ask::More
     })
 }
 
@@ -80,13 +76,10 @@ impl SinkDemand {
                 // the same request again doesn't make it satisfied.
                 if lower || matches!(self.state, DemandState::Satisfied(_)) {
                     self.state = DemandState::Satisfied(contract);
-                } else if self.state == DemandState::Shortfall {
-                    self.state = DemandState::AtLimit;
                 }
                 self.last_unconstrained_mw = Some(requested_mw);
             }
-            Some(Ask::More { short: true }) => self.state = DemandState::Shortfall,
-            Some(Ask::More { short: false }) => self.state = DemandState::AtLimit,
+            Some(Ask::More) => self.state = DemandState::AtLimit,
             Some(Ask::Rest) if self.state == DemandState::Unknown => {
                 self.state = DemandState::AtLimit;
             }
@@ -416,7 +409,7 @@ mod tests {
         let offers = crate::fixed_offers(contract(20_000, 1500).cost_mw(), INPUT_MV, false);
         let mut demand = SinkDemand::default();
         demand.accept(&offers, FixedVariableSupply((4 << 28) | (150 << 10)));
-        assert_eq!(demand.state(), DemandState::Shortfall);
+        assert_eq!(demand.state(), DemandState::AtLimit);
         demand.accept(&offers, FixedVariableSupply((4 << 28) | (100 << 10)));
         assert_eq!(
             demand.state(),
@@ -591,9 +584,9 @@ mod tests {
         let mut demand = SinkDemand::default();
         // A mismatch alone can occur while the selected rail still has headroom.
         demand.accept(&offers, FixedVariableSupply(0x4700_8421));
-        assert_ne!(demand.state(), DemandState::Shortfall);
+        assert_eq!(demand.state(), DemandState::AtLimit);
         demand.accept(&offers, FixedVariableSupply(rdo));
-        assert_eq!(demand.state(), DemandState::Shortfall);
+        assert_eq!(demand.state(), DemandState::AtLimit);
         let accepted = crate::fixed_contract(&offers, FixedVariableSupply(rdo)).unwrap();
         assert_eq!(accepted, contract(20_000, 340));
         ports[1].active = Some(accepted);
@@ -695,7 +688,7 @@ mod tests {
         let pool = charging_budget_mw(INPUT_MV, 94, false);
         let mac = PortDemand {
             active: Some(contract(20_000, 850)),
-            demand: DemandState::Shortfall,
+            demand: DemandState::AtLimit,
             ..sink()
         };
         let mut ports = [mac; 5];
@@ -787,7 +780,7 @@ mod tests {
         assert_eq!(ports[1].allocated_mw(true), offered);
         assert_eq!(ports[1].held_mw(), offered);
         ports[0].active = Some(contract(20_000, 1400));
-        ports[0].demand = DemandState::Shortfall;
+        ports[0].demand = DemandState::AtLimit;
         ports[2] = sink();
         // Lowering a grant cannot recall the unanswered offer on the wire.
         let asked = shares(pool, INPUT_MV, ports);
@@ -896,7 +889,7 @@ mod tests {
                 [share, share, share, 0, 0]
             );
         }
-        assert!(demand.iter().all(|d| d.state() == DemandState::Shortfall));
+        assert!(demand.iter().all(|d| d.state() == DemandState::AtLimit));
     }
 
     #[test]
@@ -1117,10 +1110,9 @@ mod tests {
                     advertised_mw: 0,
                     demand: [
                         DemandState::Unknown,
-                        DemandState::Shortfall,
                         DemandState::Satisfied(contract(9000, 2000)),
                         DemandState::AtLimit,
-                    ][i % 4],
+                    ][i % 3],
                     restoring: i == 4,
                 });
                 let held = ports.map(PortDemand::held_mw);

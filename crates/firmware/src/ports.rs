@@ -24,10 +24,9 @@ use iasis_pd::{
     strikes::Strikes,
 };
 use iasis_protocol::{
-    AppleMode, CommandError, CommandResult, DEBUG_USB, DebugActions, Demand, FaultContract,
-    FaultSample, HostReport, Link, LogLevel, Milli, Orientation, PORT_COUNT, PortAction,
-    PortCommand, PortError, PortFaults, PortReport, PortState, PortStatus, RestorePhase, Supply,
-    Usb,
+    AppleMode, CommandError, CommandResult, DEBUG_USB, DebugActions, FaultContract, FaultSample,
+    HostReport, Link, LogLevel, Milli, Orientation, PORT_COUNT, PortAction, PortCommand, PortError,
+    PortFaults, PortReport, PortState, PortStatus, RestorePhase, Supply, Usb,
 };
 use usbpd::{
     protocol_layer::message::data::{
@@ -247,12 +246,6 @@ impl Shared {
             vbus_ok: {
                 let (supply, millivolts) = self.expected.get();
                 power::holds(supply, millivolts, self.vbus.get().mv)
-            },
-            demand: match self.demand.get().demand {
-                DemandState::Unknown | DemandState::Silent => Demand::Unknown,
-                DemandState::Satisfied(_) => Demand::Satisfied,
-                DemandState::AtLimit => Demand::AtLimit,
-                DemandState::Shortfall => Demand::Shortfall,
             },
             faults: self.pins.get(),
             link: self.link.get(),
