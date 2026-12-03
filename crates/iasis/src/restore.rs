@@ -13,6 +13,7 @@ use std::{
 
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{DateTime, SubsecRound, TimeDelta, Utc};
+use iasis_api::EraseVerdict;
 use iasis_protocol::AppleMode;
 use log::Level;
 use restorekit::PostRestoreAction;
@@ -32,7 +33,6 @@ use integrity::{FileStamp, Integrity};
 mod progress;
 pub(crate) use estimate::Timing;
 pub use iasis_api::{Operation, Progress};
-pub(crate) use progress::starting as preparing_progress;
 
 fn completion_at(seconds: f64) -> DateTime<Utc> {
     (Utc::now() + TimeDelta::seconds(seconds.max(1.0).round() as i64)).trunc_subsecs(0)
@@ -290,6 +290,7 @@ pub struct RestoreStatus {
     pub operation: Operation,
     pub ecid: u64,
     pub state: RestoreState,
+    pub erase: Option<EraseVerdict>,
     pub pid: Option<u32>,
     pub progress: Progress,
     pub estimated_completion_at: Option<DateTime<Utc>>,
@@ -415,9 +416,10 @@ impl RestoreEngine {
             operation,
             ecid,
             state: RestoreState::Starting,
+            erase: None,
             pid: None,
             progress: progress::starting(),
-            estimated_completion_at: Some(timing.initial_finish()),
+            estimated_completion_at: None,
             message: String::new(),
             exit_code: None,
         }));
@@ -500,9 +502,11 @@ fn run_worker(
     command.wrap(JobObject);
     command.wrap(KillOnDrop);
     let mut child = command.spawn().context("starting the restore")?;
+    let timing = timing.starting_at(Instant::now());
     {
         let mut status = status.lock().unwrap();
         status.pid = Some(child.id());
+        status.estimated_completion_at = Some(timing.initial_finish());
         status.state = RestoreState::Running;
     }
     changes.changed();
@@ -621,11 +625,15 @@ fn follow_records(
                 last_operation = Some(code);
                 estimate.device_operation(code, now)
             }
-            Record::Obliteration { status, mut detail } => {
-                if detail.is_empty() {
-                    detail = "the device didn't report it".into();
+            Record::Obliteration(erase) => {
+                match &erase {
+                    EraseVerdict::Confirmed { evidence } => {
+                        log::info!("{ecid:016x}: erase confirmed: {evidence}");
+                    }
+                    EraseVerdict::Failed { .. } => log::error!("{ecid:016x}: {erase}"),
+                    EraseVerdict::Unconfirmed => log::info!("{ecid:016x}: {erase}"),
                 }
-                log::info!("{ecid:016x}: effaceable storage erase {status}: {detail}");
+                state.erase = Some(erase);
                 continue;
             }
             Record::Finished | Record::Failed { .. } => {
@@ -1083,6 +1091,7 @@ printf '%s\n' '{FINISHED}'
             operation: Operation::Restore,
             ecid: 1,
             state: RestoreState::Running,
+            erase: None,
             pid: None,
             progress: progress::starting(),
             estimated_completion_at: None,
@@ -1118,10 +1127,10 @@ printf '%s\n' '{FINISHED}'
 printf '%s\n' '{{"record":"step","step":2,"name":"uploading filesystem","progress":0.5}}' '{{"record":"step","step":7,"name":"uploading image","progress":1.0}}'
 echo '{{"record":"device_operation","code":25,"name":"modifying persistent boot-args"}}'
 case "$1" in
-    confirmed) echo '{FINISHED}' ;;
+    confirmed) echo '{{"record":"obliteration","status":"failed","evidence":"result=-1"}}'; echo '{FINISHED}' ;;
     diagnostic) echo '{FINISHED}' >&2 ;;
     exit) echo '{FINISHED}'; exit 1 ;;
-    failed) echo '{{"record":"failed","summary":"Unable to discover device mode","tail":"restore failed","retryable":false}}'; exit 1 ;;
+    failed) echo '{{"record":"obliteration","status":"confirmed","evidence":"result=0"}}'; echo '{{"record":"failed","summary":"Unable to discover device mode","tail":"restore failed","retryable":false}}'; exit 1 ;;
     dropped) echo '{{"record":"failed","summary":"USB disconnected","tail":"USB disconnected","retryable":true}}'; exit 1 ;;
     silent) exit 0 ;;
 esac
@@ -1162,6 +1171,7 @@ esac
                 operation: Operation::Restore,
                 ecid: 1,
                 state: RestoreState::Starting,
+                erase: None,
                 pid: None,
                 progress: progress::starting(),
                 estimated_completion_at: None,
@@ -1175,6 +1185,19 @@ esac
             let (state, said) =
                 run_worker(cmd, &status, &Arc::default(), &history, timing).unwrap();
             assert_eq!(state, expected, "{arg}");
+            assert_eq!(
+                status.lock().unwrap().erase,
+                match arg {
+                    "confirmed" => Some(EraseVerdict::Failed {
+                        evidence: "result=-1".into()
+                    }),
+                    "failed" => Some(EraseVerdict::Confirmed {
+                        evidence: "result=0".into()
+                    }),
+                    _ => None,
+                },
+                "{arg}"
+            );
             assert_eq!(
                 status.lock().unwrap().progress.name,
                 "uploading image",
@@ -1206,7 +1229,7 @@ printf '%s\n' \
     '{"record":"step","step":8,"name":"streaming filesystem","progress":0.25}' \
     '{"record":"device_operation","code":25,"name":"modifying persistent boot-args"}' \
     '{"record":"device_operation","code":25,"name":"modifying persistent boot-args"}' \
-    '{"record":"obliteration","status":"unconfirmed","detail":""}' \
+    '{"record":"obliteration","status":"unconfirmed"}' \
     'not a record' \
     '{"record":"failed","summary":"Disk Failure","tail":"Disk Failure","retryable":false}'
 exit 1
@@ -1225,13 +1248,14 @@ exit 1
                 .unwrap(),
         );
         assert_eq!(job.state, RestoreState::Failed);
+        assert_eq!(job.erase, Some(EraseVerdict::Unconfirmed));
 
         let expected = [
             "INFO starting the restore from DFU with 26.0 (25A354)",
             "ERROR Could not read data (-256). Aborting.",
             "INFO Found serial number FVFXJ0ABCDEF",
             "INFO device operation 25: modifying persistent boot-args",
-            "INFO effaceable storage erase unconfirmed: the device didn't report it",
+            "INFO No erase checkpoint reported",
             r#"WARN unreadable worker record "not a record": "#,
             "ERROR restore failed: Disk Failure",
         ];
@@ -1288,6 +1312,7 @@ exit 1
             operation: Operation::Restore,
             ecid: 1,
             state: RestoreState::Starting,
+            erase: None,
             pid: None,
             progress: progress::starting(),
             estimated_completion_at: None,

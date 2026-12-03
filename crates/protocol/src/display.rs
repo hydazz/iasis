@@ -4,7 +4,7 @@ use core::fmt;
 
 use crate::{
     CommandError, CommandResult, DebugActions, Gesture, I2cFailure, I2cOperation, Link, LogLevel,
-    Orientation, PortAction, PortError, PortFaults, PortState, RestoreDecision, Supply,
+    Orientation, PortAction, PortError, PortFaults, PortState, Supply,
 };
 
 /// Thousandths as a decimal, such as 20010 mV as `20.01`.
@@ -86,7 +86,7 @@ named! {
     Gesture {
         Dfu => "DFU",
         Reboot => "reboot",
-        Restore => "erase",
+        Restore => "identify for restore",
     }
     PortAction {
         Enable => "power on",
@@ -104,12 +104,6 @@ named! {
         Transmission => "PD transmission failed",
         Unsupported => "not offered by the target",
         Mapping => "target reported a different Debug USB mapping",
-    }
-    RestoreDecision {
-        Confirmed(_) => "confirmed",
-        Cancelled(_) => "cancelled",
-        Expired(_) => "expired",
-        Changed { .. } => "stopped because a port was no longer ready",
     }
 }
 

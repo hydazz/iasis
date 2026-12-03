@@ -122,6 +122,7 @@ struct MenuTests {
         var cart = state.hubs[0]
         cart.serial = "80000000a515000f"
         cart.name = "Cart"
+        cart.ports[3].ecid = "00020000a5150012"
         cart.restorePowerWarning = "Use a larger power supply."
         var spare = cart
         spare.serial = "spare"
@@ -130,7 +131,7 @@ struct MenuTests {
         let (model, agent) = try await started(state)
         let browser = DeviceBrowser(model: model)
         browser.selection = Set([state.devices[1].id, state.devices[3].id, state.hubDevices[1].devices[3].id])
-        let hubs = try #require(browser.actions.restore?.hubs)
+        let hubs = try #require(browser.actions.restore)
         let window = NSWindow(contentViewController: NSHostingController(rootView: DevicesView(browser: browser)))
         defer { window.orderOut(nil) }
         window.setFrameOrigin(NSPoint(x: -2000, y: -2000))
@@ -148,10 +149,15 @@ struct MenuTests {
 
         menu.performActionForItem(at: restore)
         try await press("Continue", in: window)
-        try await waitUntil { browser.restorePrompt?.title == "Restore 3 Devices?" }
+        try await waitUntil { browser.restorePrompt?.title == "Restore 3 devices to factory settings?" }
         #expect(await agent.received == [.plan(hubs: hubs)])
+        var changed = state
+        changed.hubs = []
+        await agent.publish(changed)
+        try await waitUntil { model.state?.hubs.isEmpty == true }
         try await press("Restore", in: window)
-        try await waitUntil { await agent.received == [.plan(hubs: hubs), .restore(hubs: hubs, latest: false, after: model.restorePreferences.afterErase)] }
+        let ecids = ["00100000a5150007", "00020000a5150009", "00020000a5150012"]
+        try await waitUntil { await agent.received == [.plan(hubs: hubs), .restore(ecids: ecids, latest: false, after: model.restorePreferences.afterErase)] }
     }
 
     @Test(arguments: [false, true])
@@ -430,11 +436,11 @@ struct MenuTests {
         #expect(await agent.received.isEmpty)
         model.advanceSetup(hubs)
         try await waitUntil { await agent.received == [.advanceSetup(hubs: hubs, setup: setup)] }
-        model.restore(hubs, latest: false)
-        try await waitUntil { await agent.received.last == .restore(hubs: hubs, latest: false, after: .init(shutdownMacs: true)) }
+        model.restore(["00020000a5150009"], latest: false)
+        try await waitUntil { await agent.received.last == .restore(ecids: ["00020000a5150009"], latest: false, after: .init(shutdownMacs: true)) }
         model.restorePreferences.advanceAfterErase = true
-        model.restore(hubs, latest: true)
-        try await waitUntil { await agent.received.last == .restore(hubs: hubs, latest: true, after: .init(shutdownMacs: true, setup: setup)) }
+        model.restore(["00020000a5150009"], latest: true)
+        try await waitUntil { await agent.received.last == .restore(ecids: ["00020000a5150009"], latest: true, after: .init(shutdownMacs: true, setup: setup)) }
     }
 
     private func started(_ state: AgentState) async throws -> (AgentModel, FakeAgent) {

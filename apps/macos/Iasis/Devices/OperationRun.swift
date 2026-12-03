@@ -6,13 +6,16 @@ extension AgentState.OperationRun {
     }
 
     var activity: String? {
+        if steps.contains(where: { $0.erase?.status == .failed }) {
+            return "Erase Failed"
+        }
         if let active = steps.first(where: { $0.state == .active }) {
             if let progress = active.activeRestoreProgress {
                 return "\(active.kind.activeTitle) \(progress.percent)%"
             }
-            return active.kind.activeTitle
+            return active.isActiveRestore ? "Preparing to \(active.kind.title)" : active.kind.activeTitle
         }
-        if let problem = steps.first(where: { $0.state == .failed || $0.state == .unconfirmed }) {
+        if let problem = steps.first(where: { $0.state == .failed || $0.state == .notStarted || $0.state == .unconfirmed }) {
             return problem.stateTitle
         }
         if let pending = steps.first(where: { $0.state == .pending }) {
@@ -28,7 +31,7 @@ extension AgentState.OperationRun {
         if inProgress {
             return .progress(nil)
         }
-        if steps.contains(where: { $0.state == .failed }) {
+        if steps.contains(where: { $0.state == .failed || $0.state == .notStarted || $0.erase?.status == .failed }) {
             return .failed
         }
         if steps.contains(where: { $0.state == .unconfirmed }) {
@@ -56,6 +59,7 @@ extension AgentState.OperationStep {
         case .active: kind.activeTitle
         case .complete: kind.completedTitle
         case .onDevice: "Continue on Device"
+        case .notStarted: "\(kind.title) Did Not Start"
         case .failed: "\(kind.title) Failed"
         case .unconfirmed: "\(kind.title) Unconfirmed"
         case .skipped: "\(kind.title) Skipped"
@@ -121,6 +125,7 @@ extension AgentState.Progress {
 extension AgentState.StepKind {
     var title: String {
         switch self {
+        case .identify: "Identify Device"
         case .restore: "Restore"
         case .revive: "Revive"
         case .setRegion: "Set Region"
@@ -131,6 +136,7 @@ extension AgentState.StepKind {
 
     var activeTitle: String {
         switch self {
+        case .identify: "Identifying Device"
         case .restore: "Restoring"
         case .revive: "Reviving"
         case .setRegion: "Setting Language and Region"
@@ -141,6 +147,7 @@ extension AgentState.StepKind {
 
     fileprivate var completedTitle: String {
         switch self {
+        case .identify: "Device Identified"
         case .restore: "Restore Complete"
         case .revive: "Revive Complete"
         case .setRegion: "Language and Region Set"

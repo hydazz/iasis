@@ -133,9 +133,9 @@ struct DevicesView: View {
             case let .power(_, operation, restore):
                 Button("Continue") { browser.proceed(with: operation, on: restore) }
                 Button("Cancel", role: .cancel) {}
-            case let .erase(confirmation):
+            case let .restore(confirmation):
                 ForEach(confirmation.choices) { choice in
-                    Button(choice.title, role: .destructive) { model.restore(confirmation.hubs, latest: choice.latest) }
+                    Button(choice.title, role: .destructive) { model.restore(confirmation.ecids, latest: choice.latest) }
                 }
                 Button(confirmation.choices.isEmpty ? "OK" : "Cancel", role: .cancel) {}
             }

@@ -259,10 +259,17 @@ nonisolated struct AgentState: Codable, Equatable {
         var progress: Progress?
         var estimatedCompletionAt: Date?
         var error: String?
+        var erase: EraseVerdict?
+    }
+
+    struct EraseVerdict: Codable, Equatable {
+        enum Status: String, Codable { case confirmed, failed, unconfirmed }
+        var status: Status
+        var evidence: String?
     }
 
     enum StepKind: String, Codable {
-        case restore, revive
+        case identify, restore, revive
         case setRegion = "set_region"
         case activate
         case requestEnrollment = "request_enrollment"
@@ -271,6 +278,7 @@ nonisolated struct AgentState: Codable, Equatable {
     enum StepState: String, Codable {
         case pending, active, complete, failed, unconfirmed, skipped
         case onDevice = "on_device"
+        case notStarted = "not_started"
     }
 
     struct SystemVersion: Codable, Equatable {
@@ -310,6 +318,7 @@ nonisolated struct AgentState: Codable, Equatable {
     struct Planned: Codable, Equatable {
         var hub: String
         var port: Int
+        var ecid: String
         /// Nil until the agent identifies the device model.
         var offer: Offer?
     }

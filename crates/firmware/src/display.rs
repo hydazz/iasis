@@ -82,7 +82,7 @@ pub struct View {
     /// USB link speed in bars (1 for USB 2, 2 for USB 3).
     bars: [u8; 5],
     columns: [(&'static str, Indicator); 5],
-    pub held: Option<(Vec<Gesture, 3>, Gesture)>,
+    pub action: Option<(Vec<Gesture, 3>, Gesture)>,
     pub cells: [String<4>; 5],
     pub lines: [String<32>; 2],
 }
@@ -117,7 +117,7 @@ impl View {
         if self.columns != old.columns {
             pages |= 0b0001_1000;
         }
-        if self.cells != old.cells || self.lines != old.lines || self.held != old.held {
+        if self.cells != old.cells || self.lines != old.lines || self.action != old.action {
             pages |= 0b1110_0000;
         }
         pages
@@ -125,8 +125,8 @@ impl View {
 }
 
 pub fn view(status: &Status, button: &Button, now: u64) -> View {
-    let ports = button.marked(status, now);
-    let acting = button.armed().is_some() || button.held(now).is_some();
+    let ports = button.marked(status);
+    let acting = button.confirmation().is_some() || button.action().is_some();
     let tick = (now / FRAME_MS % 3) as u8;
     let columns = status.ports.each_ref().map(|port| {
         let indicator = if attention(port) {
@@ -145,7 +145,10 @@ pub fn view(status: &Status, button: &Button, now: u64) -> View {
                 _ => Indicator::None,
             }
         };
-        (label(port), indicator)
+        (
+            label(port, now, status.restore_session().is_some()),
+            indicator,
+        )
     });
     let face = if status.i2c_root_fault
         || status.brick_input_fault
@@ -183,7 +186,7 @@ pub fn view(status: &Status, button: &Button, now: u64) -> View {
             _ => 0,
         }),
         columns,
-        held: None,
+        action: None,
         cells: Default::default(),
         lines: pair("", ""),
     };
@@ -192,17 +195,18 @@ pub fn view(status: &Status, button: &Button, now: u64) -> View {
         view.lines = pair("I2C fault", "Targets off");
     } else if status.brick_input_fault {
         view.lines = pair("Power fault", "Targets off");
-    } else if button.armed().is_some() {
-        view.lines = pair("Hold 3s to erase", "Tap to cancel");
-    } else if button.hold_ms(now).is_some()
-        && selected.is_some_and(|port| {
-            port.dfu_on_another_port() && port.error.is_none() && !port.restoring()
-        })
-    {
-        view.lines = pair("Use target's DFU port", "");
-        view.held = button.held(now).map(|action| (button.actions(), action));
-    } else if let Some(action) = button.held(now) {
-        view.held = Some((button.actions(), action));
+    } else if let Some(selection) = button.confirmation() {
+        let count = selection.ecids.iter().filter(|&&id| id != 0).count();
+        view.lines = pair("", "Hold 3s / tap cancel");
+        let noun = if count == 1 { "device" } else { "devices" };
+        let _ = write!(view.lines[0], "Erase {count} {noun}?");
+    } else if button.identifying() {
+        view.lines = pair("Identifying devices", "Tap to cancel");
+    } else if let Some(action) = button.action() {
+        view.action = Some((button.actions().collect(), action));
+        if action == Gesture::Reboot && selected.is_some_and(PortStatus::dfu_on_another_port) {
+            view.lines = pair("Use target's DFU port", "");
+        }
     } else if let Some(lines) = selected
         .map(|port| details(status, port))
         .filter(|lines| !lines[0].is_empty())
@@ -255,49 +259,59 @@ fn fetching(port: &PortStatus) -> Option<u8> {
     })
 }
 
-pub fn label(port: &PortStatus) -> &'static str {
+fn label(port: &PortStatus, now: u64, restore_ready: bool) -> &'static str {
     if port.error.is_some() || port.state == PortState::Fault {
-        return "ERR";
+        return "FAIL";
+    }
+    if !port.occupied() {
+        return if port.state == PortState::Disabled {
+            "OFF"
+        } else {
+            "--"
+        };
     }
     if fetching(port).is_some() {
-        return "IMG";
+        return "REST";
     }
     if let Some(job) = port.restore {
         return match job.phase {
-            RestorePhase::Preparing => "PREP",
-            RestorePhase::Running => "RUN",
+            RestorePhase::Preparing | RestorePhase::Running => "REST",
             RestorePhase::Reported => "DONE",
             RestorePhase::Unconfirmed => "UNKN",
             RestorePhase::Failed => "FAIL",
         };
     }
     if matches!(port.state, PortState::Ready | PortState::Contract) {
-        // Prefer USB enumeration to an unconfirmed PD command.
-        match port.observed.map(|seen| seen.usb) {
+        let usb = port.observed.map(|seen| seen.usb);
+        if usb == Some(Usb::Apple(AppleMode::Restore)) {
+            return "REST";
+        }
+        if let Some(request) = port.mode_request() {
+            return if request.pending(now) { "BUSY" } else { "UNKN" };
+        }
+        match usb {
             Some(Usb::Apple(AppleMode::Dfu | AppleMode::KisDfu)) => return "DFU",
             Some(Usb::Apple(AppleMode::Recovery)) => return "REC",
-            Some(Usb::Apple(AppleMode::Restore)) => return "RSTR",
             _ => {}
         }
-        match port.request.map(|request| request.action) {
-            Some(PortAction::Reboot) => return "BOOT",
-            Some(_) => return "DFU?",
-            None => {}
+        match port.attachment_result() {
+            CommandResult::Failed(_) => return "FAIL",
+            CommandResult::Unconfirmed => return "UNKN",
+            CommandResult::Pending => return "BUSY",
+            _ => {}
         }
     }
     match port.state {
         PortState::Disabled => "OFF",
         PortState::WaitingPower => "WAIT",
         PortState::Unattached => "--",
-        PortState::Debouncing => "CC",
-        PortState::Starting => "STRT",
-        PortState::Ready if port.pd_transition => "STRT",
-        PortState::Ready | PortState::Contract if port.operable() => "RDY",
-        PortState::Ready | PortState::Contract if port.usb_connected() => "USB",
-        PortState::Contract => "PD",
-        PortState::Ready => "ATCH",
-        PortState::Discharging => "DISC",
-        PortState::Fault => "ERR",
+        PortState::Ready | PortState::Contract if port.operable(restore_ready) => "RDY",
+        PortState::Ready
+        | PortState::Contract
+        | PortState::Debouncing
+        | PortState::Starting
+        | PortState::Discharging => "CONN",
+        PortState::Fault => "FAIL",
     }
 }
 
@@ -383,9 +397,8 @@ fn details(status: &Status, port: &PortStatus) -> [String<32>; 2] {
         }
         return lines;
     }
-    if let Some(request) = port.request
+    if let Some(request) = port.mode_request()
         && matches!(port.state, PortState::Ready | PortState::Contract)
-        && !port.observed.is_some_and(|seen| seen.dfu())
     {
         return match request.action {
             PortAction::Reboot => pair("Reboot sent", ""),
@@ -579,32 +592,38 @@ pub fn draw<D: DrawTarget<Color = BinaryColor>>(
         }
     }
     line(target, (0, 39), (127, 39), ON)?;
-    if let Some((actions, held)) = &view.held {
+    if let Some((actions, selected)) = &view.action {
         let top = if view.lines[0].is_empty() {
             45
         } else {
             centered(target, &view.lines[0], 41, true)?;
             50
         };
-        let width = |action: Gesture| name(action).len() as i32 * 6;
-        let total: i32 = actions.iter().map(|action| width(*action)).sum();
-        let gap = (128 - total) / (actions.len() as i32 + 1);
+        let width = |label: &str| 6 * label.len() as i32;
+        let total = actions
+            .iter()
+            .map(|action| width(name(*action)))
+            .sum::<i32>()
+            + width("<");
+        let gap = (SIZE.width as i32 - total) / (actions.len() as i32 + 2);
         let mut x = gap;
         for &action in actions {
-            if action == *held {
-                fill(target, x - 3, top, width(action) as u32 + 5, 14)?;
+            let label = name(action);
+            let active = action == *selected;
+            if active {
+                fill(target, x - 2, top, width(label) as u32 + 4, 14)?;
             }
             text(
                 target,
-                name(action),
+                label,
                 x,
                 top + 2,
                 false,
-                if action == *held { OFF } else { ON },
+                if active { OFF } else { ON },
             )?;
-            x += width(action) + gap;
+            x += width(label) + gap;
         }
-        return Ok(());
+        return text(target, "<", x, top + 2, false, ON);
     }
     for (index, cell) in view.cells.iter().enumerate() {
         let x = index as i32 * 26 + (23 - cell.len() as i32 * 5) / 2;
@@ -857,7 +876,7 @@ mod tests {
     }
 
     #[test]
-    fn non_pd_ports_show_attachment_or_usb_without_offering_an_action() {
+    fn power_only_and_usb_attachments_share_a_label() {
         use iasis_protocol::Observed;
         let mut status = Status::default();
         status.ports[0] = PortStatus {
@@ -867,20 +886,40 @@ mod tests {
             supply: Supply::HostPresence,
             ..PortStatus::default()
         };
-        for (link, usb, column, reading) in [
-            (None, None, "ATCH", "VBUS 5.03V"),
-            (Some(Link::Down), Some(Usb::Absent), "ATCH", "VBUS 5.03V"),
-            (Some(Link::Usb2), None, "USB", "VBUS 5.03V USB2"),
-            (None, Some(Usb::Other), "USB", "VBUS 5.03V"),
+        for (link, usb, reading) in [
+            (None, None, "VBUS 5.03V"),
+            (Some(Link::Down), Some(Usb::Absent), "VBUS 5.03V"),
+            (Some(Link::Usb3), None, "VBUS 5.03V USB3"),
+            (None, Some(Usb::Other), "VBUS 5.03V"),
         ] {
             status.ports[0].link = link;
             status.ports[0].observed = usb.map(|usb| Observed { usb, ecid: None });
             let view = view(&status, &selecting(0), 0);
-            assert_eq!(view.columns[0].0, column);
+            assert_eq!(view.columns[0].0, "CONN");
             assert_eq!(view.lines, pair(reading, ""));
             assert_eq!(status.gesture_mask(Gesture::Dfu), 0);
             assert_eq!(status.gesture_mask(Gesture::Restore), 0);
         }
+    }
+
+    #[test]
+    fn only_a_requested_action_shows_busy() {
+        let mut status = Status::default();
+        let button = Button::default();
+        let mut port = contract(5000, 0);
+        port.pd_transition = true;
+        for (state, label) in [
+            (PortState::Debouncing, "CONN"),
+            (PortState::Starting, "CONN"),
+            (PortState::Ready, "CONN"),
+            (PortState::Contract, "RDY"),
+        ] {
+            port.state = state;
+            status.ports[0] = port;
+            assert_eq!(view(&status, &button, 0).columns[0].0, label);
+        }
+        status.ports[0].command_result = CommandResult::Pending;
+        assert_eq!(view(&status, &button, 0).columns[0].0, "BUSY");
     }
 
     #[test]
@@ -895,12 +934,16 @@ mod tests {
                 ecid: Some(1),
             })
         };
-        assert_eq!(label(&status.ports[0]), "RDY");
+        assert_eq!(label(&status.ports[0], 0, false), "RDY");
         status.ports[0].request = Some(Request {
             action: PortAction::Dfu,
             at_ms: 0,
         });
-        assert_eq!(label(&status.ports[0]), "DFU?");
+        assert_eq!(label(&status.ports[0], 0, false), "BUSY");
+        assert_eq!(
+            label(&status.ports[0], iasis_protocol::REQUEST_MS, false),
+            "UNKN"
+        );
         assert_eq!(
             view(&status, &button, 0).lines,
             pair("DFU sent", "No host to confirm")
@@ -913,20 +956,20 @@ mod tests {
         });
         assert!(view(&status, &button, 0).connected);
         status.ports[0].observed = seen(AppleMode::Booted);
-        assert_eq!(label(&status.ports[0]), "DFU?");
+        assert_eq!(label(&status.ports[0], 0, false), "BUSY");
         assert_eq!(
             view(&status, &button, 0).lines,
             pair("DFU sent", "Waiting for USB")
         );
         for mode in [AppleMode::Dfu, AppleMode::KisDfu] {
             status.ports[0].observed = seen(mode);
-            assert_eq!(label(&status.ports[0]), "DFU");
+            assert_eq!(label(&status.ports[0], 0, false), "DFU");
             assert_eq!(view(&status, &button, 0).lines, pair("", "PD 9V 3A (27W)"));
         }
         status.ports[0].request = None;
-        assert_eq!(label(&status.ports[0]), "DFU");
+        assert_eq!(label(&status.ports[0], 0, false), "DFU");
         status.ports[0].fetch = Some(43);
-        assert_eq!(label(&status.ports[0]), "IMG");
+        assert_eq!(label(&status.ports[0], 0, false), "REST");
         assert_eq!(
             view(&status, &button, 0).lines,
             pair("Fetching image", "43%")
@@ -936,23 +979,23 @@ mod tests {
             phase: RestorePhase::Preparing,
             progress: 0,
         });
-        assert_eq!(label(&status.ports[0]), "IMG");
+        assert_eq!(label(&status.ports[0], 0, false), "REST");
         assert_eq!(
             view(&status, &button, 0).lines,
             pair("Fetching image", "43%")
         );
         status.ports[0].fetch = None;
-        assert_eq!(label(&status.ports[0]), "PREP");
+        assert_eq!(label(&status.ports[0], 0, false), "REST");
         status.ports[0].restore = None;
         status.ports[0].observed = seen(AppleMode::Recovery);
-        assert_eq!(label(&status.ports[0]), "REC");
+        assert_eq!(label(&status.ports[0], 0, false), "REC");
         status.ports[0].observed = seen(AppleMode::Booted);
-        assert_eq!(label(&status.ports[0]), "RDY");
+        assert_eq!(label(&status.ports[0], 0, false), "RDY");
         status.ports[0].request = Some(Request {
             action: PortAction::Reboot,
             at_ms: 0,
         });
-        assert_eq!(label(&status.ports[0]), "BOOT");
+        assert_eq!(label(&status.ports[0], 0, false), "BUSY");
         assert_eq!(view(&status, &button, 0).lines, pair("Reboot sent", ""));
     }
 
@@ -969,14 +1012,14 @@ mod tests {
                 ..contract(5000, 2000)
             };
             assert!(!status.ports[0].offers(PortAction::Dfu));
-            assert_eq!(label(&status.ports[0]), "RDY");
+            assert_eq!(label(&status.ports[0], 0, false), "RDY");
             assert_eq!(view(&status, &selecting(0), 0).lines[1], "PD 5V 2A (10W)");
         }
-        assert_eq!(label(&contract(5000, 2000)), "RDY");
+        assert_eq!(label(&contract(5000, 2000), 0, false), "RDY");
     }
 
     #[test]
-    fn a_connector_without_dfu_usb_explains_the_missing_actions_only_on_hold() {
+    fn a_connector_without_dfu_usb_explains_the_missing_action_in_the_menu() {
         let mut status = Status::default();
         // Action list from a non-DFU port on an M5 Air or MacBook Neo.
         status.ports[4] = PortStatus {
@@ -991,17 +1034,20 @@ mod tests {
         for now in [10, 50, 600] {
             button.sample(&status, None, true, now);
         }
-        let held = view(&status, &button, 600);
-        assert_eq!(held.lines[0], "Use target's DFU port");
-        assert_eq!(held.held.unwrap().1, Gesture::Reboot);
-        button.selected = None;
-        assert!(view(&status, &button, 600).lines[0].is_empty());
-        button.selected = Some(Port::ALL[4]);
+        let menu = view(&status, &button, 600);
+        assert_eq!(menu.lines[0], "Use target's DFU port");
+        assert_eq!(menu.action.unwrap().0.as_slice(), &[Gesture::Reboot]);
+        for now in [610, 650] {
+            button.sample(&status, None, false, now);
+        }
         status.ports[4].debug_actions =
             DebugActions::Listed([0x4606, 0x0606, 0x0106, 0x0105, 0, 0, 0, 0, 0, 0, 0, 0]);
-        let held = view(&status, &button, 600);
-        assert!(held.lines[0].is_empty());
-        assert!(held.held.is_some());
+        button.sample(&status, None, false, 660);
+        let menu = view(&status, &button, 660);
+        assert_eq!(menu.lines, pair("", ""));
+        let (actions, selected) = menu.action.unwrap();
+        assert_eq!(actions.as_slice(), &[Gesture::Dfu, Gesture::Reboot]);
+        assert_eq!(selected, Gesture::Reboot);
     }
 
     #[test]
@@ -1024,9 +1070,9 @@ mod tests {
         button.sample(&status, None, false, 0);
         let view = view(&status, &button, 0);
         assert_eq!((view.ports, view.targets), (0b1111, 0b0001));
-        assert_eq!(label(&status.ports[0]), "RDY");
-        assert_eq!(label(&status.ports[1]), "ATCH");
-        assert_eq!(label(&status.ports[3]), "PD");
+        assert_eq!(label(&status.ports[0], 0, false), "RDY");
+        assert_eq!(label(&status.ports[1], 0, false), "CONN");
+        assert_eq!(label(&status.ports[3], 0, false), "CONN");
         let frame = frame(&view);
         let lit = |port, dx, y| frame.pixel(Point::new(port * 26 + dx, y)) == Some(ON);
         assert!(lit(0, 0, 18) && lit(0, 2, 18));
@@ -1270,7 +1316,7 @@ mod tests {
             status.host.as_mut().unwrap().restore_remaining_secs = Some(seconds);
             assert_eq!(view(&status, &all, 0).lines[1], text);
         }
-        assert_eq!(view(&status, &all, 0).columns[0].0, "RUN");
+        assert_eq!(view(&status, &all, 0).columns[0].0, "REST");
         assert_eq!(
             view(&status, &selecting(0), 0).lines,
             pair("Installing", "42%")
@@ -1311,13 +1357,14 @@ mod tests {
             supply: Supply::Brick,
             host: Some(iasis_protocol::HostSession {
                 id: 1,
-                restore_ready: false,
+                restore_ready: true,
                 internet_sharing: false,
                 restore_remaining_secs: Some(180),
             }),
             ..Status::default()
         };
         status.ports[0] = contract(5000, 900);
+        status.ports[0].restore_access = iasis_protocol::RestoreAccess::EnterDfu;
         status.ports[2] = contract(5000, 900);
         status.ports[2].restore = Some(RestoreStatus {
             ecid: 1,
@@ -1328,24 +1375,44 @@ mod tests {
         for (down, now) in [(false, 0), (true, 50), (true, 80), (true, 600)] {
             button.sample(&status, None, down, now);
         }
-        let held = view(&status, &button, 600);
+        let menu = view(&status, &button, 600);
+        let (actions, highlighted) = menu.action.as_ref().unwrap();
         assert_eq!(
-            held.held,
-            Some((
-                Vec::from_slice(&[Gesture::Dfu, Gesture::Reboot]).unwrap(),
-                Gesture::Dfu
-            ))
+            actions.as_slice(),
+            &[Gesture::Dfu, Gesture::Reboot, Gesture::Restore]
         );
-        assert_eq!(held.ports, 1);
+        assert_eq!(*highlighted, Gesture::Dfu);
+        assert_eq!(menu.ports, 1);
+        let first = frame(&menu);
+        assert_eq!(first.pixel(Point::new(3, 45)), Some(ON));
+        assert!((116..122).any(|x| (47..57).any(|y| first.pixel(Point::new(x, y)) == Some(ON))));
         for now in [610, 640] {
             button.sample(&status, None, false, now);
         }
-        assert_eq!(view(&status, &button, 650).lines[0], "DFU requested");
+        assert_eq!(
+            view(&status, &button, 650).action.map(|(_, action)| action),
+            Some(Gesture::Dfu)
+        );
+        for (down, now) in [(true, 660), (true, 700), (false, 710), (false, 750)] {
+            button.sample(&status, None, down, now);
+        }
+        let menu = view(&status, &button, 750);
+        assert_eq!(
+            menu.action.as_ref().map(|(_, action)| *action),
+            Some(Gesture::Reboot)
+        );
+        let second = frame(&menu);
+        assert_eq!(second.pixel(Point::new(3, 45)), Some(OFF));
+        assert_eq!(second.pixel(Point::new(26, 45)), Some(ON));
+        for now in [760, 800, 1300] {
+            button.sample(&status, None, true, now);
+        }
+        assert_eq!(view(&status, &button, 1300).lines[0], "Reboot requested");
         button.selected = Some(Port::ALL[0]);
         status.ports[0].error = Some(PortError::DischargeTimeout);
-        assert_eq!(view(&status, &button, 700).lines[0], "Discharge timeout");
+        assert_eq!(view(&status, &button, 1350).lines[0], "Discharge timeout");
         status.ports[0].error = None;
-        assert_eq!(view(&status, &button, 3200).lines[1], "PD 5V 900mA (5W)");
+        assert_eq!(view(&status, &button, 3900).lines[1], "PD 5V 900mA (5W)");
     }
 
     #[test]
@@ -1393,7 +1460,7 @@ mod tests {
             command_result: CommandResult::Unconfirmed,
             ..PortStatus::default()
         };
-        assert_eq!(label(&port), "--");
+        assert_eq!(label(&port, 0, false), "--");
         assert!(!attention(&port));
         assert_eq!(details(&status, &port), pair("", ""));
         port.state = PortState::Fault;
@@ -1409,7 +1476,7 @@ mod tests {
             phase: RestorePhase::Reported,
             progress: 100,
         });
-        assert_eq!(label(&port), "ERR");
+        assert_eq!(label(&port, 0, false), "FAIL");
         assert!(attention(&port));
         assert_eq!(details(&status, &port), pair("Protection tripped", "CC"));
     }
@@ -1529,7 +1596,7 @@ mod tests {
             }
             let mut view = view(&status, &button, now);
             view.connected = now >= 200;
-            assert_eq!(view.held.is_some(), now == 15_000);
+            assert_eq!(view.action.is_some(), now == 15_000);
             let full = RefCell::new(Capture::default());
             let mut driver = Ssd1306::new(
                 Interface(&full),

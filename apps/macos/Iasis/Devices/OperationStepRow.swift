@@ -14,7 +14,7 @@ struct OperationStepRow: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(step.kind.title)
+                    Text(step.state == .notStarted ? step.stateTitle : step.kind.title)
                         .foregroundStyle(step.state == .pending || step.state == .skipped ? .secondary : .primary)
                         .layoutPriority(1)
                     if let detail = step.detail {
@@ -31,6 +31,12 @@ struct OperationStepRow: View {
                         .controlSize(.mini)
                         .tint(.accentColor)
                         .accessibilityHidden(true)
+                }
+                if let erase = step.erase {
+                    Text(erase.title)
+                        .font(.callout)
+                        .foregroundStyle(erase.status == .failed ? Color.red : .secondary)
+                        .help(erase.evidence ?? erase.title)
                 }
                 if let error = step.error {
                     Text(error).font(.callout).textSelection(.enabled)
@@ -53,6 +59,8 @@ struct OperationStepRow: View {
             ProgressView().controlSize(.small)
         case .complete:
             Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+        case .notStarted:
+            Image(systemName: "exclamationmark.circle").foregroundStyle(.red)
         case .failed:
             Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
         case .unconfirmed:
@@ -115,9 +123,20 @@ private extension AgentState.StepState {
         case .active: "In Progress"
         case .complete: "Complete"
         case .onDevice: "Continue on Device"
+        case .notStarted: "Did Not Start"
         case .failed: "Failed"
         case .unconfirmed: "Unconfirmed"
         case .skipped: "Skipped"
+        }
+    }
+}
+
+extension AgentState.EraseVerdict {
+    var title: String {
+        switch status {
+        case .confirmed: "Erase Confirmed"
+        case .failed: evidence.map { "Erase Failed: \($0)" } ?? "Erase Failed"
+        case .unconfirmed: "No Erase Checkpoint Reported"
         }
     }
 }

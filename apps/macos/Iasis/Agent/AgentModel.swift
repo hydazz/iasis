@@ -62,8 +62,8 @@ final class AgentModel {
         perform([.advanceSetup(hubs: hubs, setup: restorePreferences.setup)])
     }
 
-    func restore(_ hubs: [RestoreSelection], latest: Bool) {
-        perform([.restore(hubs: hubs, latest: latest, after: restorePreferences.afterErase)])
+    func restore(_ ecids: [String], latest: Bool) {
+        perform([.restore(ecids: ecids, latest: latest, after: restorePreferences.afterErase)])
     }
 
     func start() {
@@ -231,7 +231,11 @@ final class AgentModel {
     private func report(_ error: any Error) {
         Log.agent.error("Action failed. \(error.localizedDescription)")
         let alert = NSAlert()
-        alert.messageText = "Action Failed"
+        if case AgentError.nothingToRestore = error {
+            alert.messageText = "Nothing to Restore"
+        } else {
+            alert.messageText = "Action Failed"
+        }
         alert.informativeText = error.localizedDescription
         NSApp.activate()
         alert.runModal()

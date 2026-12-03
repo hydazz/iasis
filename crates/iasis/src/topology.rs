@@ -208,8 +208,8 @@ impl UsbDevice {
     pub(crate) fn is_host(&self) -> bool {
         #[cfg(target_os = "macos")]
         {
-            self.vendor_id == 0x05ac
-                && (0x1901..=0x1905).contains(&self.product_id)
+            restorekit::device::describe(self.vendor_id, self.product_id, "").mode
+                == restorekit::UsbMode::Booted
                 && self
                     .serial_number
                     .as_deref()

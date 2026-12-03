@@ -7,12 +7,11 @@ use std::{
 
 use chrono::{DateTime, Utc};
 use iasis_api::{
-    Operation, OperationRun, OperationStep, PortView, Progress, SetupLanguage, SetupOptions,
-    StepKind, StepState, SystemVersion, Target,
+    EraseVerdict, Operation, OperationRun, OperationStep, PortView, Progress, SetupLanguage,
+    SetupOptions, StepKind, StepState, SystemVersion, Target,
 };
 use log::Level;
 
-use super::Cancelled;
 use crate::{logging::hub_port, watch::Watch};
 
 pub(crate) type PortWork = Arc<Run>;
@@ -31,6 +30,7 @@ fn step(kind: StepKind) -> OperationStep {
     OperationStep {
         kind,
         state: StepState::Pending,
+        erase: None,
         system: None,
         language: None,
         progress: None,
@@ -96,6 +96,16 @@ impl Run {
             steps.extend(setup_steps(setup));
         }
         Self::new(hub, target, session, steps, changes)
+    }
+
+    pub fn identification(hub: u64, target: Target, session: u32, changes: Arc<Watch>) -> PortWork {
+        Self::new(
+            hub,
+            target,
+            Some(session),
+            vec![step(StepKind::Identify)],
+            changes,
+        )
     }
 
     pub fn setup(
@@ -164,7 +174,10 @@ impl Run {
         for (step, before) in state.steps.iter().zip(states) {
             if step.state != before {
                 let level = match step.state {
-                    StepState::Failed | StepState::Unconfirmed | StepState::OnDevice => stopped,
+                    StepState::Failed
+                    | StepState::NotStarted
+                    | StepState::Unconfirmed
+                    | StepState::OnDevice => stopped,
                     _ => Level::Info,
                 };
                 log::log!(level, "{}: {step}", hub_port(self.hub, self.port));
@@ -202,16 +215,22 @@ impl Run {
         });
     }
 
-    pub fn start_restore(&self, finish: DateTime<Utc>) {
+    pub fn erase(&self, verdict: &EraseVerdict) {
         self.update(|run| {
-            let step = &mut run.steps[0];
-            step.state = StepState::Active;
-            step.progress = Some(crate::restore::preparing_progress());
-            step.estimated_completion_at = Some(finish);
+            let (install, setup) = run.steps.split_first_mut().expect("an installation step");
+            // An installation retry can finish without repeating an earlier erase checkpoint.
+            if install.erase.is_none() || !matches!(verdict, EraseVerdict::Unconfirmed) {
+                install.erase = Some(verdict.clone());
+            }
+            if matches!(verdict, EraseVerdict::Failed { .. }) {
+                for step in setup {
+                    step.state = StepState::Skipped;
+                }
+            }
         });
     }
 
-    pub fn wait_for_image(&self) {
+    pub fn preparing(&self) {
         self.update(|run| {
             let step = &mut run.steps[0];
             step.progress = None;
@@ -257,7 +276,7 @@ impl Run {
 
     pub fn fail(&self, error: &anyhow::Error) {
         let state = crate::post_restore::error_state(error);
-        let level = if state == StepState::OnDevice || error.is::<Cancelled>() {
+        let level = if state == StepState::OnDevice {
             Level::Warn
         } else {
             Level::Error
@@ -297,7 +316,7 @@ mod tests {
     use iasis_protocol::Port;
 
     #[test]
-    fn a_run_logs_each_change_and_a_cancelled_erase_is_only_a_warning() {
+    fn a_run_logs_each_change_once() {
         let seen = Seen::install();
         let logged = |port, error: anyhow::Error| {
             let target = Target {
@@ -317,7 +336,7 @@ mod tests {
                 run.start();
                 run.identify(ECID);
             }
-            run.fail(&error);
+            run.stop(StepState::NotStarted, format!("{error:#}"));
             seen.mentioning(&hub_port(HUB, port))
         };
         assert_eq!(
@@ -328,14 +347,9 @@ mod tests {
                 "INFO iasis::job::run Hub 0123456789abcdef port 4: Restore: in progress",
                 "INFO iasis::job::run Hub 0123456789abcdef port 4: device identified as \
                  00100000a5150006",
-                "ERROR iasis::job::run Hub 0123456789abcdef port 4: Restore: failed · the hub \
+                "ERROR iasis::job::run Hub 0123456789abcdef port 4: Restore: not started · the hub \
                  restarted",
             ]
-        );
-        let cancelled = Cancelled("erase cancelled".into());
-        assert_eq!(
-            logged(Port::ALL[4], cancelled.into()).pop().unwrap(),
-            "WARN iasis::job::run Hub 0123456789abcdef port 5: Restore: failed · erase cancelled"
         );
     }
 
@@ -387,6 +401,60 @@ mod tests {
     }
 
     #[test]
+    fn erase_failure_stops_setup_after_a_successful_installation() {
+        let settings = SetupOptions {
+            region: SetupLanguage {
+                language: "en".into(),
+                locale: "en_US".into(),
+            },
+            enroll: true,
+        };
+        for erase in [
+            EraseVerdict::Failed {
+                evidence: "format_effaceable_storage result=-1".into(),
+            },
+            EraseVerdict::Unconfirmed,
+            EraseVerdict::Confirmed {
+                evidence: "format_effaceable_storage result=0".into(),
+            },
+        ] {
+            let run = Run::restore(
+                1,
+                Target {
+                    port: Port::ALL[0],
+                    generation: 1,
+                    ecid: Some(42),
+                },
+                Some(1),
+                Operation::Restore,
+                Some(&settings),
+                Default::default(),
+            );
+            run.start();
+            run.erase(&erase);
+            run.complete();
+            let result = run.snapshot();
+            assert_eq!(result.steps[0].state, StepState::Complete);
+            assert_eq!(result.steps[0].erase.as_ref(), Some(&erase));
+            if matches!(erase, EraseVerdict::Failed { .. }) {
+                assert!(result.finished() && !result.succeeded());
+                assert!(
+                    result.steps[1..]
+                        .iter()
+                        .all(|step| step.state == StepState::Skipped)
+                );
+            } else {
+                assert!(run.busy());
+                assert!(
+                    result.steps[1..]
+                        .iter()
+                        .all(|step| step.state == StepState::Pending)
+                );
+            }
+        }
+    }
+
+    #[test]
     fn the_requested_steps_survive_success_failure_and_reopening_the_run() {
         let settings = SetupOptions {
             region: SetupLanguage {
@@ -417,16 +485,10 @@ mod tests {
         use StepState::*;
         assert_eq!(states(), [Pending, Pending, Pending, Pending]);
         let estimate = DateTime::from_timestamp_secs(1_800_000_000).unwrap();
-        work.start_restore(estimate);
-        assert_eq!(
-            work.snapshot().steps[0].estimated_completion_at,
-            Some(estimate)
-        );
-        work.wait_for_image();
+        work.start();
         let waiting = &work.snapshot().steps[0];
         assert_eq!(waiting.state, Active);
         assert!(waiting.estimated_completion_at.is_none() && waiting.progress.is_none());
-        work.start_restore(estimate);
         let image = SystemVersion {
             os: "iOS".into(),
             version: "26.2".into(),
@@ -443,13 +505,9 @@ mod tests {
             Some(estimate)
         );
         let retry = estimate + chrono::TimeDelta::minutes(5);
-        work.start_restore(retry);
+        work.preparing();
         let restarted = &work.snapshot().steps[0];
-        assert_eq!(restarted.estimated_completion_at, Some(retry));
-        assert_eq!(
-            restarted.progress,
-            Some(crate::restore::preparing_progress())
-        );
+        assert!(restarted.estimated_completion_at.is_none() && restarted.progress.is_none());
         work.progress(&progress, Some(retry));
         work.complete();
         work.start();

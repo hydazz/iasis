@@ -17,6 +17,7 @@ fn step(kind: StepKind, state: StepState) -> OperationStep {
     OperationStep {
         kind,
         state,
+        erase: None,
         language: (kind == StepKind::SetRegion).then(|| SetupLanguage {
             language: "en-AU".into(),
             locale: "en_AU".into(),
@@ -47,7 +48,7 @@ fn port(number: u8) -> PortView {
         usb: Some(Usb::Apple),
         mode: Some(AppleMode::Dfu),
         light: Light {
-            hue: Hue::Blue,
+            hue: Hue::Green,
             pulse: false,
             dim: false,
         },
@@ -225,13 +226,20 @@ fn state() -> State {
             advance_setup: (index == 0).then(Vec::new),
             run: (*mode == AppleMode::Restore).then(|| {
                 run(vec![
-                    step(StepKind::Restore, StepState::Complete),
+                    OperationStep {
+                        erase: Some(EraseVerdict::Unconfirmed),
+                        ..step(StepKind::Restore, StepState::Complete)
+                    },
                     step(StepKind::SetRegion, StepState::OnDevice),
                 ])
             }),
             light: Light {
-                hue: if index == 0 { Hue::Blue } else { Hue::Green },
-                pulse: false,
+                hue: if *mode == AppleMode::Restore {
+                    Hue::Purple
+                } else {
+                    Hue::Green
+                },
+                pulse: *mode == AppleMode::Restore,
                 dim: false,
             },
             ..port(index as u8 + 1)
@@ -301,7 +309,7 @@ fn state() -> State {
             JobRecord {
                 id: 2, hub: "a0000000a5150010".into(), port: Port::ALL[2],
                 device: None, serial: None,
-                run: run(vec![step(StepKind::Revive, StepState::Active)]),
+                run: run(vec![step(StepKind::Identify, StepState::Active)]),
             },
         ],
         images: Images {
@@ -401,7 +409,7 @@ fn requests() -> Vec<Request> {
                 shutdown_macs: true,
                 setup: Some(setup()),
             },
-            hubs: vec![selection()],
+            ecids: vec!["00020000a5150009".into()],
             latest: true,
         },
         Request::Revive {
@@ -499,6 +507,7 @@ fn replies() -> Vec<Reply> {
         Reply::Jobs(vec![1, 2]),
         Reply::Plan(vec![
             Planned {
+                ecid: "00020000a5150009".into(),
                 hub: "80000000a515000f".into(),
                 port: 2,
                 offer: Some(Offer {
@@ -512,6 +521,7 @@ fn replies() -> Vec<Reply> {
                 }),
             },
             Planned {
+                ecid: "00100000a5150007".into(),
                 hub: "80000000a515000f".into(),
                 port: 3,
                 offer: None,
