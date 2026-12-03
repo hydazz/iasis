@@ -193,7 +193,6 @@ async fn main(_spawner: Spawner) {
     };
     let status = Cell::new(initial);
     let update = Cell::new(false);
-    let command = Cell::new(None);
     let ports = ports::Ports::new();
     let wanted = Cell::new(None);
     let session = usb::Session::default();
@@ -202,7 +201,6 @@ async fn main(_spawner: Spawner) {
         session: &session,
         status: &status,
         update: &update,
-        command: &command,
         configured: false,
         suspended: false,
         settings: &settings,
@@ -395,9 +393,6 @@ async fn main(_spawner: Spawner) {
                 let mut io = io.lock().await;
                 ports::shutdown(&mut io, status.get().supply == Supply::Brick).await;
                 io.controls.enter_bootloader();
-            }
-            if let Some(request) = command.take() {
-                ports.command(request);
             }
             let published = status.get();
             let mut next = published;
@@ -626,13 +621,15 @@ async fn main(_spawner: Spawner) {
                         if let Some(action) = action {
                             for port in protocol::Port::ALL {
                                 let i = port.index();
-                                if event.ports & (1 << i) != 0 {
-                                    next.ports[i] = ports.command(protocol::PortCommand {
+                                if event.ports & (1 << i) != 0
+                                    && let Some(port) = ports.command(protocol::PortCommand {
                                         port,
                                         generation: event.generations[i],
-                                        id: next.ports[i].command_id.wrapping_add(1).max(1),
+                                        id: next.ports[i].next_command_id(),
                                         action,
-                                    });
+                                    })
+                                {
+                                    next.ports[i] = port;
                                 }
                             }
                         }
@@ -642,7 +639,6 @@ async fn main(_spawner: Spawner) {
             }
             if now >= reclaim_due
                 && button.armed().is_none()
-                && command.get().is_none()
                 && ports.idle()
                 && let Ok(_bus) = io.try_lock()
             {
