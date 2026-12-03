@@ -3,8 +3,7 @@ import Foundation
 nonisolated struct AgentState: Codable, Equatable {
     var version: String
     var hubs: [Hub]
-    /// Only the submitting connection receives these results, in target order. A nil entry is still pending.
-    var submitted: [OperationRun?]?
+    var jobs: [RecordedJob]
     var images: ImageStore
     var sharing: Sharing
     var supervision: Supervision
@@ -236,6 +235,15 @@ nonisolated struct AgentState: Codable, Equatable {
             case .revive: "Reviving"
             }
         }
+    }
+
+    struct RecordedJob: Codable, Equatable, Identifiable {
+        var id: UInt64
+        var hub: String
+        var port: Int
+        var device: String?
+        var serial: String?
+        var run: OperationRun
     }
 
     struct OperationRun: Codable, Equatable {

@@ -47,7 +47,15 @@ iasis --hub "Bench A" ports --watch
 iasis --hub "Bench A" restore --ports 1,2 --erase --shutdown-macs
 ```
 
-Each port reports its own result. Use `--latest` to download the newest signed release even if an older signed image is on hand. To see what you can download ahead of time:
+The CLI prints job IDs and follows progress. Closing it leaves the jobs running. Use `iasis jobs` to list active and recent jobs, including those started by the app or hub button. To follow specific jobs from another terminal:
+
+```sh
+iasis jobs 12,13 --watch
+```
+
+Jobs include the device name and hardware serial when known. The running agent retains recent results after a device disconnects.
+
+Use `--latest` to download the newest signed release even if an older signed image is on hand. To see what you can download ahead of time:
 
 ```sh
 iasis images releases Macmini9,1

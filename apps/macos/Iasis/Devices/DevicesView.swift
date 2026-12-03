@@ -4,6 +4,7 @@ import SwiftUI
 struct DevicesView: View {
     static let windowID = "devices"
 
+    @Environment(\.openWindow) private var openWindow
     let browser: DeviceBrowser
     private var model: AgentModel {
         browser.model
@@ -88,6 +89,10 @@ struct DevicesView: View {
                 .help(browser.lacking?.reason ?? "Erase all data and reinstall the system software on the selected devices")
             }
             ToolbarSpacer(.fixed)
+            ToolbarItem {
+                Button("Activity", systemImage: "clock.arrow.trianglehead.counterclockwise.rotate.90") { openWindow(id: "activity") }
+                    .help("Show recent device activity")
+            }
             ToolbarItem {
                 Button("Inspector", systemImage: "sidebar.trailing") { browser.showsInspector.toggle() }
                     .help("Show or hide device information")
