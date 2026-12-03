@@ -6,28 +6,27 @@ struct IndicatorLightsView: View {
     var body: some View {
         Form {
             Section {
-                light(.off, "Off", "Port empty, switched off or identifying a device")
-                light(.white, "White", "Device connected with no hub actions available")
-                light(.green, "Green", "Device ready for a hub action, or restore complete")
-                light(.blue, "Blue", "Host detected the device in DFU or recovery")
-                light(.blue, "Pulsing Blue", "Waiting for the host to detect DFU", .pulse)
-                light(.amber, "Dim Amber", "Waiting for power")
-                light(.amber, "Pulsing Amber", "Restart requested", .pulse)
-                light(.purple, "Pulsing Purple", "Downloading an image, preparing a restore or installing", .pulse)
-                light(.red, "Red", "Port fault or restore failed")
+                light(.white, "White", "Device connected")
+                light(.green, "Green", "Device ready for hub actions")
+                light(.white, "Pulsing White", "DFU or reboot requested", .pulse)
+                light(.amber, "Amber", "Waiting for power")
+                light(.purple, "Pulsing Purple", "Preparing or restoring", .pulse)
+                light(.red, "Red", "Port fault or failed action")
             } header: {
                 Text("Port Lights")
             } footer: {
                 Text("Unselected ports dim. Faults stay bright.")
             }
-            Section("Status Light") {
+            Section {
                 light(.white, "White", "Hub running without the host agent")
                 light(.green, "Green", "Host agent connected")
-                light(.blue, "Blue", "Release the button to enter DFU")
-                light(.amber, "Amber", "Release the button to restart")
-                light(.purple, "Purple", "Release the button to prepare a restore")
-                light(.purple, "Blinking Purple", "Hold for 3 seconds to erase the selected devices, or tap to cancel.", .blink)
-                light(.red, "Red", "Port power is off after an input protection or I²C fault. A brief flash is normal when you unplug the power supply.")
+                light(.blue, "Blue", "DFU selected")
+                light(.amber, "Amber", "Reboot selected")
+                light(.purple, "Purple", "Restore selected")
+                light(.purple, "Blinking Purple", "Waiting for erase confirmation", .blink)
+                light(.red, "Red", "Port power off after an input or I²C fault")
+            } header: {
+                Text("Status Light")
             }
         }
         .formStyle(.grouped)
@@ -57,7 +56,7 @@ private struct LightSample: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let light = Image(systemName: hue == .off ? "circle" : "circle.fill")
+        let light = Image(systemName: "circle.fill")
             .imageScale(.large)
             .foregroundStyle(Color(nsColor: hue.color))
         if pattern == .blink, !reduceMotion {
