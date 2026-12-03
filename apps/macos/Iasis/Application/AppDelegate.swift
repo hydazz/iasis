@@ -2,8 +2,8 @@ import AppKit
 import Sparkle
 import SwiftUI
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
-    let updates = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: nil, userDriverDelegate: nil)
+final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
+    private(set) lazy var updates = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: self, userDriverDelegate: nil)
     private var openWindow: OpenWindowAction?
     private weak var model: AgentModel?
     private var showDevicesOnActivation = false
@@ -18,6 +18,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openSettings()
             NSApp.activate()
         }
+    }
+
+    func updater(_: SPUUpdater, mayPerform updateCheck: SPUUpdateCheck) throws {
+        if updateCheck == .updatesInBackground, model?.hasActiveWork != false {
+            throw CocoaError(.userCancelled)
+        }
+    }
+
+    func updaterShouldRelaunchApplication(_: SPUUpdater) -> Bool {
+        let busy = model?.hasActiveWork
+        guard busy != false else { return true }
+        // Sparkle requires an explicit install choice (SUAllowsAutomaticUpdates is false).
+        let alert = NSAlert()
+        alert.messageText = busy == true ? "Interrupt operations and update Iasis?" : "Update Iasis while the agent is unavailable?"
+        alert.informativeText = "Updating Iasis replaces the running agent and can interrupt device operations and hub firmware updates."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Update Iasis")
+        return alert.runModal() == .alertSecondButtonReturn
     }
 
     private func showDevices() {
