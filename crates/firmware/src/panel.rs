@@ -1,7 +1,7 @@
 //! Front-panel LEDs in chain order, from the status LED through ports 5 to 1.
 
 use crate::{button::Button, egg};
-use iasis_protocol::{BRIGHTNESS_MAX, BRIGHTNESS_MIN, Gesture, Hue, Port, RestorePhase, Status};
+use iasis_protocol::{BRIGHTNESS_MAX, BRIGHTNESS_MIN, Gesture, Hue, Port, Status};
 
 const OFF: [u8; 3] = [0; 3];
 const RED: [u8; 3] = [32, 0, 0];
@@ -13,7 +13,7 @@ const PURPLE: [u8; 3] = [24, 0, 24];
 const PULSE_MS: u64 = 1200;
 
 fn port(status: &Status, index: Port, now: u64) -> ([u8; 3], bool) {
-    let light = status.ports[index.index()].light(now, status.host.is_some());
+    let light = status.ports[index.index()].light(now, status.restore_session().is_some());
     let color = match light.hue {
         Hue::Off => OFF,
         Hue::Red => RED,
@@ -71,13 +71,13 @@ pub fn indicators(status: &Status, control: &Button, now: u64) -> [[u8; 3]; 6] {
     let mut pixels = [OFF; 6];
     pixels[0] = if status.i2c_root_fault || status.brick_input_fault {
         RED
-    } else if control.armed().is_some() {
+    } else if control.confirmation().is_some() {
         if now % 800 < 400 {
             PURPLE
         } else {
             PURPLE.map(|value| value / 4)
         }
-    } else if let Some(action) = control.held(now) {
+    } else if let Some(action) = control.action() {
         match action {
             Gesture::Dfu => BLUE,
             Gesture::Reboot => AMBER,
@@ -88,22 +88,13 @@ pub fn indicators(status: &Status, control: &Button, now: u64) -> [[u8; 3]; 6] {
     } else {
         WHITE
     };
-    let marked = control.marked(status, now);
+    let marked = control.marked(status);
     for index in Port::ALL {
-        let state = &status.ports[index.index()];
         let (color, steady) = port(status, index, now);
         let pixel = &mut pixels[5 - index.index()];
         *pixel = if steady { color } else { pulse(color, now) };
-        let job = state.restore.map(|job| job.phase);
         if color == OFF || color == RED {
             continue;
-        }
-        if job == Some(RestorePhase::Reported)
-            && control
-                .completed(index, now)
-                .is_some_and(|since| (now - since) % 400 < 180)
-        {
-            *pixel = [0, 32, 0];
         }
         if marked & (1 << index.index()) == 0 {
             *pixel = pixel.map(|value| value.div_ceil(4));
@@ -116,9 +107,9 @@ pub fn indicators(status: &Status, control: &Button, now: u64) -> [[u8; 3]; 6] {
 mod tests {
     use super::*;
     use iasis_protocol::{
-        AppleMode, BRIGHTNESS_DEFAULT, DebugActions, HostSession, IDENTIFY_MS, Observed,
-        PortAction, PortError, PortState, PortStatus, Request, RestoreAccess, RestoreArm,
-        RestoreStatus, Usb,
+        AppleMode, BRIGHTNESS_DEFAULT, DebugActions, HostSession, Link, Observed, PortAction,
+        PortError, PortState, PortStatus, REQUEST_MS, Request, RestoreAccess, RestorePhase,
+        RestoreSelection, RestoreStatus, Usb,
     };
 
     fn ready() -> Status {
@@ -207,7 +198,7 @@ mod tests {
     }
 
     #[test]
-    fn the_status_light_shows_the_host_the_held_action_an_arm_and_hub_faults() {
+    fn the_status_light_shows_the_host_action_confirmation_and_hub_faults() {
         let mut status = ready();
         assert_eq!(steady(&status)[0], WHITE);
         status.host = host(false);
@@ -217,41 +208,45 @@ mod tests {
         status.ports[0].restore_access = iasis_protocol::RestoreAccess::EnterDfu;
         let mut button = Button::default();
         let mut now = 0;
-        let mut sample = |button: &mut Button, status: &Status, arm, down, elapsed| {
+        let mut sample = |button: &mut Button, status: &Status, selection, down, elapsed| {
             now += elapsed;
-            button.sample(status, arm, down, now);
+            button.sample(status, selection, down, now);
             now
         };
         sample(&mut button, &status, None, false, 1);
         sample(&mut button, &status, None, true, 10);
         let pressed = sample(&mut button, &status, None, true, 40);
         assert_eq!(indicators(&status, &button, pressed)[0], connected);
-        for (elapsed, color) in [
-            (500, BLUE),
-            (1500, AMBER),
-            (1500, PURPLE),
-            (1500, connected),
-        ] {
-            let now = sample(&mut button, &status, None, true, elapsed);
+        let opened = sample(&mut button, &status, None, true, 500);
+        assert_eq!(indicators(&status, &button, opened)[0], BLUE);
+        sample(&mut button, &status, None, false, 10);
+        let released = sample(&mut button, &status, None, false, 40);
+        assert_eq!(indicators(&status, &button, released)[0], BLUE);
+        for color in [AMBER, PURPLE] {
+            sample(&mut button, &status, None, true, 10);
+            sample(&mut button, &status, None, true, 40);
+            sample(&mut button, &status, None, false, 10);
+            let now = sample(&mut button, &status, None, false, 40);
             assert_eq!(indicators(&status, &button, now)[0], color);
         }
-        sample(&mut button, &status, None, false, 10);
-        sample(&mut button, &status, None, false, 40);
 
         status.ports[0].restore_access = iasis_protocol::RestoreAccess::InDfu;
         status.ports[0].observed = seen(AppleMode::Dfu);
         status.ports[0].ecid = Some(1);
-        let arm = RestoreArm {
+        sample(&mut button, &status, None, true, 10);
+        sample(&mut button, &status, None, true, 40);
+        sample(&mut button, &status, None, true, 500);
+        sample(&mut button, &status, None, false, 10);
+        sample(&mut button, &status, None, false, 40);
+        let selected = RestoreSelection {
             session: 1,
-            id: 1,
-            ports: 1,
-            generations: [0; 5],
-            expires: 60_000,
+            request: 1,
+            ecids: [1, 0, 0, 0, 0],
         };
-        sample(&mut button, &status, Some(arm), false, 10);
+        sample(&mut button, &status, Some(selected), false, 10);
         let pixels = indicators(&status, &button, 8000);
         assert_eq!(pixels[0], PURPLE);
-        assert_eq!(pixels[5], BLUE);
+        assert_eq!(pixels[5], GREEN);
         assert_eq!(pixels[4], [0, 3, 0]);
         assert_eq!(indicators(&status, &button, 8400)[0], [6, 0, 6]);
         status.brick_input_fault = true;
@@ -263,17 +258,15 @@ mod tests {
         let mut status = ready();
         let mut button = Button::default();
         status.ports[2].debug_actions = DebugActions::Pending;
-        assert_eq!(indicators(&status, &button, 0)[3], OFF);
+        assert_eq!(indicators(&status, &button, 0)[3], WHITE);
         status.ports[2].state = PortState::Ready;
-        assert_eq!(indicators(&status, &button, 0)[3], OFF);
+        assert_eq!(indicators(&status, &button, 0)[3], WHITE);
         status.ports[2].debug_actions = DebugActions::Silent;
         assert_eq!(indicators(&status, &button, 0)[3], WHITE);
         status.ports[2].state = PortState::Contract;
         assert_eq!(indicators(&status, &button, 0)[3], WHITE);
-        status.ports[1].state = PortState::Ready;
         status.ports[1].pd_transition = true;
         assert_eq!(steady(&status)[4], GREEN);
-        status.ports[1].state = PortState::Contract;
         status.ports[1].pd_transition = false;
         for (down, now) in [(false, 1), (true, 10), (true, 40), (true, 600)] {
             button.sample(&status, None, down, now);
@@ -285,35 +278,35 @@ mod tests {
     }
 
     #[test]
-    fn a_silent_target_waits_for_the_hosts_first_look() {
+    fn green_requires_a_supported_action_on_this_attachment() {
         let mut status = ready();
         status.ports[0].debug_actions = DebugActions::Silent;
-        status.ports[0].attached_ms = 1000;
         status.host = Some(HostSession {
             id: 1,
             restore_ready: true,
             internet_sharing: false,
             restore_remaining_secs: None,
         });
-        assert_eq!(indicators(&status, &Button::default(), 2000)[5], OFF);
-        // A Lightning iPad can enter recovery through its host.
+        assert_eq!(indicators(&status, &Button::default(), 2000)[5], WHITE);
+        status.ports[0].observed = seen(AppleMode::Booted);
+        status.ports[0].ecid = Some(1);
+        assert_eq!(steady(&status)[5], WHITE);
+        // A paired Lightning iPad can enter recovery through its host.
         status.ports[0].restore_access = RestoreAccess::EnterRecovery;
         assert_eq!(indicators(&status, &Button::default(), 2000)[5], GREEN);
+        status.host = host(false);
+        assert_eq!(steady(&status)[5], WHITE);
         status.ports[0].restore_access = RestoreAccess::Unavailable;
+        status.ports[0].link = Some(Link::Usb3);
         status.ports[0].observed = Some(Observed {
             usb: Usb::Other,
             ecid: None,
         });
         assert_eq!(indicators(&status, &Button::default(), 2000)[5], WHITE);
-        status.ports[0].observed = None;
-        assert_eq!(
-            indicators(&status, &Button::default(), 1000 + u64::from(IDENTIFY_MS))[5],
-            WHITE
-        );
     }
 
     #[test]
-    fn a_sent_dfu_pulses_until_a_host_sees_it() {
+    fn dfu_and_reboot_pulse_white_during_the_transition() {
         let mut status = ready();
         status.ports[0].request = Some(Request {
             action: PortAction::Dfu,
@@ -322,23 +315,19 @@ mod tests {
         let button = Button::default();
         let frames: [[u8; 3]; 4] =
             [0, 300, 600, 900].map(|now| indicators(&status, &button, now)[5]);
-        assert_eq!(frames[0], [0, 2, 6]);
-        assert_eq!(frames[2], BLUE);
+        assert_eq!(frames[0], [2, 2, 2]);
+        assert_eq!(frames[2], WHITE);
         assert_eq!(frames[1], frames[3]);
         assert!(frames[0] != frames[1] && frames[1] != frames[2]);
-        for now in (0..2400).step_by(100) {
-            let [red, _, blue] = indicators(&status, &button, now)[5];
-            assert!(red == 0 && blue >= 6);
-        }
-        for mode in [AppleMode::Dfu, AppleMode::KisDfu, AppleMode::Recovery] {
+        for mode in [AppleMode::Dfu, AppleMode::KisDfu] {
             status.ports[0].observed = seen(mode);
             for now in [0, 300, 600] {
-                assert_eq!(indicators(&status, &button, now)[5], BLUE);
+                assert_eq!(indicators(&status, &button, now)[5], GREEN);
             }
         }
         for mode in [AppleMode::Booted, AppleMode::PortDfu, AppleMode::Kis] {
             status.ports[0].observed = seen(mode);
-            assert_eq!(indicators(&status, &button, 0)[5], [0, 2, 6]);
+            assert_eq!(indicators(&status, &button, 0)[5], [2, 2, 2]);
             status.ports[0].request = None;
             assert_eq!(indicators(&status, &button, 0)[5], GREEN);
             status.ports[0].request = Some(Request {
@@ -346,24 +335,26 @@ mod tests {
                 at_ms: 0,
             });
         }
-        status.ports[0].observed = None;
+        status.ports[0].observed = seen(AppleMode::Recovery);
+        assert_eq!(indicators(&status, &button, REQUEST_MS)[5], GREEN);
+        status.ports[0].observed = seen(AppleMode::Dfu);
         status.ports[0].request = Some(Request {
             action: PortAction::Reboot,
             at_ms: 0,
         });
-        assert_eq!(indicators(&status, &button, 600)[5], AMBER);
-        assert_eq!(indicators(&status, &button, 0)[5], [6, 3, 0]);
+        assert_eq!(indicators(&status, &button, 600)[5], WHITE);
+        assert_eq!(indicators(&status, &button, 0)[5], [2, 2, 2]);
     }
 
     #[test]
-    fn a_restore_is_purple_and_completion_flashes_green() {
+    fn a_restore_pulses_purple_and_completion_returns_to_the_attachment_light() {
         let mut status = ready();
         let mut job = RestoreStatus {
             ecid: 1,
             phase: RestorePhase::Preparing,
             progress: 0,
         };
-        let mut button = Button::default();
+        let button = Button::default();
         let mut look = |job: RestoreStatus, now| {
             status.ports[0].restore = Some(job);
             indicators(&status, &button, now)[5]
@@ -384,7 +375,7 @@ mod tests {
         status.ports[2].fetch = Some(40);
         assert_eq!(steady(&status)[3], [6, 0, 6]);
         status.ports[2].fetch = None;
-        assert_eq!(steady(&status)[3], BLUE);
+        assert_eq!(steady(&status)[3], GREEN);
         // Restore started outside Iasis.
         status.ports[1].observed = seen(AppleMode::Restore);
         assert_eq!(steady(&status)[4], [6, 0, 6]);
@@ -392,11 +383,9 @@ mod tests {
 
         job.phase = RestorePhase::Reported;
         status.ports[0].restore = Some(job);
-        button.sample(&status, None, false, 1000);
-        assert_eq!(indicators(&status, &button, 1000)[5], [0, 32, 0]);
-        assert_eq!(indicators(&status, &button, 1200)[5], GREEN);
-        assert_eq!(indicators(&status, &button, 1400)[5], [0, 32, 0]);
-        assert_eq!(indicators(&status, &button, 2800)[5], GREEN);
+        assert_eq!(steady(&status)[5], GREEN);
+        status.ports[0].debug_actions = DebugActions::Pending;
+        assert_eq!(steady(&status)[5], WHITE);
     }
 
     #[test]

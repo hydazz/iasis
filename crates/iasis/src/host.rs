@@ -5,7 +5,7 @@ use std::{
     hash::{BuildHasher, RandomState},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -17,7 +17,8 @@ use iasis_api::StepKind;
 use iasis_protocol::{
     AppleMode, CommandError, CommandResult, DEBUG_USB, DFU_USB, DebugActions, HostControl,
     HostReport, HostSession, IDENTIFY_MS, Observed, PORT_COUNT, Port, PortAction, PortCommand,
-    PortReport, PortStatus, RestoreAccess, RestoreArm, RestorePhase, RestoreStatus, Status, Usb,
+    PortReport, PortStatus, RestoreAccess, RestorePhase, RestoreSelection, RestoreStatus, Status,
+    Usb,
 };
 use nusb::transfer::TransferError;
 
@@ -570,7 +571,6 @@ struct Shared {
     internet_sharing: AtomicBool,
     alive: AtomicBool,
     stop: AtomicBool,
-    next_arm: AtomicU32,
     unreported: AtomicBool,
     view: Mutex<View>,
     /// Keep lease reports independent of the view lock and slow USB reads.
@@ -1113,7 +1113,6 @@ impl Link {
             internet_sharing: AtomicBool::new(false),
             alive: AtomicBool::new(true),
             stop: AtomicBool::new(false),
-            next_arm: AtomicU32::new(1),
             unreported: AtomicBool::new(false),
             view: Mutex::default(),
             reported: Mutex::default(),
@@ -1309,7 +1308,8 @@ impl Link {
                 left.clone_from(&read.setup);
             }
             let state = &status.ports[index];
-            let ecid = observe(snapshot, port).identity(state.ecid);
+            let seen = observe(snapshot, port);
+            let ecid = seen.identity(state.ecid);
             let slot = &slots[index];
             if state
                 .restore
@@ -1327,6 +1327,7 @@ impl Link {
             // Keep the device identity through an operation and its restart unless another
             // device appears.
             if row.ecid.is_none()
+                && !seen.dfu()
                 && let Some(ecid) = slot.held().filter(|held| ecid.is_none_or(|id| id == *held))
             {
                 let live = snapshot.target(port);
@@ -1483,26 +1484,11 @@ impl Link {
         }
     }
 
-    /// Ask the hub to confirm an erase of the selected ports. Each arm is
-    /// issued once.
-    pub fn arm(
-        &self,
-        ports: u8,
-        generations: [u32; PORT_COUNT],
-        expires: u64,
-    ) -> Result<RestoreArm> {
-        let arm = RestoreArm {
-            session: self.shared.session,
-            id: self.shared.next_arm.fetch_add(1, Ordering::Relaxed),
-            ports,
-            generations,
-            expires,
-        };
+    pub fn identified(&self, selection: RestoreSelection) -> Result<()> {
         self.shared
             .hub
-            .host_control(HostControl::Arm(arm))
-            .context("The erase confirmation request failed")?;
-        Ok(arm)
+            .host_control(HostControl::Identified(selection))
+            .context("sending identified devices to the hub")
     }
 }
 

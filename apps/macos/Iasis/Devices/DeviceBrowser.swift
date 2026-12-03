@@ -20,10 +20,10 @@ final class DeviceBrowser {
         portToReveal = id
     }
 
-    func begin(_ operation: AgentState.Operation, on restore: RestoreConfirmation?, showDevices: () -> Void = {}) {
+    func begin(_ operation: AgentState.Operation, on restore: [RestoreSelection]?, showDevices: () -> Void = {}) {
         guard let restore, let state = model.state else { return }
         let warnings = state.hubs.compactMap { hub -> String? in
-            guard restore.hubs.contains(where: { $0.hub == hub.serial }), let warning = hub.restorePowerWarning else { return nil }
+            guard restore.contains(where: { $0.hub == hub.serial }), let warning = hub.restorePowerWarning else { return nil }
             return "\(state.title(for: hub))\n\(warning)"
         }
         if operation == .restore || !warnings.isEmpty {
@@ -37,17 +37,18 @@ final class DeviceBrowser {
         }
     }
 
-    func proceed(with operation: AgentState.Operation, on restore: RestoreConfirmation) {
+    func proceed(with operation: AgentState.Operation, on restore: [RestoreSelection]) {
         if operation == .revive {
-            model.perform([.revive(hubs: restore.hubs, latest: false)])
+            model.perform([.revive(hubs: restore, latest: false)])
             return
         }
         planning = Task {
             defer { planning = nil }
-            guard let planned = await model.plan(restore.hubs) else { return }
-            var confirmation = restore
-            confirmation.planned = planned
-            restorePrompt = .erase(confirmation)
+            guard let planned = await model.plan(restore) else { return }
+            let name = planned.first.flatMap { first in
+                model.state?.devices.first { $0.port.ecid == first.ecid }?.shortName
+            }
+            restorePrompt = .restore(RestoreConfirmation(planned: planned, deviceName: name))
         }
     }
 
@@ -75,20 +76,20 @@ final class DeviceBrowser {
 }
 
 enum RestorePrompt {
-    case power(String, AgentState.Operation, RestoreConfirmation)
-    case erase(RestoreConfirmation)
+    case power(String, AgentState.Operation, [RestoreSelection])
+    case restore(RestoreConfirmation)
 
     var title: String {
         switch self {
         case .power: "Check Hub Power"
-        case let .erase(confirmation): confirmation.title
+        case let .restore(confirmation): confirmation.title
         }
     }
 
     var message: String {
         switch self {
         case let .power(warning, _, _): warning
-        case let .erase(confirmation): confirmation.message
+        case let .restore(confirmation): confirmation.message
         }
     }
 }

@@ -2,8 +2,8 @@
 
 use core::cell::Cell;
 use iasis_protocol::{
-    HOST_SESSION_MS, HostControl, HostReport, HostSession, PortReport, PortStatus, RESTORE_ARM_MS,
-    RestoreArm, Status,
+    Gesture, HOST_SESSION_MS, HostControl, HostReport, HostSession, PortReport, PortStatus,
+    RestorePhase, RestoreSelection, RestoreStatus, Status,
 };
 
 pub fn entry(report: &HostReport, index: usize, port: &PortStatus) -> Option<PortReport> {
@@ -11,18 +11,36 @@ pub fn entry(report: &HostReport, index: usize, port: &PortStatus) -> Option<Por
         .filter(|entry| entry.generation == port.generation && port.orientation.is_some())
 }
 
+pub fn restore_feedback(
+    previous: Option<RestoreStatus>,
+    target: Option<u64>,
+    entry: PortReport,
+) -> Option<RestoreStatus> {
+    entry
+        .restore
+        .filter(|job| {
+            job.ecid != 0 && job.progress <= 100 && target.is_none_or(|id| id == job.ecid)
+        })
+        .or_else(|| {
+            previous.filter(|job| {
+                job.phase == RestorePhase::Reported
+                    && target == Some(job.ecid)
+                    && entry.fetch.is_none()
+            })
+        })
+}
+
 #[derive(Default)]
 pub struct Session {
     last: Cell<Option<HostSession>>,
     deadline: Cell<u64>,
-    last_arm: Cell<u32>,
-    pending: Cell<Option<RestoreArm>>,
+    identified: Cell<Option<RestoreSelection>>,
 }
 
 impl Session {
     pub fn disconnect(&self) {
         self.deadline.set(0);
-        self.pending.set(None);
+        self.identified.set(None);
     }
 
     pub fn active(&self, now: u64) -> Option<HostSession> {
@@ -34,18 +52,18 @@ impl Session {
         }
     }
 
-    pub fn take_arm(&self, now: u64) -> Option<RestoreArm> {
+    pub fn take_identified(&self, now: u64) -> Option<RestoreSelection> {
         self.active(now)?;
-        self.pending.take().filter(|arm| now < arm.expires)
+        self.identified.take()
     }
 
     /// A host must choose a new session ID after its lease expires.
     pub fn report(&self, session: HostSession, now: u64) -> bool {
         let active = self.active(now).map(|session| session.id);
         let id = session.id;
-        if active.is_none() && id != 0 && self.last.get().is_none_or(|last| last.id != id) {
-            self.last_arm.set(0);
-        } else if active != Some(id) {
+        if active != Some(id)
+            && (active.is_some() || id == 0 || self.last.get().is_some_and(|last| last.id == id))
+        {
             return false;
         }
         self.last.set(Some(session));
@@ -56,15 +74,21 @@ impl Session {
     pub fn apply(&self, command: HostControl, status: &Status, now: u64) -> bool {
         let active = self.active(now);
         match command {
-            HostControl::Arm(arm)
-                if active.is_some_and(|host| host.id == arm.session && host.restore_ready)
-                    && arm.id > self.last_arm.get()
-                    && now < arm.expires
-                    && arm.expires - now <= RESTORE_ARM_MS
-                    && arm.prepared(status) =>
+            HostControl::Identified(selection)
+                if active
+                    .is_some_and(|host| host.id == selection.session && host.restore_ready)
+                    && status.button.is_some_and(|event| {
+                        event.session == Some(selection.session)
+                            && event.gesture == Gesture::Restore
+                            && event.id == selection.request
+                    })
+                    && selection
+                        .ecids
+                        .iter()
+                        .enumerate()
+                        .all(|(i, &id)| id == 0 || !selection.ecids[..i].contains(&id)) =>
             {
-                self.last_arm.set(arm.id);
-                self.pending.set(Some(arm));
+                self.identified.set(Some(selection));
             }
             HostControl::End(id) if active.is_some_and(|host| host.id == id) => self.disconnect(),
             _ => return false,
@@ -76,7 +100,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iasis_protocol::{PortState, RestorePhase, RestoreStatus};
+    use iasis_protocol::{ButtonEvent, RestorePhase, RestoreStatus};
 
     fn report(id: u32, restore_ready: bool) -> HostReport {
         HostReport {
@@ -141,52 +165,60 @@ mod tests {
     }
 
     #[test]
-    fn an_arm_needs_a_ready_host_and_is_issued_once() {
-        let session = Session::default();
-        let mut status = Status::default();
-        status.ports[1].state = PortState::Contract;
-        status.ports[1].generation = 5;
-        status.ports[1].restore_access = iasis_protocol::RestoreAccess::InDfu;
-        status.ports[1].ecid = Some(42);
-        status.ports[1].observed = Some(iasis_protocol::Observed {
-            usb: iasis_protocol::Usb::Apple(iasis_protocol::AppleMode::Dfu),
-            ecid: Some(42),
-        });
-        let mut arm = RestoreArm {
-            session: 1,
-            id: 1,
-            ports: 2,
-            generations: [0, 5, 0, 0, 0],
-            expires: 20_000,
-        };
-        assert!(session.report(report(1, false).session, 0));
-        assert!(!session.apply(HostControl::Arm(arm), &status, 10));
-        assert!(session.report(report(1, true).session, 10));
-        status.ports[1].restore_access = iasis_protocol::RestoreAccess::EnterDfu;
-        assert!(!session.apply(HostControl::Arm(arm), &status, 10));
-        status.ports[1].restore_access = iasis_protocol::RestoreAccess::InDfu;
-        assert!(session.apply(HostControl::Arm(arm), &status, 10));
-        assert_eq!(session.take_arm(11), Some(arm));
-        assert!(!session.apply(HostControl::Arm(arm), &status, 12));
-        arm.id = 2;
-        status.ports[1].generation += 1;
-        assert!(!session.apply(HostControl::Arm(arm), &status, 13));
-        status.ports[1].generation -= 1;
-        status.ports[1].restore = Some(RestoreStatus {
+    fn a_completed_restore_survives_the_host_dropping_its_job() {
+        use iasis_protocol::{AppleMode, Observed, Usb};
+        let done = RestoreStatus {
             ecid: 1,
-            phase: RestorePhase::Running,
-            progress: 0,
+            phase: RestorePhase::Reported,
+            progress: 100,
+        };
+        let mut entry = PortReport {
+            generation: 1,
+            observed: Observed {
+                usb: Usb::Apple(AppleMode::Booted),
+                ecid: Some(1),
+            },
+            restore_access: iasis_protocol::RestoreAccess::Unavailable,
+            restore: None,
+            fetch: None,
+        };
+        assert_eq!(restore_feedback(Some(done), Some(1), entry), Some(done));
+        entry.fetch = Some(10);
+        assert_eq!(restore_feedback(Some(done), Some(1), entry), None);
+        entry.fetch = None;
+        assert_eq!(restore_feedback(Some(done), Some(2), entry), None);
+        assert_eq!(restore_feedback(Some(done), None, entry), None);
+        entry.restore = Some(done);
+        assert_eq!(restore_feedback(None, Some(2), entry), None);
+    }
+
+    #[test]
+    fn identification_answers_the_current_button_request_in_its_session() {
+        let session = Session::default();
+        let selection = RestoreSelection {
+            session: 3,
+            request: 9,
+            ecids: [42, 0, 0, 0, 0],
+        };
+        let mut status = Status::default();
+        assert!(session.report(report(3, true).session, 10));
+        assert!(!session.apply(HostControl::Identified(selection), &status, 11));
+        status.button = Some(ButtonEvent {
+            session: Some(3),
+            id: 9,
+            gesture: Gesture::Restore,
+            ports: 1,
+            generations: [1; 5],
         });
-        assert!(!session.apply(HostControl::Arm(arm), &status, 14));
-        status.ports[1].restore = None;
-        assert!(session.apply(HostControl::Arm(arm), &status, 15));
-        assert_eq!(session.take_arm(3010), None);
-        assert!(session.report(report(2, true).session, 3011));
-        assert!(!session.apply(HostControl::Arm(arm), &status, 3012));
-        arm.session = 2;
-        arm.id = 1;
-        assert!(session.apply(HostControl::Arm(arm), &status, 3013));
+        assert!(session.apply(HostControl::Identified(selection), &status, 12));
+        assert_eq!(session.take_identified(13), Some(selection));
+        assert_eq!(session.take_identified(14), None);
+        let duplicate = RestoreSelection {
+            ecids: [42, 42, 0, 0, 0],
+            ..selection
+        };
+        assert!(!session.apply(HostControl::Identified(duplicate), &status, 15));
         session.disconnect();
-        assert_eq!(session.take_arm(3014), None);
+        assert!(!session.apply(HostControl::Identified(selection), &status, 16));
     }
 }

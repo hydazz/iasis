@@ -5,7 +5,7 @@ nonisolated enum Fixtures {
     static let stateLine = #"""
     {"state":{"version":"0.1.0","hubs":[{"serial":"a0000000a5150010","name":"Repair Bench","session":77,"firmware":"0.1.0","upstream_mbps":10000,"supply":"brick","pool":{"budget_mw":70443,"allocated_mw":68970},"host":true,"restores":true,"brightness":50,"notice":null,"ports":[
     {"number":1,"light":{"hue":"off","pulse":false,"dim":false},"occupied":false,"generation":1,"usb":null,"link":null,"power":null,"allocated_mw":0,"fault":null,"dfu":false,"reboot":false,"advance_setup":null,"restore":false,"enabled":true,"job":null,"hint":null,"run":null},
-    {"number":2,"light":{"hue":"blue","pulse":false,"dim":false},"occupied":true,"generation":2,"device":"MacBook Air (13-inch, M5)","model":"Mac17,3","serial":"TESTDEVICE23","mode":"kis_dfu","ecid":"00100000a5150007","usb":"apple","link":"usb2","power":{"source":"pd","millivolts":9000,"milliamps":3000},"allocated_mw":28350,"fault":null,"dfu":false,"reboot":true,"advance_setup":null,"restore":false,"enabled":true,"job":null,"hint":null,"run":null},
+    {"number":2,"light":{"hue":"green","pulse":false,"dim":false},"occupied":true,"generation":2,"device":"MacBook Air (13-inch, M5)","model":"Mac17,3","serial":"TESTDEVICE23","mode":"kis_dfu","ecid":"00100000a5150007","usb":"apple","link":"usb2","power":{"source":"pd","millivolts":9000,"milliamps":3000},"allocated_mw":28350,"fault":null,"dfu":false,"reboot":true,"advance_setup":null,"restore":false,"enabled":true,"job":null,"hint":null,"run":null},
     {"number":3,"light":{"hue":"purple","pulse":true,"dim":false},"occupied":true,"generation":3,"device":"iPad","mode":"restore","usb":"apple","link":"usb2","power":{"source":"pd","millivolts":5000,"milliamps":3000},"allocated_mw":16050,"fault":null,"dfu":false,"reboot":false,"advance_setup":null,"restore":false,"enabled":true,"job":{"phase":"Running","operation":"restore"},"run":{"ecid":null,"steps":[{"kind":"restore","state":"active","system":{"os":"iPadOS","version":"27.2.1","build":"24B156"},"progress":{"name":"Sending Filesystem","percent":43}},{"kind":"set_region","state":"pending","language":{"language":"en-AU","locale":"en_AU"}},{"kind":"activate","state":"pending"},{"kind":"request_enrollment","state":"pending"}]}},
     {"number":4,"light":{"hue":"green","pulse":false,"dim":false},"occupied":true,"generation":4,"ecid":"00020000a5150009","usb":"apple","link":"usb3","power":{"source":"pd","millivolts":9000,"milliamps":2600},"allocated_mw":24570,"fault":null,"dfu":true,"reboot":true,"advance_setup":null,"restore":true,"enabled":true,"job":null,"run":{"ecid":"00020000a5150009","steps":[{"kind":"restore","state":"complete","system":{"os":"macOS","version":"27.2.1","build":"26B131"},"progress":{"name":"Complete","percent":100}}]}},
     {"number":5,"light":{"hue":"red","pulse":false,"dim":false},"occupied":true,"generation":5,"usb":null,"link":null,"power":null,"allocated_mw":0,"fault":"Protection tripped","dfu":false,"reboot":false,"advance_setup":null,"restore":false,"enabled":true,"job":null,"hint":null,"run":null}]}],
@@ -88,7 +88,11 @@ actor FakeAgent: AgentService {
 
     func plan(_ hubs: [RestoreSelection]) async throws -> [AgentState.Planned] {
         requests.append(.plan(hubs: hubs))
-        return []
+        return hubs.flatMap { hub in
+            hub.targets.compactMap { target in
+                target.ecid.map { AgentState.Planned(hub: hub.hub, port: target.port, ecid: $0) }
+            }
+        }
     }
 
     func importImage(_: URL, progress _: @escaping @Sendable (Int64) -> Void) async throws {}

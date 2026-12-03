@@ -6,16 +6,16 @@ Host tools read hub status and control the target ports through the RP2354's USB
 
 The management device uses the development IDs `1209:0001`. Its USB serial number is the RP2354 chip ID. Send vendor control transfers on endpoint 0 with recipient `Interface`, `wIndex = 0` and `wValue = VERSION`. Requests with a payload use a single postcard message of up to 1472 bytes, except for the log format below.
 
-| Request                            | Direction | Payload       |
-| ---------------------------------- | --------- | ------------- |
-| 1, get info                        | IN        | `Info`        |
-| 2, get status                      | IN        | `Status`      |
-| 3, enter bootloader                | OUT       | Empty         |
-| 4, command a port                  | OUT       | `PortCommand` |
-| 6, report targets                  | OUT       | `HostReport`  |
-| 7, arm an erase or end the session | OUT       | `HostControl` |
-| 8, change a setting                | OUT       | `Setting`     |
-| 9, [read the log](#read-the-log)   | IN        | Log entries   |
+| Request                                         | Direction | Payload       |
+| ----------------------------------------------- | --------- | ------------- |
+| 1, get info                                     | IN        | `Info`        |
+| 2, get status                                   | IN        | `Status`      |
+| 3, enter bootloader                             | OUT       | Empty         |
+| 4, command a port                               | OUT       | `PortCommand` |
+| 6, report targets                               | OUT       | `HostReport`  |
+| 7, report identified devices or end the session | OUT       | `HostControl` |
+| 8, change a setting                             | OUT       | `Setting`     |
+| 9, [read the log](#read-the-log)                | IN        | Log entries   |
 
 Read `Info` first. It gives the firmware version, its 20-byte GNU build ID, the hub name and the protocol version. Requests 1 and 3 accept any protocol version. Request 9 uses `wValue` for the log position. Append new `Info` fields at the end and use `Info::decode` to read the known prefix. All other messages require an exact version match and consume the entire payload. A wire schema change updates `VERSION` automatically. Bump `REVISION` for a change of meaning, such as a change of units.
 
@@ -90,15 +90,15 @@ Report the target ECID, restore phase and overall percentage. Reserve 100 for co
 | `Preparing` | The host gets the image and puts the target into DFU or recovery. The port accepts DFU and reboot commands. The button skips it. |
 | `Running`   | The restore worker has started. The port keeps its supply path and returns `Busy` for DFU and reboot.                            |
 
-Keep reporting the job across target restarts. Detaching the target or omitting the job from its port entry clears it on the hub. Keep reporting success until the target returns, or failure until it leaves. After 5 seconds without an update, the hub marks a preparing or running job `Unconfirmed`. Terminal results have no heartbeat timeout.
+Report the job across target restarts, success until the target returns, and failure until it leaves. The hub keeps a reported success after the host omits the job while the same target remains on the port. A new DFU, reboot or restore operation clears it. After 5 seconds without an update, the hub marks a preparing or running job `Unconfirmed`. Terminal results have no heartbeat timeout.
 
 ## Confirm a Button Restore
 
 A host with `restore_ready` set can receive a restore request from the button. Set each port's `restore_access` to the route the host can use. A target can enter DFU through the connector, enter recovery from a running system, or already be in a supported DFU or recovery mode. The hub checks the observed mode and ECID for routes that rely on host identification.
 
-1. Read the button event's ID, session, port mask and attachment generations. An event stays in status until the next button event.
-2. Prepare the images and targets. Once the prepared targets are in DFU or recovery, match each ECID to its physical port and read its current attachment generation. Send `HostControl::Arm` for those ports and generations under the same session. Use an increasing nonzero arm ID and a deadline in hub uptime no more than 20 seconds ahead.
-3. Wait for `restore_decision`. A fresh 3-second hold confirms the arm. A tap cancels it. A target change, session loss or expiry invalidates it. Only the session that issued the arm can read the decision.
-4. Before starting the restore, match the confirmed arm to the operation and recheck the attachments and target ECIDs.
+1. A `Gesture::Restore` button event asks the host to identify the selected devices. Use its port mask and attachment generations to locate them. Request DFU or recovery only where needed for identification.
+2. Reply with `HostControl::Identified(RestoreSelection)`. Include the session ID, the button event ID in `request`, and each identified ECID once in `ecids`. Fill unused slots with zero. An empty selection closes the prompt. Image downloads and installation preparation can wait until confirmation.
+3. The hub shows the number of identified devices. A three-second hold publishes that selection in `Status.confirmed_restore`. A tap dismisses it. The selection stays the same if devices move, disappear or return.
+4. Process each confirmed session and request ID once. Locate its ECIDs anywhere on the hub at submission and start each available device independently. A device absent at submission is skipped. Ending the host session closes its prompt.
 
 The host sets `Reported` when the restore worker reports success and exits with code 0. Verify the next boot separately if you need to confirm it.

@@ -93,7 +93,13 @@ extension AgentState.RecordedJob {
     }
 
     var followUp: String? {
-        guard completedInstallation != nil else { return nil }
-        return run.activity ?? run.steps.first { $0.state == .onDevice }?.stateTitle
+        guard let install = completedInstallation else { return nil }
+        if let activity = run.activity {
+            return activity
+        }
+        if let handoff = run.steps.first(where: { $0.state == .onDevice }) {
+            return handoff.stateTitle
+        }
+        return install.erase?.status == .unconfirmed ? install.erase?.title : nil
     }
 }

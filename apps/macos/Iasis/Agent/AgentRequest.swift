@@ -5,7 +5,7 @@ nonisolated enum AgentRequest: Encodable, Equatable {
     case watch
     case plan(hubs: [RestoreSelection])
     /// The caller must confirm the erase before sending this request.
-    case restore(hubs: [RestoreSelection], latest: Bool, after: AfterErase)
+    case restore(ecids: [String], latest: Bool, after: AfterErase)
     case revive(hubs: [RestoreSelection], latest: Bool)
     case dfu(hubs: [RestoreSelection])
     case reboot(hubs: [RestoreSelection])
@@ -39,7 +39,7 @@ nonisolated enum AgentRequest: Encodable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case op, hub, hubs, port, name, on, percent, bytes, model, build, enabled, image, latest, pkcs12, password, after, setup
+        case op, hub, hubs, ecids, port, name, on, percent, bytes, model, build, enabled, image, latest, pkcs12, password, after, setup
     }
 
     func line() throws -> Data {
@@ -58,10 +58,10 @@ nonisolated enum AgentRequest: Encodable, Equatable {
         case let .plan(hubs):
             try fields.encode("plan", forKey: .op)
             try fields.encode(hubs, forKey: .hubs)
-        case let .restore(hubs, latest, after):
+        case let .restore(ecids, latest, after):
             try fields.encode(after, forKey: .after)
             try fields.encode("restore", forKey: .op)
-            try fields.encode(hubs, forKey: .hubs)
+            try fields.encode(ecids, forKey: .ecids)
             try fields.encode(latest, forKey: .latest)
         case let .revive(hubs, latest):
             try fields.encode("revive", forKey: .op)

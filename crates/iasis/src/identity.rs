@@ -226,6 +226,18 @@ fn matching_ports(snapshot: &Snapshot, ecid: u64) -> Vec<Port> {
         .collect()
 }
 
+/// Confirmation can use an ECID reported by the current USB serial or DFU endpoint.
+pub(crate) fn confirmation_ecid(snapshot: &Snapshot, port: Port) -> Option<u64> {
+    let apple = snapshot.target(port)?.apple.as_ref()?;
+    match apple.identity {
+        Identity::Known {
+            source: IdentitySource::UsbSerial | IdentitySource::Kis,
+            ..
+        } => apple.target_ecid(),
+        _ => None,
+    }
+}
+
 /// Fill gaps in USB descriptors using KIS, BOS or macOS RemoteXPC discovery.
 pub(crate) fn query(snapshot: &mut Snapshot, mask: u8) {
     crate::native::identify(snapshot, mask);

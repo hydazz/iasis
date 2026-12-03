@@ -315,9 +315,6 @@ struct DeviceTests {
         let chosen = state.devices.filter { [2, 4].contains($0.port.number) }
         let actions = DeviceActions(chosen)
         let confirmation = try #require(actions.restore)
-        #expect(confirmation.title == "Restore 4 Devices?")
-        #expect(confirmation.message.contains("Repair Bench, Port 2: MacBook Air (13-inch, M5)"))
-        #expect(confirmation.message.contains("Cart, Port 4: Unknown Device"))
         let targets = [
             RestoreTarget(port: 2, generation: 2, ecid: "00100000a5150007"),
             RestoreTarget(port: 4, generation: 4, ecid: "00020000a5150009"),
@@ -326,19 +323,14 @@ struct DeviceTests {
             RestoreSelection(hub: "a0000000a5150010", session: 77, targets: targets),
             RestoreSelection(hub: "80000000a515000f", session: 9, targets: targets),
         ]
-        #expect(confirmation.hubs == hubs)
-        #expect(confirmation.choices == [.init(title: "Restore", latest: false)])
+        #expect(confirmation == hubs)
 
         #expect(DeviceActions(state.devices.filter { [3, 4].contains($0.port.number) }).restore == nil)
         state.hubs[1].session = nil
         #expect(DeviceActions(state.devices.filter { [2, 4].contains($0.port.number) }).restore == nil)
-        #expect(RestoreConfirmation([state.devices[1]])?.title == "Restore MacBook Air?")
     }
 
-    @Test func aRestoreAsksWhichImageOnlyWhenTheStoreHasAnOlderOne() throws {
-        var state = try Fixtures.state
-        state.hubs[0].ports[1].restore = true
-        var confirmation = try #require(RestoreConfirmation(state.devices.filter { [2, 4].contains($0.port.number) }))
+    @Test func aRestoreAsksWhichImageOnlyWhenTheStoreHasAnOlderOne() {
         let hub = "a0000000a5150010"
         let release = { (version: String, build: String) in
             AgentState.Release(os: "macOS", version: version, build: build, bytes: 25_600_000_000)
@@ -346,33 +338,48 @@ struct DeviceTests {
         let newest = release("27.2.1", "26B131")
         let older = release("26.6", "25G80")
 
-        confirmation.planned = [
-            .init(hub: hub, port: 2, offer: .init(latest: newest, held: newest)),
-            .init(hub: hub, port: 4, offer: .init(latest: newest)),
+        var planned: [AgentState.Planned] = [
+            .init(hub: hub, port: 2, ecid: "00100000a5150007", offer: .init(latest: newest, held: newest)),
+            .init(hub: hub, port: 4, ecid: "00020000a5150009", offer: .init(latest: newest)),
         ]
+        var confirmation = RestoreConfirmation(planned: planned)
         #expect(confirmation.choices.map(\.title) == ["Restore"])
-        #expect(confirmation.message.contains("Port 2: MacBook Air (13-inch, M5) · macOS 27.2.1\n"))
-        #expect(confirmation.message.hasSuffix("Port 4: Unknown Device · macOS 27.2.1, 25.6 GB to download"))
+        #expect(confirmation.message == "This erases all data and can't be undone.")
 
-        confirmation.planned[0].offer = .init(latest: newest, held: older)
+        planned[0].offer = .init(latest: newest, held: older)
+        confirmation = RestoreConfirmation(planned: planned)
         #expect(confirmation.choices == [
-            .init(title: "Download macOS 27.2.1 and Restore", latest: true),
-            .init(title: "Restore with macOS 26.6", latest: false),
+            .init(title: "Restore with Latest Signed Releases", latest: true),
+            .init(title: "Prefer Local Images and Restore", latest: false),
         ])
-        #expect(confirmation.message.contains("macOS 26.6 on this Mac, macOS 27.2.1 available (25.6 GB)"))
+        #expect(confirmation.message == "This erases all data and can't be undone.")
         // Numeric build ordering matters when the OS versions match.
         #expect(AgentState.Offer(latest: release("27.2.1", "26B131"), held: release("27.2.1", "26B99")).newer != nil)
         #expect(AgentState.Offer(latest: older, held: newest).newer == nil)
 
-        confirmation.planned[0].offer = .init(held: older, problem: "no route")
-        confirmation.planned[1].offer = nil
+        planned[0].offer = .init(problem: "no route")
+        confirmation = RestoreConfirmation(planned: planned)
         #expect(confirmation.choices.map(\.title) == ["Restore"])
-        #expect(confirmation.message.contains("macOS 26.6, newer releases not checked"))
-        confirmation.planned[1].offer = .init(problem: "asking the image catalog: no route")
-        #expect(confirmation.choices.isEmpty)
-        #expect(confirmation.title == "Cannot Restore 2 Devices")
-        #expect(confirmation.message.hasPrefix("Iasis needs a compatible image"))
-        #expect(confirmation.message.hasSuffix("asking the image catalog: no route"))
+        #expect(confirmation.ecids == ["00100000a5150007", "00020000a5150009"])
+        let partial = RestoreConfirmation(planned: [planned[0]], deviceName: "MacBook Air")
+        #expect(partial.title == "Restore “MacBook Air” to factory settings?")
+        #expect(partial.ecids == ["00100000a5150007"])
+        #expect(RestoreConfirmation(planned: []).choices.isEmpty)
+    }
+
+    @Test func preparationAndEraseOutcomesRemainDistinctFromInstallation() {
+        var run = AgentState.OperationRun(steps: [.init(kind: .restore, state: .active)])
+        #expect(run.activity == "Preparing to Restore")
+        #expect(run.mark(waitingForImage: false) == .progress(nil))
+        run.steps[0].state = .notStarted
+        #expect(run.activity == "Restore Did Not Start")
+        #expect(run.mark(waitingForImage: false) == .failed)
+        run.steps[0].state = .complete
+        run.steps[0].erase = .init(status: .failed, evidence: "Failed")
+        #expect(run.activity == "Erase Failed")
+        #expect(run.mark(waitingForImage: false) == .failed)
+        run.steps[0].erase = .init(status: .unconfirmed)
+        #expect(run.mark(waitingForImage: false) == .none)
     }
 
     @Test func actionsRequireEverySelectedDevice() throws {
@@ -391,7 +398,7 @@ struct DeviceTests {
 
         state.hubs[0].ports[1].restore = true
         let one = DeviceActions([state.devices[1]])
-        #expect(one.restore?.hubs == [RestoreSelection(hub: hub, session: 77, targets: [mac])])
+        #expect(one.restore == [RestoreSelection(hub: hub, session: 77, targets: [mac])])
     }
 
     @Test func advanceSetupIsOfferedForTheStepsTheSettingsRequest() throws {

@@ -521,12 +521,18 @@ impl Ports {
                 if let Some(entry) = entry
                     && status.state != PortState::Fault
                 {
-                    let job = entry
-                        .restore
-                        .filter(|job| job.ecid != 0 && job.progress <= 100);
-                    port.update(|status| status.restore = job);
-                    if job.is_some() {
+                    let job = iasis_firmware::host_session::restore_feedback(
+                        status.restore,
+                        port.identity(status.generation),
+                        entry,
+                    );
+                    if job.is_some_and(|job| {
+                        matches!(job.phase, RestorePhase::Preparing | RestorePhase::Running)
+                    }) {
                         port.feedback_deadline.set(now + 5000);
+                    }
+                    if status.restore != job {
+                        port.update(|status| status.restore = job);
                         port.wake.signal(());
                     }
                 }
@@ -601,7 +607,14 @@ impl Ports {
                 DebugActions::Pending => CommandError::NotReady,
                 _ => CommandError::Unsupported,
             }),
-            _ => {
+            action => {
+                if matches!(action, PortAction::Dfu | PortAction::Reboot)
+                    && status
+                        .restore
+                        .is_some_and(|job| job.phase == RestorePhase::Reported)
+                {
+                    status.restore = None;
+                }
                 port.action
                     .set(Some((command, Instant::now() + Duration::from_secs(2))));
                 port.reoffer.signal(());

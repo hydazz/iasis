@@ -6,6 +6,7 @@ use std::{
     process::Command,
 };
 
+use iasis_api::EraseVerdict;
 use serde::{Deserialize, Serialize};
 
 use restorekit::PostRestoreAction;
@@ -37,10 +38,7 @@ pub(crate) enum Record {
         name: String,
     },
     /// Erase verification reported by the device.
-    Obliteration {
-        status: String,
-        detail: String,
-    },
+    Obliteration(EraseVerdict),
     Finished,
     Failed {
         summary: String,
@@ -179,7 +177,8 @@ mod worker {
         thread,
     };
 
-    use restorekit::{Event, Mode, Obliteration, PostRestoreAction, Restore};
+    use iasis_api::EraseVerdict;
+    use restorekit::{Event, Mode, PostRestoreAction, Restore};
 
     use super::Record;
 
@@ -247,12 +246,25 @@ mod worker {
                 send(&Record::DeviceOperation { code, name });
             }
             Event::Obliteration { status, detail } => {
-                send(&Record::Obliteration { status, detail });
+                // RestoreKit sends the device's verdict even when the installation fails.
+                let erase = match status.as_str() {
+                    "confirmed" => EraseVerdict::Confirmed { evidence: detail },
+                    "failed" => EraseVerdict::Failed { evidence: detail },
+                    "unconfirmed" => EraseVerdict::Unconfirmed,
+                    _ => {
+                        log::warn!("Unknown erase verdict {status}: {detail}");
+                        return;
+                    }
+                };
+                send(&Record::Obliteration(erase));
             }
             Event::LogLine { level, line } => log::log!(relayed(level, &line), "{line}"),
             _ => {}
         });
-        let record = ending(result);
+        let record = match result {
+            Ok(_) => Record::Finished,
+            Err(error) => failed(error),
+        };
         send(&record);
         match record {
             Record::Finished => Ok(()),
@@ -294,11 +306,7 @@ mod worker {
     ];
 
     /// Name a failure the device reported, else the error's last useful line.
-    pub(super) fn ending(result: restorekit::Result<Obliteration>) -> Record {
-        let error = match result {
-            Ok(_) => return Record::Finished,
-            Err(error) => error,
-        };
+    pub(super) fn failed(error: restorekit::Error) -> Record {
         let tail = error.to_string();
         let summary = match &error {
             restorekit::Error::DeviceReportedFailure { status, .. } => {
@@ -353,29 +361,24 @@ mod tests {
 
     #[test]
     fn a_failed_restore_names_what_the_device_reported() {
-        use restorekit::{DeviceStatus, Error, Obliteration};
-
-        assert_eq!(
-            worker::ending(Ok(Obliteration::Unconfirmed)),
-            Record::Finished
-        );
+        use restorekit::{DeviceStatus, Error};
         let Record::Failed {
             summary,
             tail,
             retryable: false,
-        } = worker::ending(Err(Error::DeviceReportedFailure {
+        } = worker::failed(Error::DeviceReportedFailure {
             status: DeviceStatus(6),
             log_tail: "Could not read data (-256). Aborting.".into(),
-        }))
+        })
         else {
             panic!("finished on a failure the device reported");
         };
         assert_eq!(summary, "The device reported Disk Failure (6)");
         assert!(tail.ends_with("Aborting."));
-        let Record::Failed { summary, .. } = worker::ending(Err(Error::RestoreFailed {
+        let Record::Failed { summary, .. } = worker::failed(Error::RestoreFailed {
             status: -1,
             log_tail: "Unable to send iBEC\nUnable to place device into recovery mode".into(),
-        })) else {
+        }) else {
             panic!("finished on a failed restore");
         };
         assert_eq!(summary, "Unable to place device into recovery mode");
@@ -383,10 +386,10 @@ mod tests {
             summary,
             tail,
             retryable: true,
-        } = worker::ending(Err(Error::RestoreFailed {
+        } = worker::failed(Error::RestoreFailed {
             status: -11,
             log_tail: "Could not read data (-256). Aborting.\nUnable to restore device".into(),
-        }))
+        })
         else {
             panic!("finished on a failed restore");
         };
