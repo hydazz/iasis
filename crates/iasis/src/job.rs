@@ -52,6 +52,7 @@ const RESULT: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 pub(crate) struct PortSlot {
+    pub command: bool,
     pub run: Option<PortWork>,
     restart: Option<Restart>,
     /// When a successful run can leave the port. A restart can hold it longer.
@@ -179,10 +180,15 @@ impl PortSlot {
     }
 
     pub fn busy(&self) -> bool {
-        self.run.as_ref().is_some_and(|run| run.busy())
+        self.command || self.run.as_ref().is_some_and(|run| run.busy())
     }
 
     pub fn require_idle(&self, port: Port) -> Result<()> {
+        ensure!(
+            !self.command,
+            "port {} is busy with a command",
+            port.number()
+        );
         ensure!(
             !self.busy(),
             "port {} has an active operation",
