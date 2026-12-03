@@ -1,6 +1,61 @@
-//! Track sent DFU and reboot commands until the host sees the result or the target leaves.
+//! Port command delivery and the subsequent USB observation of DFU or reboot.
 
-use iasis_protocol::{PortAction, PortStatus, Request, Usb};
+use iasis_protocol::{
+    CommandError, CommandResult, PortAction, PortCommand, PortStatus, Request, Usb,
+};
+
+pub fn accept(port: &mut PortStatus, command: PortCommand) -> bool {
+    if port.command_result == CommandResult::Pending || command.id != port.next_command_id() {
+        return false;
+    }
+    port.command_id = command.id;
+    port.command_generation = match command.action {
+        PortAction::Enable | PortAction::Disable => port.generation,
+        _ => command.generation,
+    };
+    port.command_result = CommandResult::Pending;
+    true
+}
+
+pub fn complete(port: &mut PortStatus, id: u32, result: CommandResult) {
+    if port.command_id == id && port.command_result == CommandResult::Pending {
+        port.command_result = result;
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Tx {
+    Sent,
+    Unanswered,
+    Collision,
+    NotSent,
+}
+
+impl Tx {
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Sent => "GoodCRC received",
+            Self::Unanswered => "no GoodCRC",
+            Self::Collision => "collision",
+            Self::NotSent => "FIFO write rejected",
+        }
+    }
+
+    pub fn result(self, action: PortAction, reply: Option<&[u32]>) -> CommandResult {
+        match self {
+            Self::Sent => match (action, reply.and_then(iasis_pd::apple::debug_usb_mapping)) {
+                (PortAction::MapDebugUsb, Some(true))
+                | (PortAction::UnmapDebugUsb, Some(false)) => CommandResult::Complete,
+                (PortAction::MapDebugUsb | PortAction::UnmapDebugUsb, Some(_)) => {
+                    CommandResult::Failed(CommandError::Mapping)
+                }
+                _ => CommandResult::Acknowledged,
+            },
+            Self::Unanswered => CommandResult::Unconfirmed,
+            Self::NotSent | Self::Collision => CommandResult::Failed(CommandError::Transmission),
+        }
+    }
+}
 
 /// A reboot can disconnect the target for about 1 second. Allow time for it to return.
 pub const VACANT_MS: u64 = 3000;
@@ -65,6 +120,79 @@ mod tests {
     use iasis_protocol::{
         AppleMode, Observed, PortError, PortState, REQUEST_MS, RestorePhase, RestoreStatus,
     };
+
+    #[test]
+    fn each_port_keeps_its_command_pending_until_the_exchange_ends() {
+        use iasis_pd::apple::{Replies, Reply};
+
+        let [first, other, ..] = iasis_protocol::Port::ALL;
+        let command = PortCommand {
+            id: 1,
+            port: first,
+            generation: 3,
+            action: PortAction::MapDebugUsb,
+        };
+        let next = PortCommand { id: 2, ..command };
+        let mut first = attached(3);
+        let mut other_port = attached(3);
+        assert!(accept(&mut first, command));
+        let mut replies = Replies::default();
+        replies.begin(Reply::Performed, 5);
+        replies.good_crc(5);
+        assert!(!accept(&mut first, next));
+        assert_eq!(first.command_result, CommandResult::Pending);
+        assert!(accept(
+            &mut other_port,
+            PortCommand {
+                port: other,
+                ..command
+            }
+        ));
+        complete(&mut other_port, 1, Tx::Sent.result(PortAction::Dfu, None));
+        assert_eq!(other_port.command_result, CommandResult::Acknowledged);
+
+        let pins = [0x05ac_8052, 0x910c_0000, 0x4606_0000, 0, 0];
+        assert!(replies.vendor(true, 2, &pins));
+        complete(&mut first, 1, Tx::Sent.result(command.action, Some(&pins)));
+        assert_eq!(first.command_result, CommandResult::Complete);
+        complete(&mut first, 1, CommandResult::Unconfirmed);
+        assert_eq!(first.command_result, CommandResult::Complete);
+        assert!(!accept(&mut first, command));
+        assert!(accept(&mut first, next));
+        complete(&mut first, 1, CommandResult::Complete);
+        assert_eq!(first.command_result, CommandResult::Pending);
+        complete(&mut first, 2, Tx::Unanswered.result(next.action, None));
+        first.generation += 1;
+        assert_eq!(first.attachment_result(), CommandResult::Idle);
+        assert_eq!(
+            (first.command_id, first.command_result),
+            (2, CommandResult::Unconfirmed)
+        );
+    }
+
+    #[test]
+    fn mapping_distinguishes_pin_state_delivery_and_failure_to_send() {
+        let action = PortAction::UnmapDebugUsb;
+        let mapped = [0x05ac_8052, 0x910c_0000, 0x4606_0000, 0, 0];
+        assert_eq!(
+            Tx::Sent.result(action, Some(&mapped)),
+            CommandResult::Failed(CommandError::Mapping)
+        );
+        assert_eq!(
+            Tx::Sent.result(action, Some(&mapped[..1])),
+            CommandResult::Acknowledged
+        );
+        assert_eq!(
+            Tx::Unanswered.result(action, None),
+            CommandResult::Unconfirmed
+        );
+        for sent in [Tx::Collision, Tx::NotSent] {
+            assert_eq!(
+                sent.result(action, None),
+                CommandResult::Failed(CommandError::Transmission)
+            );
+        }
+    }
 
     fn attached(generation: u32) -> PortStatus {
         PortStatus {

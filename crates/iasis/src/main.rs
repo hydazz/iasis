@@ -1296,6 +1296,12 @@ fn print_status(status: &Status) {
                 status.uptime_ms.saturating_sub(request.at_ms)
             );
         }
+        if let Some(mapped) = state.debug_usb_mapped {
+            println!(
+                "  reported Debug USB mapping: {}",
+                if mapped { "on" } else { "off" }
+            );
+        }
         match state.debug_actions {
             DebugActions::Pending => {}
             DebugActions::Silent => println!("  debug actions: no answer"),

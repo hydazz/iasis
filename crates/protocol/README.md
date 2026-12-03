@@ -4,7 +4,7 @@ Host tools read hub status and control the target ports through the RP2354's USB
 
 ## Open a Hub
 
-The management device uses the development IDs `1209:0001`. Its USB serial number is the RP2354 chip ID. Send vendor control transfers on endpoint 0 with recipient `Interface`, `wIndex = 0` and `wValue = VERSION`. Requests with a payload use a single postcard message of up to 1408 bytes, except for the log format below.
+The management device uses the development IDs `1209:0001`. Its USB serial number is the RP2354 chip ID. Send vendor control transfers on endpoint 0 with recipient `Interface`, `wIndex = 0` and `wValue = VERSION`. Requests with a payload use a single postcard message of up to 1472 bytes, except for the log format below.
 
 | Request                            | Direction | Payload       |
 | ---------------------------------- | --------- | ------------- |
@@ -55,7 +55,7 @@ Each entry is a newline-terminated ASCII line containing uptime in microseconds,
 
 ## Send a Command
 
-Give each `PortCommand` a nonzero ID. USB acceptance queues the request. Read `Status` until the port's `command_id` matches and `command_result` leaves `Pending`. The hub queues at most 1 command. A port with a pending command refuses another.
+Use the port's next command ID, incrementing `command_id` and wrapping from `0xffffffff` to 1. USB accepts one command per port at a time. Read `Status` until the ID matches and `command_result` leaves `Pending`. The port retains that result and its `command_generation` until it accepts another command. Other ports can accept commands during the exchange.
 
 Enable and Disable act on the connector. DFU, Reboot and Debug USB require the same attachment generation and a settled PD contract. The target must list the action on that connector. DFU also requires the DFU USB action (`0x0606`) so the host can reach the target after it restarts. A pending action list gives `NotReady`. A missing action gives `Unsupported`.
 
@@ -65,7 +65,11 @@ Enable and Disable act on the connector. DFU, Reboot and Debug USB require the s
 | Disable complete           | Source requests are off. A port that was already faulted may still have voltage on its connector. |
 | DFU or reboot acknowledged | The target acknowledged the PD message. Check USB enumeration for its resulting mode.             |
 | DFU or reboot unconfirmed  | The target may have acted despite the missing GoodCRC.                                            |
-| Debug USB complete         | The target confirmed its pin mapping.                                                             |
+| Debug USB complete         | The target confirmed the requested pin mapping.                                                   |
+| Debug USB acknowledged     | The target acknowledged delivery. Its mapping could not be confirmed for this command.            |
+| Debug USB failed (mapping) | The target reported a different pin mapping.                                                      |
+
+`debug_usb_mapped` records the latest primary-pin mapping reported on this attachment. A late pin report updates this observation. The command keeps the outcome established at its deadline.
 
 `EnterBootloader` acknowledges before the reset. Wait for the matching boot ROM on the hub's management port. `Setting` acknowledges after saving to flash. An empty name clears the hub name. Other names allow up to 16 printable ASCII characters with no surrounding spaces. Brightness ranges from 10 to 100 percent, with a default of 50. If `settings_full` is set, unplug the targets and retry after it clears.
 

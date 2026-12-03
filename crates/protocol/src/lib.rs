@@ -25,7 +25,7 @@ pub const VERSION: u16 = {
     ])
 };
 type Messages = (Status, HostReport, HostControl, PortCommand, Setting);
-pub const MAX_PACKET: usize = 1408;
+pub const MAX_PACKET: usize = 1472;
 pub const INTERFACE: u8 = 0;
 pub const GET_INFO: u8 = 1;
 pub const GET_STATUS: u8 = 2;
@@ -246,6 +246,7 @@ pub struct PortStatus {
     pub orientation: Option<Orientation>,
     pub error: Option<PortError>,
     pub command_id: u32,
+    pub command_generation: u32,
     pub command_result: CommandResult,
     pub supply: Supply,
     pub restore: Option<RestoreStatus>,
@@ -265,6 +266,8 @@ pub struct PortStatus {
     pub hard_resets_received: u16,
     pub requests_rejected: u16,
     pub debug_actions: DebugActions,
+    /// Last reported Debug USB mapping on the primary data pins of this attachment.
+    pub debug_usb_mapped: Option<bool>,
     /// Downstream link speed. None means the hub could not be read.
     pub link: Option<Link>,
     /// USB enumeration reported by the current host for this attachment.
@@ -388,6 +391,18 @@ pub struct Light {
 pub const IDENTIFY_MS: u32 = 3000;
 
 impl PortStatus {
+    pub fn next_command_id(&self) -> u32 {
+        self.command_id.wrapping_add(1).max(1)
+    }
+
+    pub fn attachment_result(&self) -> CommandResult {
+        if self.command_generation == self.generation {
+            self.command_result
+        } else {
+            CommandResult::Idle
+        }
+    }
+
     /// Allow the host time to identify a new target over USB after the PD probe gets no
     /// response.
     pub fn identifying(&self, now: u64, host: bool) -> bool {
@@ -898,6 +913,7 @@ pub enum CommandError {
     Hardware,
     Transmission,
     Unsupported,
+    Mapping,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -1183,6 +1199,7 @@ mod tests {
                 orientation: Some(Orientation::Cc2),
                 error: Some(error),
                 command_id: u32::MAX,
+                command_generation: u32::MAX,
                 command_result: CommandResult::Failed(CommandError::Transmission),
                 supply: Supply::Brick,
                 pd_source_pdos: [u32::MAX; 4],
@@ -1208,6 +1225,7 @@ mod tests {
                 hard_resets_received: u16::MAX,
                 requests_rejected: u16::MAX,
                 debug_actions: DebugActions::Listed([u16::MAX; MAX_ACTIONS]),
+                debug_usb_mapped: Some(true),
                 link: Some(Link::Usb3),
                 restore: Some(RestoreStatus {
                     ecid: u64::MAX,

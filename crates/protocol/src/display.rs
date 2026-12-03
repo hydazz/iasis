@@ -103,6 +103,7 @@ named! {
         Hardware => "hardware error",
         Transmission => "PD transmission failed",
         Unsupported => "not offered by the target",
+        Mapping => "target reported a different Debug USB mapping",
     }
     RestoreDecision {
         Confirmed(_) => "confirmed",

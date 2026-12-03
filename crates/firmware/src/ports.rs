@@ -6,14 +6,14 @@ use core::{
     future::pending,
 };
 
-use embassy_futures::select::{Either3, select, select3};
+use embassy_futures::select::{Either4, select, select3, select4};
 use embassy_rp::gpio::Input;
 use embassy_sync::{blocking_mutex::raw::NoopRawMutex, signal::Signal};
 use embassy_time::{Duration, Instant, Timer, with_deadline};
 use iasis_firmware::{
     power,
     rail::{Change, HostRail, Load, OutOfRange},
-    request::Tracker,
+    request::{self, Tracker, Tx},
     settle::{Settle, Settling},
     vbus::Recorder,
 };
@@ -24,9 +24,9 @@ use iasis_pd::{
     strikes::Strikes,
 };
 use iasis_protocol::{
-    AppleMode, CommandError, CommandResult, DEBUG_USB, DebugActions, FaultContract, FaultSample,
-    HostReport, Link, LogLevel, Milli, Orientation, PORT_COUNT, PortAction, PortCommand, PortError,
-    PortFaults, PortReport, PortState, PortStatus, RestorePhase, Supply, Usb,
+    AppleMode, CommandError, CommandResult, DebugActions, FaultContract, FaultSample, HostReport,
+    Link, LogLevel, Milli, Orientation, PORT_COUNT, PortAction, PortCommand, PortError, PortFaults,
+    PortReport, PortState, PortStatus, RestorePhase, Supply, Usb,
 };
 use usbpd::{
     protocol_layer::message::data::{
@@ -46,7 +46,7 @@ use crate::{
     board,
     bus::{Io, SharedIo},
     log::{self, log},
-    phy::{self, PdPhy, Phy, Tx},
+    phy::{self, PdPhy, Phy},
     stage,
 };
 
@@ -196,7 +196,7 @@ struct Shared {
     link: Cell<Option<Link>>,
     grant: Cell<Grant>,
     demand: Cell<PortDemand>,
-    action: Cell<Option<PortAction>>,
+    action: Cell<Option<(PortCommand, Instant)>>,
     rearm: Cell<bool>,
     withdrawn: Cell<bool>,
     feedback_deadline: Cell<u64>,
@@ -539,7 +539,18 @@ impl Ports {
         }
     }
 
-    pub fn command(&self, command: PortCommand) -> PortStatus {
+    pub fn command_pending(&self) -> bool {
+        self.ports
+            .iter()
+            .any(|port| port.status.get().command_result == CommandResult::Pending)
+    }
+
+    pub fn command(&self, command: PortCommand) -> Option<PortStatus> {
+        let port = &self.ports[command.port.index()];
+        let mut status = port.status.get();
+        if !request::accept(&mut status, command) {
+            return None;
+        }
         log!(
             Info,
             port command.port.index(),
@@ -547,9 +558,7 @@ impl Ports {
             command.id,
             command.action
         );
-        let port = &self.ports[command.port.index()];
-        let mut status = port.status.get();
-        status.command_id = command.id;
+
         if matches!(command.action, PortAction::Enable | PortAction::Disable) {
             self.rail.borrow_mut().forget(port.index);
         }
@@ -570,7 +579,7 @@ impl Ports {
             _ if status.generation != command.generation => {
                 CommandResult::Failed(CommandError::StaleAttachment)
             }
-            _ if port.action.get().is_some() || status.pd_transition || status.restoring() => {
+            _ if status.pd_transition || status.restoring() => {
                 CommandResult::Failed(CommandError::Busy)
             }
             _ if !matches!(status.state, PortState::Ready | PortState::Contract) => {
@@ -580,15 +589,16 @@ impl Ports {
                 DebugActions::Pending => CommandError::NotReady,
                 _ => CommandError::Unsupported,
             }),
-            action => {
-                port.action.set(Some(action));
+            _ => {
+                port.action
+                    .set(Some((command, Instant::now() + Duration::from_secs(2))));
                 port.reoffer.signal(());
                 CommandResult::Pending
             }
         };
         port.status.set(status);
         port.wake.signal(());
-        port.snapshot()
+        Some(port.snapshot())
     }
 
     pub async fn run(&self, io: &SharedIo, index: usize, mut int: Input<'static>) -> ! {
@@ -607,6 +617,8 @@ impl Ports {
             unanswered: Cell::new(false),
             restore_hold: Cell::new(false),
             leave_debug_dfu: Cell::new(false),
+            send_action: Signal::new(),
+            transmitting: Cell::new(None),
             lowering: Cell::new(None),
             offers: Cell::new(Offers::default()),
             sink: Cell::new(SinkDemand::default()),
@@ -712,6 +724,8 @@ struct Port<'a> {
     /// the new grant.
     restore_hold: Cell<bool>,
     leave_debug_dfu: Cell<bool>,
+    send_action: Signal<NoopRawMutex, PortCommand>,
+    transmitting: Cell<Option<PortCommand>>,
     lowering: Cell<Option<(Instant, Contract)>>,
     offers: Cell<Offers>,
     sink: Cell<SinkDemand>,
@@ -1029,7 +1043,6 @@ impl Port<'_> {
             status.orientation = Some(orientation);
             status.generation = generation;
             status.attached_ms = now_ms() as u32;
-            status.command_result = CommandResult::Idle;
             status.state = PortState::Debouncing;
         });
         self.publish();
@@ -1192,8 +1205,16 @@ impl Port<'_> {
             unanswered: &self.unanswered,
         };
         let mut source = Source::<_, Clock, _>::new(driver, policy, false);
-        match select3(source.run(), self.supervise(), self.phy.run(int)).await {
-            Either3::First(stopped) => {
+        self.send_action.reset();
+        match select4(
+            source.run(),
+            self.supervise(),
+            self.phy.run(int),
+            self.send_actions(),
+        )
+        .await
+        {
+            Either4::First(stopped) => {
                 match stopped {
                     Ok(_) => log!(Info, port self.index, "PD engine finished"),
                     // The engine returns this if one of `Policy`'s power changes fails,
@@ -1214,8 +1235,8 @@ impl Port<'_> {
                 }
                 Err(self.fault.take().unwrap_or(PortError::PdTimeout))
             }
-            Either3::Second(result) => result,
-            Either3::Third(error) => Err(error),
+            Either4::Second(result) => result,
+            Either4::Third(error) | Either4::Fourth(error) => Err(error),
         }
     }
 
@@ -1279,6 +1300,7 @@ impl Port<'_> {
                 self.update(|status| status.debug_actions = DebugActions::Silent);
             }
             self.update(|status| {
+                status.debug_usb_mapped = self.phy.reported_mapping();
                 status.pd_write_retries = self.phy.retries();
                 (status.hard_resets_sent, status.hard_resets_received) = self.phy.hard_resets();
                 status.requests_rejected = self.rejected.get();
@@ -1286,6 +1308,17 @@ impl Port<'_> {
             self.publish();
 
             let mut next = None;
+            if let Some((_, deadline)) = self.shared.action.get() {
+                if now >= deadline {
+                    self.shared.action.take();
+                    self.update(|status| {
+                        status.command_result = CommandResult::Failed(CommandError::NotReady)
+                    });
+                    self.shared.reoffer.signal(());
+                } else {
+                    sooner(&mut next, deadline);
+                }
+            }
             if let Some(since) = open_since {
                 sooner(&mut next, since + DISCONNECT);
             }
@@ -1303,9 +1336,15 @@ impl Port<'_> {
     }
 
     async fn discover(&self) -> Result<(), PortError> {
-        let (sent, reply) = self.phy.ask_debug(&apple::ACTION_LIST).await?;
+        let (sent, reply) = self
+            .phy
+            .ask_debug(&apple::ACTION_LIST, apple::Reply::Actions, true)
+            .await?;
         let listed = reply.as_deref().and_then(apple::actions);
-        let discovery = self.discovery.get().take(sent != Tx::Collision, listed);
+        let discovery = self
+            .discovery
+            .get()
+            .take(!matches!(sent, Tx::Collision | Tx::NotSent), listed);
         self.discovery.set(discovery);
         let result = match discovery {
             Discovery::Asking { .. } => return Ok(()),
@@ -1317,24 +1356,40 @@ impl Port<'_> {
         Ok(())
     }
 
-    /// Targets expect an empty vendor header before actions other than reboot. Verify Debug
-    /// USB changes against the target's reported pin mapping.
-    async fn signal(&self, action: PortAction) -> Result<(), PortError> {
+    async fn dispatch(&self, command: PortCommand) -> Result<(), PortError> {
+        if command.action != PortAction::Reboot {
+            self.phy.send_debug(&apple::PROBE).await?;
+            Timer::after_millis(20).await;
+        }
+        if self.status().command_id == command.id && self.shared.action.take().is_some() {
+            self.send_action.signal(command);
+        }
+        Ok(())
+    }
+
+    // Ready can be interrupted by SOP traffic. Once dispatched, the port owns the action
+    // through the PHY response or deadline.
+    async fn send_actions(&self) -> PortError {
+        loop {
+            let command = self.send_action.wait().await;
+            self.transmitting.set(Some(command));
+            if let Err(error) = self.signal(command).await {
+                return error;
+            }
+            self.transmitting.set(None);
+            self.shared.reoffer.signal(());
+        }
+    }
+
+    async fn signal(&self, command: PortCommand) -> Result<(), PortError> {
+        let action = command.action;
         let words: &[u32] = match action {
             PortAction::Dfu => &apple::DFU,
             PortAction::MapDebugUsb => &apple::MAP_DEBUG_USB,
             PortAction::UnmapDebugUsb => &apple::UNMAP_DEBUG_USB,
             _ => &apple::REBOOT,
         };
-        if action != PortAction::Reboot {
-            self.phy.send_debug(&apple::PROBE).await?;
-            Timer::after_millis(20).await;
-        }
         let mapping = matches!(action, PortAction::MapDebugUsb | PortAction::UnmapDebugUsb);
-        // Record the action before sending. A cancelled exchange can still have reached the
-        // target.
-        self.shared.action.set(None);
-        self.update(|status| status.command_result = CommandResult::Unconfirmed);
         let leave_debug_dfu = action == PortAction::Reboot
             && self
                 .shared
@@ -1345,23 +1400,13 @@ impl Port<'_> {
         if !mapping {
             self.shared.tracker.set(Tracker::sent(action, now_ms()));
         }
-        let (sent, reply) = if mapping {
-            self.phy.ask_debug(words).await?
-        } else {
-            (self.phy.send_debug(words).await?, None)
-        };
-        let confirmed = reply
-            .as_deref()
-            .and_then(apple::pin_actions)
-            .is_some_and(|pins| pins.contains(&DEBUG_USB) == (action == PortAction::MapDebugUsb));
-        let result = match sent {
-            Tx::Sent if confirmed => CommandResult::Complete,
-            Tx::Sent => CommandResult::Acknowledged,
-            Tx::Unanswered => CommandResult::Unconfirmed,
-            Tx::Collision => CommandResult::Failed(CommandError::Transmission),
-        };
+        let (sent, reply) = self
+            .phy
+            .ask_debug(words, apple::Reply::Performed, mapping)
+            .await?;
+        let result = sent.result(action, reply.as_deref());
         log!(Info, port self.index, "{action} command: {result}");
-        self.update(|status| status.command_result = result);
+        self.update(|status| request::complete(status, command.id, result));
         self.leave_debug_dfu
             .set(leave_debug_dfu && sent == Tx::Sent);
         if matches!(result, CommandResult::Failed(_)) {
@@ -1680,7 +1725,9 @@ impl Port<'_> {
         self.sink.set(SinkDemand::default());
         self.fault.set(None);
         self.phy.failure();
-        let action = self.shared.action.take();
+        self.shared.action.take();
+        self.send_action.reset();
+        let transmitting = self.transmitting.take();
         self.update(|status| {
             if status.orientation.take().is_some() {
                 status.generation = status.generation.wrapping_add(1);
@@ -1690,14 +1737,16 @@ impl Port<'_> {
             status.pd_source_pdos = [0; 4];
             status.pd_request = None;
             status.debug_actions = DebugActions::Pending;
+            status.debug_usb_mapped = None;
             status.contract_mv = 0;
             status.contract_ma = 0;
-            if action.is_some() || status.command_result == CommandResult::Pending {
-                status.command_result = if status.enabled {
-                    CommandResult::Failed(CommandError::StaleAttachment)
-                } else {
-                    CommandResult::Pending
+            if status.enabled && status.command_result == CommandResult::Pending {
+                let result = match transmitting {
+                    Some(command) => self.phy.interrupted_action(command.action),
+                    None if error.is_some() => CommandResult::Failed(CommandError::Hardware),
+                    None => CommandResult::Failed(CommandError::StaleAttachment),
                 };
+                request::complete(status, status.command_id, result);
             }
         });
         let released = self.release().await;
@@ -1911,7 +1960,9 @@ impl DevicePolicyManager for Policy<'_, '_> {
                 let quiet = port.quiet.get() + DEBUG_QUIET;
                 let (due, ask) = match port.shared.action.get() {
                     Some(_) => (Some(quiet), false),
-                    None if matches!(port.discovery.get(), Discovery::Asking { .. }) => {
+                    None if port.status().command_result != CommandResult::Pending
+                        && matches!(port.discovery.get(), Discovery::Asking { .. }) =>
+                    {
                         (Some(quiet.max(self.ask_due)), true)
                     }
                     None => (None, false),
@@ -1921,7 +1972,7 @@ impl DevicePolicyManager for Policy<'_, '_> {
                         sooner(&mut next, due);
                     } else {
                         let done = match port.shared.action.get() {
-                            Some(action) if !ask => port.signal(action).await,
+                            Some((command, _)) if !ask => port.dispatch(command).await,
                             _ => port.discover().await,
                         };
                         if let Err(error) = done {
