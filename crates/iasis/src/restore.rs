@@ -70,8 +70,8 @@ impl PreparedIpsw {
         Self::read(path.as_ref(), true)
     }
 
-    /// Reuse the verification stamp only for files still owned by the image store.
-    pub(crate) fn open_stored(path: &Path) -> Result<Self> {
+    /// The catalog SHA-256 has already verified every byte of a downloaded archive.
+    pub(crate) fn open_checksummed(path: &Path) -> Result<Self> {
         Self::read(path, false)
     }
 
@@ -184,6 +184,19 @@ impl PreparedIpsw {
 
     pub(crate) fn place(&mut self, path: PathBuf) {
         self.path = path;
+    }
+
+    /// Renaming a verified file can change its filesystem revision.
+    pub(crate) fn record_move(&mut self, path: &Path) -> Result<()> {
+        let file = File::open(path)?;
+        let metadata = file.metadata()?;
+        ensure!(
+            metadata.len() == self.bytes && metadata.modified()? == self.modified,
+            "the IPSW changed while it was being stored"
+        );
+        self.integrity.stamp = FileStamp::read(&file, &metadata)?;
+        self.place(path.to_owned());
+        Ok(())
     }
 
     pub fn bytes(&self) -> u64 {
