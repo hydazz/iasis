@@ -23,8 +23,8 @@ struct DevicesView: View {
                     }
                 }
         }
-        .onChange(of: state) {
-            browser.keepPresentSelection()
+        .onChange(of: hubs.flatMap { $0.devices.map(\.id) }) { _, ports in
+            browser.selection.formIntersection(ports)
         }
         .overlay {
             if state == nil, BundledAgent.needsApproval {
@@ -101,7 +101,7 @@ struct DevicesView: View {
                 } else {
                     VStack {
                         if browser.selection.count > 1 {
-                            Text("\(browser.selection.count) Devices Selected")
+                            Text("\(browser.selection.count) Ports Selected")
                             if let estimate = ActiveRestores(devices: browser.selected).estimate {
                                 RestoreTimeRemaining(estimate: estimate)
                             }
@@ -164,11 +164,8 @@ struct DevicesView: View {
                     ForEach(group.devices) { device in
                         DeviceRowView(device: device)
                             .contentShape(.rect)
-                            .selectionDisabled(!device.isPresent)
                             .simultaneousGesture(TapGesture().onEnded {
-                                if device.isPresent {
-                                    browser.showsInspector = true
-                                }
+                                browser.showsInspector = true
                             })
                     }
                 } header: {
