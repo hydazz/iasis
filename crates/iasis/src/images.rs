@@ -14,6 +14,7 @@ use anyhow::{Context, Result, bail, ensure};
 use iasis_api::{CatalogModel, Fetch, Images, Offer, Release};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use tempfile::TempPath;
 
 use crate::{identity::models::DeviceModel, restore::PreparedIpsw, watch::Watch};
 
@@ -26,7 +27,7 @@ const IMAGE_HOSTS: [&str; 3] = [
     "appldnld.apple.com",
 ];
 const LISTING: Duration = Duration::from_secs(600);
-/// Verify uploads before publishing them under their requested name.
+/// Unfinished uploads are discarded when the store opens.
 const IMPORTING: &str = ".import-";
 /// Detect files removed by the OS cache cleaner.
 const CLEARED: Duration = Duration::from_secs(60);
@@ -38,6 +39,10 @@ pub struct Firmware {
     pub url: String,
     pub sha256: Option<String>,
     pub bytes: u64,
+}
+
+fn is_sha256(sum: &str) -> bool {
+    sum.len() == 64 && sum.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 impl Firmware {
@@ -66,15 +71,18 @@ impl Firmware {
 
     fn download_name(&self) -> Result<&str> {
         ensure!(
-            self.sha256.is_some(),
+            self.sha256.as_deref().is_some_and(is_sha256),
             "the catalog lists no SHA-256 for build {}",
             self.build
         );
         self.file_name()
     }
 
-    fn name(&self) -> &str {
-        self.url.rsplit('/').next().unwrap_or_default()
+    fn id(&self) -> String {
+        match &self.sha256 {
+            Some(sum) => format!("{sum}.ipsw"),
+            None => self.url.rsplit('/').next().unwrap_or_default().into(),
+        }
     }
 }
 
@@ -202,7 +210,7 @@ fn signed(listing: Listing) -> Vec<Firmware> {
             url: listed.url,
             sha256: listed
                 .sha256sum
-                .filter(|sum| sum.len() == 64 && sum.bytes().all(|b| b.is_ascii_hexdigit()))
+                .filter(|sum| is_sha256(sum))
                 .map(|sum| sum.to_ascii_lowercase()),
             bytes: listed.filesize,
         })
@@ -347,6 +355,12 @@ fn file_id(path: &Path) -> &str {
         .unwrap_or_default()
 }
 
+fn is_archive_name(name: &str) -> bool {
+    !name.starts_with('.')
+        && Path::new(name).file_name() == Some(name.as_ref())
+        && name.to_ascii_lowercase().ends_with(".ipsw")
+}
+
 impl Image {
     fn id(&self) -> &str {
         &self.name
@@ -382,7 +396,8 @@ impl Image {
 struct Download {
     identifier: String,
     name: String,
-    firmware: Firmware,
+    /// Waiters and the worker share this allocation for the lifetime of one request.
+    firmware: Arc<Firmware>,
     /// Keep the error visible until the next request retries the download.
     error: Option<String>,
     /// Cancel when the last restore stops waiting, unless the user explicitly requested this
@@ -405,8 +420,8 @@ struct Wanted {
 }
 
 impl Wanted {
-    fn id(&self) -> &str {
-        self.firmware.name()
+    fn id(&self) -> String {
+        self.firmware.id()
     }
 }
 
@@ -480,6 +495,13 @@ struct Survey<'a> {
 }
 
 impl State {
+    fn index(&mut self, image: Image) {
+        self.removing.remove(&image.name);
+        if !self.saved.images.iter().any(|held| held.name == image.name) {
+            self.saved.images.push(image);
+        }
+    }
+
     fn images(&self) -> impl Iterator<Item = &Image> {
         self.saved
             .images
@@ -512,10 +534,13 @@ impl State {
             .find(|download| download.error.is_none())
     }
 
-    fn fetching(&self, firmware: &Firmware) -> bool {
-        self.downloads
-            .iter()
-            .any(|download| download.firmware == *firmware && download.error.is_none())
+    fn active_download(&self, firmware: &Arc<Firmware>) -> Option<usize> {
+        if self.stop {
+            return None;
+        }
+        self.downloads.iter().position(|download| {
+            Arc::ptr_eq(&download.firmware, firmware) && download.error.is_none()
+        })
     }
 
     /// An unlisted build can be a beta ahead of the public catalog.
@@ -555,19 +580,6 @@ impl Inner {
         self.state.lock().unwrap()
     }
 
-    fn index(&self, state: &mut State, image: Image) {
-        state.removing.remove(&image.name);
-        if !state
-            .saved
-            .images
-            .iter()
-            .any(|held| held.name == image.name)
-        {
-            state.saved.images.push(image);
-            self.save(state);
-        }
-    }
-
     /// Verify unindexed archives before adopting them. Delete a file if verification fails.
     fn adopt(&self) {
         let Ok(entries) = fs::read_dir(&self.cache) else {
@@ -585,20 +597,32 @@ impl Inner {
                 .iter()
                 .any(|image| image.name == name);
             if listed
-                || name.starts_with('.')
-                || !name.to_ascii_lowercase().ends_with(".ipsw")
-                || !path.is_file()
+                || !is_archive_name(name)
+                || !entry.file_type().is_ok_and(|kind| kind.is_file())
             {
                 continue;
             }
             log::info!("Checking unindexed image {}", path.display());
-            match PreparedIpsw::open(&path) {
+            let verify = || -> Result<PreparedIpsw> {
+                if let Some(sum) = name.strip_suffix(".ipsw").filter(|sum| is_sha256(sum)) {
+                    let mut digest = Sha256::new();
+                    io::copy(&mut File::open(&path)?, &mut digest)?;
+                    ensure!(
+                        format!("{:x}", digest.finalize()).eq_ignore_ascii_case(sum),
+                        "the stored SHA-256 differs"
+                    );
+                }
+                PreparedIpsw::open(&path)
+            };
+            match verify() {
                 Ok(ipsw) => {
                     let image = Image {
                         name: name.to_owned(),
                         ipsw,
                     };
-                    self.index(&mut self.lock(), image);
+                    let mut state = self.lock();
+                    state.index(image);
+                    self.save(&state);
                 }
                 Err(error) => {
                     log::warn!("Removing invalid image {} ({error:#})", path.display());
@@ -663,7 +687,7 @@ impl Inner {
             let _ = self.devices();
         }
         loop {
-            let firmware = {
+            let next = {
                 let state = self.lock();
                 let (mut state, _) = self
                     .changed
@@ -677,7 +701,7 @@ impl Inner {
                 if self.forget_cleared(&mut state) {
                     self.save(&state);
                 }
-                let held: Vec<Firmware> = state
+                let held: Vec<_> = state
                     .downloads
                     .iter()
                     .filter(|download| state.holds(&download.identifier, &download.firmware))
@@ -689,30 +713,34 @@ impl Inner {
                         .retain(|download| !held.contains(&download.firmware));
                     self.save(&state);
                 }
-                state.next().map(|download| download.firmware.clone())
+                state
+                    .next()
+                    .map(|download| (download.firmware.clone(), download.identifier.clone()))
             };
-            let Some(firmware) = firmware else {
+            let Some((firmware, model)) = next else {
                 continue;
             };
-            let result = self.fetch(&firmware);
+            let staged = self.fetch(&firmware, &model);
             let mut state = self.lock();
             state.fetch = None;
-            match result {
-                Ok(()) => state
-                    .downloads
-                    .retain(|download| download.firmware != firmware),
-                Err(error) => {
-                    let error = format!("{error:#}");
-                    log::warn!(
-                        "{} ({}) did not download: {error}",
-                        firmware.version,
-                        firmware.build
-                    );
-                    // A cancelled download has already left the list.
-                    for download in &mut state.downloads {
-                        if download.firmware == firmware {
-                            download.error = Some(error.clone());
-                        }
+            if let Some(index) = state.active_download(&firmware) {
+                // An import can satisfy this request while the download is in flight.
+                let result = if state.holds(&model, &firmware) {
+                    Ok(())
+                } else {
+                    staged.and_then(|staged| self.publish(&mut state, staged).map(drop))
+                };
+                match result {
+                    Ok(()) => {
+                        state.downloads.remove(index);
+                    }
+                    Err(error) => {
+                        log::warn!(
+                            "{} ({}) did not download: {error:#}",
+                            firmware.version,
+                            firmware.build
+                        );
+                        state.downloads[index].error = Some(format!("{error:#}"));
                     }
                 }
             }
@@ -720,11 +748,37 @@ impl Inner {
         }
     }
 
-    fn fetch(&self, firmware: &Firmware) -> Result<()> {
+    fn publish(&self, state: &mut State, staged: Staged) -> Result<PreparedIpsw> {
+        let Staged { part, id, mut ipsw } = staged;
+        self.forget_cleared(state);
+        ensure!(
+            !state.saved.images.iter().any(|image| {
+                image.ipsw.build_version == ipsw.build_version
+                    && image.ipsw.product_types == ipsw.product_types
+            }),
+            "build {} for these models is already in the store",
+            ipsw.build_version
+        );
+        let path = self.cache.join(&id);
+        part.persist_noclobber(&path)
+            .map_err(|error| error.error)
+            .with_context(|| format!("saving {} in the store", path.display()))?;
+        if let Err(error) = ipsw.record_move(&path) {
+            fs::remove_file(&path).ok();
+            return Err(error);
+        }
+        state.index(Image {
+            name: id,
+            ipsw: ipsw.clone(),
+        });
+        Ok(ipsw)
+    }
+
+    fn fetch(&self, firmware: &Arc<Firmware>, model: &str) -> Result<Staged> {
         let name = firmware.download_name()?;
+        let id = firmware.id();
         fs::create_dir_all(&self.cache)?;
-        let path = self.cache.join(name);
-        let part = self.cache.join(format!("{name}.part"));
+        let part = self.cache.join(format!("{id}.part"));
         for entry in fs::read_dir(&self.cache)?.flatten() {
             let other = entry.path();
             if other.extension().is_some_and(|ext| ext == "part") && other != part {
@@ -732,7 +786,7 @@ impl Inner {
             }
         }
         let fetch = Fetch {
-            id: name.into(),
+            id: id.clone(),
             version: firmware.version.clone(),
             build: firmware.build.clone(),
             bytes: firmware.bytes,
@@ -753,7 +807,10 @@ impl Inner {
             }
             reported = Instant::now();
             let mut state = self.lock();
-            ensure!(state.fetching(firmware), "The image download was cancelled");
+            ensure!(
+                state.active_download(firmware).is_some(),
+                "The image download was cancelled"
+            );
             state.fetch = Some(Fetch {
                 done,
                 ..fetch.clone()
@@ -771,32 +828,36 @@ impl Inner {
         });
         let mut fetched = self.catalog.fetch(firmware, &part, &mut progress);
         if let (Some(copy), Err(error)) = (&copied, &fetched)
-            && self.lock().fetching(firmware)
+            && self.lock().active_download(firmware).is_some()
         {
             log::warn!("{}: {error:#}", copy.display());
             fs::remove_file(&part).ok();
             fetched = self.catalog.fetch(firmware, &part, &mut progress);
         }
-        if fetched.is_err() && !self.lock().fetching(firmware) {
+        if fetched.is_err() && self.lock().active_download(firmware).is_none() {
             fs::remove_file(&part).ok();
         }
         fetched?;
-        fs::rename(&part, &path)?;
-        let ipsw = PreparedIpsw::open_stored(&path)?;
+        let part = TempPath::try_from_path(part)?;
+        let ipsw = PreparedIpsw::open_checksummed(&part)?;
         ensure!(
             ipsw.build_version == firmware.build,
             "the archive is build {}, not the {} listed",
             ipsw.build_version,
             firmware.build
         );
-        log::info!("{} ({}) is ready", firmware.version, firmware.build);
-        let image = Image {
-            name: name.into(),
-            ipsw,
-        };
-        self.index(&mut self.lock(), image);
-        Ok(())
+        ensure!(
+            ipsw.product_types.iter().any(|kind| kind == model),
+            "the archive does not support {model}"
+        );
+        Ok(Staged { part, id, ipsw })
     }
+}
+
+struct Staged {
+    part: TempPath,
+    id: String,
+    ipsw: PreparedIpsw,
 }
 
 /// Keep the IPSW available until the restore drops its lease.
@@ -849,7 +910,7 @@ fn paths_of(state: &State, id: &str) -> Vec<PathBuf> {
 /// Dropping the last waiter cancels downloads requested only by restores.
 struct Interest {
     inner: Arc<Inner>,
-    firmware: Firmware,
+    firmware: Arc<Firmware>,
 }
 
 impl Drop for Interest {
@@ -859,14 +920,14 @@ impl Drop for Interest {
         if let Some(download) = state
             .downloads
             .iter_mut()
-            .find(|download| download.firmware == *firmware)
+            .find(|download| Arc::ptr_eq(&download.firmware, firmware))
         {
-            download.waiting = download.waiting.saturating_sub(1);
+            download.waiting -= 1;
             // Keep failed downloads visible until explicitly retried.
             if download.waiting == 0 && !download.asked && download.error.is_none() {
                 state
                     .downloads
-                    .retain(|download| download.firmware != *firmware);
+                    .retain(|download| !Arc::ptr_eq(&download.firmware, firmware));
                 drop(state);
                 self.inner.changed.notify_all();
                 self.inner.changes.changed();
@@ -917,11 +978,12 @@ impl Store {
                 return Err(error).with_context(|| format!("reading {}", index.display()));
             }
         };
+        let listed = saved.images.len();
+        saved.images.retain(|image| is_archive_name(&image.name));
         for image in &mut saved.images {
             image.ipsw.place(cache.join(&image.name));
         }
         // Revalidate archives modified outside the store.
-        let listed = saved.images.len();
         saved
             .images
             .retain(|image| match image.ipsw.check_unchanged() {
@@ -994,7 +1056,7 @@ impl Store {
             }
         });
         let coming = state.downloads.iter().map(|download| iasis_api::Image {
-            id: download.firmware.name().into(),
+            id: download.firmware.id(),
             os: system(&download.identifier).unwrap_or_default().into(),
             version: download.firmware.version.clone(),
             build: download.firmware.build.clone(),
@@ -1128,37 +1190,43 @@ impl Store {
 
     /// Queue or retry a release. Explicit downloads survive cancellation of the jobs waiting
     /// for them.
-    fn want(&self, device: &Device, firmware: Firmware, asked: bool) {
+    fn want(&self, device: &Device, firmware: Firmware, asked: bool) -> Option<Arc<Firmware>> {
         let mut state = self.0.lock();
         state.keep(&device.identifier, &firmware);
         if state.holds(&device.identifier, &firmware) {
             drop(state);
             self.0.changes.changed();
-            return;
+            return None;
         }
         let waiting = usize::from(!asked);
-        match state
+        let download = match state
             .downloads
             .iter_mut()
-            .find(|download| download.firmware == firmware)
+            .find(|download| *download.firmware == firmware)
         {
             Some(download) => {
                 download.error = None;
                 download.asked |= asked;
                 download.waiting += waiting;
+                download.firmware.clone()
             }
-            None => state.downloads.push(Download {
-                identifier: device.identifier.clone(),
-                name: device.name.clone(),
-                firmware,
-                error: None,
-                waiting,
-                asked,
-            }),
-        }
+            None => {
+                let firmware = Arc::new(firmware);
+                state.downloads.push(Download {
+                    identifier: device.identifier.clone(),
+                    name: device.name.clone(),
+                    firmware: firmware.clone(),
+                    error: None,
+                    waiting,
+                    asked,
+                });
+                firmware
+            }
+        };
         drop(state);
         self.0.changed.notify_all();
         self.0.changes.changed();
+        Some(download)
     }
 
     pub fn model_for(&self, chip: u32, board: u32) -> Result<Device> {
@@ -1289,12 +1357,12 @@ impl Store {
         }))
     }
 
-    fn queue(&self, wanted: &Wanted) -> Interest {
-        self.want(&wanted.device, wanted.firmware.clone(), false);
-        Interest {
+    fn queue(&self, wanted: &Wanted) -> Option<Interest> {
+        let firmware = self.want(&wanted.device, wanted.firmware.clone(), false)?;
+        Some(Interest {
             inner: self.0.clone(),
-            firmware: wanted.firmware.clone(),
-        }
+            firmware,
+        })
     }
 
     /// Return the requested archive, its download progress or the error from its last
@@ -1322,7 +1390,7 @@ impl Store {
         let download = state
             .downloads
             .iter()
-            .find(|download| download.firmware == *firmware)
+            .find(|download| *download.firmware == *firmware)
             .with_context(|| format!("the image for {} was removed", device.name))?;
         if let Some(error) = &download.error {
             bail!("{}: {error}", device.name);
@@ -1331,7 +1399,7 @@ impl Store {
             state
                 .fetch
                 .clone()
-                .filter(|fetch| fetch.id == firmware.name()),
+                .filter(|fetch| fetch.id == firmware.id()),
         ))
     }
 
@@ -1353,7 +1421,7 @@ impl Store {
         loop {
             match self.poll(&wanted)? {
                 Poll::Ready(ipsw) => return Ok(ipsw),
-                Poll::Coming(fetch) => waiting(wanted.id(), fetch.as_ref())?,
+                Poll::Coming(fetch) => waiting(&wanted.id(), fetch.as_ref())?,
             }
             seen = self
                 .0
@@ -1375,49 +1443,39 @@ impl Store {
 
     /// Publish an imported IPSW only after all members pass checksum verification.
     pub fn import(&self, name: &str, source: &mut dyn Read, bytes: u64) -> Result<PreparedIpsw> {
-        ensure!(
-            !name.is_empty()
-                && !name.starts_with('.')
-                && Path::new(name).file_name() == Some(name.as_ref())
-                && name.to_ascii_lowercase().ends_with(".ipsw"),
-            "{name:?} is not an IPSW file name"
-        );
+        ensure!(is_archive_name(name), "{name:?} is not an IPSW file name");
         fs::create_dir_all(&self.0.cache)?;
         let mut part = tempfile::Builder::new()
             .prefix(IMPORTING)
             .tempfile_in(&self.0.cache)
             .context("creating the image file")?;
-        let received = io::copy(&mut source.take(bytes), part.as_file_mut())
-            .context("receiving the archive")?;
+        let mut digest = Sha256::new();
+        let mut buffer = vec![0; 1 << 20];
+        let mut source = source.take(bytes);
+        let mut received = 0;
+        loop {
+            let count = source.read(&mut buffer).context("receiving the archive")?;
+            if count == 0 {
+                break;
+            }
+            part.write_all(&buffer[..count])?;
+            digest.update(&buffer[..count]);
+            received += count as u64;
+        }
         ensure!(
             received == bytes,
             "the archive ended after {received} of {bytes} bytes"
         );
         part.as_file().sync_all()?;
-        let received = PreparedIpsw::open(part.path())?;
-        let mut state = self.0.lock();
-        self.0.forget_cleared(&mut state);
-        ensure!(
-            !state.saved.images.iter().any(|image| {
-                image.ipsw.build_version == received.build_version
-                    && image.ipsw.product_types == received.product_types
-            }),
-            "build {} for these models is already in the store",
-            received.build_version
-        );
-        let kept = self
-            .0
-            .cache
-            .join(format!("{}-{name}", received.build_version));
-        part.persist_noclobber(&kept)
-            .map_err(|error| error.error)
-            .with_context(|| format!("saving {} in the store", kept.display()))?;
-        let ipsw = PreparedIpsw::open_stored(&kept)?;
-        let image = Image {
-            name: file_id(&kept).to_owned(),
-            ipsw: ipsw.clone(),
+        let ipsw = PreparedIpsw::open(part.path())?;
+        let staged = Staged {
+            part: part.into_temp_path(),
+            id: format!("{:x}.ipsw", digest.finalize()),
+            ipsw,
         };
-        self.0.index(&mut state, image);
+        let mut state = self.0.lock();
+        let ipsw = self.0.publish(&mut state, staged)?;
+        self.0.save(&state);
         Ok(ipsw)
     }
 
@@ -1428,7 +1486,7 @@ impl Store {
         let queued = state.downloads.len();
         state
             .downloads
-            .retain(|download| download.firmware.name() != id);
+            .retain(|download| download.firmware.id() != id);
         ensure!(
             !held.is_empty() || state.downloads.len() != queued,
             "the store has no image {id}"
@@ -1455,7 +1513,10 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc::{self, Receiver, SyncSender},
+    };
     use zip::{ZipWriter, write::SimpleFileOptions};
 
     fn open(root: &Path, catalog: impl Catalog) -> Result<Store> {
@@ -1484,7 +1545,7 @@ mod tests {
     fn an_import_is_published_whole_or_not_at_all() {
         let temp = tempfile::tempdir().unwrap();
         let local = temp.path().join("Mini.ipsw");
-        archive(&local, "25.0", "24A1", &["Macmini9,1"]);
+        archive(&local, "25.0", "release/candidate", &["Macmini9,1"]);
         let dir = temp.path().join("store");
         let store = open(&dir, Shelf::new()).unwrap();
         let whole = fs::read(&local).unwrap();
@@ -1506,7 +1567,10 @@ mod tests {
         assert_eq!(files(&dir.join("cache")), Vec::<String>::new());
         assert!(store.snapshot().images.is_empty());
         let added = import(&store, &local).unwrap();
-        assert_eq!(files(&dir.join("cache")), ["24A1-Mini.ipsw"]);
+        assert_eq!(
+            files(&dir.join("cache")),
+            [format!("{:x}.ipsw", Sha256::digest(&whole))]
+        );
         assert_eq!(fs::read(added.path()).unwrap(), whole);
         fs::remove_dir_all(dir.join("cache")).unwrap();
         let again = import(&store, &local).unwrap();
@@ -1527,6 +1591,10 @@ mod tests {
     }
 
     fn archive(path: &Path, version: &str, build: &str, models: &[&str]) {
+        write_archive(File::create(path).unwrap(), version, build, models);
+    }
+
+    fn write_archive<W: Write + Seek>(file: W, version: &str, build: &str, models: &[&str]) -> W {
         let kinds: String = models
             .iter()
             .map(|model| format!("<string>{model}</string>"))
@@ -1555,12 +1623,13 @@ mod tests {
             <key>BuildIdentities</key><array>{identities}</array>
             </dict></plist>"#
         );
-        let mut zip = ZipWriter::new(File::create(path).unwrap());
-        let options =
-            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        let mut zip = ZipWriter::new(file);
+        let options = SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored)
+            .last_modified_time(zip::DateTime::default());
         zip.start_file("BuildManifest.plist", options).unwrap();
         zip.write_all(manifest.as_bytes()).unwrap();
-        zip.finish().unwrap();
+        zip.finish().unwrap()
     }
 
     struct Shelf {
@@ -1568,6 +1637,8 @@ mod tests {
         shared: Mutex<Vec<&'static str>>,
         fetches: AtomicUsize,
         fail: Mutex<Option<String>>,
+        served_build: Mutex<Option<String>>,
+        finish: Mutex<Option<(SyncSender<()>, Receiver<()>)>>,
         slow: AtomicBool,
         offline: AtomicBool,
     }
@@ -1579,6 +1650,8 @@ mod tests {
                 shared: Mutex::default(),
                 fetches: AtomicUsize::new(0),
                 fail: Mutex::default(),
+                served_build: Mutex::default(),
+                finish: Mutex::default(),
                 slow: AtomicBool::new(false),
                 offline: AtomicBool::new(false),
             };
@@ -1597,6 +1670,24 @@ mod tests {
 
         fn release(&self, model: &str, version: &str, build: &str) {
             self.sign(model, &[(version, build)]);
+        }
+
+        fn archive(&self, version: &str, build: &str, models: &[&str]) -> Vec<u8> {
+            let served = self.served_build.lock().unwrap();
+            write_archive(
+                io::Cursor::new(Vec::new()),
+                version,
+                served.as_deref().unwrap_or(build),
+                models,
+            )
+            .into_inner()
+        }
+
+        fn pause_before_return(&self) -> (Receiver<()>, SyncSender<()>) {
+            let (done, staged) = mpsc::sync_channel(1);
+            let (resume, wait) = mpsc::sync_channel(1);
+            *self.finish.lock().unwrap() = Some((done, wait));
+            (staged, resume)
         }
 
         fn fetched(&self) -> usize {
@@ -1638,16 +1729,19 @@ mod tests {
                 .get(identifier)
                 .into_iter()
                 .flatten()
-                .map(|(version, build)| Firmware {
-                    url: format!(
-                        "https://updates.cdn-apple.com/x/{}_{build}.ipsw",
-                        models.replace('+', "_")
-                    ),
-                    version: version.clone(),
-                    build: build.clone(),
-                    // The fixture uses its model list as the archive fingerprint.
-                    sha256: Some(models.clone()),
-                    bytes: 1,
+                .map(|(version, build)| {
+                    let archive =
+                        self.archive(version, build, &models.split('+').collect::<Vec<_>>());
+                    Firmware {
+                        url: format!(
+                            "https://updates.cdn-apple.com/x/{}_{build}.ipsw",
+                            models.replace('+', "_")
+                        ),
+                        version: version.clone(),
+                        build: build.clone(),
+                        sha256: Some(format!("{:x}", Sha256::digest(&archive))),
+                        bytes: archive.len() as u64,
+                    }
                 })
                 .collect())
         }
@@ -1666,9 +1760,16 @@ mod tests {
                 thread::sleep(Duration::from_millis(5));
                 progress(0)?;
             }
-            let models: Vec<&str> = firmware.sha256.as_deref().unwrap().split('+').collect();
-            archive(part, &firmware.version, &firmware.build, &models);
-            progress(1)
+            let models: Vec<&str> = firmware.file_name()?.split('_').collect();
+            let models = &models[..models.len() - 1];
+            let contents = self.archive(&firmware.version, &firmware.build, models);
+            fs::write(part, contents)?;
+            progress(firmware.bytes)?;
+            if let Some((done, wait)) = self.finish.lock().unwrap().take() {
+                done.send(())?;
+                wait.recv_timeout(Duration::from_secs(5))?;
+            }
+            Ok(())
         }
     }
 
@@ -2065,22 +2166,38 @@ mod tests {
             "24A1",
             &["Macmini9,1"],
         );
-        archive(
-            &cache.join("Mini_26.0_25A354_Restore.ipsw"),
+        let archive_bytes = write_archive(
+            io::Cursor::new(Vec::new()),
             "26.0",
             "25A354",
             &["Macmini9,1"],
-        );
+        )
+        .into_inner();
+        let published = format!("{:x}.ipsw", Sha256::digest(&archive_bytes));
+        fs::write(cache.join(&published), archive_bytes).unwrap();
         fs::write(cache.join("Broken.ipsw"), b"not an archive").unwrap();
-        fs::write(cache.join("Other.ipsw.part"), b"half").unwrap();
-        fs::write(cache.join(".import-x"), b"half").unwrap();
+        // Even a readable archive in staging has not been accepted for publication.
+        archive(
+            &cache.join("Other.ipsw.part"),
+            "24.0",
+            "Staged",
+            &["Macmini9,1"],
+        );
+        archive(&cache.join(".import-x"), "24.0", "Upload", &["Macmini9,1"]);
+        archive(
+            &cache.join(format!("{}.ipsw", "a".repeat(64))),
+            "24.0",
+            "Replaced",
+            &["Macmini9,1"],
+        );
         let store = open(temp.path(), Shelf::new()).unwrap();
         until("the store to take its archives in", || {
-            store.snapshot().images.len() == 2
+            !store.0.lock().saved.devices.is_empty()
         });
+        assert_eq!(store.snapshot().images.len(), 2);
         assert_eq!(
-            files(&cache),
-            ["24A1-Mini.ipsw", "Mini_26.0_25A354_Restore.ipsw"]
+            files(&cache).into_iter().collect::<BTreeSet<_>>(),
+            BTreeSet::from(["24A1-Mini.ipsw".to_owned(), published])
         );
         assert!(!cache.join(".import-x").exists());
         let index = fs::read_to_string(cache.join("index.json")).unwrap();
@@ -2111,26 +2228,87 @@ mod tests {
     }
 
     #[test]
-    fn a_download_no_restore_waits_for_any_longer_is_given_up() {
+    fn only_interested_downloads_publish_after_the_last_progress_callback() {
+        for (keep_waiter, explicit) in [(true, false), (false, true), (false, false)] {
+            let temp = tempfile::tempdir().unwrap();
+            let shelf = Shelf::new();
+            let (done, resume) = shelf.pause_before_return();
+            let store = open(temp.path(), shelf.clone()).unwrap();
+            let Pick::Fetch(wanted) = store.pick(0x8103, 20, false).unwrap() else {
+                panic!("the store holds no image yet");
+            };
+            let first = store.queue(&wanted);
+            let mut second = store.queue(&wanted);
+            done.recv_timeout(Duration::from_secs(5)).unwrap();
+            if explicit {
+                store.download("iPad13,18", None).unwrap();
+            }
+            drop(first);
+            if !keep_waiter {
+                drop(second.take());
+            }
+            resume.send(()).unwrap();
+            until("the download to finish", || {
+                store.snapshot().fetch.is_none()
+            });
+            drop(second);
+            assert_eq!(shelf.fetched(), 1);
+            if explicit || keep_waiter {
+                let Poll::Ready(image) = store.poll(&wanted).unwrap() else {
+                    panic!("the requested archive should be ready");
+                };
+                image.check_unchanged().unwrap();
+                assert_eq!(file_id(image.path()), wanted.id());
+                assert_eq!(builds(&store), ["23A340"]);
+            } else {
+                assert!(store.snapshot().images.is_empty());
+                assert!(!temp.path().join("cache").join(wanted.id()).exists());
+            }
+            store.close();
+        }
+    }
+
+    #[test]
+    fn an_old_waiter_cannot_cancel_a_new_request_for_the_same_archive() {
         let temp = tempfile::tempdir().unwrap();
         let shelf = Shelf::new();
-        shelf.slow.store(true, Ordering::SeqCst);
+        let (done, resume) = shelf.pause_before_return();
         let store = open(temp.path(), shelf.clone()).unwrap();
-        let wanted = match store.pick(0x8103, 20, false).unwrap() {
-            Pick::Fetch(wanted) => wanted,
-            Pick::Held(_) => panic!("the store holds no image yet"),
+        let Pick::Fetch(wanted) = store.pick(0x8103, 20, false).unwrap() else {
+            panic!("the store holds no image yet");
         };
-        let first = store.queue(&wanted);
-        let second = store.queue(&wanted);
-        drop(first);
-        assert!(matches!(store.poll(&wanted), Ok(Poll::Coming(_))));
-        drop(second);
-        assert!(store.poll(&wanted).is_err());
-        assert!(store.snapshot().images.is_empty());
-        store.download("iPad13,18", None).unwrap();
-        drop(store.queue(&wanted));
-        assert!(matches!(store.poll(&wanted), Ok(Poll::Coming(_))));
-        shelf.slow.store(false, Ordering::SeqCst);
+        let old = store.queue(&wanted);
+        done.recv_timeout(Duration::from_secs(5)).unwrap();
+        store.remove(&wanted.id()).unwrap();
+        let new = store.queue(&wanted);
+        drop(old);
+        resume.send(()).unwrap();
+        until("the new request to publish", || !builds(&store).is_empty());
+        assert_eq!(shelf.fetched(), 2);
+        drop(new);
+        assert_eq!(builds(&store), ["23A340"]);
+        store.close();
+    }
+
+    #[test]
+    fn a_rejected_download_is_not_adopted_on_restart() {
+        let temp = tempfile::tempdir().unwrap();
+        let shelf = Shelf::new();
+        *shelf.served_build.lock().unwrap() = Some("AnotherBuild".into());
+        let store = open(temp.path(), shelf).unwrap();
+        let error = store.obtain(0x8103, 20, false, |_, _| Ok(())).unwrap_err();
+        assert!(format!("{error:#}").contains("AnotherBuild"), "{error:#}");
+        assert!(files(&temp.path().join("cache")).is_empty());
+        store.close();
+        drop(store);
+        let mut reopened = None;
+        until("the store to reopen", || {
+            reopened = open(temp.path(), Shelf::new()).ok();
+            reopened.is_some()
+        });
+        let store = reopened.unwrap();
+        store.obtain(0x8103, 20, false, |_, _| Ok(())).unwrap();
+        assert_eq!(builds(&store), ["23A340"]);
         store.close();
     }
 
