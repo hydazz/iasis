@@ -72,7 +72,7 @@ struct ActivityView: View {
                 }
             }
         } else if model.state == nil {
-            ContentUnavailableView("Agent Unavailable", systemImage: "bolt.slash", description: Text("Connecting to the Iasis agent…"))
+            ContentUnavailableView("Agent Unavailable", systemImage: "bolt.slash", description: Text(model.connectionProblem ?? "Connecting to the Iasis agent…"))
         } else {
             ContentUnavailableView("No Recent Activity", systemImage: "clock")
         }
