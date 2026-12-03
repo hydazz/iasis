@@ -16,10 +16,16 @@ struct ContractTests {
             return
         }
         #expect(try members(written(state)) == members(json))
-        let job = try #require(state.jobs.first)
+        var job = try #require(state.jobs.first)
         #expect(job.serial == "TESTDEVICE23")
         #expect(job.result == "Restored")
         #expect(job.followUp == "Set Region Failed")
+        job.run.steps = [job.run.steps[0]]
+        job.run.steps[0].erase = .init(status: .failed)
+        #expect(job.result == "Restored")
+        #expect(job.followUp == "Erase Failed")
+        job.run.steps[0].erase = .init(status: .unconfirmed)
+        #expect(job.followUp == "No Erase Checkpoint Reported")
     }
 
     @Test func everyReplyReadsWhole() throws {
@@ -39,7 +45,7 @@ struct ContractTests {
             .state,
             .watch,
             .plan(hubs: selection),
-            .restore(hubs: selection, latest: true, after: AfterErase(shutdownMacs: true, setup: setup)),
+            .restore(ecids: ["00020000a5150009"], latest: true, after: AfterErase(shutdownMacs: true, setup: setup)),
             .revive(hubs: selection, latest: false),
             .dfu(hubs: selection),
             .reboot(hubs: selection),

@@ -49,7 +49,6 @@ pub const HUB_NAME_MAX: usize = 16;
 pub const BRIGHTNESS_DEFAULT: u8 = 50;
 pub const BRIGHTNESS_MIN: u8 = 10;
 pub const BRIGHTNESS_MAX: u8 = 100;
-pub const RESTORE_ARM_MS: u64 = 20_000;
 pub const HOST_SESSION_MS: u64 = 3000;
 pub const REQUEST_MS: u64 = 15_000;
 
@@ -403,27 +402,32 @@ impl PortStatus {
         }
     }
 
-    /// Allow the host time to identify a new target over USB after the PD probe gets no
-    /// response.
-    pub fn identifying(&self, now: u64, host: bool) -> bool {
-        match self.debug_actions {
-            DebugActions::Pending => true,
-            DebugActions::Silent => {
-                host && self.restore_access == RestoreAccess::Unavailable
-                    && self.observed.is_none_or(|seen| seen.usb == Usb::Absent)
-                    && (now as u32).wrapping_sub(self.attached_ms) < IDENTIFY_MS
-            }
-            DebugActions::Listed(_) => false,
+    fn supports(&self, gesture: Gesture, restore_ready: bool) -> bool {
+        match gesture {
+            Gesture::Dfu => self.offers(PortAction::Dfu),
+            Gesture::Reboot => self.offers(PortAction::Reboot),
+            Gesture::Restore if restore_ready => match self.restore_access {
+                RestoreAccess::EnterDfu => self.offers(PortAction::Dfu),
+                _ => self.restore_target_seen(),
+            },
+            Gesture::Restore => false,
         }
     }
 
-    pub fn operable(&self) -> bool {
-        self.lists(PortAction::Dfu)
-            || self.lists(PortAction::Reboot)
-            || self.restore_access != RestoreAccess::Unavailable
+    /// Capabilities of this attachment persist while a live PD contract changes.
+    pub fn operable(&self, restore_ready: bool) -> bool {
+        Gesture::ALL
+            .into_iter()
+            .any(|g| self.supports(g, restore_ready))
     }
 
-    pub fn light(&self, now: u64, host: bool) -> Light {
+    pub fn mode_request(&self) -> Option<Request> {
+        self.request.filter(|request| {
+            request.action != PortAction::Dfu || !self.observed.is_some_and(|seen| seen.dfu())
+        })
+    }
+
+    pub fn light(&self, now: u64, restore_ready: bool) -> Light {
         let light = |hue, pulse| Light {
             hue,
             pulse,
@@ -439,44 +443,38 @@ impl PortStatus {
             Some(RestorePhase::Preparing | RestorePhase::Running) => {
                 return light(Hue::Purple, true);
             }
-            Some(RestorePhase::Reported) => return light(Hue::Green, false),
             Some(RestorePhase::Failed) => return light(Hue::Red, false),
-            // A missing restore result leaves the LED free to show the target's current USB
-            // mode.
-            Some(RestorePhase::Unconfirmed) | None => {}
+            Some(RestorePhase::Reported | RestorePhase::Unconfirmed) | None => {}
         }
-        if self.fetch.is_some() {
+        if self.fetch.is_some()
+            || self
+                .observed
+                .is_some_and(|seen| seen.usb == Usb::Apple(AppleMode::Restore))
+        {
             return light(Hue::Purple, true);
         }
-        match self.observed.map(|seen| seen.usb) {
-            Some(Usb::Apple(AppleMode::Dfu | AppleMode::KisDfu | AppleMode::Recovery)) => {
-                return light(Hue::Blue, false);
-            }
-            // The host can observe a restore started outside Iasis.
-            Some(Usb::Apple(AppleMode::Restore)) => return light(Hue::Purple, true),
-            _ => {}
-        }
-        match self.request.map(|request| request.action) {
-            Some(PortAction::Reboot) => return light(Hue::Amber, true),
-            Some(_) => return light(Hue::Blue, true),
-            None => {}
-        }
-        match self.state {
-            PortState::WaitingPower => Light {
+        if self.state == PortState::WaitingPower {
+            return Light {
                 hue: Hue::Amber,
                 pulse: false,
                 dim: true,
-            },
-            PortState::Ready | PortState::Contract if !self.identifying(now, host) => light(
-                if self.operable() {
-                    Hue::Green
-                } else {
-                    Hue::White
-                },
-                false,
-            ),
-            _ => light(Hue::Off, false),
+            };
         }
+        if matches!(self.state, PortState::Ready | PortState::Contract) {
+            if matches!(self.attachment_result(), CommandResult::Failed(_)) {
+                return light(Hue::Red, false);
+            }
+            if self
+                .mode_request()
+                .is_some_and(|request| request.pending(now))
+            {
+                return light(Hue::White, true);
+            }
+            if self.operable(restore_ready) {
+                return light(Hue::Green, false);
+            }
+        }
+        light(Hue::White, false)
     }
 
     /// Include a disconnected port while its fault remains latched.
@@ -572,6 +570,10 @@ pub enum Gesture {
     Restore,
 }
 
+impl Gesture {
+    pub const ALL: [Self; 3] = [Self::Dfu, Self::Reboot, Self::Restore];
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct ButtonEvent {
     pub id: u32,
@@ -582,55 +584,12 @@ pub struct ButtonEvent {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct RestoreArm {
+pub struct RestoreSelection {
     pub session: u32,
-    pub id: u32,
-    pub ports: u8,
-    pub generations: [u32; PORT_COUNT],
-    /// Deadline in hub uptime milliseconds.
-    pub expires: u64,
-}
-
-impl RestoreArm {
-    pub fn prepared(&self, status: &Status) -> bool {
-        self.ports != 0 && self.changed(status).is_none()
-    }
-
-    /// Report the first armed attachment that changed or left its restorable mode. PD
-    /// renegotiation alone preserves the arm.
-    pub fn changed(&self, status: &Status) -> Option<Port> {
-        let held = status.held_mask();
-        Port::ALL.into_iter().find(|p| {
-            let i = p.index();
-            let port = &status.ports[i];
-            self.ports & (1 << i) != 0
-                && (held & (1 << i) == 0
-                    || self.generations[i] != port.generation
-                    || !port.in_restorable_mode())
-        })
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub enum RestoreDecision {
-    Confirmed(RestoreArm),
-    /// The button cancelled the erase or the host session ended.
-    Cancelled(RestoreArm),
-    Expired(RestoreArm),
-    /// The target changed or left DFU or recovery before confirmation.
-    Changed {
-        arm: RestoreArm,
-        port: Port,
-    },
-}
-
-impl RestoreDecision {
-    pub fn arm(&self) -> RestoreArm {
-        match *self {
-            Self::Confirmed(arm) | Self::Cancelled(arm) | Self::Expired(arm) => arm,
-            Self::Changed { arm, .. } => arm,
-        }
-    }
+    /// ID of the Restore button event that requested identification.
+    pub request: u32,
+    /// Identified device ECIDs. Zero marks an unused slot.
+    pub ecids: [u64; PORT_COUNT],
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -672,7 +631,7 @@ pub struct HostReport {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum HostControl {
-    Arm(RestoreArm),
+    Identified(RestoreSelection),
     End(u32),
 }
 
@@ -981,7 +940,7 @@ pub struct Status {
     pub available_ports: u8,
     pub supply: Supply,
     pub button: Option<ButtonEvent>,
-    pub restore_decision: Option<RestoreDecision>,
+    pub confirmed_restore: Option<RestoreSelection>,
     pub host: Option<HostSession>,
     pub settings: Settings,
     /// No erased slots remain. Collection waits for idle target ports.
@@ -1013,7 +972,7 @@ impl Status {
     }
 
     pub fn light(&self, port: Port) -> Light {
-        self.ports[port.index()].light(self.uptime_ms, self.host.is_some())
+        self.ports[port.index()].light(self.uptime_ms, self.restore_session().is_some())
     }
 
     pub fn occupied_mask(&self) -> u8 {
@@ -1024,24 +983,19 @@ impl Status {
         mask
     }
 
-    pub fn gesture_mask(&self, gesture: Gesture) -> u8 {
+    /// The attachments that support this action, including those updating a contract.
+    pub fn gesture_targets(&self, gesture: Gesture) -> u8 {
         let mut mask = 0;
         for (i, port) in self.ports.iter().enumerate() {
-            let offered = !port.operating()
-                && match gesture {
-                    Gesture::Dfu => port.offers(PortAction::Dfu),
-                    Gesture::Reboot => port.offers(PortAction::Reboot),
-                    Gesture::Restore => {
-                        self.restore_session().is_some()
-                            && match port.restore_access {
-                                RestoreAccess::EnterDfu => port.offers(PortAction::Dfu),
-                                _ => port.restore_target_seen(),
-                            }
-                    }
-                };
+            let offered =
+                !port.operating() && port.supports(gesture, self.restore_session().is_some());
             mask |= u8::from(offered) << i;
         }
-        mask & self.ready_mask()
+        mask & self.held_mask()
+    }
+
+    pub fn gesture_mask(&self, gesture: Gesture) -> u8 {
+        self.gesture_targets(gesture) & self.ready_mask()
     }
 
     /// Stable powered attachments available for an operation.
@@ -1055,8 +1009,7 @@ impl Status {
         mask
     }
 
-    /// Include powered targets during PD renegotiation and pending commands so an erase arm
-    /// survives both.
+    /// Powered targets, including those currently renegotiating or executing a command.
     pub fn held_mask(&self) -> u8 {
         if self.i2c_root_fault || self.brick_input_fault {
             return 0;
@@ -1270,13 +1223,11 @@ mod tests {
                 ports: 31,
                 generations: [u32::MAX; PORT_COUNT],
             }),
-            restore_decision: Some(RestoreDecision::Confirmed(RestoreArm {
+            confirmed_restore: Some(RestoreSelection {
                 session: u32::MAX,
-                id: u32::MAX,
-                ports: 31,
-                generations: [u32::MAX; PORT_COUNT],
-                expires: u64::MAX,
-            })),
+                request: u32::MAX,
+                ecids: [u64::MAX; PORT_COUNT],
+            }),
             host: Some(HostSession {
                 id: u32::MAX,
                 restore_ready: true,
@@ -1323,61 +1274,6 @@ mod tests {
         };
         let mut buffer = [0; MAX_PACKET];
         assert_eq!(decode(encode(&report, &mut buffer).unwrap()), Ok(report));
-    }
-
-    #[test]
-    fn an_arm_holds_through_a_renegotiation_and_ends_with_its_attachment() {
-        let mut status = Status::default();
-        let port = &mut status.ports[2];
-        port.state = PortState::Contract;
-        port.generation = 13;
-        port.restore_access = RestoreAccess::InDfu;
-        port.ecid = Some(42);
-        port.observed = Some(Observed {
-            usb: Usb::Apple(AppleMode::Dfu),
-            ecid: Some(42),
-        });
-        let arm = RestoreArm {
-            session: 7,
-            id: 1,
-            ports: 1 << 2,
-            generations: [0, 0, 13, 0, 0],
-            expires: 20_000,
-        };
-        assert!(arm.prepared(&status));
-        // A target can renegotiate PD shortly after entering DFU. Its erase arm still
-        // applies.
-        status.ports[2].pd_transition = true;
-        status.ports[2].state = PortState::Ready;
-        status.ports[2].command_result = CommandResult::Pending;
-        assert_eq!(status.ready_mask() & (1 << 2), 0);
-        assert!(arm.prepared(&status));
-        let mut moved = status;
-        moved.ports[2].generation = 14;
-        // The power pin can pulse without a fault.
-        status.ports[2].faults = Some(PortFaults {
-            power: true,
-            cc: false,
-        });
-        assert!(arm.prepared(&status));
-        let mut fault = status;
-        fault.ports[2].error = Some(PortError::Voltage);
-        let mut cc_fault = status;
-        cc_fault.ports[2].faults = Some(PortFaults {
-            power: false,
-            cc: true,
-        });
-        let mut gone = status;
-        gone.ports[2].state = PortState::Discharging;
-        let mut left = status;
-        left.ports[2].observed = Some(Observed {
-            usb: Usb::Apple(AppleMode::Booted),
-            ecid: Some(42),
-        });
-        for changed in [moved, fault, cc_fault, gone, left] {
-            assert!(!arm.prepared(&changed));
-            assert_eq!(arm.changed(&changed), Some(Port::ALL[2]));
-        }
     }
 
     #[test]

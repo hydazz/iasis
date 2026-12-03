@@ -218,15 +218,20 @@ struct DeviceActions: Equatable {
     var dfu: [AgentRequest] = []
     var restart: [AgentRequest] = []
     var advanceSetup: [RestoreSelection] = []
-    var restore: RestoreConfirmation?
+    var restore: [RestoreSelection]?
 
     init() {}
 
     init(_ rows: [Device], setup: SetupOptions) {
         let devices = rows.filter(\.isPresent)
         guard !devices.isEmpty, devices.allSatisfy(\.port.occupied) else { return }
-        if let hubs = devices.selections, devices.allSatisfy(\.port.reboot) {
-            restart = [.reboot(hubs: hubs)]
+        if let hubs = devices.selections {
+            if devices.allSatisfy(\.port.restore) {
+                restore = hubs
+            }
+            if devices.allSatisfy(\.port.reboot) {
+                restart = [.reboot(hubs: hubs)]
+            }
         }
         let enteringDfu = devices.filter { $0.port.mode != .dfu && $0.port.mode != .kisDfu }
         if !enteringDfu.isEmpty, enteringDfu.allSatisfy(\.port.dfu), let hubs = enteringDfu.selections {
@@ -238,88 +243,45 @@ struct DeviceActions: Equatable {
                 device.port.advanceSetup?.contains(where: setup.steps.contains) == true
             }.selections ?? []
         }
-        restore = RestoreConfirmation(devices)
     }
 }
 
-struct RestoreConfirmation: Equatable {
+struct RestoreConfirmation {
     struct Choice: Equatable, Identifiable {
         let title: String
         let latest: Bool
-
-        var id: String {
-            title
+        var id: Bool {
+            latest
         }
     }
 
-    let devices: [Device]
-    let hubs: [RestoreSelection]
-    var planned: [AgentState.Planned] = []
+    let planned: [AgentState.Planned]
+    var deviceName: String?
 
-    init?(_ devices: [Device]) {
-        guard !devices.isEmpty,
-              devices.allSatisfy({ $0.port.occupied && $0.port.restore }),
-              let hubs = devices.selections
-        else { return nil }
-        self.devices = devices
-        self.hubs = hubs
+    var ecids: [String] {
+        planned.map(\.ecid)
     }
 
     var title: String {
-        let subject = devices.count == 1 ? devices[0].shortName : "\(devices.count) Devices"
-        return blocked ? "Cannot Restore \(subject)" : "Restore \(subject)?"
+        guard let first = planned.first else { return "No Devices Identified" }
+        let subject = planned.count == 1 ? "“\(deviceName ?? first.ecid)”" : "\(planned.count) devices"
+        return "Restore \(subject) to factory settings?"
     }
 
     var message: String {
-        let summary = blocked
-            ? "Iasis needs a compatible image for each selected device."
-            : "Restoring erases all data on \(devices.count == 1 ? "this device" : "these devices") and reinstalls the system software."
-        return ([summary, ""] + devices.map(line)).joined(separator: "\n")
+        guard !planned.isEmpty else { return "Check the devices and their connections, then try again." }
+        return "This erases all data and can't be undone."
     }
 
     var choices: [Choice] {
-        guard !blocked else { return [] }
-        let newer = devices.compactMap(offer).filter { $0.newer != nil }
-        guard !newer.isEmpty else {
+        guard !planned.isEmpty else { return [] }
+        guard planned.contains(where: { $0.offer?.newer != nil }) else {
             return [Choice(title: "Restore", latest: false)]
         }
-        let latest = Set(newer.compactMap(\.latest?.title))
-        let held = Set(newer.compactMap(\.held?.title))
         return [
-            Choice(
-                title: latest.count == 1 ? "Download \(latest.first ?? "") and Restore" : "Download Latest and Restore",
-                latest: true
-            ),
-            Choice(
-                title: held.count == 1 ? "Restore with \(held.first ?? "")" : "Restore with Local Images",
-                latest: false
-            ),
+            Choice(title: "Restore with Latest Signed Releases", latest: true),
+            Choice(title: "Prefer Local Images and Restore", latest: false),
         ]
-    }
-
-    private func offer(for device: Device) -> AgentState.Offer? {
-        planned.first { $0.hub == device.serial && $0.port == device.port.number }?.offer
-    }
-
-    private var blocked: Bool {
-        devices.compactMap(offer).contains { $0.held == nil && $0.latest == nil }
-    }
-
-    private func line(for device: Device) -> String {
-        let place = "\(device.hubTitle), Port \(device.port.number): \(device.name)"
-        // The agent can identify an unknown model after entering DFU.
-        guard let offer = offer(for: device) else { return place }
-        let size = { (release: AgentState.Release) in release.bytes.formatted(.byteCount(style: .file)) }
-        switch (offer.held, offer.latest) {
-        case let (held?, latest?) where offer.newer != nil:
-            return "\(place) · \(held.title) on this Mac, \(latest.title) available (\(size(latest)))"
-        case let (held?, latest):
-            return "\(place) · \(held.title)\(latest == nil ? ", newer releases not checked" : "")"
-        case let (nil, latest?):
-            return "\(place) · \(latest.title), \(size(latest)) to download"
-        case (nil, nil):
-            return "\(place) · \(offer.problem ?? "No compatible image available")"
-        }
     }
 }
 
