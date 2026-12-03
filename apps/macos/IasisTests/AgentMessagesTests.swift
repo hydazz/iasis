@@ -41,6 +41,7 @@ struct AgentMessagesTests {
     @Test func theOtherRepliesDecode() throws {
         #expect(try Fixtures.decode(#""ok""#) == .ok)
         #expect(try Fixtures.decode(#"{"error":"no such hub"}"#) == .error("no such hub"))
+        #expect(throws: DecodingError.self) { try Fixtures.decode(#""unknown""#) }
         let catalog = #"{"catalog":[{"identifier":"iPad13,18","name":"iPad (10th generation)","hardware":[[32816,30]]}]}"#
         #expect(try Fixtures.decode(catalog) == .catalog([.init(identifier: "iPad13,18", name: "iPad (10th generation)")]))
         let releases = #"{"releases":[{"os":"macOS","version":"26.6","build":"25G80","bytes":3}]}"#

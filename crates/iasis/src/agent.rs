@@ -1,7 +1,7 @@
 //! Host service for hub sessions, restore jobs and the local client socket.
 
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashSet, VecDeque},
     io::Read,
     sync::{
         Arc, Mutex,
@@ -14,8 +14,8 @@ use std::{
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine;
 use iasis_api::{
-    AfterErase, Diagnostics, FirmwareUpdate, HubView, Operation, Planned, Reply, Request,
-    Selection, SetupOptions, State, Target,
+    AfterErase, Diagnostics, FirmwareUpdate, HubView, JobRecord, Operation, Planned, Reply,
+    Request, Selection, SetupOptions, State, Target,
 };
 use iasis_protocol::{CommandResult, Port, PortAction, PortMask};
 use nusb::DeviceInfo;
@@ -121,10 +121,68 @@ pub struct Agent {
     hubs: Mutex<BTreeMap<u64, Arc<Attendance>>>,
     /// Serialize device reservations with admission to a hub firmware update.
     updating: Mutex<HashSet<u64>>,
-
+    jobs: Mutex<Jobs>,
     inventory: Arc<Inventory>,
     /// Wake clients and workers when their snapshot may have changed.
     changes: Arc<Watch>,
+}
+
+const RECENT_JOBS: usize = 64;
+
+#[derive(Default)]
+struct Jobs {
+    last: u64,
+    entries: VecDeque<(u64, PortWork)>,
+}
+
+impl Jobs {
+    fn register(&mut self, run: PortWork) -> u64 {
+        self.prune();
+        self.last += 1;
+        self.entries.push_back((self.last, run));
+        self.last
+    }
+
+    fn prune(&mut self) {
+        if let Some(&(oldest, _)) = self
+            .entries
+            .iter()
+            .rev()
+            .filter(|(_, run)| !run.busy())
+            .nth(RECENT_JOBS - 1)
+        {
+            self.entries.retain(|(id, run)| *id >= oldest || run.busy());
+        }
+    }
+
+    fn snapshot(
+        &mut self,
+        identity: impl Fn(u64) -> (Option<String>, Option<String>),
+    ) -> Vec<JobRecord> {
+        self.prune();
+        self.entries
+            .iter()
+            .map(|(id, work)| {
+                let run = work.snapshot();
+                let (device, serial) = run.device_ecid().map(&identity).unwrap_or_default();
+                JobRecord {
+                    id: *id,
+                    hub: format!("{:016x}", work.hub),
+                    port: work.port,
+                    device,
+                    serial,
+                    run,
+                }
+            })
+            .collect()
+    }
+}
+
+fn job_reply(result: Result<Vec<u64>>) -> Reply {
+    match result {
+        Ok(ids) => Reply::Jobs(ids),
+        Err(error) => Reply::Error(format!("{error:#}")),
+    }
 }
 
 fn available(updating: &HashSet<u64>, serial: u64) -> Result<()> {
@@ -292,6 +350,7 @@ impl Agent {
             supervision,
             hubs: Mutex::default(),
             updating: Mutex::default(),
+            jobs: Mutex::default(),
             sharing: crate::sharing::Sharing::open(
                 home.state.join("usb-sharing.json"),
                 changes.clone(),
@@ -345,7 +404,11 @@ impl Agent {
                     }
                 })
                 .collect(),
-            submitted: Vec::new(),
+            jobs: self
+                .jobs
+                .lock()
+                .unwrap()
+                .snapshot(|id| (self.models.name(id, &self.store), self.models.serial(id))),
             images: self.store.snapshot(),
             sharing: self.sharing.state(),
             supervision: self.supervision.state(),
@@ -448,11 +511,7 @@ impl Agent {
         Ok(())
     }
 
-    fn advance_setup(
-        &self,
-        selections: &[Selection],
-        setup: &SetupOptions,
-    ) -> Result<Vec<PortWork>> {
+    fn advance_setup(&self, selections: &[Selection], setup: &SetupOptions) -> Result<Vec<u64>> {
         ensure!(!selections.is_empty(), "no ports selected");
         let mut named = HashSet::new();
         let mut asked = Vec::new();
@@ -479,7 +538,7 @@ impl Agent {
             if let Err(error) = self.start_setup(group, target, &run) {
                 run.fail(&error);
             }
-            submitted.push(run);
+            submitted.push(self.jobs.lock().unwrap().register(run));
         }
         self.changes.changed();
         Ok(submitted)
@@ -628,7 +687,7 @@ impl Agent {
         latest: bool,
         operation: Operation,
         after: AfterErase,
-    ) -> Result<Vec<PortWork>> {
+    ) -> Result<Vec<u64>> {
         ensure!(!selections.is_empty(), "no ports selected");
         let mut checked = Vec::new();
         for selection in selections {
@@ -663,7 +722,7 @@ impl Agent {
         hubs: Vec<(Arc<Attendance>, Vec<Target>)>,
         ask: job::Ask,
         gate: Option<Vec<job::Ticket>>,
-    ) -> Result<Vec<PortWork>> {
+    ) -> Result<Vec<u64>> {
         let updating = self.updating.lock().unwrap();
         for (hub, _) in &hubs {
             available(&updating, hub.work.hub)?;
@@ -698,7 +757,7 @@ impl Agent {
         let mut all = Vec::new();
         for (hub, target, work) in reserved {
             *hub.notice.lock().unwrap() = None;
-            all.push(work.clone());
+            all.push(self.jobs.lock().unwrap().register(work.clone()));
             let ticket = tickets.as_mut().and_then(Iterator::next);
             job::spawn(host.clone(), hub, target, ask.clone(), work, ticket);
         }
@@ -789,12 +848,7 @@ impl Agent {
         result
     }
 
-    fn handle(
-        &self,
-        request: Request,
-        submitted: &mut Vec<PortWork>,
-        payload: &mut dyn Read,
-    ) -> Reply {
+    fn handle(&self, request: Request, payload: &mut dyn Read) -> Reply {
         let result = match request {
             Request::State | Request::Watch => {
                 return Reply::State(Box::new(self.state()));
@@ -821,17 +875,20 @@ impl Agent {
                 hubs,
                 latest,
                 after,
-            } => self
-                .restore(&hubs, latest, Operation::Restore, after)
-                .map(|work| *submitted = work),
-            Request::Revive { hubs, latest } => self
-                .restore(&hubs, latest, Operation::Revive, AfterErase::default())
-                .map(|work| *submitted = work),
+            } => return job_reply(self.restore(&hubs, latest, Operation::Restore, after)),
+            Request::Revive { hubs, latest } => {
+                return job_reply(self.restore(
+                    &hubs,
+                    latest,
+                    Operation::Revive,
+                    AfterErase::default(),
+                ));
+            }
             Request::Dfu { hubs } => self.signal(&hubs, PortAction::Dfu),
             Request::Reboot { hubs } => self.signal(&hubs, PortAction::Reboot),
-            Request::AdvanceSetup { hubs, setup } => self
-                .advance_setup(&hubs, &setup)
-                .map(|work| *submitted = work),
+            Request::AdvanceSetup { hubs, setup } => {
+                return job_reply(self.advance_setup(&hubs, &setup));
+            }
             Request::Power { hub, port, on } => self.command(
                 &hub,
                 port,
@@ -1314,7 +1371,7 @@ mod socket {
                         let _ = converse(
                             stream,
                             &agent.changes,
-                            |request, submitted, payload| agent.handle(request, submitted, payload),
+                            |request, payload| agent.handle(request, payload),
                             || agent.state(),
                         );
                     });
@@ -1347,11 +1404,10 @@ mod socket {
     fn converse(
         mut stream: UnixStream,
         changes: &Watch,
-        mut handle: impl FnMut(Request, &mut Vec<PortWork>, &mut dyn Read) -> Reply,
+        mut handle: impl FnMut(Request, &mut dyn Read) -> Reply,
         state: impl Fn() -> State + Sync,
     ) -> Result<()> {
         let mut reader = BufReader::new(stream.try_clone()?);
-        let mut submitted = Vec::new();
         // A request line can carry a password.
         let mut line = Zeroizing::new(String::new());
         loop {
@@ -1363,7 +1419,7 @@ mod socket {
                 Ok(Request::Watch) => break,
                 Ok(request) => {
                     let mut payload = (&mut reader).take(request.payload());
-                    let reply = handle(request, &mut submitted, &mut payload);
+                    let reply = handle(request, &mut payload);
                     send(&mut stream, &reply)?;
                     // An unread payload has no delimiter separating it from the next request.
                     if payload.limit() > 0 {
@@ -1380,7 +1436,7 @@ mod socket {
         let gone = AtomicBool::new(false);
         thread::scope(|scope| {
             let writer = scope.spawn(|| {
-                let result = watch(&mut stream, &submitted, changes, &gone, &state);
+                let result = watch(&mut stream, changes, &gone, &state);
                 let _ = stream.shutdown(Shutdown::Both);
                 result
             });
@@ -1392,10 +1448,9 @@ mod socket {
         })
     }
 
-    /// Stream changes until the client disconnects or all its submitted jobs finish.
+    /// Stream changes until the client disconnects.
     fn watch(
         stream: &mut UnixStream,
-        submitted: &[PortWork],
         changes: &Watch,
         gone: &AtomicBool,
         mut snapshot: impl FnMut() -> State,
@@ -1403,23 +1458,11 @@ mod socket {
         let mut last = Vec::new();
         let mut seen = changes.count();
         while !gone.load(Ordering::Relaxed) {
-            let mut state = snapshot();
-            state.submitted = submitted
-                .iter()
-                .map(|work| {
-                    let run = work.snapshot();
-                    run.finished().then_some(run)
-                })
-                .collect();
-            let finished = !submitted.is_empty() && state.submitted.iter().all(Option::is_some);
-            let frame = serde_json::to_vec(&Reply::State(Box::new(state)))?;
+            let frame = serde_json::to_vec(&Reply::State(Box::new(snapshot())))?;
             if frame != last {
                 stream.write_all(&frame)?;
                 stream.write_all(b"\n")?;
                 last = frame;
-            }
-            if finished {
-                break;
             }
             seen = changes.wait(seen, None);
         }
@@ -1555,7 +1598,7 @@ mod socket {
             converse(
                 server,
                 &Watch::default(),
-                |request, _, payload| {
+                |request, payload| {
                     assert_eq!(request.payload(), 8);
                     let mut bytes = Vec::new();
                     payload.read_to_end(&mut bytes).unwrap();
@@ -1579,64 +1622,79 @@ mod socket {
     }
 
     #[test]
-    fn watch_delivers_the_submitted_result_after_the_hub_disappears() {
-        use crate::restore::Operation;
-        use iasis_api::StepState;
-        let (mut server, reader) = UnixStream::pair().unwrap();
-        let hub = Arc::new(Attendance::new(1, Arc::default()));
-        let selection = [(
-            hub.clone(),
-            vec![Target {
-                port: Port::ALL[0],
-                generation: 7,
+    fn a_new_connection_can_follow_a_job_after_the_submitter_and_hub_leave() {
+        let changes = Arc::new(Watch::default());
+        let jobs = Mutex::new(Jobs::default());
+        let models = Models::default();
+        let run = Run::restore(
+            4,
+            Target {
+                port: Port::ALL[2],
+                generation: 3,
                 ecid: None,
-            }],
-        )];
-        let make_run = |_: &Attendance, target| {
-            Run::restore(1, target, None, Operation::Restore, None, Arc::default())
-        };
-        let submitted = [reserve(&selection, make_run).unwrap().remove(0).2];
-        let mut frame = 0;
-        let (changes, gone) = (Watch::default(), AtomicBool::new(false));
-        watch(&mut server, &submitted, &changes, &gone, || {
-            let mut state = State::default();
-            frame += 1;
-            changes.changed();
-            match frame {
-                1 => state.hubs.push(HubView::unreadable(
-                    "0000000000000001".into(),
-                    "connecting".into(),
-                )),
-                2 => {}
-                3 => {
-                    submitted[0].stop(StepState::Failed, "Device disconnected".into());
-                    let next = reserve(&selection, make_run).unwrap();
-                    next[0].2.start();
-                    next[0].2.complete();
-                }
-                _ => panic!("watch continued past the terminal result"),
-            }
-            state
-        })
-        .unwrap();
-        drop(server);
-        let mut client = Client {
-            reader: BufReader::new(reader),
-        };
-        let mut receive = || match client.receive().unwrap() {
-            Reply::State(state) => state,
-            _ => panic!("expected a watch frame"),
-        };
-        let present = receive();
-        assert_eq!(present.hubs.len(), 1);
-        assert_eq!(present.submitted, [None]);
-        let absent = receive();
-        assert!(absent.hubs.is_empty());
-        assert_eq!(absent.submitted, [None]);
-        let finished = receive();
-        assert!(finished.hubs.is_empty());
-        assert_eq!(finished.submitted, [Some(submitted[0].snapshot())]);
-        assert_eq!(submitted[0].snapshot().steps[0].state, StepState::Failed);
+            },
+            Some(1),
+            Operation::Revive,
+            None,
+            changes.clone(),
+        );
+        thread::scope(|scope| {
+            let (server, socket) = UnixStream::pair().unwrap();
+            let service = scope.spawn(|| {
+                converse(
+                    server,
+                    &changes,
+                    |_, _| Reply::Jobs(vec![jobs.lock().unwrap().register(run.clone())]),
+                    State::default,
+                )
+            });
+            let mut client = Client {
+                reader: BufReader::new(socket),
+            };
+            let reply = client
+                .ask(&Request::Revive {
+                    hubs: vec![],
+                    latest: false,
+                })
+                .unwrap();
+            let Reply::Jobs(ids) = reply else {
+                panic!("missing job IDs")
+            };
+            drop(client);
+            service.join().unwrap().unwrap();
+            models.remember_serial(42, "ORIGINAL");
+            models.remember_serial(43, "REPLACEMENT");
+            run.start();
+            run.identify(42);
+            run.complete();
+            let (server, socket) = UnixStream::pair().unwrap();
+            scope.spawn(|| {
+                converse(
+                    server,
+                    &changes,
+                    |_, _| Reply::Ok,
+                    || State {
+                        jobs: jobs
+                            .lock()
+                            .unwrap()
+                            .snapshot(|id| (None, models.serial(id))),
+                        ..State::default()
+                    },
+                )
+                .unwrap()
+            });
+            let mut viewer = Client {
+                reader: BufReader::new(socket),
+            };
+            let Reply::State(state) = viewer.ask(&Request::Watch).unwrap() else {
+                panic!("missing snapshot")
+            };
+            assert!(state.hubs.is_empty());
+            assert_eq!(state.jobs[0].id, ids[0]);
+            assert_eq!(state.jobs[0].run.ecid.as_deref(), Some("000000000000002a"));
+            assert_eq!(state.jobs[0].serial.as_deref(), Some("ORIGINAL"));
+            assert!(state.jobs[0].run.succeeded());
+        });
     }
 
     #[test]
@@ -1647,7 +1705,7 @@ mod socket {
         let serving = {
             let changes = changes.clone();
             thread::spawn(move || {
-                let result = converse(server, &changes, |_, _, _| Reply::Ok, State::default);
+                let result = converse(server, &changes, |_, _| Reply::Ok, State::default);
                 let _ = ended.send(());
                 result
             })
@@ -1692,6 +1750,40 @@ mod tests {
         status.ports[0].debug_actions =
             iasis_protocol::DebugActions::Listed([0x0106, 0x0606, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         status
+    }
+
+    #[test]
+    fn retained_results_are_bounded_and_active_jobs_survive_eviction() {
+        let mut jobs = Jobs::default();
+        let run = || {
+            Run::restore(
+                1,
+                Target {
+                    port: Port::ALL[0],
+                    generation: 2,
+                    ecid: Some(11),
+                },
+                Some(1),
+                Operation::Revive,
+                None,
+                Arc::default(),
+            )
+        };
+        let active = run();
+        let active_id = jobs.register(active.clone());
+        for _ in 0..RECENT_JOBS + 5 {
+            let r = run();
+            jobs.register(r.clone());
+            r.start();
+            r.complete();
+        }
+        let snapshot = jobs.snapshot(|_| (None, None));
+        assert_eq!(snapshot.len(), RECENT_JOBS + 1);
+        assert_eq!(snapshot[0].id, active_id);
+        assert_eq!(snapshot[1].id, 7);
+        active.start();
+        active.complete();
+        assert!(jobs.snapshot(|_| (None, None))[0].run.finished());
     }
 
     #[test]
