@@ -120,7 +120,7 @@ pub struct Agent {
     engine: RestoreEngine,
     hubs: Mutex<BTreeMap<u64, Arc<Attendance>>>,
     /// Serialize device reservations with admission to a hub firmware update.
-    updating: Mutex<HashSet<u64>>,
+    updating: Mutex<FirmwareUpdates>,
     jobs: Mutex<Jobs>,
     inventory: Arc<Inventory>,
     /// Wake clients and workers when their snapshot may have changed.
@@ -196,19 +196,22 @@ fn job_reply(result: Result<Vec<u64>>) -> Reply {
     }
 }
 
-fn available(updating: &HashSet<u64>, serial: u64) -> Result<()> {
+/// Hub serials and the device ECIDs disconnected by each firmware update.
+type FirmwareUpdates = BTreeMap<u64, Vec<u64>>;
+
+fn available(updating: &FirmwareUpdates, serial: u64) -> Result<()> {
     ensure!(
-        !updating.contains(&serial),
+        !updating.contains_key(&serial),
         "Hub {serial:016x} is busy updating IasisOS"
     );
     Ok(())
 }
 
 fn begin_update(
-    updating: &mut HashSet<u64>,
+    updating: &mut FirmwareUpdates,
     serial: u64,
     hub: Option<&Attendance>,
-    link: Option<&Link>,
+    sample: Option<(iasis_protocol::Status, crate::topology::Snapshot)>,
 ) -> Result<()> {
     available(updating, serial)?;
     let working = hub.is_some_and(|hub| {
@@ -218,11 +221,19 @@ fn begin_update(
             .unwrap()
             .iter()
             .any(job::PortSlot::busy)
-    }) || link
-        .and_then(Link::status)
-        .is_some_and(|s| s.ports.iter().any(|p| p.operating()));
+    }) || sample
+        .as_ref()
+        .is_some_and(|(status, _)| status.ports.iter().any(|p| p.operating()));
     ensure!(!working, "Hub {serial:016x} is busy with device work");
-    updating.insert(serial);
+    let ecids = sample
+        .map(|(status, snapshot)| {
+            Port::ALL
+                .into_iter()
+                .filter_map(|port| device_ecid(&snapshot, port, status.ports[port.index()].ecid))
+                .collect()
+        })
+        .unwrap_or_default();
+    updating.insert(serial, ecids);
     Ok(())
 }
 
@@ -261,11 +272,37 @@ fn unique_devices<T>(mut devices: Vec<T>, ecid: impl Fn(&T) -> u64) -> Vec<T> {
     devices
 }
 
-fn confirmed_ports<T>(confirmed: &[u64], ports: Vec<(u64, T)>) -> Vec<(u64, T)> {
-    unique_devices(ports, |(ecid, _)| *ecid)
+fn device_ecid(
+    snapshot: &crate::topology::Snapshot,
+    port: Port,
+    known: Option<u64>,
+) -> Option<u64> {
+    if snapshot
+        .target(port)
+        .is_some_and(crate::topology::UsbDevice::is_host)
+    {
+        return None;
+    }
+    crate::host::observe(snapshot, port).identity(known)
+}
+
+fn confirmed_ports<T>(
+    confirmed: &[u64],
+    ports: Vec<(u64, T)>,
+    updating: &FirmwareUpdates,
+) -> Result<Vec<(u64, T)>> {
+    let found: Vec<_> = unique_devices(ports, |(ecid, _)| *ecid)
         .into_iter()
         .filter(|(ecid, _)| confirmed.contains(ecid))
-        .collect()
+        .collect();
+    if found.is_empty()
+        && let Some((&serial, _)) = updating
+            .iter()
+            .find(|(_, ecids)| ecids.iter().any(|ecid| confirmed.contains(ecid)))
+    {
+        available(updating, serial)?;
+    }
+    Ok(found)
 }
 
 fn missing_identities(
@@ -860,29 +897,23 @@ impl Agent {
         }
         let hubs: Vec<_> = self.hubs.lock().unwrap().values().cloned().collect();
         let mut ports = Vec::new();
+        // An identity probe can interrupt a native worker. Reserve the selected devices
+        // against updates and other jobs before releasing the lock used for probing.
+        let updating = self.updating.lock().unwrap();
         for hub in hubs {
+            if updating.contains_key(&hub.work.hub) {
+                continue;
+            }
             let Some(link) = hub.link() else { continue };
             let Ok((status, mut snapshot)) = link.observe() else {
                 continue;
             };
-            {
-                // A USB identity probe can interrupt a native worker. Keep new jobs out
-                // of the probed ports until their descriptors have been read.
-                let updating = self.updating.lock().unwrap();
-                if !updating.contains(&hub.work.hub) {
-                    let missing =
-                        missing_identities(&snapshot, &status, &hub.work.ports.lock().unwrap());
-                    if missing != 0 {
-                        snapshot.query_port_identities(missing);
-                    }
-                }
+            let missing = missing_identities(&snapshot, &status, &hub.work.ports.lock().unwrap());
+            if missing != 0 {
+                snapshot.query_port_identities(missing);
             }
             for port in Port::ALL {
-                if !snapshot
-                    .target(port)
-                    .is_some_and(crate::topology::UsbDevice::is_host)
-                    && let Some(ecid) = crate::host::observe(&snapshot, port).identity(None)
-                {
+                if let Some(ecid) = device_ecid(&snapshot, port, None) {
                     ports.push((
                         ecid,
                         (
@@ -897,7 +928,6 @@ impl Agent {
                 }
             }
         }
-        let updating = self.updating.lock().unwrap();
         let ask = job::Ask {
             operation: Operation::Restore,
             latest,
@@ -905,7 +935,7 @@ impl Agent {
         };
         let mut submitted = Vec::new();
         let mut refused = Vec::new();
-        for (_, (hub, target)) in confirmed_ports(ecids, ports) {
+        for (_, (hub, target)) in confirmed_ports(ecids, ports, &updating)? {
             match self.start_jobs(&updating, &[(hub, vec![target])], &ask) {
                 Ok(ids) => submitted.extend(ids),
                 Err(error) => refused.push(format!("Port {}: {error:#}", target.port.number())),
@@ -921,7 +951,7 @@ impl Agent {
 
     fn start_jobs(
         &self,
-        updating: &HashSet<u64>,
+        updating: &FirmwareUpdates,
         hubs: &[(Arc<Attendance>, Vec<Target>)],
         ask: &job::Ask,
     ) -> Result<Vec<u64>> {
@@ -986,8 +1016,12 @@ impl Agent {
             .filter(|link| link.alive());
         {
             let mut updating = self.updating.lock().unwrap();
-            available(&updating, serial)?;
-            begin_update(&mut updating, serial, hub.as_deref(), link.as_deref())?;
+            begin_update(
+                &mut updating,
+                serial,
+                hub.as_deref(),
+                link.as_ref().and_then(|link| link.sample()),
+            )?;
         }
         let result = (|| {
             // A live session already owns the USB claim. A hub in the boot ROM needs no reboot
@@ -1983,7 +2017,9 @@ mod tests {
                     .filter(|(_, id)| **id != 0)
                     .map(|(port, id)| (*id, port + 1))
                     .collect(),
+                &FirmwareUpdates::default(),
             )
+            .unwrap()
         };
         let five = vec![(1, 1), (2, 2), (3, 3), (4, 4), (5, 5)];
         assert_eq!(present(&confirmed), five);
@@ -2029,7 +2065,7 @@ mod tests {
     #[test]
     fn firmware_and_device_work_exclude_each_other_on_the_same_hub() {
         let hub = Attendance::new(3, Arc::default());
-        let mut updating = HashSet::new();
+        let mut updating = FirmwareUpdates::default();
         let run = Run::identification(
             3,
             Target {
@@ -2044,8 +2080,32 @@ mod tests {
         assert!(begin_update(&mut updating, 3, Some(&hub), None).is_err());
         run.start();
         run.complete();
-        begin_update(&mut updating, 3, Some(&hub), None).unwrap();
+        let mut status = Status::default();
+        status.ports[1].ecid = Some(44);
+        let mut snapshot = crate::dfu::tests::snapshot();
+        for (index, mode, ecid) in [
+            (0, iasis_protocol::AppleMode::Dfu, 42),
+            (1, iasis_protocol::AppleMode::PortDfu, 45),
+        ] {
+            let port = &mut snapshot.ports[index];
+            let mut device = crate::dfu::tests::apple(mode, 0x1227, Some(ecid));
+            device.topology = port.usb2.clone();
+            port.devices.push(device);
+        }
+        let sample = (status, snapshot);
+        begin_update(&mut updating, 3, Some(&hub), Some(sample)).unwrap();
         assert!(available(&updating, 3).is_err());
+        let confirm =
+            |ecids: &[u64], present: Vec<(u64, u64)>| confirmed_ports(ecids, present, &updating);
+        assert_eq!(
+            confirm(&[42], vec![]).unwrap_err().to_string(),
+            "Hub 0000000000000003 is busy updating IasisOS"
+        );
+        assert!(confirm(&[43], vec![]).unwrap().is_empty());
+        assert!(confirm(&[44], vec![]).is_err());
+        assert!(confirm(&[45], vec![]).unwrap().is_empty());
+        assert_eq!(confirm(&[42, 43], vec![(43, 4)]).unwrap(), [(43, 4)]);
+        assert_eq!(confirm(&[42], vec![(42, 4)]).unwrap(), [(42, 4)]);
         assert!(begin_update(&mut updating, 3, Some(&hub), None).is_err());
         assert!(available(&updating, 4).is_ok());
         updating.remove(&3);
@@ -2105,7 +2165,7 @@ mod tests {
                 .is_err()
         );
         let second = hub.work.reserve_command(other).unwrap();
-        let mut updating = HashSet::new();
+        let mut updating = FirmwareUpdates::default();
         assert!(begin_update(&mut updating, 3, Some(&hub), None).is_err());
         drop(command);
         assert!(
