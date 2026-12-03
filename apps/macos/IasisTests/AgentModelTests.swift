@@ -1,6 +1,7 @@
 import Foundation
 @testable import Iasis
 import ServiceManagement
+import Sparkle
 import SwiftUI
 import Testing
 
@@ -109,28 +110,72 @@ struct AgentModelTests {
         try await waitUntil { model.state?.devices[1].name == "iPhone" }
     }
 
-    @Test func anAgentOfAnotherVersionIsRestartedOnce() async throws {
-        var state = try Fixtures.state
-        state.version = "0.0.1"
-        let agent = FakeAgent(reports: [state])
-        let restarts = Restarts()
-        let model = AgentModel(agent: agent) { await restarts.count() }
-        model.start()
-        try await waitUntil { await restarts.total == 1 }
-        #expect(model.state == nil)
-        await agent.publish(state)
-        try await waitUntil { model.state != nil }
-        #expect(await restarts.total == 1)
-    }
-
-    @Test func anAgentWhoseStateCannotBeReadIsRestarted() async throws {
+    @Test func aVerifiedObsoleteAgentIsReplacedOnce() async throws {
         let agent = FakeAgent(reports: [])
         let restarts = Restarts()
         let model = AgentModel(agent: agent) { await restarts.count() }
         model.start()
-        await agent.fail(with: DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "another build's state")))
+        await agent.fail(with: AgentError.obsolete)
         try await waitUntil { await restarts.total == 1 }
         #expect(model.state == nil)
+        #expect(model.connectionProblem == AgentError.obsolete.localizedDescription)
+    }
+
+    @Test func aMalformedStateShowsItsErrorAndLeavesTheAgentRunning() async throws {
+        let agent = FakeAgent(reports: [])
+        let restarts = Restarts()
+        let model = AgentModel(agent: agent) { await restarts.count() }
+        model.start()
+        await agent.fail(with: DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "malformed step")))
+        try await waitUntil { model.connectionProblem?.contains("malformed step") == true }
+        #expect(await restarts.total == 0)
+        #expect(model.state == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func interruptingActiveWorkForAnUpdateRequiresConfirmationEvenWhenTheHubIsGone(flashingHub: Bool) async throws {
+        var state = try Fixtures.state
+        state.hubs = []
+        let serial = "a0000000a5150010"
+        if flashingHub {
+            state.updatingHubs = [serial]
+        } else {
+            state.jobs = [.init(id: 1, hub: serial, port: 2, run: .init(steps: [.init(kind: .identify, state: .active)]))]
+        }
+        let agent = FakeAgent(reports: [state])
+        let model = AgentModel(agent: agent)
+        let delegate = AppDelegate()
+        let environment = EnvironmentValues()
+        delegate.installStatusMenu(browser: DeviceBrowser(model: model), openWindow: environment.openWindow, openSettings: environment.openSettings)
+        let updater = delegate.updates.updater
+        model.start()
+        try await waitUntil { model.state != nil }
+        #expect(throws: CocoaError.self) { try delegate.updater(updater, mayPerform: .updatesInBackground) }
+        try delegate.updater(updater, mayPerform: .updates)
+        for (choice, allowsUpdate) in [("Cancel", false), ("Update Iasis", true)] {
+            RunLoop.main.perform(inModes: [.modalPanel]) {
+                MainActor.assumeIsolated {
+                    let response: NSApplication.ModalResponse = allowsUpdate ? .alertSecondButtonReturn : .alertFirstButtonReturn
+                    let button = NSApp.modalWindow?.contentView?.viewWithTag(response.rawValue) as? NSButton
+                    #expect(button?.title == choice)
+                    if let button {
+                        button.performClick(nil)
+                    } else {
+                        NSApp.abortModal()
+                    }
+                }
+            }
+            #expect(delegate.updaterShouldRelaunchApplication(updater) == allowsUpdate)
+        }
+        if flashingHub {
+            state.updatingHubs.removeAll()
+        } else {
+            state.jobs[0].run.steps[0].state = .complete
+        }
+        await agent.publish(state)
+        try await waitUntil { model.hasActiveWork == false }
+        try delegate.updater(updater, mayPerform: .updatesInBackground)
+        #expect(delegate.updaterShouldRelaunchApplication(updater))
     }
 
     @Test func menuStatusFollowsConnectedHubsAndPortLights() throws {

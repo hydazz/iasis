@@ -6,18 +6,17 @@ import ServiceManagement
 @Observable
 final class AgentModel {
     private(set) var state: AgentState?
+    private(set) var connectionProblem: String?
     private(set) var importing: Importing?
-    private(set) var updating: Set<String> = []
+    private var requestedFirmwareUpdates: Set<String> = []
     private(set) var sharingApproval: SharingApproval?
     private let agent: any AgentService
     private let sharingService: (any SharingService)?
     private var updatingSharingService = false
     /// Only a packaged app can restart its agent.
-    private let restartAgent: (() async -> Void)?
+    private let restartAgent: (() async throws -> Void)?
     private var restartedAgent = false
     private var watching: Task<Void, Never>?
-
-    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
 
     private let preferencesFile: URL
     private var savedPreferences: RestorePreferences
@@ -26,7 +25,7 @@ final class AgentModel {
         agent: any AgentService,
         preferencesFile: URL = RestorePreferences.file,
         sharingService: (any SharingService)? = nil,
-        restartAgent: (() async -> Void)? = nil
+        restartAgent: (() async throws -> Void)? = nil
     ) {
         self.preferencesFile = preferencesFile
         do {
@@ -74,22 +73,29 @@ final class AgentModel {
             while !Task.isCancelled {
                 do {
                     for try await state in agent.states() {
-                        if state.version != Self.version, await replaceAgent(running: state.version) {
-                            break
-                        }
+                        connectionProblem = nil
+                        restartedAgent = false
                         let sharingChanged = self.state?.sharing.enabled != state.sharing.enabled
                         self.state = state
                         if sharingChanged {
                             refreshSharingApproval()
                         }
                     }
-                } catch is DecodingError {
-                    // Local builds with the same version can have different wire formats.
-                    if await !replaceAgent(running: "(incompatible build)") {
-                        Log.agent.error("Couldn't read the agent's status report")
+                } catch AgentError.obsolete {
+                    if !restartedAgent {
+                        connectionProblem = AgentError.obsolete.localizedDescription
+                    }
+                    if let restartAgent, !restartedAgent {
+                        restartedAgent = true
+                        do {
+                            try await restartAgent()
+                        } catch {
+                            connectionProblem = error.localizedDescription
+                        }
                     }
                 } catch {
-                    Log.agent.debug("Couldn't connect to the agent. \(error.localizedDescription)")
+                    connectionProblem = error is DecodingError ? String(describing: error) : error.localizedDescription
+                    Log.agent.debug("Couldn't read agent status. \(self.connectionProblem ?? "")")
                 }
                 state = nil
                 sharingApproval = nil
@@ -125,17 +131,6 @@ final class AgentModel {
         }
     }
 
-    /// An updated app can inherit the previous agent. Restart it once to avoid a relaunch loop.
-    private func replaceAgent(running version: String) async -> Bool {
-        guard let restartAgent, !restartedAgent else {
-            return false
-        }
-        restartedAgent = true
-        Log.agent.notice("Restarting agent \(version, privacy: .public) for app \(Self.version, privacy: .public)")
-        await restartAgent()
-        return true
-    }
-
     func perform(_ requests: [AgentRequest]) {
         Task {
             for request in requests {
@@ -144,11 +139,23 @@ final class AgentModel {
         }
     }
 
+    var updating: Set<String> {
+        requestedFirmwareUpdates.union(state?.updatingHubs ?? [])
+    }
+
+    var hasActiveWork: Bool? {
+        if !updating.isEmpty {
+            return true
+        }
+        return state?.jobs.contains(where: \.run.inProgress)
+    }
+
     func updateFirmware(of hub: String) {
-        guard updating.insert(hub).inserted else { return }
+        guard !updating.contains(hub) else { return }
+        requestedFirmwareUpdates.insert(hub)
         Task {
             await send(.update(hub: hub, bytes: nil))
-            updating.remove(hub)
+            requestedFirmwareUpdates.remove(hub)
         }
     }
 
