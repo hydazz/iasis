@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 nonisolated protocol AgentService: Sendable {
     /// Yields the current state immediately, then each change until the connection closes.
@@ -24,13 +25,15 @@ nonisolated protocol AgentService: Sendable {
 
 nonisolated enum AgentError: LocalizedError {
     case unavailable
+    case obsolete
     case nothingToRestore
     case refused(String)
 
     var errorDescription: String? {
         switch self {
-        case .unavailable: "The Iasis agent is not running."
+        case .unavailable: "The Iasis agent closed the connection."
         case .nothingToRestore: "None of the selected devices is available."
+        case .obsolete: "The running agent differs from the one included in this copy of Iasis."
         case let .refused(reason): reason
         }
     }
@@ -40,16 +43,20 @@ nonisolated enum AgentError: LocalizedError {
 nonisolated struct AgentClient: AgentService {
     var socket: URL = .applicationSupportDirectory.appending(path: "com.hydaz.Iasis/agent.sock")
 
+    var bundled = false
+
     func states() -> AsyncThrowingStream<AgentState, any Error> {
         let (states, continuation) = AsyncThrowingStream.makeStream(of: AgentState.self)
         let watching = Task {
             do {
                 for try await line in try lines(answering: .watch) {
-                    if case let .state(state) = try AgentReply(line: line) {
-                        continuation.yield(state)
+                    switch try AgentReply(line: line) {
+                    case let .state(state): continuation.yield(state)
+                    case let .error(reason): throw AgentError.refused(reason)
+                    default: throw AgentError.refused("The agent sent an unexpected reply to a status request.")
                     }
                 }
-                continuation.finish()
+                continuation.finish(throwing: AgentError.unavailable)
             } catch {
                 continuation.finish(throwing: error)
             }
@@ -124,9 +131,6 @@ nonisolated struct AgentClient: AgentService {
     private func upload(_ request: AgentRequest, from file: FileHandle, progress: (Int64) -> Void) throws -> AgentReply {
         let descriptor = try connect()
         defer { close(descriptor) }
-        // Convert a write to a closed socket into an error instead of a SIGPIPE.
-        var on: Int32 = 1
-        setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
         let message = try request.line()
         var sent: Int64 = 0
         let transmission = Result {
@@ -186,11 +190,12 @@ nonisolated struct AgentClient: AgentService {
 
     /// Read on a dedicated thread. FileHandle.bytes can buffer a complete watch update indefinitely.
     private func lines(answering request: AgentRequest) throws -> AsyncThrowingStream<Data, any Error> {
-        let descriptor = try connect()
         let message = try request.line()
+        let descriptor = try connect()
         guard write(message, to: descriptor) else {
+            let failure = Self.socketError()
             close(descriptor)
-            throw AgentError.unavailable
+            throw failure
         }
         let (lines, continuation) = AsyncThrowingStream.makeStream(of: Data.self)
         // Wake the blocked reader so it can close its own descriptor.
@@ -202,7 +207,14 @@ nonisolated struct AgentClient: AgentService {
             while true {
                 let count = read(descriptor, &buffer, buffer.count)
                 guard count > 0 else {
-                    continuation.finish()
+                    if count < 0, errno == EINTR {
+                        continue
+                    }
+                    if count < 0 {
+                        continuation.finish(throwing: Self.socketError())
+                    } else {
+                        continuation.finish()
+                    }
                     return
                 }
                 // A report can be many reads long, so search each read once.
@@ -221,16 +233,14 @@ nonisolated struct AgentClient: AgentService {
 
     private func connect() throws -> Int32 {
         let descriptor = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
-        guard descriptor >= 0 else {
-            throw AgentError.unavailable
-        }
+        guard descriptor >= 0 else { throw Self.socketError() }
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
         let path = Array(socket.path(percentEncoded: false).utf8)
         // sun_path also needs room for the null terminator.
         guard path.count < MemoryLayout.size(ofValue: address.sun_path) else {
             close(descriptor)
-            throw AgentError.unavailable
+            throw POSIXError(.ENAMETOOLONG)
         }
         withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: path) }
         let connected = withUnsafePointer(to: &address) { pointer in
@@ -238,10 +248,50 @@ nonisolated struct AgentClient: AgentService {
                 Darwin.connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
             }
         }
-        guard connected == 0 else {
+        do {
+            guard connected == 0 else { throw Self.socketError() }
+            var on: Int32 = 1
+            guard setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout.size(ofValue: on))) == 0 else {
+                throw Self.socketError()
+            }
+            if bundled {
+                try Self.checkBundledPeer(descriptor)
+            }
+            return descriptor
+        } catch {
             close(descriptor)
-            throw AgentError.unavailable
+            throw error
         }
-        return descriptor
+    }
+
+    private static func socketError() -> POSIXError {
+        POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+
+    private static let builds = Result {
+        guard let file = Bundle.main.url(forResource: "AgentUUIDs", withExtension: nil) else {
+            throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: "AgentUUIDs"])
+        }
+        let ids = try String(contentsOf: file, encoding: .utf8).split(whereSeparator: \.isWhitespace)
+            .compactMap { UUID(uuidString: String($0)) }
+        guard !ids.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+        return Set(ids)
+    }
+
+    /// The kernel retains the peer executable's UUID even after the app on disk is replaced.
+    private static func checkBundledPeer(_ descriptor: Int32) throws {
+        var uuid = UUID().uuid
+        var size = socklen_t(MemoryLayout.size(ofValue: uuid))
+        guard getsockopt(descriptor, SOL_LOCAL, LOCAL_PEERUUID, &uuid, &size) == 0 else { throw socketError() }
+        guard try !builds.get().contains(UUID(uuid: uuid)) else { return }
+        var token = audit_token_t()
+        size = socklen_t(MemoryLayout.size(ofValue: token))
+        guard getsockopt(descriptor, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &size) == 0 else { throw socketError() }
+        guard let peer = SecTaskCreateWithAuditToken(nil, token),
+              SecTaskCopySigningIdentifier(peer, nil) as String? == "iasisd"
+        else {
+            throw AgentError.refused("Another program is listening on the Iasis agent socket.")
+        }
+        throw AgentError.obsolete
     }
 }

@@ -443,9 +443,17 @@ impl Agent {
     }
 
     pub fn state(&self) -> State {
+        let updating_hubs = self
+            .updating
+            .lock()
+            .unwrap()
+            .keys()
+            .map(|serial| format!("{serial:016x}"))
+            .collect();
         let hubs = self.hubs.lock().unwrap();
         State {
             version: env!("CARGO_PKG_VERSION").into(),
+            updating_hubs,
             hubs: hubs
                 .iter()
                 .filter(|(_, hub)| hub.present.load(Ordering::Relaxed))
@@ -1018,6 +1026,7 @@ impl Agent {
                 link.as_ref().and_then(|link| link.sample()),
             )?;
         }
+        self.changes.changed();
         let result = (|| {
             // A live session already owns the USB claim. A hub in the boot ROM needs no reboot
             // command.
@@ -1035,6 +1044,7 @@ impl Agent {
             Ok(())
         })();
         self.updating.lock().unwrap().remove(&serial);
+        self.changes.changed();
         result
     }
 

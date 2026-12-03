@@ -3,6 +3,7 @@ import Foundation
 nonisolated struct AgentState: Codable, Equatable {
     var version: String
     var hubs: [Hub]
+    var updatingHubs: [String]
     var jobs: [RecordedJob]
     var images: ImageStore
     var sharing: Sharing

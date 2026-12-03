@@ -208,6 +208,8 @@ pub struct CatalogModel {
 pub struct State {
     pub version: String,
     pub hubs: Vec<HubView>,
+    /// Serials of hubs being flashed, including while they are in the bootloader.
+    pub updating_hubs: Vec<String>,
     #[serde(default)]
     pub jobs: Vec<JobRecord>,
     pub images: Images,
