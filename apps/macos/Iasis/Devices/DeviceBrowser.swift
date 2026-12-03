@@ -55,13 +55,6 @@ final class DeviceBrowser {
         devices(in: selection)
     }
 
-    func keepPresentSelection() {
-        let present = Set(model.state?.devices.filter(\.isPresent).map(\.id) ?? [])
-        if !selection.isSubset(of: present) {
-            selection.formIntersection(present)
-        }
-    }
-
     var lacking: AgentState.Prerequisite? {
         selected.lazy.compactMap(\.needs).first
     }
