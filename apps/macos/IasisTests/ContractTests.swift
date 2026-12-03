@@ -16,6 +16,10 @@ struct ContractTests {
             return
         }
         #expect(try members(written(state)) == members(json))
+        let job = try #require(state.jobs.first)
+        #expect(job.serial == "TESTDEVICE23")
+        #expect(job.result == "Restored")
+        #expect(job.followUp == "Set Region Failed")
     }
 
     @Test func everyReplyReadsWhole() throws {
@@ -72,6 +76,7 @@ struct ContractTests {
         case let .state(state): try written(["state": state])
         case let .catalog(models): try written(["catalog": models])
         case let .releases(releases): try written(["releases": releases])
+        case let .jobs(ids): try written(["jobs": ids])
         case let .plan(planned): try written(["plan": planned])
         case let .supervision(identity): try written(["supervision": identity])
         case let .report(report): try written(["report": report])

@@ -37,7 +37,7 @@ Use the [request examples](fixtures/requests.json) and [reply examples](fixtures
 1. Take the hub serial, session, port number, attachment generation and any ECID from the [state](fixtures/state.json) the user reviewed. These identify the physical devices even if someone unplugs one while a dialog is open.
 2. Send `plan` before offering to erase. For each known model it reports the newest signed release and the newest eligible image already on the host. A null offer means the model is unknown. A catalog error is reported in `problem`.
 3. Ask the user to confirm the devices and image choice. **Sending `restore` authorises erasure. There is no second prompt on the hub.** Set `latest` to fetch the newest signed release. An optional `after` object can request Mac shutdown or iPhone and iPad setup.
-4. Send `watch` on the connection that submitted the work. Its `submitted` array follows request order, including devices that have since disconnected. A null entry is still running. Once all results have been sent, the stream closes.
+4. `restore`, `revive` and `advance_setup` reply with job IDs. Read `state.jobs` or send `watch` on any connection to follow them. The running agent retains active jobs and up to 64 completed jobs, including results for devices that have left. An empty list of IDs means no work started.
 
 Restore, revive, DFU and reboot check the selection before acting. If a device has changed or is unavailable, refresh the state and selection before trying again. Standalone `advance_setup` validates each device independently, so one busy or disconnected device can fail while the others proceed.
 

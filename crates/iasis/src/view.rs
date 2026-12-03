@@ -182,24 +182,10 @@ pub(crate) fn identify(
     };
     row.ecid = ecid.map(|id| format!("{id:016x}"));
     row.model = either(DeviceModel::identifier);
-    row.serial = live.and_then(|device| device.apple.as_ref()?.serial.clone());
+    row.serial = ecid
+        .and_then(|id| host.models.serial(id))
+        .or_else(|| live.and_then(|device| device.apple.as_ref()?.serial.clone()));
     row.device = name(ecid, live, debug, host);
-}
-
-/// Keep the serial a device reported while the row names that device. The hub drops a port's
-/// ECID when its device detaches, and the agent holds it through the restarts it starts.
-pub(crate) fn hold_serial(row: &mut PortView, held: &mut Option<(String, String)>) {
-    let Some(ecid) = &row.ecid else {
-        *held = None;
-        return;
-    };
-    match &row.serial {
-        Some(serial) => *held = Some((ecid.clone(), serial.clone())),
-        None if held.as_ref().is_some_and(|(id, _)| id == ecid) => {
-            row.serial = held.as_ref().map(|(_, serial)| serial.clone());
-        }
-        None => *held = None,
-    }
 }
 
 pub(crate) fn setup_ready(
@@ -469,34 +455,6 @@ pub(crate) mod tests {
         assert!(!check(Some(43), Some(43)));
         assert!(!check(Some(42), None));
         assert!(!check(Some(43), Some(42)));
-    }
-
-    #[test]
-    fn a_serial_stays_while_its_device_keeps_the_port() {
-        fn show(
-            held: &mut Option<(String, String)>,
-            ecid: Option<&str>,
-            serial: Option<&str>,
-        ) -> Option<String> {
-            let mut row = hub(1, &info(), &Status::default()).ports[0].clone();
-            row.ecid = ecid.map(str::to_owned);
-            row.serial = serial.map(str::to_owned);
-            hold_serial(&mut row, held);
-            row.serial
-        }
-        let (a, b) = (Some("000000000000002a"), Some("000000000000002b"));
-        let mut held = None;
-        assert_eq!(
-            show(&mut held, a, Some("SERIAL")).as_deref(),
-            Some("SERIAL")
-        );
-        // DFU and the restore OS don't report a serial.
-        assert_eq!(show(&mut held, a, None).as_deref(), Some("SERIAL"));
-        assert_eq!(show(&mut held, b, None), None);
-        assert_eq!(show(&mut held, a, None), None);
-        show(&mut held, a, Some("SERIAL"));
-        assert_eq!(show(&mut held, None, None), None);
-        assert_eq!(show(&mut held, a, None), None);
     }
 
     #[test]
