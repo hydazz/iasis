@@ -26,6 +26,84 @@ const ACTION_LIST_REPLY: u32 = 0x05ac_8050;
 /// Each of the 6 reply objects can carry 2 action IDs.
 pub const MAX_ACTIONS: usize = 12;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Reply {
+    Actions,
+    Performed,
+}
+
+impl Reply {
+    fn header(self) -> u32 {
+        match self {
+            Self::Actions => ACTION_LIST_REPLY,
+            Self::Performed => PERFORM_REPLY,
+        }
+    }
+}
+
+/// A Perform Action response describes the pins but doesn't echo our request ID.
+#[derive(Default)]
+pub struct Replies {
+    query: Option<(Reply, u8)>,
+    acknowledged: bool,
+    attributable: bool,
+    outstanding: u32,
+    last_vendor_id: [Option<u8>; 2],
+    pub reported_mapping: Option<bool>,
+}
+
+impl Replies {
+    pub fn begin(&mut self, kind: Reply, id: u8) {
+        self.query = Some((kind, id));
+        self.acknowledged = false;
+        self.attributable = kind != Reply::Performed || self.outstanding == 0;
+        if kind == Reply::Performed {
+            self.outstanding = self.outstanding.saturating_add(1);
+        }
+    }
+
+    pub fn acknowledged(&self) -> bool {
+        self.acknowledged
+    }
+
+    pub fn good_crc(&mut self, id: u8) {
+        if self.query.is_some_and(|(_, sent)| sent == id) {
+            self.acknowledged = true;
+        }
+    }
+
+    pub fn vendor(&mut self, double_prime: bool, id: u8, words: &[u32]) -> bool {
+        let Some(&header) = words.first() else {
+            return false;
+        };
+        let last = &mut self.last_vendor_id[usize::from(double_prime)];
+        if last.replace(id) == Some(id) {
+            return false;
+        }
+        if let Some(mapped) = debug_usb_mapping(words) {
+            self.reported_mapping = Some(mapped);
+        }
+        if header == PERFORM_REPLY {
+            self.outstanding = self.outstanding.saturating_sub(1);
+        }
+        if self.query.is_some_and(|(kind, _)| header == kind.header())
+            && self.acknowledged
+            && self.attributable
+        {
+            self.query = None;
+            return true;
+        }
+        false
+    }
+
+    pub fn close(&mut self, unsent: bool) {
+        if unsent && self.query.is_some_and(|(kind, _)| kind == Reply::Performed) {
+            self.outstanding = self.outstanding.saturating_sub(1);
+        }
+        self.query = None;
+    }
+}
+
 pub fn action(words: &[u32]) -> u16 {
     words[1] as u16
 }
@@ -34,7 +112,7 @@ pub fn action(words: &[u32]) -> u16 {
 /// object holds 2 words, high half first.
 pub fn pin_actions(reply: &[u32]) -> Option<[u16; PIN_SETS]> {
     let (&header, objects) = reply.split_first()?;
-    if header != PERFORM_REPLY {
+    if header != PERFORM_REPLY || objects.len() < 4 {
         return None;
     }
     let mut pins = [0; PIN_SETS];
@@ -46,6 +124,10 @@ pub fn pin_actions(reply: &[u32]) -> Option<[u16; PIN_SETS]> {
         *slot = unit;
     }
     Some(pins)
+}
+
+pub fn debug_usb_mapping(reply: &[u32]) -> Option<bool> {
+    Some(pin_actions(reply)?[1] == action(&MAP_DEBUG_USB))
 }
 
 /// Get Action List packs IDs high half first. Zero terminates the list.
@@ -118,6 +200,45 @@ pub fn message(id: u8, objects: &[u32]) -> Vec<u8, 14> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_late_untagged_response_cannot_confirm_a_later_mapping() {
+        let mut replies = Replies::default();
+        replies.begin(Reply::Performed, 1);
+        replies.close(false);
+        replies.begin(Reply::Performed, 2);
+        replies.good_crc(2);
+        // Both pin reports arrive after the second request's GoodCRC.
+        let mapped = [PERFORM_REPLY, 0x910c_0000, 0x4606_0000, 0, 0];
+        let unmapped = [PERFORM_REPLY, 0x9100_0000, 0, 0, 0];
+        assert!(!replies.vendor(true, 4, &mapped));
+        assert_eq!(replies.reported_mapping, Some(true));
+        assert!(!replies.vendor(true, 4, &mapped));
+        assert!(!replies.vendor(true, 5, &unmapped));
+        assert_eq!(replies.reported_mapping, Some(false));
+        replies.close(false);
+
+        replies.begin(Reply::Performed, 3);
+        replies.good_crc(2);
+        assert!(!replies.acknowledged());
+        replies.good_crc(3);
+        assert!(!replies.vendor(true, 6, &[ACTION_LIST_REPLY]));
+        assert!(replies.vendor(true, 7, &[PERFORM_REPLY]));
+    }
+
+    #[test]
+    fn a_late_reply_before_the_next_request_leaves_that_request_attributable() {
+        let mut replies = Replies::default();
+        replies.begin(Reply::Performed, 3);
+        replies.good_crc(3);
+        replies.close(false);
+        assert!(!replies.vendor(true, 1, &[PERFORM_REPLY]));
+        replies.begin(Reply::Performed, 4);
+        replies.close(true);
+        replies.begin(Reply::Performed, 5);
+        replies.good_crc(5);
+        assert!(replies.vendor(true, 2, &[PERFORM_REPLY]));
+    }
 
     #[test]
     fn debug_messages_carry_the_action_after_a_source_vendor_header() {
