@@ -29,13 +29,9 @@ enum BundledAgent {
         }
     }
 
-    static func restart() async {
-        do {
-            try await service.unregister()
-        } catch {
-            Log.agent.error("Couldn't unregister the background agent. \(error.localizedDescription, privacy: .public)")
-        }
-        register()
+    static func restart() async throws {
+        try await service.unregister()
+        try service.register()
     }
 }
 

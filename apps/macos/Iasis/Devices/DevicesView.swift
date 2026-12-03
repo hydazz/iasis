@@ -38,9 +38,9 @@ struct DevicesView: View {
                 }
             } else if state == nil {
                 ContentUnavailableView(
-                    "Agent Not Running",
+                    "Agent Unavailable",
                     systemImage: "bolt.slash",
-                    description: Text("Iasis will reconnect when its agent is running.")
+                    description: Text(model.connectionProblem ?? "Connecting to the Iasis agent…")
                 )
             } else if hubs.isEmpty {
                 ContentUnavailableView(

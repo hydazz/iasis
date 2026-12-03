@@ -293,6 +293,7 @@ fn state() -> State {
                 ..HubView::unreadable("50000000a515000c".into(), String::new())
             },
         ],
+        updating_hubs: vec!["30000000a515000b".into()],
         jobs: vec![
             JobRecord {
                 id: 1, hub: "80000000a515000f".into(), port: Port::ALL[1],
