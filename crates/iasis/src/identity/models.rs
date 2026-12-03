@@ -82,6 +82,8 @@ impl std::fmt::Display for DeviceModel {
 #[derive(Default)]
 pub(crate) struct Models {
     file: Option<PathBuf>,
+    /// Hardware serials observed during this agent session.
+    serials: Mutex<BTreeMap<u64, String>>,
     entries: Mutex<BTreeMap<String, DeviceModel>>,
 }
 
@@ -93,6 +95,7 @@ impl Models {
             .unwrap_or_default();
         Self {
             file: Some(path),
+            serials: Mutex::default(),
             entries: Mutex::new(entries),
         }
     }
@@ -118,9 +121,31 @@ impl Models {
         self.model(ecid)?.name(store)
     }
 
+    pub(crate) fn serial(&self, ecid: u64) -> Option<String> {
+        self.serials.lock().unwrap().get(&ecid).cloned()
+    }
+
+    pub(crate) fn remember_serial(&self, ecid: u64, serial: &str) {
+        self.serials
+            .lock()
+            .unwrap()
+            .entry(ecid)
+            .or_insert_with(|| serial.to_owned());
+    }
+
     pub(crate) fn remember(&self, ecid: u64, device: &UsbDevice) {
+        if ecid == 0 {
+            return;
+        }
+        if let Some(serial) = device
+            .apple
+            .as_ref()
+            .and_then(|apple| apple.serial.as_deref())
+        {
+            self.remember_serial(ecid, serial);
+        }
         let mut model = DeviceModel::read(device);
-        if ecid == 0 || model == DeviceModel::default() {
+        if model == DeviceModel::default() {
             return;
         }
         let key = format!("{ecid:016x}");

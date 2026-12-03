@@ -522,34 +522,56 @@
       "notice": null
     }
   ],
-  "submitted": [
+  "jobs": [
     {
-      "ecid": "00100000a5150007",
-      "steps": [
-        {
-          "kind": "restore",
-          "state": "complete"
-        },
-        {
-          "kind": "set_region",
-          "state": "failed",
-          "language": {
-            "language": "en-AU",
-            "locale": "en_AU"
+      "id": 1,
+      "hub": "80000000a515000f",
+      "port": 2,
+      "device": "iPad (10th generation)",
+      "serial": "TESTDEVICE23",
+      "run": {
+        "ecid": "00100000a5150007",
+        "steps": [
+          {
+            "kind": "restore",
+            "state": "complete"
           },
-          "error": "The device does not support the requested region"
-        },
-        {
-          "kind": "activate",
-          "state": "skipped"
-        },
-        {
-          "kind": "request_enrollment",
-          "state": "skipped"
-        }
-      ]
+          {
+            "kind": "set_region",
+            "state": "failed",
+            "language": {
+              "language": "en-AU",
+              "locale": "en_AU"
+            },
+            "error": "The device does not support the requested region"
+          },
+          {
+            "kind": "activate",
+            "state": "skipped"
+          },
+          {
+            "kind": "request_enrollment",
+            "state": "skipped"
+          }
+        ]
+      }
     },
-    null
+    {
+      "id": 2,
+      "hub": "a0000000a5150010",
+      "port": 3,
+      "device": null,
+      "serial": null,
+      "run": {
+        "ecid": "00100000a5150007",
+        "steps": [
+          {
+            "kind": "revive",
+            "state": "active"
+          }
+        ]
+      }
+    }
   ],
   "images": {
     "images": [

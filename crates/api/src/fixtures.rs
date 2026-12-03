@@ -285,8 +285,11 @@ fn state() -> State {
                 ..HubView::unreadable("50000000a515000c".into(), String::new())
             },
         ],
-        submitted: vec![
-            Some(run(vec![
+        jobs: vec![
+            JobRecord {
+                id: 1, hub: "80000000a515000f".into(), port: Port::ALL[1],
+                device: Some("iPad (10th generation)".into()), serial: Some("TESTDEVICE23".into()),
+                run: run(vec![
                 step(StepKind::Restore, StepState::Complete),
                 OperationStep {
                     error: Some("The device does not support the requested region".into()),
@@ -294,8 +297,12 @@ fn state() -> State {
                 },
                 step(StepKind::Activate, StepState::Skipped),
                 step(StepKind::RequestEnrollment, StepState::Skipped),
-            ])),
-            None,
+            ]) },
+            JobRecord {
+                id: 2, hub: "a0000000a5150010".into(), port: Port::ALL[2],
+                device: None, serial: None,
+                run: run(vec![step(StepKind::Revive, StepState::Active)]),
+            },
         ],
         images: Images {
             images: vec![
@@ -489,6 +496,7 @@ fn replies() -> Vec<Reply> {
             name: "MacBook Air (M1, 2020)".into(),
         }]),
         Reply::Releases(vec![release()]),
+        Reply::Jobs(vec![1, 2]),
         Reply::Plan(vec![
             Planned {
                 hub: "80000000a515000f".into(),
