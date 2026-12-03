@@ -241,7 +241,7 @@ fn attention(port: &PortStatus) -> bool {
         || (port.restore.is_none()
             && matches!(port.state, PortState::Ready | PortState::Contract)
             && matches!(
-                port.command_result,
+                port.attachment_result(),
                 CommandResult::Failed(_) | CommandResult::Unconfirmed
             ))
         || port
@@ -395,7 +395,7 @@ fn details(status: &Status, port: &PortStatus) -> [String<32>; 2] {
         };
     }
     let message = if matches!(port.state, PortState::Ready | PortState::Contract) {
-        match port.command_result {
+        match port.attachment_result() {
             CommandResult::Pending => "Sending signal",
             CommandResult::Unconfirmed => return pair("No PD reply", "Check target"),
             CommandResult::Failed(error) => match error {
@@ -405,6 +405,7 @@ fn details(status: &Status, port: &PortStatus) -> [String<32>; 2] {
                 CommandError::Hardware => "Hardware error",
                 CommandError::Transmission => "Signal failed",
                 CommandError::Unsupported => "Action unsupported",
+                CommandError::Mapping => "Mapping mismatch",
             },
             _ => "",
         }

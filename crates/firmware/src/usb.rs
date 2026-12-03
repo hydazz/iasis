@@ -135,7 +135,6 @@ pub struct Management<'a> {
     pub info: Info,
     pub status: &'a Cell<Status>,
     pub update: &'a Cell<bool>,
-    pub command: &'a Cell<Option<PortCommand>>,
     pub configured: bool,
     pub suspended: bool,
     pub settings: &'a RefCell<crate::SettingsStore>,
@@ -254,7 +253,7 @@ impl Handler for Management<'_> {
             return Some(OutResponse::Rejected);
         }
         match request.request {
-            protocol::ENTER_BOOTLOADER if self.command.get().is_none() => {
+            protocol::ENTER_BOOTLOADER if !self.ports.command_pending() => {
                 self.session.disconnect();
                 self.update.set(true);
                 Some(OutResponse::Accepted)
@@ -296,19 +295,15 @@ impl Handler for Management<'_> {
                 }
                 _ => Some(OutResponse::Rejected),
             },
-            protocol::PORT_COMMAND if self.command.get().is_none() => {
-                match protocol::decode::<PortCommand>(data) {
-                    Ok(command)
-                        if command.id != 0
-                            && self.status.get().ports[command.port.index()].command_result
-                                != protocol::CommandResult::Pending =>
-                    {
-                        self.command.set(Some(command));
-                        Some(OutResponse::Accepted)
-                    }
-                    _ => Some(OutResponse::Rejected),
-                }
-            }
+            protocol::PORT_COMMAND => Some(
+                if protocol::decode::<PortCommand>(data)
+                    .is_ok_and(|command| self.ports.command(command).is_some())
+                {
+                    OutResponse::Accepted
+                } else {
+                    OutResponse::Rejected
+                },
+            ),
             _ => Some(OutResponse::Rejected),
         }
     }

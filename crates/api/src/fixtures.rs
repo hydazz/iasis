@@ -540,6 +540,8 @@ fn diagnostics() -> Diagnostics {
     first.contract_ma = 3_250;
     first.allocated_mw = 68_250;
     first.command_id = 4;
+    first.command_generation = first.generation;
+    first.debug_usb_mapped = Some(true);
     first.command_result = CommandResult::Acknowledged;
     first.debug_actions = DebugActions::Listed([0x0106, 0x0606, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     first.ecid = Some(0x0010_0000_a515_0007);

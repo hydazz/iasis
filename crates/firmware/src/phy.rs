@@ -12,9 +12,9 @@ use embassy_rp::gpio::Input;
 use embassy_sync::{blocking_mutex::raw::NoopRawMutex, mutex::Mutex, signal::Signal};
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use heapless::{Deque, Vec};
-use iasis_firmware::message::Message;
+use iasis_firmware::{message::Message, request::Tx};
 use iasis_pd::apple;
-use iasis_protocol::{I2cFailure, Orientation, PortError};
+use iasis_protocol::{CommandResult, I2cFailure, Orientation, PortAction, PortError};
 use usbpd_traits::{Driver, DriverRxError, DriverTxError};
 
 use crate::{
@@ -78,35 +78,6 @@ const FIRST_READ: Duration = Duration::from_millis(5);
 /// Rate-limit service when INT_N stays low so one controller cannot monopolize I²C.
 const REASSERTED: Duration = Duration::from_millis(2);
 
-/// The FIFO delivers a query's GoodCRC before its reply. Use that boundary to discard late
-/// replies to an earlier query.
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum Query {
-    Closed,
-    /// Message ID awaiting GoodCRC.
-    Sent(u8),
-    Acknowledged,
-}
-
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub enum Tx {
-    /// GoodCRC received.
-    Sent,
-    /// The retries ended without GoodCRC.
-    Unanswered,
-    Collision,
-}
-
-impl Tx {
-    fn text(self) -> &'static str {
-        match self {
-            Self::Sent => "GoodCRC received",
-            Self::Unanswered => "no GoodCRC",
-            Self::Collision => "collision",
-        }
-    }
-}
-
 pub async fn write(bus: &mut Bus, register: u8, value: u8) -> Result<(), PortError> {
     bus.write(ADDRESS, &[register, value]).await
 }
@@ -139,7 +110,8 @@ pub struct Phy<'a> {
     resets_sent: Cell<u16>,
     resets_received: Cell<u16>,
     debug_id: Cell<u8>,
-    query: Cell<Query>,
+    replies: RefCell<apple::Replies>,
+    debug_sent: Cell<bool>,
     debug_reply: Cell<Option<Objects>>,
     read_due: Cell<Instant>,
     reasserted_due: Cell<Instant>,
@@ -170,7 +142,8 @@ impl<'a> Phy<'a> {
             resets_sent: Cell::new(0),
             resets_received: Cell::new(0),
             debug_id: Cell::new(0),
-            query: Cell::new(Query::Closed),
+            replies: RefCell::new(apple::Replies::default()),
+            debug_sent: Cell::new(false),
             debug_reply: Cell::new(None),
             read_due: Cell::new(Instant::MIN),
             reasserted_due: Cell::new(Instant::MIN),
@@ -197,7 +170,7 @@ impl<'a> Phy<'a> {
         self.sent.set(None);
         self.in_flight.set(false);
         self.inbox.borrow_mut().clear();
-        self.query.set(Query::Closed);
+        *self.replies.borrow_mut() = apple::Replies::default();
         self.debug_reply.set(None);
         self.failure.set(None);
     }
@@ -412,15 +385,19 @@ impl<'a> Phy<'a> {
                 let mut packet = Packet::new();
                 let _ = packet.extend_from_slice(&head[1..]);
                 let _ = packet.extend_from_slice(&rest[..body]);
-                if debug && good_crc && self.query.get() == Query::Sent(id) {
-                    self.query.set(Query::Acknowledged);
+                if debug && good_crc {
+                    self.replies.borrow_mut().good_crc(id);
                 }
-                if debug && vendor && self.query.get() == Query::Acknowledged {
+                if debug && vendor {
                     let (words, _) = rest[..body].as_chunks::<4>();
-                    let objects = words.iter().map(|word| u32::from_le_bytes(*word));
-                    self.debug_reply.set(Some(objects.collect()));
-                    self.query.set(Query::Closed);
-                    self.answered.signal(());
+                    let objects: Objects = words.iter().copied().map(u32::from_le_bytes).collect();
+                    let mut replies = self.replies.borrow_mut();
+                    let previous = replies.reported_mapping;
+                    if replies.vendor(head[0] >> 5 == 0b011, id, &objects) {
+                        self.debug_reply.set(Some(objects));
+                        self.answered.signal(());
+                    }
+                    line |= replies.reported_mapping != previous;
                 }
                 if !good_crc && let Err((debug, packet)) = frames.push((debug, packet.clone())) {
                     self.log_message("RX", debug, &packet, "");
@@ -557,7 +534,7 @@ impl<'a> Phy<'a> {
             }
             return Ok(result);
         }
-        Ok(Tx::Unanswered)
+        Ok(Tx::NotSent)
     }
 
     async fn flush(&self) -> Result<(), PortError> {
@@ -590,21 +567,43 @@ impl<'a> Phy<'a> {
         self.send(SOP_DEBUG_PP, &apple::message(id, objects)).await
     }
 
-    /// A sent query with no reply means the target acknowledged the frame but did not
-    /// answer the query.
-    pub async fn ask_debug(&self, objects: &[u32]) -> Result<(Tx, Option<Objects>), PortError> {
+    pub fn reported_mapping(&self) -> Option<bool> {
+        self.replies.borrow().reported_mapping
+    }
+
+    pub fn interrupted_action(&self, action: PortAction) -> CommandResult {
+        let sent = if self.debug_sent.get() || self.replies.borrow().acknowledged() {
+            Tx::Sent
+        } else {
+            Tx::Unanswered
+        };
+        sent.result(action, self.debug_reply.take().as_deref())
+    }
+
+    pub async fn ask_debug(
+        &self,
+        objects: &[u32],
+        kind: apple::Reply,
+        wait: bool,
+    ) -> Result<(Tx, Option<Objects>), PortError> {
         self.debug_reply.set(None);
+        self.debug_sent.set(false);
         self.answered.reset();
-        self.query.set(Query::Sent(self.debug_id.get()));
-        let sent = self.send_debug(objects).await;
-        let reply = if let Ok(Tx::Sent) = sent {
+        self.replies.borrow_mut().begin(kind, self.debug_id.get());
+        let mut sent = self.send_debug(objects).await?;
+        self.debug_sent.set(sent == Tx::Sent);
+        let reply = if wait && matches!(sent, Tx::Sent | Tx::Unanswered) {
             let _ = with_timeout(DEBUG_REPLY, self.answered.wait()).await;
             self.debug_reply.take()
         } else {
             None
         };
-        self.query.set(Query::Closed);
-        Ok((sent?, reply))
+        let mut replies = self.replies.borrow_mut();
+        if replies.acknowledged() {
+            sent = Tx::Sent;
+        }
+        replies.close(matches!(sent, Tx::Collision | Tx::NotSent));
+        Ok((sent, reply))
     }
 }
 
