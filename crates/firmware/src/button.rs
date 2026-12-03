@@ -1,9 +1,7 @@
 //! Button selection, local PD commands and physical confirmation of a host erase.
 
 use heapless::{Deque, Vec};
-use iasis_protocol::{
-    ButtonEvent, Gesture, Port, RestoreArm, RestoreDecision, RestorePhase, Status,
-};
+use iasis_protocol::{ButtonEvent, Gesture, Port, RestoreSelection, Status};
 
 /// Timestamped GPIO edges, oldest first.
 #[derive(Default)]
@@ -20,11 +18,8 @@ impl Edges {
     }
 }
 
-const GESTURES: [Gesture; 3] = [Gesture::Dfu, Gesture::Reboot, Gesture::Restore];
-
 const DEBOUNCE_MS: u64 = 30;
 const HOLD_MS: u64 = 500;
-const STEP_MS: u64 = 1500;
 const CONFIRM_MS: u64 = 3000;
 const VACANT_MS: u64 = 30_000;
 const EGG_MS: u64 = 10_000;
@@ -32,7 +27,23 @@ const EGG_MS: u64 = 10_000;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Event {
     Action(ButtonEvent),
-    Decision(RestoreDecision),
+    Confirmed(RestoreSelection),
+}
+
+#[derive(Clone, Copy, Default)]
+enum RestorePrompt {
+    #[default]
+    Closed,
+    Identifying,
+    Confirm(RestoreSelection),
+}
+
+#[derive(Default, PartialEq, Eq)]
+enum Press {
+    #[default]
+    Ready,
+    OpeningActions,
+    Consumed,
 }
 
 #[derive(Default)]
@@ -40,48 +51,61 @@ pub struct Button {
     pub selected: Option<Port>,
     vacant_since: Option<u64>,
     session: Option<u32>,
-    armed: Option<RestoreArm>,
-    generations: [u32; 5],
-    /// Target masks in GESTURES order.
+    restore: RestorePrompt,
+    /// Target masks in Gesture::ALL order.
     targets: [u8; 3],
+    action: Option<Gesture>,
     raw: bool,
     raw_since: u64,
     pressed: bool,
     pressed_since: u64,
-    consumed: bool,
+    press: Press,
     next_id: u32,
     notice: Option<(&'static str, u64)>,
-    completed: [Option<u64>; 5],
     egg: Option<u64>,
 }
 
 impl Button {
-    pub fn armed(&self) -> Option<RestoreArm> {
-        self.armed
+    pub fn confirmation(&self) -> Option<RestoreSelection> {
+        match self.restore {
+            RestorePrompt::Confirm(selection) => Some(selection),
+            _ => None,
+        }
     }
 
-    pub fn actions(&self) -> Vec<Gesture, 3> {
-        GESTURES
+    pub fn identifying(&self) -> bool {
+        matches!(self.restore, RestorePrompt::Identifying)
+    }
+
+    pub fn action(&self) -> Option<Gesture> {
+        self.action
+    }
+
+    pub fn actions(&self) -> impl Iterator<Item = Gesture> + '_ {
+        Gesture::ALL
             .into_iter()
-            .filter(|gesture| self.targets[*gesture as usize] != 0)
-            .collect()
+            .filter(|&action| self.targets[action as usize] != 0 || self.action == Some(action))
     }
 
-    pub fn held(&self, now: u64) -> Option<Gesture> {
-        self.hold_ms(now).and_then(|elapsed| self.stop(elapsed))
+    fn next_action(&self) -> Option<Gesture> {
+        let after = self.action.map_or(0, |action| action as usize + 1);
+        self.actions().find(|action| *action as usize >= after)
     }
 
-    pub fn hold_ms(&self, now: u64) -> Option<u64> {
-        let elapsed = now.saturating_sub(self.pressed_since);
-        (self.pressed && !self.consumed && self.armed.is_none() && elapsed >= HOLD_MS)
-            .then_some(elapsed)
-    }
-
-    /// Ports to highlight during selection, a held action or erase confirmation.
-    pub fn marked(&self, status: &Status, now: u64) -> u8 {
-        if let Some(arm) = self.armed {
-            arm.ports
-        } else if let Some(gesture) = self.held(now) {
+    /// Ports to highlight during selection, action browsing or erase confirmation.
+    pub fn marked(&self, status: &Status) -> u8 {
+        if let Some(selection) = self.confirmation() {
+            let mut mask = 0;
+            for (i, port) in status.ports.iter().enumerate() {
+                if port
+                    .ecid
+                    .is_some_and(|id| id != 0 && selection.ecids.contains(&id))
+                {
+                    mask |= 1 << i;
+                }
+            }
+            mask
+        } else if let Some(gesture) = self.action {
             self.targets[gesture as usize]
         } else {
             self.selected_mask() & status.occupied_mask()
@@ -100,10 +124,6 @@ impl Button {
             .map(|(text, _)| text)
     }
 
-    pub fn completed(&self, port: Port, now: u64) -> Option<u64> {
-        self.completed[port.index()].filter(|&start| now.saturating_sub(start) < 1800)
-    }
-
     pub fn egg(&self, now: u64) -> Option<u64> {
         self.egg.map(|since| now.saturating_sub(since))
     }
@@ -112,45 +132,14 @@ impl Button {
         self.selected.map_or(0x1f, |port| 1 << port.index())
     }
 
-    fn stop(&self, held_ms: u64) -> Option<Gesture> {
-        let index = held_ms.checked_sub(HOLD_MS)? / STEP_MS;
-        self.actions().get(index as usize).copied()
-    }
-
     fn tell(&mut self, text: &'static str, now: u64) {
         self.notice = Some((text, now + 2500));
-    }
-
-    /// Sample the GPIO before arming. Confirmation requires a fresh press.
-    fn arm(&mut self, arm: RestoreArm) {
-        if self.armed == Some(arm) {
-            return;
-        }
-        self.armed = Some(arm);
-        self.consumed |= self.raw || self.pressed;
-        self.notice = None;
-    }
-
-    fn ended(
-        &self,
-        arm: RestoreArm,
-        status: &Status,
-        now: u64,
-    ) -> Option<(RestoreDecision, &'static str)> {
-        if self.session != Some(arm.session) {
-            Some((RestoreDecision::Cancelled(arm), "Host disconnected"))
-        } else if now >= arm.expires {
-            Some((RestoreDecision::Expired(arm), "Erase prompt expired"))
-        } else {
-            arm.changed(status)
-                .map(|port| (RestoreDecision::Changed { arm, port }, "Target changed"))
-        }
     }
 
     pub fn sample(
         &mut self,
         status: &Status,
-        pending_arm: Option<RestoreArm>,
+        identified: Option<RestoreSelection>,
         down: bool,
         now: u64,
     ) -> Option<Event> {
@@ -161,23 +150,25 @@ impl Button {
         }
         let busy = down || self.pressed;
         if session != self.session {
-            self.consumed |= busy;
+            if !matches!(self.restore, RestorePrompt::Closed) {
+                self.restore = RestorePrompt::Closed;
+                self.tell("Host disconnected", now);
+            }
+            self.action = None;
+            if busy {
+                self.press = Press::Consumed;
+            }
             self.session = session;
         }
         let mut decision = None;
-        if let Some(arm) = self.armed
-            && let Some((ended, reason)) = self.ended(arm, status, now)
-        {
-            self.armed = None;
-            self.consumed |= busy;
-            self.tell(reason, now);
-            decision = Some(Event::Decision(ended));
-        }
-
         // Keep an empty port selected during reattachment. Falling back to All could send
         // the next action to unrelated targets.
         match self.selected {
-            Some(port) if !status.ports[port.index()].occupied() => {
+            Some(port)
+                if !status.ports[port.index()].occupied()
+                    && self.action.is_none()
+                    && matches!(self.restore, RestorePrompt::Closed) =>
+            {
                 let since = *self.vacant_since.get_or_insert(now);
                 if !busy && now.saturating_sub(since) >= VACANT_MS {
                     self.selected = None;
@@ -186,82 +177,90 @@ impl Button {
             }
             _ => self.vacant_since = None,
         }
-        let generations = status.ports.map(|port| port.generation);
-        let targets = GESTURES.map(|gesture| self.selected_mask() & status.gesture_mask(gesture));
-        let reach = targets.into_iter().fold(0, |all, targets| all | targets);
-        let moved = targets != self.targets
-            || (0..5).any(|i| reach & (1 << i) != 0 && generations[i] != self.generations[i]);
-        // Freeze the targets once the action appears. A late arrival must not join it.
-        if moved
-            && self.pressed
-            && !self.consumed
-            && self.armed.is_none()
-            && now.saturating_sub(self.pressed_since) >= HOLD_MS
-        {
-            self.consumed = true;
-            self.tell("Target changed", now);
-        }
-        for (i, port) in status.ports.iter().enumerate() {
-            if generations[i] != self.generations[i] {
-                self.completed[i] = None;
+        self.targets =
+            Gesture::ALL.map(|gesture| self.selected_mask() & status.gesture_targets(gesture));
+        let fault = status.i2c_root_fault || status.brick_input_fault;
+        if fault {
+            if busy && (self.action.is_some() || self.confirmation().is_some()) {
+                self.press = Press::Consumed;
             }
-            if port
-                .restore
-                .is_some_and(|r| r.phase == RestorePhase::Reported)
-            {
-                self.completed[i].get_or_insert(now);
-            } else {
-                self.completed[i] = None;
-            }
+            self.action = None;
         }
-        self.generations = generations;
-        self.targets = targets;
 
-        if let Some(arm) = pending_arm {
-            match self.ended(arm, status, now) {
-                Some((ended, _)) => {
-                    self.consumed |= busy;
-                    decision = Some(Event::Decision(ended));
-                }
-                None => self.arm(arm),
+        if let Some(selection) = identified
+            && self.identifying()
+            && self.session == Some(selection.session)
+            && self.next_id == selection.request
+        {
+            if busy {
+                self.press = Press::Consumed;
+            }
+            if selection.ecids.iter().any(|&id| id != 0) {
+                self.restore = RestorePrompt::Confirm(selection);
+                self.notice = None;
+            } else {
+                self.restore = RestorePrompt::Closed;
+                self.tell("No devices to restore", now);
             }
         }
 
         // The release edge can cross the hold threshold. Exclude the time spent debouncing
         // it.
         let held_until = if down { now } else { self.raw_since };
-        if let Some(arm) = self.armed
+        let held_ms = held_until.saturating_sub(self.pressed_since);
+        if let Some(selection) = self.confirmation()
             && self.pressed
-            && !self.consumed
-            && held_until.saturating_sub(self.pressed_since) >= CONFIRM_MS
+            && self.press == Press::Ready
+            && held_ms >= CONFIRM_MS
         {
-            self.armed = None;
-            self.consumed = true;
+            self.restore = RestorePrompt::Closed;
+            self.press = Press::Consumed;
             self.tell("Erase confirmed", now);
-            return Some(Event::Decision(RestoreDecision::Confirmed(arm)));
+            return Some(Event::Confirmed(selection));
         }
-        if self.armed.is_some() || status.i2c_root_fault || status.brick_input_fault {
+        if !matches!(self.restore, RestorePrompt::Closed) || fault {
             self.egg = None;
-        } else if self.pressed
-            && !self.consumed
-            && held_until.saturating_sub(self.pressed_since) >= EGG_MS
-        {
-            self.consumed = true;
-            self.notice = None;
-            self.egg = Some(now);
+        } else if self.pressed && self.press != Press::Consumed {
+            if held_ms >= EGG_MS && (self.action.is_none() || self.press == Press::OpeningActions) {
+                self.press = Press::Consumed;
+                self.action = None;
+                self.notice = None;
+                self.egg = Some(now);
+            } else if held_ms >= HOLD_MS && self.press == Press::Ready {
+                if let Some(action) = self.action.take() {
+                    self.press = Press::Consumed;
+                    if self.targets[action as usize] == 0 {
+                        self.tell("No eligible devices", now);
+                    } else if self.targets[action as usize] & !status.ready_mask() == 0 {
+                        decision = Some(self.run(action, status, now));
+                    } else {
+                        self.tell("Target busy", now);
+                    }
+                } else {
+                    self.press = Press::OpeningActions;
+                    self.action = self.next_action();
+                    if self.action.is_none() {
+                        self.tell("No actions available", now);
+                    }
+                }
+            }
         }
         if down != self.pressed && now.saturating_sub(self.raw_since) >= DEBOUNCE_MS {
             self.pressed = down;
             if down {
                 self.pressed_since = self.raw_since;
                 self.notice = None;
-                self.consumed |= self.egg.take().is_some();
-            } else if !self.consumed {
-                return self.release(status, self.raw_since - self.pressed_since, now);
+                if self.egg.take().is_some() {
+                    self.press = Press::Consumed;
+                }
+            } else if self.press == Press::Ready
+                && (!matches!(self.restore, RestorePrompt::Closed) || held_ms < HOLD_MS)
+            {
+                self.tap(status, now);
             }
         }
         if !down && !self.pressed {
-            self.consumed = false;
+            self.press = Press::Ready;
         }
         decision
     }
@@ -270,7 +269,7 @@ impl Button {
     pub fn replay(
         &mut self,
         status: &Status,
-        pending_arm: Option<RestoreArm>,
+        identified: Option<RestoreSelection>,
         edges: &mut Edges,
         now: u64,
     ) -> Vec<Event, 4> {
@@ -282,31 +281,31 @@ impl Button {
                 }
             }
         }
-        if let Some(event) = self.sample(status, pending_arm, self.raw, now) {
+        if let Some(event) = self.sample(status, identified, self.raw, now) {
             let _ = events.push(event);
         }
         events
     }
 
-    fn release(&mut self, status: &Status, held_ms: u64, now: u64) -> Option<Event> {
-        if let Some(arm) = self.armed.take() {
-            self.tell("Erase cancelled", now);
-            return Some(Event::Decision(RestoreDecision::Cancelled(arm)));
+    fn tap(&mut self, status: &Status, now: u64) {
+        if !matches!(self.restore, RestorePrompt::Closed) {
+            self.restore = RestorePrompt::Closed;
+            self.tell("Restore cancelled", now);
+            return;
         }
-        if held_ms < HOLD_MS {
-            let occupied = status.occupied_mask();
-            let after = self.selected.map_or(0, |port| port.index() + 1);
-            self.selected = Port::ALL[after..]
-                .iter()
-                .copied()
-                .find(|port| occupied & (1 << port.index()) != 0);
-            return None;
+        if self.action.is_some() {
+            self.action = self.next_action();
+            return;
         }
-        if self.reach() == 0 {
-            self.tell("No actions available", now);
-            return None;
-        }
-        let gesture = self.stop(held_ms)?;
+        let occupied = status.occupied_mask();
+        let after = self.selected.map_or(0, |port| port.index() + 1);
+        self.selected = Port::ALL[after..]
+            .iter()
+            .copied()
+            .find(|port| occupied & (1 << port.index()) != 0);
+    }
+
+    fn run(&mut self, gesture: Gesture, status: &Status, now: u64) -> Event {
         self.tell(
             match gesture {
                 Gesture::Dfu => "DFU requested",
@@ -315,25 +314,28 @@ impl Button {
             },
             now,
         );
+        if gesture == Gesture::Restore {
+            self.restore = RestorePrompt::Identifying;
+        }
         self.next_id = self.next_id.wrapping_add(1).max(1);
-        Some(Event::Action(ButtonEvent {
+        Event::Action(ButtonEvent {
             id: self.next_id,
             gesture,
             ports: self.targets[gesture as usize],
-            generations: self.generations,
+            generations: status.ports.map(|port| port.generation),
             session: if gesture == Gesture::Restore {
                 self.session
             } else {
                 None
             },
-        }))
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iasis_protocol::{DebugActions, HostSession, PortState, RestoreStatus};
+    use iasis_protocol::{DebugActions, HostSession, PortState, RestorePhase, RestoreStatus};
 
     const DFU_PORT: DebugActions =
         DebugActions::Listed([0x4606, 0x0606, 0x0106, 0x0105, 0, 0, 0, 0, 0, 0, 0, 0]);
@@ -342,7 +344,7 @@ mod tests {
         button: Button,
         status: Status,
         session: Option<u32>,
-        pending: Option<RestoreArm>,
+        pending: Option<RestoreSelection>,
         now: u64,
     }
 
@@ -396,33 +398,39 @@ mod tests {
             self.release()
         }
 
-        fn hold(&mut self, stop: u64) -> Option<Event> {
+        fn hold(&mut self) -> Option<Event> {
             self.press();
-            assert_eq!(self.sample(true, HOLD_MS + stop * STEP_MS), None);
-            self.release()
+            let event = self.sample(true, HOLD_MS);
+            assert_eq!(self.release(), None);
+            event
+        }
+
+        fn run(&mut self, gesture: Gesture) -> Option<Event> {
+            assert_eq!(self.button.action(), None);
+            assert_eq!(self.hold(), None);
+            while let Some(offered) = self.button.action() {
+                if offered == gesture {
+                    return self.hold();
+                }
+                assert_eq!(self.tap(), None);
+            }
+            panic!("action was not offered: {gesture:?}");
         }
 
         fn selected(&self) -> Option<u8> {
             self.button.selected.map(Port::number)
         }
 
-        fn prepare(&mut self) -> RestoreArm {
-            for i in [0, 2] {
-                self.status.ports[i].restore_access = iasis_protocol::RestoreAccess::InDfu;
-                self.status.ports[i].ecid = Some(42);
-                self.status.ports[i].observed = Some(iasis_protocol::Observed {
-                    usb: iasis_protocol::Usb::Apple(iasis_protocol::AppleMode::Dfu),
-                    ecid: Some(42),
-                });
-            }
+        fn identify(&mut self) -> RestoreSelection {
             self.session = Some(7);
             self.sample(false, 10);
-            RestoreArm {
+            let Some(Event::Action(event)) = self.run(Gesture::Restore) else {
+                panic!("identification was not requested")
+            };
+            RestoreSelection {
                 session: 7,
-                id: 1,
-                ports: 0b00101,
-                generations: [1; 5],
-                expires: self.now + 20_000,
+                request: event.id,
+                ecids: [42, 0, 17, 0, 0],
             }
         }
     }
@@ -461,7 +469,17 @@ mod tests {
         edges.record(true, r.now + 1);
         edges.record(false, r.now + 1 + HOLD_MS + 10);
         r.now += HOLD_MS + 100;
+        assert!(
+            r.button
+                .replay(&r.status, None, &mut edges, r.now)
+                .is_empty()
+        );
+        assert_eq!(r.button.action(), Some(Gesture::Dfu));
+        edges.record(true, r.now + 1);
+        edges.record(false, r.now + 1 + HOLD_MS);
+        r.now += HOLD_MS + 100;
         let events = r.button.replay(&r.status, None, &mut edges, r.now);
+        assert_eq!(events.len(), 1);
         assert!(action(Gesture::Dfu, 0b00010, None)(events.first().copied()));
     }
 
@@ -472,14 +490,14 @@ mod tests {
             assert_eq!(r.tap(), None);
             assert_eq!(r.selected(), expected);
         }
-        assert_eq!(r.button.marked(&r.status, r.now), 0b00010);
+        assert_eq!(r.button.marked(&r.status), 0b00010);
         r.button.selected = None;
-        assert_eq!(r.button.marked(&r.status, r.now), 0b01010);
+        assert_eq!(r.button.marked(&r.status), 0b01010);
 
         let mut empty = Rig::new(0);
         assert_eq!(empty.tap(), None);
         assert_eq!(empty.selected(), None);
-        assert_eq!(empty.hold(0), None);
+        assert_eq!(empty.hold(), None);
         assert_eq!(empty.button.notice(empty.now), Some("No actions available"));
     }
 
@@ -508,19 +526,19 @@ mod tests {
         r.status.ports[3].debug_actions =
             DebugActions::Listed([0x0105, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         r.sample(false, 10);
-        assert_eq!(r.button.actions(), [Gesture::Dfu, Gesture::Reboot]);
         assert_eq!(r.button.reach(), 0b01001);
-        assert!(action(Gesture::Dfu, 0b00001, None)(r.hold(0)));
-        assert!(action(Gesture::Reboot, 0b01001, None)(r.hold(1)));
+        assert!(action(Gesture::Dfu, 0b00001, None)(r.run(Gesture::Dfu)));
+        assert!(action(Gesture::Reboot, 0b01001, None)(
+            r.run(Gesture::Reboot)
+        ));
 
         r.tap();
         r.tap();
         r.sample(false, 10);
         assert_eq!(r.selected(), Some(2));
-        assert!(r.button.actions().is_empty());
         r.press();
         r.sample(true, HOLD_MS);
-        assert_eq!(r.button.held(r.now), None);
+        assert_eq!(r.button.action(), None);
         assert_eq!(r.release(), None);
         assert_eq!(r.button.notice(r.now), Some("No actions available"));
         r.status.ports[1].state = PortState::Ready;
@@ -532,24 +550,30 @@ mod tests {
         });
         r.session = Some(7);
         r.sample(false, 10);
-        assert_eq!(r.button.actions(), [Gesture::Restore]);
-        assert!(action(Gesture::Restore, 0b00010, Some(7))(r.hold(0)));
+        assert!(action(Gesture::Restore, 0b00010, Some(7))(
+            r.run(Gesture::Restore)
+        ));
 
+        r.tap();
+        assert!(!r.button.identifying());
+        assert_eq!(r.selected(), Some(2));
         r.tap();
         r.tap();
         r.sample(false, 10);
         assert_eq!(r.selected(), Some(4));
-        assert_eq!(r.button.actions(), [Gesture::Reboot]);
-        assert!(action(Gesture::Reboot, 0b01000, None)(r.hold(0)));
+        assert!(action(Gesture::Reboot, 0b01000, None)(
+            r.run(Gesture::Reboot)
+        ));
 
         r.session = None;
         r.status.ports[3].debug_actions = DebugActions::Pending;
         r.sample(false, 10);
-        assert!(r.button.actions().is_empty());
+        assert_eq!(r.hold(), None);
+        assert_eq!(r.button.action(), None);
     }
 
     #[test]
-    fn a_hold_steps_through_the_actions_and_release_sends_the_one_reached() {
+    fn the_first_hold_opens_actions_taps_advance_and_a_fresh_hold_runs_one() {
         let mut r = Rig::new(0b11111);
         for (i, phase) in [
             RestorePhase::Preparing,
@@ -565,32 +589,35 @@ mod tests {
                 progress: 1,
             });
         }
-        r.press();
-        assert_eq!(r.button.held(r.now), None);
-        r.sample(true, HOLD_MS);
-        assert_eq!(r.button.held(r.now), Some(Gesture::Dfu));
-        assert_eq!(r.button.marked(&r.status, r.now), 0b11000);
-        r.sample(true, STEP_MS);
-        assert_eq!(r.button.held(r.now), Some(Gesture::Reboot));
-        r.sample(true, STEP_MS);
-        assert_eq!(r.button.held(r.now), None);
-        assert_eq!(r.release(), None);
-
-        assert!(action(Gesture::Dfu, 0b11000, None)(r.hold(0)));
-        assert!(action(Gesture::Reboot, 0b11000, None)(r.hold(1)));
-        assert_eq!(r.hold(2), None);
-        r.tap();
-        r.tap();
-        r.tap();
-        r.tap();
-        assert_eq!(r.selected(), Some(4));
-        assert!(action(Gesture::Dfu, 0b01000, None)(r.hold(0)));
-        assert_eq!(r.selected(), Some(4));
-
         r.session = Some(7);
-        r.sample(false, 10);
-        assert!(action(Gesture::Restore, 0b01000, Some(7))(r.hold(2)));
-        assert_eq!(r.hold(3), None);
+        r.sample(false, 1);
+        r.press();
+        assert_eq!(r.button.action(), None);
+        assert_eq!(r.sample(true, HOLD_MS), None);
+        assert_eq!(r.button.action(), Some(Gesture::Dfu));
+        assert_eq!(r.button.marked(&r.status), 0b11000);
+        assert_eq!(r.sample(true, 4000), None);
+        assert_eq!(r.release(), None);
+        assert_eq!(r.sample(false, 12_000), None);
+        assert_eq!(r.button.action(), Some(Gesture::Dfu));
+        assert_eq!(r.tap(), None);
+        assert_eq!(r.button.action(), Some(Gesture::Reboot));
+        assert!(action(Gesture::Reboot, 0b11000, None)(r.hold()));
+        assert_eq!(r.button.action(), None);
+
+        for _ in 0..4 {
+            assert_eq!(r.tap(), None);
+        }
+        assert_eq!(r.selected(), Some(4));
+        assert_eq!(r.hold(), None);
+        for displayed in [Some(Gesture::Reboot), Some(Gesture::Restore), None] {
+            assert_eq!(r.tap(), None);
+            assert_eq!(r.button.action(), displayed);
+        }
+        assert_eq!(r.selected(), Some(4));
+        assert!(action(Gesture::Restore, 0b01000, Some(7))(
+            r.run(Gesture::Restore)
+        ));
     }
 
     #[test]
@@ -600,13 +627,13 @@ mod tests {
         assert_eq!(r.selected(), Some(2));
         r.status.ports[1].state = PortState::Unattached;
         r.sample(false, 10);
-        assert_eq!(r.button.marked(&r.status, r.now), 0);
-        assert_eq!(r.hold(0), None);
+        assert_eq!(r.button.marked(&r.status), 0);
+        assert_eq!(r.hold(), None);
         assert_eq!(r.selected(), Some(2));
         r.status.ports[1].state = PortState::Contract;
         r.status.ports[1].generation = 2;
         r.sample(false, VACANT_MS);
-        assert!(action(Gesture::Dfu, 0b00010, None)(r.hold(0)));
+        assert!(action(Gesture::Dfu, 0b00010, None)(r.run(Gesture::Dfu)));
 
         r.status.ports[1].state = PortState::Unattached;
         r.sample(false, 10);
@@ -617,123 +644,141 @@ mod tests {
     }
 
     #[test]
-    fn bounce_and_a_target_change_under_an_offered_action_do_not_signal() {
+    fn an_open_port_action_never_widens_to_all_ports() {
+        let mut r = Rig::new(0b11);
+        r.tap();
+        r.hold();
+        r.status.ports[0].state = PortState::Unattached;
+        r.sample(false, 1);
+        r.sample(false, VACANT_MS);
+        assert_eq!(r.selected(), Some(1));
+        assert_eq!(r.button.action(), Some(Gesture::Dfu));
+        assert_eq!(r.hold(), None);
+        assert_eq!(r.button.notice(r.now), Some("No eligible devices"));
+    }
+
+    #[test]
+    fn a_contract_update_keeps_the_menu_but_cannot_take_an_action() {
+        let mut r = Rig::new(0b11);
+        assert_eq!(r.hold(), None);
+        r.status.ports[0].pd_transition = true;
+        r.sample(false, 10);
+        assert_eq!(r.button.action(), Some(Gesture::Dfu));
+        assert_eq!(r.button.marked(&r.status), 0b11);
+        assert_eq!(r.hold(), None);
+        assert_eq!(r.button.notice(r.now), Some("Target busy"));
+        r.status.ports[0].pd_transition = false;
+        assert!(action(Gesture::Dfu, 0b11, None)(r.run(Gesture::Dfu)));
+    }
+
+    #[test]
+    fn actions_follow_the_live_ports_and_run_only_on_a_deliberate_hold() {
         let mut r = Rig::new(0b11111);
         assert_eq!(r.sample(true, 2), None);
         assert_eq!(r.sample(false, 9), None);
         assert_eq!(r.sample(false, DEBOUNCE_MS), None);
         assert_eq!(r.selected(), None);
 
-        r.press();
-        r.sample(true, HOLD_MS);
+        assert_eq!(r.hold(), None);
         r.status.ports[0].generation = 2;
-        assert_eq!(r.sample(true, 10), None);
-        assert_eq!(r.button.held(r.now), None);
-        assert_eq!(r.button.notice(r.now), Some("Target changed"));
+        assert_eq!(r.sample(false, 10), None);
+        assert_eq!(r.button.action(), Some(Gesture::Dfu));
+        assert_eq!(r.button.notice(r.now), None);
+
+        r.press();
+        r.status.ports[4].state = PortState::Unattached;
+        let Some(Event::Action(event)) = r.sample(true, HOLD_MS) else {
+            panic!("the held action should run on the remaining ports");
+        };
+        assert_eq!(event.gesture, Gesture::Dfu);
+        assert_eq!(event.ports, 0b01111);
+        assert_eq!(event.generations[0], 2);
         assert_eq!(r.release(), None);
 
-        r.status.ports[4].state = PortState::Unattached;
-        r.sample(false, 10);
+        assert_eq!(r.hold(), None);
         r.press();
-        r.status.ports[4].state = PortState::Contract;
-        r.sample(true, 100);
-        r.sample(true, HOLD_MS);
-        assert!(action(Gesture::Dfu, 0b11111, None)(r.release()));
-
-        r.press();
-        r.sample(true, HOLD_MS);
         r.session = Some(3);
-        assert_eq!(r.sample(true, 10), None);
+        assert_eq!(r.sample(true, HOLD_MS), None);
+        assert_eq!(r.button.action(), None);
         assert_eq!(r.release(), None);
     }
 
     #[test]
-    fn a_restore_request_is_prepared_and_erase_requires_a_new_three_second_hold() {
+    fn an_identification_reply_needs_a_fresh_three_second_hold() {
         let mut r = Rig::new(0b11111);
-        let arm = r.prepare();
-        r.tap();
-        assert!(action(Gesture::Restore, 0b00001, Some(7))(r.hold(2)));
-        // The button went down before the arm arrived but is still debouncing.
+        let selection = r.identify();
+        assert!(r.button.identifying());
         r.sample(true, 2);
-        r.pending = Some(arm);
+        r.pending = Some(selection);
         assert_eq!(r.sample(true, 2), None);
-        assert_eq!(r.button.marked(&r.status, r.now), arm.ports);
+        assert_eq!(r.button.confirmation(), Some(selection));
         assert_eq!(r.sample(true, CONFIRM_MS + 100), None);
         assert_eq!(r.release(), None);
         r.press();
-        assert_eq!(r.button.held(r.now + HOLD_MS), None);
         assert_eq!(r.sample(true, CONFIRM_MS - DEBOUNCE_MS - 1), None);
-        assert_eq!(
-            r.sample(true, 1),
-            Some(Event::Decision(RestoreDecision::Confirmed(arm)))
-        );
+        assert_eq!(r.sample(true, 1), Some(Event::Confirmed(selection)));
         assert_eq!(r.sample(true, 9000), None);
         assert_eq!(r.release(), None);
-        assert_eq!(r.button.armed(), None);
+        assert_eq!(r.button.confirmation(), None);
     }
 
     #[test]
-    fn a_hold_can_cross_the_confirmation_threshold_between_gpio_samples() {
+    fn the_prompt_keeps_its_devices_across_unplug_replacement_moves_and_delays() {
         let mut r = Rig::new(0b11111);
-        let arm = r.prepare();
-        r.pending = Some(arm);
+        let selection = r.identify();
+        r.pending = Some(selection);
         r.sample(false, 1);
+        r.status.ports = Default::default();
+        r.sample(false, 90_000);
+        assert_eq!(r.button.confirmation(), Some(selection));
+        assert_eq!(r.button.marked(&r.status), 0);
+        r.status.ports[0].ecid = Some(99);
+        r.status.ports[1].ecid = Some(17);
+        r.status.ports[4].ecid = Some(42);
+        r.sample(false, 10);
+        assert_eq!(r.button.marked(&r.status), 0b10010);
         r.press();
         r.sample(true, CONFIRM_MS - DEBOUNCE_MS - 5);
-        assert_eq!(
-            r.sample(false, 5),
-            Some(Event::Decision(RestoreDecision::Confirmed(arm)))
-        );
+        assert_eq!(r.sample(false, 5), Some(Event::Confirmed(selection)));
         assert_eq!(r.sample(false, DEBOUNCE_MS), None);
-        assert_eq!(r.button.armed(), None);
     }
 
     #[test]
-    fn release_debounce_cannot_extend_a_short_hold_into_confirmation() {
-        let mut r = Rig::new(0b11111);
-        let arm = r.prepare();
-        r.pending = Some(arm);
-        r.sample(false, 1);
-        r.press();
-        r.sample(true, CONFIRM_MS - DEBOUNCE_MS - 11);
-        assert_eq!(
-            r.release(),
-            Some(Event::Decision(RestoreDecision::Cancelled(arm)))
-        );
-        assert_eq!(r.button.armed(), None);
-    }
-
-    #[test]
-    fn a_tap_expiry_replacement_or_session_loss_ends_the_exact_arm_with_its_reason() {
-        for cause in 0..4 {
-            let mut r = Rig::new(0b11111);
-            let arm = r.prepare();
-            r.pending = Some(arm);
-            r.sample(false, 1);
-            r.press();
-            let (result, ended) = match cause {
-                0 => (r.release(), RestoreDecision::Cancelled(arm)),
-                1 => (r.sample(true, 21_000), RestoreDecision::Expired(arm)),
-                2 => {
-                    r.status.ports[2].generation += 1;
-                    let port = Port::ALL[2];
-                    (
-                        r.sample(true, CONFIRM_MS),
-                        RestoreDecision::Changed { arm, port },
-                    )
+    fn cancellation_and_session_loss_discard_the_prompt_and_late_replies() {
+        for disconnect in [false, true] {
+            for waiting in [false, true] {
+                let mut r = Rig::new(1);
+                let selection = r.identify();
+                if !waiting {
+                    r.pending = Some(selection);
+                    r.sample(false, 1);
                 }
-                _ => {
+                if disconnect {
                     r.session = None;
-                    (r.sample(true, CONFIRM_MS), RestoreDecision::Cancelled(arm))
+                    r.sample(false, 1);
+                } else {
+                    r.press();
+                    r.sample(true, CONFIRM_MS - DEBOUNCE_MS - 11);
+                    assert_eq!(r.release(), None);
                 }
-            };
-            assert_eq!(result, Some(Event::Decision(ended)));
-            if cause != 0 {
-                assert_eq!(r.release(), None);
+                r.pending = Some(selection);
+                r.sample(false, 1);
+                assert_eq!(r.button.confirmation(), None);
+                assert!(!r.button.identifying());
             }
-            assert_eq!(r.button.armed(), None);
-            assert_eq!(r.selected(), None);
         }
+    }
+
+    #[test]
+    fn an_empty_identification_result_leaves_nothing_to_confirm() {
+        let mut r = Rig::new(1);
+        let mut selection = r.identify();
+        selection.ecids = [0; 5];
+        r.pending = Some(selection);
+        r.sample(false, 1);
+        assert_eq!(r.button.confirmation(), None);
+        assert!(!r.button.identifying());
+        assert_eq!(r.button.notice(r.now), Some("No devices to restore"));
     }
 
     #[test]
@@ -745,7 +790,7 @@ mod tests {
             assert_eq!(r.button.egg(r.now), None);
             assert_eq!(r.sample(true, 1), None);
             assert_eq!(r.button.egg(r.now), Some(0));
-            assert_eq!(r.button.held(r.now), None);
+            assert_eq!(r.button.action(), None);
             assert_eq!(r.sample(true, 250), None);
             assert_eq!(r.button.egg(r.now), Some(250));
             assert_eq!(r.release(), None);
@@ -768,7 +813,7 @@ mod tests {
             assert_eq!(r.sample(true, DEBOUNCE_MS), None);
             assert_eq!(r.button.egg(r.now), None);
             assert_eq!(r.sample(true, hold), None);
-            assert_eq!(r.button.held(r.now), None);
+            assert_eq!(r.button.action(), None);
             assert_eq!(r.button.egg(r.now), None);
             assert_eq!(r.release(), None);
             assert_eq!(r.selected(), None);
@@ -776,30 +821,12 @@ mod tests {
         }
         assert_eq!(r.tap(), None);
         assert_eq!(r.selected(), Some(1));
-        assert!(action(Gesture::Dfu, 0b00001, None)(r.hold(0)));
+        assert!(action(Gesture::Dfu, 0b00001, None)(r.run(Gesture::Dfu)));
     }
 
     #[test]
-    fn an_erase_to_confirm_or_a_hub_fault_ends_the_easter_egg_and_keeps_it_away() {
+    fn a_hub_fault_ends_the_easter_egg_and_keeps_it_away() {
         let mut r = Rig::new(0b11111);
-        let arm = r.prepare();
-        r.press();
-        r.sample(true, EGG_MS);
-        r.release();
-        assert!(r.button.egg(r.now).is_some());
-        r.pending = Some(arm);
-        assert_eq!(r.sample(false, 10), None);
-        assert_eq!(r.button.egg(r.now), None);
-        assert_eq!(r.button.armed(), Some(arm));
-        r.press();
-        assert_eq!(
-            r.sample(true, CONFIRM_MS),
-            Some(Event::Decision(RestoreDecision::Confirmed(arm)))
-        );
-        assert_eq!(r.sample(true, EGG_MS), None);
-        assert_eq!(r.button.egg(r.now), None);
-        assert_eq!(r.release(), None);
-
         r.press();
         r.sample(true, EGG_MS);
         r.release();

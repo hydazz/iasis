@@ -41,11 +41,13 @@ iasis --hub "Bench A" dfu 1
 iasis --hub "Bench A" ports --watch
 ```
 
-`revive` keeps the device's data. **Restore erases every device on the selected ports.** For example, to erase ports 1 and 2 and shut down any restored Macs:
+`revive` keeps the device's data. **Restore erases the devices you confirm.** The CLI identifies the devices on the selected ports, which can restart a device into DFU or recovery. It shows each device's ECID and asks for confirmation. To restore the devices on ports 1 and 2 and shut down any restored Macs:
 
 ```sh
-iasis --hub "Bench A" restore --ports 1,2 --erase --shutdown-macs
+iasis --hub "Bench A" restore --ports 1,2 --shutdown-macs
 ```
+
+Use `--yes` for unattended erasure. When you confirm, the agent starts a separate job for each available ECID in the list, including devices that moved ports. It skips absent devices. Replacements and later arrivals receive no restore job.
 
 The CLI prints job IDs and follows progress. Closing it leaves the jobs running. Use `iasis jobs` to list active and recent jobs, including those started by the app or hub button. To follow specific jobs from another terminal:
 
@@ -53,7 +55,7 @@ The CLI prints job IDs and follows progress. Closing it leaves the jobs running.
 iasis jobs 12,13 --watch
 ```
 
-Jobs include the device name and hardware serial when known. The running agent retains recent results after a device disconnects.
+Jobs include the device name and hardware serial when known. The running agent retains recent results after a device disconnects. Each restore reports the installation result and the device's erase verdict separately. A device can report a successful installation and a failed erase. An explicit erase failure skips automatic setup. “No erase checkpoint reported” means the device supplied no erase verdict.
 
 Use `--latest` to download the newest signed release even if an older signed image is on hand. To see what you can download ahead of time:
 

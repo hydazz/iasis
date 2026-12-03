@@ -232,9 +232,9 @@ impl Handler for Management<'_> {
                 let now = embassy_time::Instant::now().as_millis();
                 status.host = self.session.active(now);
                 let session = status.host.map(|host| host.id);
-                status.restore_decision = status
-                    .restore_decision
-                    .filter(|decision| Some(decision.arm().session) == session);
+                status.confirmed_restore = status
+                    .confirmed_restore
+                    .filter(|selection| Some(selection.session) == session);
                 protocol::encode(&status, buffer)
             }
             _ => return Some(InResponse::Rejected),

@@ -306,7 +306,7 @@
           "usb": "apple",
           "mode": "port_dfu",
           "light": {
-            "hue": "blue",
+            "hue": "green",
             "pulse": false,
             "dim": false
           },
@@ -446,8 +446,8 @@
           "usb": "apple",
           "mode": "restore",
           "light": {
-            "hue": "green",
-            "pulse": false,
+            "hue": "purple",
+            "pulse": true,
             "dim": false
           },
           "hint": "continue_on_device",
@@ -471,7 +471,10 @@
             "steps": [
               {
                 "kind": "restore",
-                "state": "complete"
+                "state": "complete",
+                "erase": {
+                  "status": "unconfirmed"
+                }
               },
               {
                 "kind": "set_region",
@@ -566,7 +569,7 @@
         "ecid": "00100000a5150007",
         "steps": [
           {
-            "kind": "revive",
+            "kind": "identify",
             "state": "active"
           }
         ]

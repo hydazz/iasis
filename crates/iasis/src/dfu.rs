@@ -206,18 +206,16 @@ impl Assessment {
             }
             _ => Ok(()),
         };
-        // Prefer DFU when the port can signal it. A failed install can leave recovery past
-        // iBEC.
         let path = match self.signal {
             Signal::AlreadyDfu if self.ecid.is_some() => Ok((
                 RestoreAccess::InDfu,
                 self.usb_mode.unwrap_or(AppleMode::Dfu),
             )),
-            _ if wants_dfu && hub == Signal::Available => {
-                Ok((RestoreAccess::EnterDfu, AppleMode::Dfu))
-            }
             Signal::AlreadyRecovery if self.ecid.is_some() => {
                 Ok((RestoreAccess::InRecovery, AppleMode::Recovery))
+            }
+            _ if wants_dfu && hub == Signal::Available => {
+                Ok((RestoreAccess::EnterDfu, AppleMode::Dfu))
             }
             Signal::Recoverable if self.ecid.is_some() => {
                 Ok((RestoreAccess::EnterRecovery, AppleMode::Booted))
@@ -527,7 +525,7 @@ pub fn assess(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{
         Topology,
@@ -543,7 +541,7 @@ mod tests {
             port_chain: vec![1, port.number()],
         }
     }
-    fn snapshot() -> Snapshot {
+    pub(crate) fn snapshot() -> Snapshot {
         Snapshot {
             functions: Default::default(),
             unmapped: None,
@@ -562,7 +560,7 @@ mod tests {
             }),
         }
     }
-    fn status() -> Status {
+    pub(crate) fn status() -> Status {
         let mut status = Status::default();
         status.ports[0] = PortStatus {
             enabled: true,
@@ -582,7 +580,7 @@ mod tests {
         };
         status
     }
-    fn apple(mode: AppleMode, pid: u16, ecid: Option<u64>) -> UsbDevice {
+    pub(crate) fn apple(mode: AppleMode, pid: u16, ecid: Option<u64>) -> UsbDevice {
         UsbDevice {
             topology: topology(P, "00"),
             vendor_id: 0x05ac,
@@ -1009,7 +1007,7 @@ mod tests {
                 &signallable.ports[0],
                 |_| true
             ),
-            RestoreAccess::EnterDfu
+            RestoreAccess::InRecovery
         );
         usb.ports[0].devices = vec![apple(AppleMode::Booted, 0x1905, Some(42))];
         usb.ports[0].devices[0].apple.as_mut().unwrap().model = Some("Mac15,8".to_owned());

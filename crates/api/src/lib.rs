@@ -9,16 +9,16 @@ use serde::{Deserialize, Serialize};
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
     State,
-    /// Stream snapshots until the client disconnects.
+    /// Stream state changes until the client disconnects.
     Watch,
-    /// Preview available images without starting a restore.
+    /// Identify the selected devices for restore confirmation. This may enter DFU or recovery.
     Plan {
         hubs: Vec<Selection>,
     },
     /// Erase the selected devices. The client must confirm the selection first. Set `latest`
     /// to prefer a new download over an older signed image.
     Restore {
-        hubs: Vec<Selection>,
+        ecids: Vec<String>,
         latest: bool,
         #[serde(default)]
         after: AfterErase,
@@ -173,6 +173,7 @@ mod ecid {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Planned {
+    pub ecid: String,
     pub hub: String,
     pub port: u8,
     /// Absent until the agent identifies the model.
@@ -503,6 +504,9 @@ pub struct OperationRun {
 pub struct OperationStep {
     pub kind: StepKind,
     pub state: StepState,
+    /// The device's erase checkpoint, independent of the installation result.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub erase: Option<EraseVerdict>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub system: Option<SystemVersion>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -515,9 +519,28 @@ pub struct OperationStep {
     pub error: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum EraseVerdict {
+    Confirmed { evidence: String },
+    Failed { evidence: String },
+    Unconfirmed,
+}
+
+impl std::fmt::Display for EraseVerdict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Confirmed { .. } => f.write_str("Erase confirmed"),
+            Self::Failed { evidence } => write!(f, "Erase failed: {evidence}"),
+            Self::Unconfirmed => f.write_str("No erase checkpoint reported"),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StepKind {
+    Identify,
     Restore,
     Revive,
     SetRegion,
@@ -534,6 +557,7 @@ impl StepKind {
 #[serde(rename_all = "snake_case")]
 pub enum StepState {
     Pending,
+    NotStarted,
     Active,
     Complete,
     Failed,
@@ -552,6 +576,7 @@ pub struct SystemVersion {
 impl std::fmt::Display for StepKind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
+            Self::Identify => "Identify device",
             Self::Restore => "Restore",
             Self::Revive => "Revive",
             Self::SetRegion => "Set region",
@@ -565,6 +590,7 @@ impl std::fmt::Display for StepState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::Pending => "pending",
+            Self::NotStarted => "not started",
             Self::Active => "in progress",
             Self::Complete => "complete",
             Self::Failed => "failed",
@@ -586,6 +612,9 @@ impl std::fmt::Display for OperationStep {
         }
         if let Some(reason) = &self.error {
             write!(f, " · {reason}")?;
+        }
+        if let Some(erase) = &self.erase {
+            write!(f, " · {erase}")?;
         }
         Ok(())
     }
@@ -622,9 +651,10 @@ impl OperationRun {
     }
 
     pub fn succeeded(&self) -> bool {
-        self.steps
-            .iter()
-            .all(|step| matches!(step.state, StepState::Complete | StepState::Skipped))
+        self.steps.iter().all(|step| {
+            matches!(step.state, StepState::Complete | StepState::Skipped)
+                && !matches!(step.erase, Some(EraseVerdict::Failed { .. }))
+        })
     }
 }
 
