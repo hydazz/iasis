@@ -3,13 +3,14 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    ffi::CStr,
     time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result, ensure};
 use iasis_protocol::Build;
 use nusb::DeviceInfo;
-use picoboot::{Picoboot, RebootType};
+use picoboot::{Picoboot, RebootType, UF2_RP2350_ARM_S_FAMILY_ID};
 use picoboot_nusb::UsbDevice;
 
 use crate::{hubs, inventory::Inventory};
@@ -18,10 +19,11 @@ use crate::{hubs, inventory::Inventory};
 const FLASH: std::ops::Range<u32> = 0x1000_0000..0x1000_0000 + 2040 * 1024;
 const PAGE: usize = 256;
 const SECTOR: u32 = 4096;
-/// RP2350 Arm Secure UF2 family.
-const RP2350_ARM_S: u32 = 0xe48b_ff59;
-
 const ENUMERATION: Duration = Duration::from_secs(15);
+
+fn word(bytes: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes(bytes[at..at + 4].try_into().expect("four bytes"))
+}
 
 pub fn bundled() -> Option<&'static [u8]> {
     const IMAGE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/IasisOS.uf2"));
@@ -66,11 +68,10 @@ impl Image {
             !uf2.is_empty() && uf2.len().is_multiple_of(BLOCK),
             "not a UF2 file"
         );
-        let word = |block: &[u8], at: usize| {
-            u32::from_le_bytes(block[at..at + 4].try_into().expect("four bytes"))
-        };
         let mut sectors: BTreeMap<u32, Vec<u8>> = BTreeMap::new();
         let mut pages = BTreeSet::new();
+        let mut blocks = BTreeMap::new();
+        let mut expected = None;
         for block in uf2.as_chunks::<BLOCK>().0 {
             ensure!(
                 word(block, 0) == 0x0A32_4655
@@ -80,9 +81,29 @@ impl Image {
             );
             let flags = word(block, 8);
             let family = (flags & 0x2000 != 0).then(|| word(block, 28));
-            if flags & 1 != 0 || family != Some(RP2350_ARM_S) {
+            if family != Some(UF2_RP2350_ARM_S_FAMILY_ID) {
                 continue;
             }
+            let number = word(block, 20);
+            let count = word(block, 24);
+            ensure!(
+                number < count && count == *expected.get_or_insert(count),
+                "invalid UF2 block {number} of {count}"
+            );
+            if let Some(previous) = blocks.insert(number, block) {
+                ensure!(
+                    previous == block,
+                    "conflicting copies of UF2 block {number}"
+                );
+                continue;
+            }
+            if flags & 1 != 0 {
+                continue;
+            }
+            ensure!(
+                flags & 0x1000 == 0,
+                "a UF2 file container isn't a flash image"
+            );
             let address = word(block, 12);
             ensure!(
                 word(block, 16) as usize == PAGE
@@ -102,6 +123,10 @@ impl Image {
                 .copy_from_slice(&block[32..32 + PAGE]);
         }
         ensure!(!sectors.is_empty(), "The UF2 file contains no RP2350 image");
+        ensure!(
+            Some(blocks.len() as u32) == expected,
+            "the RP2350 image is missing UF2 blocks"
+        );
         let mut runs: Vec<(u32, Vec<u8>)> = Vec::new();
         for (sector, bytes) in sectors {
             match runs.last_mut() {
@@ -111,7 +136,44 @@ impl Image {
                 _ => runs.push((sector, bytes)),
             }
         }
-        Ok(Self { runs })
+        let image = Self { runs };
+        ensure!(
+            image.program_name() == Some(c"IasisOS"),
+            "The UF2 program is not IasisOS for the Iasis mainboard"
+        );
+        Ok(image)
+    }
+
+    /// Resolve a flash address referenced by Pico binary information.
+    fn at(&self, address: u32) -> Option<&[u8]> {
+        let index = self.runs.partition_point(|(start, _)| *start <= address);
+        let (start, bytes) = self.runs.get(index.checked_sub(1)?)?;
+        bytes.get((address - start) as usize..)
+    }
+
+    fn program_name(&self) -> Option<&CStr> {
+        // picotool's binary-info header points to a table of entry addresses.
+        let header = self
+            .at(FLASH.start)?
+            .get(..4096)?
+            .windows(20)
+            .step_by(4)
+            .find(|header| word(header, 0) == 0x7188_ebf2 && word(header, 16) == 0xe71a_a390)?;
+        let start = word(header, 4);
+        let length = word(header, 8).checked_sub(start)? as usize;
+        let pointers = self.at(start)?.get(..length)?;
+        let (pointers, tail) = pointers.as_chunks::<4>();
+        if !tail.is_empty() {
+            return None;
+        }
+        for pointer in pointers {
+            let entry = self.at(u32::from_le_bytes(*pointer))?.get(..12)?;
+            // ID-and-string entry (6), Raspberry Pi tag ("RP"), program name ID.
+            if word(entry, 0) == 0x5052_0006 && word(entry, 4) == 0x0203_1c86 {
+                return CStr::from_bytes_until_nul(self.at(word(entry, 8))?).ok();
+            }
+        }
+        None
     }
 
     pub fn build(&self) -> Option<Build> {
@@ -201,6 +263,7 @@ fn arrival<T>(inventory: &Inventory, find: impl Fn(&[DeviceInfo]) -> Option<T>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use picoboot::UF2_RP2350_ARM_S_FAMILY_ID as RP2350_ARM_S;
 
     fn block(flags: u32, address: u32, family: u32, fill: u8) -> Vec<u8> {
         let mut block = vec![0; 512];
@@ -210,6 +273,7 @@ mod tests {
             (8, flags),
             (12, address),
             (16, PAGE as u32),
+            (24, 1),
             (28, family),
             (508, 0x0AB1_6F30),
         ] {
@@ -219,14 +283,55 @@ mod tests {
         block
     }
 
+    fn numbered(mut block: Vec<u8>, number: u32, count: u32) -> Vec<u8> {
+        block[20..24].copy_from_slice(&number.to_le_bytes());
+        block[24..28].copy_from_slice(&count.to_le_bytes());
+        block
+    }
+
+    fn application(fill: u8) -> Vec<u8> {
+        let mut block = block(0x2000, FLASH.start, RP2350_ARM_S, fill);
+        let page = &mut block[32..32 + PAGE];
+        for (at, value) in [
+            (16, 0x7188_ebf2),
+            (20, FLASH.start + 48),
+            (24, FLASH.start + 52),
+            (32, 0xe71a_a390),
+            (48, FLASH.start + 64),
+            (64, 0x5052_0006),
+            (68, 0x0203_1c86),
+            (72, FLASH.start + 80),
+        ] {
+            page[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        page[80..88].copy_from_slice(b"IasisOS\0");
+        block
+    }
+
+    #[test]
+    fn only_the_declared_program_name_identifies_an_iasis_image() {
+        let mut other = application(0);
+        let page = &mut other[32..32 + PAGE];
+        page[80..88].copy_from_slice(b"Example\0");
+        page[96..104].copy_from_slice(b"IasisOS\0");
+        assert!(Image::parse(&other).is_err());
+
+        for at in [16, 20, 24, 32, 48, 64, 68, 72] {
+            let mut broken = application(0);
+            broken[32 + at..36 + at].fill(0xff);
+            assert!(Image::parse(&broken).is_err(), "metadata offset {at}");
+        }
+        assert!(Image::parse(&application(0)).is_ok());
+    }
+
     #[test]
     fn an_image_is_the_arm_pages_of_application_flash() {
         let uf2 = [
             // picotool's erratum block, in another family.
-            block(0x2000, 0x10ff_ff00, 0xe48b_ff57, 0xee),
-            block(0x2000, 0x1000_0100, RP2350_ARM_S, 2),
-            block(0x2000, 0x1000_0000, RP2350_ARM_S, 1),
-            block(0x2000, 0x1000_1f00, RP2350_ARM_S, 3),
+            numbered(block(0x2000, 0x10ff_ff00, 0xe48b_ff57, 0xee), 0, 2),
+            numbered(block(0x2000, 0x1000_0100, RP2350_ARM_S, 2), 1, 3),
+            numbered(application(1), 0, 3),
+            numbered(block(0x2000, 0x1000_1f00, RP2350_ARM_S, 3), 2, 3),
         ]
         .concat();
         let image = Image::parse(&uf2).unwrap();
@@ -244,19 +349,14 @@ mod tests {
 
     #[test]
     fn an_image_names_its_build() {
-        let mut uf2 = block(0x2000, 0x1000_0000, RP2350_ARM_S, 0);
+        let mut uf2 = application(0);
         let note = b"\x04\0\0\0\x14\0\0\0\x03\0\0\0GNU\0";
         uf2[132..148].copy_from_slice(note);
         uf2[148..168].fill(0xcb);
         let build = Image::parse(&uf2).unwrap().build().unwrap();
         assert_eq!(build, Build([0xcb; 20]));
         assert_eq!(describe([0, 1, 0], &build), "0.1.0+cbcbcbcb");
-        assert_eq!(
-            Image::parse(&block(0x2000, 0x1000_0000, RP2350_ARM_S, 0))
-                .unwrap()
-                .build(),
-            None
-        );
+        assert_eq!(Image::parse(&application(0)).unwrap().build(), None);
     }
 
     #[test]
@@ -266,14 +366,34 @@ mod tests {
             block(0x2000, settings, RP2350_ARM_S, 0),
             block(0x2000, 0x1000_0080, RP2350_ARM_S, 0),
             [
-                block(0x2000, 0x1000_0000, RP2350_ARM_S, 0),
-                block(0x2000, 0x1000_0000, RP2350_ARM_S, 0),
+                numbered(block(0x2000, 0x1000_0000, RP2350_ARM_S, 0), 0, 2),
+                numbered(block(0x2000, 0x1000_0000, RP2350_ARM_S, 0), 1, 2),
             ]
             .concat(),
             block(0x2000, 0x1000_0000, 0xe48b_ff57, 0),
             vec![0; 512],
         ] {
             assert!(Image::parse(&uf2).is_err());
+        }
+    }
+
+    #[test]
+    fn every_declared_block_must_arrive_intact() {
+        let first = numbered(application(1), 0, 2);
+        let last = numbered(
+            block(0x2000, FLASH.start + PAGE as u32, RP2350_ARM_S, 2),
+            1,
+            2,
+        );
+        assert!(Image::parse(&first).is_err());
+        assert!(Image::parse(&[first.clone(), first.clone()].concat()).is_err());
+        assert!(Image::parse(&[last.clone(), first.clone(), last.clone()].concat()).is_ok());
+        for invalid in [
+            numbered(last.clone(), 0, 2),
+            numbered(last.clone(), 2, 2),
+            numbered(last.clone(), 1, 3),
+        ] {
+            assert!(Image::parse(&[first.clone(), invalid].concat()).is_err());
         }
     }
 }
