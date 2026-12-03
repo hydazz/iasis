@@ -26,7 +26,7 @@ use crate::{
     Hub,
     history::{self, report::HubNow},
     home::Home,
-    host::{Link, Work},
+    host::{CommandPort, Link, Work},
     identity::models::Models,
     images::{Network, Store},
     inventory::Inventory,
@@ -119,11 +119,64 @@ pub struct Agent {
     models: Arc<Models>,
     engine: RestoreEngine,
     hubs: Mutex<BTreeMap<u64, Arc<Attendance>>>,
-    /// Held across all hubs while reserving targets for a batch.
-    reserving: Mutex<()>,
+    /// Serialize device reservations with admission to a hub firmware update.
+    updating: Mutex<HashSet<u64>>,
+
     inventory: Arc<Inventory>,
     /// Wake clients and workers when their snapshot may have changed.
     changes: Arc<Watch>,
+}
+
+fn available(updating: &HashSet<u64>, serial: u64) -> Result<()> {
+    ensure!(
+        !updating.contains(&serial),
+        "Hub {serial:016x} is busy updating IasisOS"
+    );
+    Ok(())
+}
+
+fn begin_update(
+    updating: &mut HashSet<u64>,
+    serial: u64,
+    hub: Option<&Attendance>,
+    link: Option<&Link>,
+) -> Result<()> {
+    available(updating, serial)?;
+    let working = hub.is_some_and(|hub| {
+        hub.work
+            .ports
+            .lock()
+            .unwrap()
+            .iter()
+            .any(job::PortSlot::busy)
+    }) || link
+        .and_then(Link::status)
+        .is_some_and(|s| s.ports.iter().any(|p| p.operating()));
+    ensure!(!working, "Hub {serial:016x} is busy with device work");
+    updating.insert(serial);
+    Ok(())
+}
+
+fn send_signal(
+    command: CommandPort,
+    link: &Link,
+    target: Target,
+    action: PortAction,
+) -> Result<()> {
+    let result = link.command_for_generation(command.port, target.generation, action)?;
+    let known = || {
+        let port = link.status()?.ports[command.port.index()];
+        port.ecid.filter(|_| port.generation == target.generation)
+    };
+    if let Some(ecid) = target.ecid.or_else(known) {
+        command.work.signalled(command.port, ecid);
+    }
+    // DFU clients can verify the resulting USB mode even when GoodCRC was lost.
+    ensure!(
+        action == PortAction::Dfu || result != CommandResult::Unconfirmed,
+        "{action} delivery is unconfirmed"
+    );
+    Ok(())
 }
 
 fn restore_targets(status: &iasis_protocol::Status, selected: &[Target]) -> Result<Vec<Target>> {
@@ -238,7 +291,7 @@ impl Agent {
             ),
             supervision,
             hubs: Mutex::default(),
-            reserving: Mutex::default(),
+            updating: Mutex::default(),
             sharing: crate::sharing::Sharing::open(
                 home.state.join("usb-sharing.json"),
                 changes.clone(),
@@ -324,11 +377,18 @@ impl Agent {
         Ok((hub, link))
     }
 
+    fn reserve_command(&self, hub: &Attendance, port: Port) -> Result<CommandPort> {
+        let updating = self.updating.lock().unwrap();
+        available(&updating, hub.work.hub)?;
+        hub.work.reserve_command(port)
+    }
+
     fn command(&self, serial: &str, port: u8, action: PortAction) -> Result<()> {
-        let (_, link) = self.hub(serial)?;
+        let (hub, link) = self.hub(serial)?;
         let port = Port::try_from(port)
             .ok()
             .context("ports are numbered 1 to 5")?;
+        let _command = self.reserve_command(&hub, port)?;
         let mapping = matches!(action, PortAction::MapDebugUsb | PortAction::UnmapDebugUsb);
         // A manual Debug USB setting takes precedence for the rest of this attachment.
         if mapping && let Some(status) = link.status() {
@@ -336,48 +396,55 @@ impl Agent {
         }
         let result = link.command(port, action)?;
         ensure!(
+            result != CommandResult::Unconfirmed,
+            "{action} delivery is unconfirmed"
+        );
+        ensure!(
             !mapping || result == CommandResult::Complete,
-            "the target did not confirm its Debug USB mapping"
+            "the target acknowledged the request but did not confirm its Debug USB mapping"
         );
         Ok(())
     }
 
-    /// Validate every target before sending the first signal.
+    /// Reserve every selected port before sending the first signal.
     fn signal(&self, selections: &[Selection], action: PortAction) -> Result<()> {
         ensure!(!selections.is_empty(), "no ports selected");
-        let _reserving = self.reserving.lock().unwrap();
-        let mut checked: Vec<(Arc<Attendance>, Arc<Link>, Vec<Target>)> = Vec::new();
+        let mut hubs = HashSet::new();
+        let mut reserved = Vec::new();
         for selection in selections {
             let (hub, link, targets) = self.checked(selection, |actions| match action {
                 PortAction::Dfu => actions.dfu,
                 _ => actions.reboot,
             })?;
-            ensure!(
-                !checked
-                    .iter()
-                    .any(|(_, other, _)| Arc::ptr_eq(other, &link)),
-                "The same hub is selected twice"
-            );
-            for target in &targets {
-                hub.work.ports.lock().unwrap()[target.port.index()].require_idle(target.port)?;
-            }
-            checked.push((hub, link, targets));
-        }
-        let mut failed = Vec::new();
-        for (hub, link, targets) in checked {
+            ensure!(hubs.insert(hub.work.hub), "The same hub is selected twice");
             for target in targets {
-                match link.command_for_generation(target.port, target.generation, action) {
-                    Ok(_) => {
-                        let known = || link.status()?.ports[target.port.index()].ecid;
-                        if let Some(ecid) = target.ecid.or_else(known) {
-                            hub.work.signalled(target.port, ecid);
-                        }
-                    }
-                    Err(error) => failed.push(format!("Port {}: {error:#}", target.port.number())),
-                }
+                reserved.push((
+                    self.reserve_command(&hub, target.port)?,
+                    link.clone(),
+                    target,
+                ));
             }
         }
-        ensure!(failed.is_empty(), "{}", failed.join("\n"));
+
+        let failures = thread::scope(|scope| {
+            let mut sends = Vec::new();
+            for (command, link, target) in reserved {
+                sends.push((
+                    command.port,
+                    scope.spawn(move || send_signal(command, &link, target, action)),
+                ));
+            }
+            sends
+                .into_iter()
+                .filter_map(|(port, send)| {
+                    send.join()
+                        .expect("port command thread")
+                        .err()
+                        .map(|error| format!("Port {}: {error:#}", port.number()))
+                })
+                .collect::<Vec<_>>()
+        });
+        ensure!(failures.is_empty(), "{}", failures.join("\n"));
         Ok(())
     }
 
@@ -402,6 +469,10 @@ impl Agent {
         }
         crate::post_restore::validate(setup)?;
         let mut submitted = Vec::new();
+        let updating = self.updating.lock().unwrap();
+        for (serial, _, _) in &asked {
+            available(&updating, *serial)?;
+        }
         for (serial, group, target) in asked {
             let changes = self.changes.clone();
             let run = Run::setup(serial, target, Some(group.session), setup, changes);
@@ -416,7 +487,6 @@ impl Agent {
 
     fn start_setup(&self, group: &Selection, target: Target, run: &PortWork) -> Result<()> {
         let (link, ecid) = {
-            let _reserving = self.reserving.lock().unwrap();
             let (hub, link) = self.hub(&group.hub)?;
             ensure!(
                 link.session() == group.session,
@@ -594,7 +664,10 @@ impl Agent {
         ask: job::Ask,
         gate: Option<Vec<job::Ticket>>,
     ) -> Result<Vec<PortWork>> {
-        let _reserving = self.reserving.lock().unwrap();
+        let updating = self.updating.lock().unwrap();
+        for (hub, _) in &hubs {
+            available(&updating, hub.work.hub)?;
+        }
         if let Some(setup) = &ask.after.setup {
             crate::post_restore::validate(setup)?;
         }
@@ -692,37 +765,28 @@ impl Agent {
             .as_ref()
             .and_then(|hub| hub.link.lock().unwrap().clone())
             .filter(|link| link.alive());
-        if let Some(hub) = &hub {
-            let restoring = link
-                .as_ref()
-                .and_then(|link| link.status())
-                .is_some_and(|status| status.ports.iter().any(|port| port.restoring()))
-                || hub
-                    .work
-                    .ports
-                    .lock()
-                    .unwrap()
-                    .iter()
-                    .any(job::PortSlot::busy);
-            ensure!(
-                !restoring,
-                "Wait for the current operation to finish before updating IasisOS"
-            );
+        {
+            let mut updating = self.updating.lock().unwrap();
+            begin_update(&mut updating, serial, hub.as_deref(), link.as_deref())?;
         }
-        // A live session already owns the USB claim. A hub in the boot ROM needs no reboot
-        // command.
-        let asked = match &link {
-            Some(link) => Some(link.hub().enter_bootloader()),
-            None => crate::hubs(self.inventory.devices(), Some(serial))
-                .pop()
-                .map(|device| Hub::open(&device).and_then(|hub| hub.enter_bootloader())),
-        };
-        if let Some(asked) = asked {
-            asked.context("restarting the hub in its bootloader")?;
-        }
-        update::write(serial, &image, &self.inventory)?;
-        log::info!("Hub {serial:016x}: IasisOS written and checked");
-        Ok(())
+        let result = (|| {
+            // A live session already owns the USB claim. A hub in the boot ROM needs no reboot
+            // command.
+            let asked = match &link {
+                Some(link) => Some(link.hub().enter_bootloader()),
+                None => crate::hubs(self.inventory.devices(), Some(serial))
+                    .pop()
+                    .map(|device| Hub::open(&device).and_then(|hub| hub.enter_bootloader())),
+            };
+            if let Some(asked) = asked {
+                asked.context("restarting the hub in its bootloader")?;
+            }
+            update::write(serial, &image, &self.inventory)?;
+            log::info!("Hub {serial:016x}: IasisOS written and checked");
+            Ok(())
+        })();
+        self.updating.lock().unwrap().remove(&serial);
+        result
     }
 
     fn handle(
@@ -906,6 +970,9 @@ impl Agent {
                     continue;
                 }
                 for (port, generation) in link.unpresented() {
+                    let Ok(_command) = self.reserve_command(&hub, port) else {
+                        continue;
+                    };
                     link.presenting(port, generation);
                     log::info!(
                         "{}: mapping Debug USB because the target isn't on USB",
@@ -1625,6 +1692,31 @@ mod tests {
         status.ports[0].debug_actions =
             iasis_protocol::DebugActions::Listed([0x0106, 0x0606, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         status
+    }
+
+    #[test]
+    fn a_command_reserves_its_port_and_excludes_firmware_until_it_finishes() {
+        let hub = Attendance::new(3, Arc::default());
+        let [first, other, ..] = Port::ALL;
+        let command = hub.work.reserve_command(first).unwrap();
+        assert!(hub.work.reserve_command(first).is_err());
+        assert!(
+            hub.work.ports.lock().unwrap()[first.index()]
+                .require_idle(first)
+                .is_err()
+        );
+        let second = hub.work.reserve_command(other).unwrap();
+        let mut updating = HashSet::new();
+        assert!(begin_update(&mut updating, 3, Some(&hub), None).is_err());
+        drop(command);
+        assert!(
+            hub.work.ports.lock().unwrap()[first.index()]
+                .require_idle(first)
+                .is_ok()
+        );
+        assert!(begin_update(&mut updating, 3, Some(&hub), None).is_err());
+        drop(second);
+        begin_update(&mut updating, 3, Some(&hub), None).unwrap();
     }
 
     #[test]

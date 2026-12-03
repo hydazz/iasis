@@ -66,6 +66,18 @@ pub(crate) struct Work {
     tunnelled: [AtomicBool; PORT_COUNT],
 }
 
+pub(crate) struct CommandPort {
+    pub work: Arc<Work>,
+    pub port: Port,
+}
+
+impl Drop for CommandPort {
+    fn drop(&mut self) {
+        self.work.ports.lock().unwrap()[self.port.index()].command = false;
+        self.work.changes.changed();
+    }
+}
+
 pub(crate) struct Taken {
     work: Arc<Work>,
     port: Port,
@@ -103,6 +115,19 @@ impl Work {
             #[cfg(target_os = "linux")]
             tunnelled: Default::default(),
         }
+    }
+
+    pub(crate) fn reserve_command(self: &Arc<Self>, port: Port) -> Result<CommandPort> {
+        let mut slots = self.ports.lock().unwrap();
+        let slot = &mut slots[port.index()];
+        slot.require_idle(port)?;
+        slot.command = true;
+        drop(slots);
+        self.changes.changed();
+        Ok(CommandPort {
+            work: self.clone(),
+            port,
+        })
     }
 
     /// Wait for the tunnel to close before the restore worker takes the device. The lease
@@ -557,7 +582,7 @@ struct Shared {
     identified_version: AtomicU64,
     failure: Mutex<Option<String>>,
     /// Serialise commands to preserve request ID order on each port.
-    commands: Mutex<()>,
+    commands: [Mutex<()>; PORT_COUNT],
     #[cfg(target_os = "linux")]
     tunnels: crate::tunnel::Tunnels,
 }
@@ -1094,7 +1119,7 @@ impl Link {
             serials: Mutex::default(),
             identified_version: AtomicU64::new(0),
             failure: Mutex::default(),
-            commands: Mutex::default(),
+            commands: Default::default(),
         });
         shared.hub.current()?;
         // Listening starts before the first read, so no change after it is missed.
@@ -1418,15 +1443,20 @@ impl Link {
         let hub = self.hub();
         // Power commands address the physical port. Device commands bind to an attachment.
         let attachment = !matches!(action, PortAction::Enable | PortAction::Disable);
-        let _turn = self.shared.commands.lock().unwrap();
+        let _turn = self.shared.commands[port.index()]
+            .try_lock()
+            .map_err(|_| Error::Command(CommandError::Busy))?;
         let before = hub.status()?.ports[port.index()];
+        if before.command_result == CommandResult::Pending {
+            return Err(Error::Command(CommandError::Busy).into());
+        }
         if attachment && before.generation != generation {
             return Err(Error::Command(CommandError::StaleAttachment).into());
         }
         let command = PortCommand {
             port,
             generation,
-            id: before.command_id.wrapping_add(1).max(1),
+            id: before.next_command_id(),
             action,
         };
         hub.port_command(&command)?;
@@ -1440,15 +1470,8 @@ impl Link {
                     CommandResult::Complete
                     | CommandResult::Acknowledged
                     | CommandResult::Unconfirmed => return Ok(state.command_result),
-                    // A target attaching to the enabled port clears the result.
-                    CommandResult::Idle if action == PortAction::Enable && state.enabled => {
-                        return Ok(CommandResult::Complete);
-                    }
                     _ => {}
                 }
-            }
-            if attachment && state.generation != generation {
-                return Err(Error::Command(CommandError::StaleAttachment).into());
             }
             if Instant::now() >= deadline {
                 return Err(Error::CommandTimeout.into());
