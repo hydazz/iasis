@@ -1,6 +1,9 @@
-//! The work requested for one attachment, shared by its port and submitting client.
+//! A target's requested steps and results, retained by the agent.
 
-use std::sync::{Arc, Mutex};
+use std::{
+    sync::{Arc, Mutex, OnceLock},
+    time::Instant,
+};
 
 use chrono::{DateTime, Utc};
 use iasis_api::{
@@ -15,11 +18,12 @@ use crate::{logging::hub_port, watch::Watch};
 pub(crate) type PortWork = Arc<Run>;
 
 pub(crate) struct Run {
-    /// Its hub and port, as the log names them.
-    hub_port: String,
+    pub hub: u64,
+    pub port: iasis_protocol::Port,
     session: Option<u32>,
     generation: u32,
     state: Mutex<OperationRun>,
+    finished_at: OnceLock<Instant>,
     changes: Arc<Watch>,
 }
 
@@ -66,11 +70,13 @@ impl Run {
             kinds.join(", ")
         );
         Arc::new(Self {
-            hub_port,
+            hub,
+            port: target.port,
             session,
             generation: target.generation,
             changes,
             state: Mutex::new(OperationRun { ecid, steps }),
+            finished_at: OnceLock::new(),
         })
     }
 
@@ -107,7 +113,11 @@ impl Run {
     }
 
     pub fn busy(&self) -> bool {
-        !self.state.lock().unwrap().finished()
+        self.finished_at().is_none()
+    }
+
+    pub fn finished_at(&self) -> Option<Instant> {
+        self.finished_at.get().copied()
     }
 
     pub fn succeeded(&self) -> bool {
@@ -115,8 +125,7 @@ impl Run {
     }
 
     pub fn ecid(&self) -> Option<u64> {
-        let state = self.state.lock().unwrap();
-        u64::from_str_radix(state.ecid.as_deref()?, 16).ok()
+        self.state.lock().unwrap().device_ecid()
     }
 
     /// Keep the run visible while the same device restarts.
@@ -147,6 +156,9 @@ impl Run {
         if *state == before {
             return;
         }
+        if state.finished() {
+            self.finished_at.get_or_init(Instant::now);
+        }
         let states = before.steps.iter().map(|step| step.state);
         let states = states.chain(std::iter::repeat(StepState::Pending));
         for (step, before) in state.steps.iter().zip(states) {
@@ -155,7 +167,7 @@ impl Run {
                     StepState::Failed | StepState::Unconfirmed | StepState::OnDevice => stopped,
                     _ => Level::Info,
                 };
-                log::log!(level, "{}: {step}", self.hub_port);
+                log::log!(level, "{}: {step}", hub_port(self.hub, self.port));
             }
         }
         self.changes.changed();
@@ -163,7 +175,10 @@ impl Run {
 
     pub fn identify(&self, ecid: u64) {
         if self.ecid() != Some(ecid) {
-            log::info!("{}: device identified as {ecid:016x}", self.hub_port);
+            log::info!(
+                "{}: device identified as {ecid:016x}",
+                hub_port(self.hub, self.port)
+            );
         }
         self.update(|run| run.ecid = Some(format!("{ecid:016x}")));
     }

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
     State,
-    /// Stream snapshots until the client disconnects or its submitted jobs finish.
+    /// Stream snapshots until the client disconnects.
     Watch,
     /// Preview available images without starting a restore.
     Plan {
@@ -122,6 +122,7 @@ pub enum Reply {
     Catalog(Vec<CatalogModel>),
     Releases(Vec<Release>),
     Plan(Vec<Planned>),
+    Jobs(Vec<u64>),
     /// The supervision identity as a PKCS #12 archive, in base64.
     Supervision(String),
     Diagnostics(Box<Diagnostics>),
@@ -206,14 +207,24 @@ pub struct CatalogModel {
 pub struct State {
     pub version: String,
     pub hubs: Vec<HubView>,
-    /// Final results in submission order, visible only on the submitting connection. An
-    /// unfinished job has a null entry.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub submitted: Vec<Option<OperationRun>>,
+    #[serde(default)]
+    pub jobs: Vec<JobRecord>,
     pub images: Images,
     pub sharing: Sharing,
     pub supervision: Supervision,
     pub missing: Vec<Prerequisite>,
+}
+
+/// One operation retained by the running agent, including after its device disconnects.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JobRecord {
+    pub id: u64,
+    pub hub: String,
+    pub port: Port,
+    /// Display name and hardware serial of the device identified by this run.
+    pub device: Option<String>,
+    pub serial: Option<String>,
+    pub run: OperationRun,
 }
 
 /// Post-erase steps apply only to their respective device families.
@@ -593,6 +604,10 @@ impl std::fmt::Display for OperationRun {
 }
 
 impl OperationRun {
+    pub fn device_ecid(&self) -> Option<u64> {
+        u64::from_str_radix(self.ecid.as_deref()?, 16).ok()
+    }
+
     pub fn active_restore(&self) -> Option<&OperationStep> {
         self.steps.iter().find(|step| {
             step.state == StepState::Active

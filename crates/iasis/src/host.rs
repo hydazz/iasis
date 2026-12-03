@@ -577,8 +577,6 @@ struct Shared {
     reported: Mutex<(Seen, [RestoreAccess; PORT_COUNT])>,
     identified: Mutex<Identified>,
     trusted: Mutex<[Option<(Attachment, Trusted)>; PORT_COUNT]>,
-    /// Each port's (ECID, serial), kept by [`crate::view::hold_serial`].
-    serials: Mutex<[Option<(String, String)>; PORT_COUNT]>,
     identified_version: AtomicU64,
     failure: Mutex<Option<String>>,
     /// Serialise commands to preserve request ID order on each port.
@@ -1050,6 +1048,11 @@ impl Shared {
             return;
         }
         if let Some(read) = crate::post_restore::read(udid, &last) {
+            if let (Some(ecid), Some(serial)) =
+                (observe(snapshot, port).identity(None), &read.serial)
+            {
+                self.models.remember_serial(ecid, serial);
+            }
             let read = Some((device.attachment.clone(), read));
             let mut trusted = self.trusted.lock().unwrap();
             // Keep any step a run finished during this read.
@@ -1116,7 +1119,6 @@ impl Link {
             reported: Mutex::default(),
             identified: Mutex::default(),
             trusted: Mutex::default(),
-            serials: Mutex::default(),
             identified_version: AtomicU64::new(0),
             failure: Mutex::default(),
             commands: Default::default(),
@@ -1293,7 +1295,6 @@ impl Link {
         let awaiting = self.shared.work.awaiting.lock().unwrap();
         let slots = self.shared.work.ports.lock().unwrap();
         let trusted = self.shared.trusted.lock().unwrap();
-        let mut serials = self.shared.serials.lock().unwrap();
         for (index, row) in hub.ports.iter_mut().enumerate() {
             let port = Port::ALL[index];
             let read = trusted[index]
@@ -1335,7 +1336,6 @@ impl Link {
                 row.serial = row.serial.take().or_else(|| read.serial.clone());
                 row.system = read.system.clone();
             }
-            crate::view::hold_serial(row, &mut serials[index]);
             slot.describe(row, hub.session);
             let context = crate::view::Context {
                 identifying_ms: status
@@ -1934,7 +1934,9 @@ mod tests {
         }
         usb.ports[0].devices.clear();
 
-        usb.ports[0].devices.push(apple(42, "iPad13,18"));
+        let mut ipad = apple(42, "iPad13,18");
+        ipad.apple.as_mut().unwrap().serial = Some("TESTSERIAL".into());
+        usb.ports[0].devices.push(ipad);
         let row = sample(&mut status, &usb, &models);
         assert_eq!(row.device.as_deref(), Some("iPad (10th generation)"));
         assert_eq!(row.ecid.as_deref(), Some("000000000000002a"));
@@ -1951,12 +1953,14 @@ mod tests {
             .push(device(one, 0x05ac, 0x1227, Some(42)));
         let dfu = sample(&mut status, &usb, &models);
         assert_eq!(dfu.device, row.device);
+        assert_eq!(dfu.serial.as_deref(), Some("TESTSERIAL"));
         assert_eq!(dfu.mode, Some(AppleMode::Dfu));
 
         // A cable that holds its own attachment can change devices.
         usb.ports[0].devices = vec![apple(99, "iPhone16,1")];
         let swapped = sample(&mut status, &usb, &models);
         assert_eq!(swapped.device.as_deref(), Some("iPhone16,1"));
+        assert!(swapped.serial.is_none());
         assert_eq!(swapped.ecid.as_deref(), Some("0000000000000063"));
 
         status = attached([Some(6), None, None, None, None]);
@@ -1968,6 +1972,7 @@ mod tests {
             .push(device(one, 0x05ac, 0x1281, Some(42)));
         let later = sample(&mut status, &usb, &Models::open(path));
         assert_eq!(later.device, row.device);
+        assert!(later.serial.is_none());
         store.close();
     }
 

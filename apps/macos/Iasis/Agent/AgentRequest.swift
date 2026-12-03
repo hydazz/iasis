@@ -141,11 +141,12 @@ nonisolated enum AgentReply: Decodable, Equatable {
     case catalog([AgentState.CatalogModel])
     case releases([AgentState.Release])
     case plan([AgentState.Planned])
+    case jobs([UInt64])
     case supervision(String)
     case report(String)
 
     private enum CodingKeys: String, CodingKey {
-        case error, state, catalog, releases, plan, supervision, report
+        case error, state, catalog, releases, plan, jobs, supervision, report
     }
 
     init(line: Data) throws {
@@ -165,6 +166,8 @@ nonisolated enum AgentReply: Decodable, Equatable {
                 self = .releases(releases)
             } else if let planned = try fields.decodeIfPresent([AgentState.Planned].self, forKey: .plan) {
                 self = .plan(planned)
+            } else if let jobs = try fields.decodeIfPresent([UInt64].self, forKey: .jobs) {
+                self = .jobs(jobs)
             } else if let identity = try fields.decodeIfPresent(String.self, forKey: .supervision) {
                 self = .supervision(identity)
             } else if let report = try fields.decodeIfPresent(String.self, forKey: .report) {
@@ -173,7 +176,10 @@ nonisolated enum AgentReply: Decodable, Equatable {
                 self = try .state(fields.decode(AgentState.self, forKey: .state))
             }
         } else {
-            _ = try decoder.singleValueContainer().decode(String.self)
+            let value = try decoder.singleValueContainer()
+            guard try value.decode(String.self) == "ok" else {
+                throw DecodingError.dataCorruptedError(in: value, debugDescription: "Unknown agent reply.")
+            }
             self = .ok
         }
     }

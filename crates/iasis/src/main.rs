@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     fs::File,
     io::{self, IsTerminal, Write},
     path::{Path, PathBuf},
@@ -16,9 +17,9 @@ use iasis::{
     parse_port, parse_serial, progress, update, view,
 };
 use iasis_api::{
-    AfterErase, AppleUsb, Companion, Diagnostics, Hint, HubView, Job, Operation, PortPower,
-    PortView, PowerSource, Reply, Request, Selection, SetupLanguage, SetupOptions, State, Supply,
-    Target, Usb, UsbDevice, UsbLink,
+    AfterErase, AppleUsb, Companion, Diagnostics, Hint, HubView, Job, JobRecord, Operation,
+    OperationStep, PortPower, PortView, PowerSource, Reply, Request, Selection, SetupLanguage,
+    SetupOptions, State, StepKind, StepState, Supply, Target, Usb, UsbDevice, UsbLink,
 };
 use iasis_protocol::{DebugActions, Link, Port, PortAction, RestorePhase, Status};
 
@@ -45,6 +46,15 @@ enum Command {
     Watch,
     /// Erase the selected devices and reinstall their operating systems
     Restore(Restore),
+    /// Inspect active and recent jobs, including jobs submitted by another client
+    Jobs {
+        /// Job IDs (default: all jobs)
+        #[arg(value_delimiter = ',')]
+        ids: Vec<u64>,
+        /// Follow selected jobs to completion, or watch all jobs when no IDs are given
+        #[arg(long)]
+        watch: bool,
+    },
     /// Repair the system on each selected device and keep its data
     Revive(Revive),
     /// Advance Setup Assistant on the selected iPhones and iPads
@@ -246,9 +256,12 @@ fn main() -> Result<()> {
             Ok(())
         }
         Some(Command::Restore(restore)) => {
-            submit(&mut agent, &state, &hub()?, &restore.ports, |hubs| {
+            let hub = hub()?;
+            power_warning(&state, &hub);
+            submit(
+                &mut agent,
                 Request::Restore {
-                    hubs,
+                    hubs: vec![selection(&state, &hub, &restore.ports)?],
                     latest: restore.latest,
                     after: AfterErase {
                         shutdown_macs: restore.shutdown_macs,
@@ -260,16 +273,20 @@ fn main() -> Result<()> {
                                 enroll: restore.enroll,
                             }),
                     },
-                }
-            })
+                },
+            )
         }
+        Some(Command::Jobs { ids, watch }) => jobs(&mut agent, selected.as_deref(), &ids, watch),
         Some(Command::Revive(revive)) => {
-            submit(&mut agent, &state, &hub()?, &revive.ports, |hubs| {
+            let hub = hub()?;
+            power_warning(&state, &hub);
+            submit(
+                &mut agent,
                 Request::Revive {
-                    hubs,
+                    hubs: vec![selection(&state, &hub, &revive.ports)?],
                     latest: revive.latest,
-                }
-            })
+                },
+            )
         }
         Some(Command::AdvanceSetup {
             ports,
@@ -278,14 +295,16 @@ fn main() -> Result<()> {
             enroll,
         }) => {
             let hub = hub()?;
-            agent.request(&Request::AdvanceSetup {
-                hubs: vec![selection(&state, &hub, &ports)?],
-                setup: SetupOptions {
-                    region: SetupLanguage { language, locale },
-                    enroll,
+            submit(
+                &mut agent,
+                Request::AdvanceSetup {
+                    hubs: vec![selection(&state, &hub, &ports)?],
+                    setup: SetupOptions {
+                        region: SetupLanguage { language, locale },
+                        enroll,
+                    },
                 },
-            })?;
-            follow_work(&mut agent, &hub, &ports)
+            )
         }
         Some(Command::Images { command }) => images(&mut agent, command.as_ref()),
         Some(Command::Sharing { command, json }) => sharing(&mut agent, command.as_ref(), json),
@@ -677,13 +696,27 @@ fn hub_text(hub: &HubView) -> String {
     text
 }
 
-fn time_remaining<'a>(ports: impl IntoIterator<Item = &'a PortView>) -> Option<String> {
-    let seconds = iasis_api::selected_restore_remaining_secs(ports, Utc::now())?;
-    Some(if seconds < 60 {
+fn remaining_text(seconds: u32) -> String {
+    if seconds < 60 {
         "Less than a minute remaining".into()
     } else {
         format!("About {} min remaining", (u64::from(seconds) + 30) / 60)
-    })
+    }
+}
+
+fn step_text(step: &OperationStep, seconds: Option<u32>) -> String {
+    let mut text = step.to_string();
+    if step.state == StepState::Active {
+        if let Some(progress) = &step.progress {
+            text.push_str(&format!("  {}%  {}", progress.percent, progress.name));
+            if let Some(seconds) = seconds {
+                text.push_str(&format!("  {}", remaining_text(seconds)));
+            }
+        } else if matches!(step.kind, StepKind::Restore | StepKind::Revive) {
+            text.push_str("  preparing");
+        }
+    }
+    text
 }
 
 fn port_name(port: &PortView) -> &str {
@@ -704,25 +737,15 @@ fn activity(port: &PortView) -> String {
         run.steps.iter().find(|s| {
             matches!(
                 s.state,
-                iasis_api::StepState::Failed
-                    | iasis_api::StepState::Unconfirmed
-                    | iasis_api::StepState::Active
-                    | iasis_api::StepState::Pending
+                StepState::Failed | StepState::Unconfirmed | StepState::Active | StepState::Pending
             )
         })
     });
     if let Some(step) = step {
-        let mut text = step.to_string();
-        if step.state == iasis_api::StepState::Active {
-            if let Some(progress) = &step.progress {
-                text.push_str(&format!("  {}%  {}", progress.percent, progress.name));
-            }
-            if let Some(eta) = time_remaining([port]) {
-                text.push_str("  ");
-                text.push_str(&eta);
-            }
-        }
-        return text;
+        return step_text(
+            step,
+            iasis_api::selected_restore_remaining_secs([port], Utc::now()),
+        );
     }
     if let Some(job) = port.job.filter(|job| job.phase != RestorePhase::Reported) {
         return job_text(job).into();
@@ -823,7 +846,6 @@ fn overview(mut agent: Client, hub: Option<&str>, watch: bool) -> Result<()> {
     }
 }
 
-/// Wait for USB enumeration after sending DFU to each selected port.
 fn dfu(agent: &mut Client, state: &State, hub: &str, ports: &[Port]) -> Result<()> {
     let row = |state: &State, port: Port| {
         state
@@ -1077,15 +1099,7 @@ fn import(agent: &mut Client, path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Submit the batch and watch results on the same connection.
-fn submit(
-    agent: &mut Client,
-    state: &State,
-    hub: &str,
-    ports: &[Port],
-    request: impl FnOnce(Vec<Selection>) -> Request,
-) -> Result<()> {
-    let hubs = vec![selection(state, hub, ports)?];
+fn power_warning(state: &State, hub: &str) {
     if let Some(warning) = state
         .hubs
         .iter()
@@ -1094,12 +1108,23 @@ fn submit(
     {
         eprintln!("{warning}");
     }
-    agent.request(&request(hubs))?;
-    follow_work(agent, hub, ports)
 }
 
-/// Include the session and generation the user saw so the agent can reject a changed
-/// selection.
+fn submit(agent: &mut Client, request: Request) -> Result<()> {
+    let ids = match agent.ask(&request)? {
+        Reply::Jobs(ids) => ids,
+        Reply::Error(error) => bail!(error),
+        _ => bail!("The agent returned no job IDs"),
+    };
+    if ids.is_empty() {
+        println!("No selected devices available.");
+        return Ok(());
+    }
+    let numbers = ids.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
+    println!("Follow from another terminal with `iasis jobs {numbers} --watch`.");
+    jobs(agent, None, &ids, true)
+}
+
 fn selection(state: &State, hub: &str, ports: &[Port]) -> Result<Selection> {
     let view = state
         .hubs
@@ -1135,73 +1160,121 @@ fn selection(state: &State, hub: &str, ports: &[Port]) -> Result<Selection> {
     })
 }
 
-/// Print each result as soon as that target finishes.
-fn follow_work(agent: &mut Client, hub: &str, ports: &[Port]) -> Result<()> {
-    let mut shown = vec![String::new(); ports.len()];
-    let mut ended = vec![false; ports.len()];
+fn record_text(job: &JobRecord) -> String {
+    let device = job.device.as_deref().unwrap_or("Apple Device");
+    let serial = job.serial.as_deref().unwrap_or("—");
+    let mut text = format!(
+        "Job {}  {device}  {serial}  {} port {}",
+        job.id,
+        job.hub,
+        job.port.number()
+    );
+    for step in &job.run.steps {
+        let seconds = iasis_api::restore_remaining_secs([step.estimated_completion_at], Utc::now());
+        text.push_str(&format!("\n  {}", step_text(step, seconds)));
+    }
+    text
+}
+
+fn jobs(agent: &mut Client, hub: Option<&str>, ids: &[u64], watch: bool) -> Result<()> {
+    let mut shown = HashMap::new();
+    let mut pending = ids.to_vec();
     let mut success = true;
     let mut download = None;
     let mut selection_eta = None;
-    let mut reply = agent.ask(&Request::Watch)?;
+    let mut reply = agent.ask(&if watch {
+        Request::Watch
+    } else {
+        Request::State
+    })?;
     loop {
-        let Reply::State(state) = reply else {
-            bail!("The agent disconnected before it reported the result");
+        let state = match reply {
+            Reply::State(state) => state,
+            Reply::Error(error) => bail!(error),
+            _ => bail!("The agent returned no job state"),
         };
-        ensure!(
-            state.submitted.len() == ports.len(),
-            "the agent did not report an outcome for the submitted operations"
-        );
-        let fetch = fetch_text(&state, 10);
-        if fetch.is_some() && fetch != download {
-            println!("{}", fetch.as_deref().unwrap_or_default());
+        let records: Vec<_> = state
+            .jobs
+            .iter()
+            .filter(|job| hub.is_none_or(|hub| job.hub == hub))
+            .filter(|job| ids.is_empty() || ids.contains(&job.id))
+            .collect();
+        for id in &pending {
+            ensure!(
+                records.iter().any(|job| job.id == *id),
+                "Job {id} is unavailable in the agent's retained history for this selection"
+            );
+        }
+        if records.is_empty() && !watch {
+            println!("No jobs.");
+        }
+        shown.retain(|id, _| records.iter().any(|job| job.id == *id));
+        for job in &records {
+            let line = record_text(job);
+            if shown.get(&job.id) != Some(&line) {
+                println!("{line}");
+                shown.insert(job.id, line);
+            }
+            if job.run.finished() {
+                pending.retain(|id| *id != job.id);
+                success &= job.run.succeeded();
+            }
+        }
+        if !watch {
+            return Ok(());
+        }
+        if !ids.is_empty() && pending.is_empty() {
+            ensure!(success, "one or more selected jobs need attention");
+            return Ok(());
+        }
+        let fetch = state
+            .images
+            .fetch
+            .as_ref()
+            .filter(|image| {
+                records.iter().any(|job| {
+                    state
+                        .hubs
+                        .iter()
+                        .find(|hub| hub.serial == job.hub)
+                        .and_then(|hub| hub.ports.get(job.port.index()))
+                        .is_some_and(|row| {
+                            row.run.as_ref() == Some(&job.run)
+                                && row.awaiting.as_deref() == Some(&image.id)
+                        })
+                })
+            })
+            .and_then(|_| fetch_text(&state, 10));
+        if let Some(text) = &fetch
+            && fetch != download
+        {
+            println!("{text}");
         }
         download = fetch;
-        let view = state.hubs.iter().find(|view| view.serial == hub);
-        for (index, port) in ports.iter().enumerate() {
-            if ended[index] {
-                continue;
-            }
-            if let Some(ending) = &state.submitted[index] {
-                for step in &ending.steps {
-                    println!("Port {}  {step}", port.number());
-                }
-                ended[index] = true;
-                success &= ending.succeeded();
-            } else if let Some(row) = view.and_then(|view| view.ports.get(port.index())) {
-                let line = format!(
-                    "{}  {}",
-                    usb_text(row.usb, row.mode, row.ecid.as_deref()),
-                    activity(row),
-                );
-                if shown[index] != line {
-                    println!("Port {}  {}", port.number(), line.trim_end());
-                    shown[index] = line;
-                }
-            }
-        }
-        if ports.len() > 1 {
-            let eta = view.and_then(|v| {
-                let rows = ports
-                    .iter()
-                    .zip(&ended)
-                    .filter(|(_, done)| !**done)
-                    .filter_map(|(port, _)| v.ports.get(port.index()));
-                time_remaining(rows)
+        if ids.len() > 1 {
+            let estimates = records.iter().filter_map(|job| {
+                let install = job.run.steps.iter().find(|step| {
+                    matches!(step.kind, StepKind::Revive | StepKind::Restore)
+                        && matches!(step.state, StepState::Pending | StepState::Active)
+                })?;
+                Some(
+                    install
+                        .progress
+                        .as_ref()
+                        .and(install.estimated_completion_at),
+                )
             });
-            if eta != selection_eta {
-                if let Some(eta) = &eta {
-                    println!("Selected ports  {eta}");
-                }
-                selection_eta = eta;
+            let eta = iasis_api::restore_remaining_secs(estimates, Utc::now()).map(remaining_text);
+            if let Some(text) = &eta
+                && eta != selection_eta
+            {
+                println!("Selected jobs  {text}");
             }
-        }
-        if ended.iter().all(|ended| *ended) {
-            ensure!(success, "one or more selected devices need attention");
-            return Ok(());
+            selection_eta = eta;
         }
         reply = agent
             .receive()
-            .context("The agent disconnected before it reported the result")?;
+            .context("Disconnected while watching jobs")?;
     }
 }
 

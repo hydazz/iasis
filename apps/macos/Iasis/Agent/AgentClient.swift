@@ -24,11 +24,13 @@ nonisolated protocol AgentService: Sendable {
 
 nonisolated enum AgentError: LocalizedError {
     case unavailable
+    case nothingToRestore
     case refused(String)
 
     var errorDescription: String? {
         switch self {
         case .unavailable: "The Iasis agent is not running."
+        case .nothingToRestore: "None of the selected devices is available."
         case let .refused(reason): reason
         }
     }
@@ -57,7 +59,14 @@ nonisolated struct AgentClient: AgentService {
     }
 
     func send(_ request: AgentRequest) async throws {
-        _ = try await answer(to: request)
+        let reply = try await answer(to: request)
+        if case .restore = request, case .jobs([]) = reply {
+            throw AgentError.nothingToRestore
+        }
+        switch reply {
+        case .ok, .jobs: break
+        default: throw AgentError.refused("The agent sent an unexpected command reply.")
+        }
     }
 
     func catalog() async throws -> [AgentState.CatalogModel] {
