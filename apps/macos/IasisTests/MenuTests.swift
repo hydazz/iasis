@@ -29,6 +29,45 @@ struct MenuTests {
         #expect(browser.actions.restart == [.reboot(hubs: [.init(hub: port.hub, session: 77, targets: [target])])])
     }
 
+    @Test func selectAllKeepsPortRowsSelectedAcrossARestart() async throws {
+        var state = try Fixtures.state
+        let (model, agent) = try await started(state)
+        let browser = DeviceBrowser(model: model)
+        let window = NSWindow(contentViewController: NSHostingController(rootView: DevicesView(browser: browser)))
+        defer { window.orderOut(nil) }
+        window.setFrameOrigin(NSPoint(x: -2000, y: -2000))
+        window.orderBack(nil)
+
+        func table(in view: NSView?) -> NSTableView? {
+            guard let view else { return nil }
+            if let list = view as? NSTableView {
+                return list
+            }
+            return view.subviews.lazy.compactMap { table(in: $0) }.first
+        }
+        try await waitUntil { table(in: window.contentView)?.numberOfRows ?? 0 >= 5 }
+        let list = try #require(table(in: window.contentView))
+        let ports = Set(state.devices.map(\.id))
+        list.selectAll(nil)
+        try await waitUntil { browser.selection == ports }
+
+        let port = state.devices[1].id
+        var empty = state.hubs[0].ports[0]
+        empty.number = port.port
+        empty.hint = .restarting
+        state.hubs[0].ports[1] = empty
+        await agent.publish(state)
+        try await waitUntil { browser.selected.first(where: { $0.id == port })?.name == "Empty" }
+        #expect(browser.selection == ports)
+        #expect(list.numberOfSelectedRows == ports.count)
+        browser.selection = [port]
+        #expect(browser.inspected?.name == "Empty")
+
+        state.hubs.removeAll()
+        await agent.publish(state)
+        try await waitUntil { browser.selection.isEmpty }
+    }
+
     @Test func deviceCommandsUseTheSelectedPort() async throws {
         let state = try Fixtures.state
         let (model, agent) = try await started(state)
@@ -45,16 +84,35 @@ struct MenuTests {
         #expect(await agent.received == [.reboot(hubs: [RestoreSelection(hub: "a0000000a5150010", session: 77, targets: [RestoreTarget(port: 2, generation: 2, ecid: "00100000a5150007")])])])
     }
 
-    @Test func contextMenuShowsOnlyActionsSharedByTheWholeSelection() async throws {
-        let state = try Fixtures.state
-        let (model, _) = try await started(state)
+    @Test func contextMenuSendsEnterDfuOnlyToDevicesThatNeedIt() async throws {
+        var state = try Fixtures.state
+        let (model, agent) = try await started(state)
         let browser = DeviceBrowser(model: model)
-        let ids = Set([state.devices[1].id, state.devices[3].id])
+        let ids = Set([state.devices[0].id, state.devices[1].id, state.devices[3].id])
         let menu = NSHostingMenu(rootView: DeviceActionButtons(browser: browser, contextSelection: ids))
         menu.update()
-        #expect(menu.items.filter { !$0.isSeparatorItem }.map(\.title) == ["Restart"])
-        browser.selection = ids.union([state.devices[0].id])
-        #expect(browser.actions == DeviceActions())
+        #expect(menu.items.filter { !$0.isSeparatorItem }.map(\.title) == ["Enter DFU", "Restart"])
+        let enter = try #require(menu.item(withTitle: "Enter DFU"))
+        #expect(enter.isEnabled)
+        menu.performActionForItem(at: menu.index(of: enter))
+        let targets = try #require([state.devices[3]].selections)
+        try await waitUntil { await agent.received == [.dfu(hubs: targets)] }
+
+        state.hubs[0].ports[3].dfu = false
+        for mode in [AgentState.AppleMode.dfu, .portDfu, .kis] {
+            state.hubs[0].ports[3].mode = mode
+            await agent.publish(state)
+            try await waitUntil { model.state == state }
+            menu.update()
+            #expect(menu.item(withTitle: "Enter DFU") == nil)
+        }
+
+        state.hubs[0].ports[3].dfu = true
+        state.hubs[0].ports[1].mode = .portDfu
+        await agent.publish(state)
+        try await waitUntil { model.state == state }
+        menu.update()
+        #expect(menu.item(withTitle: "Enter DFU") == nil)
     }
 
     @Test func aPowerWarningPrecedesPlanningAndTheEraseConfirmation() async throws {
@@ -144,10 +202,11 @@ struct MenuTests {
         state.hubs[0].ports[3].advanceSetup = nil
         await agent.publish(state)
         try await waitUntil { model.state == state }
-        context.update()
-        commands.update()
-        #expect(context.item(withTitle: title) == nil)
-        #expect(commands.item(withTitle: title)?.isEnabled == false)
+        try await waitUntil {
+            context.update()
+            commands.update()
+            return context.item(withTitle: title) == nil && commands.item(withTitle: title)?.isEnabled == false
+        }
         #expect(browser.actions.advanceSetup.isEmpty)
     }
 
