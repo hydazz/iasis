@@ -144,7 +144,8 @@ pub(crate) fn describe_devices(
             row.usb = None;
         }
         // A different USB target can arrive before the hub echoes the report.
-        let ecid = seen.identity(slot.ecid).filter(|id| Some(*id) == slot.ecid);
+        let previous = if seen.dfu() { None } else { slot.ecid };
+        let ecid = seen.identity(previous).filter(|id| Some(*id) == slot.ecid);
         if agreed {
             row.needs = actions.needs.map(|prerequisite| prerequisite.id);
         }

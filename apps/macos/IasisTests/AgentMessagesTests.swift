@@ -40,25 +40,25 @@ struct AgentMessagesTests {
 
     @Test func theOtherRepliesDecode() throws {
         #expect(try Fixtures.decode(#""ok""#) == .ok)
-        #expect(try Fixtures.decode(#"{"error":"no such hub"}"#) == .error("no such hub"))
         #expect(throws: DecodingError.self) { try Fixtures.decode(#""unknown""#) }
+        #expect(try Fixtures.decode(#"{"error":"no such hub"}"#) == .error("no such hub"))
         let catalog = #"{"catalog":[{"identifier":"iPad13,18","name":"iPad (10th generation)","hardware":[[32816,30]]}]}"#
         #expect(try Fixtures.decode(catalog) == .catalog([.init(identifier: "iPad13,18", name: "iPad (10th generation)")]))
         let releases = #"{"releases":[{"os":"macOS","version":"26.6","build":"25G80","bytes":3}]}"#
         #expect(try Fixtures.decode(releases) == .releases([.init(os: "macOS", version: "26.6", build: "25G80", bytes: 3)]))
-        let plan = #"{"plan":[{"hub":"a0e0","port":2,"offer":{"latest":{"os":"macOS","version":"27.2.1","build":"26B131","bytes":4},"held":null,"problem":null}},{"hub":"a0e0","port":3,"offer":null}]}"#
+        let plan = #"{"plan":[{"hub":"a0e0","port":2,"ecid":"00100000a5150005","offer":{"latest":{"os":"macOS","version":"27.2.1","build":"26B131","bytes":4},"held":null,"problem":null}},{"hub":"a0e0","port":3,"ecid":"00100000a5150006","offer":null}]}"#
         let latest = AgentState.Release(os: "macOS", version: "27.2.1", build: "26B131", bytes: 4)
         #expect(try Fixtures.decode(plan) == .plan([
-            .init(hub: "a0e0", port: 2, offer: .init(latest: latest)),
-            .init(hub: "a0e0", port: 3),
+            .init(hub: "a0e0", port: 2, ecid: "00100000a5150005", offer: .init(latest: latest)),
+            .init(hub: "a0e0", port: 3, ecid: "00100000a5150006"),
         ]))
     }
 
     @Test(arguments: [
         (AgentRequest.watch, #"{"op":"watch"}"#),
         (
-            .restore(hubs: [.init(hub: "a0e0", session: 77, targets: [.init(port: 2, generation: 4), .init(port: 3, generation: 1, ecid: "00100000a5150005")])], latest: true, after: AfterErase(shutdownMacs: false)),
-            #"{"after":{"shutdown_macs":false},"hubs":[{"hub":"a0e0","session":77,"targets":[{"generation":4,"port":2},{"ecid":"00100000a5150005","generation":1,"port":3}]}],"latest":true,"op":"restore"}"#
+            .restore(ecids: ["00100000a5150005"], latest: true, after: AfterErase(shutdownMacs: false)),
+            #"{"after":{"shutdown_macs":false},"ecids":["00100000a5150005"],"latest":true,"op":"restore"}"#
         ),
         (
             .revive(hubs: [.init(hub: "a0e0", session: 77, targets: [.init(port: 2, generation: 4)])], latest: false),

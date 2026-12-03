@@ -274,7 +274,7 @@
       "available_ports": 0,
       "supply": "Off",
       "button": null,
-      "restore_decision": null,
+      "confirmed_restore": null,
       "host": {
         "id": 3,
         "restore_ready": true,

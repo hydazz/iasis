@@ -24,7 +24,7 @@ Each reply occupies a single line and contains `"ok"`, an object with an `error`
 | ----------------------------------------------------- | ----------------------------------------------------------------------------- |
 | `state`, `watch`, `diagnostics`                       | Read agent state or query one hub's live USB and firmware diagnostics         |
 | `report`                                              | Read recent events as a [report](../iasis/README.md#save-a-diagnostic-report) |
-| `plan`, `restore`, `revive`, `advance_setup`          | Preview an installation, submit work and follow each device                   |
+| `plan`, `restore`, `revive`, `advance_setup`          | Identify devices, submit work and follow its progress                         |
 | `dfu`, `reboot`, `power`, `debug_usb`                 | Control a device or port                                                      |
 | `rename`, `brightness`, `update`                      | Change hub settings or write firmware                                         |
 | `catalog`, `releases`, `download`, `import`, `remove` | Find, fetch, import or remove an IPSW                                         |
@@ -34,12 +34,11 @@ Use the [request examples](fixtures/requests.json) and [reply examples](fixtures
 
 ## Submit Work
 
-1. Take the hub serial, session, port number, attachment generation and any ECID from the [state](fixtures/state.json) the user reviewed. These identify the physical devices even if someone unplugs one while a dialog is open.
-2. Send `plan` before offering to erase. For each known model it reports the newest signed release and the newest eligible image already on the host. A null offer means the model is unknown. A catalog error is reported in `problem`.
-3. Ask the user to confirm the devices and image choice. **Sending `restore` authorises erasure. There is no second prompt on the hub.** Set `latest` to fetch the newest signed release. An optional `after` object can request Mac shutdown or iPhone and iPad setup.
-4. `restore`, `revive` and `advance_setup` reply with job IDs. Read `state.jobs` or send `watch` on any connection to follow them. The running agent retains active jobs and up to 64 completed jobs, including results for devices that have left. An empty list of IDs means no work started.
+1. When the user chooses Restore, send `plan` with each selected hub, session, port, attachment generation and known ECID. The agent can interrupt an unidentified device to enter DFU or recovery. The reply lists identified devices and available image offers.
+2. Show the identified selection and ask the user to confirm erasure. Send those ECIDs in `restore`. The agent locates each available device on its current port and starts it independently. An absent device is skipped. The optional `after` settings request Mac shutdown or iPhone and iPad setup.
+3. `restore`, `revive` and `advance_setup` reply with job IDs. Read `state.jobs` or send `watch` on any connection to follow them. The running agent retains active jobs and up to 64 completed jobs, including results for devices that have left. An empty list of IDs means no work started.
 
-Restore, revive, DFU and reboot check the selection before acting. If a device has changed or is unavailable, refresh the state and selection before trying again. Standalone `advance_setup` validates each device independently, so one busy or disconnected device can fail while the others proceed.
+Revive, DFU, reboot and standalone setup use physical port selections. A firmware update and device work on the same hub are mutually exclusive.
 
 ## Read a Port
 
@@ -53,6 +52,8 @@ Hubs are identified by a 16-digit hexadecimal USB serial. Ports are numbered 1â€
 | `job`, `run`          | The hub reports the restore job. The agent records each step and its outcome in `run`. It keeps a successful run for 5 seconds or until the restart wait ends, whichever is later. |
 | `awaiting`            | ID of an IPSW being fetched for this port. Match it to `images.fetch` for download progress. Use the image ID for removal too. Several archives can share a build number.          |
 | `light`, `fault`      | The physical light's colour, pulse and dimming, and any fault shown on the hub. See the [mainboard controls](../../hardware/boards/iasis/README.md#controls).                      |
+
+The restore step reports installation and the media-key erase verdict separately. An explicit erase failure skips automatic setup.
 
 For an `on_device` step, show the instructions in `error`. Earlier steps keep their outcomes.
 

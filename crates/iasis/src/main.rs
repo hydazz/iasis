@@ -152,12 +152,12 @@ enum Command {
 
 #[derive(Args)]
 struct Restore {
-    /// Ports to erase, separated by commas
+    /// Ports to identify for restore, separated by commas
     #[arg(long, value_delimiter = ',', value_parser = parse_port, required = true)]
     ports: Vec<Port>,
-    /// Confirm erasure of all selected devices
-    #[arg(long, required = true)]
-    erase: bool,
+    /// Erase the identified devices without an interactive confirmation
+    #[arg(long)]
+    yes: bool,
     /// Use the newest signed release even if an older signed image is stored locally
     #[arg(long)]
     latest: bool,
@@ -255,27 +255,7 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
-        Some(Command::Restore(restore)) => {
-            let hub = hub()?;
-            power_warning(&state, &hub);
-            submit(
-                &mut agent,
-                Request::Restore {
-                    hubs: vec![selection(&state, &hub, &restore.ports)?],
-                    latest: restore.latest,
-                    after: AfterErase {
-                        shutdown_macs: restore.shutdown_macs,
-                        setup: restore
-                            .language
-                            .zip(restore.locale)
-                            .map(|(language, locale)| SetupOptions {
-                                region: SetupLanguage { language, locale },
-                                enroll: restore.enroll,
-                            }),
-                    },
-                },
-            )
-        }
+        Some(Command::Restore(options)) => restore(&mut agent, &state, &hub()?, options),
         Some(Command::Jobs { ids, watch }) => jobs(&mut agent, selected.as_deref(), &ids, watch),
         Some(Command::Revive(revive)) => {
             let hub = hub()?;
@@ -737,8 +717,12 @@ fn activity(port: &PortView) -> String {
         run.steps.iter().find(|s| {
             matches!(
                 s.state,
-                StepState::Failed | StepState::Unconfirmed | StepState::Active | StepState::Pending
-            )
+                StepState::NotStarted
+                    | StepState::Failed
+                    | StepState::Unconfirmed
+                    | StepState::Active
+                    | StepState::Pending
+            ) || matches!(s.erase, Some(iasis_api::EraseVerdict::Failed { .. }))
         })
     });
     if let Some(step) = step {
@@ -846,63 +830,121 @@ fn overview(mut agent: Client, hub: Option<&str>, watch: bool) -> Result<()> {
     }
 }
 
+fn device_dfu(row: &PortView) -> bool {
+    matches!(row.mode, Some(AppleMode::Dfu | AppleMode::KisDfu))
+}
+
+fn dfu_target<'a>(
+    state: &'a State,
+    selected: &Selection,
+    target: &Target,
+) -> Option<(&'a HubView, &'a PortView)> {
+    if let Some(expected) = target.ecid {
+        let mut matches = state.hubs.iter().flat_map(|hub| {
+            hub.ports.iter().filter_map(move |row| {
+                (row.mode.is_some_and(|mode| mode != AppleMode::PortDfu)
+                    && row.ecid.as_deref().and_then(|id| parse_serial(id).ok()) == Some(expected))
+                .then_some((hub, row))
+            })
+        });
+        let found = matches.next()?;
+        return matches.next().is_none().then_some(found);
+    }
+    let hub = state
+        .hubs
+        .iter()
+        .find(|hub| hub.serial == selected.hub && hub.session == Some(selected.session))?;
+    let row = hub.ports.get(target.port.index())?;
+    (row.generation == target.generation).then_some((hub, row))
+}
+
+/// Observe device DFU on USB after signalling. Port DFU belongs to the port controller.
 fn dfu(agent: &mut Client, state: &State, hub: &str, ports: &[Port]) -> Result<()> {
-    let row = |state: &State, port: Port| {
-        state
-            .hubs
-            .iter()
-            .find(|view| view.serial == hub)
-            .and_then(|view| view.ports.get(port.index()))
-            .cloned()
-    };
-    let in_dfu = |row: &PortView| {
-        use iasis_protocol::AppleMode::{Dfu, KisDfu, PortDfu};
-        matches!(row.mode, Some(Dfu | KisDfu | PortDfu))
-    };
+    let selected = selection(state, hub, ports)?;
+    let view = state
+        .hubs
+        .iter()
+        .find(|view| view.serial == hub)
+        .context("The hub is disconnected")?;
     let mut pending = Vec::new();
-    for &port in ports {
-        if in_dfu(&row(state, port).context("The hub is disconnected")?) {
-            println!("Port {} is in DFU.", port.number());
-        } else {
-            pending.push(port);
+    let mut signal = Vec::new();
+    for target in &selected.targets {
+        let row = &view.ports[target.port.index()];
+        if device_dfu(row) {
+            println!("Port {} is in DFU.", row.number);
+            continue;
         }
+        if row.mode == Some(AppleMode::PortDfu) {
+            println!(
+                "Port {} controller is in DFU. Waiting for the device.",
+                row.number
+            );
+        } else {
+            signal.push(*target);
+        }
+        pending.push(*target);
     }
     if pending.is_empty() {
         return Ok(());
     }
-    agent.request(&Request::Dfu {
-        hubs: vec![selection(state, hub, &pending)?],
-    })?;
+    if !signal.is_empty() {
+        agent.request(&Request::Dfu {
+            hubs: vec![Selection {
+                targets: signal,
+                ..selected.clone()
+            }],
+        })?;
+    }
     let waiting = progress::waiting("Waiting for USB DFU");
-    // A Debug USB target can disappear from its port while entering DFU.
     let deadline = Instant::now() + Duration::from_secs(30);
     let mut failed = Vec::new();
-    let mut last = Vec::new();
     let mut reply = Some(agent.ask(&Request::Watch)?);
-    while let Some(Reply::State(state)) = reply {
-        last.clear();
-        for port in std::mem::take(&mut pending) {
-            let now = row(&state, port).context("The hub disconnected from USB")?;
-            if in_dfu(&now) {
-                waiting.suspend(|| println!("Port {} is in DFU.", port.number()));
-            } else if now.fault.is_some() || now.hint == Some(Hint::DfuNotConfirmed) {
-                failed.push(format!("Port {}  {}", port.number(), activity(&now)));
-            } else {
-                pending.push(port);
-                last.push(now);
+    while let Some(update) = reply {
+        let state = match update {
+            Reply::State(state) => state,
+            Reply::Error(error) => bail!(error),
+            _ => bail!("The agent returned no device state"),
+        };
+        pending.retain(|target| {
+            let Some((location, row)) = dfu_target(&state, &selected, target) else {
+                return true;
+            };
+            if device_dfu(row) {
+                let identity = target
+                    .ecid
+                    .map_or_else(String::new, |id| format!("ECID {id:016x}  "));
+                waiting.suspend(|| {
+                    println!(
+                        "{identity}{} port {} is in DFU.",
+                        location.serial, row.number
+                    )
+                });
+                return false;
             }
-        }
+            if row.fault.is_some() || row.hint == Some(Hint::DfuNotConfirmed) {
+                failed.push(format!(
+                    "{} port {}  {}",
+                    location.serial,
+                    row.number,
+                    activity(row)
+                ));
+                return false;
+            }
+            true
+        });
         if pending.is_empty() {
             break;
         }
         reply = agent.receive_by(deadline)?;
     }
     waiting.finish_and_clear();
-    for (port, row) in pending.iter().zip(&last) {
-        failed.push(if row.occupied {
-            format!("Port {} did not enter DFU", port.number())
-        } else {
-            format!("Port {} is empty", port.number())
+    for target in pending {
+        failed.push(match target.ecid {
+            Some(ecid) => format!("ECID {ecid:016x} did not appear in device DFU"),
+            None => format!(
+                "Could not confirm device DFU for the attachment on port {}",
+                target.port.number()
+            ),
         });
     }
     ensure!(failed.is_empty(), "{}", failed.join("\n"));
@@ -1108,6 +1150,61 @@ fn power_warning(state: &State, hub: &str) {
     {
         eprintln!("{warning}");
     }
+}
+
+fn restore(agent: &mut Client, state: &State, hub: &str, options: Restore) -> Result<()> {
+    ensure!(
+        options.yes || (io::stdin().is_terminal() && io::stderr().is_terminal()),
+        "Erase confirmation requires a terminal. Use --yes for an unattended restore."
+    );
+    power_warning(state, hub);
+    let hubs = vec![selection(state, hub, &options.ports)?];
+    let waiting = progress::waiting("Identifying devices");
+    let reply = agent.ask(&Request::Plan { hubs })?;
+    waiting.finish_and_clear();
+    let devices = match reply {
+        Reply::Plan(devices) => devices,
+        Reply::Error(error) => bail!(error),
+        _ => bail!("The agent returned no restore selection"),
+    };
+    if devices.is_empty() {
+        println!("No devices identified for restore.");
+        return Ok(());
+    }
+    eprintln!("Restore will erase these devices:");
+    for device in &devices {
+        eprintln!(
+            "  ECID {}  {} port {}",
+            device.ecid, device.hub, device.port
+        );
+    }
+    if !options.yes {
+        eprint!("Erase and restore these devices? [y/N] ");
+        io::stderr().flush()?;
+        let mut answer = String::new();
+        io::stdin().read_line(&mut answer)?;
+        if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+            println!("Restore cancelled.");
+            return Ok(());
+        }
+    }
+    submit(
+        agent,
+        Request::Restore {
+            ecids: devices.into_iter().map(|device| device.ecid).collect(),
+            latest: options.latest,
+            after: AfterErase {
+                shutdown_macs: options.shutdown_macs,
+                setup: options
+                    .language
+                    .zip(options.locale)
+                    .map(|(language, locale)| SetupOptions {
+                        region: SetupLanguage { language, locale },
+                        enroll: options.enroll,
+                    }),
+            },
+        },
+    )
 }
 
 fn submit(agent: &mut Client, request: Request) -> Result<()> {
@@ -1457,18 +1554,23 @@ mod tests {
 
     #[test]
     fn after_erase_options_apply_to_one_erase() {
-        let base = ["iasis", "restore", "--ports", "1", "--erase"];
+        let base = ["iasis", "restore", "--ports", "1"];
         let parse =
             |extra: &[&str]| Cli::try_parse_from(base.into_iter().chain(extra.iter().copied()));
         let Some(Command::Restore(plain)) = parse(&[]).unwrap().command else {
             panic!("expected restore")
         };
         assert!(
-            plain.language.is_none()
+            !plain.yes
+                && plain.language.is_none()
                 && plain.locale.is_none()
                 && !plain.enroll
                 && !plain.shutdown_macs
         );
+        assert!(matches!(
+            parse(&["--yes"]).unwrap().command,
+            Some(Command::Restore(Restore { yes: true, .. }))
+        ));
         assert!(parse(&["--shutdown-macs"]).is_ok());
         assert!(parse(&["--language", "en-AU", "--locale", "en_AU", "--enroll"]).is_ok());
         for incomplete in [
@@ -1481,6 +1583,80 @@ mod tests {
         assert!(
             Cli::try_parse_from(["iasis", "revive", "--ports", "1", "--shutdown-macs"]).is_err()
         );
+    }
+
+    #[test]
+    fn dfu_follows_a_known_ecid_and_rejects_port_controller_dfu() {
+        let mut state: State =
+            serde_json::from_str(include_str!("../../api/fixtures/state.json")).unwrap();
+        let hub = state.hubs[0].serial.clone();
+        state.hubs[0].ports[0].ecid = Some("000000000000005a".into());
+        let selected = selection(&state, &hub, &[Port::ALL[0]]).unwrap();
+        let target = selected.targets[0];
+        let ecid = state.hubs[0].ports[0].ecid.take().unwrap();
+        let row = &mut state.hubs[0].ports[0];
+        row.ecid = Some("0000000000000001".into());
+        row.mode = Some(AppleMode::Dfu);
+        assert!(dfu_target(&state, &selected, &target).is_none());
+        state.hubs[0].ports[0].ecid = None;
+        assert!(dfu_target(&state, &selected, &target).is_none());
+
+        let moved = &mut state.hubs[0].ports[1];
+        moved.generation = target.generation + 1;
+        moved.ecid = Some(ecid);
+        moved.mode = Some(AppleMode::PortDfu);
+        assert!(dfu_target(&state, &selected, &target).is_none());
+        state.hubs[0].ports[1].mode = Some(AppleMode::KisDfu);
+        assert_eq!(dfu_target(&state, &selected, &target).unwrap().1.number, 2);
+    }
+
+    #[test]
+    fn unidentified_dfu_uses_the_selected_physical_attachment() {
+        let mut state: State =
+            serde_json::from_str(include_str!("../../api/fixtures/state.json")).unwrap();
+        state.hubs[0].ports[0].ecid = None;
+        let selected = selection(&state, &state.hubs[0].serial, &[Port::ALL[0]]).unwrap();
+        let target = selected.targets[0];
+        state.hubs[0].ports[0].mode = Some(AppleMode::PortDfu);
+        assert!(!device_dfu(
+            dfu_target(&state, &selected, &target).unwrap().1
+        ));
+        state.hubs[0].ports[0].mode = Some(AppleMode::Dfu);
+        state.hubs[0].ports[0].ecid = Some("0000000000000001".into());
+        assert!(dfu_target(&state, &selected, &target).is_some());
+        state.hubs[0].ports[0].generation += 1;
+        assert!(dfu_target(&state, &selected, &target).is_none());
+        state.hubs[0].ports[0].generation = target.generation;
+        state.hubs[0].session = None;
+        assert!(dfu_target(&state, &selected, &target).is_none());
+    }
+
+    #[test]
+    fn job_details_show_preparation_and_both_restore_results() {
+        let mut record: JobRecord = serde_json::from_value(serde_json::json!({
+            "id": 12,
+            "device": "MacBook Air",
+            "serial": "TESTMAC026",
+            "hub": "0000000000000001",
+            "port": 2,
+            "run": {
+                "ecid": "000000000000005a",
+                "steps": [{"kind":"restore","state":"active"}]
+            }
+        }))
+        .unwrap();
+        let preparing = record_text(&record);
+        assert!(preparing.contains("preparing"));
+        assert!(!preparing.contains('%') && !preparing.contains("remaining"));
+        let install = &mut record.run.steps[0];
+        install.state = StepState::Complete;
+        install.erase = Some(iasis_api::EraseVerdict::Failed {
+            evidence: "device reports failure".into(),
+        });
+        let result = record_text(&record);
+        assert!(result.starts_with("Job 12  MacBook Air  TESTMAC026  0000000000000001 port 2"));
+        assert!(result.contains("Restore: complete"));
+        assert!(result.contains("Erase failed: device reports failure"));
     }
 
     #[test]

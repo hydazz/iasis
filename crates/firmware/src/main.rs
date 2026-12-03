@@ -601,14 +601,14 @@ async fn main(_spawner: Spawner) {
             ports.host(None, next.host.is_some(), now);
             next.ports = ports.statuses();
             next.host_power_short = ports.host_power_short();
-            let pending = session.take_arm(now);
-            let events = button.replay(&next, pending, &mut edges.borrow_mut(), now);
+            let identified = session.take_identified(now);
+            let events = button.replay(&next, identified, &mut edges.borrow_mut(), now);
             for event in events {
                 match event {
-                    iasis_firmware::button::Event::Decision(decision) => {
-                        let mask = PortMask(decision.arm().ports);
-                        log!(Info, "erase of {mask} {decision}");
-                        next.restore_decision = Some(decision);
+                    iasis_firmware::button::Event::Confirmed(selection) => {
+                        let count = selection.ecids.into_iter().filter(|&id| id != 0).count();
+                        log!(Info, "button confirmed restore, selected devices: {count}");
+                        next.confirmed_restore = Some(selection);
                     }
                     iasis_firmware::button::Event::Action(event) => {
                         let mask = PortMask(event.ports);
@@ -638,7 +638,7 @@ async fn main(_spawner: Spawner) {
                 }
             }
             if now >= reclaim_due
-                && button.armed().is_none()
+                && button.confirmation().is_none()
                 && ports.idle()
                 && let Ok(_bus) = io.try_lock()
             {
