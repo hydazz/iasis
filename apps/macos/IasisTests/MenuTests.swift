@@ -160,6 +160,50 @@ struct MenuTests {
         try await waitUntil { await agent.received == [.plan(hubs: hubs), .restore(ecids: ecids, latest: false, after: model.restorePreferences.afterErase)] }
     }
 
+    @Test func eraseConfirmationKeepsTheFivePlannedDevicesAcrossChanges() async throws {
+        var state = try Fixtures.state
+        let ecids = (1 ... 5).map { String(format: "%016x", $0) }
+        let port = state.hubs[0].ports[1]
+        state.hubs[0].restorePowerWarning = nil
+        state.hubs[0].ports = ecids.enumerated().map { index, ecid in
+            var target = port
+            target.number = index + 1
+            target.ecid = ecid
+            target.restore = true
+            return target
+        }
+        let (model, agent) = try await started(state)
+        let browser = DeviceBrowser(model: model)
+        browser.selection = Set(state.devices.map(\.id))
+        let selected = try #require(browser.actions.restore)
+        let window = NSWindow(contentViewController: NSHostingController(rootView: DevicesView(browser: browser)))
+        defer { window.orderOut(nil) }
+        window.setFrameOrigin(NSPoint(x: -2000, y: -2000))
+        window.orderBack(nil)
+
+        browser.begin(.restore, on: selected)
+        try await press("Cancel", in: window)
+        try await waitUntil { browser.restorePrompt == nil && window.attachedSheet == nil }
+        #expect(await agent.received == [.plan(hubs: selected)])
+
+        browser.begin(.restore, on: selected)
+        try await waitUntil { browser.restorePrompt?.title == "Restore 5 devices to factory settings?" }
+        state.hubs[0].session = 78
+        state.hubs[0].ports[0].ecid = ecids[1]
+        state.hubs[0].ports[1].ecid = ecids[0]
+        state.hubs[0].ports[2].ecid = "0000000000000006"
+        await agent.publish(state)
+        try await waitUntil { model.state == state }
+        try await press("Restore", in: window)
+        try await waitUntil {
+            await agent.received == [
+                .plan(hubs: selected),
+                .plan(hubs: selected),
+                .restore(ecids: ecids, latest: false, after: model.restorePreferences.afterErase),
+            ]
+        }
+    }
+
     @Test(arguments: [false, true])
     func statusMenuReviveOpensTheWindowOnlyForAPowerWarning(warns: Bool) async throws {
         var state = try Fixtures.state
