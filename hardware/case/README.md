@@ -1,48 +1,88 @@
 # Iasis Case
 
-Each case has 2 lid options. Use the windowed lid for the Adafruit 938 screen. Both lids fit the same tray and button.
+The standard case fits the [mainboard](../boards/iasis/README.md). The CM5 case also fits the [carrier](../boards/cm5/README.md). Both take a plain or OLED lid.
 
-| Case                      | Printed Dimensions      | STL Prefix |
-| ------------------------- | ----------------------- | ---------- |
-| Mainboard                 | 136.0 × 105.6 × 17.6 mm | None       |
-| Mainboard and CM5 Carrier | 212.6 × 105.6 × 20.1 mm | `cm5-`     |
+| Case          | Shell Dimensions        | STL Prefix |
+| ------------- | ----------------------- | ---------- |
+| Standard Case | 136.8 × 105.6 × 18.0 mm | None       |
+| CM5 Case      | 213.4 × 105.6 × 20.5 mm | `cm5-`     |
 
 <img src="../renders/case.webp" alt="Mainboard case" width="440">
 
+## Components
+
+| Part              | Standard Case | CM5 Case | Specification               |
+| ----------------- | ------------: | -------: | --------------------------- |
+| Button-head screw |             4 |        7 | M3 × 10 mm, ISO 7380-1      |
+| Brass insert      |             4 |        7 | M3, 4 mm OD × 5 mm, knurled |
+| Push-in foot      |             4 |        4 | [Heyco G2007][feet]         |
+
+### OLED Lid
+
+| Part         | Qty | Specification                                    |
+| ------------ | --: | ------------------------------------------------ |
+| Screen       |   1 | [Adafruit 938][screen], 1.3-inch, 128 × 64       |
+| Screen cable |   1 | [Adafruit 4210][cable], 100 mm STEMMA QT / Qwiic |
+
+[feet]: https://www.digikey.com.au/en/products/detail/heyco-products-corporation/G2007/15906710
+[screen]: https://au.mouser.com/en/ProductDetail/Adafruit/938?qs=sGAEpiMZZMuFsBaAIg2w5dcb%2FtPbjOMknrB5waJFvJvpheJHwgsBbw%3D%3D
+[cable]: https://au.mouser.com/en/ProductDetail/485-4210
+
 ## Print
 
-After [setting up the hardware tools](../tools/README.md#setup), export the parts from the repository root.
+[Set up the hardware tools](../tools/README.md#setup), then export the parts from the repository root:
 
 ```sh
 mise run //hardware/case:build
 ```
 
-Print the tray, button and your chosen lid from `build/case/iasis/print/`. Choose `cover-passive.stl` for the plain lid or `cover-display.stl` for the screen. For either size with a screen, print `display-pins.stl` once for all 4 pins.
+STLs are in `build/case/iasis/`. Use the `cm5-` files for the CM5 case. Both sizes use the same OLED pins.
 
-Use PLA, a 0.4 mm nozzle and 0.20 mm layers. Print the tray in white so the lights show through. Use a smooth plate for the tray so the adhesive feet stick. For contrasting lettering and a button ring, import the matching `-lettering.stl` and lid as parts of one object. Printing the lid alone leaves recessed markings.
+| Print    | Qty | File                                       |
+| -------- | --: | ------------------------------------------ |
+| Base     |   1 | `base.stl`                                 |
+| Button   |   1 | `button.stl`                               |
+| Lid      |   1 | `lid.stl` (plain) or `lid-oled.stl` (OLED) |
+| OLED pin |   4 | `display-pin.stl` (OLED only)              |
+
+These settings work well with PLA.
+
+| Setting                           | Value   |
+| --------------------------------- | ------- |
+| Outer wall speed                  | 60 mm/s |
+| Slow down outer walls for cooling | Off     |
+| Layer time for cooling slowdown   | 30 s    |
+| Auxiliary fan                     | Off     |
+| Seam position                     | Back    |
+
+A light-coloured lid lets the port lights show through. For a dual-colour lid, import the lid and matching `-markings.stl` as one object and assign the inlays a second colour.
 
 ## Assemble
 
-Both sizes take 4 M3 × 12 mm pan-head screws, 4 M3 hex nuts and 4 small self-adhesive feet. Longer screws can reach the lid face.
+1. Heat-set the brass inserts flush with the post faces.
+2. For an OLED lid, seat the screen glass-down on the four pads, flex toward the USB-C ports. Press the four printed pins through the screen PCB until their heads sit against it.
+3. Seat the mainboard on the standard case standoffs. For the CM5 case, follow [CM5 Assembly](#cm5-assembly).
+4. Fit the button skirt-down on the switch. If fitted, connect either OLED STEMMA QT socket to the mainboard's display connector.
+5. Fit the lid and hold it against the base while turning the case over. Fasten through the base and board into the inserts, then fit the feet.
 
-1. Place the lid face down. Drop the button into its guide and slide the nuts into the inward-facing slots in the 4 outer posts.
-2. If fitting the screen, point the flex cable edge toward the target ports. Rest the mounting ears on the posts. Press a printed pin through each corner until its head seats against the board, keeping pressure off the glass. Connect either STEMMA QT socket to the mainboard's display connector with a Qwiic cable.
-3. Place the board component-side down on the lid posts. For the long case, fit the carrier and battery as described below before closing.
-4. Lower the tray so its pegs pass through the board into the lid sockets. Fasten it from underneath and stick the feet near the corners, clear of the screws.
-
-Open the case lid-down to keep the button and nuts in place. The firmware recovery buttons, BOOTSEL and RESET, sit under the lid.
+Open the case lid-down to keep the button in place. BOOTSEL, RESET and the CM5 carrier's RPIBOOT button are under the lid.
 
 ### CM5 Assembly
 
-The long lid fits the Waveshare CM4-HEATSINK (SKU 19623), a 55 × 40 × 5 mm cooler mounted 3 mm above the module PCB. Disconnect power before fitting or removing the carrier.
+| Part        |         Qty | Specification                                                                                                                               |
+| ----------- | ----------: | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Heatsink    |           1 | [Waveshare CM4-HEATSINK](https://www.waveshare.com/product/cm4-heatsink.htm), SKU 19623. 55 × 40 × 5 mm, mounted 3 mm above the module PCB. |
+| RTC battery | 1 if fitted | [Raspberry Pi SC1163](https://www.raspberrypi.com/products/rtc-battery/), rechargeable ML2020                                               |
 
-1. Fit the cooler screws from below and check the thermal pad touches the module with the spacers fitted.
-2. Stick the SC1163 battery in the tray recess. Route its lead along the channel and pass the plug between the boards before joining them.
-3. Align the rear edges and mate the side connector. Lay the wires side by side in the gap and seat the boards on the pegs.
-4. Plug the battery into J104. Enable charging in the [CM5 configuration](../boards/cm5/README.md#rtc-battery).
+Disconnect power before fitting or removing the carrier.
+
+1. Fit the heatsink screws from below with the spacers in place. Check thermal pad contact.
+2. For RTC backup, stick the battery in the base recess. Route the lead in the channel and pass the plug between the boards before mating them.
+3. Align the rear edges, mate the side connector and seat both boards on the standoffs. Keep the battery wires side by side in the gap.
+4. If using the battery, plug it into J104 and [enable RTC charging](../boards/cm5/README.md#rtc-battery).
 
 To remove the battery, unplug J104 and separate the boards before passing the plug back through the gap.
 
 ## CAD
 
-Run `mise run //hardware/case:test` for fit and motion checks. Use `view` or `view-cm5` to inspect the matching assembly in OCP CAD Viewer. Switch lids under **Cover**. [Icon credits](src/iasis_case/icons/NOTICE).
+Run `mise run //hardware/case:test` to check fit, cable access and button travel for both sizes. Use the case's `view` or `view-cm5` task to inspect the assembly in OCP CAD Viewer. Switch lids under **Lid**. [Icon credits](src/iasis_case/icons/NOTICE).
