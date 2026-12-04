@@ -63,17 +63,23 @@ pub const VACANT_MS: u64 = 3000;
 #[derive(Clone, Copy, Default)]
 pub struct Tracker {
     request: Option<Request>,
+    generation: u32,
     /// Attachment generation after the target has had time to reattach.
     settled: Option<u32>,
     vacant_since: Option<u64>,
 }
 
 impl Tracker {
-    pub fn sent(action: PortAction, now: u64) -> Self {
+    pub fn sent(action: PortAction, generation: u32, now: u64) -> Self {
         Self {
             request: Some(Request { action, at_ms: now }),
+            generation,
             ..Self::default()
         }
+    }
+
+    pub fn holds_feed(&self, generation: u32, now: u64) -> bool {
+        self.generation == generation && self.request.is_some_and(|r| r.pending(now))
     }
 
     pub fn request(&self) -> Option<Request> {
@@ -211,7 +217,7 @@ mod tests {
     }
 
     fn dfu() -> Tracker {
-        Tracker::sent(PortAction::Dfu, 1000)
+        Tracker::sent(PortAction::Dfu, 3, 1000)
     }
 
     #[test]
@@ -220,9 +226,12 @@ mod tests {
             let mut tracker = dfu();
             let mut port = attached(3);
             tracker.update(&port, 1100);
-            assert!(tracker.request().is_some());
+            assert!(tracker.holds_feed(3, 1100));
+            assert!(!tracker.holds_feed(4, 1100));
+            assert!(!tracker.holds_feed(3, 1000 + REQUEST_MS));
             port.observed = seen(mode);
             tracker.update(&port, 1200);
+            assert!(!tracker.holds_feed(3, 1200));
             assert_eq!(tracker.request(), None);
         }
     }
@@ -281,7 +290,7 @@ mod tests {
 
     #[test]
     fn a_reboot_lasts_as_long_as_the_target_takes() {
-        let mut tracker = Tracker::sent(PortAction::Reboot, 1000);
+        let mut tracker = Tracker::sent(PortAction::Reboot, 3, 1000);
         let mut port = attached(3);
         port.observed = seen(AppleMode::Dfu);
         tracker.update(&port, 1000 + REQUEST_MS - 1);
