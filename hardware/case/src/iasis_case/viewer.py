@@ -1,4 +1,4 @@
-"""Case and PCB layers for OCP CAD Viewer."""
+"""Opaque case and board layers for OCP CAD Viewer."""
 
 from typing import TYPE_CHECKING
 
@@ -10,21 +10,24 @@ from ocp_vscode import show as show_cad
 from .case import feet
 
 if TYPE_CHECKING:
-    from .case import Cover, Layout
+    from .case import Assembly
 
 
 def _coloured(shape: Shape, colour: str) -> Compound:
     return Compound([shape], color=Color(colour))
 
 
-def show(lay: Layout, tray: Shape, covers: dict[str, Cover]) -> None:
+def show(a: Assembly) -> None:
+    """Show the base, populated PCB and each lid as opaque layers, with only the plain lid
+    visible."""
+    lay = a.lay
     pcb = {
         "Components": _coloured(Compound(list(lay.board.parts.values())), "#9a9a9a"),
         "Board": _coloured(lay.board.body, "#1f5e3c"),
+        "Screws and spacers": _coloured(Compound(lay.hardware), "#9a9a9a"),
     }
-    variants = {}
     base = {
-        "Body": _coloured(tray, "#d6d8dc"),
+        "Body": _coloured(a.base, "#d6d8dc"),
         "Feet": _coloured(Compound(feet(lay)), "#353b39"),
     }
     if lay.battery is not None:
@@ -34,30 +37,28 @@ def show(lay: Layout, tray: Shape, covers: dict[str, Cover]) -> None:
             "RTC plug space": _coloured(lay.battery.plug, "#353b39"),
         }
     states = {
-        **{f"/Group/Tray/{part}": [1, 1] for part in base},
+        **{f"/Group/Base/{part}": [1, 1] for part in base},
         **{f"/Group/PCB/{part}": [1, 1] for part in pcb},
     }
-    for name, cover in covers.items():
+    lids = {}
+    for name, lid in a.lids.items():
         group = {
-            "Body": _coloured(cover.part, "#d6d8dc"),
-            "Markings": _coloured(cover.markings, "#23262a"),
-            "Button": _coloured(lay.button, "#d6d8dc"),
-            "Fasteners": _coloured(Compound([f.hardware for f in cover.fasteners]), "#9a9a9a"),
+            "Body": _coloured(lid.part, "#d6d8dc"),
+            "Markings": _coloured(lid.markings, "#23262a"),
+            "Button": _coloured(a.cap, "#d6d8dc"),
         }
-        if cover.display is not None:
-            group["Display envelope"] = _coloured(cover.display, "#3d6fd1")
-            assert cover.display_mount is not None
-            group["Display pins"] = _coloured(Compound(cover.display_mount.pins), "#d6d8dc")
-        variant = "Screen" if name == "display" else "Plain"
-        variants[variant] = group
+        if lid.module is not None:
+            group["Screen envelope"] = _coloured(lid.module, "#3d6fd1")
+        label = name.upper() if name == "oled" else name.title()
+        lids[label] = group
         for part in group:
-            states[f"/Group/Cover/{variant}/{part}"] = [1, 1] if variant == "Plain" else [0, 0]
+            states[f"/Group/Lid/{label}/{part}"] = [1, 1] if name == "plain" else [0, 0]
 
     show_cad(
         base,
         pcb,
-        variants,
-        names=["Tray", "PCB", "Cover"],
+        lids,
+        names=["Base", "PCB", "Lid"],
         alphas=[1.0] * 3,
         modes=[Render.ALL] * 3,
         transparent=False,
