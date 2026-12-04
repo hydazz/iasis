@@ -155,3 +155,23 @@ fn converter_faults_report_the_register_values_that_tripped_the_guard() {
         );
     });
 }
+
+#[test]
+fn handoff_requires_an_enabled_five_volt_stage() {
+    let mut bus = bus::Bus::default();
+    run(async {
+        stage::off(&mut bus).await.unwrap();
+        stage::five_volts(&mut bus, 900).await.unwrap();
+        stage::check_five_volts(&mut bus).await.unwrap();
+        stage::set_contract(&mut bus, 15_000, 900).await.unwrap();
+        assert!(matches!(
+            stage::check_five_volts(&mut bus).await,
+            Err(iasis_protocol::PortError::StageReadback { register: 0, .. })
+        ));
+        stage::off(&mut bus).await.unwrap();
+        assert!(matches!(
+            stage::check_five_volts(&mut bus).await,
+            Err(iasis_protocol::PortError::ConverterMode { .. })
+        ));
+    });
+}

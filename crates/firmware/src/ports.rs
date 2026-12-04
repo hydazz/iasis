@@ -72,6 +72,9 @@ const SINK_SETTLE: Duration = Duration::from_millis(500);
 const STAGE_REST: Duration = Duration::from_millis(250);
 /// Wait for a stable offer and a quiet sink before advertising changes.
 const OFFER_SETTLE: Duration = Duration::from_secs(1);
+/// Stagger updates on the shared input. A sink can follow its first PS_RDY with a second
+/// voltage request.
+const OFFER_SPACING: Duration = Duration::from_millis(400);
 /// Allow up to 4 peers to renegotiate in sequence before starting on the available power.
 const MAKE_ROOM: Duration = Duration::from_secs(8);
 /// Report no Apple debug actions without a contract by then. Keep offering in case the sink
@@ -191,6 +194,26 @@ async fn until(deadline: Option<Instant>) {
     }
 }
 
+/// Start the isolated converter at 5 V without blocking CC and fault supervision.
+#[derive(Default)]
+enum StageStart {
+    #[default]
+    Off,
+    Resting(Instant),
+    Settling(Instant),
+    Ready,
+}
+
+impl StageStart {
+    fn due(&self) -> Option<Instant> {
+        match self {
+            Self::Off => Some(Instant::MIN),
+            Self::Resting(at) | Self::Settling(at) => Some(*at),
+            Self::Ready => None,
+        }
+    }
+}
+
 fn sooner(next: &mut Option<Instant>, at: Instant) {
     *next = Some(next.map_or(at, |next| next.min(at)));
 }
@@ -228,9 +251,20 @@ impl Shared {
         if status.state != before.state {
             log!(Info, port self.index, "{}", status.state);
         }
-        if status.restoring() != before.restoring() {
+        if status.operating() != before.operating() || status.restoring() != before.restoring() {
+            self.wake.signal(());
             self.reoffer.signal(());
         }
+    }
+
+    /// A new charging grant can wait on the existing 5 V attachment only while the host
+    /// switch is still closed. The allowance guard can open it independently.
+    fn can_keep_host_attachment(&self, grant: Grant) -> bool {
+        let port = self.status.get();
+        matches!(grant.share, Share::Brick { .. })
+            && port.supply == Supply::HostPresence
+            && matches!(port.state, PortState::Ready | PortState::Contract)
+            && board::host_switches()[self.index]
     }
 
     fn identity(&self, generation: u32) -> Option<u64> {
@@ -430,7 +464,9 @@ impl Ports {
         self.ports.each_ref().map(|port| {
             let mut demand = port.demand.get();
             // A host report can arrive before the port task publishes again.
-            demand.restoring |= port.status.get().restoring();
+            let status = port.status.get();
+            demand.restoring |=
+                status.restoring() || (status.supply == Supply::HostPresence && status.operating());
             demand
         })
     }
@@ -466,7 +502,10 @@ impl Ports {
                     log!(Info, port port.index, "waiting for its share of charging power");
                 }
                 let path = port.status.get().supply;
-                if path != Supply::Off && (grant.supply != path || !grant.admitted()) {
+                if path != Supply::Off
+                    && (grant.supply != path || !grant.admitted())
+                    && !port.can_keep_host_attachment(grant)
+                {
                     port.withdrawn.set(true);
                 }
                 port.wake.signal(());
@@ -847,7 +886,10 @@ impl Port<'_> {
             Some(End::Disabled)
         } else if grant.supply == Supply::Off {
             Some(End::NoSupply)
-        } else if supplied && grant.supply != self.supply.get() {
+        } else if supplied
+            && grant.supply != self.supply.get()
+            && !self.shared.can_keep_host_attachment(grant)
+        {
             Some(End::SupplyChanged)
         } else if supplied && !grant.admitted() {
             Some(End::Unfunded)
@@ -1134,6 +1176,35 @@ impl Port<'_> {
         self.publish();
     }
 
+    async fn prepare_stage(
+        &self,
+        io: &mut Io,
+        stage: &mut StageStart,
+        milliamps: u16,
+    ) -> Result<(), PortError> {
+        if stage.due().is_none_or(|at| Instant::now() < at) {
+            return Ok(());
+        }
+        let bus = io.port(self.index).await?;
+        *stage = match stage {
+            StageStart::Off => {
+                stage::off(bus).await?;
+                StageStart::Resting(Instant::now() + STAGE_REST)
+            }
+            StageStart::Resting(_) => {
+                self.stage_on.set(true);
+                stage::five_volts(bus, milliamps).await?;
+                StageStart::Settling(Instant::now() + Duration::from_millis(20))
+            }
+            StageStart::Settling(_) => {
+                stage::check_status(bus).await?;
+                StageStart::Ready
+            }
+            StageStart::Ready => return Ok(()),
+        };
+        Ok(())
+    }
+
     async fn attachment(&self, int: &mut Input<'static>) -> Result<End, PortError> {
         self.shared.withdrawn.set(false);
         self.leave_debug_dfu.set(false);
@@ -1160,8 +1231,7 @@ impl Port<'_> {
         self.begin(orientation);
         let debounced = Instant::now() + CC_DEBOUNCE;
         let mut bleed_until = Instant::now() + BLEED;
-        let mut stage_step = 0;
-        let mut stage_due = Instant::now();
+        let mut stage = StageStart::Off;
         let mut next = None;
         loop {
             self.attend(int, next.take()).await?;
@@ -1221,33 +1291,19 @@ impl Port<'_> {
                 self.update(|status| status.supply = supply);
             }
             let start_ma = self.enforced.get().limit_ma;
-            if supply == Supply::Brick && stage_step < 3 && Instant::now() >= stage_due {
-                let bus = io.port(self.index).await?;
-                match stage_step {
-                    0 => {
-                        stage::off(bus).await?;
-                        stage_due = Instant::now() + STAGE_REST;
-                    }
-                    1 => {
-                        self.stage_on.set(true);
-                        stage::five_volts(bus, start_ma).await?;
-                        stage_due = Instant::now() + Duration::from_millis(20);
-                    }
-                    2 => stage::check_status(bus).await?,
-                    _ => {}
-                }
-                stage_step += 1;
+            if supply == Supply::Brick {
+                self.prepare_stage(&mut io, &mut stage, start_ma).await?;
             }
             drop(io);
             // Some sinks read Rp as soon as VBUS starts.
             self.phy.set_current(start_ma).await?;
-            let stage_ready = supply != Supply::Brick || stage_step == 3;
-            if !stage_ready {
-                sooner(&mut next, stage_due);
+            let stage_due = stage.due().filter(|_| supply == Supply::Brick);
+            if let Some(due) = stage_due {
+                sooner(&mut next, due);
             }
             if Instant::now() < debounced {
                 sooner(&mut next, debounced);
-            } else if quiet && stage_ready {
+            } else if quiet && stage_due.is_none() {
                 break;
             }
         }
@@ -1337,12 +1393,84 @@ impl Port<'_> {
         }
     }
 
+    /// Switch at the existing 5 V before publishing any offers funded by the brick.
+    async fn promote(
+        &self,
+        stage: &mut StageStart,
+        next: &mut Option<Instant>,
+    ) -> Result<(), PortError> {
+        let eligible = || {
+            self.shared
+                .can_keep_host_attachment(self.shared.grant.get())
+                && !self.status().operating()
+                && !self.shared.withdrawn.get()
+        };
+        if !eligible() {
+            if !matches!(stage, StageStart::Off) {
+                let mut io = self.io.lock().await;
+                if self.stage_on.get() && io.controls.shift & crate::outputs::PORT_STAGES_OFF == 0 {
+                    stage::off(io.port(self.index).await?).await?;
+                }
+                self.stage_on.set(false);
+                *stage = StageStart::Off;
+            }
+            return Ok(());
+        }
+        let idle = || {
+            !self.status().pd_transition
+                && self.pending.get().is_none()
+                && self.powered.get()
+                && self.voltage_valid()
+                && !self.phy.cc_open()
+        };
+        if !idle() {
+            return Ok(());
+        }
+        if let Some(due) = stage.due()
+            && due > Instant::now()
+        {
+            sooner(next, due);
+            return Ok(());
+        }
+        let mut io = self.io.lock().await;
+        let can_switch = || eligible() && idle() && self.stopping().is_none();
+        if !can_switch() {
+            return Ok(());
+        }
+        let start_ma = Contract::USB_DEFAULT.limit_ma;
+        self.prepare_stage(&mut io, stage, start_ma).await?;
+        if let Some(due) = stage.due() {
+            sooner(next, due);
+        } else {
+            stage::check_five_volts(io.port(self.index).await?).await?;
+            if !can_switch() {
+                return Ok(());
+            }
+            self.pins()?;
+            io.controls.charge(self.index, true);
+            self.hold(Supply::Brick, self.contract.get());
+            self.update(|status| {
+                status.supply = Supply::Brick;
+                if self.contract.get().is_none() {
+                    status.type_c_ma = start_ma;
+                }
+            });
+            self.rail.borrow_mut().forget(self.index);
+            self.publish();
+            self.shared.reoffer.signal(());
+            self.shared.wake.signal(());
+            log!(Info, port self.index, "switched from host to charging power at 5 V");
+        }
+        Ok(())
+    }
+
     /// Monitor faults, detach and deadlines alongside the PD engine.
     async fn supervise(&self) -> Result<End, PortError> {
         let mut open_since = None;
         let mut out_of_range = OutOfRange::default();
-        let supply = self.supply.get();
+        let mut stage = StageStart::Off;
         loop {
+            let supply = self.supply.get();
             if let Some(error) = self.phy.failure().or(self.fault.take()) {
                 return Err(error);
             }
@@ -1408,6 +1536,9 @@ impl Port<'_> {
             self.publish();
 
             let mut next = None;
+            if supply == Supply::HostPresence {
+                self.promote(&mut stage, &mut next).await?;
+            }
             if let Some((_, deadline)) = self.shared.action.get() {
                 if now >= deadline {
                     self.shared.action.take();
@@ -2103,10 +2234,16 @@ impl DevicePolicyManager for Policy<'_, '_> {
                 }
             }
             let settled = self.candidate.map(|(_, since)| {
-                since
-                    .max(port.quiet.get())
-                    .max(port.last_offer_update.get())
-                    + OFFER_SETTLE
+                // The first charging offer replaces presence. Let the shared input budget
+                // settle across the feed switches before sending it.
+                let stable = if port.offers.get() == iasis_pd::host_offers() {
+                    OFFER_SPACING
+                } else {
+                    OFFER_SETTLE
+                };
+                (since + stable)
+                    .max(port.quiet.get() + OFFER_SETTLE)
+                    .max(port.last_offer_update.get() + OFFER_SPACING)
             });
             if let Some(settled) = settled {
                 if Instant::now() >= settled {
