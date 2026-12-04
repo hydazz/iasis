@@ -36,7 +36,7 @@ enum Ask {
     More,
     /// All of a rail at the port's 3 A limit, with a more powerful one on offer. A larger
     /// share can't raise that rail. Macs ask for 5 V / 3 A while asleep.
-    Rest,
+    Rest(Contract),
 }
 
 /// Read demand from the contract a request makes, its Capability Mismatch bit and the offers
@@ -50,7 +50,7 @@ fn ask(offers: &Offers, request: FixedVariableSupply) -> Option<Ask> {
     Some(if !full && !request.capability_mismatch() {
         Ask::Less(contract)
     } else if full && offered_ma >= 3000 && !offers.highest(position) {
-        Ask::Rest
+        Ask::Rest(contract)
     } else {
         Ask::More
     })
@@ -80,10 +80,17 @@ impl SinkDemand {
                 self.last_unconstrained_mw = Some(requested_mw);
             }
             Some(Ask::More) => self.state = DemandState::AtLimit,
-            Some(Ask::Rest) if self.state == DemandState::Unknown => {
+            Some(Ask::Rest(contract)) => {
+                if let DemandState::Satisfied(wanted) = self.state {
+                    if wanted.cost_mw() >= contract.cost_mw() {
+                        return;
+                    }
+                    // The sink has outgrown its last unconstrained request.
+                    self.last_unconstrained_mw = None;
+                }
                 self.state = DemandState::AtLimit;
             }
-            Some(Ask::Rest) | None => {}
+            None => {}
         }
     }
 
@@ -1052,6 +1059,26 @@ mod tests {
         let (_, state) = ask(&mut ports, (3 << 28) | (ma << 10) | ma);
         assert_ne!(state, satisfied);
         assert_eq!(shares(pool, INPUT_MV, ports)[4], pool / 5);
+    }
+
+    #[test]
+    fn a_sink_taking_3_a_after_zero_keeps_its_funded_offer() {
+        let pool = charging_budget_mw(INPUT_MV, 94, false);
+        let mut ports = [sink(); 5];
+        let offers = crate::fixed_offers(pool / 5, INPUT_MV, false);
+        let mut demand = SinkDemand::default();
+        for rdo in [0x1300_0000, 0x1304_b12c] {
+            let request = FixedVariableSupply(rdo);
+            demand.accept(&offers, request);
+            ports[0].active = Some(crate::fixed_contract(&offers, request).unwrap());
+            ports[0].advertised_mw = offers.cost_mw();
+            ports[0].demand = demand.state();
+        }
+        let next = crate::fixed_offers(shares(pool, INPUT_MV, ports)[0], INPUT_MV, false);
+        assert_eq!(next.raw(), offers.raw());
+        let lower = FixedVariableSupply((2 << 28) | (150 << 10) | 150);
+        demand.accept(&next, lower);
+        assert_eq!(demand.state(), DemandState::Satisfied(contract(9000, 1500)));
     }
 
     #[test]

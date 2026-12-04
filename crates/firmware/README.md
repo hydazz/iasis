@@ -43,6 +43,8 @@ If the shared host rail stays below 4.4 V for 20 ms under current limiting, the 
 
 After 1 second on a stable rail, the hub retries 1 waiting port. It pauses retries during a host-powered restore. If the rail overloads within 30 seconds of a retry, the interval increases to 30 seconds for the rest of that shortage. Unplugging a device or cycling its port clears its wait. Changing supplies clears the wait on all ports.
 
+When a charger is connected, an idle port on the 5 V presence feed starts its isolated converter at 5 V, switches feeds, then advertises its charging profiles. A target that loses USB during the switch can reconnect. A port preparing or running a restore keeps its presence feed until the operation ends, provided the host allowance holds.
+
 On charging power, each port reserves enough for the largest offer a target could accept. During renegotiation it keeps the larger of that reservation and the existing contract until the target moves down.
 
 Before turning on VBUS, the port advertises the highest 5 V current its share covers through Rp (900 mA, 1.5 A or 3 A). It sets the converter limit to match. A new target waits up to 8 seconds for other ports to renegotiate, then starts if at least 900 mA is available.
