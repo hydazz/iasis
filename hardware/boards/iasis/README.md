@@ -68,7 +68,7 @@ With a charging supply, the hub requests the highest-power fixed profile up to 2
 
 A new device can wait a few seconds for its 5 V, 900 mA starting allowance. Devices without a PD contract can draw up to 3 A at 5 V when power allows. If a flat Lightning device starts at a lower current, cycle its port once more power is free.
 
-When you connect the supply, each port that moves onto charging power briefly disconnects its device. Devices running a restore or revive on host power keep that path until the job ends. If available power falls, active restores take priority while their contracts fit.
+When you connect the supply, idle ports switch feeds at 5 V and offer charging on the existing attachment. Some devices briefly disconnect and reconnect. Devices preparing or running a restore or revive on host power keep that feed while it remains available. If available power falls, active restores take priority while their contracts fit.
 
 A protection trip shuts off the affected port. Unplug the target, or run `iasis power 1 on` to retry port 1. A port also shuts off after 3 negotiation or voltage failures in 30 seconds. Changing supply can clear that lockout.
 
