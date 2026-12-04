@@ -37,7 +37,8 @@ const MASKA: u8 = 0x0e;
 const MASKB: u8 = 0x0f;
 const STATUS0A: u8 = 0x3c;
 const STATUS0: u8 = 0x40;
-const STATUS1: u8 = 0x41;
+const ACTIVITY: u8 = 1 << 6;
+const RX_EMPTY: u8 = 1 << 5;
 const FIFO: u8 = 0x43;
 
 const TX_FLUSH: u8 = 0x40;
@@ -140,6 +141,7 @@ pub struct Phy<'a> {
     replies: RefCell<apple::Replies>,
     debug_sent: Cell<bool>,
     debug_reply: Cell<Option<Objects>>,
+    rx_pending: Cell<bool>,
     read_due: Cell<Instant>,
     reasserted_due: Cell<Instant>,
     line: Signal<NoopRawMutex, ()>,
@@ -172,6 +174,7 @@ impl<'a> Phy<'a> {
             replies: RefCell::new(apple::Replies::default()),
             debug_sent: Cell::new(false),
             debug_reply: Cell::new(None),
+            rx_pending: Cell::new(false),
             read_due: Cell::new(Instant::MIN),
             reasserted_due: Cell::new(Instant::MIN),
             line: Signal::new(),
@@ -196,6 +199,7 @@ impl<'a> Phy<'a> {
         self.hard_sent.set(false);
         self.sent.set(None);
         self.in_flight.set(false);
+        self.rx_pending.set(false);
         self.inbox.borrow_mut().clear();
         *self.replies.borrow_mut() = apple::Replies::default();
         self.debug_reply.set(None);
@@ -286,6 +290,7 @@ impl<'a> Phy<'a> {
         self.hard_reset.set(false);
         self.hard_sent.set(false);
         self.sent.set(None);
+        self.rx_pending.set(false);
         self.inbox.borrow_mut().clear();
         Ok(())
     }
@@ -351,7 +356,8 @@ impl<'a> Phy<'a> {
         let bus = io.port(self.channel).await?;
         let mut status = [0; 7];
         bus.read(ADDRESS, STATUS0A, &mut status).await?;
-        let [_, status1a, a, b, mut status0, mut status1, interrupt] = status;
+        let [_, status1a, a, b, status0, status1, interrupt] = status;
+        let mut rx = [status0, status1];
         let (mut line, mut received, mut completed) = (false, false, false);
         // The toggle state retains the detected CC pin after its interrupt is cleared.
         if self.toggling.get() {
@@ -362,9 +368,11 @@ impl<'a> Phy<'a> {
             }
         }
         // A comparator change during the burst can make the STATUS0 byte stale.
-        if interrupt & 0x20 != 0 {
-            status0 = bus.register(ADDRESS, STATUS0).await?;
-        }
+        let comparator = if interrupt & 0x20 != 0 {
+            bus.register(ADDRESS, STATUS0).await?
+        } else {
+            status0
+        };
         *hard_reset = a & 0x01 != 0;
         if *hard_reset {
             self.hard_reset.set(true);
@@ -389,14 +397,16 @@ impl<'a> Phy<'a> {
             self.sent.set(sent);
             completed = true;
         }
-        let open = status0 & 0x20 != 0;
+        let open = comparator & 0x20 != 0;
         if self.cc_open.replace(open) != open {
             *cc = Some(open);
             line = true;
         }
-        // GCRCSENT marks a complete RX packet, as in the Linux fusb302 driver.
-        if b & 0x01 != 0 {
-            while status1 & 0x20 == 0 {
+        // TXSENT queues the partner's GoodCRC. GCRCSENT queues the packet we acknowledged.
+        // RX_EMPTY can clear after just the SOP token. Read ACTIVITY and RX_EMPTY together
+        // before taking each frame, including frames behind the one that raised the IRQ.
+        if a & 0x04 != 0 || b & 0x01 != 0 || self.rx_pending.get() {
+            while rx[1] & RX_EMPTY == 0 && rx[0] & ACTIVITY == 0 {
                 let mut head = [0; 3];
                 bus.read(ADDRESS, FIFO, &mut head).await?;
                 let header = u16::from_le_bytes([head[1], head[2]]);
@@ -437,11 +447,17 @@ impl<'a> Phy<'a> {
                     let _ = inbox.push_back(packet);
                     received = true;
                 }
-                status1 = bus.register(ADDRESS, STATUS1).await?;
+                bus.read(ADDRESS, STATUS0, &mut rx).await?;
             }
+            self.rx_pending.set(rx[1] & RX_EMPTY == 0);
         }
         drop(io);
-        self.read_due.set(Instant::now() + HEALTH);
+        let interval = if self.rx_pending.get() {
+            REASSERTED
+        } else {
+            HEALTH
+        };
+        self.read_due.set(Instant::now() + interval);
         self.reasserted_due.set(Instant::now() + REASSERTED);
         if line {
             self.line.signal(());
