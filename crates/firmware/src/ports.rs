@@ -251,7 +251,10 @@ impl Shared {
         if status.state != before.state {
             log!(Info, port self.index, "{}", status.state);
         }
-        if status.operating() != before.operating() || status.restoring() != before.restoring() {
+        if status.operating() != before.operating()
+            || status.restoring() != before.restoring()
+            || status.command_result != before.command_result
+        {
             self.wake.signal(());
             self.reoffer.signal(());
         }
@@ -272,6 +275,13 @@ impl Shared {
             .get()
             .filter(|(attachment, _)| *attachment == generation)
             .map(|(_, ecid)| ecid)
+    }
+
+    fn keep_host_feed(&self) -> bool {
+        let status = self.status.get();
+        status.operating()
+            || status.command_result == CommandResult::Pending
+            || self.tracker.get().holds_feed(status.generation, now_ms())
     }
 
     fn snapshot(&self) -> PortStatus {
@@ -298,6 +308,11 @@ impl Shared {
                 .and_then(|entry| entry.fetch)
                 .map(|percent| percent.min(100)),
             request: self.tracker.get().request(),
+            restore: iasis_firmware::host_session::visible_restore(
+                &status,
+                now_ms(),
+                self.feedback_deadline.get(),
+            ),
             ..status
         }
     }
@@ -465,8 +480,8 @@ impl Ports {
             let mut demand = port.demand.get();
             // A host report can arrive before the port task publishes again.
             let status = port.status.get();
-            demand.restoring |=
-                status.restoring() || (status.supply == Supply::HostPresence && status.operating());
+            demand.restoring |= status.restoring()
+                || (status.supply == Supply::HostPresence && port.keep_host_feed());
             demand
         })
     }
@@ -578,20 +593,11 @@ impl Ports {
             } else if !present {
                 port.report.set(None);
             }
-            // The host has stopped reporting this restore.
-            let active =
-                port.status.get().restore.filter(|job| {
-                    matches!(job.phase, RestorePhase::Preparing | RestorePhase::Running)
-                });
-            if let Some(mut job) = active
-                && now >= port.feedback_deadline.get()
-            {
-                job.phase = RestorePhase::Unconfirmed;
-                port.update(|status| status.restore = Some(job));
-                port.wake.signal(());
-            }
             let mut tracker = port.tracker.get();
             tracker.update(&port.snapshot(), now);
+            if tracker.request() != port.tracker.get().request() {
+                port.wake.signal(());
+            }
             port.tracker.set(tracker);
         }
     }
@@ -1402,7 +1408,7 @@ impl Port<'_> {
         let eligible = || {
             self.shared
                 .can_keep_host_attachment(self.shared.grant.get())
-                && !self.status().operating()
+                && !self.shared.keep_host_feed()
                 && !self.shared.withdrawn.get()
         };
         if !eligible() {
@@ -1629,7 +1635,9 @@ impl Port<'_> {
                 .is_some_and(|seen| seen.usb == Usb::Apple(AppleMode::KisDfu));
         let tracker = self.shared.tracker.get();
         if !mapping {
-            self.shared.tracker.set(Tracker::sent(action, now_ms()));
+            self.shared
+                .tracker
+                .set(Tracker::sent(action, command.generation, now_ms()));
         }
         let (sent, reply) = self
             .phy
