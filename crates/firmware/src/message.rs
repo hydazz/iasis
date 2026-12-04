@@ -2,7 +2,8 @@
 
 use core::fmt;
 
-use iasis_protocol::Milli;
+use iasis_pd::apple;
+use iasis_protocol::{DebugActions, Milli};
 
 /// Power objects in hex, then the voltage and current of each fixed supply.
 pub struct Pdos<'a>(pub &'a [u32]);
@@ -29,21 +30,14 @@ fn hex(f: &mut fmt::Formatter<'_>, objects: &[u32]) -> fmt::Result {
     f.write_str("]")
 }
 
-/// Shows the objects of power messages only. Vendor and extended messages can identify a
-/// device, so they give just their type and size.
+/// Decode power data and known Apple debug operations. Other payloads can identify a device.
 pub struct Message<'a> {
+    pub debug: bool,
     pub header: u16,
     pub body: &'a [u8],
 }
 
 impl Message<'_> {
-    /// A control message has no objects, and its type numbers have other meanings.
-    fn power(&self) -> bool {
-        self.header & 0x8000 == 0
-            && (self.header >> 12) & 7 != 0
-            && matches!(self.header & 0x1f, 1..=4)
-    }
-
     fn name(&self) -> Option<&'static str> {
         let kind = usize::from(self.header & 0x1f);
         let names: &[&str] = match (self.header & 0x8000 != 0, (self.header >> 12) & 7) {
@@ -64,39 +58,64 @@ impl fmt::Display for Message<'_> {
             (None, false) => write!(f, "message {kind}")?,
         }
         write!(f, " id {}", (self.header >> 9) & 7)?;
-        let (chunks, _) = self.body.as_chunks::<4>();
-        if !self.power() {
-            return match chunks.len() {
-                0 => Ok(()),
-                1 => f.write_str(" (1 object)"),
-                count => write!(f, " ({count} objects)"),
-            };
-        }
-        let mut objects = [0; 7];
-        let count = chunks.len().min(objects.len());
-        for (object, chunk) in objects.iter_mut().zip(chunks) {
-            *object = u32::from_le_bytes(*chunk);
-        }
-        f.write_str(" ")?;
-        match (kind, objects[0]) {
-            (1 | 4, _) => write!(f, "{}", Pdos(&objects[..count])),
-            (2, request) => {
-                hex(f, &objects[..count])?;
-                write!(
-                    f,
-                    ": PDO {}, {} A, maximum {} A{}",
-                    request >> 28,
-                    Milli((request >> 10 & 0x3ff) * 10),
-                    Milli((request & 0x3ff) * 10),
-                    if request & 1 << 26 != 0 {
-                        ", capability mismatch"
-                    } else {
-                        ""
-                    }
-                )
+        let (chunks, tail) = self.body.as_chunks::<4>();
+        let count = usize::from((self.header >> 12) & 7);
+        let data =
+            self.header & 0x8000 == 0 && count != 0 && chunks.len() == count && tail.is_empty();
+        if data && (matches!(kind, 1..=4) || (self.debug && kind == 15)) {
+            let objects: heapless::Vec<u32, 7> =
+                chunks.iter().copied().map(u32::from_le_bytes).collect();
+            let objects = objects.as_slice();
+            if kind != 15 {
+                return power_data(f, kind, objects);
             }
-            _ => hex(f, &objects[..count]),
+            for (payload, name) in [
+                (apple::PROBE.as_slice(), "probe"),
+                (&apple::ACTION_LIST, "Get Action List"),
+                (&apple::DFU, "DFU"),
+                (&apple::REBOOT, "reboot"),
+                (&apple::MAP_DEBUG_USB, "map Debug USB"),
+                (&apple::UNMAP_DEBUG_USB, "unmap Debug USB"),
+            ] {
+                if objects == payload {
+                    return write!(f, " Apple {name}");
+                }
+            }
+            if let Some(list) = apple::actions(objects) {
+                return write!(f, " Apple action list [{}]", DebugActions::Listed(list));
+            }
+            if let Some(pins) = apple::pin_actions(objects) {
+                return write!(f, " Apple Perform Action reply, pin sets {pins:04x?}");
+            }
         }
+        match chunks.len() {
+            0 => Ok(()),
+            1 => f.write_str(" (1 object)"),
+            count => write!(f, " ({count} objects)"),
+        }
+    }
+}
+
+fn power_data(f: &mut fmt::Formatter<'_>, kind: u16, objects: &[u32]) -> fmt::Result {
+    f.write_str(" ")?;
+    match (kind, objects[0]) {
+        (1 | 4, _) => write!(f, "{}", Pdos(objects)),
+        (2, request) => {
+            hex(f, objects)?;
+            write!(
+                f,
+                ": PDO {}, {} A, maximum {} A{}",
+                request >> 28,
+                Milli((request >> 10 & 0x3ff) * 10),
+                Milli((request & 0x3ff) * 10),
+                if request & 1 << 26 != 0 {
+                    ", capability mismatch"
+                } else {
+                    ""
+                }
+            )
+        }
+        _ => hex(f, objects),
     }
 }
 
@@ -155,10 +174,20 @@ mod tests {
     use std::string::ToString;
 
     fn message(kind: u16, objects: &[u32], extended: bool) -> std::string::String {
+        format_message(kind, objects, extended, false)
+    }
+
+    fn format_message(
+        kind: u16,
+        objects: &[u32],
+        extended: bool,
+        debug: bool,
+    ) -> std::string::String {
         let count = objects.len() as u16;
         let header = kind | 3 << 9 | count << 12 | u16::from(extended) << 15;
         let body: std::vec::Vec<_> = objects.iter().flat_map(|o| o.to_le_bytes()).collect();
         Message {
+            debug,
             header,
             body: &body,
         }
@@ -199,6 +228,38 @@ mod tests {
         for kind in (0..32).filter(|kind| !matches!(kind, 1..=4)) {
             assert!(!text(kind, 7, false).contains("12345678"));
         }
+    }
+
+    #[test]
+    fn apple_debug_requests_and_replies_fit_the_port_log() {
+        for (words, detail) in [
+            (apple::DFU.as_slice(), "Apple DFU"),
+            (&apple::REBOOT, "Apple reboot"),
+            (&apple::MAP_DEBUG_USB, "Apple map Debug USB"),
+            (&apple::UNMAP_DEBUG_USB, "Apple unmap Debug USB"),
+            (
+                &[0x05ac_8052, 0x910c_0000, 0x4606_0000, 0, 0],
+                "Apple Perform Action reply, pin sets [0000, 4606, 0000, 0000, 0000, 0000, 0000]",
+            ),
+            (
+                &[0x05ac_8050, 0x4606_0606, 0x0106_0105],
+                "Apple action list [4606 0606 0106 0105]",
+            ),
+        ] {
+            let text = format_message(15, words, false, true);
+            assert_eq!(text, std::format!("Vendor_Defined id 3 {detail}"));
+            assert!(
+                "18446744073709551615 I port 5: TX SOP Debug ".len()
+                    + text.len()
+                    + ", result unknown, Hard Reset received\n".len()
+                    <= iasis_protocol::LOG_ENTRY_MAX
+            );
+            assert!(!message(15, words, false).contains("Apple"));
+        }
+        assert_eq!(
+            format_message(15, &[0x1234_5678; 7], false, true),
+            "Vendor_Defined id 3 (7 objects)"
+        );
     }
 
     #[test]
