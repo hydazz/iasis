@@ -44,6 +44,10 @@ async fn set_reference(bus: &mut Bus, code: u16) -> Result<(), PortError> {
     // The high-byte write latches both bytes even when its value stays the same.
     let [low, high] = code.to_le_bytes();
     bus.write(ADDRESS, &[0, low, high]).await?;
+    check_reference(bus, code).await
+}
+
+async fn check_reference(bus: &mut Bus, code: u16) -> Result<(), PortError> {
     let raw = reference(bus).await?;
     if raw != code {
         return Err(PortError::StageReadback {
@@ -79,6 +83,14 @@ pub async fn five_volts(bus: &mut Bus, milliamps: u16) -> Result<(), PortError> 
     // The connector is still isolated.
     set_reference(bus, reference_code(5000)?).await?;
     write_checked(bus, MODE, ON).await
+}
+
+/// The stage enable is shared. Recheck the isolated output's configuration before
+/// connecting it to a live 5 V port.
+pub async fn check_five_volts(bus: &mut Bus) -> Result<(), PortError> {
+    expect_on(bus).await?;
+    check_reference(bus, reference_code(5000)?).await?;
+    check_status(bus).await
 }
 
 pub async fn status(bus: &mut Bus) -> Result<u8, PortError> {
