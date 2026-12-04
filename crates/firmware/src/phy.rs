@@ -480,7 +480,7 @@ impl<'a> Phy<'a> {
                 Info,
                 port self.channel,
                 "{direction}{sop} {}{before}{result}",
-                Message { header, body }
+                Message { debug, header, body }
             );
         }
     }
