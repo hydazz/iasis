@@ -1,4 +1,4 @@
-"""STL body and lettering share a print-bed origin."""
+"""A part and its colour inlays share a print-bed origin."""
 
 from pathlib import Path
 
@@ -20,7 +20,7 @@ def export(
         markings = rotation * markings
     bb = Compound([body] + ([markings] if markings is not None else [])).bounding_box()
     on_bed = Location((-bb.center().X, -bb.center().Y, -bb.min.Z))
-    for shape, suffix in ((body, ""), (markings, "-lettering")):
+    for shape, suffix in ((body, ""), (markings, "-markings")):
         if shape is not None:
             mesher = Mesher()
             mesher.add_shape(

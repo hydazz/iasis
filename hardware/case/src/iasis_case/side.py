@@ -31,6 +31,9 @@ CM5_HOLE_D = 2.7
 SCREW_HEAD = (4.5, 1.65)  # M2.5 pan head under the board, diameter and height
 
 SIDE = "S:"  # the side board's reference prefix in the CM5 build
+# The case fastens three carrier corners, as x and y signs with the front at -y.
+# The M.2 socket and card fill the front-right corner.
+CARRIER_CORNERS = ((-1, -1), (-1, 1), (1, 1))
 
 BASE = (Align.CENTER, Align.CENTER, Align.MIN)
 
