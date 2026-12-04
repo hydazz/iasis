@@ -305,6 +305,47 @@ fn confirmed_ports<T>(
     Ok(found)
 }
 
+fn submit_confirmed(
+    ecids: &[u64],
+    samples: impl Iterator<
+        Item = (
+            Arc<Attendance>,
+            iasis_protocol::Status,
+            crate::topology::Snapshot,
+        ),
+    >,
+    updating: &FirmwareUpdates,
+    mut start: impl FnMut(Arc<Attendance>, Target) -> Result<Vec<u64>>,
+) -> Result<Vec<u64>> {
+    let mut ports = Vec::new();
+    for (hub, status, snapshot) in samples {
+        for port in Port::ALL {
+            if let Some(ecid) = device_ecid(&snapshot, port, None) {
+                let target = Target {
+                    port,
+                    generation: status.ports[port.index()].generation,
+                    ecid: Some(ecid),
+                };
+                ports.push((ecid, (hub.clone(), target)));
+            }
+        }
+    }
+    let mut submitted = Vec::new();
+    let mut refused = Vec::new();
+    for (_, (hub, target)) in confirmed_ports(ecids, ports, updating)? {
+        match start(hub, target) {
+            Ok(ids) => submitted.extend(ids),
+            Err(error) => refused.push(format!("Port {}: {error:#}", target.port.number())),
+        }
+    }
+    if !refused.is_empty() {
+        let message = refused.join("\n");
+        ensure!(!submitted.is_empty(), "{message}");
+        log::info!("{message}");
+    }
+    Ok(submitted)
+}
+
 fn missing_identities(
     snapshot: &crate::topology::Snapshot,
     status: &iasis_protocol::Status,
@@ -904,57 +945,29 @@ impl Agent {
             crate::post_restore::validate(setup)?;
         }
         let hubs: Vec<_> = self.hubs.lock().unwrap().values().cloned().collect();
-        let mut ports = Vec::new();
-        // An identity probe can interrupt a native worker. Reserve the selected devices
-        // against updates and other jobs before releasing the lock used for probing.
+        // An identity probe can interrupt a native worker. Hold the reservation lock until
+        // all the jobs have been admitted.
         let updating = self.updating.lock().unwrap();
-        for hub in hubs {
+        let samples = hubs.into_iter().filter_map(|hub| {
             if updating.contains_key(&hub.work.hub) {
-                continue;
+                return None;
             }
-            let Some(link) = hub.link() else { continue };
-            let Ok((status, mut snapshot)) = link.observe() else {
-                continue;
-            };
+            let link = hub.link()?;
+            let (status, mut snapshot) = link.observe().ok()?;
             let missing = missing_identities(&snapshot, &status, &hub.work.ports.lock().unwrap());
             if missing != 0 {
                 snapshot.query_port_identities(missing);
             }
-            for port in Port::ALL {
-                if let Some(ecid) = device_ecid(&snapshot, port, None) {
-                    ports.push((
-                        ecid,
-                        (
-                            hub.clone(),
-                            Target {
-                                port,
-                                generation: status.ports[port.index()].generation,
-                                ecid: Some(ecid),
-                            },
-                        ),
-                    ));
-                }
-            }
-        }
+            Some((hub, status, snapshot))
+        });
         let ask = job::Ask {
             operation: Operation::Restore,
             latest,
             after,
         };
-        let mut submitted = Vec::new();
-        let mut refused = Vec::new();
-        for (_, (hub, target)) in confirmed_ports(ecids, ports, &updating)? {
-            match self.start_jobs(&updating, &[(hub, vec![target])], &ask) {
-                Ok(ids) => submitted.extend(ids),
-                Err(error) => refused.push(format!("Port {}: {error:#}", target.port.number())),
-            }
-        }
-        if !refused.is_empty() {
-            let message = refused.join("\n");
-            ensure!(!submitted.is_empty(), "{message}");
-            log::info!("{message}");
-        }
-        Ok(submitted)
+        submit_confirmed(ecids, samples, &updating, |hub, target| {
+            self.start_jobs(&updating, &[(hub, vec![target])], &ask)
+        })
     }
 
     fn start_jobs(
@@ -2019,18 +2032,57 @@ mod tests {
     #[test]
     fn submitting_a_snapshot_resolves_each_ecid_at_its_current_port() {
         let confirmed = [1, 2, 3, 4, 5];
-        let present = |ids: &[u64]| {
-            confirmed_ports(
+        let present = |ids: &[u64], busy: Option<u64>| {
+            let samples = ids
+                .chunks(Port::ALL.len())
+                .enumerate()
+                .map(|(hub, attached)| {
+                    let mut usb = crate::dfu::tests::snapshot();
+                    let mut status = Status::default();
+                    for (slot, &ecid) in usb.ports.iter_mut().zip(attached) {
+                        status.ports[slot.port.index()].generation =
+                            10 + u32::from(slot.port.number());
+                        if ecid != 0 {
+                            let mut device = crate::dfu::tests::apple(
+                                iasis_protocol::AppleMode::Dfu,
+                                0x1227,
+                                Some(ecid),
+                            );
+                            device.topology = slot.usb2.clone();
+                            slot.devices.push(device);
+                        }
+                    }
+                    (
+                        Arc::new(Attendance::new(hub as u64, Arc::default())),
+                        status,
+                        usb,
+                    )
+                });
+            let mut started = Vec::new();
+            let jobs = submit_confirmed(
                 &confirmed,
-                ids.iter()
-                    .enumerate()
-                    .filter(|(_, id)| **id != 0)
-                    .map(|(port, id)| (*id, port + 1))
-                    .collect(),
+                samples,
                 &FirmwareUpdates::default(),
+                |hub, target| {
+                    let ecid = target.ecid.unwrap();
+                    ensure!(Some(ecid) != busy, "device busy");
+                    assert_eq!(target.generation, 10 + u32::from(target.port.number()));
+                    started.push((ecid, hub.work.hub * 5 + u64::from(target.port.number())));
+                    Ok(vec![ecid])
+                },
             )
-            .unwrap()
+            .unwrap();
+            assert_eq!(
+                jobs,
+                started.iter().map(|(ecid, _)| *ecid).collect::<Vec<_>>()
+            );
+            started
         };
+        assert_eq!(
+            present(&[2, 1, 6, 4, 5, 3], Some(4)),
+            [(2, 1), (1, 2), (5, 5), (3, 6)]
+        );
+        let present = |ids: &[u64]| present(ids, None);
         let five = vec![(1, 1), (2, 2), (3, 3), (4, 4), (5, 5)];
         assert_eq!(present(&confirmed), five);
         assert_eq!(present(&[1, 2, 0, 4, 5]), [(1, 1), (2, 2), (4, 4), (5, 5)]);
