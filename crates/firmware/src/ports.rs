@@ -95,6 +95,15 @@ pub struct Grant {
 }
 
 impl Grant {
+    /// A qualified charging input can also fund ports on the host fallback branch.
+    fn input_supply(self) -> Supply {
+        if self.input_mv != 0 {
+            Supply::Brick
+        } else {
+            self.supply
+        }
+    }
+
     fn admitted(self) -> bool {
         matches!(self.share, Share::Brick { .. } | Share::Presence)
     }
@@ -707,20 +716,7 @@ impl Ports {
         loop {
             port.idle(&mut int).await;
             let outcome = port.attachment(&mut int).await;
-            let Some((error, orientation)) = port.finish(outcome).await else {
-                continue;
-            };
-            // A new supply can clear repeated negotiation failures. A protection trip needs
-            // a physical disconnect or explicit re-enable.
-            let protection = holds_off(error);
-            if strikes.strike(now_ms()) || protection {
-                let supply = (!protection).then(|| match port.supply.get() {
-                    Supply::Off => port.shared.grant.get().supply,
-                    path => path,
-                });
-                port.hold_off(orientation, supply, &mut int).await;
-                strikes.clear();
-            }
+            port.recover(outcome, &mut strikes, &mut int).await;
         }
     }
 }
@@ -2092,6 +2088,26 @@ impl Port<'_> {
         result
     }
 
+    async fn recover(
+        &self,
+        outcome: Result<End, PortError>,
+        strikes: &mut Strikes,
+        int: &mut Input<'static>,
+    ) {
+        let input = self.shared.grant.get().input_supply();
+        let Some((error, orientation)) = self.finish(outcome).await else {
+            return;
+        };
+        // A new supply can clear repeated negotiation failures. A protection trip needs
+        // a physical disconnect or explicit re-enable.
+        let protection = holds_off(error);
+        if strikes.strike(now_ms()) || protection {
+            self.hold_off(orientation, (!protection).then_some(input), int)
+                .await;
+            strikes.clear();
+        }
+    }
+
     /// A supply change releases a strike hold. Protection faults require re-enabling the
     /// port or detecting an unplug.
     async fn hold_off(
@@ -2122,7 +2138,7 @@ impl Port<'_> {
         };
         let mut open_since = None;
         while !self.shared.rearm.take() {
-            if supply.is_some_and(|held| self.shared.grant.get().supply != held) {
+            if supply.is_some_and(|held| self.shared.grant.get().input_supply() != held) {
                 break;
             }
             if !watching {
