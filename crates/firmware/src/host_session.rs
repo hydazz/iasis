@@ -30,6 +30,15 @@ pub fn restore_feedback(
         })
 }
 
+/// A missed heartbeat changes what the panel can confirm. Power policy uses the last phase the host supplied.
+pub fn visible_restore(port: &PortStatus, now: u64, deadline: u64) -> Option<RestoreStatus> {
+    let mut job = port.restore?;
+    if port.operating() && now >= deadline {
+        job.phase = RestorePhase::Unconfirmed;
+    }
+    Some(job)
+}
+
 #[derive(Default)]
 pub struct Session {
     last: Cell<Option<HostSession>>,
@@ -162,6 +171,30 @@ mod tests {
         port.generation = 7;
         port.orientation = None;
         assert_eq!(entry(&report, 2, &port), None);
+    }
+
+    #[test]
+    fn silence_leaves_the_last_host_job_in_charge_of_power() {
+        for phase in [RestorePhase::Preparing, RestorePhase::Running] {
+            let job = RestoreStatus {
+                ecid: 1,
+                phase,
+                progress: 32,
+            };
+            let port = PortStatus {
+                restore: Some(job),
+                ..PortStatus::default()
+            };
+            assert_eq!(visible_restore(&port, 4999, 5000), Some(job));
+            assert_eq!(
+                visible_restore(&port, 5000, 5000),
+                Some(RestoreStatus {
+                    phase: RestorePhase::Unconfirmed,
+                    ..job
+                })
+            );
+            assert!(port.operating());
+        }
     }
 
     #[test]
