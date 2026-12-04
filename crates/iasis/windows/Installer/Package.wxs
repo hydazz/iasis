@@ -26,6 +26,9 @@
         Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
 
     <Feature Id="Iasis">
+      <Component Directory="INSTALLFOLDER">
+        <File Source="..\..\NOTICES.txt" />
+      </Component>
       <Component Directory="BINFOLDER">
         <File Source="$(var.ToolsDir)\iasis.exe" />
         <Environment Id="Path" Name="PATH" Value="[BINFOLDER]" Part="last" System="yes" Action="set" />
