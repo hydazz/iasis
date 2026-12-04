@@ -11,37 +11,23 @@ from build123d import (
     GeomType,
     Pos,
     Rectangle,
-    RectangleRounded,
     Vector,
     export_stl,
-    extrude,
 )
 from build123d.topology.shape_core import Shape
 
 from iasis_case import case
 
 OUT = Path(__file__).resolve().parents[2] / "build" / "renders"
-SEAM_DEPTH, SEAM_HEIGHT = 0.1, 0.12
 
 
-def seam(lay: case.Layout, shell: Shape) -> Shape:
-    """Cut a seam between the tray and lid in the fused mesh."""
-    outer = extrude(RectangleRounded(lay.length, lay.width, lay.corner_r), SEAM_HEIGHT)
-    inner = extrude(
-        RectangleRounded(
-            lay.length - 2 * SEAM_DEPTH, lay.width - 2 * SEAM_DEPTH, lay.corner_r - SEAM_DEPTH
-        ),
-        SEAM_HEIGHT,
-    )
-    return shell - Pos(0, 0, lay.split - SEAM_HEIGHT / 2) * (outer - inner)
-
-
-def screen(lay: case.Layout, face: float) -> dict[str, Shape]:
+def screen(lay: case.Layout) -> dict[str, Shape]:
+    face = lay.top_inside - case.GLASS_GAP - case.OLED.glass[4]  # the module PCB's top
     x, y, width, height, thickness = case.OLED.glass
     glass = Box(width, height, thickness, align=(Align.CENTER, Align.CENTER, Align.MIN))
     active_x, active_y, active_width, active_height = case.OLED.active
     picture = Pos(active_x, active_y, thickness + 0.01) * Rectangle(active_width, active_height)
-    place = Pos(lay.display_x, 0, face)
+    place = Pos(lay.display_x, lay.display_y, face)
     return {"glass": place * Pos(x, y, 0) * glass, "picture": place * picture}
 
 
@@ -72,28 +58,33 @@ def write_ply(name: str, points: list[Vector], lines: list[tuple[int, int]] | No
 
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
-    lay, tray, covers = case.assemble()
-    hub, plain = covers["display"], covers["passive"]
-    mount = hub.display_mount
-    assert mount is not None
-
-    # Fill the pin holes to keep light from leaking through the lid.
-    shell = tray + hub.part + Compound(mount.pilots)
+    a = case.assemble(case.mainboard_layout())
+    lay, hub, plain = a.lay, a.lids["oled"], a.lids["plain"]
+    assert hub.module is not None
+    width, depth, thickness = case.OLED.pcb
+    face = lay.top_inside - case.GLASS_GAP - case.OLED.glass[4]
+    module_pcb = hub.module & (
+        Pos(lay.display_x, lay.display_y, face)
+        * Box(width, depth, thickness, align=(Align.CENTER, Align.CENTER, Align.MAX))
+    )
     shapes: dict[str, Shape] = {
-        "button": lay.button,
-        "hub": seam(lay, shell),
+        "button": a.cap,
+        "hub": Compound([a.base, hub.part]),
+        **screen(lay),
+        "tray": a.base,
+        "display-lid": hub.part,
         "hub-lettering": hub.markings,
-        **screen(lay, mount.face),
-        "tray": tray,
-        "lid": plain.part,
         "lid-lettering": plain.markings,
+        "display-pcb": module_pcb,
+        "mainboard": lay.board.body,
+        "lid": plain.part,
     }
     for name, shape in shapes.items():
         export_stl(shape, OUT / f"{name}.stl", tolerance=0.01, angular_tolerance=0.1)
     status, *ports = (light(lay.board.box(ref)) for ref in case.LIGHTS)
     write_ply("status-light", [status])
     write_ply("port-lights", ports)
-    write_ply("edges", *edges(tray, plain.part, lay.button))
+    write_ply("edges", *edges(a.base, plain.part, a.cap))
 
 
 if __name__ == "__main__":
