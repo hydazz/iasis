@@ -90,7 +90,9 @@ Report the target ECID, restore phase and overall percentage. Reserve 100 for co
 | `Preparing` | The host gets the image and puts the target into DFU or recovery. The port accepts DFU and reboot commands. The button skips it. |
 | `Running`   | The restore worker has started. The port keeps its supply path and returns `Busy` for DFU and reboot.                            |
 
-Report the job across target restarts, success until the target returns, and failure until it leaves. The hub keeps a reported success after the host omits the job while the same target remains on the port. A new DFU, reboot or restore operation clears it. After 5 seconds without an update, the hub marks a preparing or running job `Unconfirmed`. Terminal results have no heartbeat timeout.
+Report the job across target restarts, success until the target returns, and failure until it leaves. The hub keeps a reported success after the host omits the job while the same target remains on the port. A new DFU, reboot or restore operation clears it.
+
+A matching port entry with an empty `restore` clears a preparing or running job. Without an update, the hub keeps that job on its feed while power is available and shows it as `Unconfirmed` after 5 seconds. Terminal results have no heartbeat timeout.
 
 ## Confirm a Button Restore
 

@@ -249,7 +249,9 @@ fn send_signal(
         port.ecid.filter(|_| port.generation == target.generation)
     };
     if let Some(ecid) = target.ecid.or_else(known) {
-        command.work.signalled(command.port, ecid);
+        command
+            .work
+            .signalled(command.port, ecid, target.generation);
     }
     // DFU clients can verify the resulting USB mode even when GoodCRC was lost.
     ensure!(
@@ -669,7 +671,7 @@ impl Agent {
         }
         for (serial, group, target) in asked {
             let changes = self.changes.clone();
-            let run = Run::setup(serial, target, Some(group.session), setup, changes);
+            let run = Run::setup(serial, target, setup, changes);
             if let Err(error) = self.start_setup(group, target, &run) {
                 run.fail(&error);
             }
@@ -837,8 +839,7 @@ impl Agent {
                 }
                 target.ecid = Some(ecid);
             }
-            let run =
-                Run::identification(hub.work.hub, target, link.session(), self.changes.clone());
+            let run = Run::identification(hub.work.hub, target, self.changes.clone());
             *slot = job::PortSlot::new(run.clone());
             self.jobs.lock().unwrap().register(run.clone());
             run
@@ -995,7 +996,6 @@ impl Agent {
             Run::restore(
                 hub.work.hub,
                 target,
-                link.map(|l| l.session()),
                 ask.operation,
                 ask.after.setup.as_ref().filter(|_| mobile),
                 self.changes.clone(),
@@ -1912,7 +1912,6 @@ mod socket {
                 generation: 3,
                 ecid: None,
             },
-            1,
             changes.clone(),
         );
         thread::scope(|scope| {
@@ -2115,7 +2114,7 @@ mod tests {
             generation: 1,
             ecid: None,
         };
-        slots[0] = job::PortSlot::new(Run::identification(1, target, 1, Arc::default()));
+        slots[0] = job::PortSlot::new(Run::identification(1, target, Arc::default()));
         status.ports[1].restore = Some(RestoreStatus {
             ecid: 2,
             phase: RestorePhase::Running,
@@ -2135,7 +2134,6 @@ mod tests {
                 generation: 2,
                 ecid: None,
             },
-            1,
             Arc::default(),
         );
         hub.work.ports.lock().unwrap()[0] = job::PortSlot::new(run.clone());
@@ -2185,7 +2183,6 @@ mod tests {
                     generation: 2,
                     ecid: Some(11),
                 },
-                1,
                 Arc::default(),
             )
         };
@@ -2257,7 +2254,7 @@ mod tests {
         let group = [(first.clone(), vec![a]), (second.clone(), vec![b])];
         let new = |hub: &Attendance, target| {
             let hub = hub.work.hub;
-            Run::restore(hub, target, None, Operation::Restore, None, Arc::default())
+            Run::restore(hub, target, Operation::Restore, None, Arc::default())
         };
         let previous = reserve(&group[..1], new).unwrap().remove(0).2;
         let replacement = Target {
@@ -2280,7 +2277,6 @@ mod tests {
         let manual = Run::setup(
             2,
             b,
-            None,
             &SetupOptions {
                 region: iasis_api::SetupLanguage {
                     language: "en".into(),
