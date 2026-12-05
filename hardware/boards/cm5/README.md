@@ -37,4 +37,6 @@ mise run //hardware/boards/cm5:lint
 mise run //hardware/boards/cm5:fab
 ```
 
-Upload `gerbers.zip`, `bom.csv` and `cpl.csv` from `build/boards/cm5/`. The board measures 75.1 × 102 mm. Use the [mainboard's JLCPCB settings](../iasis/README.md#jlcpcb-order) and select both carrier USB-C sockets, `J401` and `J501`.
+`build/boards/cm5/` contains `gerbers.zip`, `bom.csv` and `cpl.csv`.
+
+The carrier measures 75.1 × 102 mm. The other checkout settings match the [mainboard](../iasis/README.md#jlcpcb-order-economic).
