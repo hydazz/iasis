@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PORT_COUNT: usize = 5;
 /// Bump for a semantic change the schema cannot express, such as a change of units.
-const REVISION: &str = "iasis/2";
+const REVISION: &str = "iasis/3";
 /// Hash of the versioned message schemas and REVISION.
 pub const VERSION: u16 = {
     let key = Key::for_path::<Messages>(REVISION).to_bytes();
@@ -238,6 +238,8 @@ pub struct PortStatus {
     pub faults: Option<PortFaults>,
     pub fusb_device_id: Option<u8>,
     pub enabled: bool,
+    /// Identifies the current attachment. It starts at a random value at boot, so a
+    /// generation read before a hub restart doesn't match a later attachment.
     pub generation: u32,
     /// Hub uptime when this attachment began, in milliseconds modulo 2^32.
     pub attached_ms: u32,
