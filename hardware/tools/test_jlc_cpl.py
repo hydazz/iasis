@@ -23,6 +23,12 @@ class Placements(unittest.TestCase):
                 self.assertAlmostEqual(y, expected[1])
                 self.assertEqual(rotation, angle)
 
+    def test_rotation_within_a_turn(self):
+        for angle, expected in [(-90, 270), (-180, 180), (0, 0), (360, 0)]:
+            with self.subTest(angle=angle):
+                self.assertEqual(placement(1, 2, angle, "top", None), (1, 2, expected))
+        self.assertEqual(placement(1, 2, -90, "bottom", None), (1, 2, 270))
+
     def test_bottom_correction_needs_measurement(self):
         with self.assertRaises(ValueError):
             placement(0, 0, 90, "bottom", {"x": "0", "y": "0", "rotation": "270"})
