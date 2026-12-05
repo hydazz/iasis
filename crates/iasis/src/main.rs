@@ -502,7 +502,11 @@ fn print_ports(diagnostics: &Diagnostics) {
     for (port, status) in diagnostics.ports.iter().zip(&diagnostics.status.ports) {
         println!("port {}  {}", port.number, port.assessment);
         if let Some(link) = status.link {
-            println!("  link {}", link_text(link));
+            if link == Link::Down && !port.devices.is_empty() {
+                println!("  hub reports no link");
+            } else {
+                println!("  link {}", link_text(link));
+            }
         }
         let superspeed = match &port.superspeed {
             Companion::Mapped { topology } => path_text(&topology.bus, &topology.port_chain),
@@ -659,7 +663,7 @@ fn hub_text(hub: &HubView) -> String {
     text.push('\n');
     for port in &hub.ports {
         let line = format!(
-            "  {}  {:<28} {:<34}{:<7}{:<23} {}",
+            "  {}  {:<28} {:<33} {:<6} {:<23} {}",
             port.number,
             port_name(port),
             usb_text(port.usb, port.mode, port.ecid.as_deref()),
@@ -763,6 +767,7 @@ fn usb_text(usb: Option<Usb>, mode: Option<AppleMode>, ecid: Option<&str>) -> St
     let what = match usb {
         None => return String::new(),
         Some(Usb::Absent) => "not enumerated",
+        Some(Usb::InterfaceUnavailable) => "USB interface unavailable on Windows",
         Some(Usb::Other) => "USB device",
         Some(Usb::Ambiguous) => "several USB devices",
         Some(Usb::Apple) => mode.map_or("Apple device", identity::mode_name),
