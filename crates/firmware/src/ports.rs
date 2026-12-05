@@ -7,7 +7,7 @@ use core::{
 };
 
 use embassy_futures::select::{Either4, select, select3, select4};
-use embassy_rp::gpio::Input;
+use embassy_rp::{clocks::RoscRng, gpio::Input};
 use embassy_sync::{blocking_mutex::raw::NoopRawMutex, signal::Signal};
 use embassy_time::{Duration, Instant, Timer, with_deadline};
 use iasis_firmware::{
@@ -345,7 +345,10 @@ impl Ports {
             ..Shared::default()
         });
         for port in &ports {
-            port.update(|status| status.enabled = true);
+            port.update(|status| {
+                status.enabled = true;
+                status.generation = RoscRng.next_u32();
+            });
         }
         Self {
             ports,
