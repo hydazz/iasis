@@ -1,4 +1,8 @@
-use std::{collections::BTreeMap, ffi::CStr, io};
+use std::{
+    collections::BTreeMap,
+    ffi::{CStr, CString, c_char, c_int},
+    io,
+};
 
 use core_foundation::{
     base::{CFType, TCFType},
@@ -7,8 +11,8 @@ use core_foundation::{
 };
 use io_kit_sys::{
     IOIteratorNext, IOObjectRelease, IORegistryEntryCreateCFProperty, IORegistryEntryGetPath,
-    IOServiceGetMatchingService, IOServiceGetMatchingServices, IOServiceMatching,
-    types::io_object_t,
+    IORegistryEntryIDMatching, IOServiceGetMatchingService, IOServiceGetMatchingServices,
+    IOServiceMatching, types::io_object_t,
 };
 
 use super::HostPort;
@@ -42,7 +46,37 @@ pub(crate) fn host_serial() -> Option<&'static str> {
         .as_deref()
 }
 
-pub(super) fn ports() -> io::Result<Vec<HostPort>> {
+pub(super) fn host(devices: &[nusb::DeviceInfo]) -> io::Result<super::Host> {
+    let containers = devices
+        .iter()
+        .filter(|device| device.class() == 0x09)
+        .filter_map(|device| {
+            let matching = unsafe { IORegistryEntryIDMatching(device.registry_entry_id()) };
+            let entry = unsafe { IOServiceGetMatchingService(0, matching) };
+            if entry == 0 {
+                return None;
+            }
+            let value = string_property(&Object(entry), "kUSBContainerID")?;
+            Some((location_id(device.location_id())?, container_id(&value)?))
+        })
+        .collect();
+    Ok(super::Host {
+        ports: ports()?,
+        containers,
+    })
+}
+
+fn container_id(value: &str) -> Option<[u8; 16]> {
+    unsafe extern "C" {
+        fn uuid_parse(input: *const c_char, output: *mut u8) -> c_int;
+    }
+    let input = CString::new(value).ok()?;
+    let mut bytes = [0; 16];
+    let result = unsafe { uuid_parse(input.as_ptr(), bytes.as_mut_ptr()) };
+    (result == 0 && bytes != [0; 16]).then_some(bytes)
+}
+
+fn ports() -> io::Result<Vec<HostPort>> {
     let mut iterator = 0;
     // IOServiceGetMatchingServices consumes the matching dictionary.
     let result = unsafe {
@@ -229,6 +263,16 @@ mod tests {
             unique_interfaces(&bindings.map(|(id, name)| (id, name.into()))),
             BTreeMap::from([(12, "en6".into())]),
         );
+    }
+
+    #[test]
+    fn reads_nonzero_usb_container_ids_from_iokit() {
+        assert_eq!(
+            container_id("00000000-0000-002e-280f-16030a000602"),
+            Some(0x0000_0000_0000_002e_280f_1603_0a00_0602_u128.to_be_bytes())
+        );
+        assert_eq!(container_id("00000000-0000-0000-0000-000000000000"), None);
+        assert_eq!(container_id("missing"), None);
     }
 
     #[test]
