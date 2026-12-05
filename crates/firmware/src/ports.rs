@@ -232,6 +232,7 @@ struct Shared {
     action: Cell<Option<(PortCommand, Instant)>>,
     rearm: Cell<bool>,
     withdrawn: Cell<bool>,
+    precharge_failed: Cell<bool>,
     feedback_deadline: Cell<u64>,
     report: Cell<Option<PortReport>>,
     /// Pair the ECID with the attachment generation on which it was observed.
@@ -279,7 +280,8 @@ impl Shared {
 
     fn keep_host_feed(&self) -> bool {
         let status = self.status.get();
-        status.operating()
+        self.precharge_failed.get()
+            || status.operating()
             || status.command_result == CommandResult::Pending
             || self.tracker.get().holds_feed(status.generation, now_ms())
     }
@@ -913,10 +915,9 @@ impl Port<'_> {
         let Some(pins) = self.shared.pins.get() else {
             return Ok(());
         };
-        // With the converter off, the shared fault pin reports host eFuse limiting or
-        // reverse blocking. The eFuse handles both. Use the connector voltage to decide
-        // whether to disconnect.
-        let power = pins.power && self.stage_on.get();
+        // On host power the eFuse limits current and blocks reverse current. Judge VBUS
+        // at the connector even while the isolated converter is starting.
+        let power = pins.power && self.supply.get() == Supply::Brick && self.stage_on.get();
         if pins.cc || power {
             return Err(PortError::PortProtection {
                 pins: PortFaults { cc: pins.cc, power },
@@ -1167,6 +1168,7 @@ impl Port<'_> {
 
     /// Start an attachment, and the time allowed to identify its device.
     fn begin(&self, orientation: Orientation) {
+        self.shared.precharge_failed.set(false);
         let generation = self.status().generation.wrapping_add(1);
         log!(
             Info,
@@ -1411,13 +1413,18 @@ impl Port<'_> {
                 && !self.shared.keep_host_feed()
                 && !self.shared.withdrawn.get()
         };
-        if !eligible() {
-            if !matches!(stage, StageStart::Off) {
+        let power_fault = || self.shared.pins.get().is_some_and(|pins| pins.power);
+        if !eligible() || power_fault() {
+            // An isolated converter that is already off continues to discharge.
+            if matches!(stage, StageStart::Settling(_) | StageStart::Ready) {
                 let mut io = self.io.lock().await;
-                if self.stage_on.get() && io.controls.shift & crate::outputs::PORT_STAGES_OFF == 0 {
-                    stage::off(io.port(self.index).await?).await?;
+                if power_fault()
+                    && self.stage_on.get()
+                    && io.controls.shift & crate::outputs::PORT_STAGES_OFF == 0
+                {
+                    stage::check_status(io.port(self.index).await?).await?;
                 }
-                self.stage_on.set(false);
+                self.stop_stage(&mut io).await?;
                 *stage = StageStart::Off;
             }
             return Ok(());
@@ -1439,7 +1446,16 @@ impl Port<'_> {
             return Ok(());
         }
         let mut io = self.io.lock().await;
-        let can_switch = || eligible() && idle() && self.stopping().is_none();
+        let can_switch = || {
+            eligible()
+                && idle()
+                && self.stopping().is_none()
+                && self
+                    .shared
+                    .pins
+                    .get()
+                    .is_some_and(|pins| !pins.cc && !pins.power)
+        };
         if !can_switch() {
             return Ok(());
         }
@@ -1452,7 +1468,6 @@ impl Port<'_> {
             if !can_switch() {
                 return Ok(());
             }
-            self.pins()?;
             io.controls.charge(self.index, true);
             self.hold(Supply::Brick, self.contract.get());
             self.update(|status| {
@@ -1542,8 +1557,15 @@ impl Port<'_> {
             self.publish();
 
             let mut next = None;
-            if supply == Supply::HostPresence {
-                self.promote(&mut stage, &mut next).await?;
+            if supply == Supply::HostPresence
+                && let Err(error) = self.promote(&mut stage, &mut next).await
+            {
+                self.shared.precharge_failed.set(true);
+                log!(Warning, port self.index, "keeping host power after charging stage failed: {error}");
+                if let Err(error) = self.stop_stage(&mut *self.io.lock().await).await {
+                    log!(Error, port self.index, "isolated stage shutdown failed: {error}");
+                }
+                stage = StageStart::Off;
             }
             if let Some((_, deadline)) = self.shared.action.get() {
                 if now >= deadline {
@@ -2016,6 +2038,14 @@ impl Port<'_> {
             }
         });
         error.map(|error| (error, before.orientation))
+    }
+
+    async fn stop_stage(&self, io: &mut Io) -> Result<(), PortError> {
+        if self.stage_on.get() && io.controls.shift & crate::outputs::PORT_STAGES_OFF == 0 {
+            stage::off(io.port(self.index).await?).await?;
+        }
+        self.stage_on.set(false);
+        Ok(())
     }
 
     async fn release(&self) -> Result<(), PortError> {
