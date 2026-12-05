@@ -19,8 +19,7 @@ pub(crate) type PortWork = Arc<Run>;
 pub(crate) struct Run {
     pub hub: u64,
     pub port: iasis_protocol::Port,
-    session: Option<u32>,
-    generation: u32,
+    pub(crate) generation: u32,
     state: Mutex<OperationRun>,
     finished_at: OnceLock<Instant>,
     changes: Arc<Watch>,
@@ -54,13 +53,7 @@ fn setup_steps(settings: &SetupOptions) -> Vec<OperationStep> {
 }
 
 impl Run {
-    fn new(
-        hub: u64,
-        target: Target,
-        session: Option<u32>,
-        steps: Vec<OperationStep>,
-        changes: Arc<Watch>,
-    ) -> PortWork {
+    fn new(hub: u64, target: Target, steps: Vec<OperationStep>, changes: Arc<Watch>) -> PortWork {
         let hub_port = hub_port(hub, target.port);
         let ecid = target.ecid.map(|id| format!("{id:016x}"));
         let kinds: Vec<_> = steps.iter().map(|step| step.kind.to_string()).collect();
@@ -72,7 +65,6 @@ impl Run {
         Arc::new(Self {
             hub,
             port: target.port,
-            session,
             generation: target.generation,
             changes,
             state: Mutex::new(OperationRun { ecid, steps }),
@@ -83,7 +75,6 @@ impl Run {
     pub fn restore(
         hub: u64,
         target: Target,
-        session: Option<u32>,
         operation: Operation,
         setup: Option<&SetupOptions>,
         changes: Arc<Watch>,
@@ -95,27 +86,20 @@ impl Run {
         if let Some(setup) = setup {
             steps.extend(setup_steps(setup));
         }
-        Self::new(hub, target, session, steps, changes)
+        Self::new(hub, target, steps, changes)
     }
 
-    pub fn identification(hub: u64, target: Target, session: u32, changes: Arc<Watch>) -> PortWork {
-        Self::new(
-            hub,
-            target,
-            Some(session),
-            vec![step(StepKind::Identify)],
-            changes,
-        )
+    pub fn identification(hub: u64, target: Target, changes: Arc<Watch>) -> PortWork {
+        Self::new(hub, target, vec![step(StepKind::Identify)], changes)
     }
 
     pub fn setup(
         hub: u64,
         target: Target,
-        session: Option<u32>,
         settings: &SetupOptions,
         changes: Arc<Watch>,
     ) -> PortWork {
-        Self::new(hub, target, session, setup_steps(settings), changes)
+        Self::new(hub, target, setup_steps(settings), changes)
     }
 
     pub fn snapshot(&self) -> OperationRun {
@@ -139,17 +123,12 @@ impl Run {
     }
 
     /// Keep the run visible while the same device restarts.
-    pub fn visible(
-        &self,
-        port: &PortView,
-        session: Option<u32>,
-        held: bool,
-    ) -> Option<OperationRun> {
+    pub fn visible(&self, port: &PortView, held: bool) -> Option<OperationRun> {
         let state = self.state.lock().unwrap();
         let same = match (&state.ecid, &port.ecid) {
             (Some(expected), Some(actual)) => expected == actual && (port.occupied || held),
             (Some(_), None) => false,
-            _ => port.occupied && self.session == session && self.generation == port.generation,
+            _ => port.occupied && self.generation == port.generation,
         };
         same.then(|| state.clone())
     }
@@ -324,14 +303,7 @@ mod tests {
                 generation: 1,
                 ecid: None,
             };
-            let run = Run::restore(
-                HUB,
-                target,
-                None,
-                Operation::Restore,
-                None,
-                Default::default(),
-            );
+            let run = Run::restore(HUB, target, Operation::Restore, None, Default::default());
             for _ in 0..2 {
                 run.start();
                 run.identify(ECID);
@@ -370,7 +342,6 @@ mod tests {
                     generation: 1,
                     ecid: Some(1),
                 },
-                Some(1),
                 &options,
                 Default::default(),
             );
@@ -425,7 +396,6 @@ mod tests {
                     generation: 1,
                     ecid: Some(42),
                 },
-                Some(1),
                 Operation::Restore,
                 Some(&settings),
                 Default::default(),
@@ -470,7 +440,6 @@ mod tests {
                 generation: 1,
                 ecid: Some(42),
             },
-            Some(1),
             Operation::Restore,
             Some(&settings),
             Default::default(),
