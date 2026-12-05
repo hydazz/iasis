@@ -5,7 +5,7 @@ mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(windows)]
-mod windows;
+pub(crate) mod windows;
 #[cfg(target_os = "linux")]
 pub use linux::{linux_usb_id, ncm_interfaces, public_ncm_control};
 #[cfg(all(test, target_os = "macos"))]
@@ -253,6 +253,9 @@ impl From<DeviceInfo> for UsbDevice {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct PortDevices {
+    /// Apple USB product seen by Windows PnP without a corresponding USB interface.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) unbound: Option<u16>,
     pub port: Port,
     pub usb2: Topology,
     pub superspeed: Companion,
@@ -341,6 +344,7 @@ impl Snapshot {
                 let mut usb2 = hub.clone();
                 usb2.port_chain.push(port.number());
                 PortDevices {
+                    unbound: None,
                     port,
                     usb2,
                     superspeed: Companion::Unavailable,
@@ -349,6 +353,14 @@ impl Snapshot {
             }),
             hub,
         }
+    }
+
+    #[cfg(any(windows, test))]
+    pub(crate) fn with_pnp_ports(mut self, pnp: [Option<u16>; PORT_COUNT]) -> Self {
+        for (slot, pid) in self.ports.iter_mut().zip(pnp) {
+            slot.unbound = pid.filter(|_| slot.devices.is_empty());
+        }
+        self
     }
 
     pub fn target(&self, port: Port) -> Option<&UsbDevice> {
@@ -451,6 +463,23 @@ fn on_sharing_port(
 /// Leave SuperSpeed paths unassigned when the host's companion link and container IDs
 /// disagree.
 pub fn locate(management: &Topology, devices: Vec<DeviceInfo>) -> Result<Snapshot, Error> {
+    #[cfg(windows)]
+    let pnp = windows::pnp_ports(devices.iter())
+        .remove(management)
+        .unwrap_or_default();
+    locate_listed(
+        management,
+        devices,
+        #[cfg(windows)]
+        pnp,
+    )
+}
+
+pub(crate) fn locate_listed(
+    management: &Topology,
+    devices: Vec<DeviceInfo>,
+    #[cfg(windows)] pnp: [Option<u16>; PORT_COUNT],
+) -> Result<Snapshot, Error> {
     hub_path(management)?;
     #[cfg(target_os = "linux")]
     let host = linux::host(management, &devices)?;
@@ -468,7 +497,10 @@ pub fn locate(management: &Topology, devices: Vec<DeviceInfo>) -> Result<Snapsho
     let devices = windows::devices(devices);
     #[cfg(unix)]
     let devices = devices.into_iter().map(UsbDevice::from);
-    group_devices(management, devices, &host)
+    let snapshot = group_devices(management, devices, &host)?;
+    #[cfg(windows)]
+    let snapshot = snapshot.with_pnp_ports(pnp);
+    Ok(snapshot)
 }
 
 fn hub_path(management: &Topology) -> Result<&[u8], Error> {
@@ -630,6 +662,7 @@ fn group_devices(
         let mut usb2 = hub.clone();
         usb2.port_chain.push(port.number());
         PortDevices {
+            unbound: None,
             port,
             superspeed: match &superspeed {
                 Ok(Some(hub)) => {
@@ -743,6 +776,7 @@ mod tests {
         let tunnelled = apple(0x12ac, &[1, 1, 1], Speed::High, Some(restore));
         let direct = apple(0x12ac, &[2, 1], Speed::SuperPlus, Some(restore));
         let slot = |devices: Vec<UsbDevice>| PortDevices {
+            unbound: None,
             port: Port::ALL[0],
             usb2: location("1", &[1, 1]),
             superspeed: Companion::Mapped {

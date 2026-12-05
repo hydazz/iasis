@@ -5,13 +5,16 @@ use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 
+use iasis_protocol::{PORT_COUNT, Port};
 use nusb::DeviceInfo;
 use windows_sys::Win32::Devices::{
     DeviceAndDriverInstallation::{
-        CM_Get_DevNode_PropertyW, CM_Get_Device_IDW, CM_Get_Parent, CM_LOCATE_DEVNODE_NORMAL,
-        CM_Locate_DevNodeW, CR_SUCCESS, MAX_DEVICE_ID_LEN,
+        CM_Get_Child, CM_Get_DevNode_PropertyW, CM_Get_Device_IDW, CM_Get_Parent, CM_Get_Sibling,
+        CM_LOCATE_DEVNODE_NORMAL, CM_Locate_DevNodeW, CR_SUCCESS, MAX_DEVICE_ID_LEN,
     },
-    Properties::{DEVPKEY_Device_ContainerId, DEVPROP_TYPE_GUID},
+    Properties::{
+        DEVPKEY_Device_Address, DEVPKEY_Device_ContainerId, DEVPROP_TYPE_GUID, DEVPROP_TYPE_UINT32,
+    },
 };
 
 use super::UsbDevice;
@@ -35,6 +38,7 @@ pub(super) fn devices(devices: Vec<DeviceInfo>) -> Vec<UsbDevice> {
         .collect();
     devices
         .into_iter()
+        .filter(has_interface)
         .map(|info| {
             let presented = info
                 .port_chain()
@@ -48,6 +52,92 @@ pub(super) fn devices(devices: Vec<DeviceInfo>) -> Vec<UsbDevice> {
             device
         })
         .collect()
+}
+
+pub(crate) type PnpPorts = HashMap<Topology, [Option<u16>; PORT_COUNT]>;
+
+/// A child without a driver can exist before Windows publishes its USB device interface.
+pub(crate) fn pnp_ports<'a>(listed: impl Iterator<Item = &'a DeviceInfo>) -> PnpPorts {
+    let mut result = HashMap::new();
+    for management in crate::hubs(listed.cloned(), None) {
+        let path = Topology {
+            bus: management.bus_id().to_owned(),
+            port_chain: management.port_chain().to_vec(),
+        };
+        let hub_id = management.parent_instance_id();
+        if super::hub_path(&path).is_err() || usb_ids(hub_id) != Some(super::USB2_HUB) {
+            continue;
+        }
+        let Some(hub) = locate(hub_id) else {
+            continue;
+        };
+        let mut child = 0;
+        // SAFETY: Configuration Manager writes a local devnode handle to child on success.
+        let mut found = unsafe { CM_Get_Child(&mut child, hub, 0) };
+        let mut ports = [None; PORT_COUNT];
+        while found == CR_SUCCESS {
+            if let Some((port, pid)) =
+                device_id(child).and_then(|id| apple_port(&id, || child_address(child)))
+            {
+                ports[port.index()] = Some(pid);
+            }
+            // SAFETY: child is a devnode returned by the preceding successful call.
+            found = unsafe { CM_Get_Sibling(&mut child, child, 0) };
+        }
+        if ports.iter().any(Option::is_some) {
+            result.insert(path, ports);
+        }
+    }
+    result
+}
+
+pub(crate) fn has_interface(info: &DeviceInfo) -> bool {
+    info.driver().is_some() || !apple_transport(info.vendor_id(), info.product_id())
+}
+
+fn apple_transport(vid: u16, pid: u16) -> bool {
+    vid == restorekit::device::APPLE_VID
+        && matches!(
+            pid,
+            restorekit::device::KIS_PID | restorekit::device::DFU_PID
+        )
+}
+
+fn apple_port(id: &OsStr, address: impl FnOnce() -> Option<u32>) -> Option<(Port, u16)> {
+    let (vid, pid) = usb_ids(id)?;
+    if !apple_transport(vid, pid) {
+        return None;
+    }
+    Some((Port::try_from(u8::try_from(address()?).ok()?).ok()?, pid))
+}
+
+fn child_address(node: u32) -> Option<u32> {
+    // For a direct USB child, Address is its port on the parent hub.
+    let (mut kind, mut address) = (0, 0u32);
+    let mut size = size_of_val(&address) as u32;
+    // SAFETY: address has the four bytes specified by size.
+    let cr = unsafe {
+        CM_Get_DevNode_PropertyW(
+            node,
+            &DEVPKEY_Device_Address,
+            &mut kind,
+            (&raw mut address).cast(),
+            &mut size,
+            0,
+        )
+    };
+    (cr == CR_SUCCESS && kind == DEVPROP_TYPE_UINT32 && size == 4).then_some(address)
+}
+
+/// The instance suffix can be a system-generated location or an Apple serial string.
+fn usb_ids(id: &OsStr) -> Option<(u16, u16)> {
+    let id = key(id);
+    let (hardware, _) = id.strip_prefix(r"USB\VID_")?.split_once('\\')?;
+    let (vid, pid) = hardware.split_once("&PID_")?;
+    Some((
+        u16::from_str_radix(vid, 16).ok()?,
+        u16::from_str_radix(pid, 16).ok()?,
+    ))
 }
 
 /// Both functions of a USB 3 hub share a BOS Container ID. Windows can also assign or inherit
@@ -132,4 +222,39 @@ fn device_id(node: u32) -> Option<OsString> {
     }
     let length = id.iter().position(|&c| c == 0).unwrap_or(id.len());
     Some(OsString::from_wide(&id[..length]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn direct_apple_ports_use_the_devnode_address() {
+        for number in 1..=3 {
+            let id = format!(r"USB\VID_05AC&PID_1881\6&5E6F7A8B&0&{number}");
+            assert_eq!(
+                apple_port(OsStr::new(&id), || Some(u32::from(number))),
+                Some((Port::try_from(number).unwrap(), 0x1881))
+            );
+        }
+        let id = OsStr::new(r"USB\VID_05AC&PID_1881\6&5E6F7A8B&0&1");
+        assert_eq!(apple_port(id, || Some(3)), Some((Port::ALL[2], 0x1881)));
+        assert_eq!(apple_port(id, || Some(6)), None);
+    }
+
+    #[test]
+    fn usb_ids_use_the_physical_device_and_discard_the_instance_suffix() {
+        for port in 1..=3 {
+            let id = format!(r"USB\VID_05AC&PID_1881\6&5E6F7A8B&0&{port}");
+            assert_eq!(usb_ids(OsStr::new(&id)), Some((0x05ac, 0x1881)));
+        }
+        let dfu = r"USB\VID_05AC&PID_1227\SDOM:01_CPID:8103_ECID:000000000000002A";
+        assert_eq!(usb_ids(OsStr::new(dfu)), Some((0x05ac, 0x1227)));
+        let hub = r"USB\VID_0424&PID_4206\5&3c4d5e6f&0&3";
+        assert_eq!(usb_ids(OsStr::new(hub)), Some(super::super::USB2_HUB));
+        assert_eq!(
+            usb_ids(OsStr::new(r"USB\VID_05AC&PID_12AB&MI_00\7&7C8D9EAF&0&0000")),
+            None
+        );
+    }
 }
