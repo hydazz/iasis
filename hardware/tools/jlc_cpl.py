@@ -17,8 +17,9 @@ def placement(x, y, rotation, side, correction):
         # Y points up in the position file and down in the footprint.
         x += dx * math.cos(angle) + dy * math.sin(angle)
         y += dx * math.sin(angle) - dy * math.cos(angle)
-        rotation = (rotation + turn) % 360
-    return x, y, rotation
+        rotation += turn
+    # KiCad writes angles such as -90; JLC stores 0-360 and reports any other value as modified.
+    return x, y, rotation % 360
 
 
 def convert(pos, bom, output):
