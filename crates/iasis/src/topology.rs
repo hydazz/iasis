@@ -150,7 +150,7 @@ impl Attachment {
         }
     }
 
-    #[cfg(any(target_os = "linux", all(test, not(target_os = "macos"))))]
+    #[cfg(not(target_os = "macos"))]
     pub(crate) fn presented(topology: &Topology, address: u8) -> Self {
         Self {
             bus: topology.bus.clone(),
