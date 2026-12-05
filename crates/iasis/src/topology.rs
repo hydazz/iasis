@@ -428,11 +428,8 @@ pub fn sharing_interface(target: u64) -> std::io::Result<String> {
                 .is_some_and(|serial| crate::parse_serial(serial).is_ok())
         })
         .map(|device| UsbDevice::from(device).topology);
+    let host = macos::host(&devices)?;
     let devices: Vec<_> = devices.into_iter().map(UsbDevice::from).collect();
-    let host = Host {
-        ports: macos::ports()?,
-        containers: Vec::new(),
-    };
     if !on_sharing_port(target, management, &devices, &host) {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
@@ -484,10 +481,7 @@ pub(crate) fn locate_listed(
     #[cfg(target_os = "linux")]
     let host = linux::host(management, &devices)?;
     #[cfg(target_os = "macos")]
-    let host = Host {
-        ports: macos::ports()?,
-        containers: Vec::new(),
-    };
+    let host = macos::host(&devices)?;
     #[cfg(windows)]
     let host = Host {
         ports: Vec::new(),
