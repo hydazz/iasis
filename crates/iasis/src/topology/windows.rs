@@ -1,5 +1,4 @@
-//! Apple's virtual KIS controller has no PCI location path on Windows. Place its device below
-//! the nearest ancestor with a known USB path.
+//! Windows USB inventory and physical port discovery.
 
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
@@ -17,7 +16,7 @@ use windows_sys::Win32::Devices::{
     },
 };
 
-use super::UsbDevice;
+use super::{Attachment, UsbDevice};
 use crate::Topology;
 
 const DEPTH: usize = 8;
@@ -40,13 +39,16 @@ pub(super) fn devices(devices: Vec<DeviceInfo>) -> Vec<UsbDevice> {
         .into_iter()
         .filter(has_interface)
         .map(|info| {
-            let presented = info
-                .port_chain()
-                .is_empty()
-                .then(|| below_ancestor(&info, &located))
-                .flatten();
+            let presented = below_ancestor(
+                info.parent_instance_id(),
+                info.port_number(),
+                info.port_chain(),
+                &located,
+                ancestors,
+            );
             let mut device = UsbDevice::from(info);
             if let Some(topology) = presented {
+                device.attachment = Attachment::presented(&topology, device.attachment.address());
                 device.topology = topology;
             }
             device
@@ -179,16 +181,33 @@ fn container_id(node: u32) -> Option<[u8; 16]> {
     (result == CR_SUCCESS && kind == DEVPROP_TYPE_GUID && size == 16 && id != NONE).then_some(id)
 }
 
-fn below_ancestor(info: &DeviceInfo, located: &HashMap<String, Topology>) -> Option<Topology> {
-    let port = u8::try_from(info.port_number()).ok()?;
-    let mut node = locate(info.parent_instance_id())?;
-    for _ in 0..DEPTH {
-        if let Some(found) = located.get(&key(&device_id(node)?)) {
+fn ancestors(id: &OsStr) -> impl Iterator<Item = OsString> + use<> {
+    std::iter::successors(locate(id), |&node| parent(node))
+        .take(DEPTH)
+        .map_while(device_id)
+}
+
+fn below_ancestor<I: Iterator<Item = OsString>>(
+    parent_id: &OsStr,
+    port: u32,
+    reported: &[u8],
+    located: &HashMap<String, Topology>,
+    ancestors: impl FnOnce(&OsStr) -> I,
+) -> Option<Topology> {
+    // A device on the virtual root hub can retain its former physical PCI location.
+    if !reported.is_empty() && !key(parent_id).starts_with(r"USB\ROOT_HUB") {
+        return None;
+    }
+    let port = u8::try_from(port).ok().filter(|&port| port != 0)?;
+    for id in ancestors(parent_id) {
+        if let Some(found) = located.get(&key(&id)) {
+            if !reported.is_empty() && usb_ids(&id) != Some(super::DEBUG_USB) {
+                return None;
+            }
             let mut topology = found.clone();
             topology.port_chain.push(port);
             return Some(topology);
         }
-        node = parent(node)?;
     }
     None
 }
@@ -227,6 +246,58 @@ fn device_id(node: u32) -> Option<OsString> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_restore_device_on_the_kis_root_uses_its_live_ancestry() {
+        let root = r"USB\ROOT_HUB30\9&2A1B3C4D&0&0";
+        let bridge = r"USB\VID_05AC&PID_1881\6&5E6F7A8B&0&1";
+        let hub = r"USB\VID_0424&PID_4206\5&3C4D5E6F&0&3";
+        let usb2 = Topology {
+            bus: "PCIROOT(0)#PCI(1400)#USBROOT(0)".into(),
+            port_chain: vec![3, 1],
+        };
+        let located = HashMap::from([
+            (key(OsStr::new(bridge)), usb2.clone()),
+            (
+                key(OsStr::new(hub)),
+                Topology {
+                    port_chain: vec![3],
+                    ..usb2.clone()
+                },
+            ),
+        ]);
+        let parents = [
+            root,
+            r"RSM\VID_05AC&PID_3015\8&4B5C6D7&0&03",
+            r"KIS\VID_05AC&PID_0001\7&6A7B8C9D&3&01",
+            bridge,
+        ];
+        for reported in [&[2, 1][..], &[]] {
+            let path = below_ancestor(OsStr::new(root), 1, reported, &located, |_| {
+                parents.into_iter().map(OsString::from)
+            });
+            assert_eq!(
+                path,
+                Some(Topology {
+                    port_chain: vec![3, 1, 1],
+                    ..usb2.clone()
+                })
+            );
+        }
+        // A device attached to an ordinary hub keeps its reported location.
+        assert_eq!(
+            below_ancestor(OsStr::new(hub), 1, &[2, 1], &located, |_| {
+                std::iter::once(OsString::from(hub))
+            }),
+            None
+        );
+        assert_eq!(
+            below_ancestor(OsStr::new(root), 1, &[2, 1], &located, |_| {
+                [root, hub].into_iter().map(OsString::from)
+            }),
+            None
+        );
+    }
 
     #[test]
     fn direct_apple_ports_use_the_devnode_address() {
