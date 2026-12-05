@@ -24,16 +24,27 @@ use crate::watch::Watch;
 const RECONCILE: Duration = Duration::from_secs(10);
 
 pub struct Inventory {
-    devices: Mutex<HashMap<DeviceId, DeviceInfo>>,
+    devices: Mutex<Listing>,
     version: AtomicU64,
     changes: Arc<Watch>,
 }
 
-fn enumerate() -> Result<HashMap<DeviceId, DeviceInfo>, nusb::Error> {
-    Ok(nusb::list_devices()
-        .wait()?
-        .map(|device| (device.id(), device))
-        .collect())
+struct Listing {
+    available: HashMap<DeviceId, DeviceInfo>,
+    #[cfg(windows)]
+    pnp: crate::topology::windows::PnpPorts,
+}
+
+fn enumerate() -> Result<Listing, nusb::Error> {
+    let devices = nusb::list_devices().wait()?;
+    #[cfg(windows)]
+    let devices = devices.filter(crate::topology::windows::has_interface);
+    let available: HashMap<_, _> = devices.map(|device| (device.id(), device)).collect();
+    Ok(Listing {
+        #[cfg(windows)]
+        pnp: crate::topology::windows::pnp_ports(available.values()),
+        available,
+    })
 }
 
 /// A device that re-enumerates returns under a new id.
@@ -58,11 +69,34 @@ impl Inventory {
     }
 
     pub fn devices(&self) -> Vec<DeviceInfo> {
-        self.devices.lock().unwrap().values().cloned().collect()
+        self.devices
+            .lock()
+            .unwrap()
+            .available
+            .values()
+            .cloned()
+            .collect()
+    }
+
+    pub(crate) fn locate(
+        &self,
+        management: &crate::Topology,
+    ) -> Result<crate::topology::Snapshot, crate::topology::Error> {
+        let listed = self.devices.lock().unwrap();
+        let devices = listed.available.values().cloned().collect();
+        #[cfg(windows)]
+        let pnp = listed.pnp.get(management).copied().unwrap_or_default();
+        drop(listed);
+        crate::topology::locate_listed(
+            management,
+            devices,
+            #[cfg(windows)]
+            pnp,
+        )
     }
 
     pub(crate) fn lists(&self, id: &DeviceId) -> bool {
-        self.devices.lock().unwrap().contains_key(id)
+        self.devices.lock().unwrap().available.contains_key(id)
     }
 
     /// Refresh immediately when the hub detects a change before the OS delivers its event.
@@ -72,10 +106,12 @@ impl Inventory {
             Err(error) => return log::error!("USB enumeration: {error}"),
         };
         let mut devices = self.devices.lock().unwrap();
-        let changed = !same(&devices, &listed);
+        let changed = !same(&devices.available, &listed.available);
+        #[cfg(windows)]
+        let changed = changed || devices.pnp != listed.pnp;
         *devices = listed;
         if changed {
-            self.changed(&devices);
+            self.changed(&devices.available);
         }
     }
 
@@ -105,8 +141,16 @@ fn follow(mut events: HotplugWatch, inventory: &Weak<Inventory>) {
         };
         let mut devices = inventory.devices.lock().unwrap();
         let changed = match event {
-            Some(HotplugEvent::Connected(device)) => devices.insert(device.id(), device).is_none(),
-            Some(HotplugEvent::Disconnected(id)) => devices.remove(&id).is_some(),
+            #[cfg(windows)]
+            Some(HotplugEvent::Connected(device))
+                if !crate::topology::windows::has_interface(&device) =>
+            {
+                devices.available.remove(&device.id()).is_some()
+            }
+            Some(HotplugEvent::Connected(device)) => {
+                devices.available.insert(device.id(), device).is_none()
+            }
+            Some(HotplugEvent::Disconnected(id)) => devices.available.remove(&id).is_some(),
             None => {
                 drop(devices);
                 inventory.reconcile();
@@ -115,7 +159,7 @@ fn follow(mut events: HotplugWatch, inventory: &Weak<Inventory>) {
             }
         };
         if changed {
-            inventory.changed(&devices);
+            inventory.changed(&devices.available);
         }
     }
 }
