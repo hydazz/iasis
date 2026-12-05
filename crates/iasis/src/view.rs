@@ -135,6 +135,15 @@ pub(crate) fn describe_devices(
         if !row.occupied {
             continue;
         }
+        if let Some(pid) = snapshot.ports[port.index()].unbound {
+            row.usb = Some(Usb::InterfaceUnavailable);
+            row.link = Some(UsbLink::Usb2);
+            row.mode = None;
+            row.ecid = None;
+            row.restore = false;
+            row.device = Some(unbound_name(pid).into());
+            continue;
+        }
         // The hub and the USB tree are read at different moments.
         let seen = observe(snapshot, port);
         let agreed = slot.observed == Some(seen);
@@ -337,6 +346,14 @@ pub fn port_usb(port: &PortStatus) -> Option<Usb> {
     })
 }
 
+fn unbound_name(pid: u16) -> &'static str {
+    if pid == restorekit::device::KIS_PID {
+        "Apple Debug USB"
+    } else {
+        "Apple DFU"
+    }
+}
+
 pub(crate) fn diagnostics(serial: u64, status: Status, snapshot: &Snapshot) -> Diagnostics {
     let ports = snapshot
         .ports
@@ -345,7 +362,20 @@ pub(crate) fn diagnostics(serial: u64, status: Status, snapshot: &Snapshot) -> D
             number: slot.port.number(),
             usb2: slot.usb2.clone(),
             superspeed: slot.superspeed.clone(),
-            devices: slot.devices.iter().map(usb_device).collect(),
+            devices: slot
+                .devices
+                .iter()
+                .map(usb_device)
+                .chain(slot.unbound.map(|pid| UsbDevice {
+                    topology: slot.usb2.clone(),
+                    vendor_id: restorekit::device::APPLE_VID,
+                    product_id: pid,
+                    product: Some(unbound_name(pid).into()),
+                    serial_number: None,
+                    speed: topology::Speed::Unknown,
+                    apple: None,
+                }))
+                .collect(),
             assessment: {
                 let assessment = dfu::assess(serial, slot.port, &status, snapshot, None);
                 let actions = assessment.actions(
@@ -426,6 +456,71 @@ pub(crate) mod tests {
             debug_assertions: false,
             name: iasis_protocol::HubName::default(),
         }
+    }
+
+    #[test]
+    fn windows_driver_provisioning_keeps_ports_visible_without_admitting_a_restore() {
+        use crate::dfu::tests::{apple, snapshot, status};
+        use crate::identity::AppleMode;
+        use crate::images::Network;
+        let mut usb = snapshot();
+        let mut status = status();
+        let occupied = status.ports[0];
+        status.ports[..4].fill(occupied);
+        for port in &mut status.ports[..4] {
+            port.ecid = Some(42);
+            port.observed = Some(Observed {
+                usb: iasis_protocol::Usb::Apple(AppleMode::Dfu),
+                ecid: Some(42),
+            });
+        }
+        let unbound = [Some(0x1881), Some(0x1881), Some(0x1881), Some(0x1227), None];
+        usb = usb.with_pnp_ports(unbound);
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(
+            dir.path().join("cache"),
+            dir.path(),
+            Network::new().unwrap(),
+            Default::default(),
+        )
+        .unwrap();
+        let models = Models::open(dir.path().join("models.json"));
+        let host = Host {
+            store: &store,
+            models: &models,
+        };
+        let mut overview = hub(1, &info(), &status);
+        describe_devices(&mut overview, 1, &status, &usb, &host);
+        let ports = diagnostics(1, status, &usb).ports;
+        for (i, pid) in unbound.into_iter().flatten().enumerate() {
+            let row = &overview.ports[i];
+            assert_eq!(row.usb, Some(Usb::InterfaceUnavailable));
+            assert_eq!(row.link, Some(UsbLink::Usb2));
+            assert!(
+                row.ecid.is_none() && row.mode.is_none() && !row.restore && !row.dfu && !row.reboot
+            );
+            let port = Port::ALL[i];
+            assert_eq!(observe(&usb, port).identity(Some(42)), None);
+            let assessment = dfu::assess(1, port, &status, &usb, None);
+            let actions = assessment.actions(&status.ports[i], |_| None);
+            assert!(actions.dfu.is_err() && actions.restore.is_err() && actions.reboot.is_err());
+            assert!(ports[i].assessment.contains("Windows Update"));
+            let device = &ports[i].devices[0];
+            assert_eq!((device.vendor_id, device.product_id), (0x05ac, pid));
+            assert_eq!(device.topology, usb.ports[i].usb2);
+            assert!(device.serial_number.is_none() && device.apple.is_none());
+        }
+        assert!(ports[4].devices.is_empty());
+        // Windows publishes ordinary DFU before the three Debug USB drivers bind.
+        let mut dfu = apple(AppleMode::Dfu, 0x1227, Some(77));
+        dfu.topology = usb.ports[3].usb2.clone();
+        usb.ports[3].devices.push(dfu);
+        let usb = usb.with_pnp_ports(unbound);
+        assert!(usb.ports[3].unbound.is_none());
+        let ready = dfu::assess(1, Port::ALL[3], &status, &usb, None);
+        assert_eq!(ready.ecid, Some(77));
+        assert!(ready.actions(&status.ports[3], |_| None).restore.is_ok());
+        assert_eq!(usb.ports[2].unbound, Some(0x1881));
     }
 
     #[test]

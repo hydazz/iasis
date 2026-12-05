@@ -38,6 +38,7 @@ pub enum Signal {
     NotDfuPort,
     Ambiguous,
     DifferentDevice,
+    InterfaceUnavailable,
     HostComputer,
 }
 
@@ -74,6 +75,9 @@ impl Signal {
                 "Iasis can't identify a single device on this port. Check for a USB hub or duplicate device identities."
             }
             Self::HostComputer => "This port is connected to the computer running Iasis.",
+            Self::InterfaceUnavailable => {
+                "Windows detected the device. Its USB interface is unavailable. If this persists, check Windows Update for Apple USB drivers."
+            }
             Self::DifferentDevice => "USB device connected. Apple DFU signalling is unavailable.",
         }
     }
@@ -197,7 +201,8 @@ impl Assessment {
             | Signal::WaitingPower
             | Signal::Busy
             | Signal::Settling
-            | Signal::NoPdContract) => refused(signal),
+            | Signal::NoPdContract
+            | Signal::InterfaceUnavailable) => refused(signal),
             _ if port.debug_actions == DebugActions::Pending || !self.ready => {
                 refused(Signal::Settling)
             }
@@ -430,6 +435,8 @@ pub fn assess(
         || !p.vbus_ok
     {
         Signal::Settling
+    } else if slot.unbound.is_some() {
+        Signal::InterfaceUnavailable
     } else if single.is_some() && apple.is_none() {
         Signal::DifferentDevice
     } else if usb_mode == Some(AppleMode::Booted)
@@ -551,6 +558,7 @@ pub(crate) mod tests {
                 port_chain: vec![1],
             },
             ports: Port::ALL.map(|port| PortDevices {
+                unbound: None,
                 port,
                 usb2: topology(port, "00"),
                 superspeed: Companion::Mapped {

@@ -270,7 +270,11 @@ pub fn observe(snapshot: &Snapshot, port: Port) -> Observed {
     let devices = &snapshot.ports[port.index()].devices;
     let none = |usb| Observed { usb, ecid: None };
     if devices.is_empty() {
-        return none(Usb::Absent);
+        return none(if snapshot.ports[port.index()].unbound.is_some() {
+            Usb::Other
+        } else {
+            Usb::Absent
+        });
     }
     let Some(device) = snapshot.target(port) else {
         return none(Usb::Ambiguous);
@@ -627,7 +631,7 @@ impl Shared {
 
     /// Map the OS USB tree outside the view and lease locks.
     fn place(&self) -> Result<Snapshot, topology::Error> {
-        let snapshot = topology::locate(self.hub.topology(), self.inventory.devices())?;
+        let snapshot = self.inventory.locate(self.hub.topology())?;
         #[cfg(target_os = "linux")]
         self.tunnels.follow(&snapshot);
         let mut snapshot = self.present(snapshot);
@@ -920,10 +924,7 @@ impl Shared {
     /// target remains.
     fn identify(&self, status: &Status) -> Result<bool> {
         // Identities already given must not hide the modes they were asked in.
-        let mut snapshot = self.present(topology::locate(
-            self.hub.topology(),
-            self.inventory.devices(),
-        )?);
+        let mut snapshot = self.present(self.inventory.locate(self.hub.topology())?);
         let known = self.identified.lock().unwrap().clone();
         let mut asked: [Option<Attachment>; PORT_COUNT] = Default::default();
         let mut mask = 0;
@@ -1537,6 +1538,7 @@ mod tests {
                 port_chain: vec![3],
             },
             ports: Port::ALL.map(|port| PortDevices {
+                unbound: None,
                 port,
                 usb2: Topology {
                     bus: "1".into(),
