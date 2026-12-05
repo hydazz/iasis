@@ -23,7 +23,7 @@ On macOS and Linux, reading `Info`, `Status` or the log requires no claim on int
 
 ## Read Status
 
-Physical ports are numbered 1–5. Arrays follow connector order, and bit 0 in a port mask means port 1. A port's generation identifies the current USB-C attachment. Read it before sending a command or reporting a target.
+Physical ports are numbered 1–5. Arrays follow connector order, and bit 0 in a port mask means port 1. A port's generation identifies the current USB-C attachment. It starts at a random value at boot, so a generation from before a hub restart doesn't match. Read it before sending a command or reporting a target.
 
 A change of state advances `Status.revision`, a wrapping `u32`. One client can claim interface 1 for change notifications, usually the host that holds the session. Its interrupt IN endpoint `0x81` sends the latest revision as 4 little-endian bytes. Changes can coalesce. Read status after a notification and periodically for fresh measurements or a missed notification. Uptime, thermistor counts, input and port voltages and upstream CC levels do not advance the revision.
 
