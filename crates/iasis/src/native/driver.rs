@@ -11,7 +11,7 @@ use std::{
 };
 
 use restorekit::{
-    driver::{restore_apple_mux_drivers, run_restore_mode_watch_worker},
+    driver::run_restore_mode_watch_worker,
     usbmuxd::{MuxPort, mux_port},
 };
 use windows_service::{
@@ -108,11 +108,6 @@ fn watch() {
                 );
                 let _ = fs::remove_file(&liveness);
             }
-            None if mux == MuxPort::Apple => match restore_apple_mux_drivers() {
-                Ok(0) => {}
-                Ok(count) => log::info!("Returned {count} restore interfaces to Apple's USB mux"),
-                Err(error) => log::warn!("Returning restore interfaces to Apple: {error}"),
-            },
             _ => {}
         }
         thread::sleep(Duration::from_secs(1));
