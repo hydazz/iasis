@@ -144,6 +144,15 @@ impl Image {
         Ok(image)
     }
 
+    fn sectors(&self) -> impl Iterator<Item = (u32, &[u8])> {
+        self.runs.iter().flat_map(|(start, bytes)| {
+            bytes
+                .chunks(SECTOR as usize)
+                .enumerate()
+                .map(move |(i, sector)| (*start + i as u32 * SECTOR, sector))
+        })
+    }
+
     /// Resolve a flash address referenced by Pico binary information.
     fn at(&self, address: u32) -> Option<&[u8]> {
         let index = self.runs.partition_point(|(start, _)| *start <= address);
@@ -207,10 +216,14 @@ async fn flash(rom: DeviceInfo, image: &Image) -> Result<()> {
     for (address, bytes) in &image.runs {
         device.flash_erase_and_write(*address, bytes).await?;
     }
-    for (address, bytes) in &image.runs {
-        let written = device.flash_read(*address, bytes.len() as u32).await?;
+    // A contiguous image can exceed the WinUSB bulk IN transfer limit.
+    for (address, sector) in image.sectors() {
+        let written = device
+            .flash_read(address, sector.len() as u32)
+            .await
+            .with_context(|| format!("reading flash at {address:#010x}"))?;
         ensure!(
-            written == *bytes,
+            written == sector,
             "flash at {address:#010x} does not hold what was written"
         );
     }
@@ -345,6 +358,28 @@ mod tests {
         assert_eq!(first[PAGE * 2], 0xff);
         assert_eq!(first[SECTOR as usize], 0xff);
         assert_eq!(first[SECTOR as usize + 0xf00], 3);
+    }
+
+    #[test]
+    fn verification_reads_each_sector_at_its_flash_address() {
+        let start = FLASH.start;
+        let sectors = 68;
+        let next = start + (sectors + 1) * SECTOR;
+        let bytes: Vec<_> = (0..sectors)
+            .flat_map(|i| std::iter::repeat_n(i as u8, SECTOR as usize))
+            .collect();
+        let image = Image {
+            runs: vec![(start, bytes), (next, vec![0xff; SECTOR as usize])],
+        };
+        let mut reads = image.sectors();
+        for i in 0..sectors {
+            let (address, sector) = reads.next().unwrap();
+            assert_eq!(address, start + i * SECTOR);
+            assert_eq!(sector.len(), SECTOR as usize);
+            assert!(sector.iter().all(|&b| b == i as u8));
+        }
+        assert_eq!(reads.next(), Some((next, &[0xff; SECTOR as usize][..])));
+        assert_eq!(reads.next(), None);
     }
 
     #[test]
