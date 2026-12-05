@@ -178,7 +178,7 @@ mod worker {
     };
 
     use iasis_api::EraseVerdict;
-    use restorekit::{Event, Mode, PostRestoreAction, Restore};
+    use restorekit::{Event, Mode, PostRestoreAction, restore::restore_attempt};
 
     use super::Record;
 
@@ -225,12 +225,7 @@ mod worker {
             let _ = io::copy(&mut io::stdin(), &mut io::sink());
             std::process::exit(2);
         });
-        let restore = Restore {
-            cache_dir: Some(&cache),
-            after,
-            ..Restore::new(ipsw, ecid, mode)
-        };
-        let result = restore.attempt(&mut |event| match event {
+        let mut report = |event: Event| match event {
             Event::RestoreStep {
                 step,
                 name,
@@ -260,7 +255,8 @@ mod worker {
             }
             Event::LogLine { level, line } => log::log!(relayed(level, &line), "{line}"),
             _ => {}
-        });
+        };
+        let result = restore_attempt(ipsw, ecid, Some(&cache), mode, after, false, &mut report);
         let record = match result {
             Ok(_) => Record::Finished,
             Err(error) => failed(error),
