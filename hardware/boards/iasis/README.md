@@ -76,40 +76,34 @@ A protection trip shuts off the affected port. Unplug the target, or run `iasis 
 
 For Rev A (1.0.0), use the **HubPD** assembly files for charging and CM5 support. The **Hub** assembly runs on host power alone. Both sets are in the [Rev A release](https://github.com/hydazz/iasis/releases/tag/iasis-rev-a).
 
-Open `iasis.kicad_pro` to edit the board in KiCad. To export order files, follow the [board tools setup](../../tools/README.md#setup) and run these commands from the repository root.
+Check and export the current board from the repository root. [Board tools setup](../../tools/README.md#setup).
 
 ```sh
 mise run //hardware/boards/iasis:lint
 mise run //hardware/boards/iasis:fab
 ```
 
-For a board exported from the current source, upload `build/boards/iasis/gerbers.zip` and one of these assembly pairs:
+`build/boards/iasis/` contains `gerbers.zip` and the assembly files below.
 
 | Build   | Assembly Files                   | Parts Fitted                                           |
 | ------- | -------------------------------- | ------------------------------------------------------ |
 | Default | `bom.csv`, `cpl.csv`             | All parts, including the CM5 socket and its power feed |
 | NoCM5   | `bom-NoCM5.csv`, `cpl-NoCM5.csv` | Omits the CM5 socket and feed                          |
 
-### JLCPCB Order
+### JLCPCB Order (Economic)
 
-| Setting              | Value                                         |
-| -------------------- | --------------------------------------------- |
-| Board                | 6 layers, 133 × 102 mm                        |
-| Thickness            | 1.6 mm (finished stackup 1.54 mm)             |
-| Stackup              | `JLC06161H-3313`                              |
-| Solder Mask / Finish | Green / ENIG                                  |
-| Via Covering         | Epoxy filled and capped                       |
-| Minimum Via Hole     | 0.3 mm                                        |
-| Impedance Control    | No requirement                                |
-| PCB Mark             | Remove mark                                   |
-| Assembly             | Economic PCBA, top side, JLCPCB tooling holes |
-| Parts                | Customer-selected                             |
-
-Keep the specified stackup for the USB pairs. Green, ENIG and 1.6 mm qualify this 6-layer board for [Economic assembly](https://jlcpcb.com/capabilities/pcb-assembly-capabilities).
-
-1. Select the USB-C connector rows (`J401` through `J901` and `J1001`). JLCPCB can leave them unchecked.
-2. Check part matches, stock and Economic eligibility. Change unsuitable parts in the schematic and export again.
-3. In **Component Placements**, check polarity and socket orientation. If **Align** moves a part off its pads, fix its [placement correction](../../tools/README.md#placement-corrections) and export again.
-4. Enable **Confirm Parts Placement** and disable automatic confirmation.
+| Setting            | Value                                         |
+| ------------------ | --------------------------------------------- |
+| Board              | 6 layers, 133 × 102 mm                        |
+| Thickness          | 1.6 mm (finished stackup 1.54 mm)             |
+| Stackup            | `JLC06161H-3313`                              |
+| Surface Finish     | ENIG                                          |
+| Solder Mask Colour | As available for Economic PCBA and ENIG       |
+| Via Covering       | Epoxy filled and capped                       |
+| Minimum Via Hole   | 0.3 mm                                        |
+| Impedance Control  | None                                          |
+| PCB Mark           | Remove mark                                   |
+| Assembly           | Economic PCBA, top side, JLCPCB tooling holes |
+| Parts              | Customer-selected                             |
 
 After assembly, [install IasisOS](../../../crates/firmware/README.md) through the host port and fit the [printed case](../../case/README.md).
