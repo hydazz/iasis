@@ -310,13 +310,8 @@ pub(crate) fn hint(row: &PortView, port: &PortStatus, context: &Context) -> Opti
     .then_some(Hint::Unlock)
 }
 
-pub(crate) fn describe_job(
-    row: &mut PortView,
-    job: &PortJob,
-    ecid: Option<u64>,
-    held: Option<u64>,
-) {
-    if !crate::host::applies(job, row.generation, ecid, held)
+pub(crate) fn describe_job(row: &mut PortView, job: &PortJob, generation: u32, seen: Observed) {
+    if !crate::job::same_target(job.generation, generation, seen, job.status.ecid)
         || !row.occupied
         || row.fault.is_some()
     {
@@ -859,24 +854,22 @@ pub(crate) mod tests {
                 generation: 3,
                 ecid: None,
             },
-            Some(9),
             Operation::Restore,
             None,
             Default::default(),
         );
         let mut row = hub(1, &info(), &status).ports.remove(0);
-        assert!(run.visible(&row, Some(8), false).is_none());
-        assert!(run.visible(&row, Some(9), false).is_some());
+        assert!(run.visible(&row, false).is_some());
         row.generation += 1;
-        assert!(run.visible(&row, Some(9), false).is_none());
+        assert!(run.visible(&row, false).is_none());
         run.identify(42);
         row.ecid = Some(format!("{:016x}", 42));
-        assert!(run.visible(&row, Some(10), false).is_some());
+        assert!(run.visible(&row, false).is_some());
         row.occupied = false;
-        assert!(run.visible(&row, Some(10), false).is_none());
-        assert!(run.visible(&row, Some(10), true).is_some());
+        assert!(run.visible(&row, false).is_none());
+        assert!(run.visible(&row, true).is_some());
         row.ecid = Some(format!("{:016x}", 43));
-        assert!(run.visible(&row, Some(10), true).is_none());
+        assert!(run.visible(&row, true).is_none());
     }
 
     #[test]
@@ -894,13 +887,15 @@ pub(crate) mod tests {
             },
         };
         let mut view = hub(1, &info(), &status);
-        view.ports[0].generation += 1;
-        describe_job(&mut view.ports[0], &job, None, None);
+        let seen = |ecid| Observed {
+            usb: iasis_protocol::Usb::Apple(iasis_protocol::AppleMode::Booted),
+            ecid,
+        };
+        describe_job(&mut view.ports[0], &job, 9, seen(None));
         assert!(view.ports[0].job.is_none());
-        view.ports[0].generation = 8;
-        describe_job(&mut view.ports[0], &job, Some(77), Some(42));
+        describe_job(&mut view.ports[0], &job, 8, seen(Some(77)));
         assert!(view.ports[0].job.is_none());
-        describe_job(&mut view.ports[0], &job, None, None);
+        describe_job(&mut view.ports[0], &job, 8, seen(None));
         assert_eq!(view.ports[0].job.unwrap().operation, Operation::Revive);
     }
 
