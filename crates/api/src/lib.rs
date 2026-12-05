@@ -401,6 +401,7 @@ pub enum Hint {
 #[serde(rename_all = "snake_case")]
 pub enum Usb {
     Absent,
+    InterfaceUnavailable,
     Other,
     /// Several devices share the path. The host cannot select one safely.
     Ambiguous,
@@ -736,7 +737,7 @@ pub struct PortUsb {
     pub assessment: String,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 pub struct Topology {
     pub bus: String,
     pub port_chain: Vec<u8>,
