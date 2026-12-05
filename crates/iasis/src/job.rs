@@ -65,6 +65,7 @@ struct Restart {
     ecid: u64,
     until: Instant,
     operation: bool,
+    generation: u32,
 }
 
 impl PortSlot {
@@ -75,21 +76,23 @@ impl PortSlot {
         }
     }
 
-    pub fn reported(&mut self, ecid: u64, after: PostRestoreAction, now: Instant) {
+    pub fn reported(&mut self, ecid: u64, generation: u32, after: PostRestoreAction, now: Instant) {
         self.restart = (after == PostRestoreAction::Reboot).then_some(Restart {
             ecid,
             until: now + RESTART,
             operation: true,
+            generation,
         });
         self.run.as_ref().expect("a reserved restore").complete();
     }
 
-    pub fn signalled(&mut self, ecid: u64, now: Instant) {
+    pub fn signalled(&mut self, ecid: u64, generation: u32, now: Instant) {
         if self.restart.is_none_or(|restart| !restart.operation) {
             self.restart = Some(Restart {
                 ecid,
                 until: now + RESTART,
                 operation: false,
+                generation,
             });
         }
     }
@@ -109,6 +112,18 @@ impl PortSlot {
                 .filter(|run| run.busy())
                 .and_then(|run| run.ecid())
         })
+    }
+
+    pub fn held_on(&self, current: u32, occupied: bool, seen: protocol::Observed) -> Option<u64> {
+        let ecid = self.held()?;
+        let generation = self
+            .restart
+            .map(|restart| restart.generation)
+            .or_else(|| self.run.as_ref().map(|run| run.generation))?;
+        // Keep the row while the restarting device is off USB.
+        (same_target(generation, current, seen, ecid)
+            || ((!occupied || self.restarting()) && seen.usb == protocol::Usb::Absent))
+            .then_some(ecid)
     }
 
     /// Update the restart state from a USB sample. Return whether the port view changed.
@@ -164,12 +179,9 @@ impl PortSlot {
         changed
     }
 
-    pub fn describe(&self, row: &mut PortView, session: Option<u32>) {
+    pub fn describe(&self, row: &mut PortView) {
         let held = self.busy() || self.restarting();
-        row.run = self
-            .run
-            .as_ref()
-            .and_then(|run| run.visible(row, session, held));
+        row.run = self.run.as_ref().and_then(|run| run.visible(row, held));
         if self.busy() || self.restart.is_some_and(|restart| restart.operation) {
             row.restore = false;
             row.advance_setup = None;
@@ -223,7 +235,14 @@ pub(crate) struct Ask {
 /// Establish an identity the host can resolve when the operator confirms erasure.
 pub(crate) fn identify(host: Host, hub: Arc<Attendance>, target: Target) -> Result<u64> {
     let _taken = hub.work.take(target.port);
-    let seen = enter(&host, &hub, target.port, target.ecid, Purpose::Identify)?;
+    let seen = enter(
+        &host,
+        &hub,
+        target.port,
+        target.generation,
+        target.ecid,
+        Purpose::Identify,
+    )?;
     Ok(seen.tracker.ecid)
 }
 
@@ -322,6 +341,7 @@ impl Job {
             self.hub.link().as_deref(),
             self.port,
             tracker.ecid,
+            self.generation,
             self.after(&image.ipsw),
         );
         drop(image);
@@ -379,6 +399,7 @@ impl Job {
                     &self.host,
                     &self.hub,
                     self.port,
+                    self.generation,
                     self.ecid,
                     Purpose::Install,
                 )?;
@@ -409,8 +430,8 @@ impl Job {
         let (chip, board) = store.hardware_for(model)?;
         let mut absent = None;
         let image = store.obtain(chip, board, self.ask.latest, |image, fetch| {
-            let here = if let Some((status, mut snapshot)) =
-                self.hub.link().and_then(|link| link.sample())
+            let here = if let Some(link) = self.hub.link()
+                && let Some((status, mut snapshot)) = link.sample()
             {
                 if matches!(
                     tracker.observe(tracker.hub_serial, &snapshot),
@@ -445,7 +466,7 @@ impl Job {
                 self.port,
                 Some(Awaiting {
                     generation: self.generation,
-                    ecid: self.ecid,
+                    ecid: tracker.ecid,
                     image: image.into(),
                     percent: percent.min(100) as u8,
                 }),
@@ -507,6 +528,7 @@ impl Job {
             &self.host,
             &self.hub,
             self.port,
+            self.generation,
             Some(tracker.ecid),
             purpose,
         )?;
@@ -573,10 +595,11 @@ impl Job {
                 .zip(link.as_ref())
                 .map(|((status, snapshot), link)| {
                     let state = &status.ports[self.port.index()];
-                    if state.ecid == Some(tracker.ecid) {
+                    let observed = tracker.observe(link.hub().serial(), snapshot);
+                    if matches!(observed, Observation::Present { .. }) {
                         self.generation = state.generation;
                     }
-                    tracker.observe(link.hub().serial(), snapshot)
+                    observed
                 });
             // Never follow a selected device to another port.
             let moved = matches!(
@@ -650,6 +673,16 @@ enum Purpose {
     Retry,
 }
 
+/// Without a live ECID, only the attachment on which the target was identified can match.
+pub(crate) fn same_target(
+    generation: u32,
+    current: u32,
+    observed: protocol::Observed,
+    ecid: u64,
+) -> bool {
+    observed.identity((generation == current).then_some(ecid)) == Some(ecid)
+}
+
 struct Located {
     tracker: TargetTracker,
     mode: AppleMode,
@@ -689,6 +722,7 @@ fn locate(
 
 struct ModeEntry {
     port: Port,
+    generation: u32,
     expected: Option<u64>,
     purpose: Purpose,
     requested: Option<RestoreAccess>,
@@ -711,6 +745,17 @@ impl ModeEntry {
     ) -> Result<Next> {
         let port = self.port;
         let state = &status.ports[port.index()];
+        let generation = state.generation;
+        // An unidentified target can re-enumerate after our mode change. Until then the
+        // selected attachment is the only evidence that this is still the same device.
+        let same = self.generation == generation;
+        if self.expected.is_none() {
+            ensure!(
+                same || self.requested.is_some(),
+                "The connection on port {} changed. Select the device again.",
+                port.number()
+            );
+        }
         let device = snapshot.target(port);
         if let Some(requested) = self.requested {
             let mode = device
@@ -728,6 +773,9 @@ impl ModeEntry {
             }
         }
         let tracker = locate(serial, port, self.expected, snapshot)?;
+        if !same && self.expected.is_some() && tracker.is_none() {
+            return Ok(Next::Wait);
+        }
         if let Some(tracker) = &tracker {
             self.expected = Some(tracker.ecid);
         }
@@ -738,7 +786,7 @@ impl ModeEntry {
                 tracker,
                 mode: assessment.usb_mode.expect("an Apple device"),
                 model: DeviceModel::read(device),
-                generation: state.generation,
+                generation,
             })
         };
         if self.purpose == Purpose::Identify {
@@ -788,11 +836,13 @@ fn enter(
     host: &Host,
     hub: &Attendance,
     port: Port,
+    generation: u32,
     expected: Option<u64>,
     purpose: Purpose,
 ) -> Result<Located> {
     let mut entry = ModeEntry {
         port,
+        generation,
         expected,
         purpose,
         requested: None,
@@ -937,12 +987,36 @@ mod tests {
     }
 
     #[test]
+    fn mode_entry_cannot_identify_or_signal_a_different_attachment() {
+        use crate::dfu::tests::{apple, snapshot, status};
+        let mut status = status();
+        let mut usb = snapshot();
+        let port = Port::ALL[0];
+        for purpose in [Purpose::Identify, Purpose::Install] {
+            let mut entry = ModeEntry {
+                port,
+                generation: 2,
+                expected: None,
+                purpose,
+                requested: None,
+            };
+            status.ports[0].generation = 3;
+            for (mode, ecid) in [(AppleMode::Kis, None), (AppleMode::Dfu, Some(43))] {
+                usb.ports[0].devices = vec![apple(mode, 0x1881, ecid)];
+                assert!(entry.observe(8, &status, &usb, |_| None).is_err());
+                assert_eq!(entry.expected, None);
+            }
+        }
+    }
+
+    #[test]
     fn identification_ends_at_an_ecid_and_installation_requires_the_authorized_device() {
         use crate::dfu::tests::{apple, snapshot, status};
         let mut status = status();
         let mut usb = snapshot();
         let port = Port::ALL[0];
         let mut entry = ModeEntry {
+            generation: 2,
             port,
             expected: None,
             purpose: Purpose::Identify,
@@ -1007,6 +1081,7 @@ mod tests {
         let mut usb = snapshot();
         let port = Port::ALL[0];
         let mut entry = ModeEntry {
+            generation: 2,
             port,
             expected: None,
             purpose: Purpose::Identify,
@@ -1076,6 +1151,7 @@ mod tests {
         let mut usb = snapshot();
         usb.ports[0].devices = vec![apple(AppleMode::Recovery, 0x1281, Some(42))];
         let mut entry = ModeEntry {
+            generation: 2,
             port: Port::ALL[0],
             expected: Some(42),
             purpose: Purpose::Retry,
