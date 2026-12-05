@@ -261,6 +261,7 @@ pub(crate) mod tests {
                 port_chain: vec![3],
             },
             ports: Port::ALL.map(|port| PortDevices {
+                unbound: None,
                 port,
                 usb2: Topology {
                     bus: "1".into(),
