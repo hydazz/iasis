@@ -3,38 +3,6 @@ import OSLog
 import Security
 import ServiceManagement
 
-/// Archive builds bundle a launch agent. Development builds use an existing agent.
-enum BundledAgent {
-    private static let plist = "tools.iasis.daemon.plist"
-    private static let service = SMAppService.agent(plistName: plist)
-
-    static let isBundled = FileManager.default.fileExists(
-        atPath: Bundle.main.bundleURL.appending(path: "Contents/Library/LaunchAgents/\(plist)").path(percentEncoded: false)
-    )
-
-    static var needsApproval: Bool {
-        isBundled && service.status == .requiresApproval
-    }
-
-    static func register() {
-        switch service.status {
-        case .notRegistered, .notFound:
-            do {
-                try service.register()
-            } catch {
-                Log.agent.error("Couldn't register the background agent. \(error.localizedDescription, privacy: .public)")
-            }
-        default:
-            break
-        }
-    }
-
-    static func restart() async throws {
-        try await service.unregister()
-        try service.register()
-    }
-}
-
 enum OpenAtLogin {
     static var isEnabled: Bool {
         SMAppService.mainApp.status == .enabled
@@ -55,91 +23,91 @@ enum OpenAtLogin {
 
 protocol SharingService {
     var status: SMAppService.Status { get }
-    var needsUpdate: Bool { get }
-    func register() throws
-    func update() async throws
+    func reconcileRegistration() async throws
 }
 
-final class BundledSharingService: SharingService {
-    private static let plist = "tools.iasis.gateway.plist"
-    private let service = SMAppService.daemon(plistName: plist)
-    private let revisionKey = "registeredSharingServiceRevision"
-    private lazy var revision = Result { try Self.installedRevision() }
+struct BundledHelper: SharingService {
+    static let agent = BundledHelper("tools.iasis.daemon.plist", kind: .agent, program: "iasisd")
+    static let gateway = BundledHelper("tools.iasis.gateway.plist", kind: .daemon, program: "iasis-gateway")
+
+    private enum Kind {
+        case agent
+        case daemon
+    }
+
+    private let plist: URL
+    private let program: URL
+    private let service: SMAppService
+    private let revisionKey: String
+
+    private init(_ name: String, kind: Kind, program: String) {
+        let contents = Bundle.main.bundleURL.appending(path: "Contents")
+        switch kind {
+        case .agent:
+            service = .agent(plistName: name)
+            plist = contents.appending(path: "Library/LaunchAgents/\(name)")
+        case .daemon:
+            service = .daemon(plistName: name)
+            plist = contents.appending(path: "Library/LaunchDaemons/\(name)")
+        }
+        self.program = contents.appending(path: "Helpers/\(program)")
+        revisionKey = "registeredRevision.\(name)"
+    }
+
+    var isBundled: Bool {
+        FileManager.default.fileExists(atPath: plist.path(percentEncoded: false))
+    }
 
     var status: SMAppService.Status {
         service.status
     }
 
-    var needsUpdate: Bool {
-        guard status == .enabled else { return false }
-        guard let installed = try? revision.get() else { return true }
-        return UserDefaults.standard.data(forKey: revisionKey) != installed
+    func reconcileRegistration() async throws {
+        switch status {
+        case .notRegistered, .notFound:
+            try register(revision: bundledRevision())
+        case .enabled:
+            let revision = try bundledRevision()
+            guard UserDefaults.standard.data(forKey: revisionKey) != revision else { return }
+            try await service.unregister()
+            // ServiceManagement can briefly return EPERM after unregister() returns.
+            for delay in [Duration.milliseconds(250), .seconds(1), .seconds(4)] {
+                do {
+                    try register(revision: revision)
+                    return
+                } catch let error as NSError {
+                    guard error.domain == SMAppServiceErrorDomain, error.code == Int(EPERM), status == .notRegistered else {
+                        throw error
+                    }
+                }
+                try await Task.sleep(for: delay)
+                guard status == .notRegistered else { return }
+            }
+            try register(revision: revision)
+        case .requiresApproval:
+            break
+        @unknown default:
+            throw CocoaError(.featureUnsupported)
+        }
     }
 
-    func register() throws {
+    private func register(revision: Data) throws {
         do {
             try service.register()
         } catch {
             guard status == .requiresApproval else { throw error }
         }
-        if let installed = try? revision.get() {
-            UserDefaults.standard.set(installed, forKey: revisionKey)
-        }
+        UserDefaults.standard.set(revision, forKey: revisionKey)
     }
 
-    func update() async throws {
-        _ = try revision.get()
-        guard status == .enabled else { return }
-        try await service.unregister()
-        // ServiceManagement can briefly return EPERM after unregister() returns.
-        for delay in [Duration.milliseconds(250), .seconds(1), .seconds(4)] {
-            do {
-                try register()
-                return
-            } catch let error as NSError {
-                guard error.domain == SMAppServiceErrorDomain, error.code == Int(EPERM), status == .notRegistered else {
-                    throw error
-                }
-            }
-            try await Task.sleep(for: delay)
-            guard status == .notRegistered else { return }
-        }
-        try register()
-    }
-
-    private static func installedRevision() throws -> Data {
-        let contents = Bundle.main.bundleURL.appending(path: "Contents")
-        let plist = try Data(contentsOf: contents.appending(path: "Library/LaunchDaemons/\(Self.plist)"))
-        let program = contents.appending(path: "Helpers/iasis-gateway")
+    /// A replacement app may contain a different helper or launchd plist at the same path.
+    private func bundledRevision() throws -> Data {
         var code: SecStaticCode?
         var info: CFDictionary?
         guard SecStaticCodeCreateWithPath(program as CFURL, [], &code) == errSecSuccess, let code,
               SecCodeCopySigningInformation(code, [], &info) == errSecSuccess,
               let hash = (info as? [String: Any])?[kSecCodeInfoUnique as String] as? Data
         else { throw CocoaError(.fileReadCorruptFile, userInfo: [NSFilePathErrorKey: program.path]) }
-        return Data(SHA256.hash(data: hash + plist))
-    }
-}
-
-enum SharingApproval: Equatable {
-    case required
-    case failed(String)
-
-    init?(_ service: any SharingService) {
-        var status = service.status
-        var failure: String?
-        if status == .notRegistered || status == .notFound {
-            do {
-                try service.register()
-            } catch {
-                failure = error.localizedDescription
-            }
-            status = service.status
-        }
-        switch status {
-        case .enabled: return nil
-        case .requiresApproval: self = .required
-        default: self = .failed(failure ?? "macOS could not find the registered service.")
-        }
+        return try Data(SHA256.hash(data: hash + Data(contentsOf: plist)))
     }
 }
