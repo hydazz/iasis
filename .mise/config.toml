@@ -119,6 +119,8 @@ pacman -S --needed --noconfirm \
 '''
 
 [tasks."firmware:build"]
+# Keep the builder's Cargo home out of panic locations, so builds on the same host triple match.
+env = { CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix={{env.CARGO_HOME}}/registry/src=" }
 run = [
   "cargo build --locked --release -p iasis-firmware --target thumbv8m.main-none-eabihf",
   "picotool uf2 convert --quiet target/thumbv8m.main-none-eabihf/release/iasis-firmware -t elf target/thumbv8m.main-none-eabihf/release/IasisOS.uf2",
