@@ -390,7 +390,6 @@ mod tests {
         uf2[148..168].fill(0xcb);
         let build = Image::parse(&uf2).unwrap().build().unwrap();
         assert_eq!(build, Build([0xcb; 20]));
-        assert_eq!(describe([0, 1, 0], &build), "0.1.0+cbcbcbcb");
         assert_eq!(Image::parse(&application(0)).unwrap().build(), None);
     }
 

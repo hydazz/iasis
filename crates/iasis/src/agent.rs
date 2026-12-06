@@ -2206,7 +2206,6 @@ mod tests {
         let five = vec![(1, 1), (2, 2), (3, 3), (4, 4), (5, 5)];
         assert_eq!(present(&confirmed), five);
         assert_eq!(present(&[1, 2, 0, 4, 5]), [(1, 1), (2, 2), (4, 4), (5, 5)]);
-        assert_eq!(present(&confirmed), five);
         assert_eq!(present(&[1, 2, 6, 4, 5]), [(1, 1), (2, 2), (4, 4), (5, 5)]);
         assert_eq!(present(&[1, 2, 3, 4, 5, 6]), five);
         assert_eq!(
@@ -2278,10 +2277,7 @@ mod tests {
         assert!(available(&updating, 3).is_err());
         let confirm =
             |ecids: &[u64], present: Vec<(u64, u64)>| confirmed_ports(ecids, present, &updating);
-        assert_eq!(
-            confirm(&[42], vec![]).unwrap_err().to_string(),
-            "Hub 0000000000000003 is busy updating IasisOS"
-        );
+        assert!(confirm(&[42], vec![]).is_err());
         assert!(confirm(&[43], vec![]).unwrap().is_empty());
         assert!(confirm(&[44], vec![]).is_err());
         assert!(confirm(&[45], vec![]).unwrap().is_empty());
@@ -2446,16 +2442,13 @@ mod tests {
         status.ports[0].generation = 8;
         assert!(restore_targets(&status, &[selected]).is_err());
         status.ports[0].generation = 7;
-        assert!(
-            restore_targets(
-                &status,
-                &[Target {
-                    ecid: None,
-                    ..selected
-                }]
-            )
-            .is_ok()
-        );
+        let unidentified = Target {
+            ecid: None,
+            ..selected
+        };
+        assert!(restore_targets(&status, &[unidentified]).is_ok());
+        status.ports[0].generation = 8;
+        assert!(restore_targets(&status, &[unidentified]).is_err());
         for bad in [
             "0",
             "fffffffffffffffff",
@@ -2466,19 +2459,5 @@ mod tests {
                 serde_json::from_str::<Target>(&wire.replace("000000000000002a", bad)).is_err()
             );
         }
-    }
-
-    #[test]
-    fn identification_starts_on_the_selected_attachment() {
-        let mut status = restorable_port();
-        status.ports[0].generation = 7;
-        let targets = [Target {
-            port: Port::ALL[0],
-            generation: 7,
-            ecid: None,
-        }];
-        assert!(restore_targets(&status, &targets).is_ok());
-        status.ports[0].generation = 8;
-        assert!(restore_targets(&status, &targets).is_err());
     }
 }

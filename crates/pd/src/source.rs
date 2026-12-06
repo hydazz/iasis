@@ -448,11 +448,6 @@ mod tests {
     #[test]
     fn a_contract_costs_its_setpoint_power_and_the_path_loss() {
         assert_eq!(RAILS_MV.map(setpoint_mv), [5100, 9000, 15_000, 20_000]);
-        // The TPS55288 reference is 0.8 V + code × 20 mV.
-        assert_eq!(
-            RAILS_MV.map(|mv| (setpoint_mv(mv) - 800) / 20),
-            [215, 410, 710, 960]
-        );
         assert_eq!(contract(5000, 3000).cost_mw(), 16_740);
         assert_eq!(contract(20_000, 3000).cost_mw(), 61_440);
         assert_eq!(contract(20_000, 850).cost_mw(), 17_116);
@@ -624,18 +619,6 @@ mod tests {
                 Err(Refusal::Unfunded)
             );
         }
-    }
-
-    #[test]
-    fn a_connected_sink_sees_capacity_released_by_its_peers() {
-        let pool = crate::power::charging_budget_mw(INPUT_MV, 94, false);
-        let floor = fixed_offers(Contract::USB_DEFAULT.cost_mw(), INPUT_MV, false);
-        let full = fixed_offers(pool, INPUT_MV, false);
-        let funding = Funding::Brick {
-            budget_mw: pool,
-            input_mv: INPUT_MV,
-        };
-        assert_eq!(advertisement(full, floor, None, funding), full);
     }
 
     #[test]

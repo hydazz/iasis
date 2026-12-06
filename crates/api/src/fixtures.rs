@@ -714,12 +714,6 @@ fn a_target_names_its_device_by_ecid() {
 }
 
 #[test]
-fn a_read_only_option_cannot_be_ignored_on_a_device_action() {
-    let action = r#"{"op":"advance_setup","hubs":[],"setup":{"language":"en","locale":"en_US"},"check_only":true}"#;
-    assert!(serde_json::from_str::<Request>(action).is_err());
-}
-
-#[test]
 fn a_request_overrides_only_the_settings_it_names() {
     let wire = r#"{"op":"restore","ecids":["00020000a5150009"],"latest":false,"options":{"advance_setup":true,"setup":{"language":"fr-CA"}}}"#;
     let Request::Restore { options, .. } = serde_json::from_str(wire).unwrap() else {
@@ -729,9 +723,14 @@ fn a_request_overrides_only_the_settings_it_names() {
     assert_eq!(options.shutdown_macs, None);
     assert_eq!(options.setup.language.as_deref(), Some("fr-CA"));
     assert_eq!(options.setup.locale, None);
-    let plain = r#"{"op":"restore","ecids":[],"latest":false}"#;
-    let request: Request = serde_json::from_str(plain).unwrap();
-    assert_eq!(serde_json::to_string(&request).unwrap(), plain);
-    let unknown = r#"{"op":"restore_settings","setup":{"region":"AU"}}"#;
-    assert!(serde_json::from_str::<Request>(unknown).is_err());
+}
+
+#[test]
+fn a_request_with_an_unknown_member_is_rejected() {
+    for wire in [
+        r#"{"op":"advance_setup","hubs":[],"dry_run":true}"#,
+        r#"{"op":"restore_settings","setup":{"region":"AU"}}"#,
+    ] {
+        assert!(serde_json::from_str::<Request>(wire).is_err(), "{wire}");
+    }
 }

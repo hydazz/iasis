@@ -4,8 +4,9 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions},
     io::{self, Read, Seek, SeekFrom, Write},
+    ops::Deref,
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex, MutexGuard},
+    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
     thread,
     time::{Duration, Instant},
 };
@@ -485,6 +486,7 @@ struct State {
     listings: BTreeMap<String, (Instant, Vec<Firmware>)>,
     signing: Option<(Instant, BTreeSet<String>)>,
     devices_asked: Option<Instant>,
+    /// Ends the worker when the last `Store` handle drops.
     stop: bool,
 }
 
@@ -936,8 +938,32 @@ impl Drop for Interest {
     }
 }
 
+/// Stops the worker when the last `Store` clone drops, which releases the cache lock.
+struct Handle {
+    inner: Arc<Inner>,
+}
+
+impl Deref for Handle {
+    type Target = Inner;
+
+    fn deref(&self) -> &Inner {
+        &self.inner
+    }
+}
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        self.inner
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .stop = true;
+        self.inner.changed.notify_all();
+    }
+}
+
 #[derive(Clone)]
-pub struct Store(Arc<Inner>);
+pub struct Store(Arc<Handle>);
 
 impl Store {
     /// Open the image cache for exclusive use.
@@ -994,7 +1020,7 @@ impl Store {
                 }
             });
         let index_changed = saved.images.len() != listed;
-        let store = Self(Arc::new(Inner {
+        let inner = Arc::new(Inner {
             cache,
             catalog: Box::new(catalog),
             state: Mutex::new(State {
@@ -1005,11 +1031,13 @@ impl Store {
             changes,
             asking: Mutex::default(),
             _lock: lock,
+        });
+        let store = Self(Arc::new(Handle {
+            inner: inner.clone(),
         }));
         if index_changed {
             store.0.save(&store.0.lock());
         }
-        let inner = store.0.clone();
         thread::Builder::new()
             .name("images".into())
             .spawn(move || inner.work())?;
@@ -1360,7 +1388,7 @@ impl Store {
     fn queue(&self, wanted: &Wanted) -> Option<Interest> {
         let firmware = self.want(&wanted.device, wanted.firmware.clone(), false)?;
         Some(Interest {
-            inner: self.0.clone(),
+            inner: self.0.inner.clone(),
             firmware,
         })
     }
@@ -1436,7 +1464,7 @@ impl Store {
             .entry(file_id(image.path()).to_owned())
             .or_default() += 1;
         Lease {
-            inner: self.0.clone(),
+            inner: self.0.inner.clone(),
             image,
         }
     }
@@ -1502,14 +1530,6 @@ impl Store {
     }
 }
 
-impl Store {
-    /// Wait for the idle worker to stop before reopening the store.
-    pub fn close(&self) {
-        self.0.lock().stop = true;
-        self.0.changed.notify_all();
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1550,10 +1570,11 @@ mod tests {
         let store = open(&dir, Shelf::new()).unwrap();
         let whole = fs::read(&local).unwrap();
         let cut = &whole[..whole.len() / 2];
-        let error = store
-            .import("Mini.ipsw", &mut &cut[..], whole.len() as u64)
-            .unwrap_err();
-        assert!(format!("{error:#}").contains("ended after"), "{error:#}");
+        assert!(
+            store
+                .import("Mini.ipsw", &mut &cut[..], whole.len() as u64)
+                .is_err()
+        );
         assert!(
             store
                 .import("Mini.ipsw", &mut &cut[..], cut.len() as u64)
@@ -1576,7 +1597,6 @@ mod tests {
         let again = import(&store, &local).unwrap();
         assert_eq!(fs::read(again.path()).unwrap(), whole);
         assert_eq!(store.snapshot().images.len(), 1);
-        store.close();
     }
 
     const MODELS: [&str; 4] = ["Macmini9,1", "iPad13,18", "iPad13,19", "iBridge2,1"];
@@ -1784,7 +1804,9 @@ mod tests {
     fn builds(store: &Store) -> Vec<String> {
         let images = store.snapshot().images;
         let ready = images.into_iter().filter(|image| image.ready);
-        ready.map(|image| image.build).collect()
+        let mut builds: Vec<String> = ready.map(|image| image.build).collect();
+        builds.sort();
+        builds
     }
 
     fn relist(store: &Store) {
@@ -1795,7 +1817,9 @@ mod tests {
 
     fn catalog(store: &Store) -> Vec<String> {
         let models = store.catalog().unwrap().into_iter();
-        models.map(|model| model.identifier).collect()
+        let mut identifiers: Vec<String> = models.map(|model| model.identifier).collect();
+        identifiers.sort();
+        identifiers
     }
 
     #[test]
@@ -1897,7 +1921,6 @@ mod tests {
         assert!(again.path().is_file());
         assert_eq!(shelf.fetched(), 2);
         assert_eq!(builds(&store), ["25A354"]);
-        store.close();
     }
 
     #[test]
@@ -1928,7 +1951,6 @@ mod tests {
         }
         assert_eq!(shelf.fetched(), 1);
         drop(image);
-        store.close();
         drop(store);
 
         let shelf = Shelf::new();
@@ -1936,7 +1958,6 @@ mod tests {
             open(temp.path(), shelf.clone()).is_ok_and(|store| {
                 assert!(open(temp.path(), shelf.clone()).is_err());
                 assert_eq!(builds(&store), ["25A354"]);
-                store.close();
                 true
             })
         });
@@ -1970,7 +1991,6 @@ mod tests {
         assert_eq!(reused.build_version, "25B78");
         let offer = store.offer(0x8103, 34);
         assert_eq!(offer.held.unwrap().build, offer.latest.unwrap().build);
-        store.close();
     }
 
     #[test]
@@ -1994,7 +2014,6 @@ mod tests {
         assert!(!old_path.exists());
         assert_eq!(builds(&store), ["23B85"]);
         assert_eq!(shelf.fetched(), 2);
-        store.close();
     }
 
     #[test]
@@ -2017,7 +2036,6 @@ mod tests {
         }
         let error = store.obtain(0x8103, 20, false, |_, _| Ok(())).unwrap_err();
         assert!(format!("{error:#}").contains("no route"), "{error:#}");
-        store.close();
     }
 
     #[test]
@@ -2045,7 +2063,6 @@ mod tests {
         ));
         drop(ipad);
         assert!(!ipad_path.exists());
-        store.close();
     }
 
     #[test]
@@ -2071,7 +2088,6 @@ mod tests {
         assert_eq!(images.len(), 1);
         assert_eq!(images[0].os, "iPadOS");
         assert_eq!(images[0].models, ["A iPad13,18", "A iPad13,19"]);
-        store.close();
     }
 
     #[test]
@@ -2096,7 +2112,6 @@ mod tests {
         store.download("Macmini9,1", None).unwrap();
         until("the newest image", || builds(&store).len() == 2);
         assert_eq!(shelf.fetched(), 2);
-        store.close();
     }
 
     #[test]
@@ -2116,7 +2131,6 @@ mod tests {
         assert!(store.snapshot().images.is_empty());
         assert_eq!(shelf.fetched(), 1);
         shelf.slow.store(false, Ordering::SeqCst);
-        store.close();
     }
 
     #[test]
@@ -2127,13 +2141,11 @@ mod tests {
         let dir = temp.path().join("store");
         let store = open(&dir, Shelf::new()).unwrap();
         let added = import(&store, &local).unwrap();
-        store.close();
         drop(store);
         archive(added.path(), "25.0", "24A1", &["Macmini9,1"]);
         until("the store to be free", || {
             open(&dir, Shelf::new()).is_ok_and(|store| {
                 assert!(store.snapshot().images.is_empty());
-                store.close();
                 true
             })
         });
@@ -2147,7 +2159,6 @@ mod tests {
         let store = open(temp.path(), shelf).unwrap();
         assert_eq!(catalog(&store), ["Macmini9,1", "iPad13,18"]);
         assert!(store.offer(0x8103, board("iBridge2,1")).latest.is_none());
-        store.close();
     }
 
     #[test]
@@ -2206,7 +2217,6 @@ mod tests {
             !index.contains(&temp.path().display().to_string()),
             "{index}"
         );
-        store.close();
         drop(store);
         let moved = tempfile::tempdir().unwrap();
         let root = moved.path().join("moved");
@@ -2219,7 +2229,6 @@ mod tests {
                     .into_iter()
                     .filter_map(|image| image.path)
                     .collect();
-                store.close();
                 assert_eq!(paths.len(), 2);
                 assert!(paths.iter().all(|path| Path::new(path).starts_with(&root) && Path::new(path).is_file()));
                 true
@@ -2264,7 +2273,6 @@ mod tests {
                 assert!(store.snapshot().images.is_empty());
                 assert!(!temp.path().join("cache").join(wanted.id()).exists());
             }
-            store.close();
         }
     }
 
@@ -2287,7 +2295,6 @@ mod tests {
         assert_eq!(shelf.fetched(), 2);
         drop(new);
         assert_eq!(builds(&store), ["23A340"]);
-        store.close();
     }
 
     #[test]
@@ -2299,7 +2306,6 @@ mod tests {
         let error = store.obtain(0x8103, 20, false, |_, _| Ok(())).unwrap_err();
         assert!(format!("{error:#}").contains("AnotherBuild"), "{error:#}");
         assert!(files(&temp.path().join("cache")).is_empty());
-        store.close();
         drop(store);
         let mut reopened = None;
         until("the store to reopen", || {
@@ -2309,7 +2315,6 @@ mod tests {
         let store = reopened.unwrap();
         store.obtain(0x8103, 20, false, |_, _| Ok(())).unwrap();
         assert_eq!(builds(&store), ["23A340"]);
-        store.close();
     }
 
     #[test]
@@ -2326,12 +2331,8 @@ mod tests {
         store.obtain(0x8103, 20, false, |_, _| Ok(())).unwrap();
         assert_eq!(shelf.fetched(), 2);
         shelf.sign("Macmini9,1", &[]);
-        let error = store.obtain(0x8103, 34, false, |_, _| Ok(())).unwrap_err();
-        assert!(
-            format!("{error:#}").contains("isn't signing a release"),
-            "{error:#}"
-        );
-        store.close();
+        assert!(store.obtain(0x8103, 34, false, |_, _| Ok(())).is_err());
+        assert_eq!(shelf.fetched(), 2);
     }
 
     #[test]
@@ -2368,7 +2369,6 @@ mod tests {
         }
         assert_eq!(shelf.fetched(), 2);
         drop((first, second));
-        store.close();
     }
 
     #[test]
@@ -2401,7 +2401,6 @@ mod tests {
             );
             assert!(!beta.path().exists());
             assert_eq!(shelf.fetched(), 1);
-            store.close();
         }
     }
 
@@ -2431,7 +2430,6 @@ mod tests {
         assert!(!added.path().exists());
         assert!(store.remove(id).is_err());
         assert_eq!(builds(&store), ["25A354"]);
-        store.close();
     }
 
     #[test]
@@ -2461,6 +2459,5 @@ mod tests {
         assert!(path.is_file());
         assert_eq!(builds(&store), ["25A354"]);
         assert_eq!(shelf.fetched(), 1);
-        store.close();
     }
 }

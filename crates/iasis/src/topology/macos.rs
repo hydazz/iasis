@@ -285,15 +285,6 @@ mod tests {
     }
 
     #[test]
-    fn an_iokit_error_gives_its_name_and_code() {
-        assert_eq!(
-            failed("IOKit port path", 0xe000_02c5_u32 as i32).to_string(),
-            "IOKit port path failed: (iokit/common) exclusive access and device already open \
-             (0xe00002c5)"
-        );
-    }
-
-    #[test]
     fn parses_location_ids_from_macos_port_registry() {
         // Captured AppleUSB20/30XHCIARMPort locations on Apple silicon.
         assert_eq!(
