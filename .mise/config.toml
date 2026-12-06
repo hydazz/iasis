@@ -3,9 +3,9 @@ monorepo_root = true
 [tools]
 python = { version = "3.14.10", os = ["linux", "macos"] }
 rust = { version = "1.100.1", components = "rustfmt,clippy", targets = "thumbv8m.main-none-eabihf" }
-uv = { version = "0.13.12", os = ["linux", "macos"] }
+uv = { version = "0.13.13", os = ["linux", "macos"] }
 ruff = { version = "0.17.6", os = ["linux", "macos"] }
-lefthook = { version = "2.2.4", os = ["linux", "macos"] }
+lefthook = { version = "2.3.1", os = ["linux", "macos"] }
 jactionlint = { version = "v2.7.0", os = ["linux", "macos"] }
 oxfmt = { version = "0.75.0", os = ["linux", "macos"] }
 node = { version = "26.14.0", os = ["linux", "macos"] }
