@@ -1,6 +1,6 @@
 # CM5 Carrier
 
-The carrier adds a Raspberry Pi Compute Module 5 host inside the [long case](../../case/README.md#cm5-assembly). Its side connector carries USB and power from the mainboard. The carrier has Ethernet, an M.2 socket, an accessory USB-C port and a USB-C service port.
+The carrier adds a Raspberry Pi Compute Module 5 host inside the [CM5 case](../../case/README.md#cm5-assembly). Its side connector carries USB and power from the mainboard. The carrier has Ethernet, an M.2 socket, an accessory USB-C port and a USB-C service port.
 
 > [!WARNING]
 > The CM5 carrier has never been manufactured or tested.
