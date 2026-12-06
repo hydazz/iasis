@@ -1,170 +1,27 @@
-//! udev starts the system usbmuxd when an Apple device appears. It handles both restore mode
-//! and recovery entry from a running device.
+//! The agent serves usbmuxd for the Apple devices on Iasis hubs while it runs and opens no
+//! other device. Restore workers inherit its address.
 
-use std::{
-    io::{self, Cursor, Read, Write},
-    os::{fd::AsRawFd, unix::net::UnixStream},
-    process::Command,
-    sync::atomic::{AtomicBool, Ordering},
-    time::{Duration, Instant},
-};
+use std::{io, process::Command};
 
-use nix::sys::socket::{self, AddressFamily, SockFlag, SockType, UnixAddr};
-use plist::Value;
+use anyhow::Context;
+use restorekit::usbmuxd::UsbmuxdGuard;
 
 use super::Lease;
 
-const SOCKET: &str = "/var/run/usbmuxd";
-
-const ANSWER: Duration = Duration::from_secs(3);
-
-static STALLED: AtomicBool = AtomicBool::new(false);
+/// Hold the server for the agent's lifetime.
+pub fn serve() -> anyhow::Result<UsbmuxdGuard> {
+    UsbmuxdGuard::serve(crate::topology::behind_hub).context("starting usbmuxd")
+}
 
 pub(crate) fn lease(command: &mut Command) -> io::Result<Lease> {
-    command.env("USBMUXD_SOCKET_ADDRESS", format!("UNIX:{SOCKET}"));
-    command.env("RESTOREKIT_SHARED_USBMUXD", "1");
+    command.env("RESTOREKIT_SHARED_USBMUXD", std::process::id().to_string());
     Ok(Lease {})
 }
 
-/// Return the recovery instructions for a stalled daemon.
 pub(crate) fn missing() -> Option<iasis_api::Prerequisite> {
-    STALLED
-        .load(Ordering::Relaxed)
-        .then(|| iasis_api::Prerequisite {
-            id: "usbmuxd".into(),
-            name: "usbmuxd".into(),
-            url: None,
-            reason: "Restores can't reach devices because usbmuxd isn't responding. Run `sudo systemctl restart usbmuxd`."
-                .into(),
-        })
+    None
 }
 
-/// Every restore eventually needs usbmuxd, regardless of the device's initial mode.
 pub(crate) fn missing_for(_: crate::identity::AppleMode) -> Option<iasis_api::Prerequisite> {
-    missing()
-}
-
-/// Probe ListDevices within [`ANSWER`] and cache the result for clients.
-pub(crate) fn probe() {
-    let answer = list_devices(Instant::now() + ANSWER);
-    let stalled = matches!(&answer, Err(error) if error.kind() == io::ErrorKind::WouldBlock);
-    if STALLED.swap(stalled, Ordering::Relaxed) == stalled {
-        return;
-    }
-    match answer {
-        Ok(()) => log::info!("usbmuxd at {SOCKET} answers again"),
-        Err(_) if stalled => log::warn!("usbmuxd at {SOCKET} isn't answering"),
-        // An absent socket is normal when udev has no Apple device to serve.
-        Err(error) => log::info!("usbmuxd at {SOCKET} can't be reached: {error}"),
-    }
-}
-
-/// Apply one deadline across connect, request and response. A full backlog can stall before
-/// the request is sent.
-fn list_devices(deadline: Instant) -> io::Result<()> {
-    // A blocking connect to a daemon whose backlog is full waits without end.
-    let socket = socket::socket(
-        AddressFamily::Unix,
-        SockType::Stream,
-        SockFlag::SOCK_NONBLOCK | SockFlag::SOCK_CLOEXEC,
-        None,
-    )?;
-    socket::connect(socket.as_raw_fd(), &UnixAddr::new(SOCKET)?)?;
-    let mut stream = UnixStream::from(socket);
-    stream.set_nonblocking(false)?;
-    let left = || {
-        deadline
-            .checked_duration_since(Instant::now())
-            .filter(|left| !left.is_zero())
-            .ok_or(io::ErrorKind::WouldBlock)
-    };
-    stream.set_write_timeout(Some(left()?))?;
-    stream.write_all(&request()?)?;
-    stream.set_read_timeout(Some(left()?))?;
-    read_answer(&mut stream)
-}
-
-/// usbmuxd plist framing uses 4 little-endian words followed by XML.
-fn request() -> io::Result<Vec<u8>> {
-    let mut payload = Vec::new();
-    plist::to_writer_xml(
-        &mut payload,
-        &plist::Dictionary::from_iter([
-            ("MessageType", Value::from("ListDevices")),
-            ("ClientVersionString", Value::from("iasis")),
-            ("ProgName", Value::from("iasis")),
-        ]),
-    )
-    .map_err(io::Error::other)?;
-    let mut frame = Vec::with_capacity(16 + payload.len());
-    for word in [payload.len() as u32 + 16, 1, 8, 1] {
-        frame.extend(word.to_le_bytes());
-    }
-    frame.extend(payload);
-    Ok(frame)
-}
-
-/// Expect the matching request tag and a device list, which may be empty.
-fn read_answer(stream: &mut impl Read) -> io::Result<()> {
-    let invalid = |what| io::Error::new(io::ErrorKind::InvalidData, what);
-    let mut header = [0; 16];
-    stream.read_exact(&mut header)?;
-    let word = |at: usize| u32::from_le_bytes(header[at..at + 4].try_into().unwrap());
-    let length = word(0) as usize;
-    if !(16..=1 << 20).contains(&length) || (word(4), word(8), word(12)) != (1, 8, 1) {
-        return Err(invalid("not an answer to ListDevices"));
-    }
-    let mut payload = vec![0; length - 16];
-    stream.read_exact(&mut payload)?;
-    let answer = Value::from_reader(Cursor::new(payload)).map_err(io::Error::other)?;
-    answer
-        .as_dictionary()
-        .and_then(|answer| answer.get("DeviceList"))
-        .and_then(Value::as_array)
-        .map(|_| ())
-        .ok_or_else(|| invalid("an answer without a device list"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn frame(tag: u32, answer: &str) -> Vec<u8> {
-        let mut frame = Vec::new();
-        for word in [answer.len() as u32 + 16, 1, 8, tag] {
-            frame.extend(word.to_le_bytes());
-        }
-        frame.extend(answer.as_bytes());
-        frame
-    }
-
-    #[test]
-    fn a_device_list_answers_list_devices_even_when_empty() {
-        let request = request().unwrap();
-        assert_eq!(request[..4], (request.len() as u32).to_le_bytes());
-        let sent = Value::from_reader(Cursor::new(&request[16..])).unwrap();
-        assert_eq!(
-            sent.as_dictionary().unwrap()["MessageType"].as_string(),
-            Some("ListDevices")
-        );
-
-        let empty = r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>DeviceList</key><array/></dict></plist>"#;
-        assert!(read_answer(&mut Cursor::new(frame(1, empty))).is_ok());
-        let other = r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Number</key><integer>0</integer></dict></plist>"#;
-        assert!(read_answer(&mut Cursor::new(frame(1, other))).is_err());
-        assert!(read_answer(&mut Cursor::new(frame(2, empty))).is_err());
-        let cut = frame(1, empty);
-        assert!(read_answer(&mut Cursor::new(&cut[..cut.len() - 1])).is_err());
-    }
-
-    #[test]
-    fn a_daemon_that_takes_the_request_and_never_answers_stalls() {
-        let (mut client, _daemon) = UnixStream::pair().unwrap();
-        client
-            .set_read_timeout(Some(Duration::from_millis(50)))
-            .unwrap();
-        client.write_all(&request().unwrap()).unwrap();
-        let error = read_answer(&mut client).unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
-    }
+    None
 }

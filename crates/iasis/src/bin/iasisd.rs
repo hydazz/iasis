@@ -18,9 +18,10 @@ struct Arguments {
 }
 
 fn main() -> Result<()> {
-    // The usbmuxd the agent serves would otherwise switch the USB
-    // configuration of booted devices it does not restore.
-    #[cfg(windows)]
+    // The usbmuxd the agent serves would otherwise move every device it sees
+    // back to its initial USB mode, including devices it isn't restoring and
+    // iPads that internet sharing moved to their network mode.
+    #[cfg(any(target_os = "linux", windows))]
     // SAFETY: no other thread runs yet.
     unsafe {
         std::env::set_var("USBMUXD_DEFAULT_DEVICE_MODE", "0")
@@ -31,6 +32,9 @@ fn main() -> Result<()> {
     let options = Options {
         serial: arguments.serial,
     };
+    // The server sets the process environment, so it starts before any other thread.
+    #[cfg(target_os = "linux")]
+    let _mux = iasis::native::mux::serve()?;
     #[cfg(windows)]
     let Some(options) = service::run(options)? else {
         return Ok(());

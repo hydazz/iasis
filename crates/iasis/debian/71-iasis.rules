@@ -1,5 +1,5 @@
-# Grant the service group access without changing ownership. usbmuxd still
-# needs to open the Apple devices it manages.
+# Grant the service group access to the boards and their Apple targets. This
+# runs after 70-uaccess.rules so it can withdraw the login session's access.
 
 ACTION=="remove", GOTO="iasis_end"
 SUBSYSTEM=="net", GOTO="iasis_net"
@@ -10,8 +10,10 @@ ENV{DEVTYPE}!="usb_device", GOTO="iasis_end"
 KERNEL=="*.6", ATTR{idVendor}=="1209", ATTR{idProduct}=="0001", ATTR{product}=="Iasis", ATTRS{idVendor}=="0424", ATTRS{idProduct}=="4206", GROUP="iasis-usb", MODE="0660", GOTO="iasis_end"
 KERNEL=="*.6", ATTR{idVendor}=="2e8a", ATTR{idProduct}=="000f", ATTRS{idVendor}=="0424", ATTRS{idProduct}=="4206", GROUP="iasis-usb", MODE="0660", GOTO="iasis_end"
 
-# Apple targets in DFU, Recovery, Apple Debug USB, restore mode or running.
-ATTR{idVendor}=="05ac", ATTR{idProduct}=="1227|128[0-3]|1881|12[9a][0-9a-f]|190[1-5]", ATTRS{idVendor}=="0424", ATTRS{idProduct}=="4206|7206", GROUP="iasis-usb", MODE="0660"
+# Apple targets in DFU, Recovery, Apple Debug USB, restore mode or running. The
+# agent serves usbmuxd for them, so nothing else may open them: not a host
+# usbmuxd, which runs as its own user, nor the session's photo import.
+ATTR{idVendor}=="05ac", ATTR{idProduct}=="1227|128[0-3]|1881|12[9a][0-9a-f]|190[1-5]", ATTRS{idVendor}=="0424", ATTRS{idProduct}=="4206|7206", OWNER="root", GROUP="iasis-usb", MODE="0660", TAG-="uaccess", ENV{ID_GPHOTO2}=""
 GOTO="iasis_end"
 
 # Reserve the target interface for the Iasis gateway. udev parent keys must
