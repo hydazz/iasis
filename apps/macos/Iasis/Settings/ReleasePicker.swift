@@ -92,7 +92,7 @@ struct ReleasePicker: View {
                 }
             }
         case .success:
-            ContentUnavailableView("No Signed Releases", systemImage: "signature", description: Text("The catalog lists no signed releases for this model."))
+            ContentUnavailableView("No Signed Releases", systemImage: "signature")
         case let .failure(error):
             ContentUnavailableView("Releases Unavailable", systemImage: "wifi.exclamationmark", description: Text(error.localizedDescription))
         case nil where device == nil:

@@ -220,7 +220,7 @@ public sealed partial class MainWindow : Window
         {
             EmptyIcon.Glyph = Glyphs.Usb;
             EmptyTitle.Text = "No Hubs Connected";
-            EmptyMessage.Text = "Connect an Iasis hub to this computer.";
+            EmptyMessage.Text = "";
         }
 
         RenderAppleDevices();
