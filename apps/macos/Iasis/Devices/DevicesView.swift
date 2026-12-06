@@ -28,7 +28,7 @@ struct DevicesView: View {
             browser.selection.formIntersection(ports)
         }
         .overlay {
-            if state == nil, BundledAgent.needsApproval {
+            if state == nil, BundledHelper.agent.isBundled, BundledHelper.agent.status == .requiresApproval {
                 ContentUnavailableView {
                     Label("Agent Not Running", systemImage: "bolt.slash")
                 } description: {
