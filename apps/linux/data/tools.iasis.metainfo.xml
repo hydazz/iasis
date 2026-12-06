@@ -7,10 +7,10 @@
   <summary>Restore Apple devices on Iasis hubs</summary>
   <description>
     <p>
-      Iasis shows every port of every Iasis hub connected to this computer. Select Macs, iPhones and iPads on any hub to put them in DFU, restart them, revive them, or erase and restore them with a release Apple still signs.
+      Revive or restore a batch of Apple devices across connected Iasis hubs. Choose a signed IPSW ahead of time or let Iasis download one for each model as needed.
     </p>
     <p>
-      After an erase, Iasis can shut Macs down and take iPhones and iPads through language, region, activation and enrollment. It keeps restore images ready on this computer and can share its internet connection with devices over USB.
+      After a restore, Iasis can activate iPhones and iPads, apply language and region settings and request Automated Device Enrollment.
     </p>
   </description>
   <developer id="tools.iasis">

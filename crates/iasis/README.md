@@ -17,13 +17,13 @@ iasis --hub "Bench A" dfu 1
 iasis --hub "Bench A" ports --watch
 ```
 
-`revive` keeps the device's data. **Restore erases the devices you confirm.** The CLI identifies the devices on the selected ports, which can restart a device into DFU or recovery. It shows each device's ECID and asks for confirmation. To restore the devices on ports 1 and 2 and shut down any restored Macs:
+Restore ports 1 and 2 and shut down any restored Macs:
 
 ```sh
 iasis --hub "Bench A" restore --ports 1,2 --shutdown-macs on
 ```
 
-Use `--yes` for unattended erasure. When you confirm, the agent starts a separate job for each available ECID in the list, including devices that moved ports. It skips absent devices. Replacements and later arrivals receive no restore job.
+`restore` identifies devices by ECID before prompting for erasure. Identification can restart a device into DFU or recovery. Each confirmed ECID gets a job if still connected, even on a different port. Use `--yes` to skip the prompt.
 
 The CLI prints job IDs and follows progress. Closing it leaves the jobs running. Use `iasis jobs` to list active and recent jobs, including those started by the app or hub button. To follow specific jobs from another terminal:
 
@@ -31,7 +31,7 @@ The CLI prints job IDs and follows progress. Closing it leaves the jobs running.
 iasis jobs 12,13 --watch
 ```
 
-Jobs include the device name and hardware serial when known. The running agent retains recent results after a device disconnects. Each restore reports the installation result and the device's erase verdict separately. A device can report a successful installation and a failed erase. An explicit erase failure skips automatic setup. “No erase checkpoint reported” means the device supplied no erase verdict.
+Installation and erase results are independent. A reported erase failure skips automatic setup. `No erase checkpoint reported` means the device supplied no erase verdict.
 
 Use `--latest` to download the newest signed release even if an older signed image is on hand. To see what you can download ahead of time:
 
@@ -40,7 +40,7 @@ iasis images releases Macmini9,1
 iasis images fetch Macmini9,1
 ```
 
-Run `iasis settings` to see the host's restore defaults. To change them, pass the corresponding options:
+Inspect host defaults with `iasis settings`, or set them for the next batch:
 
 ```sh
 iasis settings --advance-setup on --language en-AU --locale en_AU
@@ -76,7 +76,7 @@ The agent keeps about 8 MiB of recent history, plus up to 3 MiB from before and 
 | Linux   | `/var/lib/iasis`                            | `/var/cache/iasis`             |
 | Windows | `%ProgramData%\Iasis\state`                 | `%ProgramData%\Iasis\cache`    |
 
-Settings, the supervision identity and diagnostic history live in the state folder. The cache holds IPSWs. Allow room for an extracted image per active restore. `restores/` in the cache holds temporary files for active restores. Purging the Debian package deletes both directories. The Windows uninstaller keeps the state directory.
+The state folder holds settings, the supervision identity and diagnostic history. The cache holds IPSWs and per-job extraction files under `restores/`. Purging the Debian package deletes both directories. The Windows uninstaller keeps the state directory.
 
 ## Build
 
