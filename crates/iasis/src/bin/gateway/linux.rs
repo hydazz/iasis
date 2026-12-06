@@ -178,25 +178,16 @@ pub(crate) fn prepare_usb(target: u64) -> Result<()> {
     }
     for config in device.configurations() {
         if iasis::topology::public_ncm_control(product, &config).is_some() {
+            // The agent's usbmuxd gives a running iPad its highest configuration with usbmux,
+            // which in network mode also carries USB Ethernet.
+            if mode != UsbMode::Booted {
+                return Ok(());
+            }
             let value = config.configuration_value();
-            return match device.set_configuration(value).wait() {
-                Ok(()) => Ok(()),
-                // Linux changes the configuration of a device only while
-                // nothing has claimed its interfaces.
-                Err(error) if error.kind() == nusb::ErrorKind::Busy => {
-                    let active = device
-                        .active_configuration()
-                        .map(|active| active.configuration_value())
-                        .unwrap_or_default();
-                    println!(
-                        "BLOCKED USB Ethernet needs configuration {value}. Another program, such as usbmuxd, is holding the device in configuration {active}."
-                    );
-                    Ok(())
-                }
-                Err(error) => {
-                    Err(error).with_context(|| format!("select USB network configuration {value}"))
-                }
-            };
+            return device
+                .set_configuration(value)
+                .wait()
+                .with_context(|| format!("select USB network configuration {value}"));
         }
     }
 
