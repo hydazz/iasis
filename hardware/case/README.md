@@ -43,7 +43,7 @@ STLs are in `build/case/iasis/`. Use the `cm5-` files for the CM5 case. Both siz
 | Base     |   1 | `base.stl`                                 |
 | Button   |   1 | `button.stl`                               |
 | Lid      |   1 | `lid.stl` (plain) or `lid-oled.stl` (OLED) |
-| OLED pin |   4 | `display-pin.stl` (OLED only)              |
+| OLED pin |   2 | `display-pin.stl` (OLED only)              |
 
 These settings work well with PLA.
 
@@ -60,7 +60,7 @@ A light-coloured lid lets the port lights show through. For a dual-colour lid, i
 ## Assemble
 
 1. Heat-set the brass inserts flush with the post faces.
-2. For an OLED lid, seat the screen glass-down on the four pads, flex toward the USB-C ports. Press the four printed pins through the screen PCB until their heads sit against it.
+2. For an OLED lid, seat the screen glass-down over the two locating pegs, flex toward the USB-C ports. Press the two printed pins through the remaining holes until their heads sit against the screen PCB.
 3. Seat the mainboard on the standard case standoffs. For the CM5 case, follow [CM5 Assembly](#cm5-assembly).
 4. Fit the button skirt-down on the switch. If fitted, connect either OLED STEMMA QT socket to the mainboard's display connector.
 5. Fit the lid and hold it against the base while turning the case over. Fasten through the base and board into the inserts, then fit the feet.
