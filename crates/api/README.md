@@ -10,6 +10,8 @@ The app and CLI talk to `iasisd` over a local Unix socket on all 3 platforms. Us
 
 Setting `IASIS_HOME` moves the socket to `$IASIS_HOME/agent.sock`. On Linux the agent checks credentials after accepting a connection. Windows checks permissions when a client connects.
 
+Exporting the private key or replacing the supervision identity requires administrator approval. On Linux the agent uses the polkit action `tools.iasis.supervision` for unprivileged clients. On Windows, send those requests to `administrators.sock` beside `agent.sock`. Only elevated administrators can connect there.
+
 ## Send a Request
 
 Write one JSON object per line. For a snapshot on Linux:
@@ -28,17 +30,24 @@ Each reply occupies a single line and contains `"ok"`, an object with an `error`
 | `dfu`, `reboot`, `power`, `debug_usb`                 | Control a device or port                                                      |
 | `rename`, `brightness`, `update`                      | Change hub settings or write firmware                                         |
 | `catalog`, `releases`, `download`, `import`, `remove` | Find, fetch, import or remove an IPSW                                         |
-| `sharing`, `import_supervision`, `export_supervision` | Configure USB internet sharing or transfer a supervision identity             |
+| `sharing`, `restore_settings`                         | Turn USB internet sharing on or off, or change the restore settings           |
+| `import_supervision`, `export_supervision`            | Replace or export the supervision identity                                    |
 
 Use the [request examples](fixtures/requests.json) and [reply examples](fixtures/replies.json) for field names and encodings. For `import` or `update` with a byte count, write exactly that many raw file bytes immediately after the newline. Read the reply before sending another request. The agent closes the connection if an upload is refused with bytes outstanding.
 
 ## Submit Work
 
 1. When the user chooses Restore, send `plan` with each selected hub, session, port, attachment generation and known ECID. The agent can interrupt an unidentified device to enter DFU or recovery. The reply lists identified devices and available image offers.
-2. Show the identified selection and ask the user to confirm erasure. Send those ECIDs in `restore`. The agent locates each available device on its current port and starts it independently. An absent device is skipped. The optional `after` settings request Mac shutdown or iPhone and iPad setup.
+2. Show the identified selection and ask the user to confirm erasure. Send those ECIDs in `restore`. The agent locates each available device on its current port and starts it independently. An absent device is skipped. Each job keeps the restore settings in effect when the agent accepts it.
 3. `restore`, `revive` and `advance_setup` reply with job IDs. Read `state.jobs` or send `watch` on any connection to follow them. The running agent retains active jobs and up to 64 completed jobs, including results for devices that have left. An empty list of IDs means no work started.
 
 Revive, DFU, reboot and standalone setup use physical port selections. A firmware update and device work on the same hub are mutually exclusive.
+
+## Settings
+
+`state.restore_settings` contains the host's defaults for shutdown and setup after an erase. Send `restore_settings` with only the fields you want to change. For a single operation, send overrides in `restore.options` or `advance_setup.setup`. A restore that skips setup rejects setup overrides.
+
+`state.sharing` is null on Windows.
 
 ## Read a Port
 
@@ -68,4 +77,6 @@ The [Rust types](src/lib.rs) define the messages. The [fixtures](fixtures) inclu
 ```sh
 IASIS_FIXTURES=write cargo test --locked -p iasis-api
 mise run //apps/macos:test
+mise run //apps/linux:test
+mise run //apps/windows:test
 ```

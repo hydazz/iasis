@@ -1,0 +1,217 @@
+//! The agent's socket: one connection streams the state, and each request takes its own.
+
+use std::{
+    fs::File,
+    io::{self, BufRead, BufReader, Read, Write},
+    net::Shutdown,
+    os::unix::net::UnixStream,
+    path::{Path, PathBuf},
+    thread,
+    time::Duration,
+};
+
+use gtk::gio;
+use iasis_api::{Reply, Request, State};
+use zeroize::{Zeroize, Zeroizing};
+
+fn socket() -> PathBuf {
+    std::env::var_os("IASIS_HOME").map_or_else(
+        || PathBuf::from("/run/iasis/agent.sock"),
+        |home| PathBuf::from(home).join("agent.sock"),
+    )
+}
+
+pub enum Event {
+    State(Box<State>),
+    /// Why the app has no state.
+    Problem(String),
+}
+
+/// Why an action did not happen, as an alert shows it.
+pub struct Failure {
+    pub title: &'static str,
+    pub message: String,
+}
+
+impl Failure {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            title: "Action Failed",
+            message: message.into(),
+        }
+    }
+}
+
+/// Follow the agent's state on a thread of its own, looking for the agent again each second
+/// while it is absent.
+pub fn follow() -> async_channel::Receiver<Event> {
+    let (sender, receiver) = async_channel::unbounded();
+    thread::Builder::new()
+        .name("agent".into())
+        .spawn(move || {
+            loop {
+                let problem = match watch(&sender) {
+                    Ok(()) => return,
+                    Err(problem) => problem,
+                };
+                if sender.send_blocking(Event::Problem(problem)).is_err() {
+                    return;
+                }
+                thread::sleep(Duration::from_secs(1));
+            }
+        })
+        .expect("starting the agent thread");
+    receiver
+}
+
+/// Pass on states until the connection ends. Returns `Ok` once nobody listens.
+fn watch(sender: &async_channel::Sender<Event>) -> Result<(), String> {
+    let mut stream = connect()?;
+    send(&mut stream, &Request::Watch).map_err(|error| error.to_string())?;
+    for line in BufReader::new(stream).lines() {
+        let line = line.map_err(|error| error.to_string())?;
+        let event = match serde_json::from_str(&line) {
+            Ok(Reply::State(state)) => Event::State(state),
+            Ok(Reply::Error(message)) => return Err(message),
+            Ok(_) => return Err("The agent sent an unexpected reply to a status request.".into()),
+            Err(error) => return Err(format!("Iasis can't read the agent's state. {error}")),
+        };
+        if sender.send_blocking(event).is_err() {
+            return Ok(());
+        }
+    }
+    Err(CLOSED.into())
+}
+
+fn connect() -> Result<UnixStream, String> {
+    let socket = socket();
+    UnixStream::connect(&socket).map_err(|error| match error.kind() {
+        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => format!(
+            "No agent is listening at {}. Start it with systemctl start iasisd.",
+            socket.display()
+        ),
+        io::ErrorKind::PermissionDenied => {
+            "You don't have access to the Iasis agent. Add your user to the iasis group, then sign in again.".into()
+        }
+        _ => error.to_string(),
+    })
+}
+
+fn send(stream: &mut UnixStream, request: &Request) -> io::Result<()> {
+    // A supervision request carries a password.
+    let mut line = Zeroizing::new(serde_json::to_vec(request).map_err(io::Error::other)?);
+    line.push(b'\n');
+    stream.write_all(&line)
+}
+
+const CLOSED: &str = "The Iasis agent closed the connection.";
+
+/// The reply line, or `None` when the agent closed the connection without one.
+fn read_reply(stream: &UnixStream) -> Result<Option<Reply>, String> {
+    let mut line = String::new();
+    BufReader::new(stream)
+        .read_line(&mut line)
+        .map_err(|error| error.to_string())?;
+    if line.is_empty() {
+        return Ok(None);
+    }
+    serde_json::from_str(&line)
+        .map(Some)
+        .map_err(|error| format!("Iasis can't read the agent's reply. {error}"))
+}
+
+fn reply(stream: &UnixStream) -> Result<Reply, String> {
+    match read_reply(stream)? {
+        None => Err(CLOSED.into()),
+        Some(Reply::Error(message)) => Err(message),
+        Some(reply) => Ok(reply),
+    }
+}
+
+/// Ask once, off the main loop. An error reply is an `Err`.
+pub async fn ask(mut request: Request) -> Result<Reply, String> {
+    gio::spawn_blocking(move || {
+        let replied = connect().and_then(|mut stream| {
+            send(&mut stream, &request).map_err(|error| error.to_string())?;
+            reply(&stream)
+        });
+        if let Request::ImportSupervision { password, .. }
+        | Request::ExportSupervision { password } = &mut request
+        {
+            password.zeroize();
+        }
+        replied
+    })
+    .await
+    .unwrap_or_else(|_| Err("The request failed.".into()))
+}
+
+/// Ask the agent to act. A restore that starts no work has nothing to restore.
+pub async fn perform(request: Request) -> Result<(), Failure> {
+    let restore = matches!(request, Request::Restore { .. });
+    match ask(request).await.map_err(Failure::new)? {
+        Reply::Jobs(jobs) if restore && jobs.is_empty() => Err(Failure {
+            title: "Nothing to Restore",
+            message: "None of the selected devices is available.".into(),
+        }),
+        Reply::Ok | Reply::Jobs(_) => Ok(()),
+        _ => Err(Failure::new("The agent sent an unexpected command reply.")),
+    }
+}
+
+/// Send an IPSW into the agent's store, reporting the bytes sent. The agent checks the
+/// archive before it replies.
+pub async fn import(path: PathBuf, progress: async_channel::Sender<u64>) -> Result<(), String> {
+    gio::spawn_blocking(move || upload(&path, &progress))
+        .await
+        .unwrap_or_else(|_| Err("The import failed.".into()))
+}
+
+fn upload(path: &Path, progress: &async_channel::Sender<u64>) -> Result<(), String> {
+    const REPORT: u64 = 32 << 20;
+    let mut file = File::open(path).map_err(|error| error.to_string())?;
+    let bytes = file.metadata().map_err(|error| error.to_string())?.len();
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("The file has no name.")?
+        .to_owned();
+    let mut stream = connect()?;
+    send(&mut stream, &Request::Import { name, bytes }).map_err(|error| error.to_string())?;
+    let mut buffer = vec![0; 1 << 20];
+    let mut sent = 0;
+    // The agent can reply with an error before it has read the whole upload.
+    let transmission = loop {
+        if sent == bytes {
+            break Ok(());
+        }
+        let read = match file.read(&mut buffer[..(bytes - sent).min(1 << 20) as usize]) {
+            Ok(0) => break Ok(()),
+            Ok(read) => read,
+            Err(error) => break Err(error.to_string()),
+        };
+        if let Err(error) = stream.write_all(&buffer[..read]) {
+            break Err(error.to_string());
+        }
+        sent += read as u64;
+        if sent % REPORT == 0 || sent == bytes {
+            let _ = progress.send_blocking(sent);
+        }
+    };
+    let _ = stream.shutdown(Shutdown::Write);
+    match read_reply(&stream)? {
+        Some(Reply::Error(message)) => Err(message),
+        None => {
+            transmission?;
+            Err(CLOSED.into())
+        }
+        Some(_) => {
+            transmission?;
+            if sent == bytes {
+                Ok(())
+            } else {
+                Err("The upload ended before the whole image reached the agent.".into())
+            }
+        }
+    }
+}

@@ -1,0 +1,54 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
+    <RootNamespace>Iasis</RootNamespace>
+    <AssemblyName>Iasis</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\Iasis.ico</ApplicationIcon>
+    <UseWinUI>true</UseWinUI>
+    <WindowsPackageType>None</WindowsPackageType>
+    <!-- Without the MSIX tooling, publishing leaves out Iasis.pri, the
+         resource index the app's XAML loads through. -->
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <Platforms>x64</Platforms>
+    <SelfContained>true</SelfContained>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- Program.Main registers the single instance before XAML starts. -->
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Content Include="Assets\Iasis.ico" CopyToOutputDirectory="PreserveNewest" />
+    <!-- H.NotifyIcon's packages carry no licence file of their own. -->
+    <None Update="Notices\**" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Iasis.Core\Iasis.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="CommunityToolkit.WinUI.Controls.Segmented" />
+    <PackageReference Include="CommunityToolkit.WinUI.Controls.SettingsControls" />
+    <PackageReference Include="H.NotifyIcon.WinUI" />
+    <PackageReference Include="Microsoft.WindowsAppSDK" />
+  </ItemGroup>
+
+  <!-- The installer carries the licence and notice files of every restored package and of the
+       .NET runtime, beside the host tools' notices. -->
+  <PropertyGroup>
+    <!-- Lists the restored packages as PackageDefinitions. -->
+    <EmitLegacyAssetsFileItems>true</EmitLegacyAssetsFileItems>
+  </PropertyGroup>
+  <Target Name="PublishNotices" AfterTargets="Publish" DependsOnTargets="RunResolvePackageDependencies">
+    <ItemGroup>
+      <NoticePackage Include="@(PackageDefinitions->'%(ResolvedPath)')" Package="%(PackageDefinitions.Name)" Condition="'%(PackageDefinitions.Type)' == 'package'" />
+      <NoticePackage Include="@(ResolvedRuntimePack->'%(PackageDirectory)')" Package="%(ResolvedRuntimePack.NuGetPackageId)" Condition="'%(ResolvedRuntimePack.FrameworkName)' == 'Microsoft.NETCore.App'" />
+      <NoticeFile Include="%(NoticePackage.Identity)\*licen*;%(NoticePackage.Identity)\*notice*" Package="%(NoticePackage.Package)" />
+    </ItemGroup>
+    <Copy SourceFiles="@(NoticeFile)" DestinationFiles="@(NoticeFile->'$(PublishDir)Notices\%(Package)\%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\..\..\..\crates\iasis\NOTICES.txt" DestinationFolder="$(PublishDir)Notices" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

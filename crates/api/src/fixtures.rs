@@ -351,7 +351,7 @@ fn state() -> State {
                 done: 1_000_000_000,
             }),
         },
-        sharing: Sharing {
+        sharing: Some(Sharing {
             enabled: true,
             problem: Some("No route to the internet".into()),
             ports: vec![SharingPort {
@@ -360,6 +360,11 @@ fn state() -> State {
                 active: true,
                 problem: Some("DHCP failed".into()),
             }],
+        }),
+        restore_settings: RestoreSettings {
+            shutdown_macs: false,
+            advance_setup: true,
+            setup: setup(),
         },
         supervision: Supervision {
             name: Some("Iasis on bench".into()),
@@ -406,12 +411,9 @@ fn requests() -> Vec<Request> {
             hubs: vec![selection()],
         },
         Request::Restore {
-            after: AfterErase {
-                shutdown_macs: true,
-                setup: Some(setup()),
-            },
             ecids: vec!["00020000a5150009".into()],
             latest: true,
+            options: RestoreOptions::default(),
         },
         Request::Revive {
             hubs: vec![selection()],
@@ -424,8 +426,8 @@ fn requests() -> Vec<Request> {
             hubs: vec![selection()],
         },
         Request::AdvanceSetup {
-            setup: setup(),
             hubs: vec![selection()],
+            setup: SetupChoices::default(),
         },
         Request::Power {
             hub: hub(),
@@ -450,6 +452,15 @@ fn requests() -> Vec<Request> {
             bytes: Some(518_144),
         },
         Request::Sharing { enabled: true },
+        Request::RestoreSettings(RestoreOptions {
+            advance_setup: Some(true),
+            setup: SetupChoices {
+                language: Some("en-AU".into()),
+                locale: Some("en_AU".into()),
+                enroll: None,
+            },
+            ..RestoreOptions::default()
+        }),
         Request::ImportSupervision {
             pkcs12: PKCS12.into(),
             password: "correct horse".into(),
@@ -706,4 +717,21 @@ fn a_target_names_its_device_by_ecid() {
 fn a_read_only_option_cannot_be_ignored_on_a_device_action() {
     let action = r#"{"op":"advance_setup","hubs":[],"setup":{"language":"en","locale":"en_US"},"check_only":true}"#;
     assert!(serde_json::from_str::<Request>(action).is_err());
+}
+
+#[test]
+fn a_request_overrides_only_the_settings_it_names() {
+    let wire = r#"{"op":"restore","ecids":["00020000a5150009"],"latest":false,"options":{"advance_setup":true,"setup":{"language":"fr-CA"}}}"#;
+    let Request::Restore { options, .. } = serde_json::from_str(wire).unwrap() else {
+        panic!("expected a restore");
+    };
+    assert_eq!(options.advance_setup, Some(true));
+    assert_eq!(options.shutdown_macs, None);
+    assert_eq!(options.setup.language.as_deref(), Some("fr-CA"));
+    assert_eq!(options.setup.locale, None);
+    let plain = r#"{"op":"restore","ecids":[],"latest":false}"#;
+    let request: Request = serde_json::from_str(plain).unwrap();
+    assert_eq!(serde_json::to_string(&request).unwrap(), plain);
+    let unknown = r#"{"op":"restore_settings","setup":{"region":"AU"}}"#;
+    assert!(serde_json::from_str::<Request>(unknown).is_err());
 }

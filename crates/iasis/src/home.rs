@@ -58,36 +58,18 @@ impl Home {
         })
     }
 
-    /// A physical Restore hold uses the settings saved by the local app.
-    pub(crate) fn button_after_erase(&self) -> Result<iasis_api::AfterErase> {
-        use iasis_api::{AfterErase, SetupOptions};
-        #[derive(serde::Deserialize)]
-        struct RestoreSettings {
-            shutdown_macs: bool,
-            advance_after_erase: bool,
-            setup: SetupOptions,
-        }
-        let path = self.state.join("restore-settings.json");
-        let file = match std::fs::File::open(&path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(AfterErase::default());
-            }
-            Err(error) => return Err(error.into()),
-        };
-        let settings: RestoreSettings = serde_json::from_reader(file)?;
-        Ok(AfterErase {
-            shutdown_macs: settings.shutdown_macs,
-            setup: settings.advance_after_erase.then_some(settings.setup),
-        })
-    }
-
     pub fn supervision(&self) -> PathBuf {
         self.state.join("supervision.pem")
     }
 
     pub fn socket(&self) -> PathBuf {
         self.runtime.join("agent.sock")
+    }
+
+    /// Serves elevated administrators, who may also export or replace the supervision identity.
+    #[cfg(windows)]
+    pub fn administrators_socket(&self) -> PathBuf {
+        self.runtime.join("administrators.sock")
     }
 
     /// Runtime files for the private Windows usbmuxd.

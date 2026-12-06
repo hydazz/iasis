@@ -40,22 +40,22 @@ struct ContractTests {
         let hub = "80000000a515000f"
         let identity = "MIIJ4QIBAzCCCZcGCSqGSIb3DQEHAaCCCYgEggmEMIIJgDCCBDcGCSqGSIb3DQEH"
         let selection = [RestoreSelection(hub: hub, session: 3, targets: [.init(port: 2, generation: 7, ecid: "00020000a5150009")])]
-        let setup = SetupOptions(language: "en-AU", locale: "en_AU", enroll: true)
         let requests: [AgentRequest] = [
             .state,
             .watch,
             .plan(hubs: selection),
-            .restore(ecids: ["00020000a5150009"], latest: true, after: AfterErase(shutdownMacs: true, setup: setup)),
+            .restore(ecids: ["00020000a5150009"], latest: true),
             .revive(hubs: selection, latest: false),
             .dfu(hubs: selection),
             .reboot(hubs: selection),
-            .advanceSetup(hubs: selection, setup: setup),
+            .advanceSetup(hubs: selection),
             .power(hub: hub, port: 2, on: true),
             .debugUsb(hub: hub, port: 1, on: true),
             .rename(hub: hub, name: "Bench A"),
             .brightness(hub: hub, percent: 50),
             .update(hub: hub, bytes: 518_144),
             .sharing(enabled: true),
+            .restoreSettings(RestoreOptions(advanceSetup: true, setup: .init(language: "en-AU", locale: "en_AU"))),
             .importSupervision(pkcs12: identity, password: "correct horse"),
             .exportSupervision(password: "correct horse"),
             .download(model: "MacBookAir10,1", build: "26B131"),
