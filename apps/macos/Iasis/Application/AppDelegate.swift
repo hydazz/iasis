@@ -1,4 +1,5 @@
 import AppKit
+import OSLog
 import Sparkle
 import SwiftUI
 
@@ -72,8 +73,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         }
         // The first window can open before the app becomes active.
         Task { Self.followWindows() }
-        if BundledAgent.isBundled {
-            BundledAgent.register()
+        let agent = BundledHelper.agent
+        if agent.isBundled {
+            Task {
+                do {
+                    try await agent.reconcileRegistration()
+                } catch {
+                    Log.agent.error("Couldn't register the background agent. \(error.localizedDescription, privacy: .public)")
+                }
+            }
         }
     }
 

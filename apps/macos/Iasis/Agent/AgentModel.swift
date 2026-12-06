@@ -12,9 +12,6 @@ final class AgentModel {
     private let agent: any AgentService
     private let sharingService: (any SharingService)?
     private var updatingSharingService = false
-    /// Only a packaged app can restart its agent.
-    private let restartAgent: (() async throws -> Void)?
-    private var restartedAgent = false
     private var watching: Task<Void, Never>?
 
     private let preferencesFile: URL
@@ -23,8 +20,7 @@ final class AgentModel {
     init(
         agent: any AgentService,
         preferencesFile: URL = RestorePreferences.file,
-        sharingService: (any SharingService)? = nil,
-        restartAgent: (() async throws -> Void)? = nil
+        sharingService: (any SharingService)? = nil
     ) {
         self.preferencesFile = preferencesFile
         do {
@@ -37,7 +33,6 @@ final class AgentModel {
         }
         self.agent = agent
         self.sharingService = sharingService
-        self.restartAgent = restartAgent
     }
 
     var restorePreferences: RestorePreferences {
@@ -75,23 +70,10 @@ final class AgentModel {
                         if connectionProblem != nil {
                             connectionProblem = nil
                         }
-                        restartedAgent = false
                         let sharingChanged = self.state?.sharing.enabled != state.sharing.enabled
                         self.state = state
                         if sharingChanged {
                             refreshSharingApproval()
-                        }
-                    }
-                } catch AgentError.obsolete {
-                    if !restartedAgent {
-                        connectionProblem = AgentError.obsolete.localizedDescription
-                    }
-                    if let restartAgent, !restartedAgent {
-                        restartedAgent = true
-                        do {
-                            try await restartAgent()
-                        } catch {
-                            connectionProblem = error.localizedDescription
                         }
                     }
                 } catch {
@@ -119,23 +101,21 @@ final class AgentModel {
             return
         }
         guard !updatingSharingService else { return }
-        guard sharingService.needsUpdate else {
-            sharingApproval = SharingApproval(sharingService)
-            return
-        }
         updatingSharingService = true
         Task {
             defer { updatingSharingService = false }
             guard state?.sharing.enabled == true else { return }
+            let failure: String?
             do {
-                try await sharingService.update()
-                if state?.sharing.enabled == true {
-                    sharingApproval = SharingApproval(sharingService)
-                }
+                try await sharingService.reconcileRegistration()
+                failure = nil
             } catch {
-                if state?.sharing.enabled == true {
-                    sharingApproval = sharingService.status == .requiresApproval ? .required : .failed(error.localizedDescription)
-                }
+                failure = error.localizedDescription
+            }
+            guard state?.sharing.enabled == true else { return }
+            let approval = SharingApproval(status: sharingService.status, failure: failure)
+            if sharingApproval != approval {
+                sharingApproval = approval
             }
         }
     }
@@ -251,5 +231,18 @@ final class AgentModel {
         alert.informativeText = error.localizedDescription
         NSApp.activate()
         alert.runModal()
+    }
+}
+
+enum SharingApproval: Equatable {
+    case required
+    case failed(String)
+
+    init?(status: SMAppService.Status, failure: String?) {
+        switch status {
+        case .requiresApproval: self = .required
+        case .enabled where failure == nil: return nil
+        default: self = .failed(failure ?? "macOS could not find the registered service.")
+        }
     }
 }
