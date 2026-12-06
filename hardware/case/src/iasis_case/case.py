@@ -1,7 +1,7 @@
 """Build the base, lids and button from the KiCad board outline and component positions.
 
-The lid forms the outer walls. Screws pass through the base and board into spacers
-bonded to the lid. Dimensions are in mm in the board coordinate system."""
+The lid forms the outer walls. Screws pass through the base and board into brass inserts in
+the lid's posts. Dimensions are in mm in the board coordinate system."""
 
 import math
 from dataclasses import dataclass, field
@@ -16,7 +16,6 @@ from build123d import (
     Box,
     Circle,
     Compound,
-    Cone,
     Cylinder,
     Face,
     FontStyle,
@@ -26,7 +25,6 @@ from build123d import (
     Pos,
     Rectangle,
     RectangleRounded,
-    RegularPolygon,
     Rot,
     Sketch,
     SlotCenterToCenter,
@@ -42,7 +40,7 @@ from .artwork import icon
 from .battery import Battery
 from .battery import seat as battery_seat
 from .board import Board, load
-from .side import Pair, pair
+from .side import CARRIER_CORNERS, Pair, pair
 from .side import assemble as side_board
 
 
@@ -70,7 +68,7 @@ SHOULDER_GAP = 0.05  # minimum fully seated plug shoulder to exterior wall
 HEADROOM = 1.2  # clearance above the tallest part
 MIN_GAP = 0.3  # smallest gap between the case and a part
 
-WALL = 1.2
+WALL = 1.6  # 3 mm of material round the inserts at the carrier's corner holes, 3 mm from its end
 TOP = 1.6
 FLOOR = 2.0
 FLOOR_DEPTH = 3.4  # base top to PCB underside; clears the foot heads
@@ -85,23 +83,16 @@ FOOT_NECK_MAX, FOOT_HEAD_H = 2.8, 2.0
 
 HOLE_D = 3.2  # M3 board mounting hole
 PCB_T = 1.6  # Rev A measures 1.61 mm including finish
-STANDOFF_D = 6.6  # inside the mounting holes' 7 mm courtyard
-# The spacers set the board-to-lid height. Without them, the posts over the pegs stop the
-# board 0.2 mm higher, so the base can't pass the shell's lower edge.
-PCB_FLOAT = 0.2
-POST_D = 6.6
-LOCATOR_D, LOCATOR_TIP = 2.8, 2.2  # peg tip above the board
-LOCATOR_TAPER = 0.4
-LOCATOR_CLEARANCE = 1.0  # diametral; the post socket never locates the peg
-LOCATOR_END_GAP = 1.2
+STANDOFF_D = 6.6  # inside the mounting holes' 7 mm underside courtyard
+# JLC's M3*4*5 brass insert takes a 3.6 mm hole 7 mm deep with 3 mm of material round it.
+INSERT_D, INSERT_L = 4.0, 5.0
+INSERT_HOLE_D, INSERT_HOLE_DEPTH = 3.6, 7.0
+POST_D = INSERT_HOLE_D + 2 * 3.0
 
-SCREW_D, SCREW_L = 3.0, 8.0  # M3 × 8 ISO 7380-1 button head
+SCREW_D, SCREW_L = 3.0, 10.0  # M3 × 10 ISO 7380-1 button head
 SCREW_HEAD_D, SCREW_HEAD_H = 5.7, 1.65
 SCREW_CLEAR, HEAD_CLEAR = 3.4, 6.4
 HEAD_RECESS = 2.2  # head bearing face above the base underside
-SPACER_H, SPACER_AF = 8.0, 5.5  # M3 female/female through-threaded hex, Würth 970080321
-SOCKET_AF, SOCKET_DEPTH = 6.1, 4.0  # adhesive slip fit on the 5.5 mm hex
-BOSS_AF = 9.2
 
 PORTS = {
     "J401": ("usb-c", "1"),
@@ -217,7 +208,7 @@ class Opening:
 
 @dataclass(frozen=True)
 class Fastener:
-    """A screw up through the base and board into a spacer bonded in the lid."""
+    """A screw up through the base and board into a brass insert in a lid post."""
 
     x: float
     y: float
@@ -235,10 +226,10 @@ class Fastener:
         )
         return cast(Part, shank + head)
 
-    def spacer(self, seat: float) -> Part:
-        hexagon = RegularPolygon(SPACER_AF / 2, 6, major_radius=False)
-        body = extrude(Pos(self.x, self.y, seat) * hexagon, amount=SPACER_H)
-        body -= Pos(self.x, self.y, seat - 0.1) * Cylinder(SCREW_D / 2, SPACER_H + 0.2, align=BASE)
+    def insert(self, seat: float) -> Part:
+        """Flush with the post face, which bears on the board top."""
+        body = Pos(self.x, self.y, seat) * Cylinder(INSERT_D / 2, INSERT_L, align=BASE)
+        body -= Pos(self.x, self.y, seat - 0.1) * Cylinder(SCREW_D / 2, INSERT_L + 0.2, align=BASE)
         return cast(Part, body)
 
     @property
@@ -287,10 +278,6 @@ class Layout:
         return self.seat - PCB_T
 
     @property
-    def post_face(self) -> float:
-        return self.seat + PCB_FLOAT
-
-    @property
     def top_out(self) -> float:
         return self.top_inside + TOP
 
@@ -329,28 +316,23 @@ class Layout:
 
     @cached_property
     def fasteners(self) -> tuple[Fastener, ...]:
-        """The outermost holes at each end."""
-        left, right = min(h.X for h in self.holes), max(h.X for h in self.holes)
-        mounts = []
-        for edge in (left, right):
-            end = [h for h in self.holes if abs(h.X - edge) < 1]
-            for h in (min(end, key=lambda h: h.Y), max(end, key=lambda h: h.Y)):
-                mounts.append(Fastener(h.X, h.Y, self.z_bottom + HEAD_RECESS))
-        return tuple(mounts)
-
-    def fastener_at(self, hole: Vector) -> Fastener | None:
-        return next(
-            (f for f in self.fasteners if math.hypot(f.x - hole.X, f.y - hole.Y) < 0.01), None
-        )
-
-    @property
-    def pegs(self) -> list[Vector]:
-        return [h for h in self.holes if self.fastener_at(h) is None]
+        every = [(sx, sy) for sx in (-1, 1) for sy in (-1, 1)]
+        boards = [(self.holes, every)]
+        if self.divider_x is not None:
+            carrier = [h for h in self.holes if h.X < self.divider_x]
+            main = [h for h in self.holes if h.X > self.divider_x]
+            boards = [(carrier, CARRIER_CORNERS), (main, every)]
+        corners = [
+            max(holes, key=lambda h: sx * h.X + sy * h.Y)
+            for holes, signs in boards
+            for sx, sy in signs
+        ]
+        return tuple(Fastener(h.X, h.Y, self.z_bottom + HEAD_RECESS) for h in corners)
 
     @property
     def hardware(self) -> list[Compound]:
         return [
-            Compound([f.screw, f.spacer(self.seat)], label="M3 screw and spacer")
+            Compound([f.screw, f.insert(self.seat)], label="M3 screw and insert")
             for f in self.fasteners
         ]
 
@@ -457,7 +439,7 @@ def feet(lay: Layout) -> list[Part]:
 
 
 def base(lay: Layout, process: Process) -> Part:
-    """The plate inside the shell, carrying the board on standoffs and locating pegs."""
+    """The plate inside the shell, carrying the board on standoffs."""
     z0 = lay.z_bottom
     floor_top = lay.split
     plate = Face(lay.cavity.outer_wire().offset_2d(-process.base_gap))
@@ -479,25 +461,6 @@ def base(lay: Layout, process: Process) -> Part:
         for f in lay.fasteners
     ]
     body += Compound(supports) & board_area
-    taper_z = lay.seat + LOCATOR_TIP - LOCATOR_TAPER
-    pegs = lay.pegs
-    for h in pegs:
-        peg = Pos(h.X, h.Y, lay.support_z - 0.1) * Cylinder(
-            LOCATOR_D / 2, taper_z - lay.support_z + 0.1, align=BASE
-        )
-        peg += Pos(h.X, h.Y, taper_z) * Cone(
-            LOCATOR_D / 2, LOCATOR_D / 2 - LOCATOR_TAPER, LOCATOR_TAPER, align=BASE
-        )
-        if h != pegs[0]:
-            # Only the first peg fixes both axes. Flats on the others release hole-spacing error.
-            delta = h - pegs[0]
-            along = math.degrees(math.atan2(delta.Y, delta.X))
-            peg &= (
-                Pos(h.X, h.Y, lay.support_z - 0.1)
-                * Rot(Z=along)
-                * Box(LOCATOR_D - 0.4, LOCATOR_D + 1, taper_z - lay.support_z + 1, align=BASE)
-            )
-        body += peg
     for x, y in _foot_centres(lay):
         body += Pos(x, y, floor_top - 0.1) * Cylinder(4.1, FOOT_LAND - FLOOR + 0.1, align=BASE)
         body -= Pos(x, y, z0 - 0.1) * Cylinder(FOOT_HOLE / 2, FOOT_LAND + 0.2, align=BASE)
@@ -547,33 +510,15 @@ def _shell(lay: Layout) -> Part:
 
 
 def _posts(lay: Layout) -> Part:
-    """Spacer bosses at the screws, and posts over the pegs that stop the board PCB_FLOAT above
-    its seat."""
     top_in = lay.top_inside
     outside = extrude(Pos(0, 0, lay.seat) * _outline(lay), amount=top_in - lay.seat + 1)
-    board_edge = extrude(
-        Pos(0, 0, lay.seat) * Face(lay.board.outline().outer_wire()),
-        amount=top_in - lay.seat + 1,
-        dir=Z_UP,
-    )
-    socket = RegularPolygon(SOCKET_AF / 2, 6, major_radius=False)
-    entry = lay.seat + SPACER_H - SOCKET_DEPTH
     posts = []
     for f in lay.fasteners:
-        at = Pos(f.x, f.y, entry)
-        boss = extrude(at * RegularPolygon(BOSS_AF / 2, 6, major_radius=False),
-                       amount=top_in - entry + 0.1)  # fmt: skip
-        boss = cast(Part, boss & outside)
-        posts.append(boss - extrude(Pos(f.x, f.y, entry - 0.1) * socket, amount=SOCKET_DEPTH + 0.1))
-    for h in lay.pegs:
-        post = Pos(h.X, h.Y, lay.post_face) * Cylinder(
-            POST_D / 2, top_in - lay.post_face + 0.1, align=BASE
+        post = Pos(f.x, f.y, lay.seat) * Cylinder(POST_D / 2, top_in - lay.seat + 0.1, align=BASE)
+        hole = Pos(f.x, f.y, lay.seat - 0.1) * Cylinder(
+            INSERT_HOLE_D / 2, INSERT_HOLE_DEPTH + 0.1, align=BASE
         )
-        depth = LOCATOR_TIP - PCB_FLOAT + LOCATOR_END_GAP
-        post -= Pos(h.X, h.Y, lay.post_face - 0.1) * Cylinder(
-            (LOCATOR_D + LOCATOR_CLEARANCE) / 2, depth + 0.1, align=BASE
-        )
-        posts.append(cast(Part, post & board_edge))
+        posts.append(cast(Part, (post & outside) - hole))
     return cast(Part, Compound(posts))
 
 

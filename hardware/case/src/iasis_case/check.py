@@ -13,7 +13,6 @@ from build123d import (
     Pos,
     Rectangle,
     RectangleRounded,
-    RegularPolygon,
     Rot,
     extrude,
 )
@@ -85,10 +84,10 @@ def review(a: case.Assembly) -> Report:
     _corners(r, lay)
     r.check(
         all(_overlap(Pos(0, 0, dz) * lay.board.body, a.base) < 0.001 for dz in (0.2, 1, 3, 6)),
-        "PCB lowers vertically onto its pegs",
+        "PCB lowers vertically onto the base",
     )
     _lights(r, lay, a)
-    _fasteners(r, a, parts)
+    _fasteners(r, a)
     _cap(r, a, parts)
     if lay.battery is not None:
         _battery(r, a, parts)
@@ -104,53 +103,57 @@ def _names(hits: list[str]) -> str:
 
 
 def _lights(r: Report, lay: case.Layout, a: case.Assembly) -> None:
-    """Allow for board movement on the pegs as the lid passes the LEDs."""
-    play = (case.HOLE_D - case.LOCATOR_D) / 2 + 0.05 + 0.20  # pegs, placement, print error
+    """The loose board can sit anywhere in the cavity as the lid comes down past the LEDs."""
     w, d, _ = case.LIGHT_PACKAGE
     blocked = []
     for ref in case.LIGHTS:
         b = lay.board.box(ref)
         sweep = Pos(b.center().X, b.center().Y, lay.z_bottom) * Box(
-            w + 2 * play, d + 2 * play, b.max.Z + 0.2 - lay.z_bottom, align=case.BASE
+            w + 2 * case.CLEARANCE,
+            d + 2 * case.END_CLEARANCE,
+            b.max.Z + 0.2 - lay.z_bottom,
+            align=case.BASE,
         )
         if any(_overlap(sweep, lid.part) > 0.001 for lid in a.lids.values()):
             blocked.append(ref)
     r.check(not blocked, "the shell passes all six LEDs during assembly" + _names(blocked))
 
 
-def _fasteners(r: Report, a: case.Assembly, parts: list[tuple[str, Shape]]) -> None:
+def _fasteners(r: Report, a: case.Assembly) -> None:
     lay = a.lay
-    engagement = lay.fasteners[0].tip - lay.seat
+    reach = lay.fasteners[0].tip - lay.seat
     r.check(
-        3 <= engagement <= case.SPACER_H - 1, f"each M3 screw engages {engagement:.2f} mm of spacer"
+        case.INSERT_L <= reach <= case.INSERT_HOLE_DEPTH - 0.5,
+        f"each M3 screw reaches {reach:.2f} mm into its post, through the "
+        f"{case.INSERT_L:g} mm insert and short of the hole end",
     )
     for f in lay.fasteners:
-        spacer, screw = f.spacer(lay.seat), f.screw
+        screw = f.screw
         # The head recess can open sideways, but the screw still needs a bearing face.
         bearing = _overlap(Pos(0, 0, 0.02) * screw, a.base) / 0.02
         need = 7.0 if a.process.bridges else 12.0
         r.check(
             bearing >= need, f"screw head bears on {bearing:.1f} mm² of base at {f.x:g}, {f.y:g}"
         )
-        socket = extrude(
-            Pos(f.x, f.y, lay.seat + case.SPACER_H)
-            * RegularPolygon(case.SOCKET_AF / 2, 6, major_radius=False),
-            amount=2.0,
+        hole = Pos(f.x, f.y, lay.seat) * Cylinder(
+            case.INSERT_HOLE_D / 2, case.INSERT_HOLE_DEPTH, align=case.BASE
+        )
+        # 3 mm of material round the hole and 1 mm over its end
+        wall = Pos(f.x, f.y, lay.seat) * Cylinder(
+            case.POST_D / 2, case.INSERT_HOLE_DEPTH + 1, align=case.BASE
         )
         r.check(
             screw.bounding_box().min.Z > lay.z_bottom + 0.2
-            and not nearby(spacer, parts, 0.15)
-            and _overlap(a.base, spacer) + _overlap(a.base, screw) < 0.001
+            and _overlap(a.base, screw) < 0.001
             and _overlap(lay.board.body, screw) < 0.001
             and all(
-                _overlap(spacer, lid.part) + _overlap(screw, lid.part) < 0.001
+                _overlap(hole, lid.part) < 0.001
+                and (wall - hole - lid.part).volume < 0.001
                 and screw.distance_to(lid.part) >= 0.2
                 and f.driver.distance_to(lid.part) >= 0.2
-                and spacer.distance_to(lid.part) < 0.001
-                and (socket - lid.part).volume < 0.001
                 for lid in a.lids.values()
             ),
-            f"spacer seats in a blind socket and the screw clears at {f.x:g}, {f.y:g}",
+            f"insert hole is blind in solid post and the screw clears at {f.x:g}, {f.y:g}",
         )
 
 
@@ -225,7 +228,7 @@ def _lid(
         part.distance_to(a.base) >= p.base_gap - 1e-5,
         f"{name} leaves the base {p.base_gap:g} mm each side",
     )
-    _stop(r, lay, name, part, [(ref, s) for ref, s in parts if gaps[ref] < case.PCB_FLOAT + 0.05])
+    _bears(r, lay, name, part)
     free = p.cap_gap - 0.05
     r.check(
         all(
@@ -246,30 +249,17 @@ def _lid(
         _oled(r, a, name, lid, parts)
 
 
-def _stop(
-    r: Report, lay: case.Layout, name: str, part: Shape, close: list[tuple[str, Shape]]
-) -> None:
-    """Without spacers, the peg posts stop the board PCB_FLOAT above its working height."""
-    rise = case.PCB_FLOAT
+def _bears(r: Report, lay: case.Layout, name: str, part: Shape) -> None:
+    """The posts clamp the board top at its working height."""
     top = extrude(
         Pos(0, 0, lay.seat - 0.1) * Face(lay.board.outline().outer_wire()),
         amount=0.1,
         dir=(0, 0, 1),
     )
     r.check(
-        _overlap(Pos(0, 0, rise - 0.02) * top, part) < 0.001
-        and all(_overlap(Pos(0, 0, rise - 0.02) * s, part) < 0.001 for _, s in close)
-        and _overlap(Pos(0, 0, rise + 0.02) * top, part) > 0.001,
-        f"{name}: the peg posts stop the board {rise:g} mm above its working height",
-    )
-    tip = lay.seat + rise + case.LOCATOR_TIP
-    r.check(
-        all(
-            _overlap(Pos(h.X, h.Y, tip) * Cylinder(case.LOCATOR_D / 2, 0.9, align=case.BASE), part)
-            < 0.001
-            for h in lay.pegs
-        ),
-        f"{name}: peg tips stop short of the socket ends",
+        _overlap(Pos(0, 0, -0.02) * top, part) < 0.001
+        and _overlap(Pos(0, 0, 0.02) * top, part) > 0.001,
+        f"{name}: the posts bear on the board top",
     )
 
 
