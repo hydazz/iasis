@@ -18,7 +18,7 @@ pub fn hold(reason: &str) -> Awake {
         .sleep(cfg!(target_os = "linux"))
         .reason(reason)
         .app_name("Iasis")
-        .app_reverse_domain("com.hydaz.Iasis")
+        .app_reverse_domain("tools.iasis.daemon")
         .create()
         .inspect_err(|error| log::warn!("Cannot keep the host awake ({reason}): {error}"))
         .ok();

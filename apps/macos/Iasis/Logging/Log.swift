@@ -1,7 +1,7 @@
 import OSLog
 
 nonisolated enum Log {
-    private static let subsystem = "com.hydaz.Iasis"
+    private static let subsystem = "tools.iasis"
 
     static let agent = Logger(
         subsystem: subsystem,
