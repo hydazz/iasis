@@ -4,7 +4,7 @@
 <policyconfig>
   <vendor>Iasis</vendor>
   <vendor_url>https://github.com/hydazz/iasis</vendor_url>
-  <action id="com.hydaz.iasis.control">
+  <action id="tools.iasis.control">
     <description>Control Iasis hubs and restore connected devices</description>
     <message>Authentication is required to use Iasis</message>
     <defaults>

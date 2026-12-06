@@ -30,7 +30,7 @@ impl Log for System {
         let category = record.target();
         let mut logs = self.logs.lock().unwrap();
         logs.entry(category.to_owned())
-            .or_insert_with(|| oslog::OsLog::new("com.hydaz.Iasis", category))
+            .or_insert_with(|| oslog::OsLog::new("tools.iasis", category))
             .with_level(level, &record.args().to_string());
     }
 

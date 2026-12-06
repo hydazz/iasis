@@ -2,11 +2,11 @@
 
 The app and CLI talk to `iasisd` over a local Unix socket on all 3 platforms. Use the same socket to write a client. **Anyone with access can erase connected devices.**
 
-| Host    | Socket                                                     | Who Can Connect and Issue Commands                           |
-| ------- | ---------------------------------------------------------- | ------------------------------------------------------------ |
-| macOS   | `~/Library/Application Support/com.hydaz.Iasis/agent.sock` | The agent's user                                             |
-| Linux   | `/run/iasis/agent.sock`                                    | Root, members of the `iasis` group and the active local user |
-| Windows | `%ProgramData%\Iasis\cache\agent.sock`                     | Administrators and the active local user                     |
+| Host    | Socket                                                 | Who Can Connect and Issue Commands                           |
+| ------- | ------------------------------------------------------ | ------------------------------------------------------------ |
+| macOS   | `~/Library/Application Support/tools.iasis/agent.sock` | The agent's user                                             |
+| Linux   | `/run/iasis/agent.sock`                                | Root, members of the `iasis` group and the active local user |
+| Windows | `%ProgramData%\Iasis\cache\agent.sock`                 | Administrators and the active local user                     |
 
 Setting `IASIS_HOME` moves the socket to `$IASIS_HOME/agent.sock`. On Linux the agent checks credentials after accepting a connection. Windows checks permissions when a client connects.
 
