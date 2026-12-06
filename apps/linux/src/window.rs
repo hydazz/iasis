@@ -376,8 +376,7 @@ impl Window {
             Some(_) if groups.is_empty() => {
                 self.status.set_icon_name(Some(LINK_ICON));
                 self.status.set_title("No Hubs Connected");
-                self.status
-                    .set_description(Some("Connect an Iasis hub to this computer."));
+                self.status.set_description(None);
                 self.content.set_visible_child_name("status");
             }
             Some(_) => self.content.set_visible_child_name("list"),

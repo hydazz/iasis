@@ -44,7 +44,7 @@ struct Cli {
 enum Command {
     /// Watch connected hubs and their ports
     Watch,
-    /// Erase the selected devices and reinstall their operating systems
+    /// Identify devices by port and confirm their ECIDs for restore
     Restore(Restore),
     /// Inspect active and recent jobs, including jobs submitted by another client
     Jobs {
@@ -55,7 +55,7 @@ enum Command {
         #[arg(long)]
         watch: bool,
     },
-    /// Repair the system on each selected device and keep its data
+    /// Revive the devices on the selected ports
     Revive(Revive),
     /// Advance Setup Assistant on the selected iPhones and iPads. Options override the restore
     /// settings for this request only

@@ -153,9 +153,7 @@ impl Preferences {
 
         let images_page = page("Images", IMAGES, "drive-harddisk-symbolic");
         let images = adw::PreferencesGroup::builder()
-            .description(
-                "Add an image before a restore to save download time. One image can serve several models.",
-            )
+            .description("Missing IPSWs download automatically during restore.")
             .build();
         let add = gio::Menu::new();
         add.append(Some("Download…"), Some("images.download"));
@@ -1523,10 +1521,7 @@ impl ReleasePicker {
                 }
             };
             if releases.is_empty() {
-                let page = status(
-                    "No Signed Releases",
-                    "The catalog lists no signed releases for this model.",
-                );
+                let page = status("No Signed Releases", "");
                 page.set_icon_name(Some("dialog-information-symbolic"));
                 stack.add_named(&page, Some("problem"));
                 stack.set_visible_child_name("problem");
