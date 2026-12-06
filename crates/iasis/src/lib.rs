@@ -16,6 +16,7 @@ mod permissions;
 mod post_restore;
 pub mod progress;
 pub mod restore;
+mod restore_settings;
 pub mod sharing;
 pub mod supervision;
 pub mod topology;
