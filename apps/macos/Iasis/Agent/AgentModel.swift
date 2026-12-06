@@ -8,7 +8,6 @@ final class AgentModel {
     private(set) var state: AgentState?
     private(set) var connectionProblem: String?
     private(set) var importing: Importing?
-    private var requestedFirmwareUpdates: Set<String> = []
     private(set) var sharingApproval: SharingApproval?
     private let agent: any AgentService
     private let sharingService: (any SharingService)?
@@ -73,7 +72,9 @@ final class AgentModel {
             while !Task.isCancelled {
                 do {
                     for try await state in agent.states() {
-                        connectionProblem = nil
+                        if connectionProblem != nil {
+                            connectionProblem = nil
+                        }
                         restartedAgent = false
                         let sharingChanged = self.state?.sharing.enabled != state.sharing.enabled
                         self.state = state
@@ -94,11 +95,19 @@ final class AgentModel {
                         }
                     }
                 } catch {
-                    connectionProblem = error is DecodingError ? String(describing: error) : error.localizedDescription
-                    Log.agent.debug("Couldn't read agent status. \(self.connectionProblem ?? "")")
+                    let problem = error is DecodingError ? String(describing: error) : error.localizedDescription
+                    if connectionProblem != problem {
+                        connectionProblem = problem
+                        Log.agent.debug("Couldn't read agent status. \(problem)")
+                    }
                 }
-                state = nil
-                sharingApproval = nil
+                // Assigning observed properties redraws, even when the value is the same.
+                if state != nil {
+                    state = nil
+                }
+                if sharingApproval != nil {
+                    sharingApproval = nil
+                }
                 try? await Task.sleep(for: .seconds(2))
             }
         }
@@ -140,7 +149,7 @@ final class AgentModel {
     }
 
     var updating: Set<String> {
-        requestedFirmwareUpdates.union(state?.updatingHubs ?? [])
+        Set(state?.updatingHubs ?? [])
     }
 
     var hasActiveWork: Bool? {
@@ -152,11 +161,7 @@ final class AgentModel {
 
     func updateFirmware(of hub: String) {
         guard !updating.contains(hub) else { return }
-        requestedFirmwareUpdates.insert(hub)
-        Task {
-            await send(.update(hub: hub, bytes: nil))
-            requestedFirmwareUpdates.remove(hub)
-        }
+        perform([.update(hub: hub, bytes: nil)])
     }
 
     func importImage(_ file: URL) {
