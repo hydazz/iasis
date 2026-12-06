@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Iasis
+Comment=Restore Apple devices on Iasis hubs
+Exec=iasis-desktop
+Icon=tools.iasis
+StartupWMClass=tools.iasis
+Categories=Utility;
+Keywords=DFU;Restore;Revive;Apple;Mac;iPhone;iPad;USB;
+StartupNotify=true
+SingleMainWindow=true

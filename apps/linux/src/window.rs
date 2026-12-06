@@ -1,0 +1,696 @@
+//! The main window: every hub's ports in one list, the inspector for the selection, the actions
+//! that apply to it, and a status bar for restores and the download under way.
+
+use std::{
+    cell::{Cell, RefCell},
+    rc::{Rc, Weak},
+};
+
+use adw::prelude::*;
+use chrono::{DateTime, Utc};
+use gtk::{gdk, gio, glib};
+use iasis_api::{Operation, Sharing, State};
+
+use crate::{
+    app::App,
+    inspector::Inspector,
+    model::{self, Device, DeviceActions, DeviceId, Download, HubDevices},
+    row::{self, LINK_ICON, PortRow, WARNING_ICON},
+};
+
+pub const OFFLINE_ICON: &str = "network-offline-symbolic";
+pub const DOWNLOAD_ICON: &str = "folder-download-symbolic";
+
+/// What decides the list's rows. Anything else updates rows in place.
+#[derive(Clone, PartialEq)]
+struct Section {
+    hub: String,
+    notice: Option<String>,
+    update_required: bool,
+    ports: Vec<u8>,
+}
+
+/// What a hub's section header shows: the hub without its ports, and internet sharing while
+/// it's on.
+#[derive(Clone, PartialEq)]
+struct Header {
+    hub: HubDevices,
+    sharing: Option<Sharing>,
+}
+
+enum Entry {
+    Port(Box<PortRow>, DeviceId),
+    Message(gtk::ListBoxRow),
+    Update(gtk::ListBoxRow, gtk::Button, String),
+}
+
+impl Entry {
+    fn row(&self) -> &gtk::ListBoxRow {
+        match self {
+            Self::Port(row, _) => &row.row,
+            Self::Message(row) | Self::Update(row, ..) => row,
+        }
+    }
+}
+
+pub struct Window {
+    pub window: adw::ApplicationWindow,
+    owner: Weak<App>,
+    content: gtk::Stack,
+    status: adw::StatusPage,
+    list: gtk::ListBox,
+    entries: RefCell<Vec<Entry>>,
+    sections: RefCell<Vec<Section>>,
+    /// Each hub's header, without its ports.
+    headers: Rc<RefCell<Vec<Header>>>,
+    /// The hub of each row, by index.
+    row_hubs: Rc<RefCell<Vec<String>>>,
+    devices: RefCell<Vec<Device>>,
+    rebuilding: Cell<bool>,
+    split: adw::OverlaySplitView,
+    inspector: Inspector,
+    bar: gtk::Box,
+    restores: gtk::Box,
+    restores_count: gtk::Label,
+    remaining: gtk::Label,
+    /// When each restore in progress should finish, if known.
+    finishes: RefCell<Vec<Option<DateTime<Utc>>>>,
+    download: gtk::Box,
+    download_title: gtk::Label,
+    download_bar: gtk::ProgressBar,
+    download_percent: gtk::Label,
+    waiting: gtk::Label,
+}
+
+const ACTIONS: [&str; 5] = ["restore", "revive", "dfu", "restart", "advance-setup"];
+
+impl Window {
+    pub fn new(application: &adw::Application, owner: Weak<App>) -> Rc<Self> {
+        let window = adw::ApplicationWindow::builder()
+            .application(application)
+            .title("Iasis")
+            .default_width(960)
+            .default_height(640)
+            .width_request(360)
+            .height_request(294)
+            .build();
+
+        let actions = gtk::MenuButton::builder()
+            .child(
+                &adw::ButtonContent::builder()
+                    .icon_name("view-more-horizontal-symbolic")
+                    .label("Actions")
+                    .build(),
+            )
+            .menu_model(&action_menu(None))
+            .tooltip_text("Actions for the selected devices")
+            .build();
+
+        let primary = gio::Menu::new();
+        let section = gio::Menu::new();
+        section.append(Some("Add Restore Image…"), Some("app.add-image"));
+        primary.append_section(None, &section);
+        let section = gio::Menu::new();
+        section.append(Some("Preferences"), Some("app.preferences"));
+        section.append(Some("Indicator Lights"), Some("app.lights"));
+        section.append(Some("Save Diagnostic Report…"), Some("app.save-report"));
+        primary.append_section(None, &section);
+        let section = gio::Menu::new();
+        section.append(Some("About Iasis"), Some("app.about"));
+        section.append(Some("Quit"), Some("app.quit"));
+        primary.append_section(None, &section);
+        let primary = gtk::MenuButton::builder()
+            .icon_name("open-menu-symbolic")
+            .menu_model(&primary)
+            .primary(true)
+            .tooltip_text("Main Menu")
+            .build();
+        let activity = gtk::Button::builder()
+            .icon_name("document-open-recent-symbolic")
+            .action_name("app.activity")
+            .tooltip_text("Show recent device activity")
+            .build();
+        let toggle = gtk::ToggleButton::builder()
+            .icon_name("sidebar-show-right-symbolic")
+            .tooltip_text("Show or hide details")
+            .active(true)
+            .build();
+        // The Details toggle sits at the end, over the pane it shows.
+        let header = adw::HeaderBar::new();
+        header.pack_end(&toggle);
+        header.pack_end(&primary);
+        header.pack_end(&activity);
+        header.pack_end(&actions);
+
+        let list = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::Multiple)
+            // With single-click activation, GTK adds each clicked row to a multiple selection
+            // and ignores Ctrl and Shift.
+            .activate_on_single_click(false)
+            .css_classes(["navigation-sidebar"])
+            .build();
+        list.update_property(&[gtk::accessible::Property::Label("Ports")]);
+        let viewport = gtk::Viewport::builder()
+            .scroll_to_focus(true)
+            .child(&list)
+            .build();
+        let scrolled = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .vexpand(true)
+            .child(&viewport)
+            .build();
+        let status = adw::StatusPage::new();
+        let content = gtk::Stack::new();
+        content.add_named(&scrolled, Some("list"));
+        content.add_named(&status, Some("status"));
+
+        let bar = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(4)
+            .margin_top(6)
+            .margin_bottom(6)
+            .margin_start(12)
+            .margin_end(12)
+            .visible(false)
+            .css_classes(["dimmed", "numeric"])
+            .build();
+        let restores = gtk::Box::builder().spacing(8).build();
+        let restores_count = gtk::Label::builder()
+            .xalign(0.0)
+            .hexpand(true)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .build();
+        let remaining = gtk::Label::new(None);
+        restores.append(&restores_count);
+        restores.append(&remaining);
+        let download = gtk::Box::builder().spacing(8).build();
+        let download_title = gtk::Label::builder()
+            .xalign(0.0)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .build();
+        let download_bar = gtk::ProgressBar::builder()
+            .width_request(120)
+            .valign(gtk::Align::Center)
+            .build();
+        let download_percent = gtk::Label::new(None);
+        let waiting = gtk::Label::new(None);
+        download.append(&gtk::Image::from_icon_name(DOWNLOAD_ICON));
+        download.append(&download_title);
+        download.append(&download_bar);
+        download.append(&download_percent);
+        download.append(&waiting);
+        bar.append(&restores);
+        bar.append(&download);
+        let list_view = adw::ToolbarView::builder()
+            .content(&content)
+            .bottom_bar_style(adw::ToolbarStyle::Raised)
+            .build();
+        list_view.add_bottom_bar(&bar);
+
+        let inspector = Inspector::new();
+        let split = adw::OverlaySplitView::builder()
+            .content(&list_view)
+            .sidebar(&inspector.widget)
+            .sidebar_position(gtk::PackType::End)
+            .sidebar_width_unit(adw::LengthUnit::Px)
+            .min_sidebar_width(280.0)
+            .max_sidebar_width(280.0)
+            .build();
+        split
+            .bind_property("show-sidebar", &toggle, "active")
+            .bidirectional()
+            .sync_create()
+            .build();
+        let view = adw::ToolbarView::builder().content(&split).build();
+        view.add_top_bar(&header);
+        window.set_content(Some(&view));
+        let breakpoint = adw::Breakpoint::new(
+            adw::BreakpointCondition::parse("max-width: 640sp").expect("a valid condition"),
+        );
+        breakpoint.add_setter(&split, "collapsed", Some(&true.to_value()));
+        window.add_breakpoint(breakpoint);
+
+        let this = Rc::new(Self {
+            window,
+            owner,
+            content,
+            status,
+            list,
+            entries: RefCell::default(),
+            sections: RefCell::default(),
+            headers: Rc::default(),
+            row_hubs: Rc::default(),
+            devices: RefCell::default(),
+            rebuilding: Cell::new(false),
+            split,
+            inspector,
+            bar,
+            restores,
+            restores_count,
+            remaining,
+            finishes: RefCell::default(),
+            download,
+            download_title,
+            download_bar,
+            download_percent,
+            waiting,
+        });
+        this.connect();
+        this.show();
+        this
+    }
+
+    fn connect(self: &Rc<Self>) {
+        for name in ACTIONS {
+            let action = gio::SimpleAction::new(name, None);
+            action.set_enabled(false);
+            let weak = Rc::downgrade(self);
+            action.connect_activate(move |_, _| {
+                if let Some(this) = weak.upgrade() {
+                    this.act(name);
+                }
+            });
+            self.window.add_action(&action);
+        }
+
+        let (headers, row_hubs) = (self.headers.clone(), self.row_hubs.clone());
+        self.list.set_header_func(move |row, before| {
+            let hubs = row_hubs.borrow();
+            let hub = usize::try_from(row.index())
+                .ok()
+                .and_then(|index| hubs.get(index));
+            let previous = before
+                .and_then(|before| usize::try_from(before.index()).ok())
+                .and_then(|index| hubs.get(index));
+            let header = hub.filter(|hub| previous != Some(*hub)).and_then(|hub| {
+                headers
+                    .borrow()
+                    .iter()
+                    .find(|header| &header.hub.hub.serial == hub)
+                    .map(|header| row::hub_header(&header.hub, header.sharing.as_ref()))
+            });
+            row.set_header(header.as_ref());
+        });
+
+        let weak = Rc::downgrade(self);
+        self.list.connect_selected_rows_changed(move |_| {
+            if let Some(this) = weak.upgrade()
+                && !this.rebuilding.get()
+            {
+                this.show_selection();
+            }
+        });
+        let split = self.split.downgrade();
+        self.list.connect_row_activated(move |_, _| {
+            if let Some(split) = split.upgrade() {
+                split.set_show_sidebar(true);
+            }
+        });
+
+        let click = gtk::GestureClick::builder()
+            .button(gdk::BUTTON_SECONDARY)
+            .build();
+        let weak = Rc::downgrade(self);
+        click.connect_pressed(move |click, _, x, y| {
+            if let Some(this) = weak.upgrade() {
+                click.set_state(gtk::EventSequenceState::Claimed);
+                this.open_context(x, y);
+            }
+        });
+        self.list.add_controller(click);
+        let press = gtk::GestureLongPress::builder().touch_only(true).build();
+        let weak = Rc::downgrade(self);
+        press.connect_pressed(move |_, x, y| {
+            if let Some(this) = weak.upgrade() {
+                this.open_context(x, y);
+            }
+        });
+        self.list.add_controller(press);
+        let keys = gtk::EventControllerKey::new();
+        let weak = Rc::downgrade(self);
+        keys.connect_key_pressed(move |_, key, _, modifiers| {
+            let menu = key == gdk::Key::Menu
+                || (key == gdk::Key::F10 && modifiers.contains(gdk::ModifierType::SHIFT_MASK));
+            let Some(this) = weak.upgrade().filter(|_| menu) else {
+                return glib::Propagation::Proceed;
+            };
+            let Some(bounds) = this
+                .list
+                .focus_child()
+                .and_then(|row| row.compute_bounds(&this.list))
+            else {
+                return glib::Propagation::Proceed;
+            };
+            this.open_context(
+                f64::from(bounds.x() + 24.0),
+                f64::from(bounds.y() + bounds.height() / 2.0),
+            );
+            glib::Propagation::Stop
+        });
+        self.list.add_controller(keys);
+    }
+
+    pub fn present(&self) {
+        self.window.present();
+    }
+
+    fn app(&self) -> Option<Rc<App>> {
+        self.owner.upgrade()
+    }
+
+    /// Shows the agent's state, or why there is none.
+    pub fn show(&self) {
+        let Some(app) = self.app() else { return };
+        let state = app.state();
+        let groups = state.as_ref().map(model::hub_devices).unwrap_or_default();
+        match state.as_ref() {
+            None => {
+                self.status.set_icon_name(Some(OFFLINE_ICON));
+                self.status.set_title("Agent Unavailable");
+                self.status.set_description(Some(&glib::markup_escape_text(
+                    &app.problem()
+                        .unwrap_or_else(|| "Connecting to the Iasis agent…".into()),
+                )));
+                self.content.set_visible_child_name("status");
+            }
+            Some(_) if groups.is_empty() => {
+                self.status.set_icon_name(Some(LINK_ICON));
+                self.status.set_title("No Hubs Connected");
+                self.status
+                    .set_description(Some("Connect an Iasis hub to this computer."));
+                self.content.set_visible_child_name("status");
+            }
+            Some(_) => self.content.set_visible_child_name("list"),
+        }
+        self.show_list(&groups, state.as_ref(), &app);
+        self.show_bar(state.as_ref());
+        drop(state);
+        self.show_selection();
+    }
+
+    fn show_list(&self, groups: &[HubDevices], state: Option<&State>, app: &App) {
+        let sections: Vec<Section> = groups
+            .iter()
+            .map(|group| Section {
+                hub: group.hub.serial.clone(),
+                notice: group.hub.notice.clone(),
+                update_required: group
+                    .hub
+                    .update
+                    .as_ref()
+                    .is_some_and(|update| update.required),
+                ports: group
+                    .devices
+                    .iter()
+                    .map(|device| device.port.number)
+                    .collect(),
+            })
+            .collect();
+        if *self.sections.borrow() != sections {
+            self.rebuild(groups);
+            *self.sections.borrow_mut() = sections;
+        }
+        let sharing = state
+            .and_then(|state| state.sharing.as_ref())
+            .filter(|sharing| sharing.enabled)
+            .map(|sharing| Sharing {
+                ports: Vec::new(),
+                ..sharing.clone()
+            });
+        let headers: Vec<Header> = groups
+            .iter()
+            .map(|group| {
+                let mut hub = group.hub.clone();
+                hub.ports.clear();
+                Header {
+                    hub: HubDevices {
+                        hub,
+                        title: group.title.clone(),
+                        devices: Vec::new(),
+                    },
+                    sharing: sharing.clone(),
+                }
+            })
+            .collect();
+        if *self.headers.borrow() != headers {
+            *self.headers.borrow_mut() = headers;
+            self.list.invalidate_headers();
+        }
+        let devices: Vec<Device> = groups
+            .iter()
+            .flat_map(|group| group.devices.iter().cloned())
+            .collect();
+        let updating = app.updating();
+        for entry in self.entries.borrow().iter() {
+            match entry {
+                Entry::Port(row, id) => {
+                    if let Some(device) = devices.iter().find(|device| &device.id() == id) {
+                        row.update(device);
+                    }
+                }
+                Entry::Update(_, button, hub) => button.set_sensitive(!updating.contains(hub)),
+                Entry::Message(_) => {}
+            }
+        }
+        *self.devices.borrow_mut() = devices;
+    }
+
+    /// Replaces the rows, keeping the selection of ports that remain.
+    fn rebuild(&self, groups: &[HubDevices]) {
+        let selected = self.selected_ids();
+        self.rebuilding.set(true);
+        for entry in self.entries.take() {
+            self.list.remove(entry.row());
+        }
+        let mut entries = Vec::new();
+        let mut hubs = Vec::new();
+        for group in groups {
+            let serial = &group.hub.serial;
+            if let Some(notice) = &group.hub.notice {
+                let (row, _, label) = row::message_row(WARNING_ICON);
+                label.set_label(notice);
+                entries.push(Entry::Message(row));
+                hubs.push(serial.clone());
+            }
+            if group
+                .hub
+                .update
+                .as_ref()
+                .is_some_and(|update| update.required)
+            {
+                let (row, line, label) = row::message_row(DOWNLOAD_ICON);
+                label.set_label("Update IasisOS to use this hub");
+                let button = gtk::Button::builder()
+                    .label("Update")
+                    .valign(gtk::Align::Center)
+                    .build();
+                let (owner, hub) = (self.owner.clone(), serial.clone());
+                button.connect_clicked(move |_| {
+                    if let Some(app) = owner.upgrade() {
+                        app.update_firmware(&hub);
+                    }
+                });
+                line.append(&button);
+                entries.push(Entry::Update(row, button, serial.clone()));
+                hubs.push(serial.clone());
+            }
+            for device in &group.devices {
+                let row = Box::new(PortRow::new(device.port.number));
+                row.update(device);
+                entries.push(Entry::Port(row, device.id()));
+                hubs.push(serial.clone());
+            }
+        }
+        *self.row_hubs.borrow_mut() = hubs;
+        for entry in &entries {
+            self.list.append(entry.row());
+        }
+        for entry in &entries {
+            if let Entry::Port(row, id) = entry
+                && selected.contains(id)
+            {
+                self.list.select_row(Some(&row.row));
+            }
+        }
+        *self.entries.borrow_mut() = entries;
+        self.rebuilding.set(false);
+    }
+
+    fn selected_ids(&self) -> Vec<DeviceId> {
+        let selected = self.list.selected_rows();
+        self.entries
+            .borrow()
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Port(row, id) if selected.contains(&row.row) => Some(id.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub fn selected(&self) -> Vec<Device> {
+        let ids = self.selected_ids();
+        self.devices
+            .borrow()
+            .iter()
+            .filter(|device| ids.contains(&device.id()))
+            .cloned()
+            .collect()
+    }
+
+    fn actions(&self) -> DeviceActions {
+        DeviceActions::new(&self.selected())
+    }
+
+    /// Updates the inspector and the actions after the selection or state changes.
+    pub fn show_selection(&self) {
+        let selected = self.selected();
+        self.inspector
+            .show(&selected, self.list.selected_rows().len());
+        let actions = self.actions();
+        for (name, enabled) in [
+            ("restore", actions.restore.is_some()),
+            ("revive", actions.restore.is_some()),
+            ("dfu", actions.dfu.is_some()),
+            ("restart", actions.restart.is_some()),
+            ("advance-setup", actions.advance_setup.is_some()),
+        ] {
+            if let Some(action) = self
+                .window
+                .lookup_action(name)
+                .and_downcast::<gio::SimpleAction>()
+            {
+                action.set_enabled(enabled);
+            }
+        }
+    }
+
+    fn act(&self, name: &str) {
+        let Some(app) = self.app() else { return };
+        let actions = self.actions();
+        let request = match name {
+            "restore" => return app.begin(Operation::Restore, actions.restore, false),
+            "revive" => return app.begin(Operation::Revive, actions.restore, false),
+            "dfu" => actions.dfu,
+            "restart" => actions.restart,
+            "advance-setup" => actions.advance_setup,
+            _ => None,
+        };
+        if let Some(request) = request {
+            app.perform(request);
+        }
+    }
+
+    /// The selection's available actions at a point in the list. A row outside the selection
+    /// becomes the selection.
+    fn open_context(&self, x: f64, y: f64) {
+        let Some(row) = self
+            .list
+            .row_at_y(y as i32)
+            .filter(|row| row.is_selectable())
+        else {
+            return;
+        };
+        if !row.is_selected() {
+            self.list.unselect_all();
+            self.list.select_row(Some(&row));
+        }
+        let menu = action_menu(Some(&self.actions()));
+        if menu.n_items() == 0 {
+            return;
+        }
+        crate::row::popup(&self.list, &menu, x, y);
+    }
+
+    /// Selects one port alone and shows it in the inspector.
+    pub fn open_device(&self, id: &DeviceId) {
+        let entries = self.entries.borrow();
+        let Some(row) = entries.iter().find_map(|entry| match entry {
+            Entry::Port(row, shown) if shown == id => Some(row.row.clone()),
+            _ => None,
+        }) else {
+            return;
+        };
+        drop(entries);
+        self.list.unselect_all();
+        self.list.select_row(Some(&row));
+        row.grab_focus();
+        self.split.set_show_sidebar(true);
+    }
+
+    fn show_bar(&self, state: Option<&State>) {
+        let Some(state) = state else {
+            self.bar.set_visible(false);
+            return;
+        };
+        let finishes = model::restore_finishes(self.devices.borrow().iter());
+        let count = finishes.len();
+        self.restores.set_visible(count > 0);
+        self.restores_count.set_label(&if count == 1 {
+            "1 restore in progress".to_owned()
+        } else {
+            format!("{count} restores in progress")
+        });
+        *self.finishes.borrow_mut() = finishes;
+        let download = Download::new(state);
+        self.download.set_visible(download.is_some());
+        if let Some(download) = &download {
+            self.download_title.set_label(&download.title);
+            self.download_bar.set_fraction(download.fraction);
+            self.download_percent
+                .set_label(&format!("{}%", download.percent));
+            let waiting = model::waiting_for_download(state);
+            self.waiting.set_label(&match waiting {
+                0 => String::new(),
+                1 => "1 device waiting".into(),
+                count => format!("{count} devices waiting"),
+            });
+            self.waiting.set_visible(waiting > 0);
+        }
+        self.bar.set_visible(count > 0 || download.is_some());
+        self.tick();
+    }
+
+    /// Moves the time remaining on as the clock runs.
+    pub fn tick(&self) {
+        let minutes =
+            model::minutes_remaining(self.finishes.borrow().iter().copied(), model::now());
+        self.remaining
+            .set_label(&minutes.map(model::time_remaining).unwrap_or_default());
+        self.inspector.tick();
+    }
+}
+
+/// The Actions menu lists every action. Given the selection's actions, the context menu lists
+/// only the ones it supports.
+fn action_menu(supported: Option<&DeviceActions>) -> gio::Menu {
+    let listed = |available: fn(&DeviceActions) -> bool| supported.is_none_or(available);
+    let restore = listed(|a| a.restore.is_some());
+    let menu = gio::Menu::new();
+    for section in [
+        vec![
+            ("Restore…", "win.restore", restore),
+            ("Revive", "win.revive", restore),
+        ],
+        vec![
+            ("Enter DFU", "win.dfu", listed(|a| a.dfu.is_some())),
+            ("Restart", "win.restart", listed(|a| a.restart.is_some())),
+        ],
+        vec![(
+            "Advance Setup",
+            "win.advance-setup",
+            listed(|a| a.advance_setup.is_some()),
+        )],
+    ] {
+        let items = gio::Menu::new();
+        for (label, action, shown) in section {
+            if shown {
+                items.append(Some(label), Some(action));
+            }
+        }
+        if items.n_items() > 0 {
+            menu.append_section(None, &items);
+        }
+    }
+    menu
+}

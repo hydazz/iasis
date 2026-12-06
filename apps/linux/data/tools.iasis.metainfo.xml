@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>tools.iasis</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+  <name>Iasis</name>
+  <summary>Restore Apple devices on Iasis hubs</summary>
+  <description>
+    <p>
+      Iasis shows every port of every Iasis hub connected to this computer. Select Macs, iPhones and iPads on any hub to put them in DFU, restart them, revive them, or erase and restore them with a release Apple still signs.
+    </p>
+    <p>
+      After an erase, Iasis can shut Macs down and take iPhones and iPads through language, region, activation and enrollment. It keeps restore images ready on this computer and can share its internet connection with devices over USB.
+    </p>
+  </description>
+  <developer id="tools.iasis">
+    <name>hydazz</name>
+  </developer>
+  <url type="homepage">https://iasis.tools</url>
+  <url type="bugtracker">https://github.com/hydazz/iasis/issues</url>
+  <url type="vcs-browser">https://github.com/hydazz/iasis</url>
+  <launchable type="desktop-id">tools.iasis.desktop</launchable>
+  <content_rating type="oars-1.1" />
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+</component>

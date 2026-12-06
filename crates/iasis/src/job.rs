@@ -225,9 +225,16 @@ pub(crate) struct Host {
     pub changes: Arc<Watch>,
 }
 
+/// Post-erase steps apply only to their respective device families.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct AfterErase {
+    pub shutdown_macs: bool,
+    pub setup: Option<iasis_api::SetupOptions>,
+}
+
 #[derive(Clone)]
 pub(crate) struct Ask {
-    pub after: iasis_api::AfterErase,
+    pub after: AfterErase,
     pub operation: Operation,
     pub latest: bool,
 }

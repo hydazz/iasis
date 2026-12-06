@@ -157,7 +157,7 @@ struct MenuTests {
         try await waitUntil { model.state?.hubs.isEmpty == true }
         try await press("Restore", in: window)
         let ecids = ["00100000a5150007", "00020000a5150009", "00020000a5150012"]
-        try await waitUntil { await agent.received == [.plan(hubs: hubs), .restore(ecids: ecids, latest: false, after: model.restorePreferences.afterErase)] }
+        try await waitUntil { await agent.received == [.plan(hubs: hubs), .restore(ecids: ecids, latest: false)] }
     }
 
     @Test func eraseConfirmationKeepsTheFivePlannedDevicesAcrossChanges() async throws {
@@ -199,7 +199,7 @@ struct MenuTests {
             await agent.received == [
                 .plan(hubs: selected),
                 .plan(hubs: selected),
-                .restore(ecids: ecids, latest: false, after: model.restorePreferences.afterErase),
+                .restore(ecids: ecids, latest: false),
             ]
         }
     }
@@ -247,7 +247,7 @@ struct MenuTests {
         #expect(commands.item(withTitle: title)?.isEnabled == true)
         #expect(await agent.received.isEmpty)
         context.performActionForItem(at: index)
-        try await waitUntil { await agent.received == [.advanceSetup(hubs: hubs, setup: model.restorePreferences.setup)] }
+        try await waitUntil { await agent.received == [.advanceSetup(hubs: hubs)] }
 
         state.hubs[0].ports[3].advanceSetup = nil
         await agent.publish(state)
@@ -258,29 +258,6 @@ struct MenuTests {
             return context.item(withTitle: title) == nil && commands.item(withTitle: title)?.isEnabled == false
         }
         #expect(browser.actions.advanceSetup.isEmpty)
-    }
-
-    @Test func turningOnEnrollmentOffersAdvanceSetupAgain() async throws {
-        var state = try Fixtures.state
-        state.hubs[0].ports[1].advanceSetup = [.requestEnrollment]
-        let (model, agent) = try await started(state)
-        let browser = DeviceBrowser(model: model)
-        let device = state.devices[1]
-        browser.selection = [device.id]
-        let commands = NSHostingMenu(rootView: DeviceActionButtons(browser: browser))
-        commands.update()
-        let title = "Advance Setup"
-        #expect(commands.item(withTitle: title)?.isEnabled == false)
-
-        model.restorePreferences.setup.enroll = true
-        try await waitUntil {
-            commands.update()
-            return commands.item(withTitle: title)?.isEnabled == true
-        }
-        #expect(await agent.received.isEmpty)
-        commands.performActionForItem(at: commands.indexOfItem(withTitle: title))
-        let hubs = try #require([device].selections)
-        try await waitUntil { await agent.received == [.advanceSetup(hubs: hubs, setup: model.restorePreferences.setup)] }
     }
 
     @Test func theHubMenuUpdatesAHubThatRunsAnotherIasisOS() async throws {
@@ -441,7 +418,7 @@ struct MenuTests {
         submenu.performActionForItem(at: restart)
         try await waitUntil { await agent.received == original.restart }
         submenu.performActionForItem(at: setup)
-        let beforeReplacement = original.restart + [.advanceSetup(hubs: original.advanceSetup, setup: model.restorePreferences.setup)]
+        let beforeReplacement = original.restart + original.advanceSetup
         try await waitUntil { await agent.received == beforeReplacement }
         if reconnectedHub {
             state.hubs[0].session = 78
@@ -461,35 +438,14 @@ struct MenuTests {
         replacement.performActionForItem(at: replacement.indexOfItem(withTitle: "Restart"))
         try await waitUntil { await agent.received == beforeReplacement + newActions.restart }
         replacement.performActionForItem(at: replacement.indexOfItem(withTitle: "Advance Setup"))
-        try await waitUntil { await agent.received == beforeReplacement + newActions.restart + [.advanceSetup(hubs: newActions.advanceSetup, setup: model.restorePreferences.setup)] }
+        try await waitUntil { await agent.received == beforeReplacement + newActions.restart + newActions.advanceSetup }
         #expect(browser.selection.isEmpty)
         status.menuDidClose(menu)
     }
 
-    @Test func setupChoicesPersistLocallyAndAreCapturedWhenAnActionStarts() async throws {
-        let file = URL.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: file) }
-        let agent = FakeAgent(reports: [])
-        let settings = AgentModel(agent: agent, preferencesFile: file)
-        let setup = SetupOptions(language: "en-AU", locale: "en_AU", enroll: true)
-        settings.restorePreferences.setup = setup
-        settings.restorePreferences.shutdownMacs = true
-
-        let model = AgentModel(agent: agent, preferencesFile: file)
-        let hubs = [RestoreSelection(hub: "a0e0", session: 1, targets: [.init(port: 1, generation: 1)])]
-        #expect(await agent.received.isEmpty)
-        model.advanceSetup(hubs)
-        try await waitUntil { await agent.received == [.advanceSetup(hubs: hubs, setup: setup)] }
-        model.restore(["00020000a5150009"], latest: false)
-        try await waitUntil { await agent.received.last == .restore(ecids: ["00020000a5150009"], latest: false, after: .init(shutdownMacs: true)) }
-        model.restorePreferences.advanceAfterErase = true
-        model.restore(["00020000a5150009"], latest: true)
-        try await waitUntil { await agent.received.last == .restore(ecids: ["00020000a5150009"], latest: true, after: .init(shutdownMacs: true, setup: setup)) }
-    }
-
     private func started(_ state: AgentState) async throws -> (AgentModel, FakeAgent) {
         let agent = FakeAgent(reports: [state])
-        let model = AgentModel(agent: agent, preferencesFile: .temporaryDirectory.appending(path: UUID().uuidString))
+        let model = AgentModel(agent: agent)
         model.start()
         try await waitUntil { model.state != nil }
         return (model, agent)
