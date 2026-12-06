@@ -12,6 +12,8 @@ sudo apt install ./iasis_*.deb
 
 `iasisd` starts at boot. To start the desktop app at login, enable **Preferences > General > Open at Login**.
 
+Apple devices on an Iasis hub are reserved for `iasisd`, so photo import and libimobiledevice tools on this computer can't open them.
+
 With a system tray, closing the window leaves Iasis in the tray. GNOME needs an AppIndicator extension for the tray, which Ubuntu includes. Without a tray, closing the window quits the app.
 
 For CLI access over SSH, add your account to the `iasis` group and sign in again:
@@ -24,7 +26,7 @@ Members can erase attached devices.
 
 ## USB Internet Sharing
 
-The kernel's `cdc_ncm` driver must recognise the attached Mac. The M5 MacBook Air works with Ubuntu 26.04's `linux-oem-26.04b` kernel. The M1 Air needs support for USB ID `05ac:1903`. On iPhones and iPads, stock usbmuxd 1.1.1 lacks the [USB Ethernet mode](https://github.com/libimobiledevice/usbmuxd/issues/205) needed for sharing.
+The kernel's `cdc_ncm` driver must recognise the attached Mac. The M5 MacBook Air works with Ubuntu 26.04's `linux-oem-26.04b` kernel. The M1 Air needs support for USB ID `05ac:1903`.
 
 ## Build
 
