@@ -16,6 +16,7 @@ nonisolated enum Fixtures {
     "fetch":{"id":"iPad_Fall_2022_27.2.1_24B156_Restore.ipsw","version":"27.2.1","build":"24B156","bytes":10941876409,"done":4704986855}},
     "sharing":{"enabled":true,"problem":null,
     "ports":[{"hub":"a0000000a5150010","port":3,"active":true},{"hub":"a0000000a5150010","port":4,"active":false,"problem":"Cannot open USB interface"}]},
+    "restore_settings":{"shutdown_macs":false,"advance_setup":false,"setup":{"language":"en-AU","locale":"en_AU","enroll":false}},
     "supervision":{"name":"Iasis on bench","certificate":"MIIBszCCAVmgAwIBAgIIb3Vy","problem":null},
     "missing":[]}}
     """#
@@ -31,12 +32,6 @@ nonisolated enum Fixtures {
             }
             return state
         }
-    }
-}
-
-extension DeviceActions {
-    init(_ devices: [Device]) {
-        self.init(devices, setup: SetupOptions(language: "en-AU", locale: "en_AU", enroll: false))
     }
 }
 

@@ -1,0 +1,163 @@
+using Iasis.Agent;
+using Iasis.Devices;
+
+namespace Iasis;
+
+/// The agent's state and the app's requests to it. Use it from the UI thread only.
+public sealed class AgentModel(IAgent agent)
+{
+    public AgentState? State { get; private set; }
+
+    public string? ConnectionProblem { get; private set; }
+
+    public Importing? Importing { get; private set; }
+
+    public event Action? Changed;
+
+    /// Shows an action's error to the user.
+    public Func<string, string, Task> Alert { get; set; } = (_, _) => Task.CompletedTask;
+
+    /// The agent lists a hub once it accepts its update.
+    public IReadOnlySet<string> Updating => (State?.UpdatingHubs ?? []).ToHashSet();
+
+    /// Follows the agent's state, looking for the agent again each second while it is away.
+    public async void Start()
+    {
+        while (true)
+        {
+            var problem = "The Iasis agent closed the connection.";
+            var states = agent.States(CancellationToken.None).GetAsyncEnumerator();
+            while (true)
+            {
+                try
+                {
+                    if (!await states.MoveNextAsync())
+                    {
+                        break;
+                    }
+                }
+                catch (Exception error)
+                {
+                    problem = error.Message;
+                    break;
+                }
+                // An error while drawing the state is a fault in the app, not a lost connection.
+                Show(states.Current, null);
+            }
+            await states.DisposeAsync();
+            Show(null, problem);
+            await Task.Delay(TimeSpan.FromSeconds(1));
+        }
+    }
+
+    private void Show(AgentState? state, string? problem)
+    {
+        if (state is null && State is null && problem == ConnectionProblem)
+        {
+            return;
+        }
+        State = state;
+        ConnectionProblem = problem;
+        Changed?.Invoke();
+    }
+
+    public async void Perform(Request? request)
+    {
+        if (request is not null)
+        {
+            await Send(request);
+        }
+    }
+
+    public void UpdateFirmware(string hub)
+    {
+        if (!Updating.Contains(hub))
+        {
+            Perform(new UpdateRequest(hub, null));
+        }
+    }
+
+    public async void ImportImage(string file)
+    {
+        if (Importing is not null)
+        {
+            return;
+        }
+        Importing = new Importing(Path.GetFileName(file), new FileInfo(file).Length);
+        Changed?.Invoke();
+        var progress = new Progress<long>(sent =>
+        {
+            if (Importing is { } importing)
+            {
+                importing.Sent = sent;
+                Changed?.Invoke();
+            }
+        });
+        try
+        {
+            await Task.Run(() => agent.Import(file, ((IProgress<long>)progress).Report));
+        }
+        catch (Exception error)
+        {
+            Report(error);
+        }
+        Importing = null;
+        Changed?.Invoke();
+    }
+
+    public Task<List<CatalogModel>> Catalog() => agent.Catalog();
+
+    public Task<List<Release>> Releases(string model) => agent.Releases(model);
+
+    /// Returns null after showing the error.
+    public async Task<List<Planned>?> Plan(List<Selection> hubs)
+    {
+        try
+        {
+            return await agent.Plan(hubs);
+        }
+        catch (Exception error)
+        {
+            Report(error);
+            return null;
+        }
+    }
+
+    public async Task SaveReport(string file)
+    {
+        try
+        {
+            await File.WriteAllTextAsync(file, await agent.Report());
+        }
+        catch (Exception error)
+        {
+            Report(error);
+        }
+    }
+
+    public async Task<bool> Send(Request request)
+    {
+        try
+        {
+            await agent.Send(request);
+            return true;
+        }
+        catch (Exception error)
+        {
+            Report(error);
+            return false;
+        }
+    }
+
+    public void Report(Exception error) =>
+        _ = Alert(error is NothingToRestoreException ? "Nothing to Restore" : "Action Failed", error.Message);
+}
+
+public sealed class Importing(string name, long bytes)
+{
+    public string Name { get; } = name;
+    public long Bytes { get; } = bytes;
+    public long Sent { get; set; }
+
+    public double Fraction => Bytes > 0 ? (double)Sent / Bytes : 0;
+}

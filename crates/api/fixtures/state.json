@@ -630,6 +630,15 @@
       }
     ]
   },
+  "restore_settings": {
+    "shutdown_macs": false,
+    "advance_setup": true,
+    "setup": {
+      "language": "en-AU",
+      "locale": "en_AU",
+      "enroll": true
+    }
+  },
   "supervision": {
     "name": "Iasis on bench",
     "certificate": "MIIBszCCAVmgAwIBAgIIb3Vy",

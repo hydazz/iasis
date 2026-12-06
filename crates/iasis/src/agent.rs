@@ -14,8 +14,8 @@ use std::{
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine;
 use iasis_api::{
-    AfterErase, Diagnostics, FirmwareUpdate, HubView, JobRecord, Operation, Planned, Reply,
-    Request, Selection, SetupOptions, State, Target,
+    Diagnostics, FirmwareUpdate, HubView, JobRecord, Operation, Planned, Reply, Request,
+    RestoreOptions, Selection, SetupOptions, State, StepKind, Target,
 };
 use iasis_protocol::{CommandResult, Port, PortAction, RestoreSelection};
 use nusb::DeviceInfo;
@@ -44,6 +44,9 @@ const RETRY: Duration = Duration::from_secs(2);
 const PREREQUISITES: Duration = Duration::from_secs(5);
 /// Each 512-byte UF2 block carries 256 bytes of the 2 MB flash image.
 const UF2_BYTES: u64 = 4 << 20;
+/// A Restore hold can't offer the release choice the apps show, so it restores from a signed
+/// local image when there is one. This isn't a restore setting.
+const HOLD_PREFERS_LATEST: bool = false;
 
 pub struct Options {
     pub serial: Option<u64>,
@@ -114,6 +117,7 @@ impl Attendance {
 pub struct Agent {
     home: Home,
     sharing: crate::sharing::Sharing,
+    restore_settings: crate::restore_settings::Settings,
     supervision: Arc<crate::supervision::Supervision>,
     store: Store,
     models: Arc<Models>,
@@ -484,6 +488,9 @@ impl Agent {
                 home.state.join("usb-sharing.json"),
                 changes.clone(),
             ),
+            restore_settings: crate::restore_settings::Settings::open(
+                home.state.join("restore-settings.json"),
+            ),
             inventory: Inventory::follow(changes.clone())?,
             changes,
             home,
@@ -499,6 +506,7 @@ impl Agent {
             .map(|serial| format!("{serial:016x}"))
             .collect();
         let hubs = self.hubs.lock().unwrap();
+        let restore_settings = self.restore_settings.get();
         State {
             version: env!("CARGO_PKG_VERSION").into(),
             updating_hubs,
@@ -518,6 +526,13 @@ impl Agent {
                                     required: false,
                                 });
                             view.notice = notice.or(view.notice);
+                            if !restore_settings.setup.enroll {
+                                for port in &mut view.ports {
+                                    if let Some(left) = &mut port.advance_setup {
+                                        left.retain(|step| *step != StepKind::RequestEnrollment);
+                                    }
+                                }
+                            }
                             view
                         }
                         None => {
@@ -548,6 +563,7 @@ impl Agent {
                 .snapshot(|id| (self.models.name(id, &self.store), self.models.serial(id))),
             images: self.store.snapshot(),
             sharing: self.sharing.state(),
+            restore_settings,
             supervision: self.supervision.state(),
             missing: crate::native::mux::missing().into_iter().collect(),
         }
@@ -936,15 +952,12 @@ impl Agent {
             &job::Ask {
                 operation: Operation::Revive,
                 latest,
-                after: AfterErase::default(),
+                after: job::AfterErase::default(),
             },
         )
     }
 
-    fn restore(&self, ecids: &[u64], latest: bool, after: AfterErase) -> Result<Vec<u64>> {
-        if let Some(setup) = &after.setup {
-            crate::post_restore::validate(setup)?;
-        }
+    fn restore(&self, ecids: &[u64], latest: bool, after: job::AfterErase) -> Result<Vec<u64>> {
         let hubs: Vec<_> = self.hubs.lock().unwrap().values().cloned().collect();
         // An identity probe can interrupt a native worker. Hold the reservation lock until
         // all the jobs have been admitted.
@@ -1093,7 +1106,7 @@ impl Agent {
             Request::Restore {
                 ecids,
                 latest,
-                after,
+                options,
             } => {
                 let parsed = ecids
                     .iter()
@@ -1107,13 +1120,18 @@ impl Agent {
                         Ok(ecid)
                     })
                     .collect::<Result<Vec<_>>>();
-                return job_reply(parsed.and_then(|ids| self.restore(&ids, latest, after)));
+                let after = self.restore_settings.after_erase(&options);
+                return job_reply(parsed.and_then(|ids| self.restore(&ids, latest, after?)));
             }
             Request::Revive { hubs, latest } => return job_reply(self.revive(&hubs, latest)),
             Request::Dfu { hubs } => self.signal(&hubs, PortAction::Dfu),
             Request::Reboot { hubs } => self.signal(&hubs, PortAction::Reboot),
             Request::AdvanceSetup { hubs, setup } => {
-                return job_reply(self.advance_setup(&hubs, &setup));
+                return job_reply(
+                    self.restore_settings
+                        .setup(&setup)
+                        .and_then(|setup| self.advance_setup(&hubs, &setup)),
+                );
             }
             Request::Power { hub, port, on } => self.command(
                 &hub,
@@ -1161,6 +1179,7 @@ impl Agent {
             }
             Request::Remove { image } => self.store.remove(&image),
             Request::Sharing { enabled } => self.sharing.configure(enabled),
+            Request::RestoreSettings(options) => self.restore_settings.change(&options),
             Request::ImportSupervision { pkcs12, password } => {
                 let password = SecretString::from(password);
                 base64::engine::general_purpose::STANDARD
@@ -1194,7 +1213,8 @@ impl Agent {
         }
     }
 
-    /// Serve button requests for the lifetime of this hub session.
+    /// Serve button requests for the lifetime of this hub session. A Restore hold uses the
+    /// restore settings like any request without overrides.
     fn attend(&self, device: &DeviceInfo, hub: &Arc<Attendance>) -> Result<()> {
         let opened = Hub::open(device).context(
             "Couldn't open the hub's management interface. Check for another running agent.",
@@ -1231,9 +1251,11 @@ impl Agent {
                 {
                     last_confirmed = Some(selection.request);
                     let result = self
-                        .home
-                        .button_after_erase()
-                        .and_then(|after| self.restore(&selection.ecids, false, after));
+                        .restore_settings
+                        .after_erase(&RestoreOptions::default())
+                        .and_then(|after| {
+                            self.restore(&selection.ecids, HOLD_PREFERS_LATEST, after)
+                        });
                     match result {
                         Ok(ids) if ids.is_empty() => {
                             *hub.notice.lock().unwrap() = Some("Nothing to restore".into())
@@ -1516,18 +1538,63 @@ mod access {
         unistd::{getegid, geteuid},
     };
 
-    const ACTION: &str = "tools.iasis.control";
+    const CONTROL: &str = "tools.iasis.control";
+    const SUPERVISION: &str = "tools.iasis.supervision";
 
-    pub(super) fn admit(stream: &UnixStream) -> Result<(), String> {
-        let peer = getsockopt(stream, sockopt::PeerCredentials)
+    /// A connected client, as polkit identifies it.
+    pub(super) struct Peer {
+        pid: i32,
+        uid: u32,
+        /// Pairs with the PID to distinguish a reused process ID.
+        start: Option<u64>,
+    }
+
+    pub(super) fn admit(stream: &UnixStream) -> Result<Peer, String> {
+        let credentials = getsockopt(stream, sockopt::PeerCredentials)
             .map_err(|error| format!("reading the client's credentials: {error}"))?;
         let groups =
             groups(stream).map_err(|error| format!("reading the client's groups: {error}"))?;
+        let peer = Peer {
+            pid: credentials.pid(),
+            uid: credentials.uid(),
+            start: start_time(credentials.pid()),
+        };
         let agent = (geteuid().as_raw(), getegid().as_raw());
-        if member(peer.uid(), &groups, agent) || at_the_computer(peer.pid(), peer.uid()) {
-            Ok(())
+        if member(peer.uid, &groups, agent) || peer.allowed(CONTROL, false) {
+            Ok(peer)
         } else {
             Err("Iasis serves the person signed in at this computer and the iasis group".into())
+        }
+    }
+
+    impl Peer {
+        /// Exporting or replacing the supervision identity needs an administrator's approval,
+        /// whoever may restore devices. polkit asks for it in the client's session.
+        pub(super) fn approve_supervision(&self) -> Result<(), String> {
+            if self.uid == 0 || self.uid == geteuid().as_raw() || self.allowed(SUPERVISION, true) {
+                Ok(())
+            } else {
+                Err(
+                    "Exporting or replacing the supervision identity needs an administrator's \
+                     approval. Where no approval prompt appears, as over SSH, run iasis with sudo."
+                        .into(),
+                )
+            }
+        }
+
+        fn allowed(&self, action: &str, ask: bool) -> bool {
+            let Some(start) = self.start else {
+                return false;
+            };
+            Command::new("pkcheck")
+                .args(["--action-id", action, "--process"])
+                .arg(format!("{},{start},{}", self.pid, self.uid))
+                .args(ask.then_some("--allow-user-interaction"))
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success())
         }
     }
 
@@ -1563,22 +1630,6 @@ mod access {
         }
     }
 
-    /// Check polkit without opening an authentication prompt.
-    fn at_the_computer(pid: i32, uid: u32) -> bool {
-        let Some(start) = start_time(pid) else {
-            return false;
-        };
-        Command::new("pkcheck")
-            .args(["--action-id", ACTION, "--process"])
-            .arg(format!("{pid},{start},{uid}"))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
-    }
-
-    /// Pair start time with PID to distinguish a reused process ID.
     fn start_time(pid: i32) -> Option<u64> {
         let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
         parse_start_time(&stat)
@@ -1622,6 +1673,7 @@ mod socket {
         fs,
         io::{BufRead, BufReader, Read, Write},
         net::Shutdown,
+        path::PathBuf,
     };
 
     #[cfg(unix)]
@@ -1629,15 +1681,40 @@ mod socket {
     #[cfg(windows)]
     use uds_windows::{UnixListener, UnixStream};
 
+    #[derive(Clone, Copy)]
+    enum Clients {
+        /// Everyone the agent serves.
+        All,
+        /// Elevated administrators. On Windows, only they may export or replace the
+        /// supervision identity.
+        #[cfg(windows)]
+        Administrators,
+    }
+
     /// On Linux, authorise the peer after accepting the connection. macOS and Windows
     /// restrict the socket itself.
     pub fn serve(agent: Arc<Agent>) -> Result<()> {
-        let path = agent.home.socket();
         vacant(&agent.home)?;
+        listen(&agent, agent.home.socket(), Clients::All)?;
+        #[cfg(windows)]
+        listen(
+            &agent,
+            agent.home.administrators_socket(),
+            Clients::Administrators,
+        )?;
+        Ok(())
+    }
+
+    fn listen(agent: &Arc<Agent>, path: PathBuf, clients: Clients) -> Result<()> {
         fs::remove_file(&path).ok();
         let listener = UnixListener::bind(&path)
             .with_context(|| format!("listening on {}", path.display()))?;
-        crate::permissions::open_to_clients(&path)?;
+        match clients {
+            Clients::All => crate::permissions::open_to_clients(&path)?,
+            #[cfg(windows)]
+            Clients::Administrators => crate::permissions::open_to_administrators(&path)?,
+        }
+        let agent = agent.clone();
         thread::Builder::new()
             .name("socket".into())
             .spawn(move || {
@@ -1645,21 +1722,54 @@ mod socket {
                     let agent = agent.clone();
                     thread::spawn(move || {
                         #[cfg(target_os = "linux")]
-                        if let Err(refusal) = access::admit(&stream) {
-                            let mut stream = stream;
-                            let _ = send(&mut stream, &Reply::Error(refusal));
-                            return;
-                        }
-                        let _ = converse(
-                            stream,
-                            &agent.changes,
-                            |request, payload| agent.handle(request, payload),
-                            || agent.state(),
-                        );
+                        let peer = match access::admit(&stream) {
+                            Ok(peer) => peer,
+                            Err(refusal) => {
+                                let mut stream = stream;
+                                let _ = send(&mut stream, &Reply::Error(refusal));
+                                return;
+                            }
+                        };
+                        // Restoring devices doesn't let a client export or replace the
+                        // supervision identity.
+                        let handle = |request: Request, payload: &mut dyn Read| {
+                            if matches!(
+                                request,
+                                Request::ImportSupervision { .. }
+                                    | Request::ExportSupervision { .. }
+                            ) {
+                                #[cfg(target_os = "linux")]
+                                let approval = peer.approve_supervision();
+                                #[cfg(windows)]
+                                let approval = clients.approve_supervision();
+                                // The identity belongs to the signed-in user the agent runs as,
+                                // and only they can reach its socket.
+                                #[cfg(target_os = "macos")]
+                                let approval: Result<(), String> = Ok(());
+                                if let Err(refusal) = approval {
+                                    return Reply::Error(refusal);
+                                }
+                            }
+                            agent.handle(request, payload)
+                        };
+                        let _ = converse(stream, &agent.changes, handle, || agent.state());
                     });
                 }
             })?;
         Ok(())
+    }
+
+    #[cfg(windows)]
+    impl Clients {
+        fn approve_supervision(self) -> Result<(), String> {
+            match self {
+                Self::Administrators => Ok(()),
+                Self::All => Err("Exporting or replacing the supervision identity needs an \
+                                  administrator. Run iasis supervision in a terminal opened as \
+                                  administrator."
+                    .into()),
+            }
+        }
     }
 
     /// Fail if another agent serves this home.
@@ -1759,6 +1869,14 @@ mod socket {
         /// Connect to the local service and report platform-specific startup instructions on
         /// failure.
         pub fn connect(home: &Home) -> Result<Self> {
+            // Only an elevated administrator gets through, and may then also export or
+            // replace the supervision identity.
+            #[cfg(windows)]
+            if let Ok(stream) = UnixStream::connect(home.administrators_socket()) {
+                return Ok(Self {
+                    reader: BufReader::new(stream),
+                });
+            }
             let path = home.socket();
             match UnixStream::connect(&path) {
                 Ok(stream) => Ok(Self {

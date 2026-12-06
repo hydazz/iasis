@@ -1,6 +1,6 @@
 [package]
 name = "iasis"
-description = "Host tools for the Iasis restore hub"
+description = "App and host tools for the Iasis restore hub"
 homepage = "https://github.com/hydazz/iasis"
 default-run = "iasis"
 version.workspace = true
@@ -67,6 +67,7 @@ pktkit = { version = "0.1.12", features = ["dhcp", "l2adapter", "slirp"] }
 core-foundation = "0.10"
 io-kit-sys = "0.5"
 oslog = { version = "0.2", default-features = false }
+sys-locale = "0.3.2"
 system-configuration = "0.8"
 
 [target.'cfg(windows)'.dependencies]
@@ -77,12 +78,14 @@ windows-sys = { version = "0.101", features = [
   "Win32_Devices_DeviceAndDriverInstallation",
   "Win32_Devices_Properties",
   "Win32_Foundation",
+  "Win32_Globalization",
   "Win32_Security",
   "Win32_Security_Authorization",
   "Win32_System_EventLog",
   "Win32_System_IO",
   "Win32_System_Ioctl",
   "Win32_System_SystemInformation",
+  "Win32_System_SystemServices",
   "Win32_System_Threading",
 ] }
 
@@ -93,7 +96,7 @@ cc = "1.12"
 maintainer = "hydazz <hydazz@users.noreply.github.com>"
 copyright = "hydazz"
 license-file = ["../../LICENSE", "0"]
-extended-description = "Control Iasis USB-C hubs and restore attached Apple devices from the command line. Includes the iasisd system service."
+extended-description = "Control Iasis USB-C hubs and restore attached Apple devices from the Iasis app or the command line. Includes the iasisd system service."
 section = "utils"
 depends = "$auto, udev, usbmuxd, systemd | systemd-standalone-sysusers | systemd-sysusers"
 recommends = "polkitd"
@@ -106,5 +109,10 @@ assets = [
   { source = "debian/70-iasis.rules", dest = "usr/lib/udev/rules.d/", mode = "644" },
   { source = "debian/tools.iasis.policy", dest = "usr/share/polkit-1/actions/", mode = "644" },
   { source = "debian/tools.iasis.rules", dest = "usr/share/polkit-1/rules.d/", mode = "644" },
+  { source = "target/release/iasis-desktop", dest = "usr/bin/", mode = "755" },
+  { source = "../../apps/linux/data/tools.iasis.desktop", dest = "usr/share/applications/", mode = "644" },
+  { source = "../../apps/linux/data/tools.iasis.metainfo.xml", dest = "usr/share/metainfo/", mode = "644" },
+  { source = "../../apps/linux/data/icons/hicolor/scalable/apps/tools.iasis.svg", dest = "usr/share/icons/hicolor/scalable/apps/", mode = "644" },
+  { source = "../../apps/linux/data/icons/hicolor/symbolic/apps/*.svg", dest = "usr/share/icons/hicolor/symbolic/apps/", mode = "644" },
   { source = "NOTICES.txt", dest = "usr/share/doc/iasis/", mode = "644" },
 ]

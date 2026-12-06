@@ -7,7 +7,7 @@ struct DeviceActionButtons: View {
     var body: some View {
         let ids = contextSelection ?? browser?.selection ?? []
         let devices = browser?.devices(in: ids) ?? []
-        let actions = browser?.model.actions(for: devices) ?? DeviceActions()
+        let actions = DeviceActions(devices)
         let fullMenu = contextSelection == nil
 
         Section {
@@ -36,7 +36,7 @@ struct DeviceActionButtons: View {
             }
             if fullMenu || !actions.advanceSetup.isEmpty {
                 Button("Advance Setup", systemImage: DeviceSymbol.advanceSetup) {
-                    browser?.model.advanceSetup(actions.advanceSetup)
+                    browser?.model.perform(actions.advanceSetup)
                 }
                 .disabled(actions.advanceSetup.isEmpty)
             }
