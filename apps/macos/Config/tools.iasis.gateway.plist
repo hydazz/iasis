@@ -5,10 +5,10 @@
 	<key>BundleProgram</key>
 	<string>Contents/Helpers/iasis-gateway</string>
 	<key>Label</key>
-	<string>com.hydaz.Iasis.network</string>
+	<string>tools.iasis.gateway</string>
 	<key>MachServices</key>
 	<dict>
-		<key>com.hydaz.Iasis.network</key>
+		<key>tools.iasis.gateway</key>
 		<true/>
 	</dict>
 	<key>ProgramArguments</key>
