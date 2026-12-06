@@ -1,24 +1,23 @@
 # Iasis Case
 
-Print the short case for the [mainboard](../boards/iasis/README.md) or the long case for the mainboard and [CM5 carrier](../boards/cm5/README.md). Both sizes have a plain lid and a lid with a screen window.
+The standard case fits the [mainboard](../boards/iasis/README.md). The CM5 case also fits the [carrier](../boards/cm5/README.md). Both take a plain or OLED lid.
 
-| Case                      | Shell Dimensions        | STL Prefix |
-| ------------------------- | ----------------------- | ---------- |
-| Mainboard                 | 136.0 × 105.6 × 18.0 mm | None       |
-| Mainboard and CM5 Carrier | 212.6 × 105.6 × 20.5 mm | `cm5-`     |
+| Case          | Shell Dimensions        | STL Prefix |
+| ------------- | ----------------------- | ---------- |
+| Standard Case | 136.8 × 105.6 × 18.0 mm | None       |
+| CM5 Case      | 213.4 × 105.6 × 20.5 mm | `cm5-`     |
 
 <img src="../renders/case.webp" alt="Mainboard case" width="440">
 
 ## Components
 
-| Part              |       Qty | Specification                                                                  |
-| ----------------- | --------: | ------------------------------------------------------------------------------ |
-| Button-head screw |         4 | M3 × 8 mm, ISO 7380-1                                                          |
-| Hex spacer        |         4 | [Würth 970080321][spacer]. M3 through-threaded, 8 mm long, 5.5 mm across flats |
-| Push-in foot      |         4 | [Heyco G2007][feet]                                                            |
-| Epoxy             | As needed | Bonds the spacers to the lid                                                   |
+| Part              | Standard Case | CM5 Case | Specification               |
+| ----------------- | ------------: | -------: | --------------------------- |
+| Button-head screw |             4 |        7 | M3 × 10 mm, ISO 7380-1      |
+| Brass insert      |             4 |        7 | M3, 4 mm OD × 5 mm, knurled |
+| Push-in foot      |             4 |        4 | [Heyco G2007][feet]         |
 
-For the windowed lid, add:
+### OLED Lid
 
 | Part              |      Qty | Specification                                    |
 | ----------------- | -------: | ------------------------------------------------ |
@@ -26,7 +25,6 @@ For the windowed lid, add:
 | Screen cable      |        1 | [Adafruit 4210][cable], 100 mm STEMMA QT / Qwiic |
 | Double-sided tape | 2 strips | 1.5 × 17 mm each, 0.4 mm thick                   |
 
-[spacer]: https://www.digikey.com/en/products/detail/w%C3%BCrth-elektronik/970080321/6174752
 [feet]: https://www.digikey.com.au/en/products/detail/heyco-products-corporation/G2007/15906710
 [screen]: https://au.mouser.com/en/ProductDetail/Adafruit/938?qs=sGAEpiMZZMuFsBaAIg2w5dcb%2FtPbjOMknrB5waJFvJvpheJHwgsBbw%3D%3D
 [cable]: https://au.mouser.com/en/ProductDetail/485-4210
@@ -41,23 +39,33 @@ mise run //hardware/case:build
 
 STLs are in `build/case/iasis/`. Use the `cm5-` files for the CM5 case.
 
-| Print  | Qty | File                                         |
-| ------ | --: | -------------------------------------------- |
-| Base   |   1 | `base.stl`                                   |
-| Button |   1 | `button.stl`                                 |
-| Lid    |   1 | `lid.stl` (plain) or `lid-oled.stl` (screen) |
+| Print  | Qty | File                                       |
+| ------ | --: | ------------------------------------------ |
+| Base   |   1 | `base.stl`                                 |
+| Button |   1 | `button.stl`                               |
+| Lid    |   1 | `lid.stl` (plain) or `lid-oled.stl` (OLED) |
+
+These settings work well with PLA.
+
+| Setting                           | Value   |
+| --------------------------------- | ------- |
+| Outer wall speed                  | 60 mm/s |
+| Slow down outer walls for cooling | Off     |
+| Layer time for cooling slowdown   | 30 s    |
+| Auxiliary fan                     | Off     |
+| Seam position                     | Back    |
 
 A light-coloured lid lets the port lights show through. For a dual-colour lid, import the lid and matching `-markings.stl` as one object and assign the inlays a second colour.
 
 ## Assemble
 
-1. Epoxy a spacer into each hex socket in the lid. Seat all 4 fully and let the epoxy cure.
-2. If fitting the screen, place a strip of tape on each side of the glass face, outside the active area. With the lid face down, lower the screen glass-first onto the 4 pads. Point the flex cable toward the row of USB-C ports and align the 2 corner holes with the lid pins.
-3. For the short case, seat the mainboard on the base pegs. For the long case, follow [CM5 Assembly](#cm5-assembly).
-4. Place the button on the switch, skirt down. If fitting the screen, connect either STEMMA QT socket to the mainboard's display connector.
-5. Lower the lid straight over the board. Hold the case together, turn it over and screw the base to the spacers. Push the feet into the base.
+1. Heat-set the brass inserts flush with the post faces.
+2. For an OLED lid, place one tape strip on each side of the glass face, outside the active area. Seat the screen glass-down on the four pads, flex toward the USB-C ports and corner holes over the lid pins.
+3. Seat the mainboard on the standard case standoffs. For the CM5 case, follow [CM5 Assembly](#cm5-assembly).
+4. Fit the button skirt-down on the switch. If fitted, connect either OLED STEMMA QT socket to the mainboard's display connector.
+5. Fit the lid and hold it against the base while turning the case over. Fasten through the base and board into the inserts, then fit the feet.
 
-Open the case lid-down to keep the button in place. BOOTSEL and RESET are under the lid.
+Open the case lid-down to keep the button in place. BOOTSEL, RESET and the CM5 carrier's RPIBOOT button are under the lid.
 
 ### CM5 Assembly
 
@@ -68,9 +76,9 @@ Open the case lid-down to keep the button in place. BOOTSEL and RESET are under 
 
 Disconnect power before fitting or removing the carrier.
 
-1. Fit the heatsink screws from below. With its spacers fitted, check the thermal pad touches the module.
-2. If fitting the RTC battery, stick it in the base recess. Route the lead along the channel and pass the plug between the boards before joining them.
-3. Align the rear edges, mate the side connector and seat both boards on the pegs. Keep the battery wires side by side in the gap.
+1. Fit the heatsink screws from below with the spacers in place. Check thermal pad contact.
+2. For RTC backup, stick the battery in the base recess. Route the lead in the channel and pass the plug between the boards before mating them.
+3. Align the rear edges, mate the side connector and seat both boards on the standoffs. Keep the battery wires side by side in the gap.
 4. If using the battery, plug it into J104 and [enable RTC charging](../boards/cm5/README.md#rtc-battery).
 
 To remove the battery, unplug J104 and separate the boards before passing the plug back through the gap.
