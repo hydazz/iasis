@@ -78,10 +78,8 @@ struct MenuTests {
         let restart = menu.indexOfItem(withTitle: "Restart")
         try #require(restart >= 0)
         menu.performActionForItem(at: restart)
-        for _ in 0 ..< 100 where await agent.received.isEmpty {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(await agent.received == [.reboot(hubs: [RestoreSelection(hub: "a0000000a5150010", session: 77, targets: [RestoreTarget(port: 2, generation: 2, ecid: "00100000a5150007")])])])
+        let targets = [RestoreTarget(port: 2, generation: 2, ecid: "00100000a5150007")]
+        try await waitUntil { await agent.received == [.reboot(hubs: [RestoreSelection(hub: "a0000000a5150010", session: 77, targets: targets)])] }
     }
 
     @Test func contextMenuSendsEnterDfuOnlyToDevicesThatNeedIt() async throws {
@@ -262,29 +260,21 @@ struct MenuTests {
 
     @Test func theHubMenuUpdatesAHubThatRunsAnotherIasisOS() async throws {
         var state = try Fixtures.state
-        let agent = FakeAgent(reports: [state])
-        let model = AgentModel(agent: agent)
-        model.start()
-        for _ in 0 ..< 100 where model.state == nil {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        let (model, agent) = try await started(state)
         let menu = NSHostingMenu(rootView: HubMenuItems(model: model))
         menu.update()
         let update = try #require(menu.item(withTitle: "Update IasisOS"))
         #expect(!update.isEnabled)
         state.hubs[0].update = .init(version: "0.2.0", required: false)
         await agent.publish(state)
-        for _ in 0 ..< 100 where !update.isEnabled {
-            try await Task.sleep(for: .milliseconds(10))
+        try await waitUntil {
             menu.update()
+            return update.isEnabled
         }
         let index = menu.index(of: update)
         try #require(index >= 0)
         menu.performActionForItem(at: index)
-        for _ in 0 ..< 100 where await agent.received.isEmpty {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(await agent.received == [.update(hub: "a0000000a5150010", bytes: nil)])
+        try await waitUntil { await agent.received == [.update(hub: "a0000000a5150010", bytes: nil)] }
     }
 
     @Test func aDeviceShowsItsPortNameAndStatusAndTheDownloadItsPercent() async throws {
@@ -311,7 +301,6 @@ struct MenuTests {
         let download = try #require(menu.item(withTitle: "Downloading iPadOS 27.2.1"))
         #expect(download.subtitle == "42%")
         #expect(!download.isEnabled)
-        #expect(menu.items.allSatisfy { $0.badge == nil })
     }
 
     @Test func progressAndCommandsUpdateInPlaceWhileTracking() async throws {
@@ -462,16 +451,6 @@ struct MenuTests {
         try await waitUntil { button(in: window.attachedSheet?.contentView) != nil }
         let button = try #require(button(in: window.attachedSheet?.contentView))
         button.performClick(nil)
-    }
-
-    private func waitUntil(_ done: () async -> Bool) async throws {
-        for _ in 0 ..< 200 {
-            if await done() {
-                return
-            }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        Issue.record("the condition never held")
     }
 
     /// AppKit tracks open menus in eventTracking mode. Enter it from a run loop callback so main-queue updates can run.

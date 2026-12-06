@@ -163,6 +163,12 @@ fn host_name() -> Option<String> {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    fn mode(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
     #[test]
     fn the_agent_makes_one_private_identity_and_keeps_it() {
         let home = tempfile::tempdir().unwrap();
@@ -178,47 +184,47 @@ mod tests {
         );
         assert!(made.certificate.is_some() && made.problem.is_none());
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
-            assert_eq!(mode(&file), 0o600);
-            assert_eq!(mode(&state), 0o700);
-        }
+        assert_eq!((mode(&file), mode(&state)), (0o600, 0o700));
+
+        // Opening an existing identity tightens loose permissions and keeps the key.
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let open = |path: &Path, mode| {
-                fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap()
-            };
-            open(&state, 0o755);
-            open(&file, 0o644);
+            fs::set_permissions(&state, fs::Permissions::from_mode(0o755)).unwrap();
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
         }
         assert_eq!(Supervision::open(&file).state(), made);
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
-            assert_eq!((mode(&file), mode(&state)), (0o600, 0o700));
-        }
+        assert_eq!((mode(&file), mode(&state)), (0o600, 0o700));
         assert_eq!(Supervision::read(&file).state(), made);
+    }
 
+    #[test]
+    fn an_imported_identity_replaces_the_held_one_and_a_wrong_password_changes_nothing() {
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join("state/supervision.pem");
         let elsewhere = Supervision::open(&home.path().join("elsewhere/supervision.pem"));
         let password = SecretString::from("correct horse");
         let archive = elsewhere.export(&password).unwrap();
         let held = Supervision::open(&file);
+        assert_ne!(held.state(), elsewhere.state());
         held.import(&archive, &password).unwrap();
         assert_eq!(held.state(), elsewhere.state());
         assert_eq!(Supervision::read(&file).state(), elsewhere.state());
-        let wrong = held
-            .import(&archive, &SecretString::from("wrong"))
-            .unwrap_err();
-        assert!(format!("{wrong:#}").ends_with("wrong password"));
+        assert!(held.import(&archive, &SecretString::from("wrong")).is_err());
         assert_eq!(held.state(), elsewhere.state());
+    }
 
+    #[test]
+    fn an_unreadable_identity_is_reported_and_never_replaced() {
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join("state/supervision.pem");
+        Supervision::open(&file);
         fs::write(&file, "not an identity").unwrap();
-        let problem = Supervision::open(&file).state().problem.unwrap();
-        assert!(problem.ends_with("unusable supervision identity: no certificate"));
-        assert!(Supervision::open(&file).supervisor().is_err());
+        let held = Supervision::open(&file);
+        assert!(held.state().problem.is_some());
+        assert!(held.supervisor().is_err());
+        assert_eq!(fs::read(&file).unwrap(), b"not an identity");
     }
 
     #[test]

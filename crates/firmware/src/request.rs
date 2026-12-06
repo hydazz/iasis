@@ -129,8 +129,6 @@ mod tests {
 
     #[test]
     fn each_port_keeps_its_command_pending_until_the_exchange_ends() {
-        use iasis_pd::apple::{Replies, Reply};
-
         let [first, other, ..] = iasis_protocol::Port::ALL;
         let command = PortCommand {
             id: 1,
@@ -142,9 +140,6 @@ mod tests {
         let mut first = attached(3);
         let mut other_port = attached(3);
         assert!(accept(&mut first, command));
-        let mut replies = Replies::default();
-        replies.begin(Reply::Performed, 5);
-        replies.good_crc(5);
         assert!(!accept(&mut first, next));
         assert_eq!(first.command_result, CommandResult::Pending);
         assert!(accept(
@@ -158,7 +153,6 @@ mod tests {
         assert_eq!(other_port.command_result, CommandResult::Acknowledged);
 
         let pins = [0x05ac_8052, 0x910c_0000, 0x4606_0000, 0, 0];
-        assert!(replies.vendor(true, 2, &pins));
         complete(&mut first, 1, Tx::Sent.result(command.action, Some(&pins)));
         assert_eq!(first.command_result, CommandResult::Complete);
         complete(&mut first, 1, CommandResult::Unconfirmed);

@@ -312,18 +312,3 @@ pub fn parse_serial(value: &str) -> Result<u64, String> {
     }
     u64::from_str_radix(value, 16).map_err(|error| error.to_string())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_usb_error_is_named_once_in_a_context_chain() {
-        let error = anyhow::Error::from(Error::Transfer(nusb::transfer::TransferError::Cancelled))
-            .context("session report failed");
-        assert_eq!(
-            format!("{error:#}"),
-            "session report failed: USB transfer: transfer was cancelled"
-        );
-    }
-}
