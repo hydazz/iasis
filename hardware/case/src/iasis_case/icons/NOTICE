@@ -1,4 +1,7 @@
-Lucide icons: activity, laptop-minimal, plug, rotate-ccw, usb, square-terminal.
-Source: https://github.com/lucide-icons/lucide/tree/c29c276f16590cf017126671535ad8c792be64d8
-Licence and upstream copyright notices: LICENSE.
-SVG strokes are expanded to printable filled profiles by artwork.py.
+Lucide Icons and Contributors
+https://github.com/lucide-icons/lucide/tree/c29c276f16590cf017126671535ad8c792be64d8
+
+The case uses activity, laptop-minimal, plug, rotate-ccw, usb and square-terminal.
+artwork.py expands the SVG strokes into printable profiles.
+
+ISC and upstream copyright notices in LICENSE.
