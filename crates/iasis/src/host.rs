@@ -887,22 +887,31 @@ impl Shared {
 
     /// Wait for a newer revision, a lost link or the deadline.
     fn changed_after(&self, revision: u32, deadline: Instant) {
+        self.wait_until(
+            |status| matches!(status.revision.wrapping_sub(revision), 1..0x8000_0000),
+            deadline,
+        );
+    }
+
+    fn wait_until(&self, ready: impl Fn(&Status) -> bool, deadline: Instant) -> bool {
         let mut seen = self.changes.count();
         while self.alive.load(Ordering::Relaxed) {
-            let newer = self
+            let done = self
                 .view
                 .lock()
                 .unwrap()
                 .sample
                 .as_ref()
-                .is_some_and(|(status, _)| {
-                    matches!(status.revision.wrapping_sub(revision), 1..0x8000_0000)
-                });
-            if newer || Instant::now() >= deadline {
-                return;
+                .is_some_and(|(status, _)| ready(status));
+            if done {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                break;
             }
             seen = self.changes.wait(seen, Some(deadline));
         }
+        false
     }
 
     /// Accept probe results only for the same enumeration. Return whether an unidentified
@@ -1162,6 +1171,21 @@ impl Link {
     /// Wait for the next hub revision or return when the session ends or the deadline passes.
     pub fn changed_after(&self, revision: u32, deadline: Instant) {
         self.shared.changed_after(revision, deadline);
+    }
+
+    // A settings write can be acknowledged before the next status reaches the agent.
+    pub fn wait_for_setting(
+        &self,
+        shown: impl Fn(&iasis_protocol::Settings) -> bool,
+    ) -> Result<()> {
+        let deadline = Instant::now() + HEALTH + COALESCE;
+        if !self
+            .shared
+            .wait_until(|status| shown(&status.settings), deadline)
+        {
+            bail!("The hub accepted the change but did not report the new setting");
+        }
+        Ok(())
     }
 
     pub fn hub(&self) -> &Hub {

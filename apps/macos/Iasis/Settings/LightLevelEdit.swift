@@ -1,4 +1,4 @@
-/// Keep the submitted brightness visible until the watch stream catches up.
+/// Show a submitted brightness until the agent has written it.
 struct LightLevelEdit {
     private var dragValue: Double?
     private(set) var submitted: Int?
