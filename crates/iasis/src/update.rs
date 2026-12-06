@@ -8,6 +8,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
+use iasis_api::FirmwareUpdate;
 use iasis_protocol::Build;
 use nusb::DeviceInfo;
 use picoboot::{Picoboot, RebootType, UF2_RP2350_ARM_S_FAMILY_ID};
@@ -35,19 +36,70 @@ pub fn carried() -> Option<Build> {
     *CARRIED.get_or_init(|| Image::parse(bundled()?).ok()?.build())
 }
 
-/// Display the release and abbreviated build ID, e.g. `0.1.0+cb5e300e`.
+/// The bundled IasisOS comes from the same release as the agent.
+fn release() -> [u16; 3] {
+    [
+        env!("CARGO_PKG_VERSION_MAJOR"),
+        env!("CARGO_PKG_VERSION_MINOR"),
+        env!("CARGO_PKG_VERSION_PATCH"),
+    ]
+    .map(|part| part.parse().expect("a numeric release"))
+}
+
+fn release_text([major, minor, patch]: [u16; 3]) -> String {
+    format!("{major}.{minor}.{patch}")
+}
+
 pub fn describe(firmware: [u16; 3], build: &Build) -> String {
-    let [major, minor, patch] = firmware;
-    format!("{major}.{minor}.{patch}+{build}")
+    format!("{}+{build}", release_text(firmware))
 }
 
-pub fn carried_text(build: &Build) -> String {
-    format!("{}+{build}", env!("CARGO_PKG_VERSION"))
+/// Installed version and optional install offer for the desktop clients.
+pub fn offer(
+    firmware: [u16; 3],
+    build: &Build,
+    required: bool,
+) -> (String, Option<FirmwareUpdate>) {
+    compare(
+        firmware,
+        build,
+        carried().map(|carried| (release(), carried)),
+        required,
+    )
 }
 
-/// This agent's version and its bundled firmware's, for the log and reports.
+// A protocol mismatch can require a downgrade. Same-release rebuilds need a build ID
+// so the installed and offered versions are distinguishable.
+fn compare(
+    firmware: [u16; 3],
+    build: &Build,
+    bundled: Option<([u16; 3], Build)>,
+    required: bool,
+) -> (String, Option<FirmwareUpdate>) {
+    let Some((release, carried)) = bundled else {
+        return (describe(firmware, build), None);
+    };
+    let rebuilt = firmware == release && *build != carried;
+    let installed = if rebuilt {
+        describe(firmware, build)
+    } else {
+        release_text(firmware)
+    };
+    let offered = (required || rebuilt || release > firmware).then(|| FirmwareUpdate {
+        version: if firmware == release {
+            describe(release, &carried)
+        } else {
+            release_text(release)
+        },
+        required,
+    });
+    (installed, offered)
+}
+
 pub(crate) fn versions() -> String {
-    let firmware = carried().map_or("missing or unreadable".into(), |build| carried_text(&build));
+    let firmware = carried().map_or("missing or unreadable".into(), |build| {
+        describe(release(), &build)
+    });
     format!(
         "Iasis {}, bundled IasisOS {firmware}",
         env!("CARGO_PKG_VERSION")
@@ -391,6 +443,40 @@ mod tests {
         let build = Image::parse(&uf2).unwrap().build().unwrap();
         assert_eq!(build, Build([0xcb; 20]));
         assert_eq!(Image::parse(&application(0)).unwrap().build(), None);
+    }
+
+    #[test]
+    fn the_build_id_shows_only_where_the_release_cannot_tell_images_apart() {
+        let (hub, bundle) = (Build([0xaa; 20]), Build([0xbb; 20]));
+        let bundled = Some(([0, 2, 0], bundle));
+        let shown = |firmware, build: &Build, required| {
+            let (installed, offer) = compare(firmware, build, bundled, required);
+            (
+                installed,
+                offer.map(|offer| (offer.version, offer.required)),
+            )
+        };
+        assert_eq!(shown([0, 2, 0], &bundle, false), ("0.2.0".into(), None));
+        assert_eq!(
+            shown([0, 1, 0], &hub, false),
+            ("0.1.0".into(), Some(("0.2.0".into(), false)))
+        );
+        assert_eq!(
+            shown([0, 2, 0], &hub, false),
+            (
+                "0.2.0+aaaaaaaa".into(),
+                Some(("0.2.0+bbbbbbbb".into(), false))
+            )
+        );
+        assert_eq!(shown([0, 3, 0], &hub, false), ("0.3.0".into(), None));
+        assert_eq!(
+            shown([0, 3, 0], &hub, true),
+            ("0.3.0".into(), Some(("0.2.0".into(), true)))
+        );
+        assert_eq!(
+            compare([0, 2, 0], &hub, None, false),
+            ("0.2.0+aaaaaaaa".into(), None)
+        );
     }
 
     #[test]
