@@ -8,7 +8,6 @@ from build123d import (
     Compound,
     Cylinder,
     Face,
-    Part,
     Pos,
     Rectangle,
     RectangleRounded,
@@ -271,7 +270,7 @@ def _lid(
     for o in lay.openings:
         _access(r, lay, name, o, part, a.base)
     _usb_lift(r, lay, name, part)
-    _top(r, lay, name, part, floor)
+    _top(r, lay, name, lid, floor)
     if lid.module is not None:
         _oled(r, a, name, lid, parts)
 
@@ -322,13 +321,13 @@ def _usb_lift(r: Report, lay: case.Layout, name: str, shell: Shape) -> None:
     r.check(not caught, f"{name}: USB mouths clear the lifting shell" + _names(caught))
 
 
-def _top(r: Report, lay: case.Layout, name: str, lid: Part, floor: float) -> None:
+def _top(r: Report, lay: case.Layout, name: str, lid: case.Lid, floor: float) -> None:
     mid = lay.top_inside + case.TOP / 2
     if lay.divider_x is None:
         pitch = (lay.length - 24 + 2) / 7
         r.check(
             all(
-                not lid.is_inside((column * pitch, row, mid))
+                not lid.part.is_inside((column * pitch, row, mid))
                 for column in range(-3, 4)
                 for row in (-38, -33, 12, 18, 24, 30, 36)
             ),
@@ -342,11 +341,13 @@ def _top(r: Report, lay: case.Layout, name: str, lid: Part, floor: float) -> Non
     )
     r.check(
         all(
-            not lid.is_inside((x, y, floor + 0.05)) and lid.is_inside((x, y, floor - 0.05))
+            not lid.part.is_inside((x, y, floor + 0.05))
+            and not lid.markings.is_inside((x, y, floor + 0.05))
+            and lid.part.is_inside((x, y, floor - 0.05))
             for y in (2, -21)
             for x in xs
         ),
-        f"{name}: both lines run the length of the control row",
+        f"{name}: both lines stay recessed across the control row",
     )
 
 
@@ -367,10 +368,18 @@ def _oled(
         not hits and _overlap(lid.part, module) < 0.001,
         f"{name}: screen rests on its pads and clears the board and button" + _names(hits),
     )
+    r.check(
+        all(_overlap(Pos(0, 0, -dz) * module, lid.part) < 0.001 for dz in (0.5, 1.0, 2.0))
+        and all(
+            lid.part.is_inside((lay.display_x + dx, lay.display_y + dy, lay.display_face - 0.5))
+            for dx, dy in case.OLED.locators
+        ),
+        f"{name}: screen drops over both locating pegs",
+    )
     pins = case.display_pins(lay)
     hits = nearby(Compound(pins), [*parts, ("button", a.cap)], case.MIN_GAP)
     r.check(
-        len(pins) == 4
+        len(pins) == 2
         and not hits
         and all(
             pin.is_valid
@@ -380,7 +389,7 @@ def _oled(
             and all(_overlap(Pos(0, 0, -dz) * pin, lid.part) < 0.001 for dz in (0, 1, 2, 3))
             for pin in pins
         ),
-        f"{name}: all four pins seat against the OLED PCB and clear the mainboard" + _names(hits),
+        f"{name}: both pins seat against the OLED PCB and clear the mainboard" + _names(hits),
     )
 
 
