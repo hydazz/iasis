@@ -27,12 +27,13 @@ pub(crate) struct Host<'a> {
 
 pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
     let restore = status.gesture_mask(iasis_protocol::Gesture::Restore);
+    let (firmware, update) = crate::update::offer(info.firmware, &info.build, false);
     HubView {
         serial: format!("{serial:016x}"),
         name: status.settings.name.as_str().to_owned(),
         session: status.host.map(|host| host.id),
-        firmware: crate::update::describe(info.firmware, &info.build),
-        update: None,
+        firmware,
+        update,
         upstream_mbps: None,
         supply: match status.supply {
             iasis_protocol::Supply::Brick => Supply::Brick,
