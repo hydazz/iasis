@@ -37,9 +37,9 @@ impl Home {
         let library = env::home_dir()
             .context("no home directory")?
             .join("Library");
-        let state = library.join("Application Support/com.hydaz.Iasis");
+        let state = library.join("Application Support/tools.iasis");
         Ok(Self {
-            cache: library.join("Caches/com.hydaz.Iasis"),
+            cache: library.join("Caches/tools.iasis"),
             runtime: state.clone(),
             state,
         })

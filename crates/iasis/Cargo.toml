@@ -104,7 +104,7 @@ assets = [
   { source = "target/release/iasisd", dest = "usr/libexec/iasis/", mode = "755" },
   { source = "target/release/iasis-gateway", dest = "usr/libexec/iasis/", mode = "755" },
   { source = "debian/70-iasis.rules", dest = "usr/lib/udev/rules.d/", mode = "644" },
-  { source = "debian/com.hydaz.iasis.policy", dest = "usr/share/polkit-1/actions/", mode = "644" },
-  { source = "debian/com.hydaz.iasis.rules", dest = "usr/share/polkit-1/rules.d/", mode = "644" },
+  { source = "debian/tools.iasis.policy", dest = "usr/share/polkit-1/actions/", mode = "644" },
+  { source = "debian/tools.iasis.rules", dest = "usr/share/polkit-1/rules.d/", mode = "644" },
   { source = "NOTICES.txt", dest = "usr/share/doc/iasis/", mode = "644" },
 ]
