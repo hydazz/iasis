@@ -24,7 +24,7 @@ def show(a: Assembly) -> None:
     pcb = {
         "Components": _coloured(Compound(list(lay.board.parts.values())), "#9a9a9a"),
         "Board": _coloured(lay.board.body, "#1f5e3c"),
-        "Screws and spacers": _coloured(Compound(lay.hardware), "#9a9a9a"),
+        "Screws and inserts": _coloured(Compound(lay.hardware), "#9a9a9a"),
     }
     base = {
         "Body": _coloured(a.base, "#d6d8dc"),

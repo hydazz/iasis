@@ -1,7 +1,7 @@
 """Build the base, lids and button from the KiCad board outline and component positions.
 
-The lid forms the outer walls. Screws pass through the base and board into spacers
-bonded to the lid. Dimensions are in mm in the board coordinate system."""
+The lid forms the outer walls. Screws pass through the base and board into brass inserts in
+the lid's posts. Dimensions are in mm in the board coordinate system."""
 
 import math
 from dataclasses import dataclass, field
@@ -26,10 +26,8 @@ from build123d import (
     Pos,
     Rectangle,
     RectangleRounded,
-    RegularPolygon,
     Rot,
     Sketch,
-    SlotCenterToCenter,
     SlotOverall,
     Text,
     Vector,
@@ -42,13 +40,13 @@ from .artwork import icon
 from .battery import Battery
 from .battery import seat as battery_seat
 from .board import Board, load
-from .side import Pair, pair
+from .side import CARRIER_CORNERS, Pair, pair
 from .side import assemble as side_board
 
-MARK_DEPTH = 0.2
-CAP_GAP = 0.10
-SKIRT_GAP = 0.35
-BASE_GAP = 0.20
+MARK_DEPTH = 0.4
+CAP_GAP = 0.10  # radial clearance in the lid
+SKIRT_GAP = 0.15  # each side of the fixed switch housing
+BASE_GAP = 0.12  # each side of the inset base
 
 CLEARANCE = 0.3  # board edge to the end walls
 END_CLEARANCE = 0.5  # board edge to the port walls, which pass the USB mouths as the shell lifts
@@ -58,12 +56,12 @@ SHOULDER_GAP = 0.05  # minimum fully seated plug shoulder to exterior wall
 HEADROOM = 1.2  # clearance above the tallest part
 MIN_GAP = 0.3  # smallest gap between the case and a part
 
-WALL = 1.2
+WALL = 1.6  # 3 mm of material round the inserts at the carrier's corner holes, 3 mm from its end
 TOP = 1.6
 FLOOR = 2.0
 FLOOR_DEPTH = 3.4  # base top to PCB underside; clears the foot heads
 TOP_CHAMFER = 0.8  # 45 degrees, supported when the lid prints face down
-BASE_CHAMFER = 0.6
+BASE_CHAMFER = 0.12
 SKIRT_CHAMFER = 0.2
 PORT_EDGE_R = 0.5  # outer edge of each USB-C opening
 RAIL_START, RAIL_REACH = 6.0, 2.6  # stiffens the port walls above the openings
@@ -72,24 +70,18 @@ FOOT_HOLE, FOOT_LAND, FOOT_HEAD_D = 4.0, 2.6, 6.4
 FOOT_NECK_MAX, FOOT_HEAD_H = 2.8, 2.0
 
 HOLE_D = 3.2  # M3 board mounting hole
-PCB_T = 1.6  # Rev A measures 1.61 mm including finish
-STANDOFF_D = 6.6  # inside the mounting holes' 7 mm courtyard
-# The spacers set the board-to-lid height. Without them, the posts over the pegs stop the
-# board 0.2 mm higher, so the base can't pass the shell's lower edge.
-PCB_FLOAT = 0.2
-POST_D = 6.6
-LOCATOR_D, LOCATOR_TIP = 2.8, 2.2  # peg tip above the board
-LOCATOR_TAPER = 0.4
-LOCATOR_CLEARANCE = 1.0  # diametral; the post socket never locates the peg
-LOCATOR_END_GAP = 1.2
+PCB_T = 1.6  # finished board thickness
+STANDOFF_FLARE = 1.2  # radial spread and height at a screw standoff's root
+STANDOFF_D = 6.6  # inside the mounting holes' 7 mm underside courtyard
+# Knurled brass insert, M3 × 4 × 5 mm.
+INSERT_D, INSERT_L = 4.0, 5.0
+INSERT_HOLE_D, INSERT_HOLE_DEPTH = 3.6, 7.0
+POST_D = INSERT_HOLE_D + 2 * 3.0
 
-SCREW_D, SCREW_L = 3.0, 8.0  # M3 × 8 ISO 7380-1 button head
+SCREW_D, SCREW_L = 3.0, 10.0  # M3 × 10 ISO 7380-1 button head
 SCREW_HEAD_D, SCREW_HEAD_H = 5.7, 1.65
-SCREW_CLEAR, HEAD_CLEAR = 3.4, 6.4
-HEAD_RECESS = 2.2  # head bearing face above the base underside
-SPACER_H, SPACER_AF = 8.0, 5.5  # M3 female/female through-threaded hex, Würth 970080321
-SOCKET_AF, SOCKET_DEPTH = 6.1, 4.0  # adhesive slip fit on the 5.5 mm hex
-BOSS_AF = 9.2
+SCREW_CLEAR, HEAD_CLEAR = 3.2, 6.4
+HEAD_RECESS = 2.0  # head bearing face above the base underside
 
 PORTS = {
     "J401": ("usb-c", "1"),
@@ -105,9 +97,7 @@ SIDE_PORTS = {
     "S:J401": ("usb-c", "ACCESSORY"),
     "S:J501": ("usb-c", "SERVICE"),
     "S:J601": ("rj45", "ETHERNET"),
-    "S:SW501": ("pin", "RPIBOOT"),
 }
-PIN_D = 1.6
 
 # A seated Apple 240 W plug left 0.60 mm at the 1.32 mm GCT USB4105 recess.
 # Use that measured gap for the 1.08 mm Molex 105450 recess too.
@@ -122,8 +112,8 @@ LIGHTS = ("D1170", "D1171", "D1172", "D1173", "D1174", "D1175")  # status, targe
 LIGHT_PACKAGE = (4.1, 1.7, 2.1)  # OPSCO SK6812SIDE-A-012 B/2, maximum
 BUTTON = "SW1171"
 CAP_D, CAP_FLANGE_D = 10.0, 15.0
-CAP_LIFT, CAP_PROUD = 0.4, 0.2  # the flange meets the lid after CAP_LIFT
-RING_R = 6.05  # outer edge of the ring round the button
+CAP_LIFT, CAP_PROUD = 0.2, 0.2  # the flange meets the lid after CAP_LIFT
+CAP_BORE = CAP_D + 2 * CAP_GAP
 SWITCH_WIDTH, SWITCH_BODY_H = 6.0, 3.8  # PTS645 fixed housing
 SKIRT_DEPTH, SKIRT_WALL = 1.8, 1.3
 BUTTON_TRAVEL = 0.6  # swept volume for the fit check
@@ -175,13 +165,12 @@ class Opening:
     """Wall opening centred at (x, z). y_face is the connector face and y_wall the outside wall."""
 
     ref: str
-    kind: str  # usb-c, rj45 or pin
+    kind: str  # usb-c or rj45
     label: str | None
     x: float
     z: float
     width: float
     height: float
-    radius: float
     y_face: float
     y_wall: float
 
@@ -199,13 +188,10 @@ class Opening:
         return Plane(origin=(self.x, y, self.z), x_dir=(self.inward, 0, 0),
                      z_dir=(0, -self.inward, 0))  # fmt: skip
 
-    def profile(self) -> Sketch:
-        return RectangleRounded(self.width, self.height, self.radius)
-
 
 @dataclass(frozen=True)
 class Fastener:
-    """A screw up through the base and board into a spacer bonded in the lid."""
+    """A screw up through the base and board into a brass insert in a lid post."""
 
     x: float
     y: float
@@ -223,10 +209,10 @@ class Fastener:
         )
         return cast(Part, shank + head)
 
-    def spacer(self, seat: float) -> Part:
-        hexagon = RegularPolygon(SPACER_AF / 2, 6, major_radius=False)
-        body = extrude(Pos(self.x, self.y, seat) * hexagon, amount=SPACER_H)
-        body -= Pos(self.x, self.y, seat - 0.1) * Cylinder(SCREW_D / 2, SPACER_H + 0.2, align=BASE)
+    def insert(self, seat: float) -> Part:
+        """Flush with the post face, which bears on the board top."""
+        body = Pos(self.x, self.y, seat) * Cylinder(INSERT_D / 2, INSERT_L, align=BASE)
+        body -= Pos(self.x, self.y, seat - 0.1) * Cylinder(SCREW_D / 2, INSERT_L + 0.2, align=BASE)
         return cast(Part, body)
 
     @property
@@ -275,10 +261,6 @@ class Layout:
         return self.seat - PCB_T
 
     @property
-    def post_face(self) -> float:
-        return self.seat + PCB_FLOAT
-
-    @property
     def top_out(self) -> float:
         return self.top_inside + TOP
 
@@ -317,28 +299,23 @@ class Layout:
 
     @cached_property
     def fasteners(self) -> tuple[Fastener, ...]:
-        """The outermost holes at each end."""
-        left, right = min(h.X for h in self.holes), max(h.X for h in self.holes)
-        mounts = []
-        for edge in (left, right):
-            end = [h for h in self.holes if abs(h.X - edge) < 1]
-            for h in (min(end, key=lambda h: h.Y), max(end, key=lambda h: h.Y)):
-                mounts.append(Fastener(h.X, h.Y, self.z_bottom + HEAD_RECESS))
-        return tuple(mounts)
-
-    def fastener_at(self, hole: Vector) -> Fastener | None:
-        return next(
-            (f for f in self.fasteners if math.hypot(f.x - hole.X, f.y - hole.Y) < 0.01), None
-        )
-
-    @property
-    def pegs(self) -> list[Vector]:
-        return [h for h in self.holes if self.fastener_at(h) is None]
+        every = [(sx, sy) for sx in (-1, 1) for sy in (-1, 1)]
+        boards = [(self.holes, every)]
+        if self.divider_x is not None:
+            carrier = [h for h in self.holes if h.X < self.divider_x]
+            main = [h for h in self.holes if h.X > self.divider_x]
+            boards = [(carrier, CARRIER_CORNERS), (main, every)]
+        corners = [
+            max(holes, key=lambda h: sx * h.X + sy * h.Y)
+            for holes, signs in boards
+            for sx, sy in signs
+        ]
+        return tuple(Fastener(h.X, h.Y, self.z_bottom + HEAD_RECESS) for h in corners)
 
     @property
     def hardware(self) -> list[Compound]:
         return [
-            Compound([f.screw, f.spacer(self.seat)], label="M3 screw and spacer")
+            Compound([f.screw, f.insert(self.seat)], label="M3 screw and insert")
             for f in self.fasteners
         ]
 
@@ -346,7 +323,7 @@ class Layout:
 @dataclass
 class Lid:
     part: Part
-    markings: Compound  # the recesses as solids for the colour inlay
+    markings: Compound  # flush inlays for the second colour
     module: Part | None  # the screen's envelope
 
 
@@ -408,14 +385,9 @@ def _nose(board: Board, ref: str) -> BoundBox:
 def _port(lay: Layout, ref: str, kind: str, label: str) -> Opening:
     _, y_face, y_wall = _facing(lay, ref)
     nose = _nose(lay.board, ref)
-    if kind == "pin":  # centred on the actuator
-        w = h = PIN_D
-    else:
-        w, h = nose.size.X + 2 * PORT_FIT, nose.size.Z + 2 * PORT_FIT
-    corner = {"usb-c": 1.5, "rj45": 0.5}.get(kind, h / 2)  # pinholes are round
     return Opening(
-        ref, kind, label, nose.center().X, nose.center().Z, w, h, min(h / 2 - 0.01, corner),
-        y_face, y_wall,
+        ref, kind, label, nose.center().X, nose.center().Z,
+        nose.size.X + 2 * PORT_FIT, nose.size.Z + 2 * PORT_FIT, y_face, y_wall,
     )  # fmt: skip
 
 
@@ -444,50 +416,34 @@ def feet(lay: Layout) -> list[Part]:
 
 
 def base(lay: Layout) -> Part:
-    """The plate inside the shell, carrying the board on standoffs and locating pegs."""
+    """The plate inside the shell, carrying the board on standoffs."""
     z0 = lay.z_bottom
     floor_top = lay.split
     plate = Face(lay.cavity.outer_wire().offset_2d(-BASE_GAP))
     body = extrude(Pos(0, 0, z0) * plate, amount=FLOOR)
     body = chamfer(body.edges().group_by(Axis.Z)[0], BASE_CHAMFER)
+    body = chamfer(body.edges().group_by(Axis.Z)[-1], 0.35)
     # The standoffs and screw lands stay inside the board outline and the plate's sliding fit.
-    height = lay.support_z - floor_top + 0.2
+    height = lay.support_z - floor_top
     board_area = extrude(
-        Pos(0, 0, floor_top - 0.2) * Face(lay.board.outline().outer_wire()), amount=height, dir=Z_UP
-    ) & extrude(Pos(0, 0, floor_top - 0.2) * plate, amount=height)
-    supports = [
-        Pos(h.X, h.Y, floor_top - 0.1)
-        * Cylinder(STANDOFF_D / 2, lay.support_z - floor_top + 0.1, align=BASE)
-        for h in lay.holes
-    ]
-    supports += [
-        Pos(f.x, f.y, floor_top - 0.1)
-        * Cylinder(4.5, f.bearing + 0.5 - floor_top + 0.1, align=BASE)
-        for f in lay.fasteners
-    ]
-    body += Compound(supports) & board_area
-    taper_z = lay.seat + LOCATOR_TIP - LOCATOR_TAPER
-    pegs = lay.pegs
-    for h in pegs:
-        peg = Pos(h.X, h.Y, lay.support_z - 0.1) * Cylinder(
-            LOCATOR_D / 2, taper_z - lay.support_z + 0.1, align=BASE
-        )
-        peg += Pos(h.X, h.Y, taper_z) * Cone(
-            LOCATOR_D / 2, LOCATOR_D / 2 - LOCATOR_TAPER, LOCATOR_TAPER, align=BASE
-        )
-        if h != pegs[0]:
-            # Only the first peg fixes both axes. Flats on the others release hole-spacing error.
-            delta = h - pegs[0]
-            along = math.degrees(math.atan2(delta.Y, delta.X))
-            peg &= (
-                Pos(h.X, h.Y, lay.support_z - 0.1)
-                * Rot(Z=along)
-                * Box(LOCATOR_D - 0.4, LOCATOR_D + 1, taper_z - lay.support_z + 1, align=BASE)
+        Pos(0, 0, floor_top) * Face(lay.board.outline().outer_wire()), amount=height, dir=Z_UP
+    ) & extrude(Pos(0, 0, floor_top) * plate, amount=height)
+    supports = []
+    screws = {(f.x, f.y) for f in lay.fasteners}
+    for h in lay.holes:
+        post = Cylinder(STANDOFF_D / 2, height, align=BASE)
+        if (h.X, h.Y) in screws:
+            post += Cone(
+                STANDOFF_D / 2 + STANDOFF_FLARE, STANDOFF_D / 2, STANDOFF_FLARE, align=BASE
             )
-        body += peg
+        supports.append(Pos(h.X, h.Y, floor_top) * post)
+    body += Compound(supports) & board_area
     for x, y in _foot_centres(lay):
         body += Pos(x, y, floor_top - 0.1) * Cylinder(4.1, FOOT_LAND - FLOOR + 0.1, align=BASE)
-        body -= Pos(x, y, z0 - 0.1) * Cylinder(FOOT_HOLE / 2, FOOT_LAND + 0.2, align=BASE)
+        bore = Pos(x, y, z0 - 0.1) * Cylinder(FOOT_HOLE / 2, FOOT_LAND + 0.2, align=BASE)
+        # The tapered entry compresses the rubber head before the straight retaining bore.
+        entry = Pos(x, y, z0) * Cone(FOOT_HOLE / 2 + 0.6, FOOT_HOLE / 2, 0.6, align=BASE)
+        body -= bore + entry
     for f in lay.fasteners:
         body -= _head_cut(lay, f)
     if lay.battery is not None:
@@ -497,17 +453,14 @@ def base(lay: Layout) -> Part:
 
 
 def _head_cut(lay: Layout, f: Fastener) -> Part:
-    """Screw bore with a head recess opening toward the nearest plate edge.
-
-    Two bridge layers close the recess before the round bore so it prints floor down."""
-    side = math.copysign(1, f.x)
-    end = math.copysign(1, f.y) if lay.width / 2 - abs(f.y) < 6 else 0
-    angle = math.degrees(math.atan2(end, side))
-    recess = Pos(f.x + 4 * side, f.y + 4 * end, lay.z_bottom - 0.1) * SlotCenterToCenter(
-        math.hypot(8 * side, 8 * end), HEAD_CLEAR, rotation=angle
+    """Round counterbore with two 0.2 mm bridge layers under the shank bore."""
+    cut = Pos(f.x, f.y, lay.z_bottom - 0.1) * Cylinder(
+        HEAD_CLEAR / 2, f.bearing - lay.z_bottom + 0.1, align=BASE
     )
-    cut = extrude(recess, amount=f.bearing - lay.z_bottom + 0.1)
-    cut += Pos(f.x, f.y, f.bearing - 0.1) * Box(SCREW_CLEAR, HEAD_CLEAR, 0.3, align=BASE)
+    bridge = Cylinder(HEAD_CLEAR / 2, 0.3, align=BASE) & Box(
+        SCREW_CLEAR, HEAD_CLEAR, 0.3, align=BASE
+    )
+    cut += Pos(f.x, f.y, f.bearing - 0.1) * bridge
     cut += Pos(f.x, f.y, f.bearing - 0.1) * Box(SCREW_CLEAR, SCREW_CLEAR, 0.5, align=BASE)
     cut += Pos(f.x, f.y, f.bearing - 0.1) * Cylinder(
         SCREW_CLEAR / 2, lay.seat - f.bearing + 0.2, align=BASE
@@ -533,40 +486,22 @@ def _shell(lay: Layout) -> Part:
 
 
 def _posts(lay: Layout) -> Part:
-    """Spacer bosses at the screws, and posts over the pegs that stop the board PCB_FLOAT above
-    its seat."""
     top_in = lay.top_inside
     outside = extrude(Pos(0, 0, lay.seat) * _outline(lay), amount=top_in - lay.seat + 1)
-    board_edge = extrude(
-        Pos(0, 0, lay.seat) * Face(lay.board.outline().outer_wire()),
-        amount=top_in - lay.seat + 1,
-        dir=Z_UP,
-    )
-    socket = RegularPolygon(SOCKET_AF / 2, 6, major_radius=False)
-    entry = lay.seat + SPACER_H - SOCKET_DEPTH
     posts = []
     for f in lay.fasteners:
-        at = Pos(f.x, f.y, entry)
-        boss = extrude(at * RegularPolygon(BOSS_AF / 2, 6, major_radius=False),
-                       amount=top_in - entry + 0.1)  # fmt: skip
-        boss = cast(Part, boss & outside)
-        posts.append(boss - extrude(Pos(f.x, f.y, entry - 0.1) * socket, amount=SOCKET_DEPTH + 0.1))
-    for h in lay.pegs:
-        post = Pos(h.X, h.Y, lay.post_face) * Cylinder(
-            POST_D / 2, top_in - lay.post_face + 0.1, align=BASE
+        post = Pos(f.x, f.y, lay.seat) * Cylinder(POST_D / 2, top_in - lay.seat + 0.1, align=BASE)
+        hole = Pos(f.x, f.y, lay.seat - 0.1) * Cylinder(
+            INSERT_HOLE_D / 2, INSERT_HOLE_DEPTH + 0.1, align=BASE
         )
-        depth = LOCATOR_TIP - PCB_FLOAT + LOCATOR_END_GAP
-        post -= Pos(h.X, h.Y, lay.post_face - 0.1) * Cylinder(
-            (LOCATOR_D + LOCATOR_CLEARANCE) / 2, depth + 0.1, align=BASE
-        )
-        posts.append(cast(Part, post & board_edge))
+        posts.append(cast(Part, (post & outside) - hole))
     return cast(Part, Compound(posts))
 
 
 def lid(lay: Layout, display: Display | None) -> Lid:
     top_in, top_out = lay.top_inside, lay.top_out
     shell = _shell(lay) + _posts(lay)
-    cuts: list[Part] = [_wall_cut(o) for o in lay.openings if o.kind != "rj45"]
+    cuts: list[Part] = [_usb_cut(o) for o in lay.openings if o.kind == "usb-c"]
     # The Ethernet jack stands taller than the roof, so the lid opens over its footprint
     # from the bottom of its opening up.
     cuts += [
@@ -578,21 +513,17 @@ def lid(lay: Layout, display: Display | None) -> Lid:
     cuts += _top_slots(lay, top_in - 1, TOP + 2, display)
     cuts += _side_intakes(lay)
     sw = lay.board.box(BUTTON).center()
-    cuts.append(Pos(sw.X, sw.Y, top_in - 1) * Cylinder(cap_hole() / 2, TOP + 2, align=BASE))
+    cuts.append(Pos(sw.X, sw.Y, top_in - 1) * Cylinder(CAP_BORE / 2, TOP + 2, align=BASE))
     module = None
     if display:
         window, module = _display(lay, display)
         shell += Compound(_oled_seats(lay))
         cuts.append(window)
-    shell -= Compound(cuts)
+    cuts.extend(extrude(Pos(0, 0, top_out) * line, amount=-MARK_DEPTH) for line in _lines(lay))
     markings = _markings(lay)
-    shell -= markings
+    shell -= Compound([*cuts, markings])
     shell.label = "oled lid" if display else "lid"
     return Lid(cast(Part, shell), markings, module)
-
-
-def cap_hole() -> float:
-    return CAP_D + 2 * CAP_GAP
 
 
 def cap(lay: Layout) -> Part:
@@ -600,7 +531,7 @@ def cap(lay: Layout) -> Part:
     sb = lay.board.box(BUTTON)
     c = sb.center()
     cone = (CAP_FLANGE_D - CAP_D) / 2
-    cone_bottom = lay.top_inside - CAP_LIFT - (CAP_FLANGE_D - cap_hole()) / 2
+    cone_bottom = lay.top_inside - CAP_LIFT - (CAP_FLANGE_D - CAP_BORE) / 2
     flange_bottom = cone_bottom - 1.0
     lower = sb.min.Z + SWITCH_BODY_H - SKIRT_DEPTH
     pocket = SWITCH_WIDTH + 2 * SKIRT_GAP
@@ -681,11 +612,10 @@ def _display(lay: Layout, d: Display) -> tuple[Part, Part]:
     return Pos(0, lay.display_y) * window, Pos(0, lay.display_y) * cast(Part, module)
 
 
-def _wall_cut(o: Opening) -> Part:
+def _usb_cut(o: Opening) -> Part:
     start = o.plane(o.y_wall - o.inward)  # 1 mm outside
-    cut = extrude(start * o.profile(), amount=-(WALL + 2))
-    if o.kind != "usb-c":
-        return cast(Part, cut)
+    profile = RectangleRounded(o.width, o.height, min(o.height / 2 - 0.01, 1.5))
+    cut = extrude(start * profile, amount=-(WALL + 2))
     # Round the opening's outer edge on a slab of wall.
     w, h = o.width + 2 * PORT_EDGE_R + 2, o.height + 2 * PORT_EDGE_R + 2
     slab = extrude(o.plane(o.y_wall) * Rectangle(w, h), amount=-2 * PORT_EDGE_R) - cut
@@ -703,24 +633,22 @@ def _wall_cut(o: Opening) -> Part:
 
 
 def _artwork(lay: Layout) -> list[Sketch]:
-    """Marks for the ports, status light, button, name and the lines across the top."""
+    """Two-colour inlays for the port icons, status mark and wordmark."""
     host, power, first = (lay.board.box(ref).center() for ref in ("J901", "J1001", "J401"))
     status = lay.board.box("D1170").center()
     sw = lay.board.box(BUTTON).center()
-    ring = Sketch((Circle(RING_R) - Circle(cap_hole() / 2)).faces())
     marks = [
         Pos(host.X, lay.y_rear - 7) * icon("laptop-minimal", stroke=0.9),
         Pos(power.X, lay.y_rear - 7) * icon("plug", stroke=0.9),
         Pos(first.X, lay.y_front + 7) * Circle(1),
         Pos(status.X, lay.y_front + 7) * icon("activity", size=5.5, stroke=0.85),
-        Pos(sw.X, sw.Y) * ring,
         Pos(lay.control_left + 15, sw.Y)
         * Text(WORDMARK, font_size=WORDMARK_SIZE, font_style=FontStyle.BOLD),
     ]
     for ref, symbol in (("S:J401", "usb"), ("S:J501", "square-terminal")):
         if ref in lay.ports:
             marks.append(Pos(lay.board.box(ref).center().X, lay.y_rear - 7) * icon(symbol, size=8))
-    return marks + _lines(lay)
+    return marks
 
 
 def _lines(lay: Layout) -> list[Sketch]:
@@ -761,7 +689,7 @@ def _side_intakes(lay: Layout) -> list[Part]:
 
 def _top_slots(lay: Layout, z: float, depth: float, display: Display | None) -> list[Part]:
     """Horizontal vent bands around a continuous control strip."""
-    avoid = [f.bounding_box() for f in _artwork(lay)[: -len(_lines(lay))]]
+    avoid = [f.bounding_box() for f in _artwork(lay)]
     avoid += [_jack_opening(lay, o.ref).bounding_box() for o in lay.openings if o.kind == "rj45"]
     sw = lay.board.box(BUTTON).center()
     avoid.append((Pos(sw.X, sw.Y) * Circle(CAP_FLANGE_D / 2)).bounding_box())

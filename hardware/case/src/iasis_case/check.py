@@ -5,15 +5,12 @@ from itertools import combinations
 from build123d import (
     BoundBox,
     Box,
-    Circle,
     Compound,
     Cylinder,
     Face,
-    Part,
     Pos,
     Rectangle,
     RectangleRounded,
-    RegularPolygon,
     Rot,
     extrude,
 )
@@ -24,7 +21,6 @@ from . import battery, case
 USB_C_METAL = (8.28, 2.43)  # USB Type-C R2.5 Fig 3-3, maximum metal plug envelope
 USB_C_OVERMOLD = (12.85, 7.0)  # maximum straight cable body, stays outside the wall
 MIN_WEB = 1.0  # wall left between neighbouring openings
-PIN_TOOL = 1.0  # straightened paper clip through the nRPIBOOT pinhole
 MIN_CORNER_FLAT = 0.9  # flat wall between an opening's edge round and a corner radius
 
 
@@ -85,10 +81,10 @@ def review(a: case.Assembly) -> Report:
     _corners(r, lay)
     r.check(
         all(_overlap(Pos(0, 0, dz) * lay.board.body, a.base) < 0.001 for dz in (0.2, 1, 3, 6)),
-        "PCB lowers vertically onto its pegs",
+        "PCB lowers vertically onto the base",
     )
     _lights(r, lay, a)
-    _fasteners(r, a, parts)
+    _fasteners(r, a)
     _cap(r, a, parts)
     if lay.battery is not None:
         _battery(r, a, parts)
@@ -104,53 +100,75 @@ def _names(hits: list[str]) -> str:
 
 
 def _lights(r: Report, lay: case.Layout, a: case.Assembly) -> None:
-    """Allow for board movement on the pegs as the lid passes the LEDs."""
-    play = (case.HOLE_D - case.LOCATOR_D) / 2 + 0.05 + 0.20  # pegs, placement, print error
+    """The loose board can sit anywhere in the cavity as the lid comes down past the LEDs."""
     w, d, _ = case.LIGHT_PACKAGE
     blocked = []
     for ref in case.LIGHTS:
         b = lay.board.box(ref)
         sweep = Pos(b.center().X, b.center().Y, lay.z_bottom) * Box(
-            w + 2 * play, d + 2 * play, b.max.Z + 0.2 - lay.z_bottom, align=case.BASE
+            w + 2 * case.CLEARANCE,
+            d + 2 * case.END_CLEARANCE,
+            b.max.Z + 0.2 - lay.z_bottom,
+            align=case.BASE,
         )
         if any(_overlap(sweep, lid.part) > 0.001 for lid in a.lids.values()):
             blocked.append(ref)
     r.check(not blocked, "the shell passes all six LEDs during assembly" + _names(blocked))
 
 
-def _fasteners(r: Report, a: case.Assembly, parts: list[tuple[str, Shape]]) -> None:
+def _fasteners(r: Report, a: case.Assembly) -> None:
     lay = a.lay
-    engagement = lay.fasteners[0].tip - lay.seat
+    reach = lay.fasteners[0].tip - lay.seat
     r.check(
-        3 <= engagement <= case.SPACER_H - 1, f"each M3 screw engages {engagement:.2f} mm of spacer"
+        case.INSERT_L <= reach <= case.INSERT_HOLE_DEPTH - 0.5,
+        f"each M3 screw reaches {reach:.2f} mm into its post, through the "
+        f"{case.INSERT_L:g} mm insert and short of the hole end",
+    )
+    # Sample the bearing faces inside each mounting-hole courtyard.
+    land = Cylinder(2.5, 0.04, align=case.BASE) - Cylinder(2.0, 0.04, align=case.BASE)
+    # Check the counterbore wall wherever the plate extends beyond its rim.
+    plate = Face(lay.cavity.outer_wire().offset_2d(-case.BASE_GAP))
+    mid_floor = extrude(Pos(0, 0, lay.z_bottom + case.FLOOR / 2) * plate, amount=0.1)
+    rim = Cylinder(case.HEAD_CLEAR / 2 + 0.5, 0.1, align=case.BASE) - Cylinder(
+        case.HEAD_CLEAR / 2, 0.1, align=case.BASE
     )
     for f in lay.fasteners:
-        spacer, screw = f.spacer(lay.seat), f.screw
-        # The head recess can open sideways, but the screw still needs a bearing face.
-        bearing = _overlap(Pos(0, 0, 0.02) * screw, a.base) / 0.02
-        need = 7.0
+        upper = Pos(f.x, f.y, lay.seat) * land
+        lower = Pos(f.x, f.y, lay.support_z - 0.04) * land
         r.check(
-            bearing >= need, f"screw head bears on {bearing:.1f} mm² of base at {f.x:g}, {f.y:g}"
+            (lower - a.base).volume < 0.001
+            and all((upper - lid.part).volume < 0.001 for lid in a.lids.values()),
+            f"board clamped between post and standoff at {f.x:g}, {f.y:g}",
         )
-        socket = extrude(
-            Pos(f.x, f.y, lay.seat + case.SPACER_H)
-            * RegularPolygon(case.SOCKET_AF / 2, 6, major_radius=False),
-            amount=2.0,
+        wall = mid_floor & (Pos(f.x, f.y, lay.z_bottom + case.FLOOR / 2) * rim)
+        r.check(
+            (wall - a.base).volume < 0.001,
+            f"round counterbore retains the plate around the head at {f.x:g}, {f.y:g}",
+        )
+        screw = f.screw
+        bearing = _overlap(Pos(0, 0, 0.02) * screw, a.base) / 0.02
+        r.check(
+            bearing >= 7.0, f"screw head bears on {bearing:.1f} mm² of base at {f.x:g}, {f.y:g}"
+        )
+        hole = Pos(f.x, f.y, lay.seat) * Cylinder(
+            case.INSERT_HOLE_D / 2, case.INSERT_HOLE_DEPTH, align=case.BASE
+        )
+        # 3 mm of material round the hole and 1 mm over its end
+        wall = Pos(f.x, f.y, lay.seat) * Cylinder(
+            case.POST_D / 2, case.INSERT_HOLE_DEPTH + 1, align=case.BASE
         )
         r.check(
             screw.bounding_box().min.Z > lay.z_bottom + 0.2
-            and not nearby(spacer, parts, 0.15)
-            and _overlap(a.base, spacer) + _overlap(a.base, screw) < 0.001
+            and _overlap(a.base, screw) < 0.001
             and _overlap(lay.board.body, screw) < 0.001
             and all(
-                _overlap(spacer, lid.part) + _overlap(screw, lid.part) < 0.001
+                _overlap(hole, lid.part) < 0.001
+                and (wall - hole - lid.part).volume < 0.001
                 and screw.distance_to(lid.part) >= 0.2
                 and f.driver.distance_to(lid.part) >= 0.2
-                and spacer.distance_to(lid.part) < 0.001
-                and (socket - lid.part).volume < 0.001
                 for lid in a.lids.values()
             ),
-            f"spacer seats in a blind socket and the screw clears at {f.x:g}, {f.y:g}",
+            f"insert hole is blind in solid post and the screw clears at {f.x:g}, {f.y:g}",
         )
 
 
@@ -158,10 +176,16 @@ def _cap(r: Report, a: case.Assembly, parts: list[tuple[str, Shape]]) -> None:
     lay, cap = a.lay, a.cap
     switch = lay.board.parts[case.BUTTON]
     centre = lay.board.box(case.BUTTON).center()
-    turned = Pos(centre.X, centre.Y) * Rot(Z=25) * Pos(-centre.X, -centre.Y)
+    turns = [
+        Pos(centre.X, centre.Y) * Rot(Z=angle) * Pos(-centre.X, -centre.Y) for angle in (-4, 4)
+    ]
     r.check(
-        all(_overlap(Pos(0, 0, z) * turned * cap, switch) > 0.01 for z in (0, case.CAP_LIFT)),
-        "square skirt stops the button turning through 25 degrees",
+        all(
+            _overlap(Pos(0, 0, z) * turn * cap, switch) > 0.001
+            for turn in turns
+            for z in (-case.BUTTON_TRAVEL, 0, case.CAP_LIFT)
+        ),
+        "square skirt stops rotation within four degrees in either direction",
     )
     r.check(cap.distance_to(switch) < 0.001 and _overlap(cap, switch) < 0.001,
             "button rests on the actuator")  # fmt: skip
@@ -222,10 +246,9 @@ def _lid(
         f"{name} lifts straight off the base and board",
     )
     r.check(
-        part.distance_to(a.base) >= case.BASE_GAP - 1e-5,
+        abs(part.distance_to(a.base) - case.BASE_GAP) < 1e-5,
         f"{name} leaves the base {case.BASE_GAP:g} mm each side",
     )
-    _stop(r, lay, name, part, [(ref, s) for ref, s in parts if gaps[ref] < case.PCB_FLOAT + 0.05])
     free = case.CAP_GAP - 0.05
     r.check(
         all(
@@ -241,66 +264,35 @@ def _lid(
     for o in lay.openings:
         _access(r, lay, name, o, part, a.base)
     _usb_lift(r, lay, name, part)
-    _top(r, lay, name, part, floor)
+    _top(r, lay, name, lid, floor)
     if lid.module is not None:
         _oled(r, a, name, lid, parts)
-
-
-def _stop(
-    r: Report, lay: case.Layout, name: str, part: Shape, close: list[tuple[str, Shape]]
-) -> None:
-    """Without spacers, the peg posts stop the board PCB_FLOAT above its working height."""
-    rise = case.PCB_FLOAT
-    top = extrude(
-        Pos(0, 0, lay.seat - 0.1) * Face(lay.board.outline().outer_wire()),
-        amount=0.1,
-        dir=(0, 0, 1),
-    )
-    r.check(
-        _overlap(Pos(0, 0, rise - 0.02) * top, part) < 0.001
-        and all(_overlap(Pos(0, 0, rise - 0.02) * s, part) < 0.001 for _, s in close)
-        and _overlap(Pos(0, 0, rise + 0.02) * top, part) > 0.001,
-        f"{name}: the peg posts stop the board {rise:g} mm above its working height",
-    )
-    tip = lay.seat + rise + case.LOCATOR_TIP
-    r.check(
-        all(
-            _overlap(Pos(h.X, h.Y, tip) * Cylinder(case.LOCATOR_D / 2, 0.9, align=case.BASE), part)
-            < 0.001
-            for h in lay.pegs
-        ),
-        f"{name}: peg tips stop short of the socket ends",
-    )
 
 
 def _access(
     r: Report, lay: case.Layout, name: str, o: case.Opening, lid: Shape, base: Shape
 ) -> None:
-    if o.kind == "usb-c":
-        # The plug shell has round ends (USB Type-C Fig. 3-3). A 1 mm corner encloses them.
-        profile = RectangleRounded(USB_C_METAL[0] + 1, USB_C_METAL[1] + 0.8, 1.0)
-        shoulder = case.MATED_SHOULDER[o.ref]
-        gap = shoulder - abs(o.y_wall - o.y_face)
-        paths = [
-            extrude(o.plane(o.y_face) * profile, amount=12),
-            extrude(
-                o.plane(o.y_face - o.inward * shoulder) * Rectangle(*USB_C_OVERMOLD), amount=12
-            ),
-        ]
-        detail = f"; {gap:.3f} mm shoulder clearance"
-    elif o.kind == "rj45":
+    if o.kind == "rj45":
         face = Rectangle(o.width - 2 * case.PORT_FIT, o.height - 2 * case.PORT_FIT)
-        paths, gap, detail = [extrude(o.plane(o.y_face) * face, amount=10)], 1.0, ""
-    else:
-        paths = [extrude(o.plane(o.y_face) * Circle(PIN_TOOL / 2), amount=10)]
-        gap, detail = 1.0, ""
+        path = extrude(o.plane(o.y_face) * face, amount=10)
+        r.check(
+            all(_overlap(path, s) < 0.001 for s in (lid, base)),
+            f"{name} {o.label} reachable from outside",
+        )
+        return
+    # The plug shell has round ends (USB Type-C Fig. 3-3). A 1 mm corner encloses them.
+    profile = RectangleRounded(USB_C_METAL[0] + 1, USB_C_METAL[1] + 0.8, 1.0)
+    shoulder = case.MATED_SHOULDER[o.ref]
+    gap = shoulder - abs(o.y_wall - o.y_face)
+    paths = [
+        extrude(o.plane(o.y_face) * profile, amount=12),
+        extrude(o.plane(o.y_face - o.inward * shoulder) * Rectangle(*USB_C_OVERMOLD), amount=12),
+    ]
     r.check(
         gap >= case.SHOULDER_GAP
         and all(_overlap(path, s) < 0.001 for path in paths for s in (lid, base)),
-        f"{name} {o.label} reachable from outside{detail}",
+        f"{name} {o.label} reachable from outside; {gap:.3f} mm shoulder clearance",
     )
-    if o.kind != "usb-c":
-        return
     # Beside and below the opening, the exterior stays on one plane.
     for z in (o.z, lay.z_bottom + 0.6):
         for side in (-1, 1):
@@ -323,13 +315,13 @@ def _usb_lift(r: Report, lay: case.Layout, name: str, shell: Shape) -> None:
     r.check(not caught, f"{name}: USB mouths clear the lifting shell" + _names(caught))
 
 
-def _top(r: Report, lay: case.Layout, name: str, lid: Part, floor: float) -> None:
+def _top(r: Report, lay: case.Layout, name: str, lid: case.Lid, floor: float) -> None:
     mid = lay.top_inside + case.TOP / 2
     if lay.divider_x is None:
         pitch = (lay.length - 24 + 2) / 7
         r.check(
             all(
-                not lid.is_inside((column * pitch, row, mid))
+                not lid.part.is_inside((column * pitch, row, mid))
                 for column in range(-3, 4)
                 for row in (-38, -33, 12, 18, 24, 30, 36)
             ),
@@ -343,11 +335,13 @@ def _top(r: Report, lay: case.Layout, name: str, lid: Part, floor: float) -> Non
     )
     r.check(
         all(
-            not lid.is_inside((x, y, floor + 0.05)) and lid.is_inside((x, y, floor - 0.05))
+            not lid.part.is_inside((x, y, floor + 0.05))
+            and not lid.markings.is_inside((x, y, floor + 0.05))
+            and lid.part.is_inside((x, y, floor - 0.05))
             for y in (2, -21)
             for x in xs
         ),
-        f"{name}: both lines run the length of the control row",
+        f"{name}: both lines stay recessed across the control row",
     )
 
 
