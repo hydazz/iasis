@@ -26,10 +26,12 @@ from build123d import (
     Pos,
     Rectangle,
     RectangleRounded,
+    Rot,
     Sketch,
     SlotOverall,
     Text,
     Vector,
+    Wire,
     chamfer,
     extrude,
     fillet,
@@ -58,6 +60,7 @@ MIN_GAP = 0.3  # smallest gap between the case and a part
 WALL = 1.6
 TOP = 1.6
 FLOOR = 2.0
+RIB_INSET, RIB_WIDTH = 0.6, 1.8  # measured from the board edge
 FLOOR_DEPTH = 3.4  # base top to PCB underside; clears the foot heads
 TOP_CHAMFER = 0.8  # 45 degrees, supported when the lid prints face down
 BASE_CHAMFER = 0.12
@@ -69,6 +72,7 @@ FOOT_NECK_MAX, FOOT_HEAD_H = 2.8, 2.0
 
 HOLE_D = 3.2  # M3 board mounting hole
 PCB_T = 1.6  # finished board thickness
+STANDOFF_FLARE = 1.2  # radial spread and height at a screw standoff's root
 STANDOFF_D = 6.6  # inside the mounting holes' 7 mm underside courtyard
 # Knurled brass insert, M3 × 4 × 5 mm.
 INSERT_D, INSERT_L = 4.0, 5.0
@@ -127,6 +131,7 @@ class Display:
     glass: tuple[float, float, float, float, float]  # centre X/Y, width, height, thickness
     active: tuple[float, float, float, float]  # active centre X/Y, width, height
     back: float  # tallest part under the PCB, connector included
+    locators: tuple[tuple[float, float], ...]
     sockets: tuple[tuple[float, float], ...]
 
 
@@ -137,7 +142,8 @@ OLED = Display(
     glass=(0.0, 0.06, 34.5, 23.0, 1.5),
     active=(0.0, 2.11, 29.42, 14.70),
     back=3.0,  # the JST-SH sockets
-    sockets=((-15.24, -13.97), (15.24, 13.97), (-15.24, 13.97), (15.24, -13.97)),
+    locators=((-15.24, -13.97), (15.24, 13.97)),
+    sockets=((-15.24, 13.97), (15.24, -13.97)),
 )
 DISPLAY_OVER = ("J501", "J601")  # centred between ports 2 and 3
 WINDOW_MARGIN = 0.5  # window beyond the active area, each side and rear
@@ -437,13 +443,20 @@ def base(lay: Layout) -> Part:
     body = extrude(Pos(0, 0, z0) * plate, amount=FLOOR)
     body = chamfer(body.edges().group_by(Axis.Z)[0], BASE_CHAMFER)
     body = chamfer(body.edges().group_by(Axis.Z)[-1], 0.35)
+    # A continuous upstand ties the edges together without loading the PCB.
     height = lay.support_z - floor_top
     outline = lay.board.outline().outer_wire()
+    outer = cast(Wire, outline.offset_2d(-RIB_INSET))
+    inner = cast(Wire, outline.offset_2d(-RIB_INSET - RIB_WIDTH))
+    rib = Face(outer, [inner])
+    body += extrude(Pos(0, 0, floor_top) * rib, amount=height - MIN_GAP, dir=Z_UP)
+
     board_area = extrude(Pos(0, 0, floor_top) * Face(outline), amount=height, dir=Z_UP) & extrude(
         Pos(0, 0, floor_top) * plate, amount=height
     )
     pad = Cylinder(STANDOFF_D / 2, height, align=BASE)
-    supports = [Pos(f.x, f.y, floor_top) * pad for f in lay.fasteners]
+    post = pad + Cone(STANDOFF_D / 2 + STANDOFF_FLARE, STANDOFF_D / 2, STANDOFF_FLARE, align=BASE)
+    supports = [Pos(f.x, f.y, floor_top) * post for f in lay.fasteners]
     supports.extend(Pos(h.X, h.Y, floor_top) * pad for h in lay.carrier_rests)
     body += Compound(supports) & board_area
     for x, y in _foot_centres(lay):
@@ -561,10 +574,13 @@ def _pin_stem(length: float) -> Part:
 
 def _oled_seats(lay: Layout) -> tuple[Compound, list[Part]]:
     pad = Cylinder(2.3, lay.top_inside - lay.display_face + 0.1, align=BASE)
+    locator = pad + Rot(X=180) * _pin_stem(OLED.pcb[2])
+    seats = [Pos(dx, dy) * locator for dx, dy in OLED.locators]
+
     bore = Cylinder(SOCKET_D / 2, PIN_EMBED + 0.2, align=BASE)
     entry = Pos(0, 0, -0.01) * Cone(SOCKET_D / 2 + 0.2, SOCKET_D / 2, 0.21, align=BASE)
     place = Pos(lay.display_x, lay.display_y, lay.display_face)
-    seats = [Pos(dx, dy) * pad for dx, dy in OLED.sockets]
+    seats.extend(Pos(dx, dy) * pad for dx, dy in OLED.sockets)
     sockets = [cast(Part, place * Pos(dx, dy) * (bore + entry)) for dx, dy in OLED.sockets]
     return place * Compound(seats), sockets
 
@@ -606,7 +622,7 @@ def _display(lay: Layout, d: Display) -> tuple[Part, Part]:
         outline += Pos(hx, -pd / 2 + r) * Circle(r)
         outline += Pos(hx, -pd / 2 + 1.5 * r) * Rectangle(2 * r, r)
     module = extrude(Pos(x, 0, face) * Sketch(outline.faces()), amount=-pt)
-    for hx, hy in d.sockets:
+    for hx, hy in (*d.locators, *d.sockets):
         module -= Pos(x + hx, hy, face - pt - 0.1) * Cylinder(
             DISPLAY_HOLE_D / 2, pt + 0.2, align=BASE
         )
