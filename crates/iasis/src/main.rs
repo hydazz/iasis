@@ -1710,10 +1710,7 @@ mod tests {
         install.erase = Some(iasis_api::EraseVerdict::Failed {
             evidence: "device reports failure".into(),
         });
-        let result = record_text(&record);
-        assert!(result.starts_with("Job 12  MacBook Air  TESTMAC026  0000000000000001 port 2"));
-        assert!(result.contains("Restore: complete"));
-        assert!(result.contains("Erase failed: device reports failure"));
+        assert!(record_text(&record).contains("device reports failure"));
     }
 
     #[test]

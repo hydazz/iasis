@@ -1985,7 +1985,6 @@ mod tests {
         let later = sample(&mut status, &usb, &Models::open(path));
         assert_eq!(later.device, row.device);
         assert!(later.serial.is_none());
-        store.close();
     }
 
     #[test]
