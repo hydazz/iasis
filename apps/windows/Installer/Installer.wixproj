@@ -1,0 +1,15 @@
+<Project Sdk="WixToolset.Sdk">
+  <PropertyGroup>
+    <OutputName>Iasis-$(Version)-x64</OutputName>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <AcceptEula>wix7</AcceptEula>
+    <DefineConstants>Version=$(Version);ToolsDir=$(ToolsDir);AppDir=$(AppDir)</DefineConstants>
+    <!-- ICE61 flags same-version upgrades. ICE43 and ICE57 expect a per-user Start menu
+         shortcut; this package installs per machine. ICE03 rejects the multi-language
+         version resources of some Windows App SDK files. -->
+    <SuppressIces>ICE03;ICE43;ICE57;ICE61</SuppressIces>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="WixToolset.Util.wixext" />
+  </ItemGroup>
+</Project>

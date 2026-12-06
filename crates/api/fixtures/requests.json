@@ -26,15 +26,7 @@
     "ecids": [
       "00020000a5150009"
     ],
-    "latest": true,
-    "after": {
-      "shutdown_macs": true,
-      "setup": {
-        "language": "en-AU",
-        "locale": "en_AU",
-        "enroll": true
-      }
-    }
+    "latest": true
   },
   {
     "op": "revive",
@@ -99,12 +91,7 @@
           }
         ]
       }
-    ],
-    "setup": {
-      "language": "en-AU",
-      "locale": "en_AU",
-      "enroll": true
-    }
+    ]
   },
   {
     "op": "power",
@@ -136,6 +123,14 @@
   {
     "op": "sharing",
     "enabled": true
+  },
+  {
+    "op": "restore_settings",
+    "advance_setup": true,
+    "setup": {
+      "language": "en-AU",
+      "locale": "en_AU"
+    }
   },
   {
     "op": "import_supervision",

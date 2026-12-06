@@ -59,8 +59,6 @@ impl Sharing {
             inner: Mutex::new(Runtime {
                 state: State {
                     enabled: settings.enabled && SUPPORTED,
-                    problem: (!SUPPORTED)
-                        .then(|| "USB Internet Sharing requires a macOS or Linux host".into()),
                     ..State::default()
                 },
                 #[cfg(unix)]
@@ -69,14 +67,15 @@ impl Sharing {
         }
     }
 
-    pub fn state(&self) -> State {
-        self.inner.lock().unwrap().state.clone()
+    /// None where the host can't share.
+    pub fn state(&self) -> Option<State> {
+        SUPPORTED.then(|| self.inner.lock().unwrap().state.clone())
     }
 
     pub fn configure(&self, enabled: bool) -> Result<()> {
         ensure!(
             !enabled || SUPPORTED,
-            "USB Internet Sharing requires a macOS or Linux host"
+            "This host can't share its internet connection over USB"
         );
         let mut runtime = self.inner.lock().unwrap();
         let state = &mut runtime.state;

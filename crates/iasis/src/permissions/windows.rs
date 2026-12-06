@@ -30,6 +30,12 @@ pub(crate) fn open_to_clients(socket: &Path) -> Result<()> {
     )
 }
 
+/// A UAC-filtered token holds Administrators for denial only, so only an elevated
+/// administrator can use this socket.
+pub(crate) fn open_to_administrators(socket: &Path) -> Result<()> {
+    set(socket, "D:P(A;;FA;;;OW)(A;;FA;;;SY)(A;;FRFW;;;BA)")
+}
+
 /// Replace inherited access with full control for the agent account and Administrators.
 fn restrict(path: &Path, inherit: &str) -> Result<()> {
     let failed = || anyhow!(io::Error::last_os_error());
