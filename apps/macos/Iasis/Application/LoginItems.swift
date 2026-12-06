@@ -5,7 +5,7 @@ import ServiceManagement
 
 /// Archive builds bundle a launch agent. Development builds use an existing agent.
 enum BundledAgent {
-    private static let plist = "com.hydaz.Iasis.agent.plist"
+    private static let plist = "tools.iasis.daemon.plist"
     private static let service = SMAppService.agent(plistName: plist)
 
     static let isBundled = FileManager.default.fileExists(
@@ -61,7 +61,7 @@ protocol SharingService {
 }
 
 final class BundledSharingService: SharingService {
-    private static let plist = "com.hydaz.Iasis.network.plist"
+    private static let plist = "tools.iasis.gateway.plist"
     private let service = SMAppService.daemon(plistName: plist)
     private let revisionKey = "registeredSharingServiceRevision"
     private lazy var revision = Result { try Self.installedRevision() }

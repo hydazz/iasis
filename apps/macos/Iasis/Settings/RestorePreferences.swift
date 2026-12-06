@@ -13,7 +13,7 @@ struct RestorePreferences: Codable, Equatable {
         AfterErase(shutdownMacs: shutdownMacs, setup: advanceAfterErase ? setup : nil)
     }
 
-    static let file = URL.applicationSupportDirectory.appending(path: "com.hydaz.Iasis/restore-settings.json")
+    static let file = URL.applicationSupportDirectory.appending(path: "tools.iasis/restore-settings.json")
 
     private enum CodingKeys: String, CodingKey {
         case shutdownMacs = "shutdown_macs"

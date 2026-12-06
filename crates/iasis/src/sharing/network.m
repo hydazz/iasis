@@ -4,7 +4,7 @@
 #include <unistd.h>
 #include <xpc/xpc.h>
 
-static const char service[] = "com.hydaz.Iasis.network";
+static const char service[] = "tools.iasis.gateway";
 
 // The only request is an IOKit attachment ID. The reply transfers a socket
 // for that attachment's Ethernet frames, never a BPF device descriptor.
