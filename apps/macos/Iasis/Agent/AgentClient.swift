@@ -41,7 +41,7 @@ nonisolated enum AgentError: LocalizedError {
 
 /// Each request owns a socket connection, including long-lived watches.
 nonisolated struct AgentClient: AgentService {
-    var socket: URL = .applicationSupportDirectory.appending(path: "com.hydaz.Iasis/agent.sock")
+    var socket: URL = .applicationSupportDirectory.appending(path: "tools.iasis/agent.sock")
 
     var bundled = false
 

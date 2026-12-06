@@ -11,8 +11,8 @@
 		1A5100212F00000000A0E012 /* iasis in Embed Host Tools */ = {isa = PBXBuildFile; fileRef = 1A5100232F00000000A0E012 /* iasis */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		1A5100272F00000000A0E012 /* iasis-gateway in Embed Host Tools */ = {isa = PBXBuildFile; fileRef = 1A5100282F00000000A0E012 /* iasis-gateway */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		1A51002B2F00000000A0E012 /* NOTICES.txt in Resources */ = {isa = PBXBuildFile; fileRef = 1A51002C2F00000000A0E012 /* NOTICES.txt */; };
-		1A51002E2F00000000A0E012 /* com.hydaz.Iasis.agent.plist in Embed Launch Agent */ = {isa = PBXBuildFile; fileRef = 1A51002D2F00000000A0E012 /* com.hydaz.Iasis.agent.plist */; };
-		1A5100312F00000000A0E012 /* com.hydaz.Iasis.network.plist in Embed Launch Daemon */ = {isa = PBXBuildFile; fileRef = 1A5100302F00000000A0E012 /* com.hydaz.Iasis.network.plist */; };
+		1A51002E2F00000000A0E012 /* tools.iasis.daemon.plist in Embed Launch Agent */ = {isa = PBXBuildFile; fileRef = 1A51002D2F00000000A0E012 /* tools.iasis.daemon.plist */; };
+		1A5100312F00000000A0E012 /* tools.iasis.gateway.plist in Embed Launch Daemon */ = {isa = PBXBuildFile; fileRef = 1A5100302F00000000A0E012 /* tools.iasis.gateway.plist */; };
 		1A5100332F00000000A0E012 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 1A5100372F00000000A0E012 /* Sparkle */; };
 /* End PBXBuildFile section */
 
@@ -44,7 +44,7 @@
 			dstPath = Contents/Library/LaunchAgents;
 			dstSubfolder = Wrapper;
 			files = (
-				1A51002E2F00000000A0E012 /* com.hydaz.Iasis.agent.plist in Embed Launch Agent */,
+				1A51002E2F00000000A0E012 /* tools.iasis.daemon.plist in Embed Launch Agent */,
 			);
 			name = "Embed Launch Agent";
 			runOnlyForDeploymentPostprocessing = 1;
@@ -54,7 +54,7 @@
 			dstPath = Contents/Library/LaunchDaemons;
 			dstSubfolder = Wrapper;
 			files = (
-				1A5100312F00000000A0E012 /* com.hydaz.Iasis.network.plist in Embed Launch Daemon */,
+				1A5100312F00000000A0E012 /* tools.iasis.gateway.plist in Embed Launch Daemon */,
 			);
 			name = "Embed Launch Daemon";
 			runOnlyForDeploymentPostprocessing = 1;
@@ -69,8 +69,8 @@
 		1A5100232F00000000A0E012 /* iasis */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; name = iasis; path = ../../target/release/iasis; sourceTree = SOURCE_ROOT; };
 		1A5100282F00000000A0E012 /* iasis-gateway */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; name = "iasis-gateway"; path = "../../target/release/iasis-gateway"; sourceTree = SOURCE_ROOT; };
 		1A51002C2F00000000A0E012 /* NOTICES.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = NOTICES.txt; path = ../../crates/iasis/NOTICES.txt; sourceTree = SOURCE_ROOT; };
-		1A51002D2F00000000A0E012 /* com.hydaz.Iasis.agent.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = com.hydaz.Iasis.agent.plist; sourceTree = "<group>"; };
-		1A5100302F00000000A0E012 /* com.hydaz.Iasis.network.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = com.hydaz.Iasis.network.plist; sourceTree = "<group>"; };
+		1A51002D2F00000000A0E012 /* tools.iasis.daemon.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = tools.iasis.daemon.plist; sourceTree = "<group>"; };
+		1A5100302F00000000A0E012 /* tools.iasis.gateway.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = tools.iasis.gateway.plist; sourceTree = "<group>"; };
 		1A5100382F00000000A0E012 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -118,8 +118,8 @@
 			children = (
 				1A5100052F00000000A0E012 /* Version.xcconfig */,
 				1A5100382F00000000A0E012 /* Info.plist */,
-				1A51002D2F00000000A0E012 /* com.hydaz.Iasis.agent.plist */,
-				1A5100302F00000000A0E012 /* com.hydaz.Iasis.network.plist */,
+				1A51002D2F00000000A0E012 /* tools.iasis.daemon.plist */,
+				1A5100302F00000000A0E012 /* tools.iasis.gateway.plist */,
 			);
 			path = Config;
 			sourceTree = "<group>";
@@ -433,7 +433,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.hydaz.Iasis;
+				PRODUCT_BUNDLE_IDENTIFIER = tools.iasis;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				REGISTER_APP_GROUPS = YES;
@@ -472,7 +472,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.hydaz.Iasis;
+				PRODUCT_BUNDLE_IDENTIFIER = tools.iasis;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				REGISTER_APP_GROUPS = YES;
@@ -493,7 +493,7 @@
 				DEVELOPMENT_TEAM = SMLKBTR495;
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.hydaz.IasisTests;
+				PRODUCT_BUNDLE_IDENTIFIER = tools.iasis.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -511,7 +511,7 @@
 				DEVELOPMENT_TEAM = SMLKBTR495;
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.hydaz.IasisTests;
+				PRODUCT_BUNDLE_IDENTIFIER = tools.iasis.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;

@@ -1513,7 +1513,7 @@ mod access {
         unistd::{getegid, geteuid},
     };
 
-    const ACTION: &str = "com.hydaz.iasis.control";
+    const ACTION: &str = "tools.iasis.control";
 
     pub(super) fn admit(stream: &UnixStream) -> Result<(), String> {
         let peer = getsockopt(stream, sockopt::PeerCredentials)

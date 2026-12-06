@@ -86,11 +86,11 @@ The agent keeps about 8 MiB of recent history, plus up to 3 MiB from before and 
 
 ## Files
 
-| Host    | State Folder                                    | Cache Folder                       |
-| ------- | ----------------------------------------------- | ---------------------------------- |
-| macOS   | `~/Library/Application Support/com.hydaz.Iasis` | `~/Library/Caches/com.hydaz.Iasis` |
-| Linux   | `/var/lib/iasis`                                | `/var/cache/iasis`                 |
-| Windows | `%ProgramData%\Iasis\state`                     | `%ProgramData%\Iasis\cache`        |
+| Host    | State Folder                                | Cache Folder                   |
+| ------- | ------------------------------------------- | ------------------------------ |
+| macOS   | `~/Library/Application Support/tools.iasis` | `~/Library/Caches/tools.iasis` |
+| Linux   | `/var/lib/iasis`                            | `/var/cache/iasis`             |
+| Windows | `%ProgramData%\Iasis\state`                 | `%ProgramData%\Iasis\cache`    |
 
 Settings, the supervision identity and diagnostic history live in the state folder. The cache holds IPSWs. Allow room for an extracted image per active restore. `restores/` in the cache holds temporary files for active restores. Purging the Debian package deletes both directories. The Windows uninstaller keeps the state directory.
 
