@@ -489,11 +489,6 @@ impl PortStatus {
             }
     }
 
-    pub fn usb_connected(&self) -> bool {
-        matches!(self.link, Some(Link::Usb2 | Link::Usb3))
-            || self.observed.is_some_and(|seen| seen.usb != Usb::Absent)
-    }
-
     /// Require DFU USB as well as DFU. Some Macs will enter DFU when signalled on a
     /// connector that cannot carry their DFU traffic.
     pub fn lists(&self, action: PortAction) -> bool {
@@ -1051,6 +1046,10 @@ pub fn decode<'a, T: Deserialize<'a>>(data: &'a [u8]) -> Result<T, Malformed> {
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
+
+    use std::string::ToString;
+
     use super::*;
 
     #[test]
@@ -1073,8 +1072,7 @@ mod tests {
     #[test]
     fn physical_ports_reject_invalid_wire_values() {
         for port in Port::ALL {
-            assert_eq!(Port::try_from(port.number()), Ok(port));
-            assert_eq!(port.index() + 1, usize::from(port.number()));
+            assert_eq!(postcard::from_bytes(&[port.number()]), Ok(port));
         }
         for value in [0, 6, 255] {
             assert!(postcard::from_bytes::<Port>(&[value]).is_err());
@@ -1412,9 +1410,12 @@ mod tests {
         assert_eq!(Info::decode(&buffer[..length + 1]), Ok(info));
         assert_eq!(decode::<Info>(&buffer[..length + 1]), Err(Malformed));
         assert_eq!(Info::decode(&buffer[..length - 1]), Err(Malformed));
-        let mut text = Text([0; 32], 0);
-        core::fmt::write(&mut text, format_args!("{}", info.build)).unwrap();
-        assert_eq!(&text.0[..text.1], b"abababab");
+    }
+
+    #[test]
+    fn a_build_displays_its_first_four_bytes() {
+        let build = Build(core::array::from_fn(|i| i as u8 + 1));
+        assert_eq!(build.to_string(), "01020304");
     }
 
     #[test]
@@ -1446,15 +1447,5 @@ mod tests {
             assert_eq!(LogLevel::read(letter), Some(level));
         }
         assert_eq!(LogLevel::read("D"), None);
-    }
-
-    struct Text([u8; 32], usize);
-
-    impl core::fmt::Write for Text {
-        fn write_str(&mut self, text: &str) -> core::fmt::Result {
-            self.0[self.1..self.1 + text.len()].copy_from_slice(text.as_bytes());
-            self.1 += text.len();
-            Ok(())
-        }
     }
 }

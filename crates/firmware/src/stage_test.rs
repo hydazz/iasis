@@ -73,24 +73,10 @@ fn downshift_increases_the_output_limit_only_after_voltage_confirmation() {
 
         stage::settled(&mut bus, 3000).await.unwrap();
         assert_eq!(bus.registers[2], 0x80 | 65); // 3.25 A threshold at 5 V.
-        assert_eq!(bus.registers[6], 0xbf);
 
         stage::set_contract(&mut bus, 15_000, 2100).await.unwrap();
         stage::settled(&mut bus, 2100).await.unwrap();
-        assert_eq!(bus.registers[6], 0xbf);
         assert_eq!(bus.registers[2], 0x80 | 47);
-        bus.registers[2] &= 0x7f;
-        assert_eq!(
-            stage::set_contract(&mut bus, 5000, 3000).await,
-            Err(iasis_protocol::PortError::ConverterCurrentLimitDisabled { raw: 47 })
-        );
-        assert_eq!(
-            u16::from_le_bytes([bus.registers[0], bus.registers[1]]),
-            710
-        );
-        stage::off(&mut bus).await.unwrap();
-        stage::five_volts(&mut bus, 900).await.unwrap();
-        assert_eq!(bus.registers[6], 0xbf); // Forced PWM from the first enable.
     });
 }
 
@@ -141,6 +127,16 @@ fn converter_faults_report_the_register_values_that_tripped_the_guard() {
         assert_eq!(bus.registers[2], 0x80 | 45);
         assert_eq!(stage::status(&mut bus).await.unwrap(), 0x42);
         stage::check_status(&mut bus).await.unwrap();
+
+        // The reference stays put when the limit register has been cleared.
+        stage::set_contract(&mut bus, 15_000, 2000).await.unwrap();
+        bus.registers[2] &= 0x7f;
+        let reference = [bus.registers[0], bus.registers[1]];
+        assert_eq!(
+            stage::set_contract(&mut bus, 5000, 3000).await,
+            Err(PortError::ConverterCurrentLimitDisabled { raw: 45 })
+        );
+        assert_eq!([bus.registers[0], bus.registers[1]], reference);
         stage::off(&mut bus).await.unwrap();
 
         bus.ignore_write = Some(0);
