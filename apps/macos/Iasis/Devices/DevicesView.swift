@@ -77,7 +77,7 @@ struct DevicesView: View {
                     Button("Restart", systemImage: DeviceSymbol.restart) { model.perform(actions.restart) }
                         .disabled(actions.restart.isEmpty)
                     Divider()
-                    Button("Advance Setup", systemImage: DeviceSymbol.advanceSetup) { model.advanceSetup(actions.advanceSetup) }
+                    Button("Advance Setup", systemImage: DeviceSymbol.advanceSetup) { model.perform(actions.advanceSetup) }
                         .disabled(actions.advanceSetup.isEmpty)
                 }
                 .menuIndicator(.hidden)
@@ -135,7 +135,7 @@ struct DevicesView: View {
                 Button("Cancel", role: .cancel) {}
             case let .restore(confirmation):
                 ForEach(confirmation.choices) { choice in
-                    Button(choice.title, role: .destructive) { model.restore(confirmation.ecids, latest: choice.latest) }
+                    Button(choice.title, role: .destructive) { model.perform([.restore(ecids: confirmation.ecids, latest: choice.latest)]) }
                 }
                 Button(confirmation.choices.isEmpty ? "OK" : "Cancel", role: .cancel) {}
             }

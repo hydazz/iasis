@@ -5,11 +5,11 @@ nonisolated enum AgentRequest: Encodable, Equatable {
     case watch
     case plan(hubs: [RestoreSelection])
     /// The caller must confirm the erase before sending this request.
-    case restore(ecids: [String], latest: Bool, after: AfterErase)
+    case restore(ecids: [String], latest: Bool)
     case revive(hubs: [RestoreSelection], latest: Bool)
     case dfu(hubs: [RestoreSelection])
     case reboot(hubs: [RestoreSelection])
-    case advanceSetup(hubs: [RestoreSelection], setup: SetupOptions)
+    case advanceSetup(hubs: [RestoreSelection])
     case power(hub: String, port: Int, on: Bool)
     case debugUsb(hub: String, port: Int, on: Bool)
     case rename(hub: String, name: String)
@@ -17,6 +17,8 @@ nonisolated enum AgentRequest: Encodable, Equatable {
     /// A nil length selects the bundled firmware. Otherwise the UF2 follows the request.
     case update(hub: String, bytes: Int64?)
     case sharing(enabled: Bool)
+    /// Changes the restore settings `options` names and keeps the rest.
+    case restoreSettings(RestoreOptions)
     /// Replaces the current identity with a base64-encoded PKCS #12 archive.
     case importSupervision(pkcs12: String, password: String)
     case exportSupervision(password: String)
@@ -39,7 +41,8 @@ nonisolated enum AgentRequest: Encodable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case op, hub, hubs, ecids, port, name, on, percent, bytes, model, build, enabled, image, latest, pkcs12, password, after, setup
+        case op, hub, hubs, ecids, port, name, on, percent, bytes, model, build, enabled, image, latest, pkcs12, password, setup
+        case shutdownMacs = "shutdown_macs", advanceSetup = "advance_setup"
     }
 
     func line() throws -> Data {
@@ -58,8 +61,7 @@ nonisolated enum AgentRequest: Encodable, Equatable {
         case let .plan(hubs):
             try fields.encode("plan", forKey: .op)
             try fields.encode(hubs, forKey: .hubs)
-        case let .restore(ecids, latest, after):
-            try fields.encode(after, forKey: .after)
+        case let .restore(ecids, latest):
             try fields.encode("restore", forKey: .op)
             try fields.encode(ecids, forKey: .ecids)
             try fields.encode(latest, forKey: .latest)
@@ -73,8 +75,7 @@ nonisolated enum AgentRequest: Encodable, Equatable {
         case let .reboot(hubs):
             try fields.encode("reboot", forKey: .op)
             try fields.encode(hubs, forKey: .hubs)
-        case let .advanceSetup(hubs, setup):
-            try fields.encode(setup, forKey: .setup)
+        case let .advanceSetup(hubs):
             try fields.encode("advance_setup", forKey: .op)
             try fields.encode(hubs, forKey: .hubs)
         case let .power(hub, port, on):
@@ -102,6 +103,13 @@ nonisolated enum AgentRequest: Encodable, Equatable {
         case let .sharing(enabled):
             try fields.encode("sharing", forKey: .op)
             try fields.encode(enabled, forKey: .enabled)
+        case let .restoreSettings(options):
+            try fields.encode("restore_settings", forKey: .op)
+            try fields.encodeIfPresent(options.shutdownMacs, forKey: .shutdownMacs)
+            try fields.encodeIfPresent(options.advanceSetup, forKey: .advanceSetup)
+            if options.setup != RestoreOptions.Setup() {
+                try fields.encode(options.setup, forKey: .setup)
+            }
         case let .importSupervision(pkcs12, password):
             try fields.encode("import_supervision", forKey: .op)
             try fields.encode(pkcs12, forKey: .pkcs12)
@@ -198,22 +206,15 @@ nonisolated struct RestoreTarget: Encodable, Equatable {
     var ecid: String?
 }
 
-nonisolated struct SetupOptions: Codable, Equatable {
-    var language: String
-    var locale: String
-    var enroll: Bool
+/// Restore settings to change. Nil fields keep their current value.
+nonisolated struct RestoreOptions: Equatable {
+    var shutdownMacs: Bool?
+    var advanceSetup: Bool?
+    var setup = Setup()
 
-    var steps: [AgentState.StepKind] {
-        [.setRegion, .activate] + (enroll ? [.requestEnrollment] : [])
-    }
-}
-
-nonisolated struct AfterErase: Encodable, Equatable {
-    var shutdownMacs: Bool
-    var setup: SetupOptions?
-
-    private enum CodingKeys: String, CodingKey {
-        case shutdownMacs = "shutdown_macs"
-        case setup
+    nonisolated struct Setup: Encodable, Equatable {
+        var language: String?
+        var locale: String?
+        var enroll: Bool?
     }
 }

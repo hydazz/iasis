@@ -62,11 +62,13 @@ jobs:
               - .github/workflows/ci.yaml
             linux:
               - *host
+              - apps/linux/**
             macos:
               - *host
               - apps/macos/**
             windows:
               - *host
+              - apps/windows/**
             firmware:
               - Cargo.toml
               - Cargo.lock
@@ -111,7 +113,7 @@ jobs:
           install: false
 
       - name: Install system packages
-        run: mise bootstrap packages apply --yes --update
+        run: mise -C apps/linux bootstrap packages apply --yes --update
 
       - name: Install tools
         run: mise install --locked rust github:raspberrypi/pico-sdk-tools
@@ -127,6 +129,12 @@ jobs:
 
       - name: Build host software
         run: mise run host:build
+
+      - name: Lint Linux app
+        run: mise run //apps/linux:lint
+
+      - name: Test Linux app
+        run: mise run //apps/linux:test
 
   macos:
     name: macOS
@@ -203,7 +211,7 @@ jobs:
           install: false
 
       - name: Install tools
-        run: mise install --locked rust github:raspberrypi/pico-sdk-tools
+        run: mise -C apps/windows install --locked rust github:raspberrypi/pico-sdk-tools dotnet
 
       - name: Setup MSYS2
         uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
@@ -230,6 +238,15 @@ jobs:
       - name: Build host software
         shell: msys2 {0}
         run: mise run host:build
+
+      - name: Lint Windows app
+        run: mise run //apps/windows:lint
+
+      - name: Test Windows app
+        run: mise run //apps/windows:test
+
+      - name: Build Windows app
+        run: mise run //apps/windows:build
 
   firmware:
     name: Firmware

@@ -14,49 +14,9 @@ final class AgentModel {
     private var updatingSharingService = false
     private var watching: Task<Void, Never>?
 
-    private let preferencesFile: URL
-    private var savedPreferences: RestorePreferences
-
-    init(
-        agent: any AgentService,
-        preferencesFile: URL = RestorePreferences.file,
-        sharingService: (any SharingService)? = nil
-    ) {
-        self.preferencesFile = preferencesFile
-        do {
-            savedPreferences = try JSONDecoder().decode(RestorePreferences.self, from: Data(contentsOf: preferencesFile))
-        } catch {
-            if (error as? CocoaError)?.code != .fileReadNoSuchFile {
-                Log.agent.error("Couldn't read restore settings. \(error.localizedDescription)")
-            }
-            savedPreferences = RestorePreferences()
-        }
+    init(agent: any AgentService, sharingService: (any SharingService)? = nil) {
         self.agent = agent
         self.sharingService = sharingService
-    }
-
-    var restorePreferences: RestorePreferences {
-        get { savedPreferences }
-        set {
-            do {
-                try newValue.save(to: preferencesFile)
-                savedPreferences = newValue
-            } catch {
-                report(error)
-            }
-        }
-    }
-
-    func actions(for devices: [Device]) -> DeviceActions {
-        DeviceActions(devices, setup: restorePreferences.setup)
-    }
-
-    func advanceSetup(_ hubs: [RestoreSelection]) {
-        perform([.advanceSetup(hubs: hubs, setup: restorePreferences.setup)])
-    }
-
-    func restore(_ ecids: [String], latest: Bool) {
-        perform([.restore(ecids: ecids, latest: latest, after: restorePreferences.afterErase)])
     }
 
     func start() {

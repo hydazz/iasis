@@ -578,12 +578,13 @@ mod tests {
     fn sharing_preference_survives_restart() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("sharing.json");
+        let enabled = |sharing: &Sharing| sharing.state().unwrap().enabled;
         let sharing = Sharing::open(path.clone(), Arc::default());
-        assert!(!sharing.state().enabled);
+        assert!(!enabled(&sharing));
         sharing.configure(true).unwrap();
         let restored = Sharing::open(path.clone(), Arc::default());
-        assert!(restored.state().enabled);
+        assert!(enabled(&restored));
         restored.configure(false).unwrap();
-        assert!(!Sharing::open(path, Arc::default()).state().enabled);
+        assert!(!enabled(&Sharing::open(path, Arc::default())));
     }
 }

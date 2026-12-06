@@ -1,0 +1,527 @@
+using System.Collections.ObjectModel;
+using Iasis.Agent;
+using Iasis.Devices;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Data;
+using Microsoft.UI.Xaml.Input;
+
+namespace Iasis;
+
+/// Every hub's ports in one list, with an inspector for the selected device.
+public sealed partial class MainWindow : Window
+{
+
+    private readonly App app;
+    private readonly AgentModel model;
+    private readonly ObservableCollection<HubGroup> groups = [];
+    private readonly DispatcherQueueTimer clock;
+    private ActiveRestores restores = new([]);
+    private bool narrow;
+    private bool inspectorPreferred = true;
+    private bool openOnRelease;
+    private bool prompting;
+    private bool planning;
+    private bool? appleDevicesInstalled;
+    private string missing = "";
+    private AppleDevicesNotice? appleDevicesNotice;
+
+    public MainWindow(App app, AgentModel model)
+    {
+        this.app = app;
+        this.model = model;
+        InitializeComponent();
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(AppTitleBar);
+        Chrome.Decorate(this);
+        WindowLayout.Place(this, 960, 600, 420, 300);
+        Ports.ItemsSource = new CollectionViewSource { IsSourceGrouped = true, Source = groups }.View;
+        // List items handle pointer input for selection, so these see only handled events.
+        Ports.AddHandler(UIElement.TappedEvent, new TappedEventHandler(Ports_Tapped), true);
+        Ports.AddHandler(UIElement.DoubleTappedEvent, new DoubleTappedEventHandler(Ports_DoubleTapped), true);
+        Ports.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(Ports_PointerReleased), true);
+        var settings = new KeyboardAccelerator { Modifiers = Windows.System.VirtualKeyModifiers.Control, Key = (Windows.System.VirtualKey)188 };
+        settings.Invoked += SettingsAccelerator;
+        Root.KeyboardAccelerators.Add(settings);
+        AppWindow.Closing += (_, args) =>
+        {
+            if (!app.Quitting)
+            {
+                args.Cancel = true;
+                HideWindow();
+            }
+        };
+        Activated += (_, args) =>
+        {
+            if (args.WindowActivationState != WindowActivationState.Deactivated)
+            {
+                app.Front = this;
+                appleDevicesInstalled = null;
+                RenderAppleDevices();
+            }
+        };
+        clock = DispatcherQueue.CreateTimer();
+        clock.Interval = TimeSpan.FromSeconds(1);
+        clock.Tick += (_, _) => Tick(DateTimeOffset.Now);
+        clock.Start();
+        model.Changed += Render;
+        Render();
+    }
+
+    public nint Handle => WinRT.Interop.WindowNative.GetWindowHandle(this);
+
+    public bool IsShown => AppWindow.IsVisible;
+
+    public void ShowWindow()
+    {
+        if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter)
+        {
+            presenter.Restore();
+        }
+        AppWindow.Show();
+        Activate();
+        Native.SetForegroundWindow(Handle);
+        Native.RestartHidden(false);
+    }
+
+    public void HideWindow()
+    {
+        AppWindow.Hide();
+        Native.RestartHidden(true);
+    }
+
+    /// Selects one port alone and shows it.
+    public void OpenDevice(DeviceId id)
+    {
+        ShowWindow();
+        if (groups.SelectMany(group => group).FirstOrDefault(row => row.Id == id) is { } row)
+        {
+            Ports.SelectedItem = row;
+            Ports.ScrollIntoView(row);
+            OpenInspector();
+        }
+    }
+
+    /// Starts a restore or revive, checking hub power first. Restores also confirm the erase.
+    public async void Begin(Operation operation, List<Selection>? hubs)
+    {
+        if (hubs is null || model.State is not { } state)
+        {
+            return;
+        }
+        var warning = state.PowerWarning(hubs);
+        if (operation == Operation.Restore || warning is not null)
+        {
+            ShowWindow();
+            if (prompting || planning)
+            {
+                return;
+            }
+        }
+        if (warning is not null)
+        {
+            prompting = true;
+            var result = await Dialogs.Show(new ContentDialog
+            {
+                Title = "Check Hub Power",
+                Content = Message(warning),
+                PrimaryButtonText = "Continue",
+                CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Primary,
+            }, this);
+            prompting = false;
+            if (result != ContentDialogResult.Primary)
+            {
+                return;
+            }
+        }
+        if (operation == Operation.Revive)
+        {
+            model.Perform(new ReviveRequest(hubs, false));
+            return;
+        }
+        planning = true;
+        var planned = await model.Plan(hubs);
+        planning = false;
+        if (planned is null)
+        {
+            return;
+        }
+        var name = planned.Count > 0
+            ? model.State?.Devices().FirstOrDefault(device => device.Port.Ecid == planned[0].Ecid)?.ShortName
+            : null;
+        var confirmation = new RestoreConfirmation(planned, name);
+        var choices = confirmation.Choices;
+        prompting = true;
+        var answer = await Dialogs.Show(new ContentDialog
+        {
+            Title = confirmation.Title,
+            Content = Message(confirmation.Message),
+            PrimaryButtonText = choices.Count > 0 ? choices[0].Title : "",
+            SecondaryButtonText = choices.Count > 1 ? choices[1].Title : "",
+            CloseButtonText = choices.Count == 0 ? "OK" : "Cancel",
+            DefaultButton = ContentDialogButton.Close,
+            PrimaryButtonStyle = Theme.Style("WrappingDialogButton"),
+            SecondaryButtonStyle = Theme.Style("WrappingDialogButton"),
+        }, this);
+        prompting = false;
+        var chosen = answer switch
+        {
+            ContentDialogResult.Primary when choices.Count > 0 => choices[0],
+            ContentDialogResult.Secondary when choices.Count > 1 => choices[1],
+            _ => null,
+        };
+        if (chosen is not null)
+        {
+            model.Perform(new RestoreRequest(confirmation.Ecids, chosen.Latest));
+        }
+    }
+
+    private List<Device> Selected => Ports.SelectedItems.OfType<PortRow>().Select(row => row.Device).ToList();
+
+    private DeviceActions Actions => new(Selected);
+
+    private void Render()
+    {
+        var state = model.State;
+        var hubs = state?.HubDevices() ?? [];
+        var updating = model.Updating;
+        for (var index = 0; index < hubs.Count; index++)
+        {
+            var hub = hubs[index];
+            var group = groups.Skip(index).FirstOrDefault(group => group.Serial == hub.Hub.Serial);
+            if (group is null)
+            {
+                group = new HubGroup(hub.Hub.Serial) { UpdateFirmware = model.UpdateFirmware };
+                groups.Insert(index, group);
+            }
+            else if (groups.IndexOf(group) is var at && at != index)
+            {
+                groups.Move(at, index);
+            }
+            group.Update(hub, updating.Contains(hub.Hub.Serial));
+        }
+        while (groups.Count > hubs.Count)
+        {
+            groups.RemoveAt(groups.Count - 1);
+        }
+
+        Make.Collapse(EmptyState, state is not null && hubs.Count > 0);
+        if (state is null)
+        {
+            EmptyIcon.Glyph = Glyphs.Agent;
+            EmptyTitle.Text = "Agent Unavailable";
+            EmptyMessage.Text = model.ConnectionProblem ?? "Connecting to the Iasis agent…";
+        }
+        else if (hubs.Count == 0)
+        {
+            EmptyIcon.Glyph = Glyphs.Usb;
+            EmptyTitle.Text = "No Hubs Connected";
+            EmptyMessage.Text = "Connect an Iasis hub to this computer.";
+        }
+
+        RenderAppleDevices();
+        RenderStatus(state);
+        RenderSelection();
+    }
+
+    private void RenderStatus(AgentState? state)
+    {
+        restores = new ActiveRestores(state?.Devices() ?? []);
+        var fetch = state?.Images.Fetch;
+        Make.Collapse(StatusBar, restores.Count == 0 && fetch is null);
+        Make.Collapse(RestoresLine, restores.Count == 0);
+        RestoresText.Text = restores.Count == 1 ? "1 restore in progress" : $"{restores.Count} restores in progress";
+        Make.Collapse(DownloadLine, fetch is null);
+        if (state is not null && fetch is not null)
+        {
+            DownloadText.Text = $"Downloading {state.Images.Fetching()?.Title() ?? "Image"}";
+            DownloadBar.Value = fetch.Fraction();
+            DownloadPercent.Text = $"{fetch.Percent()}%";
+            DownloadWaiting.Text = state.WaitingForDownload() switch
+            {
+                0 => "",
+                1 => "1 device waiting",
+                var waiting => $"{waiting} devices waiting",
+            };
+        }
+        Tick(DateTimeOffset.Now);
+    }
+
+    private void RenderSelection()
+    {
+        var selected = Selected;
+        var actions = new DeviceActions(selected);
+        RestoreItem.IsEnabled = actions.Restore is not null;
+        ReviveItem.IsEnabled = actions.Restore is not null;
+        DfuItem.IsEnabled = actions.Dfu is not null;
+        RestartItem.IsEnabled = actions.Restart is not null;
+        AdvanceSetupItem.IsEnabled = actions.AdvanceSetup is not null;
+        Inspector.Show(selected.Count == 1 ? selected[0] : null, selected.Count, new ActiveRestores(selected), appleDevicesNotice);
+    }
+
+    private void Tick(DateTimeOffset now)
+    {
+        var remaining = restores.Estimate?.Remaining(now);
+        RestoresTime.Text = remaining ?? "";
+        Inspector.Tick(now);
+    }
+
+    private void RenderAppleDevices()
+    {
+        var state = model.State;
+        var key = string.Join(",", state?.Missing.Select(prerequisite => prerequisite.Id) ?? []);
+        if (key != missing)
+        {
+            missing = key;
+            appleDevicesInstalled = null;
+        }
+        var needed = state?.Missing.Any(prerequisite => prerequisite.Id == AppleDevicesNotice.PrerequisiteId) == true;
+        if (needed && appleDevicesInstalled is null)
+        {
+            appleDevicesInstalled = AppleDevices.Installed();
+        }
+        appleDevicesNotice = AppleDevicesNotice.For(state, appleDevicesInstalled == true);
+        AppleDevicesBar.IsOpen = appleDevicesNotice is not null;
+        if (appleDevicesNotice is { } notice)
+        {
+            AppleDevicesBar.Title = notice.Title;
+            AppleDevicesBar.Message = notice.Message;
+            AppleDevicesBar.Severity = notice.Warning ? InfoBarSeverity.Warning : InfoBarSeverity.Informational;
+            AppleDevicesButton.Content = notice.Action;
+        }
+    }
+
+    private void Root_SizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        var isNarrow = args.NewSize.Width < 640;
+        if (isNarrow == narrow && args.PreviousSize.Width > 0)
+        {
+            return;
+        }
+        narrow = isNarrow;
+        Split.DisplayMode = narrow ? SplitViewDisplayMode.Overlay : SplitViewDisplayMode.Inline;
+        OverlayBase.Visibility = narrow ? Visibility.Visible : Visibility.Collapsed;
+        Split.IsPaneOpen = !narrow && inspectorPreferred;
+        InspectorToggle.IsChecked = Split.IsPaneOpen;
+    }
+
+    private void OpenInspector()
+    {
+        if (!narrow)
+        {
+            inspectorPreferred = true;
+        }
+        Split.IsPaneOpen = true;
+        InspectorToggle.IsChecked = true;
+    }
+
+    private void Inspector_Click(object sender, RoutedEventArgs args)
+    {
+        var open = InspectorToggle.IsChecked == true;
+        if (!narrow)
+        {
+            inspectorPreferred = open;
+        }
+        Split.IsPaneOpen = open;
+    }
+
+    private void Split_PaneClosed(SplitView sender, object args) => InspectorToggle.IsChecked = false;
+
+    private void Ports_SelectionChanged(object sender, SelectionChangedEventArgs args) => RenderSelection();
+
+    private void Ports_Tapped(object sender, TappedRoutedEventArgs args)
+    {
+        if (!narrow && (args.OriginalSource as FrameworkElement)?.DataContext is PortRow)
+        {
+            OpenInspector();
+        }
+    }
+
+    private void Ports_DoubleTapped(object sender, DoubleTappedRoutedEventArgs args)
+    {
+        if ((args.OriginalSource as FrameworkElement)?.DataContext is not PortRow)
+        {
+            return;
+        }
+        // A mouse double-click arrives on the second press. Opened then, the overlay pane would
+        // take the release as a click outside it and close.
+        if (args.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse)
+        {
+            openOnRelease = true;
+        }
+        else
+        {
+            OpenInspector();
+        }
+    }
+
+    private void Ports_PointerReleased(object sender, PointerRoutedEventArgs args)
+    {
+        if (openOnRelease)
+        {
+            openOnRelease = false;
+            OpenInspector();
+        }
+    }
+
+    /// Right-clicking an unselected row selects it alone. The menu lists only what the selection supports.
+    private void Ports_ContextRequested(UIElement sender, ContextRequestedEventArgs args)
+    {
+        if ((args.OriginalSource as FrameworkElement)?.DataContext is not PortRow row)
+        {
+            return;
+        }
+        args.Handled = true;
+        if (!Ports.SelectedItems.Contains(row))
+        {
+            Ports.SelectedItem = row;
+        }
+        var actions = Actions;
+        var menu = new MenuFlyout();
+        var restores = new List<MenuFlyoutItemBase>();
+        if (actions.Restore is { } hubs)
+        {
+            restores.Add(Item("Restore…", Glyphs.Restore, () => Begin(Operation.Restore, hubs)));
+            restores.Add(Item("Revive", Glyphs.Revive, () => Begin(Operation.Revive, hubs)));
+        }
+        var devices = new List<MenuFlyoutItemBase>();
+        if (actions.Dfu is { } dfu)
+        {
+            devices.Add(Item("Enter DFU", Glyphs.Dfu, () => model.Perform(dfu)));
+        }
+        if (actions.Restart is { } restart)
+        {
+            devices.Add(Item("Restart", Glyphs.Restart, () => model.Perform(restart)));
+        }
+        var setups = new List<MenuFlyoutItemBase>();
+        if (actions.AdvanceSetup is { } setup)
+        {
+            setups.Add(Item("Advance Setup", Glyphs.AdvanceSetup, () => model.Perform(setup)));
+        }
+        foreach (var section in new[] { restores, devices, setups }.Where(section => section.Count > 0))
+        {
+            if (menu.Items.Count > 0)
+            {
+                menu.Items.Add(new MenuFlyoutSeparator());
+            }
+            foreach (var item in section)
+            {
+                menu.Items.Add(item);
+            }
+        }
+        if (menu.Items.Count == 0)
+        {
+            return;
+        }
+        var target = Ports.ContainerFromItem(row) as FrameworkElement ?? Ports;
+        if (args.TryGetPosition(target, out var point))
+        {
+            menu.ShowAt(target, new FlyoutShowOptions { Position = point });
+        }
+        else
+        {
+            menu.ShowAt(target);
+        }
+    }
+
+    private static MenuFlyoutItem Item(string text, string glyph, Action action)
+    {
+        var item = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
+        item.Click += (_, _) => action();
+        return item;
+    }
+
+    private static TextBlock Message(string text) =>
+        new() { Text = text, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+
+    private void Restore_Click(object sender, RoutedEventArgs args) => Begin(Operation.Restore, Actions.Restore);
+
+    private void Revive_Click(object sender, RoutedEventArgs args) => Begin(Operation.Revive, Actions.Restore);
+
+    private void Dfu_Click(object sender, RoutedEventArgs args) => model.Perform(Actions.Dfu);
+
+    private void Restart_Click(object sender, RoutedEventArgs args) => model.Perform(Actions.Restart);
+
+    private void AdvanceSetup_Click(object sender, RoutedEventArgs args) => model.Perform(Actions.AdvanceSetup);
+
+    private void RestoreAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        if (Actions.Restore is { } hubs)
+        {
+            Begin(Operation.Restore, hubs);
+        }
+    }
+
+    private void DfuAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        model.Perform(Actions.Dfu);
+    }
+
+    private void RestartAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        model.Perform(Actions.Restart);
+    }
+
+    private void SettingsAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        app.ShowSettings();
+    }
+
+    private void Activity_Click(object sender, RoutedEventArgs args) => app.ShowActivity();
+
+    private void Settings_Click(object sender, RoutedEventArgs args) => app.ShowSettings();
+
+    private void Lights_Click(object sender, RoutedEventArgs args) => app.ShowLights();
+
+    private void AppleDevices_Click(object sender, RoutedEventArgs args)
+    {
+        if (appleDevicesNotice is { } notice)
+        {
+            AppleDevices.Open(notice);
+        }
+    }
+
+    private async void AddImage_Click(object sender, RoutedEventArgs args)
+    {
+        if (await Pickers.OpenImage(this) is { } file)
+        {
+            model.ImportImage(file);
+        }
+    }
+
+    private async void Report_Click(object sender, RoutedEventArgs args)
+    {
+        if (await Pickers.Save(this, $"Iasis Diagnostic Report {DateTime.Now:yyyy-MM-dd}", "Log File", ".log") is { } file)
+        {
+            await model.SaveReport(file);
+        }
+    }
+
+    private async void About_Click(object sender, RoutedEventArgs args)
+    {
+        // Publishing gathers them; a development build has none.
+        var notices = Path.Combine(AppContext.BaseDirectory, "Notices");
+        var content = new StackPanel { Spacing = 8, Children = { new TextBlock { Text = $"Version {App.Version}" } } };
+        if (Directory.Exists(notices))
+        {
+            var link = new HyperlinkButton { Content = "Third-Party Notices", Padding = new Thickness(0) };
+            link.Click += (_, _) => System.Diagnostics.Process.Start("explorer.exe", $"\"{notices}\"");
+            content.Children.Add(link);
+        }
+        await Dialogs.Show(new ContentDialog
+        {
+            Title = "About Iasis",
+            Content = content,
+            CloseButtonText = "OK",
+            DefaultButton = ContentDialogButton.Close,
+        }, this);
+    }
+}

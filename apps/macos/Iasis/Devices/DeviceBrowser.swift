@@ -66,7 +66,7 @@ final class DeviceBrowser {
     }
 
     var actions: DeviceActions {
-        model.actions(for: selected)
+        DeviceActions(selected)
     }
 
     func devices(in ids: Set<Device.ID>) -> [Device] {

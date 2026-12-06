@@ -217,12 +217,12 @@ extension AgentState {
 struct DeviceActions: Equatable {
     var dfu: [AgentRequest] = []
     var restart: [AgentRequest] = []
-    var advanceSetup: [RestoreSelection] = []
+    var advanceSetup: [AgentRequest] = []
     var restore: [RestoreSelection]?
 
     init() {}
 
-    init(_ rows: [Device], setup: SetupOptions) {
+    init(_ rows: [Device]) {
         let devices = rows.filter(\.isPresent)
         guard !devices.isEmpty, devices.allSatisfy(\.port.occupied) else { return }
         if let hubs = devices.selections {
@@ -237,11 +237,11 @@ struct DeviceActions: Equatable {
         if !enteringDfu.isEmpty, enteringDfu.allSatisfy(\.port.dfu), let hubs = enteringDfu.selections {
             dfu = [.dfu(hubs: hubs)]
         }
-        // Leave out devices that already have everything the settings request.
-        if devices.allSatisfy({ $0.port.advanceSetup != nil }) {
-            advanceSetup = devices.filter { device in
-                device.port.advanceSetup?.contains(where: setup.steps.contains) == true
-            }.selections ?? []
+        // Leave out devices that already have everything the restore settings ask for.
+        if devices.allSatisfy({ $0.port.advanceSetup != nil }),
+           let hubs = devices.filter({ $0.port.advanceSetup?.isEmpty == false }).selections, !hubs.isEmpty
+        {
+            advanceSetup = [.advanceSetup(hubs: hubs)]
         }
     }
 }

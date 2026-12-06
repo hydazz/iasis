@@ -1,5 +1,12 @@
 [workspace]
-members = ["crates/api", "crates/firmware", "crates/iasis", "crates/pd", "crates/protocol"]
+members = [
+  "apps/linux",
+  "crates/api",
+  "crates/firmware",
+  "crates/iasis",
+  "crates/pd",
+  "crates/protocol",
+]
 default-members = ["crates/api", "crates/iasis", "crates/pd", "crates/protocol"]
 resolver = "3"
 
