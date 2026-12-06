@@ -34,7 +34,7 @@ struct ImageSettings: View {
                             }
                             .fixedSize()
                         }
-                        Text("Add an image before a restore to save download time. One image can serve several models.")
+                        Text("Missing IPSWs download automatically during restore.")
                     }
                 }
             } else {
