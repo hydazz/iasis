@@ -7,7 +7,7 @@ mod macos;
 #[cfg(windows)]
 pub(crate) mod windows;
 #[cfg(target_os = "linux")]
-pub use linux::{linux_usb_id, ncm_interfaces, public_ncm_control};
+pub use linux::{behind_hub, linux_usb_id, ncm_interfaces, public_ncm_control};
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) use macos::host_serial;
 #[cfg(target_os = "macos")]

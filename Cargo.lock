@@ -3452,7 +3452,7 @@ dependencies = [
 [[package]]
 name = "restorekit"
 version = "0.8.1"
-source = "git+https://github.com/hydazz/restorekit?branch=dev#d4e464f0a115e61b1707e89812a2820f57bafdb6"
+source = "git+https://github.com/hydazz/restorekit?branch=dev#e8a5649bc6d36a65fa38242d205ac6d188e9a1e1"
 dependencies = [
  "core-foundation",
  "dunce",
@@ -3476,12 +3476,12 @@ dependencies = [
 [[package]]
 name = "restorekit-dongle-proto"
 version = "0.8.1"
-source = "git+https://github.com/hydazz/restorekit?branch=dev#d4e464f0a115e61b1707e89812a2820f57bafdb6"
+source = "git+https://github.com/hydazz/restorekit?branch=dev#e8a5649bc6d36a65fa38242d205ac6d188e9a1e1"
 
 [[package]]
 name = "restorekit-sys"
 version = "0.8.1"
-source = "git+https://github.com/hydazz/restorekit?branch=dev#d4e464f0a115e61b1707e89812a2820f57bafdb6"
+source = "git+https://github.com/hydazz/restorekit?branch=dev#e8a5649bc6d36a65fa38242d205ac6d188e9a1e1"
 dependencies = [
  "cc",
  "cmake",
@@ -3869,7 +3869,7 @@ version = "1.4.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c4db69cba1110affc0e9f7bcd48bbf87b3f4fc7c61fc9155afd4c469eb3d6c1b"
 dependencies = [
- "errno 0.3.15",
+ "errno 0.2.8",
  "libc",
 ]
 
