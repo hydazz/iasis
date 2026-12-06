@@ -89,23 +89,12 @@ private struct HubSettings: View {
                 let previous = writing
                 writing = Task {
                     await previous?.value
-                    if await !(model.send(.brightness(hub: hub.serial, percent: percent))) {
-                        lightLevel.reconcile(percent)
-                    }
+                    await model.send(.brightness(hub: hub.serial, percent: percent))
+                    lightLevel.reconcile(percent)
                 }
             }
         }
         .accessibilityValue("\(Int(lightLevel.value(reading: hub.brightness).rounded())) percent")
-        .onChange(of: hub.brightness) { _, reading in lightLevel.reconcile(reading) }
-        .task(id: lightLevel.submitted) {
-            guard let percent = lightLevel.submitted else { return }
-            await writing?.value
-            // Another client can overwrite the setting between watch updates.
-            try? await Task.sleep(for: .seconds(2))
-            if !Task.isCancelled {
-                lightLevel.reconcile(percent)
-            }
-        }
         .onChange(of: hub.name) { _, name in
             if draft == name {
                 draft = nil
