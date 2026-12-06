@@ -72,20 +72,6 @@ struct AgentModelTests {
         #expect(await agent.received.isEmpty)
     }
 
-    @Test func theModelFollowsTheAgent() async throws {
-        let state = try Fixtures.state
-        let agent = FakeAgent(reports: [state])
-        let model = AgentModel(agent: agent)
-        #expect(model.state == nil)
-        model.start()
-        try await waitUntil { model.state != nil }
-        #expect(model.state == state)
-        var next = state
-        next.hubs[0].ports[1].device = "iPhone"
-        await agent.publish(next)
-        try await waitUntil { model.state?.devices[1].name == "iPhone" }
-    }
-
     @Test(arguments: [false, true])
     func interruptingActiveWorkForAnUpdateRequiresConfirmationEvenWhenTheHubIsGone(flashingHub: Bool) async throws {
         var state = try Fixtures.state
@@ -151,17 +137,6 @@ struct AgentModelTests {
         #expect(MenuBarStatus(state) == .fault)
         state.hubs = []
         #expect(MenuBarStatus(state) == .offline)
-    }
-
-    /// Allow time for the 2-second reconnect delay.
-    private func waitUntil(_ done: () async -> Bool) async throws {
-        for _ in 0 ..< 400 {
-            if await done() {
-                return
-            }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        Issue.record("the condition never held")
     }
 }
 

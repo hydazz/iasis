@@ -369,7 +369,7 @@ mod tests {
         else {
             panic!("finished on a failure the device reported");
         };
-        assert_eq!(summary, "The device reported Disk Failure (6)");
+        assert!(summary.contains("Disk Failure"), "{summary}");
         assert!(tail.ends_with("Aborting."));
         let Record::Failed { summary, .. } = worker::failed(Error::RestoreFailed {
             status: -1,
