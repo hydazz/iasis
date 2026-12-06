@@ -5,6 +5,8 @@ fn main() {
     fs::write(out.join("memory.x"), include_bytes!("memory.x")).unwrap();
     println!("cargo:rustc-link-search={}", out.display());
     println!("cargo:rerun-if-changed=memory.x");
+    println!("cargo:rustc-link-arg-bin=iasis-firmware=--nmagic");
+    println!("cargo:rustc-link-arg-bin=iasis-firmware=-Tlink.x");
     println!("cargo:rustc-link-arg-bin=iasis-firmware=--build-id=sha1");
     let version = ["MAJOR", "MINOR", "PATCH"].map(|part| {
         env::var(format!("CARGO_PKG_VERSION_{part}"))
