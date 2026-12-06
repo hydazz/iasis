@@ -1013,9 +1013,10 @@ impl Agent {
 
     /// Wait for the hub to re-enumerate before opening a new session.
     fn update(&self, serial: &str, bytes: Option<u64>, payload: &mut dyn Read) -> Result<()> {
+        // Validate the image before reserving the hub for flashing.
         let image = match bytes {
             Some(bytes) => {
-                ensure!(bytes <= UF2_BYTES, "the file is too large to be IasisOS");
+                ensure!(bytes <= UF2_BYTES, "The file is too large to be IasisOS");
                 let mut uf2 = Vec::new();
                 payload.take(bytes).read_to_end(&mut uf2)?;
                 ensure!(
@@ -1132,12 +1133,14 @@ impl Agent {
                     PortAction::UnmapDebugUsb
                 },
             ),
-            Request::Brightness { hub, percent } => self
-                .hub(&hub)
-                .and_then(|(_, link)| Ok(link.hub().brightness(percent)?)),
-            Request::Rename { hub, name } => self
-                .hub(&hub)
-                .and_then(|(_, link)| Ok(link.hub().rename(&name)?)),
+            Request::Brightness { hub, percent } => self.hub(&hub).and_then(|(_, link)| {
+                link.hub().brightness(percent)?;
+                link.wait_for_setting(|settings| settings.brightness == percent)
+            }),
+            Request::Rename { hub, name } => self.hub(&hub).and_then(|(_, link)| {
+                link.hub().rename(&name)?;
+                link.wait_for_setting(|settings| settings.name.as_str() == name)
+            }),
             Request::Update { hub, bytes } => self
                 .update(&hub, bytes, payload)
                 .inspect_err(|error| log::error!("Hub {hub}: IasisOS update failed: {error:#}")),
