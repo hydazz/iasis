@@ -1,6 +1,6 @@
 # Using Iasis
 
-Use the Iasis app to revive, restore and set up devices across your hubs. Iasis keeps running jobs when you close the app. On Linux, open **Preferences** wherever this guide refers to **Settings**.
+The app manages restores across connected hubs. Jobs run in the host agent and continue when the app closes. On Linux, **Settings** is called **Preferences**.
 
 ## Install
 
@@ -12,36 +12,31 @@ Use the Iasis app to revive, restore and set up devices across your hubs. Iasis 
 
 ## Restore or Revive
 
-**Restore erases all data on the selected devices and reinstalls their system software.** To keep the data, choose **Revive**. On a Mac, Revive repairs the firmware and recoveryOS. On an iPhone or iPad, it reinstalls the operating system.
+Select devices by hub and port. Choose **Restore…** in the toolbar or **Revive** from the selection's context menu.
 
-1. Connect the devices to the hub with data cables. For a Mac, use its [DFU port](https://support.apple.com/en-us/120694). If the hub can't put an iPhone or iPad in DFU, Iasis asks it to restart into recovery. Unlock it and tap **Trust** if prompted.
-2. In Iasis, select the devices by hub and port number. Command-click, or Ctrl-click on Linux and Windows, to select several. Hover over a port's status for help if an action is unavailable for the selection.
-3. Choose **Restore…** in the toolbar, or right-click the selection and choose **Revive**. If the devices share the host's power and Iasis warns about the load, connect a power supply to the hub or choose **Continue**.
-4. Iasis identifies the selected devices before asking to erase them. This can restart a device into DFU or recovery. Confirm the identified device or device count. If offered, choose the latest signed releases or prefer compatible local images. Each identified device present when you confirm can restore, including one that moved to another port.
+For a Mac, connect its [DFU port](https://support.apple.com/en-us/120694). For an iPhone or iPad that can't enter DFU through the hub, Iasis requests recovery over USB. Unlock the device and tap **Trust** if prompted. If Iasis warns about host power, connect a PD supply or choose **Continue**.
 
-Select a single device to see its installation stage, progress, estimated time left and any error in the inspector. Open **Activity** to see recent jobs, including results for devices that have disconnected. Restore results show installation and the reported erase checkpoint separately. The status bar shows the time until the last device finishes when all have estimates. Each job runs independently, so a device waiting for Trust or failing during installation doesn't stop the others.
+Restore identifies devices before asking for confirmation. This can restart them into DFU or recovery. Erasure follows the confirmed ECIDs across port changes. Disconnected devices are skipped and a replacement in the same port is left alone. If a cached IPSW is older than the latest signed release, choose which to prefer at confirmation.
 
-An erased Mac restarts into Setup Assistant. To leave it powered off, select **Settings > Restore > After Erasing a Mac > Shut Down**. A revived Mac restarts and may ask for an administrator's password in recoveryOS.
+The inspector shows the current job on a port. **Activity** keeps individual results after devices disconnect, including the installation result and any erase failure the device reported. One device waiting for Trust doesn't hold up the batch.
 
-To put a device into DFU without erasing it, right-click it and choose **Enter DFU**. **Restart** sends a restart request. To start a restore at the hub, use the [button controls](../hardware/boards/iasis/README.md#controls). For terminal commands, see the [CLI guide](../crates/iasis/README.md#cli).
-
-A restore uses the host's **Settings > Restore**, whether you start it from the app, the CLI or the hub. The hub's Restore button prefers a compatible local image.
+**Settings > Restore** sets the defaults for the app, [CLI](../crates/iasis/README.md#cli) and [hub button](../hardware/boards/iasis/README.md#controls). The button prefers local IPSWs. To power off restored Macs, enable **After Erasing a Mac > Shut Down**.
 
 ## Images
 
-An IPSW is a restore image. One Mac image can serve every Mac that release supports. iPhone and iPad images cover smaller groups of models. In **Settings > Images**, use **Get Info** to see which devices an image supports.
+Iasis downloads signed IPSWs from Apple as needed and verifies their SHA-256. To stage a batch in **Settings > Images**, choose **Add Image > Download…** or import an IPSW with **From File…**. **Get Info** lists supported models.
 
-Iasis downloads a signed release for the device when it needs one. To get an image before a batch, choose **Add Image > Download…**, pick a model and select a release. To import an IPSW, choose **Add Image > From File…**. Downloads come from Apple and Iasis checks their SHA-256. If the release catalog is offline, Iasis tries the newest local image for that device. Installation still needs Apple's signing service.
+Allow about 26 GB for a Mac IPSW or 11 GB for an iPad IPSW, plus extraction space per concurrent restore. Images live in the [host cache](../crates/iasis/README.md#files). **Remove Image** is available once all jobs using an image finish.
 
-Allow about 26 GB for a Mac image or 11 GB for an iPad image, plus space to extract an image for each concurrent restore. Iasis keeps IPSWs in the [agent's cache](../crates/iasis/README.md#files). A restore drops an unlisted build once the catalog offers the same OS version or newer. The system can also clear the cache. To free space, choose **Remove Image** once the restores using it finish.
+If the catalog is offline, Iasis tries the newest matching local IPSW. Apple's signing service must still be reachable. An unlisted build drops out of the cache when a restore finds the same OS version or newer in the catalog.
 
 ## iPhone and iPad Setup
 
-In **Settings > Restore**, choose a language and region. Enable **Request Enrollment** for devices with an Automated Device Enrollment profile.
+Set the language and region in **Settings > Restore**. Enable **Request Enrollment** for devices assigned an Automated Device Enrollment profile.
 
-Select the iPhones and iPads, then right-click and choose **Advance Setup**. Iasis applies the language and region where Setup Assistant still needs them, activates the devices and requests enrollment if enabled. To run those steps after a restore, enable **Advance Setup After Erase**.
+Choose **Advance Setup** from the selection's context menu, or enable **Advance Setup After Erase** to run it after each restore. Iasis applies any outstanding language and region choices, activates the device and requests enrollment if enabled.
 
-The host needs internet access for activation. Each device needs Wi-Fi or [USB internet sharing](#usb-internet-sharing) to reach its enrollment service. **Continue on Device** in the inspector means someone needs to complete a step in Setup Assistant, such as signing in or answering a **Partially Set Up** prompt.
+Activation uses the host's internet connection. Enrollment needs connectivity on the device over Wi-Fi or [USB internet sharing](#usb-internet-sharing). **Continue on Device** means Setup Assistant still needs input, such as a sign-in.
 
 ## Supervision
 
@@ -55,9 +50,9 @@ To back up the identity or use it on another host, export the certificate **and 
 
 ## USB Internet Sharing
 
-On macOS and Linux, turn on **Share Internet over USB** in **Settings > General**, or run `iasis settings --sharing on`. [Approve the sharing helper](macos/README.md#permissions) on macOS. On Linux, check which [devices your kernel supports](linux/README.md#usb-internet-sharing).
+On macOS or Linux, enable **Share Internet over USB** in **Settings > General**, or run `iasis settings --sharing on`. macOS requires [helper approval](macos/README.md#permissions). On Linux, [device support depends on the USB driver](linux/README.md#usb-internet-sharing).
 
-Devices use the host's internet connection over the same cable they use to charge and restore. While any port is sharing, Iasis prevents host idle sleep. The display can still sleep. Sharing resumes when a device restarts. If a device can't get online, check **Internet Sharing** in its inspector or run `iasis sharing` to see which ports the host is serving.
+Sharing resumes after a device restarts and keeps the host awake while a port is sharing. Check **Internet Sharing** in the inspector or run `iasis sharing` for per-port status.
 
 ## Save a Diagnostic Report
 
@@ -65,4 +60,6 @@ Choose **Save Diagnostic Report…** from the **Help** menu on a Mac, the main m
 
 ## Hub Settings
 
-Choose a hub in **Settings > Hubs** to name it or change the brightness of its lights. The hub remembers both settings when you move it to another host. To install the bundled IasisOS, wait for restores to finish and choose **Update to** beside the firmware version. The hub disconnects and its ports briefly lose power during the update.
+In **Settings > Hubs**, select a hub to set its name and LED brightness. Both are stored on the hub.
+
+Finish active restores before installing a firmware update from **Settings > Hubs**. The hub disconnects and briefly cuts port power during installation.

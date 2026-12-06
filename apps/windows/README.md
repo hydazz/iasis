@@ -1,6 +1,6 @@
 # Iasis for Windows
 
-Iasis for Windows restores devices and configures hubs from a Windows desktop. The MSI includes the app, the service and the CLI. See [Using Iasis](../README.md) for the controls.
+The x64 MSI includes the [desktop app](../README.md), CLI and Windows service.
 
 ## Install
 
@@ -12,7 +12,7 @@ Service logs and app errors appear in the Application event log under **Iasis**.
 
 ## Apple Devices
 
-To restore or revive an iPhone or iPad that's running iOS or iPadOS, sign in to Windows and open [Apple Devices](https://apps.microsoft.com/detail/9NP83LWLPZ9K).
+For an iPhone or iPad in normal mode, restore and revive require a signed-in Windows session with [Apple Devices](https://apps.microsoft.com/detail/9NP83LWLPZ9K) open.
 
 If **Waiting for USB Driver** persists, choose **Check Windows Update** in **Details** and install the Apple USB drivers.
 

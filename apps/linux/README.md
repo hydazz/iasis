@@ -1,6 +1,6 @@
 # Iasis for Linux
 
-Iasis for Linux restores devices and configures hubs from a GTK desktop. The Debian package includes the app, the agent and the CLI. See [Using Iasis](../README.md) for the controls.
+The Debian package includes the [desktop app](../README.md), CLI and system service.
 
 ## Install
 
@@ -10,7 +10,7 @@ Install the `.deb` for your architecture (amd64 or arm64) on Debian 13 or Ubuntu
 sudo apt install ./iasis_*.deb
 ```
 
-Open **Iasis** from your apps. The `iasisd` system service starts at boot and runs whether or not the app is open. To open the app at login, turn on **Open at Login** in **Preferences > General**.
+`iasisd` starts at boot. To start the desktop app at login, enable **Preferences > General > Open at Login**.
 
 With a system tray, closing the window leaves Iasis in the tray. GNOME needs an AppIndicator extension for the tray, which Ubuntu includes. Without a tray, closing the window quits the app.
 
