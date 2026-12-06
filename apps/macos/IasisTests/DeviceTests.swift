@@ -401,28 +401,23 @@ struct DeviceTests {
         #expect(one.restore == [RestoreSelection(hub: hub, session: 77, targets: [mac])])
     }
 
-    @Test func advanceSetupIsOfferedForTheStepsTheSettingsRequest() throws {
+    @Test func advanceSetupLeavesOutDevicesWithNothingLeftToSetUp() throws {
         var state = try Fixtures.state
-        let setup = { SetupOptions(language: "en-AU", locale: "en_AU", enroll: $0) }
-        let offered = { (ports: [Int], enroll: Bool) in
+        let offered = { (ports: [Int]) in
             let devices = state.devices.filter { ports.contains($0.port.number) }
-            return DeviceActions(devices, setup: setup(enroll)).advanceSetup.flatMap(\.targets).map(\.port)
+            return DeviceActions(devices).advanceSetup.flatMap { request in
+                guard case let .advanceSetup(hubs) = request else { return [Int]() }
+                return hubs.flatMap(\.targets).map(\.port)
+            }
         }
         state.hubs[0].ports[1].advanceSetup = [.requestEnrollment]
-        #expect(offered([2], false).isEmpty)
-        #expect(offered([2], true) == [2])
-
-        // A selection can include devices that need nothing.
-        state.hubs[0].ports[3].advanceSetup = [.activate, .requestEnrollment]
-        #expect(offered([2, 4], false) == [4])
-        #expect(offered([2, 4], true) == [2, 4])
         state.hubs[0].ports[3].advanceSetup = []
-        #expect(offered([2, 4], false).isEmpty)
-        #expect(offered([2, 4], true) == [2])
+        #expect(offered([2, 4]) == [2])
+        #expect(offered([4]).isEmpty)
 
         // A device that can't take Advance Setup withholds it.
         state.hubs[0].ports[3].advanceSetup = nil
-        #expect(offered([2, 4], true).isEmpty)
+        #expect(offered([2, 4]).isEmpty)
     }
 
     @Test func hubsWithOneNameAreToldApart() throws {

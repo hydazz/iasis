@@ -7,9 +7,12 @@
       Scope="perMachine">
     <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of Iasis is already installed." />
     <MediaTemplate EmbedCab="yes" />
+    <Icon Id="Iasis.ico" SourceFile="..\Iasis\Assets\Iasis.ico" />
+    <Property Id="ARPPRODUCTICON" Value="Iasis.ico" />
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="Iasis">
+        <Directory Id="APPFOLDER" Name="app" />
         <Directory Id="BINFOLDER" Name="bin" />
       </Directory>
     </StandardDirectory>
@@ -26,9 +29,17 @@
         Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
 
     <Feature Id="Iasis">
-      <Component Directory="INSTALLFOLDER">
-        <File Source="..\..\NOTICES.txt" />
+      <!-- The app closes and restarts through Restart Manager when an upgrade replaces its files. -->
+      <Component Directory="APPFOLDER">
+        <File Source="$(var.AppDir)\Iasis.exe">
+          <Shortcut Name="Iasis" Directory="ProgramMenuFolder" WorkingDirectory="APPFOLDER" Advertise="no">
+            <ShortcutProperty Key="System.AppUserModel.ID" Value="tools.iasis" />
+          </Shortcut>
+        </File>
       </Component>
+      <Files Directory="APPFOLDER" Include="$(var.AppDir)\**">
+        <Exclude Files="$(var.AppDir)\Iasis.exe" />
+      </Files>
       <Component Directory="BINFOLDER">
         <File Source="$(var.ToolsDir)\iasis.exe" />
         <Environment Id="Path" Name="PATH" Value="[BINFOLDER]" Part="last" System="yes" Action="set" />

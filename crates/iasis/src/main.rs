@@ -17,9 +17,9 @@ use iasis::{
     parse_port, parse_serial, progress, update, view,
 };
 use iasis_api::{
-    AfterErase, AppleUsb, Companion, Diagnostics, Hint, HubView, Job, JobRecord, Operation,
-    OperationStep, PortPower, PortView, PowerSource, Reply, Request, Selection, SetupLanguage,
-    SetupOptions, State, StepKind, StepState, Supply, Target, Usb, UsbDevice, UsbLink,
+    AppleUsb, Companion, Diagnostics, Hint, HubView, Job, JobRecord, Operation, OperationStep,
+    PortPower, PortView, PowerSource, Reply, Request, RestoreOptions, Selection, SetupChoices,
+    State, StepKind, StepState, Supply, Target, Usb, UsbDevice, UsbLink,
 };
 use iasis_protocol::{DebugActions, Link, Port, PortAction, RestorePhase, Status};
 
@@ -57,30 +57,32 @@ enum Command {
     },
     /// Repair the system on each selected device and keep its data
     Revive(Revive),
-    /// Advance Setup Assistant on the selected iPhones and iPads
+    /// Advance Setup Assistant on the selected iPhones and iPads. Options override the restore
+    /// settings for this request only
     AdvanceSetup {
         /// Port numbers, separated by commas
         #[arg(long, value_delimiter = ',', value_parser = parse_port, required = true)]
         ports: Vec<Port>,
-        /// Device language (for example, en-AU)
-        #[arg(long)]
-        language: String,
-        /// Regional format (for example, en_AU)
-        #[arg(long)]
-        locale: String,
-        /// Request Automated Device Enrollment
-        #[arg(long)]
-        enroll: bool,
+        #[command(flatten)]
+        setup: SetupFlags,
     },
     /// List, download or import IPSW images
     Images {
         #[command(subcommand)]
         command: Option<ImagesCommand>,
     },
-    /// Share this host's internet connection with attached USB devices
+    /// Show which ports are sharing this host's internet connection
     Sharing {
-        #[command(subcommand)]
-        command: Option<SharingCommand>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show this host's settings, or change the ones named
+    Settings {
+        /// Share this host's internet connection with attached USB devices
+        #[arg(long, value_enum)]
+        sharing: Option<Switch>,
+        #[command(flatten)]
+        restore: RestoreFlags,
         #[arg(long)]
         json: bool,
     },
@@ -161,18 +163,55 @@ struct Restore {
     /// Use the newest signed release even if an older signed image is stored locally
     #[arg(long)]
     latest: bool,
-    /// Shut down erased Macs
+    #[command(flatten)]
+    options: RestoreFlags,
+}
+
+/// Restore settings to change, or to override for one restore. Settings left out keep their
+/// current value.
+#[derive(Args)]
+struct RestoreFlags {
+    /// Shut down Macs after erasing them
+    #[arg(long, value_enum)]
+    shutdown_macs: Option<Switch>,
+    /// Advance iPhone and iPad setup after erasing them
+    #[arg(long, value_enum)]
+    advance_setup: Option<Switch>,
+    #[command(flatten)]
+    setup: SetupFlags,
+}
+
+impl From<RestoreFlags> for RestoreOptions {
+    fn from(flags: RestoreFlags) -> Self {
+        Self {
+            shutdown_macs: flags.shutdown_macs.map(Switch::on),
+            advance_setup: flags.advance_setup.map(Switch::on),
+            setup: flags.setup.into(),
+        }
+    }
+}
+
+#[derive(Args)]
+struct SetupFlags {
+    /// Device language for Setup Assistant (for example, en-AU)
     #[arg(long)]
-    shutdown_macs: bool,
-    /// Set the device language after erasing an iPhone or iPad (e.g. en-AU)
-    #[arg(long, requires = "locale")]
     language: Option<String>,
-    /// Set the regional format after erasing (e.g. en_AU)
-    #[arg(long, requires = "language")]
+    /// Regional format for Setup Assistant (for example, en_AU)
+    #[arg(long)]
     locale: Option<String>,
-    /// Request Automated Device Enrollment after setting the language and region
-    #[arg(long, requires = "language")]
-    enroll: bool,
+    /// Request Automated Device Enrollment during setup
+    #[arg(long, value_enum)]
+    enroll: Option<Switch>,
+}
+
+impl From<SetupFlags> for SetupChoices {
+    fn from(flags: SetupFlags) -> Self {
+        Self {
+            language: flags.language,
+            locale: flags.locale,
+            enroll: flags.enroll.map(Switch::on),
+        }
+    }
 }
 
 #[derive(Args)]
@@ -183,14 +222,6 @@ struct Revive {
     /// Use the newest signed release even if an older signed image is stored locally
     #[arg(long)]
     latest: bool,
-}
-
-#[derive(Subcommand)]
-enum SharingCommand {
-    /// Start sharing the host connection
-    On,
-    /// Stop sharing
-    Off,
 }
 
 #[derive(Subcommand)]
@@ -224,6 +255,12 @@ enum ImagesCommand {
 enum Switch {
     On,
     Off,
+}
+
+impl Switch {
+    fn on(self) -> bool {
+        matches!(self, Self::On)
+    }
 }
 
 fn main() -> Result<()> {
@@ -268,26 +305,23 @@ fn main() -> Result<()> {
                 },
             )
         }
-        Some(Command::AdvanceSetup {
-            ports,
-            language,
-            locale,
-            enroll,
-        }) => {
+        Some(Command::AdvanceSetup { ports, setup }) => {
             let hub = hub()?;
             submit(
                 &mut agent,
                 Request::AdvanceSetup {
                     hubs: vec![selection(&state, &hub, &ports)?],
-                    setup: SetupOptions {
-                        region: SetupLanguage { language, locale },
-                        enroll,
-                    },
+                    setup: setup.into(),
                 },
             )
         }
         Some(Command::Images { command }) => images(&mut agent, command.as_ref()),
-        Some(Command::Sharing { command, json }) => sharing(&mut agent, command.as_ref(), json),
+        Some(Command::Sharing { json }) => sharing(&state, json),
+        Some(Command::Settings {
+            sharing,
+            restore,
+            json,
+        }) => settings(&mut agent, sharing, restore.into(), json),
         Some(Command::Supervision { command }) => supervision(&mut agent, command.as_ref()),
         Some(Command::Dfu { ports }) => dfu(&mut agent, &state, &hub()?, &ports),
         Some(Command::Reboot { ports }) => {
@@ -956,25 +990,65 @@ fn dfu(agent: &mut Client, state: &State, hub: &str, ports: &[Port]) -> Result<(
     Ok(())
 }
 
-fn sharing(agent: &mut Client, command: Option<&SharingCommand>, json: bool) -> Result<()> {
-    if let Some(command) = command {
+fn settings(
+    agent: &mut Client,
+    sharing: Option<Switch>,
+    restore: RestoreOptions,
+    json: bool,
+) -> Result<()> {
+    if let Some(sharing) = sharing {
         agent.request(&Request::Sharing {
-            enabled: matches!(command, SharingCommand::On),
+            enabled: sharing.on(),
         })?;
     }
-    let sharing = agent.state()?.sharing;
+    if !restore.is_empty() {
+        agent.request(&Request::RestoreSettings(restore))?;
+    }
+    let state = agent.state()?;
+    let settings = &state.restore_settings;
     if json {
-        println!("{}", serde_json::to_string_pretty(&sharing)?);
+        let shown = serde_json::json!({
+            "sharing": state.sharing.as_ref().map(|sharing| sharing.enabled),
+            "restore_settings": settings,
+        });
+        println!("{}", serde_json::to_string_pretty(&shown)?);
+        return Ok(());
+    }
+    // Each row is named for the option that changes it.
+    let switch = |on: bool| if on { "on" } else { "off" };
+    if let Some(sharing) = &state.sharing {
+        println!("{:<15}{}", "sharing", switch(sharing.enabled));
+    }
+    let setup = &settings.setup;
+    for (option, value) in [
+        ("shutdown-macs", switch(settings.shutdown_macs)),
+        ("advance-setup", switch(settings.advance_setup)),
+        ("language", &setup.region.language),
+        ("locale", &setup.region.locale),
+        ("enroll", switch(setup.enroll)),
+    ] {
+        println!("{option:<15}{value}");
+    }
+    Ok(())
+}
+
+fn sharing(state: &State, json: bool) -> Result<()> {
+    let sharing = state
+        .sharing
+        .as_ref()
+        .context("This host can't share its internet connection over USB")?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(sharing)?);
         return Ok(());
     }
     println!(
         "USB Internet Sharing {}",
         if sharing.enabled { "on" } else { "off" }
     );
-    if let Some(problem) = sharing.problem {
+    if let Some(problem) = &sharing.problem {
         println!("{problem}");
     }
-    for target in sharing.ports {
+    for target in &sharing.ports {
         println!(
             "{}  port {}  {}",
             target.hub,
@@ -1198,16 +1272,7 @@ fn restore(agent: &mut Client, state: &State, hub: &str, options: Restore) -> Re
         Request::Restore {
             ecids: devices.into_iter().map(|device| device.ecid).collect(),
             latest: options.latest,
-            after: AfterErase {
-                shutdown_macs: options.shutdown_macs,
-                setup: options
-                    .language
-                    .zip(options.locale)
-                    .map(|(language, locale)| SetupOptions {
-                        region: SetupLanguage { language, locale },
-                        enroll: options.enroll,
-                    }),
-            },
+            options: options.options.into(),
         },
     )
 }
@@ -1531,63 +1596,50 @@ fn print_status(status: &Status) {
 mod tests {
     use super::*;
 
-    #[test]
-    fn advance_setup_requires_a_language_and_locale_each_time() {
-        let base = ["iasis", "advance-setup", "--ports", "1,2"];
-        assert!(Cli::try_parse_from(base).is_err());
-        for enroll in [false, true] {
-            let args = base
-                .into_iter()
-                .chain(["--language", "en-AU", "--locale", "en_AU"])
-                .chain(enroll.then_some("--enroll"));
-            let Some(Command::AdvanceSetup {
-                ports,
-                language,
-                locale,
-                enroll: requested,
-            }) = Cli::try_parse_from(args).unwrap().command
-            else {
-                panic!("expected advance-setup")
-            };
-            assert_eq!(ports, &Port::ALL[..2]);
-            assert_eq!(
-                (language.as_str(), locale.as_str(), requested),
-                ("en-AU", "en_AU", enroll)
-            );
-        }
+    fn parse(args: &[&str]) -> Result<Option<Command>, clap::Error> {
+        Cli::try_parse_from(["iasis"].iter().chain(args)).map(|cli| cli.command)
     }
 
     #[test]
-    fn after_erase_options_apply_to_one_erase() {
-        let base = ["iasis", "restore", "--ports", "1"];
-        let parse =
-            |extra: &[&str]| Cli::try_parse_from(base.into_iter().chain(extra.iter().copied()));
-        let Some(Command::Restore(plain)) = parse(&[]).unwrap().command else {
+    fn options_override_only_what_they_name() {
+        let Ok(Some(Command::Restore(plain))) = parse(&["restore", "--ports", "1"]) else {
             panic!("expected restore")
         };
-        assert!(
-            !plain.yes
-                && plain.language.is_none()
-                && plain.locale.is_none()
-                && !plain.enroll
-                && !plain.shutdown_macs
-        );
-        assert!(matches!(
-            parse(&["--yes"]).unwrap().command,
-            Some(Command::Restore(Restore { yes: true, .. }))
-        ));
-        assert!(parse(&["--shutdown-macs"]).is_ok());
-        assert!(parse(&["--language", "en-AU", "--locale", "en_AU", "--enroll"]).is_ok());
-        for incomplete in [
-            &["--enroll"][..],
-            &["--language", "en-AU"],
-            &["--locale", "en_AU"],
-        ] {
-            assert!(parse(incomplete).is_err());
-        }
-        assert!(
-            Cli::try_parse_from(["iasis", "revive", "--ports", "1", "--shutdown-macs"]).is_err()
-        );
+        assert!(!plain.yes && RestoreOptions::from(plain.options).is_empty());
+        // A setup choice doesn't turn on setup after the erase.
+        let Ok(Some(Command::Restore(language))) =
+            parse(&["restore", "--ports", "1", "--language", "fr-CA"])
+        else {
+            panic!("expected restore")
+        };
+        let options = RestoreOptions::from(language.options);
+        assert_eq!(options.advance_setup, None);
+        assert_eq!(options.setup.language.as_deref(), Some("fr-CA"));
+        let Ok(Some(Command::AdvanceSetup { ports, setup })) =
+            parse(&["advance-setup", "--ports", "1,2", "--enroll", "off"])
+        else {
+            panic!("expected advance-setup")
+        };
+        assert_eq!(ports, &Port::ALL[..2]);
+        assert_eq!(SetupChoices::from(setup).enroll, Some(false));
+        // Every switch takes an explicit value.
+        assert!(parse(&["restore", "--ports", "1", "--shutdown-macs"]).is_err());
+        assert!(parse(&["revive", "--ports", "1", "--shutdown-macs", "on"]).is_err());
+    }
+
+    #[test]
+    fn settings_change_only_what_they_name() {
+        let Ok(Some(Command::Settings {
+            sharing, restore, ..
+        })) = parse(&["settings", "--advance-setup", "on", "--locale", "en_AU"])
+        else {
+            panic!("expected settings")
+        };
+        let options = RestoreOptions::from(restore);
+        assert!(sharing.is_none() && options.shutdown_macs.is_none());
+        assert_eq!(options.advance_setup, Some(true));
+        assert_eq!(options.setup.locale.as_deref(), Some("en_AU"));
+        assert!(options.setup.language.is_none() && options.setup.enroll.is_none());
     }
 
     #[test]

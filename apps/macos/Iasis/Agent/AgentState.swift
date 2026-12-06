@@ -6,7 +6,9 @@ nonisolated struct AgentState: Codable, Equatable {
     var updatingHubs: [String]
     var jobs: [RecordedJob]
     var images: ImageStore
+    /// The macOS agent always reports sharing.
     var sharing: Sharing
+    var restoreSettings: RestoreSettings
     var supervision: Supervision
     var missing: [Prerequisite]
 
@@ -104,6 +106,8 @@ nonisolated struct AgentState: Codable, Equatable {
 
     enum USB: String, Codable {
         case absent
+        /// Windows found the device but hasn't bound a driver to its USB interface.
+        case interfaceUnavailable = "interface_unavailable"
         case other
         /// Multiple USB devices share the port.
         case ambiguous
@@ -150,6 +154,19 @@ nonisolated struct AgentState: Codable, Equatable {
     struct SetupLanguage: Codable, Equatable {
         var language: String
         var locale: String
+    }
+
+    /// What the agent does after each erase, for every client and the hubs' Restore holds.
+    struct RestoreSettings: Codable, Equatable {
+        var shutdownMacs: Bool
+        var advanceSetup: Bool
+        var setup: SetupOptions
+    }
+
+    struct SetupOptions: Codable, Equatable {
+        var language: String
+        var locale: String
+        var enroll: Bool
     }
 
     struct Sharing: Codable, Equatable {

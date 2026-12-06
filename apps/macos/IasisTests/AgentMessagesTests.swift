@@ -57,9 +57,12 @@ struct AgentMessagesTests {
     @Test(arguments: [
         (AgentRequest.watch, #"{"op":"watch"}"#),
         (
-            .restore(ecids: ["00100000a5150005"], latest: true, after: AfterErase(shutdownMacs: false)),
-            #"{"after":{"shutdown_macs":false},"ecids":["00100000a5150005"],"latest":true,"op":"restore"}"#
+            .restore(ecids: ["00100000a5150005"], latest: true),
+            #"{"ecids":["00100000a5150005"],"latest":true,"op":"restore"}"#
         ),
+        // A settings change names only what it changes.
+        (.restoreSettings(RestoreOptions(shutdownMacs: true)), #"{"op":"restore_settings","shutdown_macs":true}"#),
+        (.restoreSettings(RestoreOptions(setup: .init(enroll: false))), #"{"op":"restore_settings","setup":{"enroll":false}}"#),
         (
             .revive(hubs: [.init(hub: "a0e0", session: 77, targets: [.init(port: 2, generation: 4)])], latest: false),
             #"{"hubs":[{"hub":"a0e0","session":77,"targets":[{"generation":4,"port":2}]}],"latest":false,"op":"revive"}"#

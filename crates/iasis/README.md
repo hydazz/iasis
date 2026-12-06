@@ -1,34 +1,10 @@
 # Host Tools
 
-`iasis` controls the hubs connected to your computer. The background service, `iasisd`, handles USB, restore images and jobs for both the CLI and the [app](../../apps/README.md). For USB internet sharing, keep `iasis-gateway` alongside the service on Linux. On macOS, use the [installed app and its sharing helper](../../apps/macos/README.md#permissions).
+`iasis` controls the hubs connected to your computer. The background service, `iasisd`, handles USB, restore images and jobs for both the CLI and the [apps](../../apps/README.md). For USB internet sharing, keep `iasis-gateway` alongside the service on Linux. On macOS, use the [installed app and its sharing helper](../../apps/macos/README.md#permissions).
 
 ## Install
 
-On macOS the packaged [menu bar app](../../apps/macos/README.md#install) includes the CLI and starts the service when you log in. On Linux and Windows, [build the package](#build) and install it as described below.
-
-### Linux
-
-Install the `.deb` for your architecture (amd64 or arm64) on Debian 13 or Ubuntu 26.04. From the directory containing the download:
-
-```sh
-sudo apt install ./iasis_*.deb
-```
-
-The `iasisd` system service starts at boot. You can use it as root or from the active local session. For access over SSH, join the `iasis` group and log in again:
-
-```sh
-sudo usermod -aG iasis "$USER"
-```
-
-Members can erase attached devices. The package grants USB access to the service through a separate group, `iasis-usb`.
-
-For USB internet sharing, the kernel's `cdc_ncm` driver must recognise the attached Mac. The M5 MacBook Air works with Ubuntu 26.04's `linux-oem-26.04b` kernel. The M1 Air needs support for USB ID `05ac:1903`. On iPhones and iPads, stock usbmuxd 1.1.1 lacks the [USB Ethernet mode](https://github.com/libimobiledevice/usbmuxd/issues/205) needed for sharing.
-
-### Windows
-
-Run the x64 MSI. It installs `iasis` on your PATH and starts the `iasisd` service at boot. Administrators and the user signed in at the computer can control the hubs.
-
-Install [Apple Devices](https://apps.microsoft.com/detail/9NP83LWLPZ9K) and sign in to Windows to restore a running iPhone or iPad through recovery. The agent can use WinUSB for devices already in restore mode. Service logs appear in the Application event log under **Iasis**.
+The [macOS](../../apps/macos/README.md#install), [Linux](../../apps/linux/README.md#install) and [Windows](../../apps/windows/README.md#install) apps include the CLI and the service. To use the tools without an app, [build them](#build).
 
 ## CLI
 
@@ -44,7 +20,7 @@ iasis --hub "Bench A" ports --watch
 `revive` keeps the device's data. **Restore erases the devices you confirm.** The CLI identifies the devices on the selected ports, which can restart a device into DFU or recovery. It shows each device's ECID and asks for confirmation. To restore the devices on ports 1 and 2 and shut down any restored Macs:
 
 ```sh
-iasis --hub "Bench A" restore --ports 1,2 --shutdown-macs
+iasis --hub "Bench A" restore --ports 1,2 --shutdown-macs on
 ```
 
 Use `--yes` for unattended erasure. When you confirm, the agent starts a separate job for each available ECID in the list, including devices that moved ports. It skips absent devices. Replacements and later arrivals receive no restore job.
@@ -64,7 +40,15 @@ iasis images releases Macmini9,1
 iasis images fetch Macmini9,1
 ```
 
-See `iasis --help` for commands and `iasis restore --help` for setup and enrollment options.
+Run `iasis settings` to see the host's restore defaults. To change them, pass the corresponding options:
+
+```sh
+iasis settings --advance-setup on --language en-AU --locale en_AU
+```
+
+Options given to `restore` or `advance-setup` apply to that operation.
+
+`iasis supervision certificate <file>` saves the host's supervision certificate for an enrollment profile. `iasis supervision export <file>` backs up the identity with its private key in a password-protected PKCS #12 file, and `import` replaces it. On Linux, approve the export or import when prompted, or run it with `sudo`. On Windows, use a terminal opened as administrator.
 
 ## Save a Diagnostic Report
 
@@ -110,6 +94,6 @@ mise run host:build
 mise run host:test
 ```
 
-The executables are in `target/release/`. The build bundles [IasisOS](../firmware/README.md) for `iasis update`. For a Debian package run `mise run deb`. For the Windows MSI run `mise run //crates/iasis/windows:package`.
+The executables are in `target/release/`. The build bundles [IasisOS](../firmware/README.md) for `iasis update`. For a Debian package run `mise run //apps/linux:package`. For the Windows MSI run `mise run //apps/windows:package`.
 
 To run a development agent, stop the installed agent first. On macOS turn off Iasis under **System Settings → General → Login Items & Extensions → Background App Activity**. Start `target/release/iasisd` and use `target/release/iasis` in another terminal. Set `IASIS_HOME` in both terminals to use a separate directory for state, cache and the [agent socket](../api/README.md).

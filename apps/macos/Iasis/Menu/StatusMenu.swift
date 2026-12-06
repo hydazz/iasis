@@ -239,7 +239,7 @@ private final class DeviceMenu: NSObject {
         } else {
             item.subtitle = "Disconnected"
         }
-        let actions = shown.map { browser.model.actions(for: [$0]) } ?? DeviceActions()
+        let actions = shown.map { DeviceActions([$0]) } ?? DeviceActions()
         openDevice.isEnabled = shown != nil
         dfu.isEnabled = !actions.dfu.isEmpty
         restart.isEnabled = !actions.restart.isEmpty
@@ -250,12 +250,12 @@ private final class DeviceMenu: NSObject {
 
     @objc private func chooseDeviceAction(_ command: NSMenuItem) {
         guard let live = attachment(browser.model.state?.devices.first { $0.id == id }) else { return }
-        let actions = browser.model.actions(for: [live])
+        let actions = DeviceActions([live])
         switch command {
         case openDevice:
             browser.openDevice(id)
             showDevices()
-        case advanceSetup: browser.model.advanceSetup(actions.advanceSetup)
+        case advanceSetup: browser.model.perform(actions.advanceSetup)
         case dfu: browser.model.perform(actions.dfu)
         case restart: browser.model.perform(actions.restart)
         case revive: browser.begin(.revive, on: actions.restore, showDevices: showDevices)

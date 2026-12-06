@@ -16,12 +16,13 @@ pub enum Request {
         hubs: Vec<Selection>,
     },
     /// Erase the selected devices. The client must confirm the selection first. Set `latest`
-    /// to prefer a new download over an older signed image.
+    /// to prefer a new download over an older signed image. `options` overrides the restore
+    /// settings for this request only.
     Restore {
         ecids: Vec<String>,
         latest: bool,
-        #[serde(default)]
-        after: AfterErase,
+        #[serde(default, skip_serializing_if = "RestoreOptions::is_empty")]
+        options: RestoreOptions,
     },
     /// Repair the system and preserve user data.
     Revive {
@@ -35,9 +36,11 @@ pub enum Request {
     Reboot {
         hubs: Vec<Selection>,
     },
+    /// `setup` overrides the restore settings' setup choices for this request only.
     AdvanceSetup {
         hubs: Vec<Selection>,
-        setup: SetupOptions,
+        #[serde(default, skip_serializing_if = "SetupChoices::is_empty")]
+        setup: SetupChoices,
     },
     Power {
         hub: String,
@@ -66,6 +69,8 @@ pub enum Request {
     Sharing {
         enabled: bool,
     },
+    /// Change the restore settings `options` names and keep the rest.
+    RestoreSettings(RestoreOptions),
     /// Replace the identity with a password-protected, base64-encoded PKCS #12 archive.
     ImportSupervision {
         pkcs12: String,
@@ -213,7 +218,9 @@ pub struct State {
     #[serde(default)]
     pub jobs: Vec<JobRecord>,
     pub images: Images,
-    pub sharing: Sharing,
+    /// Absent where the host can't share its internet connection over USB.
+    pub sharing: Option<Sharing>,
+    pub restore_settings: RestoreSettings,
     pub supervision: Supervision,
     pub missing: Vec<Prerequisite>,
 }
@@ -230,17 +237,54 @@ pub struct JobRecord {
     pub run: OperationRun,
 }
 
-/// Post-erase steps apply only to their respective device families.
+/// Host defaults for restore and setup.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct AfterErase {
-    #[serde(default)]
+pub struct RestoreSettings {
     pub shutdown_macs: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub setup: Option<SetupOptions>,
+    /// Advance iPhone and iPad setup with `setup` after each erase.
+    pub advance_setup: bool,
+    /// Also used by Advance Setup.
+    pub setup: SetupOptions,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// A patch to the host defaults or an override for one restore.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestoreOptions {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shutdown_macs: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub advance_setup: Option<bool>,
+    #[serde(default, skip_serializing_if = "SetupChoices::is_empty")]
+    pub setup: SetupChoices,
+}
+
+impl RestoreOptions {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Setup choices to change or override. Fields left out keep the restore settings.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetupChoices {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locale: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enroll: Option<bool>,
+}
+
+impl SetupChoices {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SetupOptions {
     #[serde(flatten)]
@@ -255,6 +299,16 @@ pub struct SetupLanguage {
     pub language: String,
     /// A regional format such as `en_AU`.
     pub locale: String,
+}
+
+/// US English, for a host whose own language and region are unknown.
+impl Default for SetupLanguage {
+    fn default() -> Self {
+        Self {
+            language: "en-US".into(),
+            locale: "en_US".into(),
+        }
+    }
 }
 
 /// Missing host dependency or service needed by a device.
@@ -363,8 +417,9 @@ pub struct PortView {
     /// Fault text shared with the hub screen.
     pub fault: Option<String>,
     pub dfu: bool,
-    /// Setup steps left on an idle, booted iPhone or iPad, including any the agent couldn't
-    /// check. Empty when none are left. `None` when the device can't take Advance Setup.
+    /// Steps Advance Setup would run on an idle, booted iPhone or iPad with the restore
+    /// settings, including any the agent couldn't check. Empty when none are left. `None` when
+    /// the device can't take Advance Setup.
     pub advance_setup: Option<Vec<StepKind>>,
     pub reboot: bool,
     /// Enables both restore and revive.
@@ -460,19 +515,17 @@ pub struct Progress {
     pub percent: u8,
 }
 
-/// Time remaining until the last selected restore or revive finishes.
-pub fn selected_restore_remaining_secs<'a>(
-    ports: impl IntoIterator<Item = &'a PortView>,
-    now: DateTime<Utc>,
-) -> Option<u32> {
-    let estimates = ports.into_iter().filter_map(|port| {
-        if let Some(step) = port.run.as_ref().and_then(OperationRun::active_restore) {
+impl PortView {
+    /// When the port's restore or revive should finish. `Some(None)` means one is under way
+    /// without an estimate.
+    pub fn restore_finish(&self) -> Option<Option<DateTime<Utc>>> {
+        if let Some(step) = self.run.as_ref().and_then(OperationRun::active_restore) {
             Some(
                 step.estimated_completion_at
-                    .filter(|_| port.awaiting.is_none()),
+                    .filter(|_| self.awaiting.is_none()),
             )
-        } else if port.run.is_none()
-            && port.job.is_some_and(|job| {
+        } else if self.run.is_none()
+            && self.job.is_some_and(|job| {
                 matches!(job.phase, RestorePhase::Preparing | RestorePhase::Running)
             })
         {
@@ -480,8 +533,15 @@ pub fn selected_restore_remaining_secs<'a>(
         } else {
             None
         }
-    });
-    restore_remaining_secs(estimates, now)
+    }
+}
+
+/// Time remaining until the last selected restore or revive finishes.
+pub fn selected_restore_remaining_secs<'a>(
+    ports: impl IntoIterator<Item = &'a PortView>,
+    now: DateTime<Utc>,
+) -> Option<u32> {
+    restore_remaining_secs(ports.into_iter().filter_map(PortView::restore_finish), now)
 }
 
 /// Returns `None` unless every active job has a future estimate.
