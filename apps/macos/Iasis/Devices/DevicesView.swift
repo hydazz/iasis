@@ -43,11 +43,7 @@ struct DevicesView: View {
                     description: Text(model.connectionProblem ?? "Connecting to the Iasis agent…")
                 )
             } else if hubs.isEmpty {
-                ContentUnavailableView(
-                    "No Hubs Connected",
-                    systemImage: "cable.connector.slash",
-                    description: Text("Connect an Iasis hub to this Mac.")
-                )
+                ContentUnavailableView("No Hubs Connected", systemImage: "cable.connector.slash")
             }
         }
         .safeAreaBar(edge: .bottom, spacing: 0) {
@@ -86,7 +82,7 @@ struct DevicesView: View {
                     browser.begin(.restore, on: actions.restore)
                 }
                 .disabled(actions.restore == nil)
-                .help(browser.lacking?.reason ?? "Erase all data and reinstall the system software on the selected devices")
+                .help(browser.lacking?.reason ?? "Identify the selected devices for restore")
             }
             ToolbarSpacer(.fixed)
             ToolbarItem {

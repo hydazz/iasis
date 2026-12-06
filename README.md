@@ -1,6 +1,6 @@
 # Iasis
 
-Iasis is an open-source 5-port USB-C hub with 10 Gbps connectivity, USB Power Delivery and per-port power control. It can put Apple devices into DFU mode, revive them or restore them.
+Iasis is an open-source 5-port USB-C hub with 10 Gbps connectivity, USB Power Delivery (PD) and per-port power control. This was built to prepare batches of Apple devices for (re)deployment. The hub handles DFU entry and the host runs the revives and restores.
 
 <img src="hardware/renders/hub.webp" alt="Iasis hub" width="560">
 

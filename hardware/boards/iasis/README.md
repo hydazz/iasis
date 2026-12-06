@@ -12,13 +12,13 @@ Hold to open Actions. Tap to highlight the next action, or tap past the last one
 
 | Status Light | Action                                                     |
 | ------------ | ---------------------------------------------------------- |
-| Blue         | Put the selected devices in DFU. Their data stays intact.  |
+| Blue         | Enter DFU on the selected devices.                         |
 | Amber        | Reboot the selected devices.                               |
 | Purple       | Ask the host to identify the selected devices for restore. |
 
-DFU and reboot work without a host or screen. A Mac can accept a reboot on sockets other than its DFU port. Restore needs the host agent. It can also prepare a paired iPhone or iPad through recovery, including over Lightning. [Host software](../../../apps/README.md).
+DFU and reboot work without a host or screen. A Mac can also accept a reboot outside its DFU port. Restore requires the [host agent](../../../apps/README.md), which can use recovery for paired iPhones and iPads, including over Lightning.
 
-Choosing Restore may restart a device into DFU or recovery so the host can identify it. When the status light blinks purple, the screen shows how many devices were identified. **Hold for 3 seconds to erase and restore those devices.** Tap to cancel. You can unplug or move a selected device and reconnect it before confirming. The host skips absent devices and any replacements.
+Restore may restart a device into DFU or recovery during identification. When the status light blinks purple, the screen shows the identified count. **Hold for 3 seconds to erase and restore, or tap to cancel.** Confirmation follows the identified devices if they move ports. The host skips absent devices and replacements.
 
 At rest, the status light is green when the host agent is connected and white when the hub is on its own. Red means a charging input or controller bus fault. It can flash red briefly as the power supply disconnects.
 
