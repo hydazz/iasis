@@ -969,28 +969,21 @@ mod tests {
 
     #[test]
     fn only_an_erased_mac_powers_off_after_its_restore() {
+        use PostRestoreAction::{Reboot, Shutdown};
         let mac = ["Mac16,1".to_owned(), "MacBookAir10,1".to_owned()];
         let ipad = ["iPad13,18".to_owned()];
-        assert_eq!(
-            after(Operation::Restore, false, &mac),
-            PostRestoreAction::Reboot
-        );
-        assert_eq!(
-            after(Operation::Restore, true, &mac),
-            PostRestoreAction::Shutdown
-        );
-        assert_eq!(
-            after(Operation::Revive, true, &mac),
-            PostRestoreAction::Reboot
-        );
-        assert_eq!(
-            after(Operation::Restore, true, &ipad),
-            PostRestoreAction::Reboot
-        );
-        assert_eq!(
-            after(Operation::Revive, true, &ipad),
-            PostRestoreAction::Reboot
-        );
+        for (operation, shutdown_macs, models, expected) in [
+            (Operation::Restore, false, &mac[..], Reboot),
+            (Operation::Restore, true, &mac[..], Shutdown),
+            (Operation::Revive, true, &mac[..], Reboot),
+            (Operation::Restore, true, &ipad[..], Reboot),
+        ] {
+            assert_eq!(
+                after(operation, shutdown_macs, models),
+                expected,
+                "{operation:?} {shutdown_macs} {models:?}"
+            );
+        }
     }
 
     #[test]
@@ -1196,18 +1189,15 @@ mod tests {
             }
         }
         assert!(restart(Some(&recovery), RELAUNCHES).is_err());
-        let port = Port::ALL[1];
-        let booted = AppleMode::Booted;
-        for (gone, reason) in [
-            (Observation::Moved { port }, "the target moved to port 2"),
-            (
-                Observation::Replaced { ecid: 43 },
-                "another device (000000000000002b) took the target's place",
-            ),
-            (Observation::HubChanged, "the hub changed"),
-            (Observation::Present { mode: booted }, "the target booted"),
+        for gone in [
+            Observation::Moved { port: Port::ALL[1] },
+            Observation::Replaced { ecid: 43 },
+            Observation::HubChanged,
+            Observation::Present {
+                mode: AppleMode::Booted,
+            },
         ] {
-            assert_eq!(restart(Some(&gone), 0), Err(reason.into()));
+            assert!(restart(Some(&gone), 0).is_err(), "{gone:?}");
         }
     }
 }

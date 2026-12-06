@@ -16,16 +16,6 @@ struct ContractTests {
             return
         }
         #expect(try members(written(state)) == members(json))
-        var job = try #require(state.jobs.first)
-        #expect(job.serial == "TESTDEVICE23")
-        #expect(job.result == "Restored")
-        #expect(job.followUp == "Set Region Failed")
-        job.run.steps = [job.run.steps[0]]
-        job.run.steps[0].erase = .init(status: .failed)
-        #expect(job.result == "Restored")
-        #expect(job.followUp == "Erase Failed")
-        job.run.steps[0].erase = .init(status: .unconfirmed)
-        #expect(job.followUp == "No Erase Checkpoint Reported")
     }
 
     @Test func everyReplyReadsWhole() throws {
@@ -69,6 +59,33 @@ struct ContractTests {
         let lines = try requests.map { try $0.line() }
         let sent = Data("[".utf8) + lines.joined(separator: Data(",".utf8)) + Data("]".utf8)
         #expect(try members(sent) == members(fixture("requests.json")))
+    }
+
+    @Test func aSettingsChangeNamesOnlyWhatItChanges() throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        for (request, expected) in [
+            (AgentRequest.restoreSettings(RestoreOptions(shutdownMacs: true)), #"{"op":"restore_settings","shutdown_macs":true}"#),
+            (.restoreSettings(RestoreOptions(setup: .init(enroll: false))), #"{"op":"restore_settings","setup":{"enroll":false}}"#),
+        ] {
+            #expect(try String(decoding: encoder.encode(request), as: UTF8.self) == expected)
+        }
+    }
+
+    @Test func anUnknownReplyIsRejected() {
+        #expect(throws: DecodingError.self) { try AgentReply(line: Data(#""unknown""#.utf8)) }
+        #expect(throws: DecodingError.self) { try AgentReply(line: Data(#"{"surprise":1}"#.utf8)) }
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["IASIS_LIVE_AGENT"] != nil))
+    func aRunningAgentsStateDecodes() async throws {
+        let asked = ContinuousClock.now
+        var states = AgentClient().states().makeAsyncIterator()
+        let state = try #require(try await states.next())
+        #expect(state.hubs.allSatisfy { $0.ports.count == 5 || $0.notice != nil || $0.update?.required == true })
+        // The first snapshot must arrive even if the agent never sends another.
+        #expect(ContinuousClock.now - asked < .seconds(1))
+        _ = try await AgentClient().catalog()
     }
 
     private func fixture(_ name: String) throws -> Data {

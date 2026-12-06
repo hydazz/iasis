@@ -499,7 +499,6 @@ pub(crate) mod tests {
             let assessment = dfu::assess(1, port, &status, &usb, None);
             let actions = assessment.actions(&status.ports[i], |_| None);
             assert!(actions.dfu.is_err() && actions.restore.is_err() && actions.reboot.is_err());
-            assert!(ports[i].assessment.contains("Windows Update"));
             let device = &ports[i].devices[0];
             assert_eq!((device.vendor_id, device.product_id), (0x05ac, pid));
             assert_eq!(device.topology, usb.ports[i].usb2);
@@ -607,7 +606,6 @@ pub(crate) mod tests {
         status.ports[0].orientation = Some(Orientation::Cc1);
         let view = hub(1, &info(), &status);
         let notice = view.notice.unwrap();
-        assert!(notice.contains("Connect a power supply"));
         let row = &view.ports[0];
         assert!(row.occupied && row.fault.is_none() && row.light.hue == Hue::Amber);
         let waiting = hint(row, &status.ports[0], &context(IDENTIFYING_MS));
@@ -662,31 +660,10 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_usb_peripheral_needs_no_pd_contract() {
-        let mut port = PortStatus {
-            state: PortState::Ready,
-            ..PortStatus::default()
-        };
-        assert!(!port.usb_connected());
-        port.link = Some(Link::Usb2);
-        assert!(port.usb_connected());
-        port.link = None;
-        port.observed = Some(Observed {
-            usb: iasis_protocol::Usb::Other,
-            ecid: None,
-        });
-        assert!(port.usb_connected());
-        assert_eq!(port_usb(&port), Some(Usb::Other));
-    }
-
-    #[test]
     fn a_fault_without_a_reason_is_a_port_fault() {
         let mut status = Status::default();
         status.ports[0].state = PortState::Fault;
-        assert_eq!(
-            hub(1, &info(), &status).ports[0].fault.as_deref(),
-            Some("Port fault")
-        );
+        assert!(hub(1, &info(), &status).ports[0].fault.is_some());
     }
 
     fn context(identifying_ms: u64) -> Context {

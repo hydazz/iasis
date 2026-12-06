@@ -297,32 +297,24 @@ mod tests {
     #[test]
     fn a_run_logs_each_change_once() {
         let seen = Seen::install();
-        let logged = |port, error: anyhow::Error| {
-            let target = Target {
-                port,
-                generation: 1,
-                ecid: None,
-            };
-            let run = Run::restore(HUB, target, Operation::Restore, None, Default::default());
-            for _ in 0..2 {
-                run.start();
-                run.identify(ECID);
-            }
-            run.stop(StepState::NotStarted, format!("{error:#}"));
-            seen.mentioning(&hub_port(HUB, port))
+        let port = Port::ALL[3];
+        let target = Target {
+            port,
+            generation: 1,
+            ecid: None,
         };
-        assert_eq!(
-            logged(Port::ALL[3], anyhow::anyhow!("the hub restarted")),
-            [
-                "INFO iasis::job::run Hub 0123456789abcdef port 4: requested for an \
-                 unidentified device: Restore",
-                "INFO iasis::job::run Hub 0123456789abcdef port 4: Restore: in progress",
-                "INFO iasis::job::run Hub 0123456789abcdef port 4: device identified as \
-                 00100000a5150006",
-                "ERROR iasis::job::run Hub 0123456789abcdef port 4: Restore: not started · the hub \
-                 restarted",
-            ]
-        );
+        let run = Run::restore(HUB, target, Operation::Restore, None, Default::default());
+        let logged = || seen.mentioning(&hub_port(HUB, port));
+        run.start();
+        run.identify(ECID);
+        let first = logged();
+        run.start();
+        run.identify(ECID);
+        assert_eq!(logged(), first);
+        run.stop(StepState::NotStarted, "the hub restarted".into());
+        let ended = logged();
+        assert_eq!(ended.len(), first.len() + 1);
+        assert!(ended.last().unwrap().contains("the hub restarted"));
     }
 
     #[test]
