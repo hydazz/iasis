@@ -83,10 +83,10 @@ struct AgentModelTests {
 
         service.status = .enabled
         model.refreshSharingApproval()
-        #expect(model.sharingApproval == nil)
+        try await waitUntil { model.sharingApproval == nil }
         service.status = .requiresApproval
         model.refreshSharingApproval()
-        #expect(model.sharingApproval == .required)
+        try await waitUntil { model.sharingApproval == .required }
 
         state.sharing.enabled = false
         await agent.publish(state)
@@ -110,25 +110,12 @@ struct AgentModelTests {
         try await waitUntil { model.state?.devices[1].name == "iPhone" }
     }
 
-    @Test func aVerifiedObsoleteAgentIsReplacedOnce() async throws {
+    @Test func aMalformedStateShowsItsError() async throws {
         let agent = FakeAgent(reports: [])
-        let restarts = Restarts()
-        let model = AgentModel(agent: agent) { await restarts.count() }
-        model.start()
-        await agent.fail(with: AgentError.obsolete)
-        try await waitUntil { await restarts.total == 1 }
-        #expect(model.state == nil)
-        #expect(model.connectionProblem == AgentError.obsolete.localizedDescription)
-    }
-
-    @Test func aMalformedStateShowsItsErrorAndLeavesTheAgentRunning() async throws {
-        let agent = FakeAgent(reports: [])
-        let restarts = Restarts()
-        let model = AgentModel(agent: agent) { await restarts.count() }
+        let model = AgentModel(agent: agent)
         model.start()
         await agent.fail(with: DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "malformed step")))
         try await waitUntil { model.connectionProblem?.contains("malformed step") == true }
-        #expect(await restarts.total == 0)
         #expect(model.state == nil)
     }
 
@@ -215,20 +202,17 @@ private final class FakeSharingService: SharingService {
     var status: SMAppService.Status = .notRegistered
     var changed = false
     var updateFailure: (NSError, SMAppService.Status)?
-    var needsUpdate: Bool {
-        changed && status == .enabled
-    }
 
     private(set) var updates = 0
     private(set) var registrations = 0
 
-    func register() throws {
-        registrations += 1
-        status = .requiresApproval
-        throw NSError(domain: SMAppServiceErrorDomain, code: Int(kSMErrorLaunchDeniedByUser))
-    }
-
-    func update() async throws {
+    func reconcileRegistration() async throws {
+        if status == .notRegistered {
+            registrations += 1
+            status = .requiresApproval
+            return
+        }
+        guard status == .enabled, changed else { return }
         updates += 1
         await Task.yield()
         if let (error, next) = updateFailure {
@@ -236,13 +220,5 @@ private final class FakeSharingService: SharingService {
             throw error
         }
         changed = false
-    }
-}
-
-private actor Restarts {
-    private(set) var total = 0
-
-    func count() {
-        total += 1
     }
 }
