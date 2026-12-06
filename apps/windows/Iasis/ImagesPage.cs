@@ -57,7 +57,7 @@ public sealed partial class ImagesPage : SettingsPage
                 line,
                 new TextBlock
                 {
-                    Text = "Add an image before a restore to save download time. One image can serve several models.",
+                    Text = "Missing IPSWs download automatically during restore.",
                     Style = Theme.Style("CaptionSecondary"),
                     TextWrapping = TextWrapping.Wrap,
                 },
@@ -354,7 +354,7 @@ internal static class ReleasePicker
                         Make.Text($"{release.Build} · {Bytes.Format(release.Bytes)}", "CaptionSecondary"),
                     },
                 }).ToList();
-                releasesState.Show(found.Count == 0 ? ("No Signed Releases", "The catalog lists no signed releases for this model.") : null);
+                releasesState.Show(found.Count == 0 ? ("No Signed Releases", "") : null);
                 if (found.Count > 0)
                 {
                     releases.SelectedIndex = 0;

@@ -1,8 +1,8 @@
 # Agent API
 
-The app and CLI talk to `iasisd` over a local Unix socket on all 3 platforms. Use the same socket to write a client. **Anyone with access can erase connected devices.**
+Clients connect to `iasisd` over a Unix socket. Socket access grants control of the attached hubs, including device erasure.
 
-| Host    | Socket                                                 | Who Can Connect and Issue Commands                           |
+| Host    | Socket                                                 | Client Access                                                |
 | ------- | ------------------------------------------------------ | ------------------------------------------------------------ |
 | macOS   | `~/Library/Application Support/tools.iasis/agent.sock` | The agent's user                                             |
 | Linux   | `/run/iasis/agent.sock`                                | Root, members of the `iasis` group and the active local user |
@@ -10,7 +10,7 @@ The app and CLI talk to `iasisd` over a local Unix socket on all 3 platforms. Us
 
 Setting `IASIS_HOME` moves the socket to `$IASIS_HOME/agent.sock`. On Linux the agent checks credentials after accepting a connection. Windows checks permissions when a client connects.
 
-Exporting the private key or replacing the supervision identity requires administrator approval. On Linux the agent uses the polkit action `tools.iasis.supervision` for unprivileged clients. On Windows, send those requests to `administrators.sock` beside `agent.sock`. Only elevated administrators can connect there.
+On Linux and Windows, exporting the private key or replacing the supervision identity requires elevation. Linux uses the polkit action `tools.iasis.supervision`. On Windows, send those requests to `administrators.sock` beside `agent.sock` from an elevated client.
 
 ## Send a Request
 
@@ -53,7 +53,7 @@ Revive, DFU, reboot and standalone setup use physical port selections. A firmwar
 
 Hubs are identified by a 16-digit hexadecimal USB serial. Ports are numbered 1–5. Use the action flags on each port to enable controls. `restore` also covers revive. A port's `hint` describes what needs attention, and `needs` identifies an entry in the agent's `missing` list with instructions for fixing it.
 
-| Field                 | What a Client Needs to Know                                                                                                                                                        |
+| Field                 | Contract                                                                                                                                                                           |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `generation`, `ecid`  | The generation identifies the attachment. The ECID identifies an Apple device across mode changes.                                                                                 |
 | `usb`, `mode`, `link` | What the host sees, the Apple USB mode and the link speed. A powered device can be absent from USB.                                                                                |

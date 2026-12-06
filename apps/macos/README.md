@@ -1,6 +1,6 @@
 # Iasis for macOS
 
-The Mac app includes the host agent and command-line tools. See [Using Iasis](../README.md) to restore devices or configure a hub.
+The [Mac app](../README.md) bundles the host agent and CLI.
 
 <img src="screenshot.webp" alt="Iasis macOS app" width="680">
 
@@ -27,11 +27,9 @@ To stop or re-enable the agent, open **System Settings > General > Login Items &
 
 ## Permissions
 
-The first time you turn on USB internet sharing, macOS asks for administrator approval to run the Iasis sharing helper. The helper needs privileged access to send and receive packets on each device’s USB network interface so the device can get online through your Mac.
+USB internet sharing needs administrator approval on first use. Choose **Options > Allow** in the **Background Items Added** notification. If you dismissed it, choose **Open Login Items…** in Iasis and enable Iasis under **Background App Activity**.
 
-Choose **Options > Allow** in the **Background Items Added** notification and authenticate. If the notification is gone, choose **Open Login Items…** in Iasis and allow Iasis under **Background App Activity**.
-
-Devices can reach the internet and use the Mac's DNS server without local network access. To reach other servers on the local network, allow Iasis in **System Settings > Privacy & Security > Local Network** or choose **Allow** when prompted.
+Internet access and the Mac's DNS server work with **Local Network** permission off. For other LAN services, enable Iasis in **System Settings > Privacy & Security > Local Network**.
 
 To stop Finder opening a window each time a device enters DFU or recovery, turn off **Open Finder for DFU and Recovery** in **Settings > General**. This setting applies even when Iasis is closed.
 
