@@ -379,13 +379,6 @@ fn state() -> State {
                 reason: "Install Apple Devices and sign in to Windows to restore or revive a running iPhone or iPad."
                     .into(),
             },
-            Prerequisite {
-                id: "usbmuxd".into(),
-                name: "usbmuxd".into(),
-                url: None,
-                reason: "Restores can't reach devices because usbmuxd isn't responding. Run `sudo systemctl restart usbmuxd`."
-                    .into(),
-            },
         ],
     }
 }

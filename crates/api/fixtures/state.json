@@ -650,12 +650,6 @@
       "name": "Apple Devices",
       "url": "https://apps.microsoft.com/detail/9NP83LWLPZ9K",
       "reason": "Install Apple Devices and sign in to Windows to restore or revive a running iPhone or iPad."
-    },
-    {
-      "id": "usbmuxd",
-      "name": "usbmuxd",
-      "url": null,
-      "reason": "Restores can't reach devices because usbmuxd isn't responding. Run `sudo systemctl restart usbmuxd`."
     }
   ]
 }

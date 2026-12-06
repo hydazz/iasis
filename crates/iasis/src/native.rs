@@ -19,7 +19,7 @@ use crate::{
 
 #[cfg(windows)]
 mod driver;
-pub(crate) mod mux;
+pub mod mux;
 
 const WORKER: &str = "worker";
 

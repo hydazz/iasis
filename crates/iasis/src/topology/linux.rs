@@ -125,6 +125,22 @@ pub fn linux_usb_id(bus: u8, address: u8, ports: &[u8]) -> Option<u64> {
     Some(u64::from_be_bytes(bytes))
 }
 
+/// Whether an Iasis hub function is among the device's ancestors, as the udev rule that grants
+/// the agent its devices checks.
+#[cfg(target_os = "linux")]
+pub fn behind_hub(device: &nusb::DeviceInfo) -> bool {
+    let id = |dir: &Path, name| {
+        u16::from_str_radix(fs::read_to_string(dir.join(name)).ok()?.trim(), 16).ok()
+    };
+    let Ok(path) = fs::canonicalize(device.sysfs_path()) else {
+        return false;
+    };
+    path.ancestors()
+        .skip(1)
+        .map_while(|dir| Some((id(dir, "idVendor")?, id(dir, "idProduct")?)))
+        .any(|hub| hub == super::USB2_HUB || hub == super::SUPERSPEED_HUB)
+}
+
 #[cfg(target_os = "linux")]
 pub fn ncm_interfaces() -> io::Result<std::collections::BTreeMap<u64, String>> {
     use std::collections::BTreeMap;
