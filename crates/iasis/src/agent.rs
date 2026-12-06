@@ -14,8 +14,8 @@ use std::{
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine;
 use iasis_api::{
-    Diagnostics, FirmwareUpdate, HubView, JobRecord, Operation, Planned, Reply, Request,
-    RestoreOptions, Selection, SetupOptions, State, StepKind, Target,
+    Diagnostics, HubView, JobRecord, Operation, Planned, Reply, Request, RestoreOptions, Selection,
+    SetupOptions, State, StepKind, Target,
 };
 use iasis_protocol::{CommandResult, Port, PortAction, RestoreSelection};
 use nusb::DeviceInfo;
@@ -518,13 +518,6 @@ impl Agent {
                     let notice = hub.notice.lock().unwrap().clone();
                     match link.as_ref().and_then(|link| link.hub_view(&self.store)) {
                         Some(mut view) => {
-                            let build = link.as_ref().map(|link| link.hub().info().build);
-                            view.update = update::carried()
-                                .filter(|carried| build.as_ref() != Some(carried))
-                                .map(|carried| FirmwareUpdate {
-                                    version: update::carried_text(&carried),
-                                    required: false,
-                                });
                             view.notice = notice.or(view.notice);
                             if !restore_settings.setup.enroll {
                                 for port in &mut view.ports {
@@ -541,14 +534,11 @@ impl Agent {
                                 notice.unwrap_or_else(|| "Waiting for the agent to connect".into()),
                             );
                             if let Some(info) = *hub.outdated.lock().unwrap()
-                                && let Some(carried) = update::carried()
+                                && update::carried().is_some()
                             {
                                 view.name = info.name.as_str().to_owned();
-                                view.firmware = update::describe(info.firmware, &info.build);
-                                view.update = Some(FirmwareUpdate {
-                                    version: update::carried_text(&carried),
-                                    required: true,
-                                });
+                                (view.firmware, view.update) =
+                                    update::offer(info.firmware, &info.build, true);
                                 view.notice = None;
                             }
                             view
