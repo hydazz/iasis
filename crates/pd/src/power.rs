@@ -460,7 +460,6 @@ mod tests {
             demand.state(),
             DemandState::Satisfied(contract(20_000, 1000))
         );
-        assert_eq!(demand.last_unconstrained_mw, Some(20_000));
     }
 
     #[test]

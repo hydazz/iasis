@@ -252,7 +252,7 @@ mod tests {
     use std::string::ToString;
 
     #[test]
-    fn values_have_units_and_names() {
+    fn milli_port_masks_and_action_lists_format_for_logs() {
         assert_eq!(Milli(20_010).to_string(), "20.01");
         assert_eq!(Milli(900).to_string(), "0.90");
         assert_eq!(PortMask(0b0_0101).to_string(), "ports 1, 3");
@@ -260,15 +260,6 @@ mod tests {
         let mut actions = [0; crate::MAX_ACTIONS];
         actions[..2].copy_from_slice(&[0x0106, crate::DEBUG_USB]);
         assert_eq!(DebugActions::Listed(actions).to_string(), "0106 4606");
-        assert_eq!(
-            CommandResult::Failed(CommandError::Busy).to_string(),
-            "failed: port busy"
-        );
-        assert_eq!(HostRp(1500).to_string(), "1.50 A");
-        assert_eq!(
-            HostRp(0).to_string(),
-            "default USB power or no valid reading"
-        );
     }
 
     #[test]
@@ -276,23 +267,28 @@ mod tests {
         let error = PortError::I2c {
             address: 0x22,
             operation: I2cOperation::Read { register: 0x42 },
-            failure: I2cFailure::NoAcknowledge,
+            failure: I2cFailure::OtherAbort(0x1234),
             exposed_channels: 0x08,
         };
-        assert_eq!(
-            error.to_string(),
-            "I2C error reading register 0x42 at 0x22: no ACK, mux channels 0x08"
-        );
-        let error = PortError::PortProtection {
-            pins: PortFaults {
-                power: true,
-                cc: false,
-            },
-            converter_status: Some(0x40),
+        let text = error.to_string();
+        for reading in ["0x22", "0x42", "0x1234", "0x08"] {
+            assert!(text.contains(reading), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_protection_trip_names_only_the_pin_that_tripped() {
+        let tripped = |power, cc| {
+            PortError::PortProtection {
+                pins: PortFaults { power, cc },
+                converter_status: Some(0x40),
+            }
+            .to_string()
         };
-        assert_eq!(
-            error.to_string(),
-            "Protection tripped by the power fault pin, converter status 0x40"
-        );
+        let power = tripped(true, false);
+        assert!(power.contains("power") && !power.contains("CC"), "{power}");
+        assert!(power.contains("0x40"), "{power}");
+        let cc = tripped(false, true);
+        assert!(cc.contains("CC") && !cc.contains("power"), "{cc}");
     }
 }

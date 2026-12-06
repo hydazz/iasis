@@ -29,27 +29,22 @@ impl Strikes {
 mod tests {
     use super::*;
 
-    fn run(times: &[u64]) -> [bool; 8] {
-        let mut strikes = Strikes::default();
-        let mut held = [false; 8];
-        for (slot, &at) in held.iter_mut().zip(times) {
-            *slot = strikes.strike(at);
-        }
-        held
-    }
-
     #[test]
     fn three_failures_within_thirty_seconds_hold_the_port_off() {
-        assert_eq!(run(&[0, 10_000, 30_000])[..3], [false, false, true]);
-        assert_eq!(run(&[0, 10_000, 30_001])[..3], [false, false, false]);
-        assert_eq!(run(&[0, 25_000, 50_000, 75_000])[..4], [false; 4]);
-        assert_eq!(
-            run(&[0, 25_000, 35_000, 40_000])[..4],
-            [false, false, false, true]
-        );
-        assert_eq!(
-            run(&[0, 1000, 2000, 3000, 4000, 5000])[..6],
-            [false, false, true, false, false, true]
-        );
+        let cases: [(&[u64], &[bool]); 5] = [
+            (&[0, 10_000, 30_000], &[false, false, true]),
+            (&[0, 10_000, 30_001], &[false, false, false]),
+            (&[0, 25_000, 50_000, 75_000], &[false; 4]),
+            (&[0, 25_000, 35_000, 40_000], &[false, false, false, true]),
+            (
+                &[0, 1000, 2000, 3000, 4000, 5000],
+                &[false, false, true, false, false, true],
+            ),
+        ];
+        for (times, held) in cases {
+            let mut strikes = Strikes::default();
+            let got = times.iter().map(|&at| strikes.strike(at));
+            assert!(got.eq(held.iter().copied()), "{times:?}");
+        }
     }
 }

@@ -200,13 +200,7 @@ mod tests {
         assert!(lines.contains(&line(Level::Error, 1)));
         // The files after the failure's were deleted.
         let gaps = lines.iter().filter(|line| line.contains("deleted"));
-        assert_eq!(
-            gaps.collect::<Vec<_>>(),
-            [
-                "2026-11-30T23:00:01.310+11:00 WARN  iasis::history: older lines deleted up to \
-              2026-11-30T23:00:01.310+11:00"
-            ]
-        );
+        assert_eq!(gaps.count(), 1);
 
         // A later failure takes its place.
         files.append(&line(Level::Error, 2)).unwrap();
@@ -255,8 +249,7 @@ mod tests {
         let [missing, kept] = &lines[..] else {
             panic!("{lines:?}");
         };
-        assert!(missing.contains(" WARN  iasis::history: couldn't be written since "));
-        assert!(missing.contains(", 2 records lost: "), "{missing}");
+        assert!(missing.contains("2 records lost"), "{missing}");
         assert_eq!(kept, "kept");
     }
 

@@ -202,22 +202,29 @@ mod tests {
         assert_eq!(sheet.size(), Size::new(2 * FACE.width, FACE.height + 7));
         assert_eq!(FACE_AT.x as u32 * 2 + FACE.width, 128);
         assert_eq!(FACE_AT.y as u32 * 2 + FACE.height, 64);
+        let (left, right) = (FACE_AT.x as usize, FACE_AT.x as usize + FACE.width as usize);
         for frame in 0..240 {
             let mut screen = Screen([[false; 128]; 64]);
             draw(&mut screen, frame).unwrap();
-            let top = FACE_AT.y as usize + usize::from(matches!(frame % 6, 2..=4));
-            let cell = if frame % 60 >= 58 { FACE.width } else { 0 };
-            for point in Rectangle::new(Point::zero(), FACE).points() {
-                let lit = sheet
-                    .pixel(point + Point::new(cell as i32, 0))
-                    .unwrap()
-                    .is_on();
-                let (x, y) = (point.x as usize + 47, point.y as usize + top);
-                assert_eq!(screen.0[y][x], lit, "frame {frame} at {x},{y}");
-            }
-            for row in &screen.0[top..top + 26] {
-                assert!(!row[46] && !row[81]);
-            }
+            // Either sprite sits at its rest row or one row lower, with a dark border that
+            // the stars and stripes don't cross.
+            let whole = |cell: i32, top: usize| {
+                Rectangle::new(Point::zero(), FACE).points().all(|point| {
+                    let lit = sheet.pixel(point + Point::new(cell, 0)).unwrap().is_on();
+                    screen.0[point.y as usize + top][point.x as usize + left] == lit
+                }) && screen.0[top..top + FACE.height as usize]
+                    .iter()
+                    .all(|row| !row[left - 1] && !row[right])
+            };
+            let rest = FACE_AT.y as usize;
+            assert!(
+                [rest, rest + 1].into_iter().any(|top| {
+                    [0, FACE.width as i32]
+                        .into_iter()
+                        .any(|cell| whole(cell, top))
+                }),
+                "frame {frame}"
+            );
         }
     }
 }

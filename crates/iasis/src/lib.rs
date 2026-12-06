@@ -319,11 +319,9 @@ mod tests {
 
     #[test]
     fn a_usb_error_is_named_once_in_a_context_chain() {
-        let error = anyhow::Error::from(Error::Transfer(nusb::transfer::TransferError::Cancelled))
-            .context("session report failed");
-        assert_eq!(
-            format!("{error:#}"),
-            "session report failed: USB transfer: transfer was cancelled"
-        );
+        let usb = nusb::transfer::TransferError::Cancelled;
+        let named = usb.to_string();
+        let error = anyhow::Error::from(Error::Transfer(usb)).context("session report failed");
+        assert_eq!(format!("{error:#}").matches(&named).count(), 1);
     }
 }

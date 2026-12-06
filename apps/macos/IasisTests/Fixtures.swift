@@ -1,5 +1,6 @@
 import Foundation
 @testable import Iasis
+import Testing
 
 nonisolated enum Fixtures {
     static let stateLine = #"""
@@ -33,6 +34,17 @@ nonisolated enum Fixtures {
             return state
         }
     }
+}
+
+/// Allows time for the model's 2-second reconnect delay.
+func waitUntil(_ done: () async -> Bool) async throws {
+    for _ in 0 ..< 400 {
+        if await done() {
+            return
+        }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    Issue.record("the condition never held")
 }
 
 actor FakeAgent: AgentService {

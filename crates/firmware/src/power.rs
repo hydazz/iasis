@@ -327,6 +327,9 @@ mod tests {
         assert!(!holds(Supply::Brick, 9000, None));
         assert!(holds(Supply::HostPresence, 0, Some(4500)));
         assert!(!holds(Supply::Off, 5000, Some(5000)));
+        assert!(safe_presence(Some(4500)));
+        assert!(!safe_presence(Some(4300)));
+        assert!(!safe_presence(None));
     }
 
     #[test]
@@ -349,9 +352,6 @@ mod tests {
                 assert!(u32::from(tier.upper_ma) + BOARD_MA <= u32::from(allowance));
             }
         }
-        assert!(safe_presence(Some(4500)));
-        assert!(!safe_presence(Some(4300)));
-        assert!(!safe_presence(None));
     }
 
     #[test]
