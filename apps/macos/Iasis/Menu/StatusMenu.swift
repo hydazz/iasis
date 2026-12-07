@@ -200,7 +200,7 @@ private final class DeviceMenu: NSObject {
         super.init()
         let submenu = NSMenu()
         submenu.autoenablesItems = false
-        for command in [openDevice, .separator(), dfu, restart, .separator(), revive, restore, advanceSetup] {
+        for command in [openDevice, .separator(), restore, revive, .separator(), dfu, restart, .separator(), advanceSetup] {
             if !command.isSeparatorItem {
                 command.target = self
                 command.action = #selector(chooseDeviceAction)
