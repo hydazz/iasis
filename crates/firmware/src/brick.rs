@@ -1,7 +1,7 @@
 //! CH224Q fixed-supply negotiation on the charging input.
 
 use embassy_time::Instant;
-use iasis_firmware::power::{self, Inputs};
+use iasis_firmware::power::{self, InputAttempt, Inputs};
 use iasis_pd::brick::{Action, Capabilities, Gear, Selection};
 use iasis_protocol::{Status, Supply};
 
@@ -64,12 +64,19 @@ impl Brick {
         status: &mut Status,
         inputs: Option<Inputs>,
         isolated: bool,
+        attempt: InputAttempt,
     ) -> Option<(Gear, u8)> {
         let inputs = inputs?;
         let mv = u32::from(status.bus_mv?);
         let overvoltage = power::brick_overvoltage(status.bus_mv);
         let now = Instant::now().as_millis();
-        if !inputs.brick_power_good() && mv < 5000 && !self.selection.settling(now) {
+        if attempt == InputAttempt::Rejected {
+            if !inputs.brick_power_good() || inputs.brick_fault() {
+                self.selection.forget_request();
+            }
+            return None;
+        }
+        if !inputs.brick_power_good() && (isolated || mv < 5000) && !self.selection.settling(now) {
             self.selection.forget_request();
         }
         // The controller is unpowered when only the host is attached.
@@ -97,6 +104,7 @@ impl Brick {
             status.brick_source_pdos = caps.pdos;
             self.unconstrained = caps.unconstrained;
             let can_switch = unloaded
+                && attempt != InputAttempt::Qualifying
                 && (isolated
                     || status
                         .ports
@@ -111,10 +119,9 @@ impl Brick {
                     .best()
                     .is_some_and(|g| g.nominal_mv() == self.requested_mv())
             {
-                if !isolated && unloaded && !can_switch && self.selection.retry_due(now) {
-                    // Isolate the shared load before retrying a voltage the ADC cannot
-                    // confirm.
-                    self.selection.forget_request();
+                // Provisional admission expires if closing the switch did not put the
+                // protected bus in the requested voltage window.
+                if !isolated && self.selection.retry_due(now) {
                     return None;
                 }
                 let limit = bus.register(ADDRESS, CURRENT).await.ok()?;

@@ -126,8 +126,6 @@ pub struct PortDemand {
     /// Reserve the most expensive advertised profile as soon as the list goes on the wire.
     pub advertised_mw: u32,
     pub demand: DemandState,
-    /// While the port is off, wait for its peers to make room for a higher Type-C current.
-    pub seeking: bool,
     /// Protect the active restore contract and reject any higher request the grant cannot
     /// fund.
     pub restoring: bool,
@@ -292,13 +290,13 @@ pub fn allocate(pool_mw: u32, input_mv: u16, ports: [PortDemand; 5]) -> [Grant; 
             continue;
         }
         let mw = targets[i].min(reserved[i] + shares[i]) + extra[i];
-        let now = Contract::type_c(mw);
-        let later = Contract::type_c(targets[i]);
-        let hold = ports[i].active.is_none() && ports[i].seeking && now.limit_ma < later.limit_ma;
-        grants[i] = if mw < start || hold {
+        grants[i] = if mw < start {
             Grant::Waiting
         } else {
-            Grant::Brick { mw, start: now }
+            Grant::Brick {
+                mw,
+                start: Contract::type_c(mw),
+            }
         };
     }
     grants
@@ -709,7 +707,7 @@ mod tests {
     }
 
     #[test]
-    fn a_newcomer_waits_for_its_type_c_current_while_its_peers_make_room() {
+    fn a_newcomer_starts_at_the_highest_current_already_funded() {
         let pool = charging_budget_mw(INPUT_MV, 94, false);
         let offered = |mw| crate::fixed_offers(mw, INPUT_MV, false);
         let peer = |mw| {
@@ -724,21 +722,16 @@ mod tests {
         // Four Macs hold the pool when a fifth device arrives.
         let mut ports = [peer(pool / 4); 5];
         ports[4] = sink();
-        let newcomer = |ports: &mut [PortDemand; 5], seeking| {
-            ports[4].seeking = seeking;
-            let grants = allocate(pool, INPUT_MV, *ports);
-            assert_eq!(shares(pool, INPUT_MV, *ports)[..4], [pool / 5; 4]);
+        let newcomer = |ports: [PortDemand; 5]| {
+            let grants = allocate(pool, INPUT_MV, ports);
+            assert_eq!(shares(pool, INPUT_MV, ports)[..4], [pool / 5; 4]);
             grants[4]
         };
-        // It can start on less once it stops waiting.
-        for (moved, impatient) in [None, None, Some(1500), Some(1500)].into_iter().enumerate() {
-            assert_eq!(newcomer(&mut ports, true), Grant::Waiting, "{moved} moved");
-            assert_eq!(start(newcomer(&mut ports, false)), impatient);
+        for (moved, funded) in [None, None, Some(1500), Some(1500)].into_iter().enumerate() {
+            assert_eq!(start(newcomer(ports)), funded, "{moved} moved");
             ports[moved] = peer(pool / 5);
         }
-        let ready = newcomer(&mut ports, true);
-        assert_eq!(start(ready), Some(3000));
-        assert_eq!(newcomer(&mut ports, false), ready);
+        assert_eq!(start(newcomer(ports)), Some(3000));
 
         // A restore keeps its contract, so there's less to wait for.
         let mut ports = [PortDemand::default(); 5];
@@ -749,10 +742,7 @@ mod tests {
         };
         assert_eq!(ports[0].active, Some(live));
         ports[1] = peer(pool - live.cost_mw());
-        ports[2] = PortDemand {
-            seeking: true,
-            ..sink()
-        };
+        ports[2] = sink();
         assert_eq!(allocate(pool, INPUT_MV, ports)[2], Grant::Waiting);
         let asked = shares(pool, INPUT_MV, ports);
         assert_eq!(asked[0], live.cost_mw());
@@ -877,10 +867,7 @@ mod tests {
             attached: false,
             ..silent(high)
         };
-        ports[1] = PortDemand {
-            seeking: true,
-            ..sink()
-        };
+        ports[1] = sink();
         let pool = 2 * high.cost_mw() + 3 * Contract::USB_DEFAULT.cost_mw() - 1;
         assert_eq!(start(allocate(pool, INPUT_MV, ports)[1]), Some(3000));
 
@@ -894,11 +881,8 @@ mod tests {
         ports[0].active = Some(large);
         ports[0].demand = DemandState::AtLimit;
         let pool = large.cost_mw() + Contract::TYPE_C[1].cost_mw();
-        assert_eq!(allocate(pool, INPUT_MV, ports)[1], Grant::Waiting);
-        ports[1].seeking = false;
         assert_eq!(start(allocate(pool, INPUT_MV, ports)[1]), Some(1500));
         ports[0] = PortDemand::default();
-        ports[1].seeking = true;
         assert_eq!(start(allocate(pool, INPUT_MV, ports)[1]), Some(3000));
     }
 
@@ -1474,7 +1458,6 @@ mod tests {
                         DemandState::AtLimit,
                         DemandState::Silent,
                     ][(phase + i) % 4],
-                    seeking: (phase + i) % 2 == 0,
                     restoring: i == 4,
                 });
                 let held = ports.map(PortDemand::held_mw);
