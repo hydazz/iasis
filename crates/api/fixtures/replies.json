@@ -33,6 +33,7 @@
         "ecid": "00020000a5150009",
         "hub": "80000000a515000f",
         "port": 2,
+        "device": "MacBook Air (13-inch, M5)",
         "offer": {
           "latest": {
             "os": "macOS",
@@ -53,6 +54,7 @@
         "ecid": "00100000a5150007",
         "hub": "80000000a515000f",
         "port": 3,
+        "device": null,
         "offer": null
       }
     ]

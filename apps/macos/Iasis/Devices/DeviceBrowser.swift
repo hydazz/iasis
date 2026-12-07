@@ -44,11 +44,8 @@ final class DeviceBrowser {
         }
         planning = Task {
             defer { planning = nil }
-            guard let planned = await model.plan(restore) else { return }
-            let name = planned.first.flatMap { first in
-                model.state?.devices.first { $0.port.ecid == first.ecid }?.shortName
-            }
-            restorePrompt = .restore(RestoreConfirmation(planned: planned, deviceName: name))
+            guard let planned = await model.plan(restore), !planned.isEmpty else { return }
+            restorePrompt = .restore(RestoreConfirmation(planned: planned))
         }
     }
 
