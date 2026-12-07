@@ -47,11 +47,11 @@ When a charger is connected, an idle port on the 5 V presence feed starts its is
 
 On charging power, each port reserves enough for the largest offer a target could accept. During renegotiation it keeps the larger of that reservation and the existing contract until the target moves down.
 
-Before turning on VBUS, the port advertises the highest 5 V current its share covers through Rp (900 mA, 1.5 A or 3 A). It sets the converter limit to match. A new target waits up to 8 seconds for other ports to renegotiate, then starts if at least 900 mA is available.
+An empty port reserves no charging power. A new target starts as soon as the pool can fund at least 900 mA at 5 V. Before turning on VBUS, the port advertises the highest funded current through Rp (900 mA, 1.5 A or 3 A) and sets the converter limit to match.
 
 A powered target without a PD contract keeps its Type-C allowance. The hub can raise Rp while VBUS stays on if more power becomes available. A later arrival waits if existing reservations leave too little power to start. The first PD offer must cover the advertised Type-C current. The hub keeps sending offers so a slow PD target can negotiate without a power cycle.
 
-The allocator divides spare power equally among ports that can use it. It advertises new shares one port at a time. PD offers encode current in 10 mA steps. After rounding, the highest voltage still offers the most power.
+The allocator divides spare power equally among ports that can use it. Each port sends reduced PD offers when its link is ready and raises offers once the extra capacity holds. A port that still has no funded feed after checking the connector shows as waiting for power.
 
 A port running a restore keeps its supply path. On charging power it keeps its contract and advertised profiles while the input covers the contract. The hub rejects a request that would change the restore voltage or exceed the current budget. If the supply shrinks, the allocator keeps the smallest restore contracts first, then the smallest remaining loads. Other targets start again when their 5 V allowance fits.
 

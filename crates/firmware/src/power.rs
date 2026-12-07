@@ -53,6 +53,10 @@ impl Inputs {
     pub fn brick_fault(self) -> bool {
         self.0 & 0x20 == 0
     }
+
+    fn brick_ready(self) -> bool {
+        self.brick_power_good() && !self.brick_fault()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -112,50 +116,96 @@ pub struct Sources {
     pub presence: Option<HostLimit>,
 }
 
-/// The CH224Q negotiates while PD_INPUT_OFF isolates the input. The host then carries the
-/// shared rail alone.
-pub fn sources(
-    status: &Status,
-    isolated: bool,
-    qualified_mw: Option<u32>,
-    admission_mw: Option<u32>,
-    blocked: bool,
-) -> Sources {
-    let presence_live = status
-        .ports
-        .iter()
-        .any(|p| p.supply == Supply::HostPresence);
-    let host = host_limit(status.host_allowance_ma);
-    let minimum_mw = PRESENCE_TIERS[3].cost_mw();
-    let needs_isolation = if let Some(mw) = qualified_mw {
-        presence_live && mw < minimum_mw
-    } else if isolated || presence_live {
-        admission_mw.is_none_or(|mw| presence_live && mw < minimum_mw)
-    } else {
-        status.bus_mv.is_some_and(|mv| mv < 5000)
-    };
-    let isolate_input = host.is_some()
-        && !status.side_power_enabled
-        && (needs_isolation || status.brick_input_fault);
-    let usable = !blocked && !status.brick_input_fault;
-    let brick_mw = qualified_mw
-        .filter(|_| usable && !isolate_input)
-        .unwrap_or(0);
-    let presence = if blocked {
-        None
-    } else if isolate_input {
-        host
-    } else {
-        let budget = qualified_mw
-            .or(admission_mw)
-            .filter(|_| usable)
-            .unwrap_or(0);
-        presence_limit(status.host_allowance_ma, budget)
-    };
-    Sources {
-        isolate_input,
-        brick_mw,
-        presence,
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum InputAttempt {
+    #[default]
+    Idle,
+    Qualifying,
+    Qualified,
+    Rejected,
+}
+
+impl InputAttempt {
+    pub fn sources(
+        &mut self,
+        status: &Status,
+        isolated: bool,
+        inputs: Option<Inputs>,
+        qualified_mw: Option<u32>,
+        admission_mw: Option<u32>,
+        blocked: bool,
+    ) -> Sources {
+        let presence_live = status
+            .ports
+            .iter()
+            .any(|p| p.supply == Supply::HostPresence);
+        let host = host_limit(status.host_allowance_ma);
+        let can_isolate = host.is_some() && !status.side_power_enabled;
+        let ready = inputs.is_some_and(Inputs::brick_ready);
+        let below_window = status.bus_mv.is_some_and(|mv| mv < MIN_BUS_MV);
+        let minimum_mw = PRESENCE_TIERS[3].cost_mw();
+
+        // PG and FLT are upstream of the switch. The isolated bus cannot show recovery.
+        if inputs.is_some_and(|pins| !pins.brick_ready()) {
+            *self = Self::Idle;
+        } else if qualified_mw.is_none() {
+            let lost =
+                *self == Self::Qualified && (below_window || (ready && !blocked && presence_live));
+            let expired = *self == Self::Qualifying
+                && ready
+                && !blocked
+                && admission_mw.is_none_or(|mw| mw < minimum_mw);
+            if lost || expired {
+                *self = Self::Rejected;
+            }
+        }
+
+        let usable = ready && !blocked && !status.brick_input_fault && *self != Self::Rejected;
+        let qualified = qualified_mw.filter(|_| usable && !isolated);
+        let admission = admission_mw
+            .filter(|&mw| usable && (isolated || *self == Self::Qualifying) && mw >= minimum_mw);
+        let needs_isolation = if let Some(mw) = qualified {
+            presence_live && mw < minimum_mw
+        } else if admission.is_some() {
+            false
+        } else {
+            isolated
+                || presence_live
+                || *self == Self::Rejected
+                || (below_window && !ready)
+                || status.bus_mv.is_some_and(|mv| mv < 5000)
+        };
+        let isolate_input = can_isolate && (needs_isolation || status.brick_input_fault);
+
+        if !isolate_input {
+            if qualified.is_some() {
+                *self = Self::Qualified;
+            } else if admission.is_some() {
+                *self = Self::Qualifying;
+            }
+        } else if qualified.is_some() {
+            *self = Self::Idle;
+        }
+
+        let presence = if blocked {
+            None
+        } else if isolate_input {
+            host
+        } else {
+            presence_limit(
+                status.host_allowance_ma,
+                qualified.or(admission).unwrap_or(0),
+            )
+        };
+        Sources {
+            isolate_input,
+            brick_mw: if isolate_input {
+                0
+            } else {
+                qualified.unwrap_or(0)
+            },
+            presence,
+        }
     }
 }
 
@@ -205,7 +255,7 @@ pub fn allocate(
     let on_presence = paths.contains(&Supply::HostPresence);
     let retained = presence
         .zip(programmed)
-        .filter(|_| restoring_on_presence)
+        .filter(|_| on_presence)
         .map(|(max, old)| {
             if old.upper_ma <= max.upper_ma {
                 old
@@ -216,6 +266,17 @@ pub fn allocate(
     let mut tier = retained;
     let mut stage_mw = brick_mw.saturating_sub(tier.map_or(0, HostLimit::cost_mw));
     let mut shares = pool::allocate(stage_mw, input_mv, stages);
+    // Keep the live rail funded while ports can move to their converters at this tier.
+    if tier.is_some()
+        && !restoring_on_presence
+        && !paths.iter().zip(shares).any(|(&path, share)| {
+            path == Supply::HostPresence && matches!(share, Grant::Brick { .. })
+        })
+    {
+        tier = None;
+        stage_mw = brick_mw;
+        shares = pool::allocate(stage_mw, input_mv, stages);
+    }
     if pool::capacity(brick_mw) == 0 {
         tier = presence;
     } else if let Some(ceiling) = presence {
@@ -233,10 +294,13 @@ pub fn allocate(
                 };
                 spare = spare.saturating_sub(port.held_mw().max(floor));
             }
-            tier = PRESENCE_TIERS
+            let spare_tier = PRESENCE_TIERS
                 .into_iter()
-                .find(|tier| tier.upper_ma <= ceiling.upper_ma && tier.cost_mw() <= spare)
-                .or(retained);
+                .find(|tier| tier.upper_ma <= ceiling.upper_ma && tier.cost_mw() <= spare);
+            tier = tier
+                .into_iter()
+                .chain(spare_tier)
+                .max_by_key(|limit| limit.upper_ma);
         }
     }
     let remaining = brick_mw.saturating_sub(tier.map_or(0, HostLimit::cost_mw));
@@ -413,6 +477,7 @@ mod tests {
         demands[0].restoring = true;
         let mut isolated = true;
         let mut programmed = host_limit(3000);
+        let mut attempt = InputAttempt::default();
         for (bus_mv, fault, admission, qualified, expected_gate, expected_ma) in [
             (800, false, None, None, true, 1890),        // host only
             (800, false, Some(0), None, true, 1890),     // weak or unknown input
@@ -425,7 +490,12 @@ mod tests {
         ] {
             status.bus_mv = Some(bus_mv);
             status.brick_input_fault = fault;
-            let src = sources(&status, isolated, qualified, admission, false);
+            let inputs = if qualified.is_some() || admission.is_some_and(|mw| mw > 0) {
+                Inputs(0xb0)
+            } else {
+                Inputs(0xd0)
+            };
+            let src = attempt.sources(&status, isolated, Some(inputs), qualified, admission, false);
             assert_eq!(src.isolate_input, expected_gate);
             let plan = allocate(
                 src.brick_mw,
@@ -444,8 +514,110 @@ mod tests {
             programmed = plan.tier;
         }
         status.host_allowance_ma = 0;
-        let src = sources(&status, true, None, None, false);
+        let src = attempt.sources(&status, true, Some(Inputs(0xd0)), None, None, false);
         assert!(src.presence.is_none() && !src.isolate_input);
+    }
+
+    #[test]
+    fn falling_bus_rejects_stale_admission_until_the_input_recovers() {
+        let mut status = Status {
+            host_allowance_ma: 1500,
+            ..Status::default()
+        };
+        let mut attempt = InputAttempt::default();
+        let mut isolated = false;
+        for (mv, pins, qualified, expected_gate, expected_state) in [
+            (20_170, 0xb0, Some(86_450), false, InputAttempt::Qualified),
+            (16_700, 0xb0, None, false, InputAttempt::Qualified),
+            (5930, 0xb0, None, true, InputAttempt::Rejected),
+            (1620, 0xb0, None, true, InputAttempt::Rejected),
+            (1620, 0xd0, None, true, InputAttempt::Idle),
+            (1620, 0xb0, None, false, InputAttempt::Qualifying),
+            (6400, 0xb0, None, false, InputAttempt::Qualifying),
+            (20_170, 0xb0, Some(25_560), false, InputAttempt::Qualified),
+        ] {
+            status.bus_mv = Some(mv);
+            let src = attempt.sources(
+                &status,
+                isolated,
+                Some(Inputs(pins)),
+                qualified,
+                Some(5500),
+                false,
+            );
+            assert_eq!(attempt, expected_state);
+            assert_eq!(src.isolate_input, expected_gate);
+            assert_eq!(src.brick_mw, qualified.unwrap_or(0));
+            assert_eq!(
+                src.presence,
+                (mv != 16_700).then(|| host_limit(1500).unwrap())
+            );
+            isolated = src.isolate_input;
+        }
+    }
+
+    #[test]
+    fn loss_during_a_feed_switch_does_not_reopen_the_input_on_old_admission() {
+        let mut status = Status {
+            host_allowance_ma: 1500,
+            bus_mv: Some(16_850),
+            ..Status::default()
+        };
+        status.ports[0].supply = Supply::HostPresence;
+        let mut attempt = InputAttempt::Qualified;
+        let ready = Some(Inputs(0xb0));
+        let lost = attempt.sources(&status, false, ready, None, None, false);
+        assert!(lost.isolate_input);
+        assert_eq!(lost.presence, host_limit(1500));
+        let stale = attempt.sources(&status, true, ready, None, Some(22_253), false);
+        assert!(stale.isolate_input);
+        assert_eq!(stale.presence, host_limit(1500));
+    }
+
+    #[test]
+    fn a_failed_input_keeps_its_rejection_until_upstream_signals_change() {
+        let mut status = Status {
+            host_allowance_ma: 1500,
+            bus_mv: Some(6000),
+            ..Status::default()
+        };
+        let mut attempt = InputAttempt::Qualifying;
+        let ready = Some(Inputs(0xb0));
+        let unreadable = attempt.sources(&status, false, None, None, None, true);
+        assert!(unreadable.isolate_input && unreadable.presence.is_none());
+        assert_eq!(attempt, InputAttempt::Qualifying);
+
+        let failed = attempt.sources(&status, true, ready, None, None, false);
+        assert!(failed.isolate_input);
+        assert_eq!(attempt, InputAttempt::Rejected);
+
+        for (allowance, side_power, inputs, isolate) in [
+            (0, false, ready, false),
+            (1500, true, ready, false),
+            (1500, false, None, true),
+            (1500, false, ready, true),
+        ] {
+            status.host_allowance_ma = allowance;
+            status.side_power_enabled = side_power;
+            let stale = attempt.sources(&status, false, inputs, None, Some(5500), false);
+            assert_eq!(attempt, InputAttempt::Rejected);
+            assert_eq!(stale.isolate_input, isolate);
+            assert_eq!(
+                stale.presence,
+                if isolate { host_limit(1500) } else { None }
+            );
+            assert_eq!(stale.brick_mw, 0);
+        }
+
+        let removed = attempt.sources(&status, true, Some(Inputs(0xd0)), None, None, false);
+        assert!(removed.isolate_input);
+        assert_eq!(attempt, InputAttempt::Idle);
+        let inserted = attempt.sources(&status, true, ready, None, Some(5500), false);
+        assert!(!inserted.isolate_input && inserted.brick_mw == 0);
+        assert_eq!(attempt, InputAttempt::Qualifying);
+        status.bus_mv = Some(20_000);
+        let qualified = attempt.sources(&status, false, ready, Some(25_568), None, false);
+        assert!(!qualified.isolate_input && qualified.brick_mw == 25_568);
     }
 
     #[test]
@@ -454,19 +626,25 @@ mod tests {
             bus_mv: Some(8900),
             ..Status::default()
         };
-        assert!(!sources(&status, false, None, None, false).isolate_input);
-        let qualified = sources(&status, false, Some(15_000), None, false);
+        let mut attempt = InputAttempt::default();
+        let ready = Some(Inputs(0xb0));
+        assert!(
+            !attempt
+                .sources(&status, false, ready, None, None, false)
+                .isolate_input
+        );
+        let qualified = attempt.sources(&status, false, ready, Some(15_000), None, false);
         assert_eq!(qualified.brick_mw, 15_000);
         assert!(qualified.presence.is_none());
-        let unplugged = sources(&status, false, None, None, false);
+        let unplugged = attempt.sources(&status, false, None, None, None, false);
         assert_eq!(unplugged.brick_mw, 0);
         assert!(unplugged.presence.is_none());
         status.side_power_enabled = true;
         status.host_allowance_ma = 3000;
         status.brick_input_fault = true;
-        let tripped = sources(&status, false, None, Some(8000), false);
+        let tripped = attempt.sources(&status, false, Some(Inputs(0x90)), None, Some(8000), false);
         assert!(!tripped.isolate_input && tripped.presence.is_none() && tripped.brick_mw == 0);
-        let blocked = sources(&Status::default(), false, Some(15_000), None, true);
+        let blocked = attempt.sources(&Status::default(), false, ready, Some(15_000), None, true);
         assert_eq!(blocked.brick_mw, 0);
         assert!(blocked.presence.is_none());
     }
@@ -521,6 +699,34 @@ mod tests {
         let plan = allocate(brick_mw, 9000, allowed, host_limit(3000), paths, demands);
         assert!(matches!(plan.shares[0], Grant::Brick { .. }));
         assert!(plan.stage_mw + plan.tier.map_or(0, HostLimit::cost_mw) <= brick_mw);
+    }
+
+    #[test]
+    fn a_weak_brick_funds_the_live_rail_while_ports_start_switching_feeds() {
+        let attached = PortDemand {
+            attached: true,
+            ..Default::default()
+        };
+        let host = host_limit(1500).unwrap();
+        let brick_mw = 25_568;
+        let plan = allocate(
+            brick_mw,
+            19_400,
+            Some(host),
+            Some(host),
+            [Supply::HostPresence; 5],
+            [attached; 5],
+        );
+        assert_eq!(plan.tier, Some(host));
+        assert_eq!(plan.stage_mw, brick_mw - host.cost_mw());
+        assert_eq!(
+            plan.shares
+                .iter()
+                .filter(|g| matches!(g, Grant::Brick { .. }))
+                .count(),
+            4
+        );
+        assert_eq!(plan.shares[4], Grant::Presence);
     }
 
     #[test]
