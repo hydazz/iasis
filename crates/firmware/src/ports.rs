@@ -70,13 +70,12 @@ const RECOVER: Duration = Duration::from_millis(700);
 const SINK_SETTLE: Duration = Duration::from_millis(500);
 /// The TPS55288 output discharges before it restarts.
 const STAGE_REST: Duration = Duration::from_millis(250);
-/// Wait for a stable offer and a quiet sink before advertising changes.
+/// Wait for sustained headroom before raising an offer.
 const OFFER_SETTLE: Duration = Duration::from_secs(1);
-/// Stagger updates on the shared input. A sink can follow its first PS_RDY with a second
-/// voltage request.
-const OFFER_SPACING: Duration = Duration::from_millis(400);
-/// Allow up to 4 peers to renegotiate in sequence before starting on the available power.
-const MAKE_ROOM: Duration = Duration::from_secs(8);
+/// Allow a follow-up sink Request before initiating a reduction.
+const REDUCTION_QUIET: Duration = Duration::from_millis(200);
+/// Let the shared budget settle after switching a port from presence to its converter.
+const PRESENCE_SETTLE: Duration = Duration::from_millis(400);
 /// Report no Apple debug actions without a contract by then. Keep offering in case the sink
 /// is slow.
 const PD_SILENT: Duration = Duration::from_secs(1);
@@ -335,7 +334,6 @@ pub struct Ports {
     rail: RefCell<HostRail>,
     input: RefCell<Recorder>,
     captured: Signal<NoopRawMutex, ()>,
-    last_offer_update: Cell<Instant>,
 }
 
 impl Ports {
@@ -356,7 +354,6 @@ impl Ports {
             rail: RefCell::default(),
             input: RefCell::default(),
             captured: Signal::new(),
-            last_offer_update: Cell::new(Instant::MIN),
         }
     }
 
@@ -689,7 +686,6 @@ impl Ports {
         let port = Port {
             shared: &self.ports[index],
             rail: &self.rail,
-            last_offer_update: &self.last_offer_update,
             io,
             index,
             phy: Phy::new(io, index),
@@ -698,6 +694,7 @@ impl Ports {
             enforced: Cell::new(Contract::USB_DEFAULT),
             pending: Cell::new(None),
             offered: Cell::new(false),
+            sent_mw: Cell::new(None),
             unanswered: Cell::new(false),
             restore_hold: Cell::new(false),
             leave_debug_dfu: Cell::new(false),
@@ -713,7 +710,6 @@ impl Ports {
             stage_on: Cell::new(false),
             booked: Cell::new(false),
             powered: Cell::new(false),
-            room_by: Cell::new(Instant::MIN),
         };
         let mut strikes = Strikes::default();
         loop {
@@ -780,7 +776,6 @@ impl usbpd::timers::Timer for Clock {
 struct Port<'a> {
     shared: &'a Shared,
     rail: &'a RefCell<HostRail>,
-    last_offer_update: &'a Cell<Instant>,
     io: &'a SharedIo,
     index: usize,
     phy: Phy<'a>,
@@ -794,6 +789,8 @@ struct Port<'a> {
     pending: Cell<Option<(Contract, FixedVariableSupply)>>,
     /// An advertised list commits the port to any offer on it.
     offered: Cell<bool>,
+    /// The previous offer stays reserved until the sink acknowledges its replacement.
+    sent_mw: Cell<Option<u32>>,
     unanswered: Cell<bool>,
     /// Continue reserving only the contract after a restore until the old offer list fits
     /// the new grant.
@@ -814,8 +811,6 @@ struct Port<'a> {
     /// `enforced` is reserved, from before VBUS starts until its switch opens.
     booked: Cell<bool>,
     powered: Cell<bool>,
-    /// Until then, wait for peers to make room for a higher Type-C current.
-    room_by: Cell<Instant>,
 }
 
 impl Port<'_> {
@@ -939,12 +934,8 @@ impl Port<'_> {
     }
 
     fn advertised_mw(&self) -> u32 {
-        let silent = self.unanswered.get() && self.contract.get().is_none();
-        if self.offered.get() && !silent {
-            self.offers.get().cost_mw()
-        } else {
-            0
-        }
+        let sending = self.offered.get().then(|| self.offers.get().cost_mw());
+        self.sent_mw.get().max(sending).unwrap_or(0)
     }
 
     fn current_offers(&self) -> Offers {
@@ -999,10 +990,6 @@ impl Port<'_> {
             } else {
                 DemandState::Unknown
             },
-            seeking: !on_brick
-                && attached
-                && !status.restoring()
-                && Instant::now() < self.room_by.get(),
             restoring: status.restoring() || self.restore_hold.get(),
         }
     }
@@ -1058,13 +1045,15 @@ impl Port<'_> {
         stage::set_limit(bus, milliamps).await?;
         drop(io);
         self.phy.set_current(milliamps).await?;
-        self.update(|status| {
-            if status.contract_mv == 0 && !status.pd_transition {
-                status.type_c_ma = milliamps;
-            }
-        });
-        let current = Milli(milliamps.into());
-        log!(Info, port self.index, "allowing {current} A at 5 V without a contract");
+        if self.powered.get() {
+            self.update(|status| {
+                if status.contract_mv == 0 && !status.pd_transition {
+                    status.type_c_ma = milliamps;
+                }
+            });
+            let current = Milli(milliamps.into());
+            log!(Info, port self.index, "allowing {current} A at 5 V without a contract");
+        }
         Ok(())
     }
 
@@ -1165,7 +1154,7 @@ impl Port<'_> {
         }
     }
 
-    /// Start an attachment, and the time allowed to identify its device.
+    /// Record a new CC attachment before asking for power.
     fn begin(&self, orientation: Orientation) {
         self.shared.precharge_failed.set(false);
         let generation = self.status().generation.wrapping_add(1);
@@ -1234,7 +1223,6 @@ impl Port<'_> {
 
         // Debounce Rd for tCCDebounce and verify vSafe0V before enabling VBUS.
         self.phy.attach(orientation).await?;
-        self.room_by.set(Instant::now() + MAKE_ROOM);
         self.begin(orientation);
         let debounced = Instant::now() + CC_DEBOUNCE;
         let mut bleed_until = Instant::now() + BLEED;
@@ -1260,12 +1248,6 @@ impl Port<'_> {
             }
             let grant = self.shared.grant.get();
             if !grant.admitted() || self.waiting() {
-                let room_by = self.room_by.get();
-                if Instant::now() < room_by {
-                    sooner(&mut next, room_by);
-                } else {
-                    self.publish();
-                }
                 // Flash can be erased while a port shows as waiting, so it can't be bleeding.
                 if Instant::now() < bleed_until {
                     sooner(&mut next, bleed_until);
@@ -1281,9 +1263,9 @@ impl Port<'_> {
             if let Some(end) = self.stopping() {
                 return Ok(end);
             }
-            // The wait can outlast the times to identify a device and to discharge VBUS.
             if self.status().state == PortState::WaitingPower {
-                self.begin(orientation);
+                // Flash erasure must wait while the connector can discharge again.
+                self.update(|status| status.state = PortState::Starting);
                 bleed_until = Instant::now() + BLEED;
                 next = Some(Instant::now());
                 continue;
@@ -1311,6 +1293,10 @@ impl Port<'_> {
             if Instant::now() < debounced {
                 sooner(&mut next, debounced);
             } else if quiet && stage_due.is_none() {
+                // A peer can free more current while the converter is starting.
+                if self.can_rise() {
+                    self.rise().await?;
+                }
                 break;
             }
         }
@@ -1361,6 +1347,8 @@ impl Port<'_> {
         let driver = PdPhy {
             phy: &self.phy,
             offered: &self.offered,
+            offers: &self.offers,
+            sent_mw: &self.sent_mw,
             unanswered: &self.unanswered,
             repeating: false,
         };
@@ -1846,6 +1834,7 @@ impl Port<'_> {
         self.hold(self.supply.get(), None);
         // Discard the old offers and any silence along with the contract.
         self.offered.set(false);
+        self.sent_mw.set(None);
         self.unanswered.set(false);
         self.offers.set(Offers::default());
         self.lowering.set(None);
@@ -1983,6 +1972,7 @@ impl Port<'_> {
         self.hold(self.supply.get(), None);
         self.pending.set(None);
         self.offered.set(false);
+        self.sent_mw.set(None);
         self.unanswered.set(false);
         self.restore_hold.set(false);
         self.offers.set(Offers::default());
@@ -2191,10 +2181,10 @@ impl DevicePolicyManager for Policy<'_, '_> {
             let offers = self.port.current_offers();
             if !offers.is_empty() {
                 self.port.advertise(offers);
-                self.port.offered.set(true);
-                self.port.publish();
             }
         }
+        self.port.offered.set(true);
+        self.port.publish();
         self.port.offers.get().capabilities()
     }
 
@@ -2290,23 +2280,19 @@ impl DevicePolicyManager for Policy<'_, '_> {
                     }
                 }
             }
-            let settled = self.candidate.map(|(_, since)| {
-                // The first charging offer replaces presence. Let the shared input budget
-                // settle across the feed switches before sending it.
+            let settled = self.candidate.map(|(offers, since)| {
+                if offers.cost_mw() < port.offers.get().cost_mw() {
+                    return port.quiet.get() + REDUCTION_QUIET;
+                }
                 let stable = if port.offers.get() == iasis_pd::host_offers() {
-                    OFFER_SPACING
+                    PRESENCE_SETTLE
                 } else {
                     OFFER_SETTLE
                 };
-                (since + stable)
-                    .max(port.quiet.get() + OFFER_SETTLE)
-                    .max(port.last_offer_update.get() + OFFER_SPACING)
+                (since + stable).max(port.quiet.get() + OFFER_SETTLE)
             });
             if let Some(settled) = settled {
                 if Instant::now() >= settled {
-                    // A sink can change voltage even for a current-only update.
-                    // Space unsolicited renegotiations across the shared input.
-                    port.last_offer_update.set(Instant::now());
                     self.candidate = None;
                     port.advertise(offers);
                     return Event::UpdatedSourceCapabilities;
