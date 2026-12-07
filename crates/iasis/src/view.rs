@@ -74,6 +74,7 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
                         Some(Link::Usb3) => Some(UsbLink::Usb3),
                         _ => None,
                     },
+                    link_mbps: None,
                     power: port_power(state),
                     allocated_mw: state.allocated_mw,
                     fault: state
@@ -178,6 +179,12 @@ pub(crate) fn describe_devices(
                 Some(Speed::Super | Speed::SuperPlus) => UsbLink::Usb3,
                 _ => UsbLink::Usb,
             });
+        }
+        // The hub reports only the USB generation. The host knows the rate.
+        if let (Some(link), Some(device)) = (row.link, live)
+            && (link == UsbLink::Usb3) == crate::topology::is_superspeed(device.speed)
+        {
+            row.link_mbps = crate::topology::mbps(device.speed);
         }
         row.advance_setup =
             setup_ready(slot, seen, live, host.models).then(|| StepKind::SETUP.into());

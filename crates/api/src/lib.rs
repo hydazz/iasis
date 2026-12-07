@@ -417,6 +417,8 @@ pub struct PortView {
     /// What the port is doing, or the next step it needs.
     pub hint: Option<Hint>,
     pub link: Option<UsbLink>,
+    /// The link's signalling rate in Mb/s, when the host enumerated the device on it.
+    pub link_mbps: Option<u16>,
     pub power: Option<PortPower>,
     pub allocated_mw: u32,
     /// Fault text shared with the hub screen.

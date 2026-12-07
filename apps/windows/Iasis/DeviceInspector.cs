@@ -199,7 +199,7 @@ public sealed partial class DeviceInspector : UserControl
         ecid.Value = device.Ecid ?? "";
 
         port.Value = $"{device.HubTitle} · {device.Port.Number}";
-        usb.Value = device.Port.Link?.Title() ?? "None";
+        usb.Value = device.Port.Link?.Title(device.Port.LinkMbps) ?? "None";
         power.Value = device.Port.Power?.Reading() ?? "None";
     }
 
