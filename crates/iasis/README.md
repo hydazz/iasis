@@ -48,7 +48,7 @@ iasis settings --advance-setup on --language en-AU --locale en_AU
 
 Options given to `restore` or `advance-setup` apply to that operation.
 
-`iasis supervision certificate <file>` saves the host's supervision certificate for an enrollment profile. `iasis supervision export <file>` backs up the identity with its private key in a password-protected PKCS #12 file, and `import` replaces it. On Linux, approve the export or import when prompted, or run it with `sudo`. On Windows, use a terminal opened as administrator.
+`iasis supervision create` generates an identity when the host has none. `iasis supervision certificate <file>` saves the host's supervision certificate for an enrollment profile. `iasis supervision export <file>` backs up the identity with its private key in a password-protected PKCS #12 file, and `import` replaces it. On Linux, approve the export or import when prompted, or run it with `sudo`. On Windows, use a terminal opened as administrator.
 
 ## Save a Diagnostic Report
 

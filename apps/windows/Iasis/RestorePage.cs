@@ -19,6 +19,7 @@ public sealed partial class RestorePage : SettingsPage
     private readonly ComboBox language = new() { MinWidth = 220 };
     private readonly ComboBox region = new() { MinWidth = 220 };
     private readonly SettingsCard identity;
+    private readonly MenuFlyoutItem create = new() { Text = "Create Identity" };
     private readonly MenuFlyoutItem export = new() { Text = "Export…" };
     private readonly MenuFlyoutItem copyFingerprint = new() { Text = "Copy Fingerprint" };
     private readonly DropDownButton identityActions = new() { Content = new FontIcon { Glyph = Glyphs.More, FontSize = 14 } };
@@ -62,6 +63,7 @@ public sealed partial class RestorePage : SettingsPage
 
         Section("Supervision");
         var import = new MenuFlyoutItem { Text = "Import…" };
+        create.Click += async (_, _) => await model.Send(new CreateSupervisionRequest());
         export.Click += (_, _) => Export();
         import.Click += (_, _) => Import();
         copyFingerprint.Click += (_, _) =>
@@ -73,7 +75,7 @@ public sealed partial class RestorePage : SettingsPage
                 Clipboard.SetContent(package);
             }
         };
-        identityActions.Flyout = new MenuFlyout { Items = { export, import, new MenuFlyoutSeparator(), copyFingerprint } };
+        identityActions.Flyout = new MenuFlyout { Items = { create, export, import, new MenuFlyoutSeparator(), copyFingerprint } };
         ToolTipService.SetToolTip(identityActions, "Identity Actions");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(identityActions, "Identity Actions");
         identity = Card("Identity", identityActions);
@@ -87,6 +89,7 @@ public sealed partial class RestorePage : SettingsPage
 
         var supervision = model.State?.Supervision;
         identityActions.IsEnabled = model.State is not null;
+        create.IsEnabled = supervision is { Certificate: null, Problem: null };
         export.IsEnabled = supervision?.Certificate is not null;
         var fingerprint = Fingerprint(supervision);
         copyFingerprint.IsEnabled = fingerprint is not null;
