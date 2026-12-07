@@ -149,13 +149,20 @@ pub(crate) fn describe_devices(
             row.device = Some(unbound_name(pid).into());
             continue;
         }
-        // The hub and the USB tree are read at different moments.
+        // The displayed USB mode comes from the settled report. Actions need a current match.
         let seen = observe(snapshot, port);
         let agreed = slot.observed == Some(seen);
         if !agreed {
+            row.dfu = false;
+            row.reboot = false;
             row.restore = false;
-            row.mode = None;
-            row.usb = None;
+            let known = slot.ecid.or_else(|| slot.observed?.identity(None));
+            if crate::host::contradicts_target(seen, known) {
+                row.usb = None;
+                row.mode = None;
+                row.ecid = None;
+                continue;
+            }
         }
         // A different USB target can arrive before the hub echoes the report.
         let previous = if seen.dfu() { None } else { slot.ecid };
@@ -249,6 +256,7 @@ fn apple(ecid: Option<u64>, live: Option<&Device>, debug: DebugActions) -> bool 
             device.vendor_id == restorekit::device::APPLE_VID
         })
 }
+
 pub(crate) fn restore_power_warning(status: &Status) -> Option<&'static str> {
     ((status.host_limiter_fault || status.host_power_short)
         && status
@@ -310,12 +318,11 @@ pub(crate) fn hint(row: &PortView, port: &PortStatus, context: &Context) -> Opti
     if port.dfu_on_another_port() {
         return Some(Hint::NotDfuPort);
     }
-    if context.identifying_ms < IDENTIFYING_MS {
+    let ready = matches!(port.state, PortState::Ready | PortState::Contract);
+    if ready && context.identifying_ms < IDENTIFYING_MS {
         return row.device.is_none().then_some(Hint::Identifying);
     }
-    let powered = matches!(port.state, PortState::Ready | PortState::Contract)
-        && port.supply != iasis_protocol::Supply::Off
-        && port.error.is_none();
+    let powered = ready && port.supply != iasis_protocol::Supply::Off && port.error.is_none();
     (powered
         && row.usb == Some(Usb::Absent)
         && row.link.is_none()

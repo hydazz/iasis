@@ -17,8 +17,8 @@ use iasis_api::StepKind;
 use iasis_protocol::{
     AppleMode, CommandError, CommandResult, DEBUG_USB, DFU_USB, DebugActions, HostControl,
     HostReport, HostSession, IDENTIFY_MS, Observed, PORT_COUNT, Port, PortAction, PortCommand,
-    PortReport, PortStatus, RestoreAccess, RestorePhase, RestoreSelection, RestoreStatus, Status,
-    Usb,
+    PortReport, PortState, PortStatus, RestoreAccess, RestorePhase, RestoreSelection,
+    RestoreStatus, Status, Usb,
 };
 use nusb::transfer::TransferError;
 
@@ -294,6 +294,14 @@ pub fn observe(snapshot: &Snapshot, port: Port) -> Observed {
     }
 }
 
+pub(crate) fn contradicts_target(seen: Observed, ecid: Option<u64>) -> bool {
+    matches!(seen.usb, Usb::Other | Usb::Ambiguous)
+        || seen
+            .identity(None)
+            .zip(ecid)
+            .is_some_and(|(seen, known)| seen != known)
+}
+
 #[cfg(unix)]
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Medium {
@@ -318,7 +326,7 @@ fn sharing_target(status: &Status, snapshot: &Snapshot, port: Port) -> Option<u6
 struct Observer {
     last: Seen,
     since: [Option<Instant>; PORT_COUNT],
-    /// Hub uptime at the last identity change or Debug USB request.
+    /// Hub uptime at power-up or when identification last restarted.
     identify_from_ms: [u64; PORT_COUNT],
     stable: Seen,
     /// The attachment whose unanswered Debug USB the agent turned off. Its going away isn't a
@@ -331,30 +339,42 @@ impl Observer {
         for port in Port::ALL {
             let index = port.index();
             let state = &status.ports[index];
-            let now = state
-                .occupied()
+            let now = matches!(state.state, PortState::Ready | PortState::Contract)
                 .then(|| (state.generation, observe(snapshot, port)));
             if now.map(|(generation, _)| generation)
                 != self.last[index].map(|(generation, _)| generation)
             {
                 self.stable[index] = None;
+                self.identify_from_ms[index] = status.uptime_ms;
+                self.withdrawn[index] = None;
             }
             if now != self.last[index] {
-                let withdrawn = self.withdrawn[index].take().is_some_and(|generation| {
-                    now == Some((
-                        generation,
-                        Observed {
-                            usb: Usb::Absent,
-                            ecid: None,
-                        },
-                    ))
-                });
-                if !withdrawn {
+                if self.stable[index].is_some()
+                    && now != self.stable[index]
+                    && let Some((_, seen)) = now
+                    && seen.usb != Usb::Absent
+                {
+                    // USB appearing after an unlock can drop out before it comes back.
                     self.identify_from_ms[index] = status.uptime_ms;
+                    let known =
+                        self.stable[index].and_then(|(_, settled)| settled.identity(state.ecid));
+                    if contradicts_target(seen, known) {
+                        self.stable[index] = None;
+                    }
                 }
                 self.last[index] = now;
                 self.since[index] = Some(at);
-            } else if self.since[index].is_some_and(|since| at.duration_since(since) >= AGREE) {
+            } else if now != self.stable[index]
+                && self.since[index].is_some_and(|since| at.duration_since(since) >= AGREE)
+            {
+                let withdrawn = self.withdrawn[index].take();
+                if self.stable[index].is_some()
+                    && now.is_some_and(|(generation, seen)| {
+                        seen.usb == Usb::Absent && withdrawn != Some(generation)
+                    })
+                {
+                    self.identify_from_ms[index] = status.uptime_ms;
+                }
                 self.stable[index] = now;
             }
         }
@@ -1647,7 +1667,7 @@ mod tests {
         identity::{Identity, IdentitySource},
         topology::{Companion, PortDevices, Speed},
     };
-    use iasis_protocol::{Orientation, PortState};
+    use iasis_protocol::Orientation;
 
     fn snapshot() -> Snapshot {
         Snapshot {
@@ -2007,11 +2027,7 @@ mod tests {
         let path = dir.path().join("device-models.json");
         let models = Models::open(path.clone());
         let one = Port::ALL[0];
-        let sample = |status: &mut Status, usb: &Snapshot, models: &Models| -> PortView {
-            remember_models(usb, models);
-            let seen = observe(usb, one);
-            status.ports[0].observed = Some(seen);
-            status.ports[0].ecid = seen.identity(status.ports[0].ecid);
+        let render = |status: &Status, usb: &Snapshot, models: &Models| -> PortView {
             let mut hub = crate::view::hub(1, &info, status);
             let unnamed = crate::view::describe_devices(
                 &mut hub,
@@ -2033,6 +2049,13 @@ mod tests {
             };
             crate::view::present(&mut row, &status.ports[0], &settled, unnamed[0]);
             row
+        };
+        let sample = |status: &mut Status, usb: &Snapshot, models: &Models| {
+            remember_models(usb, models);
+            let seen = observe(usb, one);
+            status.ports[0].observed = Some(seen);
+            status.ports[0].ecid = seen.identity(status.ports[0].ecid);
+            render(status, usb, models)
         };
         let mut status = attached([Some(5), None, None, None, None]);
         let mut usb = snapshot();
@@ -2074,6 +2097,18 @@ mod tests {
         assert_eq!(row.ecid.as_deref(), Some("000000000000002a"));
         assert_eq!(row.mode, Some(AppleMode::Booted));
 
+        usb.ports[0].devices.clear();
+        let gap = render(&status, &usb, &models);
+        assert_eq!(gap.device, row.device);
+        assert_eq!(gap.mode, row.mode);
+        assert_eq!(gap.usb, row.usb);
+        assert!(!gap.restore && !gap.dfu && !gap.reboot && gap.advance_setup.is_none());
+        usb.ports[0].devices.push(apple(77, "iPad13,18"));
+        let replacement = render(&status, &usb, &models);
+        assert!(
+            replacement.ecid.is_none() && replacement.mode.is_none() && replacement.usb.is_none()
+        );
+        assert!(!replacement.restore && !replacement.dfu && !replacement.reboot);
         usb.ports[0].devices.clear();
         let silent = sample(&mut status, &usb, &models);
         assert_eq!(silent.device, row.device);
@@ -2431,10 +2466,9 @@ mod tests {
             let seen = observe(usb, one);
             status.ports[0].observed = Some(seen);
             observer.sample(&status, usb, start + Duration::from_millis(ms));
-            let mut row = crate::view::hub(1, &crate::view::tests::info(), &status)
+            let row = crate::view::hub(1, &crate::view::tests::info(), &status)
                 .ports
                 .remove(0);
-            row.device = Some("Apple Device".into());
             let context = crate::view::Context {
                 identifying_ms: ms - observer.identify_from_ms[0],
                 uptime_ms: ms,
@@ -2443,16 +2477,17 @@ mod tests {
             };
             crate::view::hint(&row, &status.ports[0], &context)
         };
-        assert_eq!(sample(0, &usb), None);
+        let identifying = Some(iasis_api::Hint::Identifying);
+        assert_eq!(sample(0, &usb), identifying);
         assert_eq!(sample(12_000, &usb), Some(iasis_api::Hint::Unlock));
         usb.ports[0].devices.push(device(one, 0x05ac, 0x12ab, None));
-        assert_eq!(sample(130_000, &usb), None);
+        assert_eq!(sample(130_000, &usb), identifying);
         usb.ports[0].devices.clear();
-        assert_eq!(sample(130_307, &usb), None);
+        assert_eq!(sample(130_307, &usb), identifying);
         usb.ports[0]
             .devices
             .push(device(one, 0x05ac, 0x12ab, Some(42)));
-        assert_eq!(sample(131_227, &usb), None);
+        assert_eq!(sample(131_227, &usb), identifying);
     }
 
     #[test]
@@ -2567,6 +2602,39 @@ mod tests {
     }
 
     #[test]
+    fn discovery_starts_at_power_up_and_survives_a_brief_usb_gap() {
+        let one = Port::ALL[0];
+        let mut status = attached([Some(5), None, None, None, None]);
+        let mut usb = snapshot();
+        let mut observer = Observer::default();
+        let start = Instant::now();
+        let mut sample = |ms, state, usb: &Snapshot| {
+            status.uptime_ms = ms;
+            status.ports[0].state = state;
+            let seen = observer.sample(&status, usb, start + Duration::from_millis(ms))[0];
+            (seen, observer.identify_from_ms[0])
+        };
+
+        assert_eq!(sample(1_000, PortState::WaitingPower, &usb), (None, 0));
+        assert_eq!(sample(10_000, PortState::Ready, &usb), (None, 10_000));
+        let ipad = device(one, 0x05ac, 0x12ab, Some(42));
+        usb.ports[0].devices.push(ipad.clone());
+        sample(10_100, PortState::Contract, &usb);
+        let found = sample(10_350, PortState::Contract, &usb);
+        assert_eq!(found, (Some((5, observe(&usb, one))), 10_000));
+        usb.ports[0].devices.clear();
+        assert_eq!(sample(10_485, PortState::Contract, &usb), found);
+        usb.ports[0].devices.push(ipad);
+        assert_eq!(sample(10_498, PortState::Contract, &usb), found);
+        usb.ports[0].devices[0] = device(one, 0x05ac, 0x12ab, Some(77));
+        assert_eq!(sample(10_600, PortState::Contract, &usb), (None, 10_600));
+        assert_eq!(
+            sample(10_850, PortState::Contract, &usb).0,
+            Some((5, observe(&usb, one)))
+        );
+    }
+
+    #[test]
     fn unanswered_debug_usb_going_away_does_not_restart_identification() {
         let one = Port::ALL[0];
         let mut status = attached([Some(5), None, None, None, None]);
@@ -2580,11 +2648,14 @@ mod tests {
         };
         usb.ports[0].devices.push(device(one, 0x05ac, 0x1881, None));
         assert_eq!(sample(&mut observer, 1_000, &usb), 1_000);
+        assert_eq!(sample(&mut observer, 1_250, &usb), 1_000);
         observer.withdrawn[0] = Some(5);
         usb.ports[0].devices.clear();
         assert_eq!(sample(&mut observer, 14_000, &usb), 1_000);
+        assert_eq!(sample(&mut observer, 14_250, &usb), 1_000);
         // USB that comes up later, such as after unlocking, starts identification again.
         usb.ports[0].devices.push(device(one, 0x05ac, 0x1905, None));
         assert_eq!(sample(&mut observer, 20_000, &usb), 20_000);
+        assert_eq!(sample(&mut observer, 20_250, &usb), 20_000);
     }
 }
