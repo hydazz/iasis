@@ -83,7 +83,6 @@ public static class OperationRuns
 
     public static string Title(this StepKind kind) => kind switch
     {
-        StepKind.Identify => "Identify Device",
         StepKind.Restore => "Restore",
         StepKind.Revive => "Revive",
         StepKind.SetRegion => "Set Region",
@@ -93,7 +92,6 @@ public static class OperationRuns
 
     public static string ActiveTitle(this StepKind kind) => kind switch
     {
-        StepKind.Identify => "Identifying Device",
         StepKind.Restore => "Restoring",
         StepKind.Revive => "Reviving",
         StepKind.SetRegion => "Setting Language and Region",
@@ -103,7 +101,6 @@ public static class OperationRuns
 
     private static string CompletedTitle(this StepKind kind) => kind switch
     {
-        StepKind.Identify => "Device Identified",
         StepKind.Restore => "Restore Complete",
         StepKind.Revive => "Revive Complete",
         StepKind.SetRegion => "Language and Region Set",

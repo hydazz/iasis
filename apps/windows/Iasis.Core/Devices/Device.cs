@@ -284,21 +284,22 @@ public sealed class DeviceActions
 
 public sealed record RestoreChoice(string Title, bool Latest);
 
-public sealed record RestoreConfirmation(List<Planned> Planned, string? DeviceName = null)
+public sealed record RestoreConfirmation(List<Planned> Planned)
 {
     public List<string> Ecids => Planned.Select(planned => planned.Ecid).ToList();
 
-    public string Title => Planned.Count == 0
-        ? "No Devices Identified"
-        : $"Restore {(Planned.Count == 1 ? $"“{DeviceName ?? Planned[0].Ecid}”" : $"{Planned.Count} devices")} to factory settings?";
+    /// Names the model only when one device is planned.
+    public string Title => $"Restore {Planned switch
+    {
+        [{ Device: { } device }] => $"“{device.Split(" (")[0]}”",
+        [_] => "this device",
+        _ => $"{Planned.Count} devices",
+    }} to factory settings?";
 
-    public string Message => Planned.Count == 0
-        ? "Check the devices and their connections, then try again."
-        : "This erases all data and can't be undone.";
+    public string Message => "This erases all data and can't be undone.";
 
     public List<RestoreChoice> Choices =>
-        Planned.Count == 0 ? []
-        : Planned.Any(planned => planned.Offer?.Newer() is not null)
+        Planned.Any(planned => planned.Offer?.Newer() is not null)
             ? [new("Restore with Latest Signed Releases", true), new("Prefer Local Images and Restore", false)]
             : [new("Restore", false)];
 }

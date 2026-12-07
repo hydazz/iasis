@@ -287,7 +287,7 @@ nonisolated struct AgentState: Codable, Equatable {
     }
 
     enum StepKind: String, Codable {
-        case identify, restore, revive
+        case restore, revive
         case setRegion = "set_region"
         case activate
         case requestEnrollment = "request_enrollment"
@@ -337,6 +337,8 @@ nonisolated struct AgentState: Codable, Equatable {
         var hub: String
         var port: Int
         var ecid: String
+        /// The model's catalog name. Nil when the catalog doesn't list the model.
+        var device: String?
         /// Nil until the agent identifies the device model.
         var offer: Offer?
     }
