@@ -130,7 +130,7 @@ private struct ImageRow: View {
                 Text(image.deviceTitle)
                     .lineLimit(2)
                     .help(image.models.joined(separator: "\n"))
-                Text("\(image.title) · \(image.build) · \(image.bytes.formatted(.byteCount(style: .file)))")
+                Text("\(image.title) (\(image.build)) · \(image.bytes.formatted(.byteCount(style: .file)))")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
