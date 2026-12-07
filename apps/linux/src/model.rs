@@ -66,10 +66,6 @@ impl Device {
         }
     }
 
-    pub fn short_name(&self) -> String {
-        short_name(&self.name()).to_owned()
-    }
-
     /// The device-kind icon, for a port the agent has named.
     pub fn kind(&self) -> Option<&'static str> {
         self.port.device.as_deref().map(kind_icon)
@@ -555,7 +551,7 @@ impl RestoreConfirmation {
 }
 
 /// A model name without its qualifier, such as `MacBook Air` for `MacBook Air (13-inch, M5)`.
-pub fn short_name(name: &str) -> &str {
+pub(crate) fn short_name(name: &str) -> &str {
     name.split(" (").next().unwrap_or(name)
 }
 
