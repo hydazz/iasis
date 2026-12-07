@@ -7,7 +7,7 @@ use embassy_rp::{
 };
 use embassy_sync::{blocking_mutex::raw::NoopRawMutex, mutex::Mutex};
 use embassy_time::{Duration, Instant, Timer, with_timeout};
-use iasis_firmware::power::Inputs;
+use iasis_firmware::power::{InputAttempt, Inputs};
 use iasis_protocol::{I2cFailure, I2cOperation, PortError, Status};
 
 use crate::{board::Controls, brick::Brick, log::log, outputs::Outputs};
@@ -37,7 +37,7 @@ impl Io {
             .await
     }
 
-    pub async fn sample(&mut self, status: &mut Status) {
+    pub async fn sample(&mut self, status: &mut Status, attempt: InputAttempt) {
         let bus = &mut self.bus;
         self.inputs = None;
         self.brick.forget(status);
@@ -51,7 +51,10 @@ impl Io {
                 status.upstream_fusb_device_id = bus.register(0x22, 1).await.ok();
             }
             let isolated = self.controls.shift & crate::outputs::PD_INPUT_OFF != 0;
-            contract = self.brick.sample(bus, status, self.inputs, isolated).await;
+            contract = self
+                .brick
+                .sample(bus, status, self.inputs, isolated, attempt)
+                .await;
             status.i2c_root_fault |= bus.select(None).await.is_err();
         }
         status.i2c_timeouts = bus.timeouts;

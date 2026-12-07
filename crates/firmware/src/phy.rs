@@ -13,7 +13,7 @@ use embassy_sync::{blocking_mutex::raw::NoopRawMutex, mutex::Mutex, signal::Sign
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use heapless::{Deque, Vec};
 use iasis_firmware::{message::Message, request::Tx};
-use iasis_pd::apple;
+use iasis_pd::{Offers, apple};
 use iasis_protocol::{CommandResult, I2cFailure, Orientation, PortAction, PortError};
 use usbpd_traits::{Driver, DriverRxError, DriverTxError};
 
@@ -664,6 +664,8 @@ impl<'a> Phy<'a> {
 pub struct PdPhy<'a, 'p> {
     pub phy: &'a Phy<'p>,
     pub offered: &'a Cell<bool>,
+    pub offers: &'a Cell<Offers>,
+    pub sent_mw: &'a Cell<Option<u32>>,
     pub unanswered: &'a Cell<bool>,
     /// The last message was an offer that got no GoodCRC. Repeats of it aren't logged.
     pub repeating: bool,
@@ -707,7 +709,16 @@ impl Driver for PdPhy<'_, '_> {
         let ps_rdy = control && message[0] & 0x1f == PS_RDY;
         let offer = !control && message[0] & 0x1f == SOURCE_CAPABILITIES;
         let repeating = offer && self.repeating;
-        let result = match self.phy.send(SOP, &message, repeating).await {
+        let proposed = offer.then(|| self.offers.get().cost_mw());
+        let sent = self.phy.send(SOP, &message, repeating).await;
+        if let Some(proposed) = proposed {
+            if let Ok(sent) = sent {
+                self.sent_mw
+                    .set(sent.offer_reservation(self.sent_mw.get(), proposed));
+            }
+            self.phy.line.signal(());
+        }
+        let result = match sent {
             Ok(Tx::Sent) => {
                 // USB Type-C §4.6.2.4 allows 3 A Rp after the first acknowledged PS_RDY. The
                 // explicit PD 2.0 contract still sets the current limit.
@@ -731,8 +742,7 @@ impl Driver for PdPhy<'_, '_> {
         if self.repeating && !repeating {
             log!(Info, port self.phy.channel, "repeating the offer until it's answered");
         }
-        if result.is_err() {
-            // Release the reservation when the sink does not acknowledge.
+        if offer && result.is_err() {
             self.offered.set(false);
             self.unanswered.set(true);
             self.phy.line.signal(());
