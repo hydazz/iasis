@@ -125,7 +125,6 @@ extension AgentState.Progress {
 extension AgentState.StepKind {
     var title: String {
         switch self {
-        case .identify: "Identify Device"
         case .restore: "Restore"
         case .revive: "Revive"
         case .setRegion: "Set Region"
@@ -136,7 +135,6 @@ extension AgentState.StepKind {
 
     var activeTitle: String {
         switch self {
-        case .identify: "Identifying Device"
         case .restore: "Restoring"
         case .revive: "Reviving"
         case .setRegion: "Setting Language and Region"
@@ -147,7 +145,6 @@ extension AgentState.StepKind {
 
     fileprivate var completedTitle: String {
         switch self {
-        case .identify: "Device Identified"
         case .restore: "Restore Complete"
         case .revive: "Revive Complete"
         case .setRegion: "Language and Region Set"

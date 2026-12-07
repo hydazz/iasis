@@ -268,22 +268,15 @@ impl App {
                     return this.alert(Failure::new(message));
                 }
             };
-            let device_name = planned.first().and_then(|first| {
-                let state = this.state();
-                let devices = model::devices(state.as_ref()?);
-                devices
-                    .into_iter()
-                    .find(|device| device.port.ecid.as_ref() == Some(&first.ecid))
-                    .map(|device| device.short_name())
-            });
-            let confirmation = RestoreConfirmation {
-                planned,
-                device_name,
-            };
+            if planned.is_empty() {
+                this.prompting.set(false);
+                return;
+            }
+            let confirmation = RestoreConfirmation { planned };
             let dialog =
                 adw::AlertDialog::new(Some(&confirmation.title()), Some(confirmation.message()));
             let choices = confirmation.choices();
-            dialog.add_response("cancel", if choices.is_empty() { "OK" } else { "Cancel" });
+            dialog.add_response("cancel", "Cancel");
             dialog.set_close_response("cancel");
             dialog.set_default_response(Some("cancel"));
             for (index, choice) in choices.iter().enumerate() {
