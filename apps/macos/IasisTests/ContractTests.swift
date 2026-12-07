@@ -46,6 +46,7 @@ struct ContractTests {
             .update(hub: hub, bytes: 518_144),
             .sharing(enabled: true),
             .restoreSettings(RestoreOptions(advanceSetup: true, setup: .init(language: "en-AU", locale: "en_AU"))),
+            .createSupervision,
             .importSupervision(pkcs12: identity, password: "correct horse"),
             .exportSupervision(password: "correct horse"),
             .download(model: "MacBookAir10,1", build: "26B131"),

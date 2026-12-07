@@ -45,6 +45,7 @@ public class ContractTests
             new UpdateRequest(hub, 518_144),
             new SharingRequest(true),
             new RestoreSettingsRequest(AdvanceSetup: true, Setup: new SetupChange("en-AU", "en_AU")),
+            new CreateSupervisionRequest(),
             new ImportSupervisionRequest(identity, "correct horse"),
             new ExportSupervisionRequest("correct horse"),
             new DownloadRequest("MacBookAir10,1", "26B131"),

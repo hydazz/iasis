@@ -7,7 +7,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use base64::Engine;
 use restorekit::recovery::Supervisor;
 use secrecy::{ExposeSecret, SecretString};
@@ -32,25 +32,17 @@ impl Default for Supervision {
 }
 
 impl Supervision {
-    /// Open the identity or generate it on first use. Tighten permissions before reading an
-    /// existing key.
+    /// Open the identity, if there is one. Tighten permissions before reading an existing key.
     pub fn open(file: &Path) -> Self {
         let held = (|| {
             permissions::private_directory(file.parent().context("missing state directory")?)?;
-            match load(file)? {
-                Some(identity) => {
-                    permissions::private_file(file)?;
-                    Ok(Some(identity))
-                }
-                None => create(file).map(Some),
+            let identity = load(file)?;
+            if identity.is_some() {
+                permissions::private_file(file)?;
             }
+            Ok(identity)
         })();
         Self::holding(file, held)
-    }
-
-    #[cfg(test)]
-    fn read(file: &Path) -> Self {
-        Self::holding(file, load(file))
     }
 
     fn holding(file: &Path, identity: Result<Option<Supervisor>>) -> Self {
@@ -73,6 +65,21 @@ impl Supervision {
             .unwrap()
             .clone()
             .map_err(|error| anyhow!(error))
+    }
+
+    /// Generate an identity when there is none. Never replace one, even an unreadable one.
+    pub fn create(&self) -> Result<()> {
+        let mut held = self.identity.lock().unwrap();
+        match &*held {
+            Ok(None) => {}
+            Ok(Some(_)) => bail!("The agent already has a supervision identity"),
+            Err(problem) => bail!("{problem}"),
+        }
+        let identity = Supervisor::generate("Iasis")?;
+        save(&self.file, &identity)?;
+        *held = Ok(Some(Arc::new(identity)));
+        log::info!("Supervision identity created");
+        Ok(())
     }
 
     pub fn import(&self, pkcs12: &[u8], password: &SecretString) -> Result<()> {
@@ -122,23 +129,6 @@ fn load(file: &Path) -> Result<Option<Supervisor>> {
         .map_err(|error| anyhow!("{}: {error}", file.display()))
 }
 
-fn create(file: &Path) -> Result<Supervisor> {
-    let name = identity_name(host_name());
-    let identity = Supervisor::generate(&name)?;
-    save(file, &identity)?;
-    log::info!("Created supervision identity {name}");
-    Ok(identity)
-}
-
-/// Limit the X.509 common name to 64 characters.
-fn identity_name(host: Option<String>) -> String {
-    let name = match host {
-        Some(host) => format!("Iasis on {}", host.trim_end_matches(".local")),
-        None => "Iasis".into(),
-    };
-    name.chars().take(64).collect()
-}
-
 /// Flush and rename a private temporary file so readers see a complete identity.
 fn save(file: &Path, identity: &Supervisor) -> Result<()> {
     let directory = file.parent().context("missing state directory")?;
@@ -152,13 +142,6 @@ fn save(file: &Path, identity: &Supervisor) -> Result<()> {
     Ok(())
 }
 
-fn host_name() -> Option<String> {
-    #[cfg(unix)]
-    return nix::unistd::gethostname().ok()?.into_string().ok();
-    #[cfg(windows)]
-    return std::env::var("COMPUTERNAME").ok();
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -170,21 +153,23 @@ mod tests {
     }
 
     #[test]
-    fn the_agent_makes_one_private_identity_and_keeps_it() {
+    fn an_identity_is_made_only_when_asked_and_never_replaced() {
         let home = tempfile::tempdir().unwrap();
         let state = home.path().join("state");
         let file = state.join("supervision.pem");
-        assert_eq!(Supervision::read(&file).state(), Default::default());
+        let held = Supervision::open(&file);
+        assert_eq!(held.state(), Default::default());
+        assert!(!file.exists());
 
-        let made = Supervision::open(&file).state();
-        assert!(
-            made.name
-                .as_deref()
-                .is_some_and(|name| name.starts_with("Iasis"))
-        );
+        held.create().unwrap();
+        let made = held.state();
+        assert_eq!(made.name.as_deref(), Some("Iasis"));
         assert!(made.certificate.is_some() && made.problem.is_none());
         #[cfg(unix)]
         assert_eq!((mode(&file), mode(&state)), (0o600, 0o700));
+        let pem = fs::read(&file).unwrap();
+        assert!(held.create().is_err());
+        assert_eq!(fs::read(&file).unwrap(), pem);
 
         // Opening an existing identity tightens loose permissions and keeps the key.
         #[cfg(unix)]
@@ -196,7 +181,6 @@ mod tests {
         assert_eq!(Supervision::open(&file).state(), made);
         #[cfg(unix)]
         assert_eq!((mode(&file), mode(&state)), (0o600, 0o700));
-        assert_eq!(Supervision::read(&file).state(), made);
     }
 
     #[test]
@@ -204,13 +188,15 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let file = home.path().join("state/supervision.pem");
         let elsewhere = Supervision::open(&home.path().join("elsewhere/supervision.pem"));
+        elsewhere.create().unwrap();
         let password = SecretString::from("correct horse");
         let archive = elsewhere.export(&password).unwrap();
         let held = Supervision::open(&file);
+        held.create().unwrap();
         assert_ne!(held.state(), elsewhere.state());
         held.import(&archive, &password).unwrap();
         assert_eq!(held.state(), elsewhere.state());
-        assert_eq!(Supervision::read(&file).state(), elsewhere.state());
+        assert_eq!(Supervision::open(&file).state(), elsewhere.state());
         assert!(held.import(&archive, &SecretString::from("wrong")).is_err());
         assert_eq!(held.state(), elsewhere.state());
     }
@@ -219,17 +205,12 @@ mod tests {
     fn an_unreadable_identity_is_reported_and_never_replaced() {
         let home = tempfile::tempdir().unwrap();
         let file = home.path().join("state/supervision.pem");
-        Supervision::open(&file);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(&file, "not an identity").unwrap();
         let held = Supervision::open(&file);
         assert!(held.state().problem.is_some());
         assert!(held.supervisor().is_err());
+        assert!(held.create().is_err());
         assert_eq!(fs::read(&file).unwrap(), b"not an identity");
-    }
-
-    #[test]
-    fn a_long_host_name_still_makes_an_identity() {
-        let name = identity_name(Some(format!("{}.local", "h".repeat(63))));
-        assert!(Supervisor::generate(&name).is_ok());
     }
 }
