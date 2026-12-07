@@ -216,7 +216,7 @@ internal sealed class ImageCard
         icon.Glyph = Glyphs.System(image.Os);
         Card.Header = image.DeviceTitle();
         ToolTipService.SetToolTip(Card, string.Join("\n", image.Models));
-        description.Text = $"{image.Title()} · {image.Build} · {Bytes.Format(image.Bytes)}";
+        description.Text = $"{image.Title()} ({image.Build}) · {Bytes.Format(image.Bytes)}";
         var failure = image.Ready ? null : image.Error;
         error.Text = failure ?? "";
         Make.Collapse(error, failure is null);
