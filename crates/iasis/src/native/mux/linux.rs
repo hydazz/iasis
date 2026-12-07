@@ -1,20 +1,18 @@
 //! The agent serves usbmuxd for the Apple devices on Iasis hubs while it runs and opens no
-//! other device. Restore workers inherit its address.
+//! other device. Restore workers inherit it.
 
 use std::{io, process::Command};
 
 use anyhow::Context;
-use restorekit::usbmuxd::UsbmuxdGuard;
 
 use super::Lease;
 
 /// Hold the server for the agent's lifetime.
-pub fn serve() -> anyhow::Result<UsbmuxdGuard> {
-    UsbmuxdGuard::serve(crate::topology::behind_hub).context("starting usbmuxd")
+pub fn serve() -> anyhow::Result<restorekit::SharedUsbmuxd> {
+    restorekit::serve_usbmuxd(crate::topology::behind_hub).context("starting usbmuxd")
 }
 
-pub(crate) fn lease(command: &mut Command) -> io::Result<Lease> {
-    command.env("RESTOREKIT_SHARED_USBMUXD", std::process::id().to_string());
+pub(crate) fn lease(_: &mut Command) -> io::Result<Lease> {
     Ok(Lease {})
 }
 
