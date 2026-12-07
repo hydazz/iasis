@@ -386,8 +386,8 @@ public class DeviceTests
         var older = Release("26.6", "25G80");
         List<Planned> planned =
         [
-            new("00100000a5150007", hub, 2, new Offer(newest, newest)),
-            new("00020000a5150009", hub, 4, new Offer(newest)),
+            new("00100000a5150007", hub, 2, Offer: new Offer(newest, newest)),
+            new("00020000a5150009", hub, 4, Offer: new Offer(newest)),
         ];
         var confirmation = new RestoreConfirmation(planned);
         Assert.Equal([false], confirmation.Choices.Select(choice => choice.Latest));
@@ -403,10 +403,10 @@ public class DeviceTests
         Assert.Equal([false], confirmation.Choices.Select(choice => choice.Latest));
         Assert.Equal(["00100000a5150007", "00020000a5150009"], confirmation.Ecids);
         Assert.Equal("Restore 2 devices to factory settings?", confirmation.Title);
-        var partial = new RestoreConfirmation([planned[0]], "MacBook Air");
-        Assert.Equal("Restore “MacBook Air” to factory settings?", partial.Title);
-        Assert.Equal(["00100000a5150007"], partial.Ecids);
-        Assert.Empty(new RestoreConfirmation([]).Choices);
+        Assert.Equal("Restore this device to factory settings?", new RestoreConfirmation([planned[1]]).Title);
+        var one = new RestoreConfirmation([planned[0] with { Device = "MacBook Air (13-inch, M5)" }]);
+        Assert.Equal("Restore “MacBook Air” to factory settings?", one.Title);
+        Assert.Equal(["00100000a5150007"], one.Ecids);
     }
 
     [Fact]

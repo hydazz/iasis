@@ -451,7 +451,7 @@ impl Job {
                         self.generation = status.ports[self.port.index()].generation;
                         true
                     }
-                    Observation::Replaced { ecid } => bail!(replaced(ecid)),
+                    Observation::Replaced { .. } => bail!(replaced()),
                     Observation::Moved { port } => bail!(moved(port)),
                     Observation::Ambiguous => bail!("Multiple devices match this port"),
                     _ => false,
@@ -718,7 +718,7 @@ fn locate(
             ensure!(
                 expected.is_none_or(|id| id == tracker.ecid),
                 "{}",
-                replaced(tracker.ecid)
+                replaced()
             );
             Ok(Some(tracker))
         }
@@ -910,8 +910,8 @@ fn enter(
     }
 }
 
-fn replaced(ecid: u64) -> String {
-    format!("another device ({ecid:016x}) took the target's place")
+fn replaced() -> String {
+    "another device took the target's place".into()
 }
 
 fn moved(port: Port) -> String {
@@ -925,7 +925,7 @@ fn restart(observed: Option<&Observation>, relaunches: u32) -> Result<(), String
     }
     Err(match observed {
         Some(Observation::Moved { port }) => moved(*port),
-        Some(Observation::Replaced { ecid }) => replaced(*ecid),
+        Some(Observation::Replaced { .. }) => replaced(),
         Some(Observation::HubChanged) => "the hub changed".into(),
         Some(Observation::Present {
             mode: AppleMode::Booted,

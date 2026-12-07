@@ -89,10 +89,6 @@ impl Run {
         Self::new(hub, target, steps, changes)
     }
 
-    pub fn identification(hub: u64, target: Target, changes: Arc<Watch>) -> PortWork {
-        Self::new(hub, target, vec![step(StepKind::Identify)], changes)
-    }
-
     pub fn setup(
         hub: u64,
         target: Target,

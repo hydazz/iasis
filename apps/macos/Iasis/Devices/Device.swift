@@ -256,25 +256,26 @@ struct RestoreConfirmation {
     }
 
     let planned: [AgentState.Planned]
-    var deviceName: String?
 
     var ecids: [String] {
         planned.map(\.ecid)
     }
 
+    /// Names the model only when one device is planned.
     var title: String {
-        guard let first = planned.first else { return "No Devices Identified" }
-        let subject = planned.count == 1 ? "“\(deviceName ?? first.ecid)”" : "\(planned.count) devices"
+        let subject = if planned.count > 1 {
+            "\(planned.count) devices"
+        } else if let device = planned.first?.device {
+            "“\(device.components(separatedBy: " (")[0])”"
+        } else {
+            "this device"
+        }
         return "Restore \(subject) to factory settings?"
     }
 
-    var message: String {
-        guard !planned.isEmpty else { return "Check the devices and their connections, then try again." }
-        return "This erases all data and can't be undone."
-    }
+    let message = "This erases all data and can't be undone."
 
     var choices: [Choice] {
-        guard !planned.isEmpty else { return [] }
         guard planned.contains(where: { $0.offer?.newer != nil }) else {
             return [Choice(title: "Restore", latest: false)]
         }
