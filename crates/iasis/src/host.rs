@@ -1362,7 +1362,8 @@ impl Link {
             models: &self.shared.models,
         };
         let mut hub = crate::view::hub(self.hub().serial(), self.hub().info(), status);
-        crate::view::describe_devices(&mut hub, self.hub().serial(), status, snapshot, &host);
+        let mut unnamed =
+            crate::view::describe_devices(&mut hub, self.hub().serial(), status, snapshot, &host);
         let jobs = self.shared.work.jobs.lock().unwrap();
         let awaiting = self.shared.work.awaiting.lock().unwrap();
         let slots = self.shared.work.ports.lock().unwrap();
@@ -1412,7 +1413,8 @@ impl Link {
                 && let Some(ecid) = held
             {
                 let live = snapshot.target(port);
-                crate::view::identify(row, Some(ecid), live, state.debug_actions, &host);
+                unnamed[index] =
+                    crate::view::identify(row, Some(ecid), live, state.debug_actions, &host);
             }
             if let Some(read) = read {
                 row.serial = row.serial.take().or_else(|| read.serial.clone());
@@ -1427,7 +1429,7 @@ impl Link {
                 busy: slot.busy(),
                 restarting: slot.restarting() && held.is_some(),
             };
-            row.hint = crate::view::hint(row, state, &context);
+            crate::view::present(row, state, &context, unnamed[index]);
         }
         Some(hub)
     }
@@ -2011,7 +2013,7 @@ mod tests {
             status.ports[0].observed = Some(seen);
             status.ports[0].ecid = seen.identity(status.ports[0].ecid);
             let mut hub = crate::view::hub(1, &info, status);
-            crate::view::describe_devices(
+            let unnamed = crate::view::describe_devices(
                 &mut hub,
                 1,
                 status,
@@ -2021,7 +2023,16 @@ mod tests {
                     models,
                 },
             );
-            hub.ports.remove(0)
+            let mut row = hub.ports.remove(0);
+            // As shown once identification has had its time.
+            let settled = crate::view::Context {
+                identifying_ms: crate::view::IDENTIFYING_MS,
+                uptime_ms: 0,
+                busy: false,
+                restarting: false,
+            };
+            crate::view::present(&mut row, &status.ports[0], &settled, unnamed[0]);
+            row
         };
         let mut status = attached([Some(5), None, None, None, None]);
         let mut usb = snapshot();
