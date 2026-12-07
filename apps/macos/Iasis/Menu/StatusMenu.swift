@@ -235,8 +235,9 @@ private final class DeviceMenu: NSObject {
                 .withSymbolConfiguration(tint.applying(.preferringMonochrome()))
         }
         if let shown {
-            item.title = shown.shortName
-            item.setAccessibilityLabel("Port \(id.port), \(shown.shortName)")
+            let name = Device.shortName(shown.name)
+            item.title = name
+            item.setAccessibilityLabel("Port \(id.port), \(name)")
             item.subtitle = shown.menuSubtitle
         } else {
             item.subtitle = "Disconnected"
