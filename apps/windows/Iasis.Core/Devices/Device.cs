@@ -27,7 +27,7 @@ public sealed record Device(
         : Port.Hint == Hint.Identifying ? "Identifying…"
         : "Unknown Device";
 
-    public string ShortName => Name.Split(" (")[0];
+    public static string ShortName(string name) => name.Split(" (")[0];
 
     public DeviceKind? Kind => Port.Device is { } device ? DeviceKinds.Of(device) : null;
 
@@ -288,7 +288,7 @@ public sealed record RestoreConfirmation(List<Planned> Planned)
     /// Names the model only when one device is planned.
     public string Title => $"Restore {Planned switch
     {
-        [{ Device: { } device }] => $"“{device.Split(" (")[0]}”",
+        [{ Device: { } device }] => $"“{Device.ShortName(device)}”",
         [_] => "this device",
         _ => $"{Planned.Count} devices",
     }} to factory settings?";
