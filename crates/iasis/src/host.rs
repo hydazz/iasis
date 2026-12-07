@@ -48,8 +48,9 @@ const PLACE_RETRY: Duration = Duration::from_secs(1);
 const AGREE: Duration = Duration::from_millis(250);
 const IDENTIFY_INTERVAL: Duration = Duration::from_secs(2);
 const TRUSTED_INTERVAL: Duration = Duration::from_secs(15);
-/// The Neo relies on Debug USB for identification. Match its action list narrowly. Mapping
-/// Debug USB on an iPad hides its normal USB interface until power is cycled.
+/// The Neo relies on Debug USB for identification. Match its action list narrowly, though other
+/// Macs list the same actions. Mapping Debug USB on an iPad hides its normal USB interface until
+/// power is cycled.
 const DEBUG_USB_ONLY: [u16; 10] = [
     DEBUG_USB, DFU_USB, 0x0206, 0x0306, 0x0106, 0x0105, 0x0303, 0x0803, 0x0809, 0x0103,
 ];
@@ -320,6 +321,9 @@ struct Observer {
     /// Hub uptime at the last identity change or Debug USB request.
     identify_from_ms: [u64; PORT_COUNT],
     stable: Seen,
+    /// The attachment whose unanswered Debug USB the agent turned off. Its going away isn't a
+    /// new identity to wait for.
+    withdrawn: [Option<u32>; PORT_COUNT],
 }
 
 impl Observer {
@@ -336,7 +340,18 @@ impl Observer {
                 self.stable[index] = None;
             }
             if now != self.last[index] {
-                self.identify_from_ms[index] = status.uptime_ms;
+                let withdrawn = self.withdrawn[index].take().is_some_and(|generation| {
+                    now == Some((
+                        generation,
+                        Observed {
+                            usb: Usb::Absent,
+                            ecid: None,
+                        },
+                    ))
+                });
+                if !withdrawn {
+                    self.identify_from_ms[index] = status.uptime_ms;
+                }
                 self.last[index] = now;
                 self.since[index] = Some(at);
             } else if self.since[index].is_some_and(|since| at.duration_since(since) >= AGREE) {
@@ -367,7 +382,7 @@ fn unidentified_usb(snapshot: &Snapshot, port: Port) -> Option<&UsbDevice> {
     })
 }
 
-/// Auto-map Debug USB once per idle attachment and only for targets that need it.
+/// Try Debug USB once per idle attachment that may need it for identification.
 fn presentable(
     state: &PortStatus,
     seen: Option<(u32, Observed)>,
@@ -398,6 +413,54 @@ fn presentable(
         && debug_usb_only
 }
 
+/// Where Debug USB stands on an attachment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Presented {
+    /// The agent turned it on and waits for a Mac to answer through it.
+    Looking,
+    /// A Mac answered, a client chose, or the agent turned it off again.
+    Settled,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Look {
+    Waiting,
+    /// Something besides Debug USB itself came up, such as a running Neo.
+    Answered,
+    /// Only Debug USB came up, and identification time has passed.
+    Unanswered,
+}
+
+fn look(
+    state: &PortStatus,
+    seen: Option<(u32, Observed)>,
+    generation: u32,
+    looked_ms: u64,
+    busy: bool,
+) -> Look {
+    let Some((seen_generation, seen)) = seen else {
+        return Look::Waiting;
+    };
+    if seen_generation != generation || state.generation != generation {
+        return Look::Waiting;
+    }
+    match seen.usb {
+        Usb::Absent => Look::Waiting,
+        Usb::Apple(AppleMode::Kis) if seen.ecid.is_none() => {
+            if looked_ms >= crate::view::IDENTIFYING_MS
+                && !busy
+                && state.request.is_none()
+                && state.restore.is_none()
+            {
+                Look::Unanswered
+            } else {
+                Look::Waiting
+            }
+        }
+        _ => Look::Answered,
+    }
+}
+
 enum Unsent {
     /// A stall. The hub stalls reports that aren't from its current session.
     Refused,
@@ -418,8 +481,8 @@ struct View {
     /// A fall in hub uptime identifies a restart.
     uptime_ms: u64,
     sample: Option<(Status, Snapshot)>,
-    /// Remember which attachments have already been asked to enable Debug USB.
-    presented: [Option<u32>; PORT_COUNT],
+    /// The last attachment asked to enable Debug USB, and where that stands.
+    presented: [Option<(u32, Presented)>; PORT_COUNT],
 }
 
 impl View {
@@ -1388,7 +1451,7 @@ impl Link {
                     view.observer.stable[index],
                     looked_ms,
                     slots[index].busy() || slots[index].restarting(),
-                    view.presented[index],
+                    view.presented[index].map(|(generation, _)| generation),
                 )
                 .then_some((port, state.generation))
             })
@@ -1396,13 +1459,59 @@ impl Link {
     }
 
     /// Restart identification when Debug USB is requested.
-    pub(crate) fn presenting(&self, port: Port, generation: u32) {
+    pub(crate) fn presenting(&self, port: Port, generation: u32, presented: Presented) {
         let mut view = self.shared.view.lock().unwrap();
         let index = port.index();
-        view.presented[index] = Some(generation);
+        view.presented[index] = Some((generation, presented));
         view.observer.identify_from_ms[index] = view.uptime_ms;
         drop(view);
         self.shared.changes.changed();
+    }
+
+    /// Find the agent's Debug USB requests that nothing answered, and settle those that a Mac
+    /// answered. On Windows the agent has no way to a running Mac behind Debug USB, so a Neo
+    /// wouldn't answer there either.
+    pub(crate) fn unanswered(&self) -> Vec<(Port, u32)> {
+        if cfg!(windows) {
+            return Vec::new();
+        }
+        let mut view = self.shared.view.lock().unwrap();
+        let view = &mut *view;
+        let Some((status, _)) = &view.sample else {
+            return Vec::new();
+        };
+        let slots = self.shared.work.ports.lock().unwrap();
+        let mut unanswered = Vec::new();
+        for port in Port::ALL {
+            let index = port.index();
+            let Some((generation, Presented::Looking)) = view.presented[index] else {
+                continue;
+            };
+            let looked_ms = status
+                .uptime_ms
+                .saturating_sub(view.observer.identify_from_ms[index]);
+            match look(
+                &status.ports[index],
+                view.observer.stable[index],
+                generation,
+                looked_ms,
+                slots[index].busy() || slots[index].restarting(),
+            ) {
+                Look::Waiting => {}
+                Look::Answered => view.presented[index] = Some((generation, Presented::Settled)),
+                Look::Unanswered => unanswered.push((port, generation)),
+            }
+        }
+        unanswered
+    }
+
+    /// Settle an attachment whose unanswered Debug USB the agent turns off. Its time to
+    /// identify has already passed.
+    pub(crate) fn withdrawing(&self, port: Port, generation: u32) {
+        let mut view = self.shared.view.lock().unwrap();
+        let index = port.index();
+        view.presented[index] = Some((generation, Presented::Settled));
+        view.observer.withdrawn[index] = Some(generation);
     }
 
     /// Read live hub and USB diagnostics with identities from the matching enumerations.
@@ -2416,5 +2525,55 @@ mod tests {
             quiet.debug_actions = actions;
             assert!(!presentable(&quiet, silent, looked, false, None));
         }
+    }
+
+    #[test]
+    fn debug_usb_stays_on_only_where_a_mac_answers_through_it() {
+        let state = attached([Some(3), None, None, None, None]).ports[0];
+        let seen = |usb, ecid| Some((3, Observed { usb, ecid }));
+        let debug = seen(Usb::Apple(AppleMode::Kis), None);
+        let identified = crate::view::IDENTIFYING_MS;
+        assert_eq!(
+            look(&state, seen(Usb::Absent, None), 3, identified, false),
+            Look::Waiting
+        );
+        assert_eq!(look(&state, debug, 3, identified - 1, false), Look::Waiting);
+        assert_eq!(look(&state, debug, 3, identified, false), Look::Unanswered);
+        assert_eq!(look(&state, debug, 3, identified, true), Look::Waiting);
+        let mut requested = state;
+        requested.request = Some(iasis_protocol::Request {
+            action: PortAction::Dfu,
+            at_ms: 0,
+        });
+        assert_eq!(look(&requested, debug, 3, identified, false), Look::Waiting);
+        // A running Neo comes up behind its Debug USB device.
+        let neo = seen(Usb::Apple(AppleMode::Booted), None);
+        assert_eq!(look(&state, neo, 3, 0, false), Look::Answered);
+        let dfu = seen(Usb::Apple(AppleMode::KisDfu), Some(42));
+        assert_eq!(look(&state, dfu, 3, identified, false), Look::Answered);
+        // A request belongs to the attachment it was made on.
+        assert_eq!(look(&state, debug, 2, identified, false), Look::Waiting);
+    }
+
+    #[test]
+    fn unanswered_debug_usb_going_away_does_not_restart_identification() {
+        let one = Port::ALL[0];
+        let mut status = attached([Some(5), None, None, None, None]);
+        let mut usb = snapshot();
+        let mut observer = Observer::default();
+        let start = Instant::now();
+        let mut sample = |observer: &mut Observer, ms: u64, usb: &Snapshot| {
+            status.uptime_ms = ms;
+            observer.sample(&status, usb, start + Duration::from_millis(ms));
+            observer.identify_from_ms[0]
+        };
+        usb.ports[0].devices.push(device(one, 0x05ac, 0x1881, None));
+        assert_eq!(sample(&mut observer, 1_000, &usb), 1_000);
+        observer.withdrawn[0] = Some(5);
+        usb.ports[0].devices.clear();
+        assert_eq!(sample(&mut observer, 14_000, &usb), 1_000);
+        // USB that comes up later, such as after unlocking, starts identification again.
+        usb.ports[0].devices.push(device(one, 0x05ac, 0x1905, None));
+        assert_eq!(sample(&mut observer, 20_000, &usb), 20_000);
     }
 }
