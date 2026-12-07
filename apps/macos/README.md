@@ -21,7 +21,11 @@ sudo ln -sf /Applications/Iasis.app/Contents/Helpers/iasis /usr/local/bin/iasis
 
 ## Login Items
 
-The first time you open Iasis, it registers `iasisd` with macOS. The agent runs in the background while you're logged in, including when the app is closed. To open the menu bar app at login too, turn on **Open at Login** in **Settings > General**.
+Opening Iasis shows the Devices window. Iasis appears in the Dock while any app window is open, including when minimised or hidden. After you close the last window, choose **Open Iasis** from the menu bar to reopen it.
+
+Choose **Quit** from the menu bar to exit the app. The `iasisd` agent starts the first time you open Iasis and continues running while you're logged in, including after you quit the app.
+
+To start Iasis in the menu bar when you log in, turn on **Open at Login** in **Settings > General**.
 
 To stop or re-enable the agent, open **System Settings > General > Login Items & Extensions** and change the Iasis switch under **Background App Activity**.
 

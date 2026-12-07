@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import OSLog
 
 /// Updating existing items keeps an open submenu under the pointer.
 final class StatusMenu: NSObject, NSMenuDelegate {
@@ -167,6 +168,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     }
 
     @objc private func openDevices() {
+        Log.application.notice("Open Iasis selected in the menu bar.")
         showDevices()
     }
 
