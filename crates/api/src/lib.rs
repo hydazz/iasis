@@ -752,6 +752,8 @@ pub struct Fetch {
     pub build: String,
     pub bytes: u64,
     pub done: u64,
+    /// When the download should finish at its average rate so far.
+    pub estimated_completion_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

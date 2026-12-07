@@ -358,24 +358,19 @@ pub fn devices(state: &State) -> Vec<Device> {
         .collect()
 }
 
-/// Devices waiting for the image being downloaded.
-pub fn waiting_for_download(state: &State) -> usize {
-    let Some(fetch) = &state.images.fetch else {
-        return 0;
-    };
-    state
-        .hubs
-        .iter()
-        .flat_map(|hub| &hub.ports)
-        .filter(|port| port.awaiting.as_ref() == Some(&fetch.id))
-        .count()
-}
-
-/// The download under way, as the status bar and tray show it.
+/// The download under way, as the window and tray show it.
 pub struct Download {
+    pub id: String,
+    /// The image, such as `iPadOS 27.2.1`.
     pub title: String,
+    /// The models the image serves, named as the image settings name them.
+    pub models: String,
+    pub build: String,
     pub fraction: f64,
     pub percent: u64,
+    done: u64,
+    bytes: u64,
+    finish: Option<DateTime<Utc>>,
 }
 
 impl Download {
@@ -385,20 +380,34 @@ impl Download {
             .images
             .images
             .iter()
-            .find(|image| image.id == fetch.id)
-            .map_or_else(
-                || "Image".to_owned(),
-                |image| image_title(&image.os, &image.version),
-            );
+            .find(|image| image.id == fetch.id);
         Some(Self {
-            title: format!("Downloading {image}"),
+            id: fetch.id.clone(),
+            title: image.map_or_else(
+                || fetch.version.clone(),
+                |image| image_title(&image.os, &image.version),
+            ),
+            models: image.map_or_else(|| fetch.version.clone(), image_device_title),
+            build: fetch.build.clone(),
             fraction: if fetch.bytes > 0 {
                 fetch.done as f64 / fetch.bytes as f64
             } else {
                 0.0
             },
             percent: fetch.done.saturating_mul(100) / fetch.bytes.max(1),
+            done: fetch.done,
+            bytes: fetch.bytes,
+            finish: fetch.estimated_completion_at,
         })
+    }
+
+    /// The line under the progress bar, such as `4.7 GB of 10.9 GB — About 4 min`.
+    pub fn detail(&self, now: DateTime<Utc>) -> String {
+        let size = format!("{} of {}", byte_count(self.done), byte_count(self.bytes));
+        match minutes_remaining([self.finish], now) {
+            Some(minutes) => format!("{size} — {}", about_minutes(minutes)),
+            None => size,
+        }
     }
 }
 
@@ -816,10 +825,20 @@ pub fn minutes_remaining(
 }
 
 pub fn time_remaining(minutes: i64) -> String {
-    if minutes == 0 {
-        "Less than a minute remaining".into()
+    format!("{} remaining", about_minutes(minutes))
+}
+
+/// The window subtitle while restores run, such as `3 restores · About 14 min remaining`.
+pub fn restores_subtitle(count: usize, minutes: Option<i64>) -> String {
+    let restores = if count == 1 {
+        "1 restore".to_owned()
     } else {
-        format!("About {minutes} min remaining")
+        format!("{count} restores")
+    };
+    match (count, minutes) {
+        (0, _) => String::new(),
+        (_, None) => format!("{restores} in progress"),
+        (_, Some(minutes)) => format!("{restores} · {}", time_remaining(minutes)),
     }
 }
 
@@ -1326,15 +1345,10 @@ mod tests {
     }
 
     #[test]
-    fn devices_waiting_for_the_downloading_image_are_counted_and_show_no_percent() {
+    fn a_device_waiting_for_the_downloading_image_shows_no_percent() {
         let mut state = fixtures::state();
-        let fetching = state.images.fetch.as_ref().map(|fetch| fetch.id.clone());
-        state.hubs[0].ports[2].awaiting = fetching.clone();
+        state.hubs[0].ports[2].awaiting = state.images.fetch.as_ref().map(|fetch| fetch.id.clone());
         assert_eq!(devices(&state)[2].mark(), Mark::Progress(None));
-        assert_eq!(waiting_for_download(&state), 1);
-        state.hubs[0].ports[3].awaiting = fetching;
-        state.hubs[0].ports[4].awaiting = Some("UniversalMac_27.2.1_26B131_Restore.ipsw".into());
-        assert_eq!(waiting_for_download(&state), 2);
     }
 
     #[test]

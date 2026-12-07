@@ -1,5 +1,6 @@
-//! The main window: every hub's ports in one list, the inspector for the selection, the actions
-//! that apply to it, and a status bar for restores and the download under way.
+//! The main window: every hub's ports in one list, the inspector for the selection and the
+//! actions that apply to it. The subtitle follows restores and a Downloads button appears while
+//! an image downloads.
 
 use std::{
     cell::{Cell, RefCell},
@@ -9,7 +10,7 @@ use std::{
 use adw::prelude::*;
 use chrono::{DateTime, Utc};
 use gtk::{gdk, gio, glib};
-use iasis_api::{Operation, Sharing, State};
+use iasis_api::{Operation, Request, Sharing, State};
 
 use crate::{
     app::App,
@@ -69,17 +70,18 @@ pub struct Window {
     rebuilding: Cell<bool>,
     split: adw::OverlaySplitView,
     inspector: Inspector,
-    bar: gtk::Box,
-    restores: gtk::Box,
-    restores_count: gtk::Label,
-    remaining: gtk::Label,
+    title: adw::WindowTitle,
     /// When each restore in progress should finish, if known.
     finishes: RefCell<Vec<Option<DateTime<Utc>>>>,
-    download: gtk::Box,
-    download_title: gtk::Label,
+    downloads: gtk::MenuButton,
+    download_fraction: Rc<Cell<f64>>,
+    download_icon: gtk::DrawingArea,
+    download_models: gtk::Label,
+    download_version: gtk::Label,
     download_bar: gtk::ProgressBar,
-    download_percent: gtk::Label,
-    waiting: gtk::Label,
+    download_cancel: gtk::Button,
+    download_detail: gtk::Label,
+    download: RefCell<Option<Download>>,
 }
 
 const ACTIONS: [&str; 5] = ["restore", "revive", "dfu", "restart", "advance-setup"];
@@ -135,12 +137,71 @@ impl Window {
             .tooltip_text("Show or hide details")
             .active(true)
             .build();
+        let download_fraction = Rc::new(Cell::new(0.0));
+        let download_icon = gtk::DrawingArea::builder()
+            .content_width(16)
+            .content_height(16)
+            .build();
+        download_icon.set_draw_func({
+            let fraction = download_fraction.clone();
+            move |area, cairo, width, height| {
+                draw_progress(area, cairo, width, height, fraction.get())
+            }
+        });
+        let download_models = gtk::Label::builder()
+            .xalign(0.0)
+            .wrap(true)
+            .css_classes(["heading"])
+            .build();
+        let download_version = gtk::Label::builder()
+            .xalign(0.0)
+            .css_classes(["dimmed"])
+            .build();
+        let download_bar = gtk::ProgressBar::builder()
+            .hexpand(true)
+            .valign(gtk::Align::Center)
+            .build();
+        let download_cancel = gtk::Button::builder()
+            .icon_name("process-stop-symbolic")
+            .tooltip_text("Cancel Download")
+            .css_classes(["flat", "circular"])
+            .build();
+        let download_progress = gtk::Box::builder().spacing(6).build();
+        download_progress.append(&download_bar);
+        download_progress.append(&download_cancel);
+        let download_detail = gtk::Label::builder()
+            .xalign(0.0)
+            .css_classes(["dimmed", "numeric"])
+            .build();
+        let download_box = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(6)
+            .margin_top(6)
+            .margin_bottom(6)
+            .margin_start(6)
+            .margin_end(6)
+            .width_request(300)
+            .build();
+        download_box.append(&download_models);
+        download_box.append(&download_version);
+        download_box.append(&download_progress);
+        download_box.append(&download_detail);
+        let downloads = gtk::MenuButton::builder()
+            .child(&download_icon)
+            .popover(&gtk::Popover::builder().child(&download_box).build())
+            .tooltip_text("Show the image download")
+            .visible(false)
+            .build();
+        downloads.update_property(&[gtk::accessible::Property::Label("Downloads")]);
+
+        let title = adw::WindowTitle::new("Iasis", "");
         // The Details toggle sits at the end, over the pane it shows.
-        let header = adw::HeaderBar::new();
+        let header = adw::HeaderBar::builder().title_widget(&title).build();
         header.pack_end(&toggle);
         header.pack_end(&primary);
         header.pack_end(&activity);
         header.pack_end(&actions);
+        header.pack_end(&downloads);
 
         let list = gtk::ListBox::builder()
             .selection_mode(gtk::SelectionMode::Multiple)
@@ -164,48 +225,7 @@ impl Window {
         content.add_named(&scrolled, Some("list"));
         content.add_named(&status, Some("status"));
 
-        let bar = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(4)
-            .margin_top(6)
-            .margin_bottom(6)
-            .margin_start(12)
-            .margin_end(12)
-            .visible(false)
-            .css_classes(["dimmed", "numeric"])
-            .build();
-        let restores = gtk::Box::builder().spacing(8).build();
-        let restores_count = gtk::Label::builder()
-            .xalign(0.0)
-            .hexpand(true)
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .build();
-        let remaining = gtk::Label::new(None);
-        restores.append(&restores_count);
-        restores.append(&remaining);
-        let download = gtk::Box::builder().spacing(8).build();
-        let download_title = gtk::Label::builder()
-            .xalign(0.0)
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .build();
-        let download_bar = gtk::ProgressBar::builder()
-            .width_request(120)
-            .valign(gtk::Align::Center)
-            .build();
-        let download_percent = gtk::Label::new(None);
-        let waiting = gtk::Label::new(None);
-        download.append(&gtk::Image::from_icon_name(DOWNLOAD_ICON));
-        download.append(&download_title);
-        download.append(&download_bar);
-        download.append(&download_percent);
-        download.append(&waiting);
-        bar.append(&restores);
-        bar.append(&download);
-        let list_view = adw::ToolbarView::builder()
-            .content(&content)
-            .bottom_bar_style(adw::ToolbarStyle::Raised)
-            .build();
-        list_view.add_bottom_bar(&bar);
+        let list_view = adw::ToolbarView::builder().content(&content).build();
 
         let inspector = Inspector::new();
         let split = adw::OverlaySplitView::builder()
@@ -244,16 +264,17 @@ impl Window {
             rebuilding: Cell::new(false),
             split,
             inspector,
-            bar,
-            restores,
-            restores_count,
-            remaining,
+            title,
             finishes: RefCell::default(),
-            download,
-            download_title,
+            downloads,
+            download_fraction,
+            download_icon,
+            download_models,
+            download_version,
             download_bar,
-            download_percent,
-            waiting,
+            download_cancel,
+            download_detail,
+            download: RefCell::default(),
         });
         this.connect();
         this.show();
@@ -290,6 +311,13 @@ impl Window {
                     .map(|header| row::hub_header(&header.hub, header.sharing.as_ref()))
             });
             row.set_header(header.as_ref());
+        });
+
+        let weak = Rc::downgrade(self);
+        self.download_cancel.connect_clicked(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.cancel_download();
+            }
         });
 
         let weak = Rc::downgrade(self);
@@ -382,7 +410,7 @@ impl Window {
             Some(_) => self.content.set_visible_child_name("list"),
         }
         self.show_list(&groups, state.as_ref(), &app);
-        self.show_bar(state.as_ref());
+        self.show_progress(state.as_ref());
         drop(state);
         self.show_selection();
     }
@@ -617,47 +645,82 @@ impl Window {
         self.split.set_show_sidebar(true);
     }
 
-    fn show_bar(&self, state: Option<&State>) {
-        let Some(state) = state else {
-            self.bar.set_visible(false);
-            return;
-        };
-        let finishes = model::restore_finishes(self.devices.borrow().iter());
-        let count = finishes.len();
-        self.restores.set_visible(count > 0);
-        self.restores_count.set_label(&if count == 1 {
-            "1 restore in progress".to_owned()
-        } else {
-            format!("{count} restores in progress")
-        });
-        *self.finishes.borrow_mut() = finishes;
-        let download = Download::new(state);
-        self.download.set_visible(download.is_some());
+    fn show_progress(&self, state: Option<&State>) {
+        *self.finishes.borrow_mut() = model::restore_finishes(self.devices.borrow().iter());
+        let download = state.and_then(Download::new);
+        self.downloads.set_visible(download.is_some());
         if let Some(download) = &download {
-            self.download_title.set_label(&download.title);
+            self.download_fraction.set(download.fraction);
+            self.download_icon.queue_draw();
+            self.download_models.set_label(&download.models);
+            self.download_version
+                .set_label(&format!("{} ({})", download.title, download.build));
             self.download_bar.set_fraction(download.fraction);
-            self.download_percent
-                .set_label(&format!("{}%", download.percent));
-            let waiting = model::waiting_for_download(state);
-            self.waiting.set_label(&match waiting {
-                0 => String::new(),
-                1 => "1 device waiting".into(),
-                count => format!("{count} devices waiting"),
-            });
-            self.waiting.set_visible(waiting > 0);
         }
-        self.bar.set_visible(count > 0 || download.is_some());
+        *self.download.borrow_mut() = download;
         self.tick();
+    }
+
+    fn cancel_download(&self) {
+        let Some(app) = self.app() else { return };
+        if let Some(download) = self.download.borrow().as_ref() {
+            app.perform(Request::Remove {
+                image: download.id.clone(),
+            });
+        }
+        self.downloads.popdown();
     }
 
     /// Moves the time remaining on as the clock runs.
     pub fn tick(&self) {
-        let minutes =
-            model::minutes_remaining(self.finishes.borrow().iter().copied(), model::now());
-        self.remaining
-            .set_label(&minutes.map(model::time_remaining).unwrap_or_default());
+        let now = model::now();
+        let finishes = self.finishes.borrow();
+        let minutes = model::minutes_remaining(finishes.iter().copied(), now);
+        self.title
+            .set_subtitle(&model::restores_subtitle(finishes.len(), minutes));
+        if let Some(download) = self.download.borrow().as_ref() {
+            self.download_detail.set_label(&download.detail(now));
+        }
         self.inspector.tick();
     }
+}
+
+/// A pie that fills as the download progresses, like the Files operations button.
+fn draw_progress(
+    area: &gtk::DrawingArea,
+    cairo: &gtk::cairo::Context,
+    width: i32,
+    height: i32,
+    fraction: f64,
+) {
+    let color = area.color();
+    let (x, y) = (f64::from(width) / 2.0, f64::from(height) / 2.0);
+    let radius = x.min(y) - 1.0;
+    let start = -std::f64::consts::FRAC_PI_2;
+    cairo.set_source_rgba(
+        color.red().into(),
+        color.green().into(),
+        color.blue().into(),
+        f64::from(color.alpha()) * 0.25,
+    );
+    cairo.arc(x, y, radius, 0.0, std::f64::consts::TAU);
+    let _ = cairo.fill();
+    cairo.set_source_rgba(
+        color.red().into(),
+        color.green().into(),
+        color.blue().into(),
+        color.alpha().into(),
+    );
+    cairo.move_to(x, y);
+    cairo.arc(
+        x,
+        y,
+        radius,
+        start,
+        start + fraction * std::f64::consts::TAU,
+    );
+    cairo.close_path();
+    let _ = cairo.fill();
 }
 
 /// The Actions menu lists every action. Given the selection's actions, the context menu lists

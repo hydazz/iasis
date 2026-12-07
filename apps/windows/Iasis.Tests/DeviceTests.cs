@@ -269,17 +269,13 @@ public class DeviceTests
     }
 
     [Fact]
-    public void DownloadsCountTheDevicesWaitingForThatImage()
+    public void APortWaitingForADownloadSaysSo()
     {
         var state = Fixtures.State;
         state.Hubs[0].Ports[2].Awaiting = state.Images.Fetch!.Id;
         state.Hubs[0].Ports[2].Hint = Hint.WaitingForImage;
         Assert.Equal(Mark.Progress(null), state.Devices()[2].Mark);
         Assert.Equal("Waiting for Image", state.Devices()[2].Note?.Text);
-        Assert.Equal(1, state.WaitingForDownload());
-        state.Hubs[0].Ports[3].Awaiting = state.Images.Fetch!.Id;
-        state.Hubs[0].Ports[4].Awaiting = "UniversalMac_27.2.1_26B131_Restore.ipsw";
-        Assert.Equal(2, state.WaitingForDownload());
     }
 
     [Fact]
@@ -336,10 +332,10 @@ public class DeviceTests
     public void AProgressDetailKeepsTheTimeWithThePhase()
     {
         var now = Epoch.AddSeconds(900);
-        Assert.Equal("Sending image — About 2 min", RestoreEstimate.Detail("Sending image", Epoch.AddSeconds(1000), now));
-        Assert.Equal("Less than a minute", RestoreEstimate.Detail(null, Epoch.AddSeconds(930), now));
-        Assert.Equal("Sending image", RestoreEstimate.Detail("Sending image", Epoch.AddSeconds(800), now));
-        Assert.Null(RestoreEstimate.Detail(null, null, now));
+        Assert.Equal("Sending image — About 2 min", TimeEstimate.Detail("Sending image", Epoch.AddSeconds(1000), now));
+        Assert.Equal("Less than a minute", TimeEstimate.Detail(null, Epoch.AddSeconds(930), now));
+        Assert.Equal("Sending image", TimeEstimate.Detail("Sending image", Epoch.AddSeconds(800), now));
+        Assert.Null(TimeEstimate.Detail(null, null, now));
     }
 
     [Fact]

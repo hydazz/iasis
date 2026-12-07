@@ -198,9 +198,6 @@ public static class StateDevices
 
     public static List<Device> Devices(this AgentState state) => state.HubDevices().SelectMany(hub => hub.Devices).ToList();
 
-    public static int WaitingForDownload(this AgentState state) =>
-        state.Images.Fetch is { } fetch ? state.Hubs.SelectMany(hub => hub.Ports).Count(port => port.Awaiting == fetch.Id) : 0;
-
     public static Image? Fetching(this ImageStore store) => store.Images.FirstOrDefault(image => image.Id == store.Fetch?.Id);
 
     /// Capture the hub session and port generation so replacements can't inherit pending actions.
