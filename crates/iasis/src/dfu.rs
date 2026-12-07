@@ -416,9 +416,7 @@ pub fn assess(
         Signal::Fault
     } else if !p.enabled || p.state == PortState::Disabled {
         Signal::Disabled
-    } else if p.state == PortState::WaitingPower
-        || (p.state == PortState::Debouncing && p.supply == Supply::Off)
-    {
+    } else if p.state == PortState::WaitingPower {
         if status.supply == Supply::Off && status.charging_budget_mw == 0 {
             Signal::NoTargetPower
         } else if status.supply == Supply::HostPresence && status.host_power_short {
@@ -840,6 +838,10 @@ pub(crate) mod tests {
         assert_eq!(report(&st, &s, None).signal, Signal::Available);
         st.ports[0].state = PortState::Unattached;
         assert_eq!(report(&st, &s, None).signal, Signal::NoAttachment);
+        st.ports[0].state = PortState::Debouncing;
+        st.ports[0].supply = Supply::Off;
+        st.supply = Supply::Brick;
+        assert_eq!(report(&st, &s, None).signal, Signal::Settling);
         st.ports[0].state = PortState::WaitingPower;
         st.supply = Supply::Off;
         st.host_allowance_ma = 500;
