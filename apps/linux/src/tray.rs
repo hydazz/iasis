@@ -142,7 +142,8 @@ impl Tray {
         let command = |command: DeviceCommand, available: bool| {
             available.then(|| Command::Device(attachment.clone(), command))
         };
-        let mut text = format!("{}  {}", device.port.number, device.short_name());
+        let name = device.name();
+        let mut text = format!("{}  {}", device.port.number, model::short_name(&name));
         if let Some(subtitle) = device.menu_subtitle() {
             text = format!("{text} — {subtitle}");
         }

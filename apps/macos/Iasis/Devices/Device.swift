@@ -45,7 +45,7 @@ struct Device: Identifiable, Equatable {
         }
     }
 
-    var shortName: String {
+    static func shortName(_ name: String) -> String {
         name.components(separatedBy: " (").first ?? name
     }
 
@@ -266,7 +266,7 @@ struct RestoreConfirmation {
         let subject = if planned.count > 1 {
             "\(planned.count) devices"
         } else if let device = planned.first?.device {
-            "“\(device.components(separatedBy: " (")[0])”"
+            "“\(Device.shortName(device))”"
         } else {
             "this device"
         }
