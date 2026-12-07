@@ -154,16 +154,17 @@ public static partial class Bytes
 
 public static class HubFacts
 {
-    public static string? Rate(this Hub hub) => hub.UpstreamMbps is { } speed
-        ? speed >= 1000 ? $"{speed / 1000} Gbit/s" : $"{speed} Mbit/s"
+    /// The hub's link to this computer.
+    public static UsbLink? Upstream(this Hub hub) => hub.UpstreamMbps is { } speed
+        ? speed >= 5000 ? UsbLink.Usb3 : UsbLink.Usb2
         : null;
 
-    public static string? RateDetail(this Hub hub) => hub.UpstreamMbps is { } speed
-        ? $"Host USB {(speed >= 5000 ? "3" : "2")} connection at {hub.Rate()}"
+    public static string? UpstreamDetail(this Hub hub) => hub.Upstream() is { } link
+        ? $"Connected at {link.Title(hub.UpstreamMbps)}"
         : null;
 
     public static string? PoolText(this Hub hub) => hub.Pool is { } pool
-        ? $"{PowerReadings.WholeWatts(pool.AllocatedMw)} W of {PowerReadings.WholeWatts(pool.BudgetMw)} W"
+        ? $"{PowerReadings.WholeWatts(pool.AllocatedMw)} / {PowerReadings.WholeWatts(pool.BudgetMw)} W"
         : null;
 
     public static string Detail(this Hub hub) => $"IasisOS {hub.Firmware}, serial {hub.Serial}";
@@ -171,12 +172,22 @@ public static class HubFacts
 
 public static class UsbLinks
 {
-    public static string Title(this UsbLink link) => link switch
+    /// Such as "USB 3 (10 Gb/s)".
+    public static string Title(this UsbLink link, int? mbps)
     {
-        UsbLink.Usb2 => "USB 2",
-        UsbLink.Usb3 => "USB 3",
-        _ => "USB",
-    };
+        var name = link switch
+        {
+            UsbLink.Usb2 => "USB 2",
+            UsbLink.Usb3 => "USB 3",
+            _ => "USB",
+        };
+        return mbps switch
+        {
+            >= 1000 => $"{name} ({mbps / 1000} Gb/s)",
+            { } rate => $"{name} ({rate} Mb/s)",
+            null => name,
+        };
+    }
 }
 
 /// Apple's usbmuxd on Windows comes with Apple Devices, which restores and revives of running

@@ -54,6 +54,7 @@ fn port(number: u8) -> PortView {
         },
         hint: None,
         link: Some(UsbLink::Usb2),
+        link_mbps: Some(480),
         power: Some(PortPower {
             source: PowerSource::Pd,
             millivolts: 20_000,
@@ -131,6 +132,7 @@ fn state() -> State {
             serial: None,
             hint: Some(Hint::DfuNotConfirmed),
             link: Some(UsbLink::Usb3),
+            link_mbps: Some(5000),
             power: Some(PortPower {
                 source: PowerSource::Usb,
                 millivolts: 5_000,
@@ -156,6 +158,7 @@ fn state() -> State {
             mode: None,
             hint: Some(Hint::Restarting),
             link: Some(UsbLink::Usb),
+            link_mbps: None,
             fault: Some("Overcurrent".into()),
             job: Some(Job {
                 operation: Operation::Restore,
@@ -179,6 +182,7 @@ fn state() -> State {
             device: None,
             hint: Some(Hint::Identifying),
             link: None,
+            link_mbps: None,
             power: None,
             advance_setup: Some(StepKind::SETUP.into()),
             job: Some(Job {

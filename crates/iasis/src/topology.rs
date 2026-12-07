@@ -53,11 +53,11 @@ impl From<std::io::Error> for Error {
     }
 }
 
-fn is_superspeed(speed: Speed) -> bool {
+pub(crate) fn is_superspeed(speed: Speed) -> bool {
     matches!(speed, Speed::Super | Speed::SuperPlus)
 }
 
-fn mbps(speed: Speed) -> Option<u16> {
+pub(crate) fn mbps(speed: Speed) -> Option<u16> {
     match speed {
         Speed::SuperPlus => Some(10000),
         Speed::Super => Some(5000),
