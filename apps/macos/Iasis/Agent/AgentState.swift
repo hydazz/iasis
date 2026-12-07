@@ -12,11 +12,6 @@ nonisolated struct AgentState: Codable, Equatable {
     var supervision: Supervision
     var missing: [Prerequisite]
 
-    var waitingForDownload: Int {
-        guard let id = images.fetch?.id else { return 0 }
-        return hubs.flatMap(\.ports).filter { $0.awaiting == id }.count
-    }
-
     func title(for hub: Hub) -> String {
         let matches = hubs.filter { $0.displayName.caseInsensitiveCompare(hub.displayName) == .orderedSame }
         guard matches.count > 1 else { return hub.displayName }
@@ -390,6 +385,7 @@ nonisolated struct AgentState: Codable, Equatable {
         var build: String
         var bytes: Int64
         var done: Int64
+        var estimatedCompletionAt: Date?
 
         var fraction: Double {
             bytes > 0 ? Double(done) / Double(bytes) : 0

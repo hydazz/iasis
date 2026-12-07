@@ -132,7 +132,19 @@ public static class OperationRuns
 public sealed class ActiveRestores
 {
     public int Count { get; }
-    public RestoreEstimate? Estimate { get; }
+    public TimeEstimate? Estimate { get; }
+
+    /// The window subtitle, such as "3 restores · About 14 min remaining". Empty while none run.
+    public string Subtitle(DateTimeOffset now)
+    {
+        var restores = Count == 1 ? "1 restore" : $"{Count} restores";
+        return (Count, Estimate?.Remaining(now)) switch
+        {
+            (0, _) => "",
+            (_, null) => $"{restores} in progress",
+            (_, var remaining) => $"{restores} · {remaining}",
+        };
+    }
 
     public ActiveRestores(IEnumerable<Device> devices)
     {
@@ -152,12 +164,12 @@ public sealed class ActiveRestores
         var known = finishes.OfType<DateTimeOffset>().ToList();
         if (known.Count > 0 && known.Count == Count)
         {
-            Estimate = new RestoreEstimate(known.Max(), known.Min());
+            Estimate = new TimeEstimate(known.Max(), known.Min());
         }
     }
 }
 
-public sealed class RestoreEstimate(DateTimeOffset finish, DateTimeOffset? validUntil = null)
+public sealed class TimeEstimate(DateTimeOffset finish, DateTimeOffset? validUntil = null)
 {
     private readonly DateTimeOffset firstFinish = validUntil ?? finish;
 
@@ -172,23 +184,21 @@ public sealed class RestoreEstimate(DateTimeOffset finish, DateTimeOffset? valid
         return seconds < 60 ? 0 : (int)Math.Round(seconds / 60, MidpointRounding.AwayFromZero);
     }
 
-    public string? Remaining(DateTimeOffset now) => MinutesRemaining(now) switch
+    /// Such as "About 4 min".
+    public string? About(DateTimeOffset now) => MinutesRemaining(now) switch
     {
         null => null,
-        0 => "Less than a minute remaining",
-        var minutes => $"About {minutes} min remaining",
+        0 => "Less than a minute",
+        var minutes => $"About {minutes} min",
     };
+
+    /// Such as "About 4 min remaining".
+    public string? Remaining(DateTimeOffset now) => About(now) is { } about ? $"{about} remaining" : null;
 
     /// The time left after a phase name, as a step's progress detail shows it.
     public static string? Detail(string? caption, DateTimeOffset? finish, DateTimeOffset now)
     {
-        var minutes = finish is { } end ? new RestoreEstimate(end).MinutesRemaining(now) : null;
-        var time = minutes switch
-        {
-            null => null,
-            0 => "Less than a minute",
-            _ => $"About {minutes} min",
-        };
+        var time = finish is { } end ? new TimeEstimate(end).About(now) : null;
         return (caption, time) switch
         {
             (null, null) => null,
