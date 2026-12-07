@@ -27,16 +27,12 @@ struct Settings {
 
 use iasis_api::Sharing as State;
 
+/// The supervisor thread owns the gateways: starting one can wait on the sharing helper and
+/// stopping one waits for its process. The lock guards only the published state.
 pub(crate) struct Sharing {
     file: PathBuf,
-    inner: Mutex<Runtime>,
+    state: Mutex<State>,
     changes: Arc<Watch>,
-}
-
-struct Runtime {
-    state: State,
-    #[cfg(unix)]
-    gateways: supervisor::Gateways,
 }
 
 impl Sharing {
@@ -56,20 +52,16 @@ impl Sharing {
         Self {
             file,
             changes,
-            inner: Mutex::new(Runtime {
-                state: State {
-                    enabled: settings.enabled && SUPPORTED,
-                    ..State::default()
-                },
-                #[cfg(unix)]
-                gateways: Default::default(),
+            state: Mutex::new(State {
+                enabled: settings.enabled && SUPPORTED,
+                ..State::default()
             }),
         }
     }
 
     /// None where the host can't share.
     pub fn state(&self) -> Option<State> {
-        SUPPORTED.then(|| self.inner.lock().unwrap().state.clone())
+        SUPPORTED.then(|| self.state.lock().unwrap().clone())
     }
 
     pub fn configure(&self, enabled: bool) -> Result<()> {
@@ -77,8 +69,7 @@ impl Sharing {
             !enabled || SUPPORTED,
             "This host can't share its internet connection over USB"
         );
-        let mut runtime = self.inner.lock().unwrap();
-        let state = &mut runtime.state;
+        let mut state = self.state.lock().unwrap();
         if state.enabled == enabled {
             return Ok(());
         }
@@ -94,9 +85,8 @@ impl Sharing {
         state.enabled = enabled;
         state.problem = None;
         state.ports.clear();
-        #[cfg(unix)]
-        runtime.gateways.clear();
-        drop(runtime);
+        drop(state);
+        // The supervisor starts or stops gateways on its next pass.
         self.changes.changed();
         Ok(())
     }
