@@ -22,9 +22,10 @@ final class DeviceBrowser {
 
     func begin(_ operation: AgentState.Operation, on restore: [RestoreSelection]?, showDevices: () -> Void = {}) {
         guard let restore, let state = model.state else { return }
+        // Name each hub only when there's more than one.
         let warnings = state.hubs.compactMap { hub -> String? in
             guard restore.contains(where: { $0.hub == hub.serial }), let warning = hub.restorePowerWarning else { return nil }
-            return "\(state.title(for: hub))\n\(warning)"
+            return state.hubs.count > 1 ? "\(state.title(for: hub))\n\(warning)" : warning
         }
         if operation == .restore || !warnings.isEmpty {
             showDevices()
