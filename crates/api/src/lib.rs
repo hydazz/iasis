@@ -71,6 +71,8 @@ pub enum Request {
     },
     /// Change the restore settings `options` names and keep the rest.
     RestoreSettings(RestoreOptions),
+    /// Generate an identity when the agent has none.
+    CreateSupervision,
     /// Replace the identity with a password-protected, base64-encoded PKCS #12 archive.
     ImportSupervision {
         pkcs12: String,

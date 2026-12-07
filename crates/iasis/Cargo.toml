@@ -51,15 +51,7 @@ zip = { version = "9.1.2", default-features = false, features = ["deflate-flate2
 iasis-firmware = { path = "../firmware" }
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.32", features = [
-  "fs",
-  "hostname",
-  "net",
-  "poll",
-  "resource",
-  "socket",
-  "user",
-] }
+nix = { version = "0.32", features = ["fs", "net", "poll", "resource", "socket", "user"] }
 pcap = "2.5"
 pktkit = { version = "0.1.12", features = ["dhcp", "l2adapter", "slirp"] }
 

@@ -454,6 +454,7 @@ fn requests() -> Vec<Request> {
             },
             ..RestoreOptions::default()
         }),
+        Request::CreateSupervision,
         Request::ImportSupervision {
             pkcs12: PKCS12.into(),
             password: "correct horse".into(),

@@ -16,6 +16,8 @@ struct SupervisionSection: View {
                 Text(supervision?.certificate != nil ? name : "No Identity")
                     .help(supervision?.fingerprint.map { "SHA-256 \($0)" } ?? "")
                 Menu {
+                    Button("Create Identity") { model.perform([.createSupervision]) }
+                        .disabled(supervision == nil || supervision?.certificate != nil || supervision?.problem != nil)
                     Button("Export…") { sheet = .export }
                         .disabled(supervision?.certificate == nil)
                     Button("Import…") { choosingFile = true }

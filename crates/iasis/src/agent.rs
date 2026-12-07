@@ -1174,6 +1174,9 @@ impl Agent {
             Request::Remove { image } => self.store.remove(&image),
             Request::Sharing { enabled } => self.sharing.configure(enabled),
             Request::RestoreSettings(options) => self.restore_settings.change(&options),
+            Request::CreateSupervision => self.supervision.create().inspect_err(|error| {
+                log::warn!("Supervision identity creation failed: {error:#}");
+            }),
             Request::ImportSupervision { pkcs12, password } => {
                 let password = SecretString::from(password);
                 base64::engine::general_purpose::STANDARD
