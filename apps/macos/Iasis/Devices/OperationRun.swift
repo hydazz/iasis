@@ -108,20 +108,32 @@ struct TimeEstimate {
         lastFinish = finish
     }
 
-    func minutesRemaining(at date: Date) -> Int? {
-        guard date < firstFinish else { return nil }
-        let seconds = lastFinish.timeIntervalSince(date)
-        return seconds < 60 ? 0 : Int((seconds / 60).rounded())
+    /// Nil once the first finish has passed.
+    func secondsRemaining(at date: Date) -> TimeInterval? {
+        date < firstFinish ? lastFinish.timeIntervalSince(date) : nil
     }
 
-    /// Such as "About 4 min". Nil once the first finish has passed.
+    /// Such as "About 4 min".
     func about(at date: Date) -> String? {
-        minutesRemaining(at: date).map { $0 == 0 ? "Less than a minute" : "About \($0) min" }
+        text(at: date, remaining: false)
     }
 
     /// Such as "About 4 min remaining".
     func remaining(at date: Date) -> String? {
-        about(at: date).map { "\($0) remaining" }
+        text(at: date, remaining: true)
+    }
+
+    private func text(at date: Date, remaining: Bool) -> String? {
+        guard let seconds = secondsRemaining(at: date) else { return nil }
+        // Foundation would say "About 0 min".
+        guard seconds >= 60 else { return remaining ? "Less than a minute remaining" : "Less than a minute" }
+        let formatter = DateComponentsFormatter()
+        formatter.allowedUnits = [.hour, .minute]
+        formatter.maximumUnitCount = 1
+        formatter.unitsStyle = .short
+        formatter.includesApproximationPhrase = true
+        formatter.includesTimeRemainingPhrase = remaining
+        return formatter.string(from: seconds)
     }
 }
 
