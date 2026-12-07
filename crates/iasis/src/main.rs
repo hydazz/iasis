@@ -226,6 +226,8 @@ struct Revive {
 
 #[derive(Subcommand)]
 enum SupervisionCommand {
+    /// Generate an identity for this host when it has none
+    Create,
     /// Export the supervising host certificate for an enrollment profile
     Certificate { file: PathBuf },
     /// Back up the certificate and private key in an encrypted PKCS #12 file
@@ -1067,6 +1069,7 @@ fn supervision(agent: &mut Client, command: Option<&SupervisionCommand>) -> Resu
     use sha2::Digest;
     use zeroize::Zeroize;
     match command {
+        Some(SupervisionCommand::Create) => agent.request(&Request::CreateSupervision)?,
         Some(SupervisionCommand::Import { file }) => {
             let archive =
                 std::fs::read(file).with_context(|| format!("reading {}", file.display()))?;
@@ -1116,9 +1119,10 @@ fn supervision(agent: &mut Client, command: Option<&SupervisionCommand>) -> Resu
     if let Some(problem) = supervision.problem {
         bail!(problem);
     }
-    let certificate = supervision
-        .certificate
-        .context("The agent has no supervision identity")?;
+    let certificate = supervision.certificate.context(
+        "The agent has no supervision identity. Create one with `iasis supervision create` or \
+         import one.",
+    )?;
     let name = supervision.name.as_deref().unwrap_or("Unnamed identity");
     let certificate = STANDARD.decode(certificate)?;
     if let Some(SupervisionCommand::Certificate { file }) = command {
