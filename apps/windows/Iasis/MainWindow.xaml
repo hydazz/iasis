@@ -4,7 +4,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:Iasis"
     Title="Iasis">
-    <Grid x:Name="Root" RowDefinitions="Auto,Auto,Auto,*,Auto" SizeChanged="Root_SizeChanged">
+    <Grid x:Name="Root" RowDefinitions="Auto,Auto,Auto,*" SizeChanged="Root_SizeChanged">
         <Grid.KeyboardAccelerators>
             <KeyboardAccelerator Modifiers="Control" Key="R" Invoked="RestoreAccelerator" />
             <KeyboardAccelerator Modifiers="Control,Shift" Key="D" Invoked="DfuAccelerator" />
@@ -20,6 +20,34 @@
         <!-- Commands sit at the trailing edge, with Details outermost, over the pane it shows. -->
         <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,4,0">
             <CommandBar DefaultLabelPosition="Right" Background="Transparent" IsDynamicOverflowEnabled="False">
+                <AppBarButton x:Name="DownloadsButton" Label="Downloads" Visibility="Collapsed"
+                              ToolTipService.ToolTip="Show the image download">
+                    <AppBarButton.Icon>
+                        <PathIcon x:Name="DownloadIcon" />
+                    </AppBarButton.Icon>
+                    <AppBarButton.Flyout>
+                        <Flyout Placement="BottomEdgeAlignedRight">
+                            <StackPanel Width="300" Spacing="6">
+                                <StackPanel Spacing="2">
+                                    <TextBlock x:Name="DownloadModels" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" MaxLines="2" />
+                                    <TextBlock x:Name="DownloadVersion" Style="{StaticResource Secondary}" />
+                                </StackPanel>
+                                <Grid ColumnSpacing="4">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <ProgressBar x:Name="DownloadBar" Maximum="1" VerticalAlignment="Center" />
+                                    <Button Grid.Column="1" Click="CancelDownload_Click" Padding="6" Background="Transparent" BorderThickness="0"
+                                            ToolTipService.ToolTip="Cancel this download" AutomationProperties.Name="Cancel Download">
+                                        <FontIcon Glyph="&#xE711;" FontSize="12" />
+                                    </Button>
+                                </Grid>
+                                <TextBlock x:Name="DownloadDetail" Style="{StaticResource Secondary}" />
+                            </StackPanel>
+                        </Flyout>
+                    </AppBarButton.Flyout>
+                </AppBarButton>
                 <AppBarButton Label="Actions" ToolTipService.ToolTip="Actions for the selected devices">
                     <AppBarButton.Icon>
                         <FontIcon Glyph="&#xE712;" />
@@ -216,22 +244,5 @@
                 </StackPanel>
             </Grid>
         </SplitView>
-
-        <Border x:Name="StatusBar" Grid.Row="4" BorderThickness="0,1,0,0" Padding="12,6"
-                BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
-            <StackPanel Spacing="4">
-                <Grid x:Name="RestoresLine" ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                    <TextBlock x:Name="RestoresText" Style="{StaticResource Secondary}" />
-                    <TextBlock x:Name="RestoresTime" Grid.Column="1" Style="{StaticResource Secondary}" />
-                </Grid>
-                <StackPanel x:Name="DownloadLine" Orientation="Horizontal" Spacing="8">
-                    <FontIcon Glyph="&#xE896;" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                    <TextBlock x:Name="DownloadText" Style="{StaticResource Secondary}" TextTrimming="CharacterEllipsis" MaxWidth="320" />
-                    <ProgressBar x:Name="DownloadBar" Width="160" Maximum="1" VerticalAlignment="Center" />
-                    <TextBlock x:Name="DownloadPercent" Style="{StaticResource Secondary}" />
-                    <TextBlock x:Name="DownloadWaiting" Style="{StaticResource Secondary}" />
-                </StackPanel>
-            </StackPanel>
-        </Border>
     </Grid>
 </Window>

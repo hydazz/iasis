@@ -228,16 +228,12 @@ struct DeviceTests {
         #expect(job.followUp == "No Erase Checkpoint Reported")
     }
 
-    @Test func downloadsCountTheDevicesWaitingForThatImage() throws {
+    @Test func aPortWaitingForADownloadSaysSo() throws {
         var state = try Fixtures.state
         state.hubs[0].ports[2].awaiting = state.images.fetch?.id
         state.hubs[0].ports[2].hint = .waitingForImage
         #expect(state.devices[2].mark == .progress(nil))
         #expect(state.devices[2].note?.text == "Waiting for Image")
-        #expect(state.waitingForDownload == 1)
-        state.hubs[0].ports[3].awaiting = state.images.fetch?.id
-        state.hubs[0].ports[4].awaiting = "UniversalMac_27.2.1_26B131_Restore.ipsw"
-        #expect(state.waitingForDownload == 2)
     }
 
     @Test func theEstimateCoversEveryActiveRestoreOrNone() throws {

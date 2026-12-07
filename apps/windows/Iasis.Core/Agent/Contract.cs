@@ -162,6 +162,9 @@ public sealed class Fetch
     public string Build { get; set; } = "";
     public long Bytes { get; set; }
     public long Done { get; set; }
+    /// When the download should finish at its average rate so far.
+    [JsonConverter(typeof(UtcTimestamp))]
+    public DateTimeOffset? EstimatedCompletionAt { get; set; }
 }
 
 public sealed class Sharing

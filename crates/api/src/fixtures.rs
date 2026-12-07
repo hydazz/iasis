@@ -349,6 +349,7 @@ fn state() -> State {
                 build: "24C101".into(),
                 bytes: 8_000_000_000,
                 done: 1_000_000_000,
+                estimated_completion_at: chrono::DateTime::from_timestamp_secs(1_800_000_600),
             }),
         },
         sharing: Some(Sharing {

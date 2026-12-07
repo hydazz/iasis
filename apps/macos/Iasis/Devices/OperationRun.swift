@@ -77,7 +77,7 @@ extension AgentState.OperationStep {
 
 struct ActiveRestores {
     let count: Int
-    let estimate: RestoreEstimate?
+    let estimate: TimeEstimate?
 
     init(devices: [Device]) {
         var finishes: [Date?] = []
@@ -92,14 +92,14 @@ struct ActiveRestores {
         count = finishes.count
         let known = finishes.compactMap(\.self)
         if known.count == count, let first = known.min(), let last = known.max() {
-            estimate = RestoreEstimate(finish: last, validUntil: first)
+            estimate = TimeEstimate(finish: last, validUntil: first)
         } else {
             estimate = nil
         }
     }
 }
 
-struct RestoreEstimate {
+struct TimeEstimate {
     private let firstFinish: Date
     private let lastFinish: Date
 
@@ -112,6 +112,16 @@ struct RestoreEstimate {
         guard date < firstFinish else { return nil }
         let seconds = lastFinish.timeIntervalSince(date)
         return seconds < 60 ? 0 : Int((seconds / 60).rounded())
+    }
+
+    /// Such as "About 4 min". Nil once the first finish has passed.
+    func about(at date: Date) -> String? {
+        minutesRemaining(at: date).map { $0 == 0 ? "Less than a minute" : "About \($0) min" }
+    }
+
+    /// Such as "About 4 min remaining".
+    func remaining(at date: Date) -> String? {
+        about(at: date).map { "\($0) remaining" }
     }
 }
 

@@ -298,7 +298,7 @@ public sealed partial class StepRow : Grid
         var restoring = step.ActiveRestoreProgress();
         var text = restoring?.Caption();
         var finish = step.IsActiveRestore() ? step.EstimatedCompletionAt : null;
-        var minutes = finish is { } end ? new RestoreEstimate(end).MinutesRemaining(now) : null;
+        var minutes = finish is { } end ? new TimeEstimate(end).MinutesRemaining(now) : null;
         var shown = step.Error is null && !waitingForImage && (text is not null || minutes is not null);
         Make.Collapse(progress, !shown);
         caption.Text = text ?? "";
