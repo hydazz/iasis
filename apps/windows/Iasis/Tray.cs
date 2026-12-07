@@ -113,7 +113,7 @@ internal sealed class Tray : IDisposable
 
     private MenuFlyoutSubItem DeviceMenu(Device device)
     {
-        var title = $"Port {device.Port.Number} · {device.ShortName}";
+        var title = $"Port {device.Port.Number} · {Device.ShortName(device.Name)}";
         var item = new MenuFlyoutSubItem { Text = device.TraySubtitle is { } subtitle ? $"{title}\t{subtitle}" : title };
         var actions = new DeviceActions([device]);
         item.Items.Add(new MenuFlyoutItem { Text = "Open Device", Command = new Command(() => main.OpenDevice(device.Id)) });
