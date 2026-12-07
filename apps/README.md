@@ -40,9 +40,9 @@ Activation uses the host's internet connection. Enrollment needs connectivity on
 
 ## Supervision
 
-A supervised iPhone or iPad can trust this host automatically if its enrollment profile includes the host's supervision certificate. The agent creates an identity the first time it starts.
+A supervised iPhone or iPad can trust this host automatically if its enrollment profile includes the host's supervision certificate.
 
-1. In **Settings > Restore > Supervision**, open the identity menu and choose **Export…**. Save the certificate (`.cer`).
+1. In **Settings > Restore > Supervision**, open the identity menu and choose **Create Identity**, or **Import…** to use another host's. Then choose **Export…** and save the certificate (`.cer`).
 2. Add it to the Automated Device Enrollment profile as a supervising host certificate. In Intune, under **Sync with computers**, choose **Allow Apple Configurator by certificate**.
 3. Enroll the devices with that profile. For an already enrolled device, tap **Trust** if prompted, then erase and enroll it again to apply the new certificate.
 

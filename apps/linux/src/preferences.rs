@@ -127,6 +127,7 @@ impl Preferences {
             .build();
         let menu = gio::Menu::new();
         let section = gio::Menu::new();
+        section.append(Some("Create Identity"), Some("identity.create"));
         section.append(Some("Export…"), Some("identity.export"));
         section.append(Some("Import…"), Some("identity.import"));
         menu.append_section(None, &section);
@@ -282,6 +283,12 @@ impl Preferences {
             }
         });
         let weak = Rc::downgrade(self);
+        add_action(identity, "create", move || {
+            if let Some(app) = weak.upgrade().and_then(|this| this.app()) {
+                app.perform(Request::CreateSupervision);
+            }
+        });
+        let weak = Rc::downgrade(self);
         add_action(identity, "import", move || {
             if let Some(this) = weak.upgrade() {
                 glib::spawn_future_local(this.import_identity());
@@ -388,6 +395,12 @@ impl Preferences {
                 .as_deref(),
         );
         for (name, enabled) in [
+            (
+                "create",
+                state.is_some()
+                    && supervision.certificate.is_none()
+                    && supervision.problem.is_none(),
+            ),
             ("export", supervision.certificate.is_some()),
             ("import", state.is_some()),
             ("copy-fingerprint", fingerprint.is_some()),

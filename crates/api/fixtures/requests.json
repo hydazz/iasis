@@ -133,6 +133,9 @@
     }
   },
   {
+    "op": "create_supervision"
+  },
+  {
     "op": "import_supervision",
     "pkcs12": "MIIJ4QIBAzCCCZcGCSqGSIb3DQEHAaCCCYgEggmEMIIJgDCCBDcGCSqGSIb3DQEH",
     "password": "correct horse"
