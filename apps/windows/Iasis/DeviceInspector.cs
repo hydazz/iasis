@@ -206,7 +206,7 @@ public sealed partial class DeviceInspector : UserControl
     public void Tick(DateTimeOffset now)
     {
         steps.Tick(now);
-        var remaining = (emptyTime.Tag as RestoreEstimate)?.Remaining(now);
+        var remaining = (emptyTime.Tag as TimeEstimate)?.Remaining(now);
         emptyTime.Text = remaining ?? "";
         Make.Collapse(emptyTime, remaining is null);
     }

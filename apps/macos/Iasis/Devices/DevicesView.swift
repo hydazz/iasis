@@ -46,20 +46,28 @@ struct DevicesView: View {
                 ContentUnavailableView("No Hubs Connected", systemImage: "cable.connector.slash")
             }
         }
-        .safeAreaBar(edge: .bottom, spacing: 0) {
+        .safeAreaBar(edge: .top, spacing: 0) {
+            if state != nil, let approval = model.sharingApproval {
+                SharingApprovalNotice(approval: approval, refresh: model.refreshSharingApproval)
+                    .font(.callout)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+            }
+        }
+        .background {
             if let state {
-                VStack(spacing: 0) {
-                    if let approval = model.sharingApproval {
-                        SharingApprovalNotice(approval: approval, refresh: model.refreshSharingApproval)
-                            .font(.callout)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                    }
-                    AgentStatusBar(state: state)
-                }
+                RestoreSubtitle(restores: ActiveRestores(devices: state.devices))
             }
         }
         .toolbar {
+            if let state, let fetch = state.images.fetch {
+                ToolbarItem {
+                    DownloadsButton(image: state.images.fetching, fetch: fetch) {
+                        model.perform([.remove(image: fetch.id)])
+                    }
+                }
+                ToolbarSpacer(.fixed)
+            }
             ToolbarItem {
                 Menu("Actions", systemImage: "ellipsis") {
                     DeviceActionButtons(browser: browser, shortcuts: false)
@@ -87,7 +95,7 @@ struct DevicesView: View {
                         if browser.selection.count > 1 {
                             Text("\(browser.selection.count) Ports Selected")
                             if let estimate = ActiveRestores(devices: browser.selected).estimate {
-                                RestoreTimeRemaining(estimate: estimate)
+                                TimeRemaining(estimate: estimate)
                             }
                         } else {
                             Text("No Selection")
@@ -209,44 +217,96 @@ private struct HubHeader: View {
     }
 }
 
-private struct AgentStatusBar: View {
-    let state: AgentState
+/// Shows the batch's progress in the window subtitle while restores run.
+private struct RestoreSubtitle: View {
+    let restores: ActiveRestores
 
     var body: some View {
-        let restores = ActiveRestores(devices: state.devices)
-        if restores.count > 0 || state.images.fetch != nil {
-            VStack(alignment: .leading, spacing: 4) {
-                if restores.count > 0 {
-                    HStack {
-                        Text(restores.count == 1 ? "1 restore in progress" : "\(restores.count) restores in progress")
-                        Spacer()
-                        if let estimate = restores.estimate {
-                            RestoreTimeRemaining(estimate: estimate)
-                        }
-                    }
-                    .accessibilityElement(children: .combine)
-                }
-                if let fetch = state.images.fetch {
-                    HStack(spacing: 8) {
-                        Label("Downloading \(state.images.fetching?.title ?? "Image")", systemImage: DeviceSymbol.download)
-                        ProgressView(value: fetch.fraction)
-                            .frame(maxWidth: 160)
-                        Text("\(fetch.percent)%")
-                        switch state.waitingForDownload {
-                        case 0: EmptyView()
-                        case 1: Text("1 device waiting")
-                        case let waiting: Text("\(waiting) devices waiting")
-                        }
-                        Spacer(minLength: 0)
-                    }
-                }
-            }
-            .font(.callout)
-            .monospacedDigit()
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            Color.clear.navigationSubtitle(subtitle(at: context.date))
         }
+    }
+
+    private func subtitle(at date: Date) -> String {
+        guard restores.count > 0 else { return "" }
+        let count = restores.count == 1 ? "1 restore" : "\(restores.count) restores"
+        guard let remaining = restores.estimate?.remaining(at: date) else { return "\(count) in progress" }
+        return "\(count) · \(remaining)"
+    }
+}
+
+/// Appears while an image downloads. The icon fills as it downloads and the popover gives the details.
+private struct DownloadsButton: View {
+    let image: AgentState.Image?
+    let fetch: AgentState.Fetch
+    let cancel: () -> Void
+    @State private var showsDownload = false
+
+    var body: some View {
+        Button {
+            showsDownload.toggle()
+        } label: {
+            Label {
+                Text("Downloads")
+            } icon: {
+                DownloadProgressIcon(fraction: fetch.fraction)
+            }
+        }
+        .help("Show the image download")
+        .popover(isPresented: $showsDownload, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(image?.deviceTitle ?? fetch.version)
+                        .font(.headline)
+                        .lineLimit(2)
+                        .help(image?.models.joined(separator: "\n") ?? "")
+                    Text("\(image?.title ?? fetch.version) (\(fetch.build))")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                HStack(spacing: 6) {
+                    ProgressView(value: fetch.fraction)
+                    Button("Cancel Download", systemImage: "xmark.circle.fill", action: cancel)
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(.secondary)
+                        .help("Cancel this download")
+                }
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    Text(detail(at: context.date))
+                }
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+            }
+            .padding()
+            .frame(width: 300)
+        }
+    }
+
+    private func detail(at date: Date) -> String {
+        let size = "\(fetch.done.formatted(.byteCount(style: .file))) of \(fetch.bytes.formatted(.byteCount(style: .file)))"
+        guard let about = fetch.estimatedCompletionAt.flatMap({ TimeEstimate(finish: $0).about(at: date) }) else {
+            return size
+        }
+        return "\(size) — \(about)"
+    }
+}
+
+private struct DownloadProgressIcon: View {
+    let fraction: Double
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .stroke(.tertiary, lineWidth: 1.5)
+            Circle()
+                .trim(from: 0, to: fraction)
+                .stroke(.primary, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+            Image(systemName: "arrow.down")
+                .font(.system(size: 8, weight: .bold))
+        }
+        .frame(width: 16, height: 16)
     }
 }

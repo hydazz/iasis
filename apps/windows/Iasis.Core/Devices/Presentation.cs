@@ -125,6 +125,15 @@ public static class ImageTitles
     public static int Percent(this Fetch fetch) => (int)(fetch.Done * 100 / Math.Max(fetch.Bytes, 1));
 
     public static double Fraction(this Fetch fetch) => fetch.Bytes > 0 ? (double)fetch.Done / fetch.Bytes : 0;
+
+    /// The line under the download's progress bar, such as "4.4 GB of 10.1 GB — About 4 min".
+    public static string Detail(this Fetch fetch, DateTimeOffset now)
+    {
+        var size = $"{Bytes.Format(fetch.Done)} of {Bytes.Format(fetch.Bytes)}";
+        return fetch.EstimatedCompletionAt is { } finish && new TimeEstimate(finish).About(now) is { } about
+            ? $"{size} — {about}"
+            : size;
+    }
 }
 
 public static class Bytes
