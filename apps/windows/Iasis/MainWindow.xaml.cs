@@ -8,6 +8,8 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Windows.Foundation;
 
 namespace Iasis;
 
@@ -20,6 +22,7 @@ public sealed partial class MainWindow : Window
     private readonly ObservableCollection<HubGroup> groups = [];
     private readonly DispatcherQueueTimer clock;
     private ActiveRestores restores = new([]);
+    private Fetch? fetch;
     private bool narrow;
     private bool inspectorPreferred = true;
     private bool openOnRelease;
@@ -228,24 +231,48 @@ public sealed partial class MainWindow : Window
     private void RenderStatus(AgentState? state)
     {
         restores = new ActiveRestores(state?.Devices() ?? []);
-        var fetch = state?.Images.Fetch;
-        Make.Collapse(StatusBar, restores.Count == 0 && fetch is null);
-        Make.Collapse(RestoresLine, restores.Count == 0);
-        RestoresText.Text = restores.Count == 1 ? "1 restore in progress" : $"{restores.Count} restores in progress";
-        Make.Collapse(DownloadLine, fetch is null);
+        fetch = state?.Images.Fetch;
+        Make.Collapse(DownloadsButton, fetch is null);
         if (state is not null && fetch is not null)
         {
-            DownloadText.Text = $"Downloading {state.Images.Fetching()?.Title() ?? "Image"}";
+            var image = state.Images.Fetching();
+            DownloadIcon.Data = ProgressGeometry(fetch.Fraction());
+            DownloadModels.Text = image?.DeviceTitle() ?? fetch.Version;
+            ToolTipService.SetToolTip(DownloadModels, image is null ? null : string.Join("\n", image.Models));
+            DownloadVersion.Text = $"{image?.Title() ?? fetch.Version} ({fetch.Build})";
             DownloadBar.Value = fetch.Fraction();
-            DownloadPercent.Text = $"{fetch.Percent()}%";
-            DownloadWaiting.Text = state.WaitingForDownload() switch
-            {
-                0 => "",
-                1 => "1 device waiting",
-                var waiting => $"{waiting} devices waiting",
-            };
         }
         Tick(DateTimeOffset.Now);
+    }
+
+    /// A ring around a pie that fills as the download progresses.
+    private static Geometry ProgressGeometry(double fraction)
+    {
+        var center = new Point(8, 8);
+        var group = new GeometryGroup { FillRule = FillRule.EvenOdd };
+        group.Children.Add(new EllipseGeometry { Center = center, RadiusX = 8, RadiusY = 8 });
+        group.Children.Add(new EllipseGeometry { Center = center, RadiusX = 6.5, RadiusY = 6.5 });
+        if (fraction >= 1)
+        {
+            group.Children.Add(new EllipseGeometry { Center = center, RadiusX = 5, RadiusY = 5 });
+        }
+        else if (fraction > 0)
+        {
+            var angle = fraction * 2 * Math.PI;
+            var figure = new PathFigure { StartPoint = center, IsClosed = true, IsFilled = true };
+            figure.Segments.Add(new LineSegment { Point = new Point(8, 3) });
+            figure.Segments.Add(new ArcSegment
+            {
+                Point = new Point(8 + 5 * Math.Sin(angle), 8 - 5 * Math.Cos(angle)),
+                Size = new Size(5, 5),
+                SweepDirection = SweepDirection.Clockwise,
+                IsLargeArc = fraction > 0.5,
+            });
+            var wedge = new PathGeometry();
+            wedge.Figures.Add(figure);
+            group.Children.Add(wedge);
+        }
+        return group;
     }
 
     private void RenderSelection()
@@ -260,10 +287,22 @@ public sealed partial class MainWindow : Window
         Inspector.Show(selected.Count == 1 ? selected[0] : null, selected.Count, new ActiveRestores(selected), appleDevicesNotice);
     }
 
+    private void CancelDownload_Click(object sender, RoutedEventArgs args)
+    {
+        if (fetch is not null)
+        {
+            model.Perform(new RemoveRequest(fetch.Id));
+        }
+        DownloadsButton.Flyout.Hide();
+    }
+
     private void Tick(DateTimeOffset now)
     {
-        var remaining = restores.Estimate?.Remaining(now);
-        RestoresTime.Text = remaining ?? "";
+        AppTitleBar.Subtitle = restores.Subtitle(now);
+        if (fetch is not null)
+        {
+            DownloadDetail.Text = fetch.Detail(now);
+        }
         Inspector.Tick(now);
     }
 

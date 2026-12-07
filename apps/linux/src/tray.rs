@@ -254,7 +254,7 @@ impl ksni::Tray for Tray {
         if let Some(download) = self.state.as_ref().and_then(Download::new) {
             items.push(MenuItem::Separator);
             items.push(self.icon_item(
-                &format!("{} — {}%", download.title, download.percent),
+                &format!("Downloading {} — {}%", download.title, download.percent),
                 crate::window::DOWNLOAD_ICON,
                 None,
             ));

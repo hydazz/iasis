@@ -101,7 +101,7 @@ internal sealed class Tray : IDisposable
         }
         if (state?.Images.Fetch is { } fetch)
         {
-            menu.Items.Add(Disabled($"Downloading {state.Images.Fetching()?.Title() ?? "Image"}\t{fetch.Percent()}%"));
+            menu.Items.Add(Disabled($"Downloading {state.Images.Fetching()?.Title() ?? fetch.Version}\t{fetch.Percent()}%"));
             menu.Items.Add(new MenuFlyoutSeparator());
         }
         menu.Items.Add(new MenuFlyoutItem { Text = "Open Iasis", Command = new Command(main.ShowWindow) });
