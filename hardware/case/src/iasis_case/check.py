@@ -9,6 +9,7 @@ from build123d import (
     Compound,
     Cylinder,
     Face,
+    Part,
     Pos,
     Rectangle,
     RectangleRounded,
@@ -322,7 +323,7 @@ def _usb_lift(r: Report, lay: case.Layout, name: str, shell: Shape) -> None:
     r.check(not caught, f"{name}: USB mouths clear the lifting shell" + _names(caught))
 
 
-def _top(r: Report, lay: case.Layout, name: str, lid: Shape, floor: float) -> None:
+def _top(r: Report, lay: case.Layout, name: str, lid: Part, floor: float) -> None:
     mid = lay.top_inside + case.TOP / 2
     if lay.divider_x is None:
         pitch = (lay.length - 24 + 2) / 7
