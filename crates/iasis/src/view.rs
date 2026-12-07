@@ -5,8 +5,8 @@ use iasis_api::{
     PowerSource, StepKind, StepState, Supply, Usb, UsbDevice, UsbLink,
 };
 use iasis_protocol::{
-    DebugActions, Info, Link, Observed, Port, PortAction, PortState, PortStatus, RestorePhase,
-    Status,
+    DebugActions, Info, Link, Observed, PORT_COUNT, Port, PortAction, PortState, PortStatus,
+    RestorePhase, Status,
 };
 
 use crate::{
@@ -18,6 +18,8 @@ use crate::{
 };
 
 pub(crate) const IDENTIFYING_MS: u64 = 12_000;
+/// The name of an Apple device that no saved identity or USB descriptor names.
+const APPLE_DEVICE: &str = "Apple Device";
 
 #[derive(Clone, Copy)]
 pub(crate) struct Host<'a> {
@@ -118,14 +120,16 @@ fn power_shortage(status: &Status) -> Option<dfu::Signal> {
     }
 }
 
-/// Match host identities and available actions to the physical port.
+/// Match host identities and available actions to the physical port. Returns the ports with
+/// an Apple device that nothing names yet.
 pub(crate) fn describe_devices(
     view: &mut HubView,
     serial: u64,
     status: &Status,
     snapshot: &Snapshot,
     host: &Host,
-) {
+) -> [bool; PORT_COUNT] {
+    let mut unnamed = [false; PORT_COUNT];
     view.upstream_mbps = snapshot.upstream_mbps;
     for (port, row) in Port::ALL.into_iter().zip(&mut view.ports) {
         let slot = &status.ports[port.index()];
@@ -170,18 +174,19 @@ pub(crate) fn describe_devices(
         }
         row.advance_setup =
             setup_ready(slot, seen, live, host.models).then(|| StepKind::SETUP.into());
-        identify(row, ecid, live, slot.debug_actions, host);
+        unnamed[port.index()] = identify(row, ecid, live, slot.debug_actions, host);
     }
+    unnamed
 }
 
-/// Prefer the saved identity for this ECID to the current USB product name.
+/// Fill in the device's identity. Returns whether it's an Apple device that nothing names.
 pub(crate) fn identify(
     row: &mut PortView,
     ecid: Option<u64>,
     live: Option<&Device>,
     debug: DebugActions,
     host: &Host,
-) {
+) -> bool {
     let known = ecid.and_then(|ecid| host.models.model(ecid));
     let read = live.map(DeviceModel::read);
     let either = |field: fn(&DeviceModel) -> Option<&str>| {
@@ -196,7 +201,8 @@ pub(crate) fn identify(
     row.serial = ecid
         .and_then(|id| host.models.serial(id))
         .or_else(|| live.and_then(|device| device.apple.as_ref()?.serial.clone()));
-    row.device = name(ecid, live, debug, host);
+    row.device = known_name(ecid, live, host);
+    row.device.is_none() && apple(ecid, live, debug)
 }
 
 pub(crate) fn setup_ready(
@@ -217,25 +223,32 @@ pub(crate) fn setup_ready(
         && models.supports_setup(seen.ecid, device)
 }
 
-/// The same device can report a generic product name after changing USB mode.
 pub(crate) fn name(
     ecid: Option<u64>,
     live: Option<&Device>,
     debug: DebugActions,
     host: &Host,
 ) -> Option<String> {
+    known_name(ecid, live, host)
+        .or_else(|| apple(ecid, live, debug).then(|| APPLE_DEVICE.to_owned()))
+}
+
+/// Prefer the saved identity for this ECID to the current USB product name. The same device
+/// can report a generic product name after changing USB mode.
+fn known_name(ecid: Option<u64>, live: Option<&Device>, host: &Host) -> Option<String> {
     let Host { store, models } = *host;
     ecid.and_then(|ecid| models.name(ecid, store))
         .or_else(|| live.and_then(|device| DeviceModel::read(device).name(store)))
         .or_else(|| live.and_then(Device::product_name).map(str::to_owned))
-        .or_else(|| {
-            let apple = live.map_or(matches!(debug, DebugActions::Listed(_)), |device| {
-                device.vendor_id == restorekit::device::APPLE_VID
-            });
-            (apple || ecid.is_some()).then(|| "Apple Device".to_owned())
-        })
 }
 
+/// An ECID, Apple's vendor ID or debug actions show an Apple device.
+fn apple(ecid: Option<u64>, live: Option<&Device>, debug: DebugActions) -> bool {
+    ecid.is_some()
+        || live.map_or(matches!(debug, DebugActions::Listed(_)), |device| {
+            device.vendor_id == restorekit::device::APPLE_VID
+        })
+}
 pub(crate) fn restore_power_warning(status: &Status) -> Option<&'static str> {
     ((status.host_limiter_fault || status.host_power_short)
         && status
@@ -309,6 +322,16 @@ pub(crate) fn hint(row: &PortView, port: &PortStatus, context: &Context) -> Opti
         && row.ecid.is_none()
         && matches!(port.debug_actions, DebugActions::Listed(_)))
     .then_some(Hint::Unlock)
+}
+
+/// Set the port's hint. An Apple device that nothing names takes the generic name only once
+/// it's no longer identifying: the hub reads debug actions about a second before USB names
+/// the device.
+pub(crate) fn present(row: &mut PortView, port: &PortStatus, context: &Context, unnamed: bool) {
+    row.hint = hint(row, port, context);
+    if unnamed && row.device.is_none() && row.hint != Some(Hint::Identifying) {
+        row.device = Some(APPLE_DEVICE.to_owned());
+    }
 }
 
 pub(crate) fn describe_job(row: &mut PortView, job: &PortJob, generation: u32, seen: Observed) {
@@ -692,6 +715,28 @@ pub(crate) mod tests {
         row.device = None;
         row.fault = Some("Protection tripped".into());
         assert_eq!(hint(&row, port, &context(100)), None);
+    }
+
+    #[test]
+    fn an_apple_device_takes_the_generic_name_once_identification_ends() {
+        let mut status = Status::default();
+        status.ports[0].state = PortState::Ready;
+        status.ports[0].enabled = true;
+        let port = &status.ports[0];
+        let mut row = hub(1, &info(), &status).ports.remove(0);
+        present(&mut row, port, &context(2_000), true);
+        assert_eq!(
+            (row.hint, row.device.as_deref()),
+            (Some(Hint::Identifying), None)
+        );
+        present(&mut row, port, &context(IDENTIFYING_MS), true);
+        assert_eq!(
+            (row.hint, row.device.as_deref()),
+            (None, Some(APPLE_DEVICE))
+        );
+        row.device = None;
+        present(&mut row, port, &context(IDENTIFYING_MS), false);
+        assert_eq!(row.device, None);
     }
 
     #[test]
