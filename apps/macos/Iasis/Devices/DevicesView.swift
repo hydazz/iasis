@@ -60,29 +60,12 @@ struct DevicesView: View {
             }
         }
         .toolbar {
-            let actions = browser.actions
-            ToolbarItemGroup {
-                Menu("More", systemImage: "ellipsis") {
-                    Button("Revive", systemImage: DeviceSymbol.revive) {
-                        browser.begin(.revive, on: actions.restore)
-                    }
-                    .disabled(actions.restore == nil)
-                    Divider()
-                    Button("Enter DFU", systemImage: DeviceSymbol.dfu) { model.perform(actions.dfu) }
-                        .disabled(actions.dfu.isEmpty)
-                    Button("Restart", systemImage: DeviceSymbol.restart) { model.perform(actions.restart) }
-                        .disabled(actions.restart.isEmpty)
-                    Divider()
-                    Button("Advance Setup", systemImage: DeviceSymbol.advanceSetup) { model.perform(actions.advanceSetup) }
-                        .disabled(actions.advanceSetup.isEmpty)
+            ToolbarItem {
+                Menu("Actions", systemImage: "ellipsis") {
+                    DeviceActionButtons(browser: browser, shortcuts: false)
                 }
                 .menuIndicator(.hidden)
-                .help("More actions for the selected devices")
-                Button("Restore…", systemImage: DeviceSymbol.restore) {
-                    browser.begin(.restore, on: actions.restore)
-                }
-                .disabled(actions.restore == nil)
-                .help(browser.lacking?.reason ?? "Identify the selected devices for restore")
+                .help("Actions for the selected devices")
             }
             ToolbarSpacer(.fixed)
             ToolbarItem {
@@ -90,11 +73,11 @@ struct DevicesView: View {
                     .help("Show recent device activity")
             }
             ToolbarItem {
-                Button("Inspector", systemImage: "sidebar.trailing") { browser.showsInspector.toggle() }
-                    .help("Show or hide device information")
+                Button("Details", systemImage: "sidebar.trailing") { browser.showsDetails.toggle() }
+                    .help("Show or hide details")
             }
         }
-        .inspector(isPresented: $browser.showsInspector) {
+        .inspector(isPresented: $browser.showsDetails) {
             Group {
                 if let device = browser.inspected {
                     DeviceInspector(device: device)
@@ -166,7 +149,7 @@ struct DevicesView: View {
                         DeviceRowView(device: device)
                             .contentShape(.rect)
                             .simultaneousGesture(TapGesture().onEnded {
-                                browser.showsInspector = true
+                                browser.showsDetails = true
                             })
                     }
                 } header: {
@@ -179,7 +162,7 @@ struct DevicesView: View {
             DeviceActionButtons(browser: browser, contextSelection: ids)
         } primaryAction: { ids in
             browser.selection = ids
-            browser.showsInspector = true
+            browser.showsDetails = true
         }
     }
 }
