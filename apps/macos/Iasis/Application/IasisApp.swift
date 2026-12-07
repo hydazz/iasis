@@ -32,7 +32,7 @@ struct IasisApp: App {
         .commands {
             UpdateCommands(updater: delegate.updates.updater)
             FileCommands(model: model)
-            InspectorCommands()
+            DetailsCommands()
             DeviceCommands()
             HubCommands(model: model)
             HelpCommands(model: model)

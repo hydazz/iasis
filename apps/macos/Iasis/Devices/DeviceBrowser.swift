@@ -5,7 +5,7 @@ import SwiftUI
 final class DeviceBrowser {
     let model: AgentModel
     var selection = Set<Device.ID>()
-    var showsInspector = true
+    var showsDetails = true
     var portToReveal: Device.ID?
     var restorePrompt: RestorePrompt?
     @ObservationIgnored private var planning: Task<Void, Never>?
@@ -16,7 +16,7 @@ final class DeviceBrowser {
 
     func openDevice(_ id: Device.ID) {
         selection = [id]
-        showsInspector = true
+        showsDetails = true
         portToReveal = id
     }
 
@@ -52,10 +52,6 @@ final class DeviceBrowser {
 
     var selected: [Device] {
         devices(in: selection)
-    }
-
-    var lacking: AgentState.Prerequisite? {
-        selected.lazy.compactMap(\.needs).first
     }
 
     var inspected: Device? {

@@ -32,6 +32,21 @@ struct FileCommands: Commands {
     }
 }
 
+/// Replaces InspectorCommands, which names the pane Inspector.
+struct DetailsCommands: Commands {
+    @FocusedValue(\.deviceBrowser) private var browser
+
+    var body: some Commands {
+        CommandGroup(after: .sidebar) {
+            Button(browser?.showsDetails == false ? "Show Details" : "Hide Details") {
+                browser?.showsDetails.toggle()
+            }
+            .keyboardShortcut("i", modifiers: [.control, .command])
+            .disabled(browser == nil)
+        }
+    }
+}
+
 struct DeviceCommands: Commands {
     @FocusedValue(\.deviceBrowser) private var browser
 
