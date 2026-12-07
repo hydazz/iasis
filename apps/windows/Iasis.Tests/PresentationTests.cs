@@ -1,4 +1,3 @@
-using System.Globalization;
 using Iasis.Agent;
 using Iasis.Devices;
 using Xunit;
@@ -90,7 +89,6 @@ public class PresentationTests
     [Fact]
     public void SizesReadAsFileExplorerShowsThem()
     {
-        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-AU");
         Assert.Equal("23.8 GB", Bytes.Format(25_595_954_706));
         Assert.Equal("10.1 GB", Bytes.Format(10_941_876_409));
         Assert.Equal("506 KB", Bytes.Format(518_144));

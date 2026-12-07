@@ -1,4 +1,4 @@
-using System.Globalization;
+using System.Runtime.InteropServices;
 using Iasis.Agent;
 
 namespace Iasis.Devices;
@@ -136,29 +136,20 @@ public static class ImageTitles
     }
 }
 
-public static class Bytes
+public static partial class Bytes
 {
-    private static readonly string[] Units = ["bytes", "KB", "MB", "GB", "TB"];
+    private const int TruncateUndisplayedDecimalDigits = 2;
 
-    /// Sizes as File Explorer shows them: binary multiples to three significant digits.
+    /// Sizes as File Explorer shows them.
     public static string Format(long bytes)
     {
-        if (bytes < 1024)
-        {
-            return bytes == 1 ? "1 byte" : $"{bytes} bytes";
-        }
-        double value = bytes;
-        var unit = 0;
-        while (value >= 1000 && unit < Units.Length - 1)
-        {
-            value /= 1024;
-            unit++;
-        }
-        var digits = value >= 100 ? 0 : value >= 10 ? 1 : 2;
-        var scale = Math.Pow(10, digits);
-        value = Math.Floor(value * scale) / scale;
-        return $"{value.ToString("0." + new string('#', digits), CultureInfo.CurrentCulture)} {Units[unit]}";
+        var text = new char[32];
+        Marshal.ThrowExceptionForHR(StrFormatByteSizeEx((ulong)Math.Max(bytes, 0), TruncateUndisplayedDecimalDigits, text, (uint)text.Length));
+        return new string(text, 0, Array.IndexOf(text, '\0'));
     }
+
+    [LibraryImport("shlwapi.dll", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial int StrFormatByteSizeEx(ulong size, int flags, [Out] char[] text, uint length);
 }
 
 public static class HubFacts

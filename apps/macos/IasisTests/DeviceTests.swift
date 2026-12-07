@@ -242,7 +242,7 @@ struct DeviceTests {
         let restores = { ActiveRestores(devices: state.devices) }
         state.hubs[0].ports[2].run?.steps[0].estimatedCompletionAt = at(1000)
         #expect(restores().count == 1)
-        #expect(restores().estimate?.minutesRemaining(at: at(900)) == 2)
+        #expect(restores().estimate?.secondsRemaining(at: at(900)) == 100)
 
         state.hubs[0].ports[3].run?.steps[0].kind = .revive
         state.hubs[0].ports[3].run?.steps[0].state = .active
@@ -250,9 +250,9 @@ struct DeviceTests {
         #expect(restores().estimate == nil)
         state.hubs[0].ports[3].run?.steps[0].estimatedCompletionAt = at(1090)
         let estimate = try #require(restores().estimate)
-        #expect(estimate.minutesRemaining(at: at(935)) == 3)
-        #expect(estimate.minutesRemaining(at: at(999)) == 2)
-        #expect(estimate.minutesRemaining(at: at(1000)) == nil)
+        #expect(estimate.secondsRemaining(at: at(935)) == 155)
+        #expect(estimate.secondsRemaining(at: at(999)) == 91)
+        #expect(estimate.secondsRemaining(at: at(1000)) == nil)
 
         for phase: AgentState.RestorePhase in [.preparing, .running] {
             state.hubs[0].ports[1].job = .init(operation: .restore, phase: phase)
@@ -264,15 +264,15 @@ struct DeviceTests {
         #expect(restores().estimate == nil)
         state.hubs[0].ports[2].awaiting = nil
         state.hubs[0].ports[2].run?.steps[0].progress = nil
-        #expect(restores().estimate?.minutesRemaining(at: at(935)) == 3)
+        #expect(restores().estimate?.secondsRemaining(at: at(935)) == 155)
 
         state.hubs[0].ports[2].run?.steps[0].state = .complete
         state.hubs[0].ports[2].run?.steps[1].state = .active
         #expect(restores().count == 1)
         let remaining = try #require(restores().estimate)
-        #expect(remaining.minutesRemaining(at: at(1030)) == 1)
-        #expect(remaining.minutesRemaining(at: at(1031)) == 0)
-        #expect(remaining.minutesRemaining(at: at(1090)) == nil)
+        #expect(remaining.secondsRemaining(at: at(1030)) == 60)
+        #expect(remaining.remaining(at: at(1031)) == "Less than a minute remaining")
+        #expect(remaining.remaining(at: at(1090)) == nil)
         state.hubs[0].ports[3].run?.steps[0].estimatedCompletionAt = nil
         #expect(restores().estimate == nil)
         state.hubs[0].ports[3].run?.steps[0].estimatedCompletionAt = at(1090)
