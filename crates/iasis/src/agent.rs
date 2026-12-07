@@ -164,26 +164,9 @@ impl Jobs {
         }
     }
 
-    fn snapshot(
-        &mut self,
-        identity: impl Fn(u64) -> (Option<String>, Option<String>),
-    ) -> Vec<JobRecord> {
+    fn recent(&mut self) -> Vec<(u64, PortWork)> {
         self.prune();
-        self.entries
-            .iter()
-            .map(|(id, work)| {
-                let run = work.snapshot();
-                let (device, serial) = run.device_ecid().map(&identity).unwrap_or_default();
-                JobRecord {
-                    id: *id,
-                    hub: format!("{:016x}", work.hub),
-                    port: work.port,
-                    device,
-                    serial,
-                    run,
-                }
-            })
-            .collect()
+        self.entries.iter().cloned().collect()
     }
 
     fn owns(&self, ecid: u64) -> bool {
@@ -191,6 +174,26 @@ impl Jobs {
             .iter()
             .any(|(_, run)| run.busy() && run.ecid() == Some(ecid))
     }
+}
+
+fn job_records(
+    jobs: Vec<(u64, PortWork)>,
+    identity: impl Fn(u64) -> (Option<String>, Option<String>),
+) -> Vec<JobRecord> {
+    jobs.into_iter()
+        .map(|(id, work)| {
+            let run = work.snapshot();
+            let (device, serial) = run.device_ecid().map(&identity).unwrap_or_default();
+            JobRecord {
+                id,
+                hub: format!("{:016x}", work.hub),
+                port: work.port,
+                device,
+                serial,
+                run,
+            }
+        })
+        .collect()
 }
 
 fn job_reply(result: Result<Vec<u64>>) -> Reply {
@@ -497,6 +500,8 @@ impl Agent {
         }))
     }
 
+    /// Each lock is released before the next subsystem is read. Request handlers hold hub ports
+    /// while they take `jobs`, and the lease reporter waits on those ports.
     pub fn state(&self) -> State {
         let updating_hubs = self
             .updating
@@ -505,14 +510,21 @@ impl Agent {
             .keys()
             .map(|serial| format!("{serial:016x}"))
             .collect();
-        let hubs = self.hubs.lock().unwrap();
+        let hubs: Vec<_> = self
+            .hubs
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, hub)| hub.present.load(Ordering::Relaxed))
+            .map(|(serial, hub)| (*serial, hub.clone()))
+            .collect();
         let restore_settings = self.restore_settings.get();
+        let jobs = self.jobs.lock().unwrap().recent();
         State {
             version: env!("CARGO_PKG_VERSION").into(),
             updating_hubs,
             hubs: hubs
-                .iter()
-                .filter(|(_, hub)| hub.present.load(Ordering::Relaxed))
+                .into_iter()
                 .map(|(serial, hub)| {
                     let link = hub.link.lock().unwrap().clone();
                     let notice = hub.notice.lock().unwrap().clone();
@@ -546,11 +558,9 @@ impl Agent {
                     }
                 })
                 .collect(),
-            jobs: self
-                .jobs
-                .lock()
-                .unwrap()
-                .snapshot(|id| (self.models.name(id, &self.store), self.models.serial(id))),
+            jobs: job_records(jobs, |id| {
+                (self.models.name(id, &self.store), self.models.serial(id))
+            }),
             images: self.store.snapshot(),
             sharing: self.sharing.state(),
             restore_settings,
@@ -2081,10 +2091,9 @@ mod socket {
                     &changes,
                     |_, _| Reply::Ok,
                     || State {
-                        jobs: jobs
-                            .lock()
-                            .unwrap()
-                            .snapshot(|id| (None, models.serial(id))),
+                        jobs: job_records(jobs.lock().unwrap().recent(), |id| {
+                            (None, models.serial(id))
+                        }),
                         ..State::default()
                     },
                 )
@@ -2321,22 +2330,22 @@ mod tests {
             r.start();
             r.complete();
         }
-        let snapshot = jobs.snapshot(|_| (None, None));
-        assert_eq!(snapshot.len(), RECENT_JOBS + 1);
-        assert_eq!(snapshot[0].id, active_id);
+        let recent = jobs.recent();
+        assert_eq!(recent.len(), RECENT_JOBS + 1);
+        assert_eq!(recent[0].0, active_id);
         assert!(jobs.owns(11));
-        assert_eq!(snapshot[1].id, 7);
+        assert_eq!(recent[1].0, 7);
         active.start();
         active.complete();
         assert!(!jobs.owns(11));
-        let results = jobs.snapshot(|_| (None, None));
+        let results = jobs.recent();
         assert_eq!(results.len(), RECENT_JOBS);
         assert!(
             results
                 .iter()
-                .any(|job| job.id == active_id && job.run.succeeded())
+                .any(|(id, run)| *id == active_id && run.snapshot().succeeded())
         );
-        assert!(results.iter().all(|job| job.id != 7));
+        assert!(results.iter().all(|(id, _)| *id != 7));
     }
 
     #[test]

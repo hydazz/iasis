@@ -403,7 +403,7 @@ impl PortGateway {
     }
 }
 
-pub(super) type Gateways = BTreeMap<(u64, Port), PortGateway>;
+type Gateways = BTreeMap<(u64, Port), PortGateway>;
 
 fn reconcile(
     gateways: &mut Gateways,
@@ -475,6 +475,7 @@ impl Sharing {
             log::warn!("Host networks are read every {REFRESH:?}: {error:#}");
         }
         let mut inputs: Option<Inputs> = None;
+        let mut gateways = Gateways::new();
         loop {
             let seen = self.changes.count();
             let hubs = attended();
@@ -486,10 +487,9 @@ impl Sharing {
                         .map(|(port, device)| (*serial, port, device))
                 })
                 .collect();
-            let mut runtime = self.inner.lock().unwrap();
-            let super::Runtime { state, gateways } = &mut *runtime;
+            let enabled = self.state.lock().unwrap().enabled;
             let mut due = None;
-            let result = if !state.enabled || targets.is_empty() {
+            let result = if !enabled || targets.is_empty() {
                 inputs = None;
                 gateways.clear();
                 Ok(Vec::new())
@@ -515,36 +515,52 @@ impl Sharing {
                     };
                     let current = inputs.insert(current);
                     due = Some(current.read + REFRESH);
-                    reconcile(gateways, current, &self.changes)
+                    reconcile(&mut gateways, current, &self.changes)
                 })()
             };
-            let before = state.clone();
-            (state.problem, state.ports) = (None, Vec::new());
-            match result {
-                Ok(ports) => state.ports = ports,
-                Err(error) => {
-                    gateways.clear();
-                    let problem = format!("{error:#}");
-                    if before.problem.as_ref() != Some(&problem) {
-                        log::warn!("Internet sharing stopped: {problem}");
-                    }
-                    state.problem = Some(problem);
-                    due = Some(Instant::now() + RETRY);
-                }
+            if result.is_err() {
+                gateways.clear();
+                due = Some(Instant::now() + RETRY);
             }
             for at in gateways.values().filter_map(PortGateway::due) {
                 due = Some(due.map_or(at, |due| due.min(at)));
             }
-            let moved = before != *state;
+            let Some(sharing) = self.publish(enabled, result) else {
+                continue;
+            };
             for (_, link) in &hubs {
-                link.set_internet_sharing(state.enabled && state.problem.is_none());
-            }
-            drop(runtime);
-            if moved {
-                self.changes.changed();
+                link.set_internet_sharing(sharing);
             }
             self.changes.wait(seen, due);
         }
+    }
+
+    /// Publish a pass made with sharing `enabled` and return whether the hubs may advertise
+    /// sharing. None if `configure` changed the preference during the pass. It has already
+    /// cleared the ports and woken the supervisor for another pass.
+    fn publish(&self, enabled: bool, result: Result<Vec<PortState>>) -> Option<bool> {
+        let mut state = self.state.lock().unwrap();
+        if state.enabled != enabled {
+            return None;
+        }
+        let before = state.clone();
+        (state.problem, state.ports) = match result {
+            Ok(ports) => (None, ports),
+            Err(error) => {
+                let problem = format!("{error:#}");
+                if before.problem.as_ref() != Some(&problem) {
+                    log::warn!("Internet sharing stopped: {problem}");
+                }
+                (Some(problem), Vec::new())
+            }
+        };
+        let sharing = state.enabled && state.problem.is_none();
+        let moved = before != *state;
+        drop(state);
+        if moved {
+            self.changes.changed();
+        }
+        Some(sharing)
     }
 }
 
@@ -572,6 +588,25 @@ mod tests {
             subnets: vec![],
         };
         assert_eq!(network.subnet(2).unwrap(), Ipv4Addr::new(172, 28, 2, 0));
+    }
+
+    #[test]
+    fn turning_sharing_off_during_a_pass_discards_the_pass() {
+        let dir = tempfile::tempdir().unwrap();
+        let sharing = Sharing::open(dir.path().join("sharing.json"), Arc::default());
+        sharing.configure(true).unwrap();
+        let enabled = sharing.state().unwrap().enabled;
+        sharing.configure(false).unwrap();
+        let port = PortState {
+            hub: "0000000000000001".into(),
+            port: 1,
+            active: true,
+            problem: None,
+        };
+        assert_eq!(sharing.publish(enabled, Ok(vec![port])), None);
+        let state = sharing.state().unwrap();
+        assert!(!state.enabled && state.ports.is_empty());
+        assert_eq!(sharing.publish(false, Ok(Vec::new())), Some(false));
     }
 
     #[test]
