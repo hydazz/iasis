@@ -28,7 +28,7 @@ struct IasisApp: App {
             DevicesView(browser: browser)
         }
         .defaultSize(width: 770, height: 475)
-        .defaultLaunchBehavior(.suppressed)
+        .defaultLaunchBehavior(delegate.isBackgroundLogin ? .suppressed : .presented)
         .commands {
             UpdateCommands(updater: delegate.updates.updater)
             FileCommands(model: model)
