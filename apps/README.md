@@ -12,13 +12,13 @@ The app manages restores across connected hubs. Jobs run in the host agent and c
 
 ## Restore or Revive
 
-Select devices by hub and port. Choose **Restore…** in the toolbar or **Revive** from the selection's context menu.
+Select devices by hub and port, then choose **Restore…** or **Revive** from **Actions** in the toolbar or from the selection's context menu.
 
 For a Mac, connect its [DFU port](https://support.apple.com/en-us/120694). For an iPhone or iPad that can't enter DFU through the hub, Iasis requests recovery over USB. Unlock the device and tap **Trust** if prompted. If Iasis warns about host power, connect a PD supply or choose **Continue**.
 
 Restore identifies devices before asking for confirmation. This can restart them into DFU or recovery. Erasure follows the confirmed ECIDs across port changes. Disconnected devices are skipped and a replacement in the same port is left alone. If a cached IPSW is older than the latest signed release, choose which to prefer at confirmation.
 
-The inspector shows the current job on a port. **Activity** keeps individual results after devices disconnect, including the installation result and any erase failure the device reported. One device waiting for Trust doesn't hold up the batch.
+**Details** shows the current job on a port. **Activity** keeps individual results after devices disconnect, including the installation result and any erase failure the device reported. One device waiting for Trust doesn't hold up the batch.
 
 **Settings > Restore** sets the defaults for the app, [CLI](../crates/iasis/README.md#cli) and [hub button](../hardware/boards/iasis/README.md#controls). The button prefers local IPSWs. To power off restored Macs, enable **After Erasing a Mac > Shut Down**.
 
@@ -52,7 +52,7 @@ To back up the identity or use it on another host, export the certificate **and 
 
 On macOS or Linux, enable **Share Internet over USB** in **Settings > General**, or run `iasis settings --sharing on`. macOS requires [helper approval](macos/README.md#permissions). On Linux, [device support depends on the USB driver](linux/README.md#usb-internet-sharing).
 
-Sharing resumes after a device restarts and keeps the host awake while a port is sharing. Check **Internet Sharing** in the inspector or run `iasis sharing` for per-port status.
+Sharing resumes after a device restarts and keeps the host awake while a port is sharing. Check **Internet Sharing** in **Details** or run `iasis sharing` for per-port status.
 
 ## Save a Diagnostic Report
 

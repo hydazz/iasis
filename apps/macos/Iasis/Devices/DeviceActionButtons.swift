@@ -1,39 +1,45 @@
 import SwiftUI
 
+/// The Device menu, the toolbar's Actions menu and the context menu list the same actions.
 struct DeviceActionButtons: View {
     let browser: DeviceBrowser?
     var contextSelection: Set<Device.ID>?
+    /// Only the Device menu registers the shortcuts.
+    var shortcuts = true
 
     var body: some View {
         let ids = contextSelection ?? browser?.selection ?? []
         let devices = browser?.devices(in: ids) ?? []
         let actions = DeviceActions(devices)
         let fullMenu = contextSelection == nil
+        let registers = fullMenu && shortcuts
 
         Section {
-            if fullMenu || !actions.dfu.isEmpty {
-                Button("Enter DFU", systemImage: DeviceSymbol.dfu) { browser?.model.perform(actions.dfu) }
-                    .keyboardShortcut(fullMenu ? KeyboardShortcut("d", modifiers: [.command, .shift]) : nil)
-                    .disabled(actions.dfu.isEmpty)
-            }
-            if fullMenu || !actions.restart.isEmpty {
-                Button("Restart", systemImage: DeviceSymbol.restart) { browser?.model.perform(actions.restart) }
-                    .keyboardShortcut(fullMenu ? KeyboardShortcut("r", modifiers: [.command, .shift]) : nil)
-                    .disabled(actions.restart.isEmpty)
-            }
-        }
-        Section {
             if fullMenu || actions.restore != nil {
+                Button("Restore…", systemImage: DeviceSymbol.restore) {
+                    browser?.begin(.restore, on: actions.restore)
+                }
+                .keyboardShortcut(registers ? KeyboardShortcut("r") : nil)
+                .disabled(actions.restore == nil)
                 Button("Revive", systemImage: DeviceSymbol.revive) {
                     browser?.begin(.revive, on: actions.restore)
                 }
                 .disabled(actions.restore == nil)
-                Button("Restore…", systemImage: DeviceSymbol.restore) {
-                    browser?.begin(.restore, on: actions.restore)
-                }
-                .keyboardShortcut(fullMenu ? KeyboardShortcut("r") : nil)
-                .disabled(actions.restore == nil)
             }
+        }
+        Section {
+            if fullMenu || !actions.dfu.isEmpty {
+                Button("Enter DFU", systemImage: DeviceSymbol.dfu) { browser?.model.perform(actions.dfu) }
+                    .keyboardShortcut(registers ? KeyboardShortcut("d", modifiers: [.command, .shift]) : nil)
+                    .disabled(actions.dfu.isEmpty)
+            }
+            if fullMenu || !actions.restart.isEmpty {
+                Button("Restart", systemImage: DeviceSymbol.restart) { browser?.model.perform(actions.restart) }
+                    .keyboardShortcut(registers ? KeyboardShortcut("r", modifiers: [.command, .shift]) : nil)
+                    .disabled(actions.restart.isEmpty)
+            }
+        }
+        Section {
             if fullMenu || !actions.advanceSetup.isEmpty {
                 Button("Advance Setup", systemImage: DeviceSymbol.advanceSetup) {
                     browser?.model.perform(actions.advanceSetup)

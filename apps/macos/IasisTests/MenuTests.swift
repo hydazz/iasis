@@ -280,7 +280,7 @@ struct MenuTests {
     @Test func aDeviceShowsItsPortNameAndStatusAndTheDownloadItsPercent() async throws {
         let (model, _) = try await started(Fixtures.state)
         let browser = DeviceBrowser(model: model)
-        browser.showsInspector = false
+        browser.showsDetails = false
         var opened = false
         let status = StatusMenu(browser: browser, showDevices: { opened = true }, showSettings: {})
         let menu = status.menu
@@ -295,7 +295,7 @@ struct MenuTests {
         let submenu = try #require(mac.submenu)
         let open = try #require(submenu.item(withTitle: "Open Device"))
         submenu.performActionForItem(at: submenu.index(of: open))
-        #expect(opened && browser.showsInspector)
+        #expect(opened && browser.showsDetails)
         #expect(browser.inspected?.port.number == 2)
         #expect(menu.item(withTitle: "iPad")?.subtitle == "Restoring 43%")
         let download = try #require(menu.item(withTitle: "Downloading iPadOS 27.2.1"))
