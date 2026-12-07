@@ -32,6 +32,7 @@ config_roots = [
   "hardware/boards/*",
   "hardware/renders",
 ]
+lockfile = false
 
 [hooks]
 postinstall = "lefthook install"
