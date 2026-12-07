@@ -77,6 +77,8 @@ nonisolated struct AgentState: Codable, Equatable {
         var light: Light
         var hint: Hint?
         var link: USBLink?
+        /// The link's signalling rate, when the host enumerated the device on it.
+        var linkMbps: Int?
         var power: PortPower?
         /// Reserved power, in milliwatts.
         var allocatedMw: Int
@@ -201,6 +203,12 @@ nonisolated struct AgentState: Codable, Equatable {
             case .usb2: "USB 2"
             case .usb3: "USB 3"
             }
+        }
+
+        /// Such as "USB 3 (10 Gb/s)".
+        func title(mbps: Int?) -> String {
+            guard let mbps else { return title }
+            return "\(title) (\(mbps >= 1000 ? "\(mbps / 1000) Gb/s" : "\(mbps) Mb/s"))"
         }
     }
 

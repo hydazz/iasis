@@ -69,7 +69,7 @@ struct DeviceInspector: View {
 
     @ViewBuilder private var connection: some View {
         LabeledContent("Port", value: "\(device.hubTitle) · \(device.port.number)")
-        LabeledContent("USB", value: device.port.link?.title ?? "None")
+        LabeledContent("USB", value: device.port.link?.title(mbps: device.port.linkMbps) ?? "None")
         LabeledContent("Power", value: device.port.power?.reading ?? "None")
         if device.sharingEnabled {
             if let problem = device.sharing?.problem {

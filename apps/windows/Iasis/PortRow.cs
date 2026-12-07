@@ -40,7 +40,7 @@ public sealed partial class PortRow(Device device) : INotifyPropertyChanged
 
     public Visibility Usb3Visibility => Visible(Device.Port.Link == UsbLink.Usb3);
 
-    public string LinkHelp => Device.Port.Link?.Title() ?? "";
+    public string LinkHelp => Device.Port.Link?.Title(Device.Port.LinkMbps) ?? "";
 
     public Visibility PowerVisibility => Visible(Device.Port.Power is { Source: PowerSource.Pd, Milliamps: > 0 });
 
@@ -74,11 +74,13 @@ public sealed partial class HubGroup(string serial) : ObservableCollection<PortR
 
     public string Detail { get; private set; } = "";
 
-    public string Rate { get; private set; } = "";
+    private UsbLink? upstream;
 
-    public string RateDetail { get; private set; } = "";
+    public string UpstreamDetail { get; private set; } = "";
 
-    public Visibility RateVisibility => Rate.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility Usb2Visibility => upstream == UsbLink.Usb2 ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility Usb3Visibility => upstream == UsbLink.Usb3 ? Visibility.Visible : Visibility.Collapsed;
 
     public string PoolText { get; private set; } = "";
 
@@ -102,8 +104,8 @@ public sealed partial class HubGroup(string serial) : ObservableCollection<PortR
     {
         Title = hub.Title;
         Detail = hub.Hub.Detail();
-        Rate = hub.Hub.Rate() ?? "";
-        RateDetail = hub.Hub.RateDetail() ?? "";
+        upstream = hub.Hub.Upstream();
+        UpstreamDetail = hub.Hub.UpstreamDetail() ?? "";
         PoolText = hub.Hub.PoolText() ?? "";
         Notice = hub.Hub.Notice ?? "";
         UpdateVisibility = hub.Hub.Update?.Required == true ? Visibility.Visible : Visibility.Collapsed;

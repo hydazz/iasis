@@ -2096,6 +2096,18 @@ mod tests {
         assert_eq!(row.device.as_deref(), Some("iPad (10th generation)"));
         assert_eq!(row.ecid.as_deref(), Some("000000000000002a"));
         assert_eq!(row.mode, Some(AppleMode::Booted));
+        assert_eq!(
+            (row.link, row.link_mbps),
+            (Some(iasis_api::UsbLink::Usb2), Some(480))
+        );
+        // The host's speed must agree with the generation the hub reports.
+        status.ports[0].link = Some(iasis_protocol::Link::Usb3);
+        let superspeed = sample(&mut status, &usb, &models);
+        assert_eq!(
+            (superspeed.link, superspeed.link_mbps),
+            (Some(iasis_api::UsbLink::Usb3), None)
+        );
+        status.ports[0].link = None;
 
         usb.ports[0].devices.clear();
         let gap = render(&status, &usb, &models);
