@@ -123,8 +123,10 @@ pub struct PortDemand {
     pub active: Option<Contract>,
     /// Reserved from Request acceptance until PS_RDY completes.
     pub pending: Option<Contract>,
-    /// Reserve the most expensive advertised profile as soon as the list goes on the wire.
+    /// The most expensive profile the sink may have received.
     pub advertised_mw: u32,
+    /// An offer being sent. Fund it before it reaches the sink.
+    pub offering_mw: u32,
     pub demand: DemandState,
     /// Protect the active restore contract and reject any higher request the grant cannot
     /// fund.
@@ -162,6 +164,15 @@ impl PortDemand {
     /// A restore can refuse an unfunded offer and reserve only its contract.
     /// A powered port holds at least the USB default, which its smallest offer needs.
     pub fn held_mw(self) -> u32 {
+        let committed = self.committed_mw();
+        if self.restoring {
+            committed
+        } else {
+            committed.max(self.offering_mw)
+        }
+    }
+
+    fn committed_mw(self) -> u32 {
         let advertised = if self.restoring {
             0
         } else {
@@ -171,9 +182,9 @@ impl PortDemand {
         self.contract_mw().max(advertised).max(start)
     }
 
-    /// Include the USB starting allowance on an admitted port that has yet to turn on.
+    /// Report commitments and funded starts. An offer in flight is provisional.
     pub fn allocated_mw(self, admitted: bool) -> u32 {
-        let committed = self.held_mw();
+        let committed = self.committed_mw();
         if self.attached && admitted {
             committed.max(Contract::USB_DEFAULT.cost_mw())
         } else {
@@ -248,8 +259,9 @@ pub fn allocate(pool_mw: u32, input_mv: u16, ports: [PortDemand; 5]) -> [Grant; 
             DemandState::Silent => start,
             _ => port_max,
         };
-        let usable = if port.restoring && port.advertised_mw > 0 {
-            port.advertised_mw
+        let offered = port.advertised_mw.max(port.offering_mw);
+        let usable = if port.restoring && offered > 0 {
+            offered
         } else {
             u32::MAX
         };
@@ -952,6 +964,31 @@ mod tests {
     }
 
     #[test]
+    fn an_offer_in_flight_is_funded_without_changing_reported_allocation() {
+        let current = contract(5000, 1500);
+        let offer = contract(20_000, 420).cost_mw();
+        let budget = current.cost_mw() + Contract::USB_DEFAULT.cost_mw();
+        let mut ports = [PortDemand::default(); 5];
+        ports[0] = silent(current);
+        ports[1] = sink();
+
+        ports[0].offering_mw = offer;
+        assert_eq!(ports[0].held_mw(), offer);
+        assert_eq!(ports[0].allocated_mw(true), current.cost_mw());
+        assert_eq!(allocate(budget, INPUT_MV, ports)[1], Grant::Waiting);
+
+        ports[0].advertised_mw = offer;
+        ports[0].offering_mw = 0;
+        assert_eq!(ports[0].allocated_mw(true), offer);
+        assert_eq!(allocate(budget, INPUT_MV, ports)[1], Grant::Waiting);
+        ports[0].advertised_mw = 0;
+        assert!(matches!(
+            allocate(budget, INPUT_MV, ports)[1],
+            Grant::Brick { .. }
+        ));
+    }
+
+    #[test]
     fn a_restore_drawing_less_than_the_usb_default_keeps_power_when_the_pool_shrinks() {
         let start = Contract::USB_DEFAULT.cost_mw();
         let peer = contract(20_000, 1000);
@@ -1452,6 +1489,7 @@ mod tests {
                     active: contracts[(phase + i) % 5],
                     pending: if i == 2 { contracts[4 - phase] } else { None },
                     advertised_mw: 0,
+                    offering_mw: 0,
                     demand: [
                         DemandState::Unknown,
                         DemandState::Satisfied(contract(9000, 2000)),

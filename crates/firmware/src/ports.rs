@@ -933,9 +933,12 @@ impl Port<'_> {
         }
     }
 
-    fn advertised_mw(&self) -> u32 {
-        let sending = self.offered.get().then(|| self.offers.get().cost_mw());
-        self.sent_mw.get().max(sending).unwrap_or(0)
+    fn offering_mw(&self) -> u32 {
+        if self.offered.get() {
+            self.offers.get().cost_mw()
+        } else {
+            0
+        }
     }
 
     fn current_offers(&self) -> Offers {
@@ -965,7 +968,9 @@ impl Port<'_> {
     fn publish(&self) {
         if self.status().restoring() {
             self.restore_hold.set(true);
-        } else if self.advertised_mw() <= self.shared.grant.get().budget_mw() {
+        } else if self.sent_mw.get().unwrap_or(0).max(self.offering_mw())
+            <= self.shared.grant.get().budget_mw()
+        {
             self.restore_hold.set(false);
         }
         self.shared.demand.set(self.demand());
@@ -982,7 +987,12 @@ impl Port<'_> {
             attached,
             active: on_brick.then(|| self.enforced.get()),
             pending: self.pending.get().filter(|_| on_brick).map(|(c, _)| c),
-            advertised_mw: if on_brick { self.advertised_mw() } else { 0 },
+            advertised_mw: if on_brick {
+                self.sent_mw.get().unwrap_or(0)
+            } else {
+                0
+            },
+            offering_mw: if on_brick { self.offering_mw() } else { 0 },
             demand: if on_brick && self.contract.get().is_some() {
                 self.sink.get().state()
             } else if self.unanswered.get() {
