@@ -80,13 +80,13 @@ private struct ProgressDetail: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
-            let minutes = finish.flatMap { RestoreEstimate(finish: $0).minutesRemaining(at: context.date) }
+            let about = finish.flatMap { TimeEstimate(finish: $0).about(at: context.date) }
             HStack(spacing: 0) {
                 if let caption {
                     Text(caption).lineLimit(1)
                 }
-                if let minutes {
-                    Text("\(caption == nil ? "" : " — ")\(minutes == 0 ? "Less than a minute" : "About \(minutes) min")")
+                if let about {
+                    Text("\(caption == nil ? "" : " — ")\(about)")
                         .fixedSize()
                 }
             }
@@ -97,17 +97,13 @@ private struct ProgressDetail: View {
     }
 }
 
-struct RestoreTimeRemaining: View {
-    let estimate: RestoreEstimate
+struct TimeRemaining: View {
+    let estimate: TimeEstimate
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
-            if let minutes = estimate.minutesRemaining(at: context.date) {
-                if minutes == 0 {
-                    Text("Less than a minute remaining")
-                } else {
-                    Text("About \(minutes) min remaining")
-                }
+            if let remaining = estimate.remaining(at: context.date) {
+                Text(remaining)
             }
         }
         .font(.callout)

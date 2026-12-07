@@ -793,6 +793,7 @@ impl Inner {
             build: firmware.build.clone(),
             bytes: firmware.bytes,
             done: 0,
+            estimated_completion_at: None,
         };
         self.lock().fetch = Some(fetch.clone());
         self.changes.changed();
@@ -803,11 +804,17 @@ impl Inner {
             firmware.bytes as f64 / 1e9
         );
         let mut reported = Instant::now();
-        let mut progress = |done| {
+        // A retry starts again from zero, so it starts a new average.
+        let mut since: Option<(Instant, u64)> = None;
+        let mut progress = |done: u64| {
             if reported.elapsed() < Duration::from_millis(250) {
                 return Ok(());
             }
             reported = Instant::now();
+            if since.is_none_or(|(_, from)| done < from) {
+                since = Some((reported, done));
+            }
+            let (start, from) = since.unwrap_or((reported, done));
             let mut state = self.lock();
             ensure!(
                 state.active_download(firmware).is_some(),
@@ -815,6 +822,11 @@ impl Inner {
             );
             state.fetch = Some(Fetch {
                 done,
+                estimated_completion_at: finish(
+                    start.elapsed(),
+                    done - from,
+                    firmware.bytes.saturating_sub(done),
+                ),
                 ..fetch.clone()
             });
             drop(state);
@@ -854,6 +866,16 @@ impl Inner {
         );
         Ok(Staged { part, id, ipsw })
     }
+}
+
+/// When a download moving `moved` bytes in `elapsed` will finish the `left` bytes at that rate.
+/// The first seconds include connection setup, so they don't give a rate.
+fn finish(elapsed: Duration, moved: u64, left: u64) -> Option<chrono::DateTime<chrono::Utc>> {
+    if elapsed < Duration::from_secs(3) || moved == 0 {
+        return None;
+    }
+    let seconds = left as f64 * elapsed.as_secs_f64() / moved as f64;
+    Some(chrono::Utc::now() + Duration::from_secs_f64(seconds))
 }
 
 struct Staged {
@@ -1419,7 +1441,7 @@ impl Store {
             .downloads
             .iter()
             .find(|download| *download.firmware == *firmware)
-            .with_context(|| format!("the image for {} was removed", device.name))?;
+            .with_context(|| format!("The image download for {} was cancelled", device.name))?;
         if let Some(error) = &download.error {
             bail!("{}: {error}", device.name);
         }
