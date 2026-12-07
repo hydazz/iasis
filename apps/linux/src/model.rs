@@ -636,11 +636,17 @@ pub fn whole_watts(milliwatts: u32) -> u32 {
     (milliwatts + 500) / 1000
 }
 
-pub fn link_title(link: UsbLink) -> &'static str {
-    match link {
+/// Such as "USB 3 (10 Gb/s)".
+pub fn link_title(link: UsbLink, mbps: Option<u16>) -> String {
+    let name = match link {
         UsbLink::Usb => "USB",
         UsbLink::Usb2 => "USB 2",
         UsbLink::Usb3 => "USB 3",
+    };
+    match mbps {
+        Some(mbps) if mbps >= 1000 => format!("{name} ({} Gb/s)", mbps / 1000),
+        Some(mbps) => format!("{name} ({mbps} Mb/s)"),
+        None => name.to_owned(),
     }
 }
 

@@ -204,15 +204,20 @@
                                             <TextBlock Text="{x:Bind Title, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}"
                                                        TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Detail, Mode=OneWay}" />
                                             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                                                <StackPanel Orientation="Horizontal" Spacing="4" Visibility="{x:Bind RateVisibility, Mode=OneWay}"
-                                                            ToolTipService.ToolTip="{x:Bind RateDetail, Mode=OneWay}"
-                                                            AutomationProperties.Name="{x:Bind RateDetail, Mode=OneWay}">
-                                                    <FontIcon Glyph="&#xECF0;" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                                    <TextBlock Text="{x:Bind Rate, Mode=OneWay}" Style="{StaticResource CaptionSecondary}" />
-                                                </StackPanel>
+                                                <Grid ToolTipService.ToolTip="{x:Bind UpstreamDetail, Mode=OneWay}"
+                                                      AutomationProperties.Name="{x:Bind UpstreamDetail, Mode=OneWay}">
+                                                    <FontIcon Glyph="&#xECF0;" FontSize="12" Visibility="{x:Bind Usb2Visibility, Mode=OneWay}"
+                                                              Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                    <FontIcon Glyph="&#xECF0;" FontSize="12" Visibility="{x:Bind Usb3Visibility, Mode=OneWay}"
+                                                              Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                                </Grid>
                                                 <StackPanel Orientation="Horizontal" Spacing="4" Visibility="{x:Bind PoolVisibility, Mode=OneWay}"
-                                                            ToolTipService.ToolTip="Power reserved for all ports, including conversion loss">
-                                                    <FontIcon Glyph="&#xE945;" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                            ToolTipService.ToolTip="Power reserved for all ports">
+                                                    <!-- Segoe Fluent Icons has no plug. This is apps/linux's tools.iasis-plug-symbolic. -->
+                                                    <Viewbox Width="12" Height="12">
+                                                        <Path Width="24" Height="24" Fill="{ThemeResource TextFillColorSecondaryBrush}"
+                                                              Data="M8 8V2.5A1 1 0 0 1 10 2.5V8ZM14 8V2.5A1 1 0 0 1 16 2.5V8ZM5 8A1 1 0 0 1 6 7H18A1 1 0 0 1 19 8V12A5 5 0 0 1 14 17H10A5 5 0 0 1 5 12ZM7 9V12A3 3 0 0 0 10 15H14A3 3 0 0 0 17 12V9ZM13 16V21.5A1 1 0 0 1 11 21.5V16Z" />
+                                                    </Viewbox>
                                                     <TextBlock Text="{x:Bind PoolText, Mode=OneWay}" Style="{StaticResource CaptionSecondary}" />
                                                 </StackPanel>
                                             </StackPanel>

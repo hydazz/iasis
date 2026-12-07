@@ -395,8 +395,10 @@ impl Inspector {
 
         self.port
             .set_subtitle(&format!("{} · {}", device.hub_title, port.number));
-        self.usb
-            .set_subtitle(port.link.map_or("None", model::link_title));
+        self.usb.set_subtitle(&port.link.map_or_else(
+            || "None".to_owned(),
+            |link| model::link_title(link, port.link_mbps),
+        ));
         self.power.set_subtitle(
             &port
                 .power
