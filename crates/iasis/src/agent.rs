@@ -209,7 +209,7 @@ type FirmwareUpdates = BTreeMap<u64, Vec<u64>>;
 fn available(updating: &FirmwareUpdates, serial: u64) -> Result<()> {
     ensure!(
         !updating.contains_key(&serial),
-        "Hub {serial:016x} is busy updating IasisOS"
+        "The hub is updating IasisOS"
     );
     Ok(())
 }
@@ -231,7 +231,7 @@ fn begin_update(
     }) || sample
         .as_ref()
         .is_some_and(|(status, _)| status.ports.iter().any(|p| p.operating()));
-    ensure!(!working, "Hub {serial:016x} is busy with device work");
+    ensure!(!working, "The hub is busy with device work");
     let ecids = sample
         .map(|(status, snapshot)| {
             Port::ALL
@@ -586,11 +586,21 @@ impl Agent {
             .get(&serial)
             .filter(|hub| hub.present.load(Ordering::Relaxed))
             .cloned()
-            .with_context(|| format!("hub {serial:016x} is not attached"))?;
+            .context("The hub isn't connected")?;
         let link = hub
             .link()
             .context("The agent is not connected to this hub")?;
         Ok((hub, link))
+    }
+
+    /// The name the apps show for the hub.
+    fn hub_name(&self, serial: &str) -> String {
+        self.hub(serial)
+            .ok()
+            .and_then(|(_, link)| link.status())
+            .map(|status| status.settings.name.as_str().to_owned())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| "Iasis".into())
     }
 
     fn reserve_command(&self, hub: &Attendance, port: Port) -> Result<CommandPort> {
@@ -709,10 +719,7 @@ impl Agent {
                 "The hub reconnected. Select the devices again."
             );
             let ecid = setup_target(&link, &target, &self.models)?;
-            ensure!(
-                !self.jobs.lock().unwrap().owns(ecid),
-                "Device {ecid:016x} is busy"
-            );
+            ensure!(!self.jobs.lock().unwrap().owns(ecid), "The device is busy");
             let mut slots = hub.work.ports.lock().unwrap();
             let slot = &mut slots[target.port.index()];
             slot.require_idle(target.port)?;
@@ -839,17 +846,14 @@ impl Agent {
                 .is_some_and(crate::topology::UsbDevice::is_host),
             "The computer running Iasis cannot be its own target"
         );
-        let run = {
+        // Identification holds the port like a command. It isn't an operation of its own: a
+        // failure returns to the client that asked to restore.
+        let _reserved = {
             let updating = self.updating.lock().unwrap();
             available(&updating, hub.work.hub)?;
-            let mut slots = hub.work.ports.lock().unwrap();
-            let slot = &mut slots[target.port.index()];
-            slot.require_idle(target.port)?;
+            hub.work.ports.lock().unwrap()[target.port.index()].require_idle(target.port)?;
             if let Some(ecid) = crate::host::observe(&snapshot, target.port).identity(None) {
-                ensure!(
-                    !self.jobs.lock().unwrap().owns(ecid),
-                    "Device {ecid:016x} is busy"
-                );
+                ensure!(!self.jobs.lock().unwrap().owns(ecid), "The device is busy");
                 ensure!(
                     target.ecid.is_none_or(|expected| expected == ecid),
                     "The selected device moved"
@@ -859,19 +863,13 @@ impl Agent {
                 }
                 target.ecid = Some(ecid);
             }
-            let run = Run::identification(hub.work.hub, target, self.changes.clone());
-            *slot = job::PortSlot::new(run.clone());
-            self.jobs.lock().unwrap().register(run.clone());
-            run
+            hub.work.reserve_command(target.port)?
         };
-        run.start();
+        let place = crate::logging::hub_port(hub.work.hub, target.port);
         let result = job::identify(self.job_host(), hub, target);
         match &result {
-            Ok(ecid) => {
-                run.identify(*ecid);
-                run.complete();
-            }
-            Err(e) => run.fail(e),
+            Ok(ecid) => log::info!("{place}: identified {ecid:016x} for restore"),
+            Err(error) => log::warn!("{place}: couldn't identify the device: {error:#}"),
         }
         result
     }
@@ -888,6 +886,8 @@ impl Agent {
                 ports.push((group, target));
             }
         }
+        let several_ports = ports.len() > 1;
+        let several_hubs = ports.iter().any(|(group, _)| group.hub != ports[0].0.hub);
         thread::scope(|scope| {
             let tasks: Vec<_> = ports
                 .into_iter()
@@ -901,9 +901,16 @@ impl Agent {
             for (group, port, task) in tasks {
                 match task.join().expect("identification worker") {
                     Ok(ecid) => found.push((group.hub.clone(), port, ecid)),
-                    Err(error) => {
-                        refused.push(format!("{} port {}: {error:#}", group.hub, port.number()))
+                    // Name the hub and port only when the selection needs them told apart.
+                    Err(error) if several_hubs => refused.push(format!(
+                        "{} port {}: {error:#}",
+                        self.hub_name(&group.hub),
+                        port.number()
+                    )),
+                    Err(error) if several_ports => {
+                        refused.push(format!("Port {}: {error:#}", port.number()))
                     }
+                    Err(error) => refused.push(format!("{error:#}")),
                 }
             }
             if !refused.is_empty() {
@@ -920,15 +927,18 @@ impl Agent {
             .identify_selection(selections)?
             .into_iter()
             .map(|(hub, port, ecid)| {
-                let offer = self
-                    .models
-                    .model(ecid)
-                    .and_then(|model| self.store.hardware_for(&model).ok())
+                let model = self.models.model(ecid);
+                let offer = model
+                    .as_ref()
+                    .and_then(|model| self.store.hardware_for(model).ok())
                     .map(|(chip, board)| self.store.offer(chip, board));
+                let device = model
+                    .and_then(|model| self.store.device_name(model.identifier(), model.hardware()));
                 Planned {
                     hub,
                     port: port.number(),
                     ecid: format!("{ecid:016x}"),
+                    device,
                     offer,
                 }
             })
@@ -999,7 +1009,7 @@ impl Agent {
             for ecid in targets.iter().filter_map(|t| t.ecid) {
                 ensure!(
                     !self.jobs.lock().unwrap().owns(ecid),
-                    "Device {ecid:016x} is busy"
+                    "A selected device is busy"
                 );
             }
         }
@@ -2046,13 +2056,15 @@ mod socket {
         let changes = Arc::new(Watch::default());
         let jobs = Mutex::new(Jobs::default());
         let models = Models::default();
-        let run = Run::identification(
+        let run = Run::restore(
             4,
             Target {
                 port: Port::ALL[2],
                 generation: 3,
                 ecid: None,
             },
+            Operation::Restore,
+            None,
             changes.clone(),
         );
         thread::scope(|scope| {
@@ -2248,12 +2260,7 @@ mod tests {
             slot.devices.push(device);
         }
         let mut slots = Port::ALL.map(|_| job::PortSlot::default());
-        let target = Target {
-            port: Port::ALL[0],
-            generation: 1,
-            ecid: None,
-        };
-        slots[0] = job::PortSlot::new(Run::identification(1, target, Arc::default()));
+        slots[0].command = true;
         status.ports[1].restore = Some(RestoreStatus {
             ecid: 2,
             phase: RestorePhase::Running,
@@ -2266,13 +2273,15 @@ mod tests {
     fn firmware_and_device_work_exclude_each_other_on_the_same_hub() {
         let hub = Attendance::new(3, Arc::default());
         let mut updating = FirmwareUpdates::default();
-        let run = Run::identification(
+        let run = Run::restore(
             3,
             Target {
                 port: Port::ALL[0],
                 generation: 2,
                 ecid: None,
             },
+            Operation::Restore,
+            None,
             Arc::default(),
         );
         hub.work.ports.lock().unwrap()[0] = job::PortSlot::new(run.clone());
@@ -2312,13 +2321,15 @@ mod tests {
     fn retained_results_are_bounded_and_active_jobs_survive_eviction() {
         let mut jobs = Jobs::default();
         let run = || {
-            Run::identification(
+            Run::restore(
                 1,
                 Target {
                     port: Port::ALL[0],
                     generation: 2,
                     ecid: Some(11),
                 },
+                Operation::Restore,
+                None,
                 Arc::default(),
             )
         };

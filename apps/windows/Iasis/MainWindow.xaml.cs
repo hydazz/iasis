@@ -146,14 +146,11 @@ public sealed partial class MainWindow : Window
         planning = true;
         var planned = await model.Plan(hubs);
         planning = false;
-        if (planned is null)
+        if (planned is not { Count: > 0 })
         {
             return;
         }
-        var name = planned.Count > 0
-            ? model.State?.Devices().FirstOrDefault(device => device.Port.Ecid == planned[0].Ecid)?.ShortName
-            : null;
-        var confirmation = new RestoreConfirmation(planned, name);
+        var confirmation = new RestoreConfirmation(planned);
         var choices = confirmation.Choices;
         prompting = true;
         var answer = await Dialogs.Show(new ContentDialog
@@ -162,7 +159,7 @@ public sealed partial class MainWindow : Window
             Content = Message(confirmation.Message),
             PrimaryButtonText = choices.Count > 0 ? choices[0].Title : "",
             SecondaryButtonText = choices.Count > 1 ? choices[1].Title : "",
-            CloseButtonText = choices.Count == 0 ? "OK" : "Cancel",
+            CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Close,
             PrimaryButtonStyle = Theme.Style("WrappingDialogButton"),
             SecondaryButtonStyle = Theme.Style("WrappingDialogButton"),

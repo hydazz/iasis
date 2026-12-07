@@ -572,7 +572,7 @@
         "ecid": "00100000a5150007",
         "steps": [
           {
-            "kind": "identify",
+            "kind": "revive",
             "state": "active"
           }
         ]
