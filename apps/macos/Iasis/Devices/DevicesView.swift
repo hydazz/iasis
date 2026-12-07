@@ -198,15 +198,17 @@ private struct HubHeader: View {
                     }
                 }
                 if let speed = group.hub.upstreamMbps {
-                    let rate = speed >= 1000 ? "\(speed / 1000) Gbit/s" : "\(speed) Mbit/s"
-                    let detail = "Host USB \(speed >= 5000 ? "3" : "2") connection at \(rate)"
-                    Label(rate, systemImage: "cable.connector")
+                    let link: AgentState.USBLink = speed >= 5000 ? .usb3 : .usb2
+                    let detail = "Connected at \(link.title(mbps: speed))"
+                    Image(systemName: "cable.connector")
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(Color.secondary, link == .usb3 ? Color.accentColor : Color.secondary)
                         .help(detail)
                         .accessibilityLabel(detail)
                 }
                 if let pool = group.hub.pool {
-                    Label("\(wholeWatts(pool.allocatedMw)) W of \(wholeWatts(pool.budgetMw)) W", systemImage: "powerplug.portrait")
-                        .help("Power reserved for all ports, including conversion loss")
+                    Label("\(wholeWatts(pool.allocatedMw)) / \(wholeWatts(pool.budgetMw)) W", systemImage: "powerplug.portrait")
+                        .help("Power reserved for all ports")
                 }
             }
             .labelStyle(.titleAndIcon)

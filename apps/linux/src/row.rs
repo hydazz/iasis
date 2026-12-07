@@ -255,6 +255,7 @@ pub fn set_class(widget: &impl IsA<gtk::Widget>, class: &str, on: bool) {
 pub const SHARING_ICON: &str = "network-wired-symbolic";
 pub const LINK_ICON: &str = "tools.iasis-usb-symbolic";
 pub const POWER_ICON: &str = "tools.iasis-zap-symbolic";
+pub const PLUG_ICON: &str = "tools.iasis-plug-symbolic";
 pub const WARNING_ICON: &str = "dialog-warning-symbolic";
 
 pub struct PortRow {
@@ -372,7 +373,11 @@ impl PortRow {
             }
         }
         self.link.set_icon_name(port.link.map(|_| LINK_ICON));
-        self.link.set_tooltip_text(port.link.map(model::link_title));
+        self.link.set_tooltip_text(
+            port.link
+                .map(|link| model::link_title(link, port.link_mbps))
+                .as_deref(),
+        );
         self.link
             .set_css_classes(if port.link == Some(UsbLink::Usb3) {
                 &["accent"]
@@ -440,27 +445,30 @@ pub fn hub_header(hub: &HubDevices, sharing: Option<&Sharing>) -> gtk::Box {
         }
     }
     if let Some(speed) = hub.hub.upstream_mbps {
-        let rate = if speed >= 1000 {
-            format!("{} Gbit/s", speed / 1000)
+        let link = if speed >= 5000 {
+            UsbLink::Usb3
         } else {
-            format!("{speed} Mbit/s")
+            UsbLink::Usb2
         };
-        let generation = if speed >= 5000 { "3" } else { "2" };
-        caption(
+        let item = caption(
             LINK_ICON,
-            Some(&rate),
-            &format!("Host USB {generation} connection at {rate}"),
+            None,
+            &format!("Connected at {}", model::link_title(link, Some(speed))),
         );
+        if link == UsbLink::Usb3 {
+            item.remove_css_class("dimmed");
+            item.add_css_class("accent");
+        }
     }
     if let Some(pool) = hub.hub.pool {
         caption(
-            POWER_ICON,
+            PLUG_ICON,
             Some(&format!(
-                "{} W of {} W",
+                "{} / {} W",
                 model::whole_watts(pool.allocated_mw),
                 model::whole_watts(pool.budget_mw)
             )),
-            "Power reserved for all ports, including conversion loss",
+            "Power reserved for all ports",
         );
     }
     header

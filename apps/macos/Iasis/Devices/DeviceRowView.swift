@@ -75,11 +75,12 @@ private struct ConnectionMarks: View {
             }
             MarkPlace {
                 if let link = device.port.link {
+                    let title = link.title(mbps: device.port.linkMbps)
                     Image(systemName: "cable.connector")
                         .symbolRenderingMode(.palette)
                         .foregroundStyle(Color.secondary, link == .usb3 ? Color.accentColor : Color.secondary)
-                        .help(link.title)
-                        .accessibilityLabel(link.title)
+                        .help(title)
+                        .accessibilityLabel(title)
                 }
             }
             MarkPlace {
