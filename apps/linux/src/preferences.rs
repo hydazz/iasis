@@ -1259,7 +1259,7 @@ impl ImageRow {
 
     fn show(&self, image: &Image, fetch: Option<&Fetch>) {
         let mut subtitle = format!(
-            "{} · {} · {}",
+            "{} ({}) · {}",
             model::image_title(&image.os, &image.version),
             image.build,
             model::byte_count(image.bytes)
