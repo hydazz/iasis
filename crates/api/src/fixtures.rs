@@ -310,7 +310,7 @@ fn state() -> State {
             JobRecord {
                 id: 2, hub: "a0000000a5150010".into(), port: Port::ALL[2],
                 device: None, serial: None,
-                run: run(vec![step(StepKind::Identify, StepState::Active)]),
+                run: run(vec![step(StepKind::Revive, StepState::Active)]),
             },
         ],
         images: Images {
@@ -516,6 +516,7 @@ fn replies() -> Vec<Reply> {
                 ecid: "00020000a5150009".into(),
                 hub: "80000000a515000f".into(),
                 port: 2,
+                device: Some("MacBook Air (13-inch, M5)".into()),
                 offer: Some(Offer {
                     latest: Some(release()),
                     held: Some(Release {
@@ -530,6 +531,7 @@ fn replies() -> Vec<Reply> {
                 ecid: "00100000a5150007".into(),
                 hub: "80000000a515000f".into(),
                 port: 3,
+                device: None,
                 offer: None,
             },
         ]),

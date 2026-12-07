@@ -67,8 +67,7 @@ impl Device {
     }
 
     pub fn short_name(&self) -> String {
-        let name = self.name();
-        name.split(" (").next().unwrap_or(&name).to_owned()
+        short_name(&self.name()).to_owned()
     }
 
     /// The device-kind icon, for a port the agent has named.
@@ -491,7 +490,6 @@ pub struct Choice {
 
 pub struct RestoreConfirmation {
     pub planned: Vec<Planned>,
-    pub device_name: Option<String>,
 }
 
 impl RestoreConfirmation {
@@ -507,30 +505,23 @@ impl RestoreConfirmation {
         }
     }
 
+    /// Names the model only when one device is planned.
     pub fn title(&self) -> String {
-        let Some(first) = self.planned.first() else {
-            return "No Devices Identified".into();
-        };
-        let subject = if self.planned.len() == 1 {
-            format!("“{}”", self.device_name.as_deref().unwrap_or(&first.ecid))
-        } else {
-            format!("{} devices", self.planned.len())
+        let subject = match self.planned.as_slice() {
+            [one] => one.device.as_deref().map_or_else(
+                || "this device".into(),
+                |name| format!("“{}”", short_name(name)),
+            ),
+            planned => format!("{} devices", planned.len()),
         };
         format!("Restore {subject} to factory settings?")
     }
 
     pub fn message(&self) -> &'static str {
-        if self.planned.is_empty() {
-            "Check the devices and their connections, then try again."
-        } else {
-            "This erases all data and can't be undone."
-        }
+        "This erases all data and can't be undone."
     }
 
     pub fn choices(&self) -> Vec<Choice> {
-        if self.planned.is_empty() {
-            return Vec::new();
-        }
         if !self
             .planned
             .iter()
@@ -552,6 +543,11 @@ impl RestoreConfirmation {
             },
         ]
     }
+}
+
+/// A model name without its qualifier, such as `MacBook Air` for `MacBook Air (13-inch, M5)`.
+pub fn short_name(name: &str) -> &str {
+    name.split(" (").next().unwrap_or(name)
 }
 
 /// The latest signed release when the store holds an older one.
@@ -759,7 +755,6 @@ pub fn activity_caption(progress: &Progress) -> Option<String> {
 
 pub fn kind_title(kind: StepKind) -> &'static str {
     match kind {
-        StepKind::Identify => "Identify Device",
         StepKind::Restore => "Restore",
         StepKind::Revive => "Revive",
         StepKind::SetRegion => "Set Region",
@@ -770,7 +765,6 @@ pub fn kind_title(kind: StepKind) -> &'static str {
 
 fn kind_active_title(kind: StepKind) -> &'static str {
     match kind {
-        StepKind::Identify => "Identifying Device",
         StepKind::Restore => "Restoring",
         StepKind::Revive => "Reviving",
         StepKind::SetRegion => "Setting Language and Region",
@@ -781,7 +775,6 @@ fn kind_active_title(kind: StepKind) -> &'static str {
 
 fn kind_completed_title(kind: StepKind) -> &'static str {
     match kind {
-        StepKind::Identify => "Device Identified",
         StepKind::Restore => "Restore Complete",
         StepKind::Revive => "Revive Complete",
         StepKind::SetRegion => "Language and Region Set",
@@ -1450,6 +1443,7 @@ mod tests {
             ecid: ecid.into(),
             hub: "a0000000a5150010".into(),
             port,
+            device: None,
             offer: Some(offer),
         };
         let mut plan = vec![
@@ -1463,12 +1457,11 @@ mod tests {
                 },
             ),
         ];
-        let confirm = |planned: &[Planned], name: Option<&str>| RestoreConfirmation {
+        let confirm = |planned: &[Planned]| RestoreConfirmation {
             planned: planned.to_vec(),
-            device_name: name.map(Into::into),
         };
         let latest_flags = |planned: &[Planned]| -> Vec<bool> {
-            confirm(planned, None)
+            confirm(planned)
                 .choices()
                 .iter()
                 .map(|choice| choice.latest)
@@ -1483,7 +1476,6 @@ mod tests {
             ..Offer::default()
         });
         assert_eq!(latest_flags(&plan), [false]);
-        assert!(latest_flags(&[]).is_empty());
 
         // The build breaks a tie between equal versions, numerically.
         assert!(
@@ -1496,14 +1488,19 @@ mod tests {
         assert!(newer(&offer(&older, &newest)).is_none());
 
         assert_eq!(
-            confirm(&plan, None).request(true),
+            confirm(&plan).request(true),
             Request::Restore {
                 ecids: vec!["00100000a5150007".into(), "00020000a5150009".into()],
                 latest: true,
                 options: RestoreOptions::default(),
             }
         );
-        let one = confirm(&plan[..1], Some("MacBook Air"));
+        assert_eq!(
+            confirm(&plan[..1]).title(),
+            "Restore this device to factory settings?"
+        );
+        plan[0].device = Some("MacBook Air (13-inch, M5)".into());
+        let one = confirm(&plan[..1]);
         assert_eq!(
             one.request(false),
             Request::Restore {
@@ -1512,8 +1509,11 @@ mod tests {
                 options: RestoreOptions::default(),
             }
         );
-        assert!(one.title().contains("MacBook Air"));
-        assert!(confirm(&plan, None).title().contains('2'));
+        assert_eq!(one.title(), "Restore “MacBook Air” to factory settings?");
+        assert_eq!(
+            confirm(&plan).title(),
+            "Restore 2 devices to factory settings?"
+        );
     }
 
     #[test]

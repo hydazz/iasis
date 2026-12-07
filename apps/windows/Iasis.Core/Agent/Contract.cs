@@ -194,7 +194,8 @@ public sealed class RestoreSettings
 
 public sealed record SetupOptions(string Language, string Locale, bool Enroll);
 
-public sealed record Planned(string Ecid, string Hub, int Port, Offer? Offer = null);
+/// Device is the model's catalog name, absent when the catalog doesn't list the model.
+public sealed record Planned(string Ecid, string Hub, int Port, string? Device = null, Offer? Offer = null);
 
 public sealed record Offer(Release? Latest = null, Release? Held = null, string? Problem = null);
 
@@ -277,7 +278,7 @@ public enum Operation { Restore, Revive }
 public enum RestorePhase { Preparing, Running, Reported, Unconfirmed, Failed }
 
 [JsonConverter(typeof(SnakeCaseEnum<StepKind>))]
-public enum StepKind { Identify, Restore, Revive, SetRegion, Activate, RequestEnrollment }
+public enum StepKind { Restore, Revive, SetRegion, Activate, RequestEnrollment }
 
 [JsonConverter(typeof(SnakeCaseEnum<StepState>))]
 public enum StepState { Pending, NotStarted, Active, Complete, Failed, Unconfirmed, OnDevice, Skipped }
