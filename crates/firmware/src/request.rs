@@ -32,6 +32,15 @@ pub enum Tx {
 }
 
 impl Tx {
+    pub fn offer_reservation(self, previous: Option<u32>, proposed: u32) -> Option<u32> {
+        match self {
+            Self::Sent => Some(proposed),
+            // A sink that answered an earlier offer may have seen the new list.
+            Self::Unanswered => previous.map(|mw| mw.max(proposed)),
+            Self::Collision | Self::NotSent => previous,
+        }
+    }
+
     pub fn text(self) -> &'static str {
         match self {
             Self::Sent => "GoodCRC received",
@@ -327,4 +336,21 @@ mod tests {
         tracker.update(&port, 1001);
         assert!(tracker.request().is_some());
     }
+}
+#[test]
+fn an_unanswered_offer_to_an_established_sink_stays_funded() {
+    let no_charging = Tx::Sent.offer_reservation(None, 0);
+    assert_eq!(no_charging, Some(0));
+    let uncertain = Tx::Unanswered.offer_reservation(no_charging, 16_740);
+    assert_eq!(uncertain, Some(16_740));
+    assert_eq!(
+        Tx::Unanswered.offer_reservation(uncertain, 4_720),
+        uncertain
+    );
+    assert_eq!(
+        Tx::Collision.offer_reservation(uncertain, 20_000),
+        uncertain
+    );
+    assert_eq!(Tx::Sent.offer_reservation(uncertain, 4_720), Some(4_720));
+    assert_eq!(Tx::Unanswered.offer_reservation(None, 16_740), None);
 }
