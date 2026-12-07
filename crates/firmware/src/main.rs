@@ -385,6 +385,7 @@ async fn main(_spawner: Spawner) {
         // The last values logged.
         let (mut inputs_logged, mut pd_status_logged) = (None, None);
         let mut pdos_logged = [0; 7];
+        let mut input_attempt = power::InputAttempt::default();
         loop {
             if update.get() {
                 log!(Info, "entering the bootloader for an update");
@@ -422,7 +423,7 @@ async fn main(_spawner: Spawner) {
             next.ports = ports.statuses();
             next.side_power_enabled = board.controls.side_power_enabled();
             if Instant::now().as_millis() >= metadata_due {
-                board.sample(&mut next).await;
+                board.sample(&mut next, input_attempt).await;
                 metadata_due = Instant::now().as_millis() + 50;
             }
             let inputs = board.inputs;
@@ -450,7 +451,9 @@ async fn main(_spawner: Spawner) {
                 || board.outputs.is_err()
                 || next.bus_mv.is_none()
                 || power::brick_overvoltage(next.bus_mv);
-            let sources = power::sources(&next, isolated, qualified_mw, admission, blocked);
+            let previous_attempt = input_attempt;
+            let sources =
+                input_attempt.sources(&next, isolated, inputs, qualified_mw, admission, blocked);
             let input_mv = qualified_mv.unwrap_or(0) as u16;
             let demands = ports.demands();
             let mut allocation = power::allocate(
@@ -519,6 +522,7 @@ async fn main(_spawner: Spawner) {
             );
             let pd_status = board.brick.pd_status;
             let asked = board.brick.asked.take();
+            let input_isolated = board.controls.shift & outputs::PD_INPUT_OFF != 0;
             drop(guard);
             // Format entries once the bus is free.
             if inputs != inputs_logged {
@@ -542,6 +546,19 @@ async fn main(_spawner: Spawner) {
             if let Some((selector, mv)) = asked {
                 let volts = Milli(mv);
                 log!(Info, "CH224Q request {selector:#04x}, input {volts} V");
+            }
+            if input_attempt != previous_attempt
+                || input_isolated != isolated
+                || next.supply != published.supply
+            {
+                log!(
+                    Info,
+                    "input {input_attempt:?}: bus {:?} mV, pins {:02x?}, qualified {qualified_mw:?} mW, admission {admission:?} mW, isolated {input_isolated}, host {} mA, limit fault {}",
+                    next.bus_mv,
+                    inputs.map(|pins| pins.0),
+                    next.host_allowance_ma,
+                    next.host_limiter_fault,
+                );
             }
             if (next.supply, next.host_limit_ma) != (published.supply, published.host_limit_ma) {
                 log!(
