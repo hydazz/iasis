@@ -348,10 +348,12 @@ struct DeviceTests {
         confirmation = RestoreConfirmation(planned: planned)
         #expect(confirmation.choices.map(\.latest) == [false])
         #expect(confirmation.ecids == ["00100000a5150007", "00020000a5150009"])
-        let partial = RestoreConfirmation(planned: [planned[0]], deviceName: "MacBook Air")
-        #expect(partial.title == "Restore “MacBook Air” to factory settings?")
-        #expect(partial.ecids == ["00100000a5150007"])
-        #expect(RestoreConfirmation(planned: []).choices.isEmpty)
+        #expect(confirmation.title == "Restore 2 devices to factory settings?")
+        planned[0].device = "MacBook Air (13-inch, M5)"
+        let one = RestoreConfirmation(planned: [planned[0]])
+        #expect(one.title == "Restore “MacBook Air” to factory settings?")
+        #expect(one.ecids == ["00100000a5150007"])
+        #expect(RestoreConfirmation(planned: [planned[1]]).title == "Restore this device to factory settings?")
     }
 
     @Test func actionsRequireEverySelectedDevice() throws {

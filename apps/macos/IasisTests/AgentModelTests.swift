@@ -113,7 +113,7 @@ struct AgentModelTests {
         if flashingHub {
             state.updatingHubs = [serial]
         } else {
-            state.jobs = [.init(id: 1, hub: serial, port: 2, run: .init(steps: [.init(kind: .identify, state: .active)]))]
+            state.jobs = [.init(id: 1, hub: serial, port: 2, run: .init(steps: [.init(kind: .restore, state: .active)]))]
         }
         let agent = FakeAgent(reports: [state])
         let model = AgentModel(agent: agent)
