@@ -1,23 +1,28 @@
 import AppKit
+import Observation
 import OSLog
 import Sparkle
 import SwiftUI
 
+@Observable
 final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
+    private(set) var isBackgroundLogin = false
+    @ObservationIgnored
     private(set) lazy var updates = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: self, userDriverDelegate: nil)
+    @ObservationIgnored
     private var openWindow: OpenWindowAction?
+    @ObservationIgnored
     private weak var model: AgentModel?
-    private var showDevicesOnActivation = false
+    @ObservationIgnored
     private var statusMenu: StatusMenu?
-    private var observers: [any NSObjectProtocol] = []
 
     func installStatusMenu(browser: DeviceBrowser, openWindow: OpenWindowAction, openSettings: OpenSettingsAction) {
         self.openWindow = openWindow
         guard statusMenu == nil else { return }
         model = browser.model
-        statusMenu = StatusMenu(browser: browser, showDevices: showDevices) {
+        statusMenu = StatusMenu(browser: browser, showDevices: Self.showDevices) {
             openSettings()
-            NSApp.activate()
+            Self.activatePresentedWindow()
         }
     }
 
@@ -39,40 +44,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         return alert.runModal() == .alertSecondButtonReturn
     }
 
-    private func showDevices() {
-        if NSApp.isActive || !Self.hasOpenWindow {
-            openWindow?(id: DevicesView.windowID)
-        } else {
-            showDevicesOnActivation = true
+    private static func showDevices() {
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { _, error in
+            if let error {
+                Log.application.error("Couldn't open Iasis. \(error.localizedDescription, privacy: .public)")
+            }
         }
+    }
+
+    private static func activatePresentedWindow() {
+        // Apply the window's Dock policy before asking for focus.
+        NSApp.updateWindows()
         NSApp.activate()
     }
 
     func applicationDidBecomeActive(_: Notification) {
         model?.refreshSharingApproval()
-        guard showDevicesOnActivation else { return }
-        showDevicesOnActivation = false
-        openWindow?(id: DevicesView.windowID)
     }
 
     func applicationDidFinishLaunching(_: Notification) {
-        updates.startUpdater()
+        let event = NSAppleEventManager.shared().currentAppleEvent
+        if event?.eventID == kAEOpenApplication,
+           event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+        {
+            isBackgroundLogin = true
+            // AppKit may already have restored windows before delivering the launch event.
+            NSApp.hide(nil)
+        } else {
+            Self.showDevices()
+        }
 
         // Session restoration would bypass the Open at Login setting.
         NSApp.disableRelaunchOnLogin()
-        for name in [NSWindow.didBecomeKeyNotification, NSWindow.willCloseNotification] {
-            observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
-                // AppKit still counts the window as visible during willClose.
-                Task { @MainActor in Self.followWindows() }
-            })
-        }
-        // Only the launch event distinguishes a login item from a manual launch.
-        let event = NSAppleEventManager.shared().currentAppleEvent
-        if event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue != keyAELaunchedAsLogInItem {
-            openWindow?(id: DevicesView.windowID)
-        }
-        // The first window can open before the app becomes active.
-        Task { Self.followWindows() }
+        updates.startUpdater()
         let agent = BundledHelper.agent
         if agent.isBundled {
             Task {
@@ -90,25 +96,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
     }
 
     func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool {
-        guard !Self.hasOpenWindow else { return true }
         openWindow?(id: DevicesView.windowID)
-        NSApp.activate()
+        Self.activatePresentedWindow()
         return false
     }
 
-    private static var hasOpenWindow: Bool {
-        NSApp.windows.contains { ($0.isVisible || $0.isMiniaturized) && $0.styleMask.contains(.titled) }
-    }
-
-    private static func followWindows() {
-        let open = hasOpenWindow
-        let policy: NSApplication.ActivationPolicy = open ? .regular : .accessory
-        guard NSApp.activationPolicy() != policy else { return }
-        NSApp.setActivationPolicy(policy)
-        if open {
-            NSApp.activate()
-        } else {
-            NSApp.deactivate()
+    func applicationDidUpdate(_: Notification) {
+        // Hiding the app orders its windows out without closing them.
+        guard !NSApp.isHidden else { return }
+        let hasOpenWindow = NSApp.windows.contains { window in
+            window.isMiniaturized || (window.isVisible && window.canBecomeMain)
+        }
+        let policy: NSApplication.ActivationPolicy = hasOpenWindow ? .regular : .accessory
+        if NSApp.activationPolicy() != policy {
+            NSApp.setActivationPolicy(policy)
         }
     }
 }
