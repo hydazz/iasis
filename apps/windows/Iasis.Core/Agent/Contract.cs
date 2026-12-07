@@ -78,6 +78,8 @@ public sealed class Port
     public Light Light { get; set; } = new(Hue.Off, false, false);
     public Hint? Hint { get; set; }
     public UsbLink? Link { get; set; }
+    /// The link's signalling rate, when the host enumerated the device on it.
+    public int? LinkMbps { get; set; }
     public PortPower? Power { get; set; }
     public uint AllocatedMw { get; set; }
     public string? Fault { get; set; }
