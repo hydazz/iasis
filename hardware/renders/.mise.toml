@@ -1,5 +1,5 @@
 [tools]
-blender = "5.3.0"
+blender = "5.3.1"
 
 [tasks.assets]
 description = "Export the geometry and screen that renders.blend loads"
