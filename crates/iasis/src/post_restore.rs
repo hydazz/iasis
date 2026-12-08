@@ -80,6 +80,15 @@ struct Session {
     client: sys::lockdownd_client_t,
 }
 
+impl From<&restorekit::recovery::PairedSession<'_>> for Session {
+    fn from(paired: &restorekit::recovery::PairedSession<'_>) -> Self {
+        Self {
+            device: paired.idevice_ptr().cast(),
+            client: paired.lockdown_ptr().cast(),
+        }
+    }
+}
+
 struct Plist(sys::plist_t);
 
 impl Drop for Plist {
@@ -346,8 +355,8 @@ impl Trusted {
 /// Use the existing pairing so a background read never prompts the user to trust the host. Keep
 /// what's `known` of this attachment when the device doesn't answer.
 pub(crate) fn read(udid: &str, known: &Trusted) -> Option<Trusted> {
-    restorekit::recovery::with_existing_session(udid, |device, client| {
-        let session = Session { device, client };
+    restorekit::recovery::with_existing_session(udid, |paired| {
+        let session = Session::from(paired);
         let text = |key: &CStr| session.get(None, Some(key)).ok()?.string();
         let system = text(c"ProductType")
             .and_then(|kind| crate::images::system(&kind))
@@ -430,8 +439,8 @@ pub(crate) fn advance(
     );
     let supervisor = supervision.supervisor()?;
     device
-        .with_paired_session(supervisor.as_deref(), |device, client| {
-            advance_session(&Session { device, client }, run, done)
+        .with_paired_session(supervisor.as_deref(), |paired| {
+            advance_session(&Session::from(paired), run, done)
         })
         .map_err(|error| match error {
             restorekit::Error::DeviceLocked => {
