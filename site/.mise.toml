@@ -3,7 +3,7 @@
   "linux/x64",
   "macos/arm64",
 ] }
-pnpm = { version = "12.23.0", os = ["linux", "macos"] }
+pnpm = { version = "12.28.0", os = ["linux", "macos"] }
 
 [tasks.deps]
 run = "pnpm install --frozen-lockfile"
