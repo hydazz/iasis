@@ -4,7 +4,7 @@
   "macos/arm64",
 ] }
 pnpm = { version = "12.28.0", os = ["linux", "macos"] }
-resvg = { version = "0.48.1", os = ["linux/x64", "macos/arm64"] }
+resvg = { version = "0.51.0", os = ["linux/x64", "macos/arm64"] }
 
 [tasks.deps]
 run = "pnpm install --frozen-lockfile"
