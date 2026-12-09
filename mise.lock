@@ -62,6 +62,25 @@ checksum_source = "mise-versions"
 url = "https://github.com/raspberrypi/pico-sdk-tools/releases/download/v2.3.1-0/picotool-2.3.1-x64-win.zip"
 url_api = "https://api.github.com/repos/raspberrypi/pico-sdk-tools/releases/assets/546026947"
 
+[[tools."github:zeux/meshoptimizer"]]
+version = "1.3"
+backend = "github:zeux/meshoptimizer"
+specifiers = ["1.3"]
+
+[tools."github:zeux/meshoptimizer".options]
+matching = "gltfpack"
+
+[tools."github:zeux/meshoptimizer"."platforms.linux-x64"]
+checksum = "sha256:0666d9dc40d60fe5b9a45f3fc24f8e6ca87112974bd5de9ca57152aa13d06017"
+checksum_source = "mise-versions"
+url = "https://github.com/zeux/meshoptimizer/releases/download/v1.3/gltfpack-ubuntu.zip"
+url_api = "https://api.github.com/repos/zeux/meshoptimizer/releases/assets/588650967"
+
+[tools."github:zeux/meshoptimizer"."platforms.macos-arm64"]
+checksum = "sha256:1002fe6a437aa005eca541502c27b8d2b184f91f4ad0c6d282e3614a1e35e75a"
+url = "https://github.com/zeux/meshoptimizer/releases/download/v1.3/gltfpack-macos.zip"
+url_api = "https://api.github.com/repos/zeux/meshoptimizer/releases/assets/588650923"
+
 [[tools.jactionlint]]
 version = "2.7.1"
 backend = "packslip:github.com/jdx/jactionlint"
@@ -152,6 +171,29 @@ checksum = "sha256:07d4e286e31dd79164df39097e0b59f533c94badbe18158464a455ea88a16
 checksum_source = "mise-versions"
 url = "https://github.com/peripheryapp/periphery/releases/download/3.8.0/periphery-3.8.0.zip"
 url_api = "https://api.github.com/repos/peripheryapp/periphery/releases/assets/489291944"
+
+[[tools.pnpm]]
+version = "12.28.0"
+backend = "aqua:pnpm/pnpm"
+specifiers = ["12.28.0"]
+
+[tools.pnpm."platforms.linux-arm64"]
+checksum = "sha256:ba1f5acb84b931e38fc5271251f8e0664081e2fa2ca4de36dd64063e155d4491"
+url = "https://github.com/pnpm/pnpm/releases/download/v12.28.0/pnpm-linux-arm64.tar.gz"
+url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/847341900"
+provenance = "github-attestations"
+
+[tools.pnpm."platforms.linux-x64"]
+checksum = "sha256:1ff4db79e0b3d029189e7c1ae8e23e7de1ea0136f180e7e87fcbb283af1e0ee4"
+url = "https://github.com/pnpm/pnpm/releases/download/v12.28.0/pnpm-linux-x64.tar.gz"
+url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/847341906"
+provenance = "github-attestations"
+
+[tools.pnpm."platforms.macos-arm64"]
+checksum = "sha256:225ea13d30ad851f9a73ef71afb5b99e23516d6ec53ba53f1766d370ef0f3e1c"
+url = "https://github.com/pnpm/pnpm/releases/download/v12.28.0/pnpm-darwin-arm64.tar.gz"
+url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/847341901"
+provenance = "github-attestations"
 
 [[tools.python]]
 version = "3.14.10"
