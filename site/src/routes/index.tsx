@@ -40,10 +40,7 @@ function Overview() {
           />
         }
       >
-        <Lead>
-          Iasis was built to take the manual work out of erasing, updating and deploying Apple
-          devices, but there's no reason to stop there.
-        </Lead>
+        <Lead>{siteSettings.description}</Lead>
         <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
           <ShimmerButton render={<Link to="/waitlist" />}>
             Join Waitlist <ArrowRight data-icon="inline-end" />
