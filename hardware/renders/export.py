@@ -58,8 +58,8 @@ def write_ply(name: str, points: list[Vector], lines: list[tuple[int, int]] | No
 
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
-    # The pictures show the two-colour FDM print.
-    a = case.assemble(case.mainboard_layout(), case.FDM)
+    # The pictures show the resin print.
+    a = case.assemble(case.mainboard_layout(), case.RESIN)
     lay, hub, plain = a.lay, a.lids["oled"], a.lids["plain"]
     assert hub.module is not None
     width, depth, thickness = case.OLED.pcb
@@ -71,14 +71,12 @@ def main() -> None:
     shapes: dict[str, Shape] = {
         "button": a.cap,
         "hub": Compound([a.base, hub.part]),
-        "hub-lettering": hub.markings,
         **screen(lay),
         "tray": a.base,
         "display-lid": hub.part,
         "display-pcb": module_pcb,
         "mainboard": lay.board.body,
         "lid": plain.part,
-        "lid-lettering": plain.markings,
     }
     for name, shape in shapes.items():
         export_stl(shape, OUT / f"{name}.stl", tolerance=0.01, angular_tolerance=0.1)
