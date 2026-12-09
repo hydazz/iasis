@@ -5,7 +5,7 @@ import { SiteHeader } from "@/components/site-header";
 
 function PublicLayout({ children }: { children: ReactNode }) {
   return (
-    <div className="relative isolate flex min-h-svh min-w-0 flex-col overflow-x-clip">
+    <div className="relative flex min-h-svh min-w-0 flex-col overflow-x-clip">
       <div aria-hidden="true" className="site-chrome" />
       <a
         href="#content"
