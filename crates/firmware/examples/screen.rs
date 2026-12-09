@@ -1,4 +1,5 @@
-//! Export one firmware frame as an annotated SVG and a bitmap texture.
+//! Export firmware frames: an annotated SVG for the README, the site's picture of a selected
+//! port, and a bitmap texture for the 3D model.
 
 use std::{fmt::Display, fs, io, path::Path};
 
@@ -16,7 +17,7 @@ use iasis_pd::{
     Contract, fixed_offers,
     power::{DemandState, Grant, PortDemand, allocate, charging_budget_mw},
 };
-use iasis_protocol::{DebugActions, HostSession, Link, PortState, Status, Supply};
+use iasis_protocol::{DebugActions, HostSession, Link, Port, PortState, Status, Supply};
 
 const WIDTH: u32 = 128;
 const HEIGHT: u32 = 64;
@@ -40,10 +41,19 @@ const LINKS: [Link; 5] = [Link::Usb2, Link::Usb2, Link::Usb2, Link::Usb3, Link::
 const CHARGER_MV: u16 = 19_400;
 const CHARGER_50MA: u8 = 94;
 
+/// The site's callouts point at this port's box and readings.
+const SITE_PORT: Port = Port::ALL[0];
+
 fn main() -> io::Result<()> {
-    let frame = draw(&status());
+    let status = status();
+    let frame = draw(&status, None);
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     fs::write(root.join("screen.svg"), diagram(&frame))?;
+    let site = draw(&status, Some(SITE_PORT));
+    fs::write(
+        root.join("../../site/src/assets/screen-port.svg"),
+        bare(&site),
+    )?;
     let renders = root.join("../../build/renders");
     fs::create_dir_all(&renders)?;
     fs::write(renders.join("screen.bmp"), bitmap(&frame))
@@ -107,9 +117,10 @@ fn settle(budget: u32) -> [u32; 5] {
     ports.map(|port| port.allocated_mw(true))
 }
 
-fn draw(status: &Status) -> Frame {
+fn draw(status: &Status, selected: Option<Port>) -> Frame {
     let now = 60_000;
     let mut button = Button::default();
+    button.selected = selected;
     button.sample(status, None, false, now);
     let mut frame = Frame::new();
     display::draw(&mut frame, &display::view(status, &button, now)).unwrap();
@@ -227,8 +238,9 @@ impl Callouts {
     }
 }
 
-fn diagram(frame: &Frame) -> String {
-    let mut pixels = String::new();
+/// Lit pixels as one path, a rectangle per run along each row.
+fn pixel_path(frame: &Frame, left: f64, top: f64, size: f64) -> String {
+    let mut path = String::new();
     for row in 0..HEIGHT {
         let mut column = 0;
         while column < WIDTH {
@@ -240,15 +252,32 @@ fn diagram(frame: &Frame) -> String {
                 column += 1;
                 continue;
             }
-            let run = f64::from(column - start) * PIXEL;
-            pixels += &format!(
-                "M{} {}h{run}v{PIXEL}h{}z",
-                x(f64::from(start)),
-                y(f64::from(row)),
+            let run = f64::from(column - start) * size;
+            path += &format!(
+                "M{} {}h{run}v{size}h{}z",
+                left + f64::from(start) * size,
+                top + f64::from(row) * size,
                 -run
             );
         }
     }
+    path
+}
+
+/// The screen alone, one unit per pixel.
+fn bare(frame: &Frame) -> String {
+    format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {HEIGHT}" shape-rendering="crispEdges">
+<rect width="{WIDTH}" height="{HEIGHT}" fill="#000"/>
+<path fill="#fff" d="{}"/>
+</svg>
+"##,
+        pixel_path(frame, 0.0, 0.0, 1.0)
+    )
+}
+
+fn diagram(frame: &Frame) -> String {
+    let pixels = pixel_path(frame, LEFT, TOP, PIXEL);
 
     // The columns and rows come from the layout in `display.rs`.
     let mut callouts = Callouts::default();
