@@ -9,7 +9,7 @@ run = "swiftformat Iasis IasisTests"
 run = "swiftformat Iasis IasisTests --lint"
 
 [tasks.build]
-description = "Build the unsigned Mac app"
+description = "Unsigned"
 run = """
 xcodebuild build \
   -project Iasis.xcodeproj \
