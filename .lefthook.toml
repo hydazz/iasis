@@ -25,6 +25,12 @@ exclude = [".mise.toml", "**/.mise.toml"]
 run = "oxfmt --no-error-on-unmatched-pattern {staged_files}"
 stage_fixed = true
 
+[pre-commit.commands.format-site]
+glob = ["site/*.{ts,tsx,js,jsx,css}", "site/**/*.{ts,tsx,js,jsx,css}"]
+root = "site/"
+run = "oxfmt --no-error-on-unmatched-pattern {staged_files}"
+stage_fixed = true
+
 # The shared mise hook handles `.mise/config.toml`; this monorepo keeps its
 # configs in `.mise.toml` files and their tools in the root `mise.lock`.
 [[pre-commit.jobs]]

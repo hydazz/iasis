@@ -40,6 +40,7 @@ jobs:
       windows: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.windows == 'true' }}
       firmware: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.firmware == 'true' }}
       hardware: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.hardware == 'true' }}
+      site: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.site == 'true' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -87,6 +88,21 @@ jobs:
               - .mise.toml
               - mise.lock
               - .github/workflows/ci.yaml
+            site:
+              - site/**
+              - apps/macos/Iasis/Assets.xcassets/MenuBar.imageset/iasis.svg
+              - .mise.toml
+              - mise.lock
+              - .oxfmtrc.jsonc
+              - ruff.toml
+              - .github/workflows/ci.yaml
+              - .github/workflows/site.yaml
+
+  site:
+    name: Website
+    needs: changes
+    if: needs.changes.outputs.site == 'true'
+    uses: ./.github/workflows/site.yaml
 
   linux:
     name: Linux (${{ matrix.arch }})
@@ -391,6 +407,7 @@ jobs:
       - windows
       - firmware
       - hardware
+      - site
       - format
       - workflow-lint
     runs-on: ubuntu-26.04

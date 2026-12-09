@@ -1,0 +1,57 @@
+[tools]
+"github:zeux/meshoptimizer" = { version = "1.3", matching = "gltfpack", os = [
+  "linux/x64",
+  "macos/arm64",
+] }
+pnpm = { version = "12.23.0", os = ["linux", "macos"] }
+
+[tasks.deps]
+run = "pnpm install --frozen-lockfile"
+
+[tasks.dev]
+description = "Port 3000"
+depends = [":deps"]
+run = "pnpm dev"
+
+[tasks.build]
+depends = [":deps"]
+run = "pnpm build"
+
+[tasks.preview]
+run = "pnpm preview"
+
+[tasks.format]
+run = ["mise fmt", "ruff format scripts", "pnpm format"]
+
+[tasks.fmt-check]
+run = ["mise fmt --check", "ruff format --check scripts", "pnpm fmt-check"]
+
+[tasks.lint]
+depends = [":deps"]
+run = ["ruff check scripts", "pnpm lint"]
+
+[tasks."lint:fix"]
+depends = [":deps"]
+run = ["ruff check --fix scripts", "pnpm lint:fix"]
+
+[tasks.typecheck]
+depends = [":deps"]
+run = "pnpm typecheck"
+
+[tasks.model]
+description = "3D hub models"
+depends = ["//hardware/renders:assets"]
+run = [
+  "mise -C ../hardware/renders exec -- blender -b --python-exit-code 1 --python ../../site/scripts/export_model.py",
+  "gltfpack -i ../build/renders/iasis-site.glb -o src/assets/models/iasis.glb -si 0.2 -sp -se 0.0025",
+  "gltfpack -i ../build/renders/hardware-site.glb -o src/assets/models/hardware.glb -si 0.075 -sp -se 0.0025",
+]
+
+[tasks.chips]
+description = "RP2354 and USB7206C"
+run = "python scripts/chips.py"
+
+[tasks.parts]
+description = "Waitlist pictures"
+depends = ["//hardware/renders:assets"]
+run = "mise -C ../hardware/renders exec -- blender -b renders.blend --python-exit-code 1 --python ../../site/scripts/render_parts.py --"
