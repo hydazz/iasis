@@ -1,0 +1,315 @@
+.window {
+  --mock-accent: light-dark(#346994, #91bfe4);
+  --green: light-dark(#26805a, #7acda0);
+  --chrome: light-dark(#f2f2f4, #29292b);
+  --card-spacing: 0px;
+  container-type: inline-size;
+  width: 100%;
+  max-width: 640px;
+  margin-inline: auto;
+  padding: 0;
+  gap: 0;
+  border: 1px solid light-dark(#c8c8cb, #515154);
+  border-radius: 13px;
+  background: var(--card);
+  box-shadow:
+    0 12px 32px -20px #0007,
+    0 2px 5px #0001;
+}
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 38px;
+  padding: 0 13px;
+  background: var(--chrome);
+  border-bottom: 1px solid var(--border);
+}
+.lamps {
+  display: flex;
+  gap: 5px;
+}
+.lamps i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: light-dark(#d17e77, #bc746d);
+}
+.lamps i:nth-child(2) {
+  background: light-dark(#d8b26c, #bea16a);
+}
+.lamps i:nth-child(3) {
+  background: light-dark(#78b28a, #70a984);
+}
+.appTitle {
+  font-size: 0.85rem;
+  font-weight: 580;
+  letter-spacing: -0.02em;
+}
+.bar > svg {
+  width: 15px;
+  height: 15px;
+  margin-left: auto;
+  color: var(--muted-foreground);
+}
+.split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.34fr) minmax(0, 1fr);
+  gap: 0;
+  min-height: 230px;
+}
+.listPane {
+  padding: 0 7px;
+}
+.hub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+  padding: 9px 5px 8px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: 0.72rem;
+}
+.hub strong {
+  font-weight: 580;
+}
+.hub span {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 0.66rem;
+}
+.hub svg {
+  width: 12px;
+  height: 12px;
+}
+.deviceList {
+  margin-top: 5px;
+  padding: 0;
+  display: flex;
+  width: 100%;
+  background: transparent;
+  gap: 1px;
+}
+.device {
+  height: auto;
+  min-height: 29px;
+  width: 100%;
+  display: grid;
+  grid-template-columns: auto auto 1fr auto;
+  gap: 6px;
+  text-align: left;
+  white-space: normal;
+  color: var(--foreground);
+  font-size: 0.76rem;
+  font-weight: 480;
+  border: 0;
+  padding: 4px 6px;
+  line-height: 1.18;
+  border-radius: 5px;
+  box-shadow: none;
+}
+.device[data-active] {
+  background: light-dark(#376b9c, #385f81);
+  color: white;
+  box-shadow: none;
+}
+.device:focus-visible {
+  outline-offset: -2px;
+}
+.deviceName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.note {
+  color: var(--muted-foreground);
+}
+.device[data-active] .note {
+  color: #ffffffb0;
+}
+.port {
+  display: grid;
+  place-items: center;
+  min-width: 1.35em;
+  height: 1.35em;
+  border-radius: 50%;
+  color: light-dark(#155e40, #b4edc9);
+  background: light-dark(#d1ebdc, #345444);
+  font-size: 0.67rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.port[data-light="purple"] {
+  color: light-dark(#6a3d9a, #dcc3f6);
+  background: light-dark(#ebdff8, #4b3963);
+}
+.port[data-light="white"] {
+  color: light-dark(#55555a, #d6d6da);
+  background: light-dark(#e5e5e8, #4a4a4e);
+}
+.port:not([data-light="green"]) {
+  animation: pulse 1.4s ease-in-out infinite alternate;
+}
+.device[data-active] .port {
+  color: #fff;
+  background: #ffffff30;
+}
+@keyframes pulse {
+  to {
+    opacity: 0.45;
+  }
+}
+.device > .deviceIcon {
+  width: 13px;
+  height: 13px;
+}
+.deviceIcon {
+  opacity: 0.7;
+}
+.ring,
+.ringPlace {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  --track: color-mix(in srgb, currentColor 18%, transparent);
+  mask: radial-gradient(transparent 45%, #000 51%);
+  color: var(--mock-accent);
+}
+.ring[data-spinning] {
+  background-image: conic-gradient(currentColor 28%, var(--track) 0);
+  animation: spin 0.9s linear infinite;
+}
+.device[data-active] .ring {
+  color: white;
+}
+@keyframes spin {
+  to {
+    rotate: 1turn;
+  }
+}
+/* Every panel shares one cell, so the tallest sets the window height and switching shifts
+   nothing. */
+.inspector {
+  grid-area: 1 / 2;
+  min-width: 0;
+  background: var(--chrome);
+  padding: 12px 9px;
+  border-left: 1px solid var(--border);
+  outline: 0;
+}
+.inspector[data-hidden] {
+  visibility: hidden;
+}
+.identity {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  margin: 0 3px 12px;
+  min-height: 23px;
+}
+.identity svg {
+  color: var(--muted-foreground);
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+.identity strong,
+.operation strong {
+  font-size: 0.79rem;
+  line-height: 1.2;
+  font-weight: 560;
+}
+.identity span {
+  display: block;
+  font-size: 0.71rem;
+  color: var(--muted-foreground);
+}
+.operation,
+.details {
+  border-radius: 7px;
+  background: var(--card);
+  padding: 8px;
+}
+.operation {
+  display: grid;
+  grid-template-columns: 13px minmax(0, 1fr);
+  gap: 7px;
+}
+.operation > svg {
+  width: 13px;
+  height: 13px;
+  margin-top: 1px;
+  color: var(--muted-foreground);
+}
+.operation > .done {
+  color: var(--green);
+}
+.operation strong,
+.operation span {
+  display: block;
+}
+.operation [data-slot="progress"] {
+  margin-block: 6px;
+}
+.operation [data-slot="progress-indicator"] {
+  background: var(--mock-accent);
+  border-radius: inherit;
+  transition: width 0.65s linear;
+}
+.operation span,
+.details {
+  font-size: 0.71rem;
+  color: var(--muted-foreground);
+}
+.details {
+  margin-top: 7px;
+  padding-block: 1px;
+}
+.details div {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 5px 0;
+}
+.details dd {
+  text-align: right;
+}
+.details div + div {
+  border-top: 1px solid var(--border);
+}
+.details dt {
+  color: var(--foreground);
+}
+@container (max-width:395px) {
+  .split {
+    min-height: 215px;
+    grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+  }
+  .listPane {
+    padding: 0 3px;
+  }
+  .hub span,
+  .device > .deviceIcon {
+    display: none;
+  }
+  .device {
+    grid-template-columns: auto 1fr auto;
+    gap: 4px;
+    font-size: 0.71rem;
+  }
+  .inspector {
+    padding: 10px 5px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .operation [data-slot="progress-indicator"] {
+    transition: none;
+  }
+  .port,
+  .ring {
+    animation: none;
+  }
+}
