@@ -26,6 +26,7 @@ fp-info-cache
 
 # Generated hardware files
 /build/
+*.blend[0-9]*
 
 # Xcode
 /apps/macos/build/
