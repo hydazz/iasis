@@ -1,14 +1,14 @@
 monorepo_root = true
 
 [tools]
-python = { version = "3.14.10", os = ["linux", "macos"] }
+python = { version = "3.14.11", os = ["linux", "macos"] }
 rust = { version = "1.100.1", components = "rustfmt,clippy", targets = "thumbv8m.main-none-eabihf" }
 uv = { version = "0.13.13", os = ["linux", "macos"] }
 ruff = { version = "0.17.6", os = ["linux", "macos"] }
 lefthook = { version = "2.3.2", os = ["linux", "macos"] }
 jactionlint = { version = "v2.7.1", os = ["linux", "macos"] }
 oxfmt = { version = "0.75.0", os = ["linux", "macos"] }
-node = { version = "26.14.0", os = ["linux", "macos"] }
+node = { version = "26.15.0", os = ["linux", "macos"] }
 "npm:pyright" = { version = "1.1.414", os = ["linux", "macos"] }
 "github:raspberrypi/pico-sdk-tools" = { version = "2.3.1-0", matching = "picotool" }
 "cargo:cargo-deb" = { version = "3.8.0", os = ["linux"] }
