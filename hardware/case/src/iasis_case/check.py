@@ -224,8 +224,11 @@ def _lid(
         and abs(part.bounding_box().max.Z - lay.top_out) < 0.001,
         f"{name}: markings fill {case.MARK_DEPTH:g} mm pockets flush with {web:g} mm beneath",
     )
-    # The lid's bounds hold every part, so measure each part once.
-    gaps = {ref: part.distance_to(s) for ref, s in parts}
+    # The lid's bounds hold every part, so measure each part once. The posts' bearing edges
+    # lie in the board-top plane, tangent to the parts' base fillets, where OCC's Linux x86
+    # build reports contact that isn't there. Lift each part 1 µm off that plane.
+    lift = Pos(0, 0, 0.001)
+    gaps = {ref: part.distance_to(lift * s) for ref, s in parts}
     hits = [ref for ref, gap in gaps.items() if gap < 0.15]
     r.check(
         not hits and _overlap(part, a.base) < 0.001,
