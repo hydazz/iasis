@@ -4,9 +4,10 @@ import { HeadContent, Outlet, Scripts, createRootRoute, redirect } from "@tansta
 import type { ReactNode } from "react";
 
 import icon from "@/assets/icon.svg";
+import share from "@/assets/share.jpg";
 import { NotFoundPage } from "@/components/not-found";
 import { PublicLayout } from "@/components/public-layout";
-import { siteSettings } from "@/content";
+import { absoluteSiteUrl, siteSettings } from "@/content";
 import { publicCacheHeaders } from "@/lib/http-cache";
 
 import appCss from "../styles.css?url";
@@ -37,11 +38,20 @@ export const Route = createRootRoute({
       { property: "og:site_name", content: siteSettings.name },
       { property: "og:type", content: "website" },
       { property: "og:locale", content: "en_AU" },
-      { name: "twitter:card", content: "summary" },
+      { property: "og:image", content: absoluteSiteUrl(share) },
+      { property: "og:image:width", content: "1200" },
+      { property: "og:image:height", content: "630" },
+      {
+        property: "og:image:alt",
+        content:
+          "Iasis on a dark desk with its screen on and a rainbow of lights along its 5 USB-C ports.",
+      },
+      { name: "twitter:card", content: "summary_large_image" },
     ],
     links: [
       { rel: "stylesheet", href: appCss },
       { rel: "icon", type: "image/svg+xml", href: icon },
+      { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
     ],
   }),
   component: RootComponent,
