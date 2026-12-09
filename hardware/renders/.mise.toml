@@ -2,10 +2,8 @@
 blender = "5.3.1"
 
 [tasks.assets]
-description = "Export the geometry and screen that renders.blend loads"
 depends = ["//:firmware:screen", "//hardware/boards/...:ply"]
 run = "uv run --locked python export.py"
 
 [tasks.render]
-description = "Render every picture with Blender"
 run = '''blender -b renders.blend --python-expr "import bpy; [bpy.ops.render.render(write_still=True, scene=s.name) for s in bpy.data.scenes]" --'''

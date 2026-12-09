@@ -1,7 +1,7 @@
 .DS_Store
 /.local/
-/.mise/config.local.toml
-/.mise/mise.local.lock
+/.mise.local.toml
+/mise.local.lock
 
 # Python
 .venv/
