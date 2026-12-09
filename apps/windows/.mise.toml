@@ -14,11 +14,10 @@ run = "dotnet format Iasis.slnx --verify-no-changes"
 run = "dotnet test --project Iasis.Tests -c Release"
 
 [tasks.run]
-description = "Against the agent at IASIS_HOME, or the installed service"
 run = "dotnet run --project Iasis"
 
 [tasks.package]
-description = "Installer with the app and the host tools in target/release"
+description = "MSI"
 run = [
   "dotnet publish Iasis -c Release -p:Version={{ vars.version }} -o build/app",
   "dotnet build Installer -c Release -p:Version={{ vars.version }} -p:AppDir={{ config_root }}/build/app -p:ToolsDir={{ config_root }}/../../target/release -o build",

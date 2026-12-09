@@ -58,7 +58,8 @@ jobs:
               - Cargo.lock
               - .cargo/**
               - crates/**
-              - .mise/**
+              - .mise.toml
+              - mise.lock
               - .github/workflows/ci.yaml
             linux:
               - *host
@@ -76,13 +77,15 @@ jobs:
               - crates/firmware/**
               - crates/pd/**
               - crates/protocol/**
-              - .mise/**
+              - .mise.toml
+              - mise.lock
               - .github/workflows/ci.yaml
             hardware:
               - pyproject.toml
               - uv.lock
               - hardware/**
-              - .mise/**
+              - .mise.toml
+              - mise.lock
               - .github/workflows/ci.yaml
 
   linux:
