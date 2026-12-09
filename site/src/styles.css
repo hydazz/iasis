@@ -1,0 +1,183 @@
+@import "./globals.css";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+
+@theme inline {
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, monospace;
+}
+
+:root {
+  --rail: color-mix(in oklab, var(--border) 70%, transparent);
+  --dot: light-dark(rgb(0 0 0 / 15%), rgb(255 255 255 / 11%));
+  --marker: light-dark(#c2c2c2, #4a4a4a);
+  --ring: radial-gradient(
+    circle closest-side,
+    var(--background) 50%,
+    var(--marker) 57% 85%,
+    transparent 93%
+  );
+  --markers:
+    var(--ring) left center / 7px 7px no-repeat, var(--ring) right center / 7px 7px no-repeat;
+
+  --site-gutter: 0.75rem;
+  --site-pad: 1.25rem;
+  --site-block: 3.5rem;
+  --site-gap: 2.5rem;
+  --site-width: 80rem;
+  --header-height: 4rem;
+}
+
+@media (min-width: 48rem) {
+  :root {
+    --site-gutter: 1.5rem;
+    --site-pad: 2rem;
+    --site-block: 4.5rem;
+    --site-gap: 3.5rem;
+  }
+}
+
+@media (min-width: 64rem) {
+  :root {
+    --site-gutter: 2.5rem;
+    --site-pad: 3rem;
+    --site-block: 5.5rem;
+    --site-gap: 4.5rem;
+  }
+}
+
+@layer base {
+  html {
+    scroll-padding-top: calc(var(--header-height) + 1rem);
+  }
+
+  body {
+    @apply font-sans antialiased;
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-weight: 520;
+    text-wrap: balance;
+  }
+
+  h1 {
+    font-size: clamp(2.75rem, 4.6vw, 4.75rem);
+    line-height: 1.02;
+    letter-spacing: -0.058em;
+  }
+
+  h2 {
+    font-size: clamp(1.875rem, 2.9vw, 2.75rem);
+    line-height: 1.06;
+    letter-spacing: -0.05em;
+  }
+
+  h3 {
+    font-size: 1.125rem;
+    line-height: 1.3;
+    letter-spacing: -0.02em;
+  }
+
+  ::selection {
+    color: var(--background);
+    background: var(--foreground);
+  }
+}
+
+@utility site-container {
+  width: min(calc(100% - var(--site-gutter) * 2), var(--site-width));
+  margin-inline: auto;
+}
+
+@utility site-cell {
+  padding: var(--site-block) var(--site-pad);
+}
+
+@utility rails {
+  background:
+    linear-gradient(var(--rail) 50%, transparent 0) left top / 1px 8px repeat-y,
+    linear-gradient(var(--rail) 50%, transparent 0) right top / 1px 8px repeat-y;
+}
+
+/* The outer rails extend into the gutters on wide screens. */
+@utility site-chrome {
+  position: absolute;
+  inset-block: 0;
+  left: 50%;
+  z-index: -1;
+  width: min(calc(100% - var(--site-gutter) * 2), var(--site-width));
+  translate: -50%;
+  pointer-events: none;
+  @apply rails;
+
+  @media (min-width: 64rem) {
+    &::before,
+    &::after {
+      content: "";
+      --cell: 14px;
+      position: absolute;
+      inset-block: 0;
+      /* Whole cells, so the dot columns end the same distance from both rails. */
+      width: round(
+        down,
+        clamp(0px, calc((100vw - 100%) / 2 - 1.25rem), 5 * var(--cell)),
+        var(--cell)
+      );
+      background:
+        linear-gradient(var(--rail) 50%, transparent 0) var(--edge) top / 1px 8px repeat-y,
+        radial-gradient(circle, var(--dot) 0.75px, transparent 1.15px) var(--dots) top / var(--cell)
+          var(--cell);
+    }
+
+    /* Half a pixel lines the dot grid up with the middle of each 1px rail. */
+    &::before {
+      --edge: left;
+      --dots: 0.5px;
+      right: 100%;
+    }
+
+    &::after {
+      --edge: right;
+      --dots: right 0.5px;
+      left: 100%;
+    }
+  }
+}
+
+@utility frame {
+  position: relative;
+  border: 1px solid var(--border);
+
+  &::before,
+  &::after {
+    content: "";
+    position: absolute;
+    z-index: 1;
+    inset-inline: -4px;
+    height: 7px;
+    background: var(--markers);
+    pointer-events: none;
+  }
+
+  &::before {
+    top: -4px;
+  }
+
+  &::after {
+    bottom: -4px;
+  }
+}
+
+@utility rail-junctions {
+  &::after {
+    content: "";
+    position: absolute;
+    inset-inline: -3px;
+    bottom: -4px;
+    height: 7px;
+    background: var(--markers);
+    pointer-events: none;
+  }
+}

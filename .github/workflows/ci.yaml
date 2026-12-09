@@ -40,6 +40,7 @@ jobs:
       windows: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.windows == 'true' }}
       firmware: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.firmware == 'true' }}
       hardware: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.hardware == 'true' }}
+      site: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.site == 'true' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -87,6 +88,27 @@ jobs:
               - .mise.toml
               - mise.lock
               - .github/workflows/ci.yaml
+            # What reaches iasis.tools; a push to main that matches deploys.
+            site:
+              - site/src/**
+              - site/public/**
+              - site/migrations/**
+              - site/package.json
+              - site/pnpm-lock.yaml
+              - site/pnpm-workspace.yaml
+              - site/tsconfig.json
+              - site/vite.config.ts
+              - site/wrangler.toml
+              - .github/workflows/site.yaml
+
+  site:
+    name: Website
+    needs: changes
+    if: needs.changes.outputs.site == 'true'
+    uses: ./.github/workflows/site.yaml
+    secrets:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
 
   linux:
     name: Linux (${{ matrix.arch }})
@@ -391,6 +413,7 @@ jobs:
       - windows
       - firmware
       - hardware
+      - site
       - format
       - workflow-lint
     runs-on: ubuntu-26.04
