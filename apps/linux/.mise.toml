@@ -30,7 +30,7 @@ description = "Under Xvfb"
 run = "xvfb-run -a dbus-run-session -- cargo test --locked -p iasis-desktop"
 
 [tasks.package]
-description = "Debian package"
+description = "deb"
 depends = ["//:host:build"]
 run = [
   "cargo build --locked --release -p iasis-desktop",

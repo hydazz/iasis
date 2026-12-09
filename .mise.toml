@@ -32,7 +32,7 @@ config_roots = [
   "hardware/boards/*",
   "hardware/renders",
 ]
-lockfile = false
+lockfile = true
 
 [hooks]
 postinstall = "lefthook install"
@@ -142,7 +142,7 @@ run = [
 ]
 
 [tasks."firmware:screen"]
-description = "Export the hub screen as SVG and BMP"
+description = "Screen images"
 run = "cargo run --locked -p iasis-firmware --example screen"
 
 [tasks."host:test"]
@@ -157,7 +157,7 @@ sources = [
   "*.kicad_pcb",
   "*.kicad_pro",
   "../../shared/Iasis.3dshapes/*",
-  "../../../.mise/config.toml",
+  "../../../.mise.toml",
   "../../../pyproject.toml",
   "../../../uv.lock",
   "../../tools/board.py",
@@ -167,18 +167,18 @@ outputs = ["../../../build/boards/{{ config_root | basename }}/board.step"]
 run = 'uv run --locked python "{{ config_root }}/../../tools/board.py"'
 
 [task_templates."pcb:fab"]
-description = "Export JLCPCB fabrication and assembly files"
+description = "JLCPCB"
 run = 'uv run --locked python "{{ config_root }}/../../tools/fab.py"'
 
 [task_templates."pcb:ply"]
-description = "Export the board's coloured meshes for the renders"
+description = "For the renders"
 depends = [":step"]
 sources = [
   "*.3dshapes/*",
   "*.kicad_pcb",
   "*.kicad_pro",
   "../../shared/Iasis.3dshapes/*",
-  "../../../.mise/config.toml",
+  "../../../.mise.toml",
   "../../case/src/iasis_case/board.py",
   "../../case/src/iasis_case/case.py",
   "../../case/src/iasis_case/side.py",
@@ -195,5 +195,5 @@ outputs = [
 run = 'uv run --locked python "{{ config_root }}/../../tools/ply.py"'
 
 [task_templates."pcb:lint"]
-description = "Check board layout, schematics and connectivity"
+description = "DRC, ERC, schematic parity"
 run = 'uv run --locked python "{{ config_root }}/../../tools/board.py" --check'
