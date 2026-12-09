@@ -4,6 +4,7 @@
   "macos/arm64",
 ] }
 pnpm = { version = "12.28.0", os = ["linux", "macos"] }
+resvg = { version = "0.48.1", os = ["linux/x64", "macos/arm64"] }
 
 [tasks.deps]
 run = "pnpm install --frozen-lockfile"
@@ -50,3 +51,7 @@ run = [
 [tasks.chips]
 description = "RP2354 and USB7206C"
 run = "python scripts/chips.py"
+
+# iOS rounds the corners itself and shows transparent pixels as black.
+[tasks.touch-icon]
+run = "resvg -w 180 -h 180 --background '#ededed' src/assets/icon.svg public/apple-touch-icon.png"
