@@ -1,19 +1,17 @@
 [tasks.build]
-description = "Export print STLs and STEP assemblies"
 depends = ["//hardware/boards/iasis:step", "//hardware/boards/cm5:step"]
 run = "uv run --locked iasis-case-build"
 
 [tasks.test]
-description = "Check case fit and moving parts"
+description = "Fit and motion"
 depends = ["//hardware/boards/iasis:step", "//hardware/boards/cm5:step"]
 run = "uv run --locked iasis-case-check"
 
 [tasks.view]
-description = "View the mainboard case"
+description = "OCP CAD Viewer"
 depends = ["//hardware/boards/iasis:step"]
 run = "uv run --locked iasis-case-view"
 
 [tasks.view-cm5]
-description = "View the CM5 case"
 depends = ["//hardware/boards/iasis:step", "//hardware/boards/cm5:step"]
 run = "uv run --locked iasis-case-view --cm5"

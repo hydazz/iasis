@@ -2,10 +2,33 @@
 
 lockfile_version = 4
 
+[[tools.blender]]
+version = "5.3.1"
+backend = "aqua:blender/blender"
+specifiers = ["5.3.1"]
+unsupported_platforms = ["linux-arm64"]
+
+[tools.blender."platforms.linux-x64"]
+checksum = "sha256:32949925325bb85ee4273ea4c05841aa7abad81c5549c1543409f6824bc182fe"
+url = "https://download.blender.org/release/Blender5.3/blender-5.3.1-linux-x64.tar.xz"
+
+[tools.blender."platforms.macos-arm64"]
+checksum = "sha256:06033f8b57a87dc29cd93ad0046cb9b8aabfdcc7f03414bf31d652670da7288f"
+url = "https://download.blender.org/release/Blender5.3/blender-5.3.1-macos-arm64.dmg"
+
+[tools.blender."platforms.windows-x64"]
+checksum = "sha256:7545c1e6e505297e8ba63d2cd6939daeba6c90c91946a8f6b7ef741e334b8005"
+url = "https://download.blender.org/release/Blender5.3/blender-5.3.1-windows-x64.zip"
+
 [[tools."cargo:cargo-deb"]]
 version = "3.8.0"
 backend = "cargo:cargo-deb"
 specifiers = ["3.8.0"]
+
+[[tools.dotnet]]
+version = "10.0.404"
+backend = "core:dotnet"
+specifiers = ["10"]
 
 [[tools."github:raspberrypi/pico-sdk-tools"]]
 version = "2.3.1-0"
@@ -104,15 +127,31 @@ url = "https://nodejs.org/dist/v26.14.0/node-v26.14.0-darwin-arm64.tar.gz"
 
 [[tools."npm:pyright"]]
 version = "1.1.414"
-aube = { path = "locks/npm-pyright/1.1.414", digest = "sha256:69cd62e5613c907964fbb78b05a85eb9d12a503285d716f6529144cc884cf656" }
+aube = { path = ".mise/locks/npm-pyright/1.1.414", digest = "sha256:69cd62e5613c907964fbb78b05a85eb9d12a503285d716f6529144cc884cf656" }
 backend = "npm:pyright"
 specifiers = ["1.1.414"]
 
 [[tools.oxfmt]]
 version = "0.75.0"
-aube = { path = "locks/oxfmt/0.75.0", digest = "sha256:1d4f470a5dbba272218132db6ff9ba1911075d29dcd3253a0e02b4a5037a8a23" }
+aube = { path = ".mise/locks/oxfmt/0.75.0", digest = "sha256:1d4f470a5dbba272218132db6ff9ba1911075d29dcd3253a0e02b4a5037a8a23" }
 backend = "npm:oxfmt"
 specifiers = ["0.75.0"]
+
+[[tools.periphery]]
+version = "3.8.0"
+backend = "aqua:peripheryapp/periphery"
+specifiers = ["3.8.0"]
+unsupported_platforms = [
+    "linux-arm64",
+    "linux-x64",
+    "windows-x64",
+]
+
+[tools.periphery."platforms.macos-arm64"]
+checksum = "sha256:07d4e286e31dd79164df39097e0b59f533c94badbe18158464a455ea88a166d7"
+checksum_source = "mise-versions"
+url = "https://github.com/peripheryapp/periphery/releases/download/3.8.0/periphery-3.8.0.zip"
+url_api = "https://api.github.com/repos/peripheryapp/periphery/releases/assets/489291944"
 
 [[tools.python]]
 version = "3.14.10"
@@ -165,6 +204,38 @@ specifiers = ["1.100.1"]
 [tools.rust.options]
 components = "clippy,rustfmt"
 targets = "thumbv8m.main-none-eabihf"
+
+[[tools.swiftformat]]
+version = "0.64.8"
+backend = "github:nicklockwood/SwiftFormat"
+specifiers = ["0.64.8"]
+
+[tools.swiftformat.options]
+no_app = "true"
+
+[tools.swiftformat."platforms.linux-arm64"]
+checksum = "sha256:ea69b64331f3ea01a508198fee2eb62c1888ac2af1e20e07a3b85458428db996"
+checksum_source = "mise-versions"
+url = "https://github.com/nicklockwood/SwiftFormat/releases/download/0.64.8/swiftformat_linux_aarch64.zip"
+url_api = "https://api.github.com/repos/nicklockwood/SwiftFormat/releases/assets/842326359"
+
+[tools.swiftformat."platforms.linux-x64"]
+checksum = "sha256:948ceac1e546861725c884027d67af936ceeea0e28ef52d269893e625559ce32"
+checksum_source = "mise-versions"
+url = "https://github.com/nicklockwood/SwiftFormat/releases/download/0.64.8/swiftformat_linux.zip"
+url_api = "https://api.github.com/repos/nicklockwood/SwiftFormat/releases/assets/842326350"
+
+[tools.swiftformat."platforms.macos-arm64"]
+checksum = "sha256:0e72c4bbd35c795723fcb1d9baf672eecac1a9569fed1bd8afc2f79f0c0ce67b"
+checksum_source = "mise-versions"
+url = "https://github.com/nicklockwood/SwiftFormat/releases/download/0.64.8/swiftformat.zip"
+url_api = "https://api.github.com/repos/nicklockwood/SwiftFormat/releases/assets/842326351"
+
+[tools.swiftformat."platforms.windows-x64"]
+checksum = "sha256:0e72c4bbd35c795723fcb1d9baf672eecac1a9569fed1bd8afc2f79f0c0ce67b"
+checksum_source = "mise-versions"
+url = "https://github.com/nicklockwood/SwiftFormat/releases/download/0.64.8/swiftformat.zip"
+url_api = "https://api.github.com/repos/nicklockwood/SwiftFormat/releases/assets/842326351"
 
 [[tools.uv]]
 version = "0.13.13"

@@ -2,7 +2,6 @@
 blender = "5.3.1"
 
 [tasks.assets]
-description = "Export the geometry and screen that renders.blend loads"
 depends = ["//:firmware:screen", "//hardware/boards/...:ply"]
 run = "uv run --locked python export.py"
 

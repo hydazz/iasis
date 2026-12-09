@@ -21,18 +21,20 @@ run = "mise exec -- ruff check {staged_files}"
 
 [pre-commit.commands.format-toml]
 glob = ["*.toml"]
-exclude = [".mise/**", "**/.mise.toml"]
+exclude = [".mise.toml", "**/.mise.toml"]
 run = "oxfmt --no-error-on-unmatched-pattern {staged_files}"
 stage_fixed = true
 
-# Component configs live outside the shared root mise hook's paths.
+# The shared mise hook handles `.mise/config.toml`; this monorepo keeps its
+# configs in `.mise.toml` files and their tools in the root `mise.lock`.
 [[pre-commit.jobs]]
-name = "component-mise"
-glob = ["**/.mise.toml"]
+name = "monorepo-mise"
+glob = [".mise.toml", "**/.mise.toml"]
 run = '''
 for file in {staged_files}; do
-    directory=$(dirname "$file")
-    mise -C "$directory" fmt
+    mise -C "$(dirname "$file")" fmt
 done
+mise lock
+git add mise.lock .mise/locks
 '''
 stage_fixed = true
