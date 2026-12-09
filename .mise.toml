@@ -31,6 +31,7 @@ config_roots = [
   "hardware/case",
   "hardware/boards/*",
   "hardware/renders",
+  "site",
 ]
 lockfile = true
 
@@ -65,6 +66,7 @@ depends = [
   "firmware:build",
   "//hardware/case:build",
   "//hardware/boards/...:fab",
+  "//site:build",
 ]
 
 [tasks.lint]
@@ -73,6 +75,7 @@ depends = [
   "firmware:lint",
   "python:lint",
   "//hardware/boards/...:lint",
+  "//site:lint",
 ]
 run = "jactionlint --shellcheck="
 
@@ -80,7 +83,7 @@ run = "jactionlint --shellcheck="
 depends = ["host:test", "firmware:test", "python:test", "//hardware/case:test"]
 
 [tasks."python:fmt-check"]
-run = "ruff format --check hardware"
+run = "ruff format --check hardware site/scripts"
 
 [tasks."python:lint"]
 run = ["ruff check hardware", "uv run --locked pyright"]
@@ -89,7 +92,12 @@ run = ["ruff check hardware", "uv run --locked pyright"]
 run = 'uv run --locked python -m unittest discover -s hardware/tools -p "test_*.py"'
 
 [tasks.format]
-run = ["mise fmt", "ruff format hardware", "cargo fmt --all", "oxfmt"]
+run = [
+  "mise fmt",
+  "ruff format hardware site/scripts",
+  "cargo fmt --all",
+  "oxfmt",
+]
 
 [tasks.fmt-check]
 depends = ["rust:fmt-check", "python:fmt-check"]

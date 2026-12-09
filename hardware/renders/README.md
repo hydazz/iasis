@@ -1,12 +1,7 @@
 # Renders
 
-`renders.blend` contains the hub, case, mainboard and CM5 carrier scenes.
+Open the assembled hub in Blender with `mise run //hardware/renders:open`. The task builds the geometry from the board and case CAD. In the Hub scene, hide **Screen lid** in the Outliner to see the mounted board. The Mainboard and Carrier scenes show each board on its own.
 
-[Set up the board tools](../tools/README.md#setup). mise installs Blender the first time you run these tasks. From the repository root, export the geometry and screen, then render the WebP images into this directory.
+The cameras, lighting, materials and output paths live in `renders.blend`. **Case part** shows the empty enclosure for the parts list. **Hub** and **Share** show the assembled product.
 
-```sh
-mise run //hardware/renders:assets
-mise run //hardware/renders:render
-```
-
-To choose a GPU, append `--cycles-device METAL` or `--cycles-device OPTIX` to the render command.
+Run `mise run //hardware/renders:render` for the still images. Run `mise run //site:model` to refresh the web meshes and textures, export the Product and Hardware collections, and optimise the GLBs for the site. After the first model build, use the view layers in **Web models** to inspect each collection.
