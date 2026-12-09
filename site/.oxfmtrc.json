@@ -1,0 +1,13 @@
+{
+  "extends": "../.oxfmtrc.jsonc",
+  "sortImports": true,
+  "ignorePatterns": [
+    "src/routeTree.gen.ts",
+    "src/assets/models/",
+    "worker-configuration.d.ts",
+    "pnpm-lock.yaml",
+    ".tanstack/",
+    ".wrangler/",
+    "dist/"
+  ]
+}
