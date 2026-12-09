@@ -1,7 +1,7 @@
 export const siteSettings = {
   name: "Iasis",
   description:
-    "Restore up to 5 Apple devices at once and control power to each USB-C port. The board, firmware and host software are open source.",
+    "Iasis was built to take the manual work out of erasing, updating and deploying Apple devices, but there's no reason to stop there.",
   url: "https://iasis.tools",
   email: "bench@iasis.tools",
   emailHref: "mailto:bench@iasis.tools",
