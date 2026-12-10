@@ -85,4 +85,4 @@ To remove the battery, unplug J104 and separate the boards before passing the pl
 
 ## CAD
 
-Run `mise run //hardware/case:test` to check fit, cable access and button travel for both sizes. Use the case's `view` or `view-cm5` task to inspect the assembly in OCP CAD Viewer. Switch lids under **Lid**. [Icon credits](src/iasis_case/icons/NOTICE).
+Run `mise run //hardware/case:test` to check fit, cable access and button travel for both sizes. [Icon credits](src/iasis_case/icons/NOTICE).
