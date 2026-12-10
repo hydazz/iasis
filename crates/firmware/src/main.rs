@@ -37,7 +37,7 @@ use embassy_usb::{Builder, Config, msos};
 use embassy_usb_driver::{Endpoint, EndpointIn};
 use iasis_firmware::button::{Button, Edges};
 use iasis_firmware::power::{self, HostLimit, Inputs};
-use iasis_firmware::{history, message::Pdos};
+use iasis_firmware::{history, message::Pdos, thermal};
 use iasis_protocol::{
     self as protocol, HostRp, Info, LogLevel, Milli, PortFaults, PortMask, Status, Supply,
 };
@@ -60,7 +60,8 @@ type SettingsStore =
 #[derive(Clone, Copy, Default)]
 struct Measured {
     bus_mv: Option<u16>,
-    thermistor_adc: [Option<u16>; 2],
+    thermistor_ratio_ppm: [Option<u32>; 2],
+    rp_die_mc: Option<i32>,
     host_limiter_fault: bool,
     host_limiter_assertions: u32,
 }
@@ -151,7 +152,7 @@ async fn main(_spawner: Spawner) {
     let mut leds =
         PioWs2812::<_, 0, 6, _>::new(&mut common, sm0, p.DMA_CH0, Irqs, p.PIN_20, &led_program);
     let mut adc = Adc::new_blocking(p.ADC, Default::default());
-    // Physical ports 1–5, HV bus, thermistor A, thermistor B.
+    // Physical ports 1–5, HV bus.
     let mut channels = [
         Channel::new_pin(p.PIN_40, Pull::None),
         Channel::new_pin(p.PIN_41, Pull::None),
@@ -159,6 +160,9 @@ async fn main(_spawner: Spawner) {
         Channel::new_pin(p.PIN_43, Pull::None),
         Channel::new_pin(p.PIN_45, Pull::None),
         Channel::new_pin(p.PIN_44, Pull::None),
+    ];
+    let mut die = Channel::new_temp_sensor(p.ADC_TEMP_SENSOR);
+    let mut thermistors = [
         Channel::new_pin(p.PIN_47, Pull::None),
         Channel::new_pin(p.PIN_46, Pull::None),
     ];
@@ -309,6 +313,9 @@ async fn main(_spawner: Spawner) {
     let measure = async {
         let mut asserted = false;
         let mut assertions = 0u32;
+        let mut thermal_due = Instant::MIN;
+        let mut thermistor_ratio_ppm = [None; 2];
+        let mut rp_die_mc = None;
         loop {
             for index in 0..protocol::PORT_COUNT {
                 let pins = PortFaults {
@@ -334,12 +341,19 @@ async fn main(_spawner: Spawner) {
                 .ok()
                 .and_then(power::millivolts);
             ports.sample_input(Instant::now(), bus_mv);
+            if Instant::now() >= thermal_due {
+                rp_die_mc = adc.blocking_read(&mut die).ok().map(thermal::rp_die_mc);
+                thermistor_ratio_ppm = thermistors.each_mut().map(|channel| {
+                    adc.blocking_read(channel)
+                        .ok()
+                        .and_then(thermal::adc_ratio_ppm)
+                });
+                thermal_due = Instant::now() + Duration::from_secs(1);
+            }
             measured.set(Measured {
                 bus_mv,
-                thermistor_adc: [
-                    adc.blocking_read(&mut channels[6]).ok(),
-                    adc.blocking_read(&mut channels[7]).ok(),
-                ],
+                thermistor_ratio_ppm,
+                rp_die_mc,
                 host_limiter_fault: fault,
                 host_limiter_assertions: assertions,
             });
@@ -416,7 +430,8 @@ async fn main(_spawner: Spawner) {
                 state_due = Instant::now() + hublink::APART;
             }
             next.bus_mv = readings.bus_mv;
-            next.thermistor_adc = readings.thermistor_adc;
+            next.thermistor_ratio_ppm = readings.thermistor_ratio_ppm;
+            next.rp_die_mc = readings.rp_die_mc;
 
             let mut guard = io.lock().await;
             let board = &mut *guard;

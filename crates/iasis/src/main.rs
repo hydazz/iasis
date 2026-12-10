@@ -1584,12 +1584,13 @@ fn print_status(status: &Status) {
         status.allocated_mw(),
         status.charging_budget_mw
     );
-    for (bank, adc) in ["A", "B"].into_iter().zip(status.thermistor_adc) {
-        match adc.and_then(view::temperature) {
+    for (bank, ratio) in ["A", "B"].into_iter().zip(status.thermistor_ratio_ppm) {
+        match ratio.and_then(view::temperature) {
             Some(celsius) => println!("hub temperature {bank}  {celsius:.1} °C"),
-            None => println!("hub temperature {bank}  unavailable (ADC {adc:?})"),
+            None => println!("hub temperature {bank}  unavailable"),
         }
     }
+    println!("RP2354 die  {}", view::die_temperature(status.rp_die_mc));
     println!(
         "upstream CC {:?}  orientation {:?}  error {:?}",
         status.upstream_cc, status.upstream_orientation, status.upstream_error
