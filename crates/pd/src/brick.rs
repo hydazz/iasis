@@ -1,4 +1,4 @@
-//! CH224Q fixed-voltage selection for the Rev A brick input.
+//! CH224Q fixed-voltage selection for the brick input.
 
 use usbpd::{
     PowerRole,
