@@ -60,7 +60,7 @@ For charging, connect a USB-C PD supply with a fixed 9, 12, 15 or 20 V profile t
 | USB-C host advertising 3 A                            | 5 V, up to 1890 mA shared                                              |
 | Charging supply                                       | 5, 9, 15 or 20 V, up to 3 A per port, within the supply's power budget |
 
-On host power, use charged devices. The hub offers 5 V at 0 mA over PD to signal `No charging`. USB peripherals and devices in recovery can still draw current. Each port has a nominal 0.51 A limit and can trip below 500 mA. Rev A exceeds the USB 2 suspend-current limit on host power. Connect a charging supply if the host enforces it.
+On host power, use charged devices. The hub offers 5 V at 0 mA over PD to signal `No charging`. USB peripherals and devices in recovery can still draw current. Connect a charging supply if the host enforces the USB 2 suspend-current limit. See the [mainboard versions](versions.md) for per-port limits and current measurements.
 
 An amber light means the port is waiting for power. If the devices reach the shared host limit, the newest port switches off first. Ports running a restore go last. Disconnect some devices or connect a charging supply. Otherwise the hub retries one port at a time once the rail recovers and host-powered restores finish.
 
@@ -74,8 +74,6 @@ A protection trip shuts off the affected port. Unplug the target, or run `iasis 
 
 ## Fabrication
 
-For Rev A (1.0.0), use the **HubPD** assembly files for charging and CM5 support. The **Hub** assembly runs on host power alone. Both sets are in the [Rev A release](https://github.com/hydazz/iasis/releases/tag/iasis-rev-a).
-
 Check and export the current board from the repository root. [Board tools setup](../../tools/README.md#setup).
 
 ```sh
@@ -83,12 +81,7 @@ mise run //hardware/boards/iasis:lint
 mise run //hardware/boards/iasis:fab
 ```
 
-`build/boards/iasis/` contains `gerbers.zip` and the assembly files below.
-
-| Build   | Assembly Files                   | Parts Fitted                                           |
-| ------- | -------------------------------- | ------------------------------------------------------ |
-| Default | `bom.csv`, `cpl.csv`             | All parts, including the CM5 socket and its power feed |
-| NoCM5   | `bom-NoCM5.csv`, `cpl-NoCM5.csv` | Omits the CM5 socket and feed                          |
+The Gerbers, bill of materials and pick-and-place files are in `build/boards/iasis/`.
 
 ### JLCPCB Order (Economic)
 

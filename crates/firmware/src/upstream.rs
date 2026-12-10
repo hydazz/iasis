@@ -74,7 +74,7 @@ impl Monitor {
                 pin
             }
         };
-        // Rev A leaves INT_N pulled up. Poll STATUS0 for the present level and the
+        // The host INT_N is pulled up. Poll STATUS0 for the present level and the
         // read-clear INTERRUPT register for VBUS loss between polls.
         let now = Instant::now().as_millis();
         let mut bytes = [0; 3];
