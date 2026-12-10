@@ -6,12 +6,3 @@ run = "uv run --locked iasis-case-build"
 description = "Fit and motion"
 depends = ["//hardware/boards/iasis:step", "//hardware/boards/cm5:step"]
 run = "uv run --locked iasis-case-check"
-
-[tasks.view]
-description = "OCP CAD Viewer"
-depends = ["//hardware/boards/iasis:step"]
-run = "uv run --locked iasis-case-view"
-
-[tasks.view-cm5]
-depends = ["//hardware/boards/iasis:step", "//hardware/boards/cm5:step"]
-run = "uv run --locked iasis-case-view --cm5"
