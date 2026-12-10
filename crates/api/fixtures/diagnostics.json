@@ -245,10 +245,11 @@
         }
       ],
       "bus_mv": 24030,
-      "thermistor_adc": [
-        2048,
-        1990
+      "thermistor_ratio_ppm": [
+        500000,
+        485958
       ],
+      "rp_die_mc": 34200,
       "upstream_fusb_device_id": null,
       "upstream_cc": null,
       "upstream_orientation": null,

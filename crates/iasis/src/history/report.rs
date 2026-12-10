@@ -136,11 +136,18 @@ fn describe(report: &mut String, hub: &HubNow) -> fmt::Result {
         status.i2c_isolated,
         yes(status.i2c_root_fault)
     )?;
-    let [a, b] = status.thermistor_adc.map(|adc| {
-        let celsius = adc.and_then(view::temperature);
-        known(celsius.map(|celsius| celsius.round() as i32), " °C")
+    let [a, b] = status.thermistor_ratio_ppm.map(|ratio| {
+        known(
+            ratio.and_then(view::temperature).map(|c| c.round() as i32),
+            " °C",
+        )
     });
     writeln!(report, "  temperature: A {a}, B {b}")?;
+    writeln!(
+        report,
+        "  RP2354 die: {}",
+        view::die_temperature(status.rp_die_mc)
+    )?;
     if let Some(reason) = &snapshot.unmapped {
         writeln!(report, "  USB devices can't be matched to ports: {reason}")?;
     }
@@ -316,6 +323,8 @@ mod tests {
         let name = HubName::new("Bench").unwrap();
         let mut status = Status {
             uptime_ms: 5_000,
+            thermistor_ratio_ppm: [Some(500_000), None],
+            rp_die_mc: Some(27_500),
             settings: Settings {
                 name,
                 brightness: 50,
@@ -399,6 +408,7 @@ mod tests {
         for expected in [
             "\nHub 0123456789abcdef\n  name: Bench\n",
             "IasisOS 0.1.0+eaeaeaea, compatible protocol, USB device listed\n",
+            "  temperature: A 25 °C, B unknown\n  RP2354 die: 27.5 °C\n",
             "  uptime: 5.000 s, ",
             "  host USB: upstream unknown, session: yes\n",
             "  port 3: attached, PD contract, CC2, attachment 17\n",

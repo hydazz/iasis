@@ -916,7 +916,10 @@ pub struct Status {
     pub ports: [PortStatus; PORT_COUNT],
     /// Uncalibrated input bus voltage from the ADC divider.
     pub bus_mv: Option<u16>,
-    pub thermistor_adc: [Option<u16>; 2],
+    /// Equivalent unloaded 10 kΩ divider fraction, in parts per million.
+    pub thermistor_ratio_ppm: [Option<u32>; 2],
+    /// RP2354 die temperature in millidegrees Celsius.
+    pub rp_die_mc: Option<i32>,
     pub upstream_fusb_device_id: Option<u8>,
     pub upstream_cc: Option<[u8; 2]>,
     pub upstream_orientation: Option<Orientation>,
@@ -950,7 +953,8 @@ impl Status {
         self.uptime_ms = 0;
         self.revision = 0;
         self.bus_mv = None;
-        self.thermistor_adc = [None; 2];
+        self.thermistor_ratio_ppm = [None; 2];
+        self.rp_die_mc = None;
         self.upstream_cc = None;
         for port in &mut self.ports {
             port.vbus_mv = None;
@@ -1102,7 +1106,8 @@ mod tests {
         status.uptime_ms = 9;
         status.revision = 4;
         status.bus_mv = Some(1);
-        status.thermistor_adc = [Some(2), None];
+        status.thermistor_ratio_ppm = [Some(2), None];
+        status.rp_die_mc = Some(-2125);
         status.upstream_cc = Some([1, 0]);
         status.ports[3].vbus_mv = Some(7);
         assert_eq!(status.state(), state);
@@ -1199,7 +1204,8 @@ mod tests {
                 fetch: Some(u8::MAX),
             }; PORT_COUNT],
             bus_mv: Some(u16::MAX),
-            thermistor_adc: [Some(u16::MAX); 2],
+            thermistor_ratio_ppm: [Some(u32::MAX); 2],
+            rp_die_mc: Some(i32::MIN),
             upstream_fusb_device_id: Some(u8::MAX),
             upstream_cc: Some([u8::MAX; 2]),
             upstream_orientation: Some(Orientation::Cc2),
