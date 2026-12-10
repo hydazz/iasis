@@ -556,7 +556,8 @@ fn diagnostics() -> Diagnostics {
             restore_remaining_secs: Some(720),
         }),
         bus_mv: Some(24_030),
-        thermistor_adc: [Some(2_048), Some(1_990)],
+        thermistor_ratio_ppm: [Some(500_000), Some(485_958)],
+        rp_die_mc: Some(34_200),
         charging_budget_mw: 90_000,
         ..Status::default()
     };
