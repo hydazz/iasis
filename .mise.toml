@@ -1,21 +1,20 @@
 monorepo_root = true
 
 [tools]
-python = { version = "3.14.11", os = ["linux", "macos"] }
+python = "3.14.11"
 rust = { version = "1.100.1", components = "rustfmt,clippy", targets = "thumbv8m.main-none-eabihf" }
-uv = { version = "0.13.13", os = ["linux", "macos"] }
-ruff = { version = "0.17.6", os = ["linux", "macos"] }
-lefthook = { version = "2.3.2", os = ["linux", "macos"] }
-jactionlint = { version = "v2.7.1", os = ["linux", "macos"] }
-oxfmt = { version = "0.75.0", os = ["linux", "macos"] }
-node = { version = "26.15.0", os = ["linux", "macos"] }
-"npm:pyright" = { version = "1.1.414", os = ["linux", "macos"] }
+uv = "0.13.13"
+ruff = "0.17.6"
+lefthook = "2.3.2"
+jactionlint = "2.7.1"
+oxfmt = "0.82.0"
+node = "26.15.0"
+"npm:pyright" = "1.1.414"
 "github:raspberrypi/pico-sdk-tools" = { version = "2.3.1-0", matching = "picotool" }
 "cargo:cargo-deb" = { version = "3.8.0", os = ["linux"] }
 
 [settings]
 experimental = true
-pin = true
 lockfile = true
 
 [env]
