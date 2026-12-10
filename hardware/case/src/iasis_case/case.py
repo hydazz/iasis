@@ -755,18 +755,3 @@ def assemble(lay: Layout, lid_names: tuple[str, ...] = tuple(LIDS)) -> Assembly:
         {name: lid(lay, LIDS[name]) for name in lid_names},
         cap(lay),
     )
-
-
-def main() -> None:
-    import argparse
-
-    from .viewer import show
-
-    parser = argparse.ArgumentParser(description="Open a case in OCP CAD Viewer.")
-    parser.add_argument("--cm5", action="store_true", help="show the CM5 build instead")
-    args = parser.parse_args()
-    show(assemble(cm5_layout() if args.cm5 else mainboard_layout()))
-
-
-if __name__ == "__main__":
-    main()
