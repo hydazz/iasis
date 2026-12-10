@@ -1,8 +1,8 @@
-Downloaded models retain their original terms. Only filenames have changed.
+Downloaded models retain their original terms.
 
 SRP5030CC.stp
     Bourns SRP5030CC from Raspberry Pi's CM5 IO board design files
-    (cm5io-KiCAD.zip).
+    (cm5io-KiCAD.zip), with its colour fixed.
 
 JLCEDA/EasyEDA Official Library, retrieved by LCSC part number
 https://lceda.cn/
