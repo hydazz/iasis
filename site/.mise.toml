@@ -15,8 +15,15 @@ depends = [":deps"]
 run = "pnpm dev"
 
 [tasks.build]
-depends = [":deps"]
+depends = [":cf-typegen"]
 run = "pnpm build"
+
+[tasks.cf-typegen]
+depends = [":deps"]
+run = "pnpm cf-typegen"
+
+[tasks.check]
+depends = [":build", ":lint", ":typecheck"]
 
 [tasks.preview]
 run = "pnpm preview"
@@ -28,19 +35,21 @@ run = ["mise fmt", "ruff format scripts", "pnpm format"]
 run = ["mise fmt --check", "ruff format --check scripts", "pnpm fmt-check"]
 
 [tasks.lint]
-depends = [":deps"]
+depends = [":cf-typegen"]
+wait_for = [":build"]
 run = ["ruff check scripts", "pnpm lint"]
 
 [tasks."lint:fix"]
-depends = [":deps"]
+depends = [":cf-typegen"]
 run = ["ruff check --fix scripts", "pnpm lint:fix"]
 
 [tasks.typecheck]
-depends = [":deps"]
+depends = [":cf-typegen"]
+wait_for = [":build"]
 run = "pnpm typecheck"
 
 [tasks.model]
-description = "3D hub models"
+description = "Export hub models for the website"
 depends = ["//hardware/renders:assets"]
 run = [
   "mise -C ../hardware/renders exec -- blender -b renders.blend --python-exit-code 1 --python models.py",
@@ -49,7 +58,7 @@ run = [
 ]
 
 [tasks.chips]
-description = "RP2354 and USB7206C"
+description = "Generate RP2354 and USB7206C model data"
 run = "python scripts/chips.py"
 
 # iOS rounds the corners itself and shows transparent pixels as black.
