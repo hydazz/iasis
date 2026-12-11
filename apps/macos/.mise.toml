@@ -1,5 +1,5 @@
 [tools]
-periphery = "3.8.0"
+periphery = { version = "3.8.0", os = ["macos"] }
 swiftformat = "0.64.8"
 
 [tasks.format]

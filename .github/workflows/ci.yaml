@@ -40,7 +40,8 @@ jobs:
       windows: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.windows == 'true' }}
       firmware: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.firmware == 'true' }}
       hardware: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.hardware == 'true' }}
-      site: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.site == 'true' }}
+      site: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.site == 'true' || steps.filter.outputs.site-deploy == 'true' }}
+      site-deploy: ${{ steps.filter.outputs.site-deploy == 'true' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -88,8 +89,15 @@ jobs:
               - .mise.toml
               - mise.lock
               - .github/workflows/ci.yaml
-            # What reaches iasis.tools; a push to main that matches deploys.
             site:
+              - site/**
+              - .mise.toml
+              - mise.lock
+              - .mise/locks/**
+              - .oxfmtrc.jsonc
+              - .github/workflows/ci.yaml
+              - .github/workflows/site.yaml
+            site-deploy:
               - site/src/**
               - site/public/**
               - site/migrations/**
@@ -106,6 +114,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.site == 'true'
     uses: ./.github/workflows/site.yaml
+    with:
+      deploy: ${{ needs.changes.outputs.site-deploy == 'true' }}
     secrets:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -132,7 +142,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Mise
+      - name: Set up mise
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           install: false
@@ -175,7 +185,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Mise
+      - name: Set up mise
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           install: false
@@ -230,7 +240,7 @@ jobs:
       - name: Use the LLVM-MinGW Rust host
         run: rustup set default-host x86_64-pc-windows-gnullvm
 
-      - name: Setup Mise
+      - name: Set up mise
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           install: false
@@ -287,7 +297,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Mise
+      - name: Set up mise
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           install_args: --locked rust github:raspberrypi/pico-sdk-tools
@@ -328,7 +338,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends curl
 
-      - name: Setup Mise
+      - name: Set up mise
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           install_args: --locked python uv ruff node npm:pyright
@@ -373,10 +383,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Mise
+      - name: Set up mise
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          install_args: --locked rust ruff node oxfmt
+          install_args: --locked rust ruff github:oxc-project/oxc
 
       - name: Check formatting
         run: mise run fmt-check
@@ -393,7 +403,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Mise
+      - name: Set up mise
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           install_args: --locked jactionlint
@@ -423,4 +433,13 @@ jobs:
       - name: Check results
         env:
           RESULTS: ${{ toJSON(needs) }}
-        run: jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<<"$RESULTS"
+        run: |
+          jq -e '
+            . as $jobs |
+            .changes.result == "success" and .format.result == "success" and
+            .["workflow-lint"].result == "success" and
+            all(["site", "linux", "macos", "windows", "firmware", "hardware"][];
+              . as $job |
+              $jobs[$job].result ==
+                (if $jobs.changes.outputs[$job] == "true" then "success" else "skipped" end))
+          ' <<<"$RESULTS"
