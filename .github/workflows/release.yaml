@@ -76,7 +76,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Mise
+      - name: Set up mise
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           cache: false
@@ -123,7 +123,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Mise
+      - name: Set up mise
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           cache: false
@@ -173,7 +173,7 @@ jobs:
       - name: Use the LLVM-MinGW Rust host
         run: rustup set default-host x86_64-pc-windows-gnullvm
 
-      - name: Setup Mise
+      - name: Set up mise
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           cache: false
@@ -241,7 +241,7 @@ jobs:
       - name: Show Xcode version
         run: xcodebuild -version
 
-      - name: Setup Mise
+      - name: Set up mise
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           cache: false
@@ -394,7 +394,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends curl
 
-      - name: Setup Mise
+      - name: Set up mise
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           cache: false

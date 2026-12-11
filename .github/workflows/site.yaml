@@ -4,6 +4,10 @@ name: Website
 
 on:
   workflow_call:
+    inputs:
+      deploy:
+        type: boolean
+        default: false
     secrets:
       CLOUDFLARE_ACCOUNT_ID:
         required: false
@@ -37,11 +41,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Mise
+      - name: Set up mise
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           working_directory: site
-          install_args: --locked node pnpm oxfmt ruff
+          install_args: --locked node pnpm github:oxc-project/oxc ruff
 
       - name: Resolve pnpm store
         id: pnpm
@@ -57,20 +61,14 @@ jobs:
       - name: Check formatting
         run: mise run fmt-check
 
-      - name: Build Worker
-        run: mise run build
+      - name: Build and check website
+        run: mise run check
 
       - name: Check generated routes
         run: git diff --exit-code -- src/routeTree.gen.ts
 
-      - name: Lint code
-        run: mise run lint
-
-      - name: Typecheck
-        run: mise run typecheck
-
       - name: Deploy Worker
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && inputs.deploy))
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
