@@ -3,7 +3,7 @@
   "linux/x64",
   "macos/arm64",
 ] }
-pnpm = { version = "12.28.0", os = ["linux", "macos"] }
+pnpm = { version = "12.29.0", os = ["linux", "macos"] }
 resvg = { version = "0.51.0", os = ["linux/x64", "macos/arm64"] }
 
 [tasks.deps]
