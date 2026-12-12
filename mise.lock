@@ -6,17 +6,8 @@ lockfile_version = 5
 version = "5.3.1"
 backend = "aqua:blender/blender"
 specifiers = ["5.3.1"]
-unsupported_platforms = [
-    "linux-arm64",
-    "linux-arm64-musl",
-    "macos-x64",
-]
 
 [tools.blender."platforms.linux-x64"]
-checksum = "sha256:32949925325bb85ee4273ea4c05841aa7abad81c5549c1543409f6824bc182fe"
-url = "https://download.blender.org/release/Blender5.3/blender-5.3.1-linux-x64.tar.xz"
-
-[tools.blender."platforms.linux-x64-musl"]
 checksum = "sha256:32949925325bb85ee4273ea4c05841aa7abad81c5549c1543409f6824bc182fe"
 url = "https://download.blender.org/release/Blender5.3/blender-5.3.1-linux-x64.tar.xz"
 
@@ -53,34 +44,16 @@ url = "https://github.com/oxc-project/oxc/releases/download/oxfmt_v0.82.0/oxfmt-
 url_api = "https://api.github.com/repos/oxc-project/oxc/releases/assets/845076528"
 provenance = "github-attestations"
 
-[tools."github:oxc-project/oxc"."platforms.linux-arm64-musl"]
-checksum = "sha256:f0f95c0c93e498eda6455ac73a96266b6db5d54d05f2e1e4010736f8b7537b24"
-url = "https://github.com/oxc-project/oxc/releases/download/oxfmt_v0.82.0/oxfmt-aarch64-unknown-linux-musl.tar.gz"
-url_api = "https://api.github.com/repos/oxc-project/oxc/releases/assets/845076525"
-provenance = "github-attestations"
-
 [tools."github:oxc-project/oxc"."platforms.linux-x64"]
 checksum = "sha256:5986c149588d6d2023a735767d8acf0d518112b7c5e5de3e14dba32453b2e609"
 url = "https://github.com/oxc-project/oxc/releases/download/oxfmt_v0.82.0/oxfmt-x86_64-unknown-linux-gnu.tar.gz"
 url_api = "https://api.github.com/repos/oxc-project/oxc/releases/assets/845076654"
 provenance = "github-attestations"
 
-[tools."github:oxc-project/oxc"."platforms.linux-x64-musl"]
-checksum = "sha256:78f20c52eb6ba580fe856c7aef8a8f4778971137a315c6338e9b271e437d9579"
-url = "https://github.com/oxc-project/oxc/releases/download/oxfmt_v0.82.0/oxfmt-x86_64-unknown-linux-musl.tar.gz"
-url_api = "https://api.github.com/repos/oxc-project/oxc/releases/assets/845076674"
-provenance = "github-attestations"
-
 [tools."github:oxc-project/oxc"."platforms.macos-arm64"]
 checksum = "sha256:cf2e332a6b53b981ca48e568c9f3891dc607d6dec1e60cb1b7a5404f68b89866"
 url = "https://github.com/oxc-project/oxc/releases/download/oxfmt_v0.82.0/oxfmt-aarch64-apple-darwin.tar.gz"
 url_api = "https://api.github.com/repos/oxc-project/oxc/releases/assets/845076526"
-provenance = "github-attestations"
-
-[tools."github:oxc-project/oxc"."platforms.macos-x64"]
-checksum = "sha256:f024ea7e6137012938af8253cca16e0ae6bc7cac710c018d6b48c67f263881cb"
-url = "https://github.com/oxc-project/oxc/releases/download/oxfmt_v0.82.0/oxfmt-x86_64-apple-darwin.tar.gz"
-url_api = "https://api.github.com/repos/oxc-project/oxc/releases/assets/845076629"
 provenance = "github-attestations"
 
 [tools."github:oxc-project/oxc"."platforms.windows-x64"]
@@ -103,31 +76,13 @@ checksum_source = "mise-versions"
 url = "https://github.com/raspberrypi/pico-sdk-tools/releases/download/v2.3.1-0/picotool-2.3.1-aarch64-lin.tar.gz"
 url_api = "https://api.github.com/repos/raspberrypi/pico-sdk-tools/releases/assets/545990699"
 
-[tools."github:raspberrypi/pico-sdk-tools"."platforms.linux-arm64-musl"]
-checksum = "sha256:8cce5579c92e77c0439f34d4f49d37b1dc7d1e7c455233398f2e7b49599f67aa"
-checksum_source = "mise-versions"
-url = "https://github.com/raspberrypi/pico-sdk-tools/releases/download/v2.3.1-0/picotool-2.3.1-aarch64-lin.tar.gz"
-url_api = "https://api.github.com/repos/raspberrypi/pico-sdk-tools/releases/assets/545990699"
-
 [tools."github:raspberrypi/pico-sdk-tools"."platforms.linux-x64"]
 checksum = "sha256:878a1a1e7d8336b8be60300c7218f366d9790c0d3a211b181d6d172e80b1248e"
 checksum_source = "mise-versions"
 url = "https://github.com/raspberrypi/pico-sdk-tools/releases/download/v2.3.1-0/picotool-2.3.1-x86_64-lin.tar.gz"
 url_api = "https://api.github.com/repos/raspberrypi/pico-sdk-tools/releases/assets/545948995"
 
-[tools."github:raspberrypi/pico-sdk-tools"."platforms.linux-x64-musl"]
-checksum = "sha256:878a1a1e7d8336b8be60300c7218f366d9790c0d3a211b181d6d172e80b1248e"
-checksum_source = "mise-versions"
-url = "https://github.com/raspberrypi/pico-sdk-tools/releases/download/v2.3.1-0/picotool-2.3.1-x86_64-lin.tar.gz"
-url_api = "https://api.github.com/repos/raspberrypi/pico-sdk-tools/releases/assets/545948995"
-
 [tools."github:raspberrypi/pico-sdk-tools"."platforms.macos-arm64"]
-checksum = "sha256:7bb3cea5d9f1b000fc758cf4b54774fda5c16a9899d342ef6b0c30138988793b"
-checksum_source = "mise-versions"
-url = "https://github.com/raspberrypi/pico-sdk-tools/releases/download/v2.3.1-0/picotool-2.3.1-mac.zip"
-url_api = "https://api.github.com/repos/raspberrypi/pico-sdk-tools/releases/assets/546002393"
-
-[tools."github:raspberrypi/pico-sdk-tools"."platforms.macos-x64"]
 checksum = "sha256:7bb3cea5d9f1b000fc758cf4b54774fda5c16a9899d342ef6b0c30138988793b"
 checksum_source = "mise-versions"
 url = "https://github.com/raspberrypi/pico-sdk-tools/releases/download/v2.3.1-0/picotool-2.3.1-mac.zip"
@@ -153,12 +108,6 @@ checksum_source = "mise-versions"
 url = "https://github.com/zeux/meshoptimizer/releases/download/v1.3/gltfpack-ubuntu.zip"
 url_api = "https://api.github.com/repos/zeux/meshoptimizer/releases/assets/588650967"
 
-[tools."github:zeux/meshoptimizer"."platforms.linux-x64-musl"]
-checksum = "sha256:0666d9dc40d60fe5b9a45f3fc24f8e6ca87112974bd5de9ca57152aa13d06017"
-checksum_source = "mise-versions"
-url = "https://github.com/zeux/meshoptimizer/releases/download/v1.3/gltfpack-ubuntu.zip"
-url_api = "https://api.github.com/repos/zeux/meshoptimizer/releases/assets/588650967"
-
 [tools."github:zeux/meshoptimizer"."platforms.macos-arm64"]
 checksum = "sha256:1002fe6a437aa005eca541502c27b8d2b184f91f4ad0c6d282e3614a1e35e75a"
 checksum_source = "mise-versions"
@@ -176,19 +125,7 @@ url = "https://github.com/jdx/jactionlint/releases/download/v2.7.1/jactionlint_2
 signer = "sigstore-oidc:https://github.com/jdx/jactionlint/.github/workflows/release.yaml"
 repository_ids = { repository = "1404951382" }
 
-[tools.jactionlint."platforms.linux-arm64-musl"]
-checksum = "sha256:a299fff0ccb1aafe4b34ad28912ba0325a45f712ead9cff7ed1a833f3ba78f74"
-url = "https://github.com/jdx/jactionlint/releases/download/v2.7.1/jactionlint_2.7.1_linux_arm64.tar.gz"
-signer = "sigstore-oidc:https://github.com/jdx/jactionlint/.github/workflows/release.yaml"
-repository_ids = { repository = "1404951382" }
-
 [tools.jactionlint."platforms.linux-x64"]
-checksum = "sha256:4aea8bb6a67b0a08820d6990a9abcede410ceff0b357d51ae6c854840a53fdbb"
-url = "https://github.com/jdx/jactionlint/releases/download/v2.7.1/jactionlint_2.7.1_linux_amd64.tar.gz"
-signer = "sigstore-oidc:https://github.com/jdx/jactionlint/.github/workflows/release.yaml"
-repository_ids = { repository = "1404951382" }
-
-[tools.jactionlint."platforms.linux-x64-musl"]
 checksum = "sha256:4aea8bb6a67b0a08820d6990a9abcede410ceff0b357d51ae6c854840a53fdbb"
 url = "https://github.com/jdx/jactionlint/releases/download/v2.7.1/jactionlint_2.7.1_linux_amd64.tar.gz"
 signer = "sigstore-oidc:https://github.com/jdx/jactionlint/.github/workflows/release.yaml"
@@ -197,12 +134,6 @@ repository_ids = { repository = "1404951382" }
 [tools.jactionlint."platforms.macos-arm64"]
 checksum = "sha256:963e891df3b04f4144ce1add18fcb3e7d54d2b56c9d8f2f4546eaadd29960bd7"
 url = "https://github.com/jdx/jactionlint/releases/download/v2.7.1/jactionlint_2.7.1_darwin_arm64.tar.gz"
-signer = "sigstore-oidc:https://github.com/jdx/jactionlint/.github/workflows/release.yaml"
-repository_ids = { repository = "1404951382" }
-
-[tools.jactionlint."platforms.macos-x64"]
-checksum = "sha256:4da430868f461f8bff338bf2abadbbae1b7efe2b69113df2cd8f2c01c3fbcdd8"
-url = "https://github.com/jdx/jactionlint/releases/download/v2.7.1/jactionlint_2.7.1_darwin_amd64.tar.gz"
 signer = "sigstore-oidc:https://github.com/jdx/jactionlint/.github/workflows/release.yaml"
 repository_ids = { repository = "1404951382" }
 
@@ -223,19 +154,7 @@ url = "https://github.com/evilmartians/lefthook/releases/download/v2.3.2/lefthoo
 url_api = "https://api.github.com/repos/evilmartians/lefthook/releases/assets/846505082"
 provenance = "github-attestations"
 
-[tools.lefthook."platforms.linux-arm64-musl"]
-checksum = "sha256:41dc054445228747dacbac5f49ff37348e393a8cedfb75b293f3dc42d6d76765"
-url = "https://github.com/evilmartians/lefthook/releases/download/v2.3.2/lefthook_2.3.2_Linux_aarch64.gz"
-url_api = "https://api.github.com/repos/evilmartians/lefthook/releases/assets/846505082"
-provenance = "github-attestations"
-
 [tools.lefthook."platforms.linux-x64"]
-checksum = "sha256:19fe5263ed5f1139f68c43b7d36427e087f2284f8cec5ae7860acce9cbf0e64f"
-url = "https://github.com/evilmartians/lefthook/releases/download/v2.3.2/lefthook_2.3.2_Linux_x86_64.gz"
-url_api = "https://api.github.com/repos/evilmartians/lefthook/releases/assets/846504938"
-provenance = "github-attestations"
-
-[tools.lefthook."platforms.linux-x64-musl"]
 checksum = "sha256:19fe5263ed5f1139f68c43b7d36427e087f2284f8cec5ae7860acce9cbf0e64f"
 url = "https://github.com/evilmartians/lefthook/releases/download/v2.3.2/lefthook_2.3.2_Linux_x86_64.gz"
 url_api = "https://api.github.com/repos/evilmartians/lefthook/releases/assets/846504938"
@@ -245,12 +164,6 @@ provenance = "github-attestations"
 checksum = "sha256:bb45e1f599b36e84d113de71661fc46842748f858f7185a180f93b22058e9ddf"
 url = "https://github.com/evilmartians/lefthook/releases/download/v2.3.2/lefthook_2.3.2_MacOS_arm64.gz"
 url_api = "https://api.github.com/repos/evilmartians/lefthook/releases/assets/846504973"
-provenance = "github-attestations"
-
-[tools.lefthook."platforms.macos-x64"]
-checksum = "sha256:f9c32985bb5220cd48ec804c4e848c9b79ca833dde7fb9c39bbd3ee451ad0928"
-url = "https://github.com/evilmartians/lefthook/releases/download/v2.3.2/lefthook_2.3.2_MacOS_x86_64.gz"
-url_api = "https://api.github.com/repos/evilmartians/lefthook/releases/assets/846504987"
 provenance = "github-attestations"
 
 [tools.lefthook."platforms.windows-x64"]
@@ -268,25 +181,13 @@ specifiers = ["26.15.0"]
 checksum = "sha256:7fee839b2ac4e5f1ed4cf56c2e484b317e9ca8e06b7829fa10ba465a98251e67"
 url = "https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-arm64.tar.gz"
 
-[tools.node."platforms.linux-arm64-musl"]
-checksum = "sha256:0627d69272f0f6a5e039ab6181886a58fb61c2a4f01f7988c04393551133008c"
-url = "https://unofficial-builds.nodejs.org/download/release/v26.15.0/node-v26.15.0-linux-arm64-musl.tar.gz"
-
 [tools.node."platforms.linux-x64"]
 checksum = "sha256:a531f5c08156828506cb0db029ef0ed4c4411482a2961763bcb1408ff2dbc0c0"
 url = "https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-x64.tar.gz"
 
-[tools.node."platforms.linux-x64-musl"]
-checksum = "sha256:533401eda25d4f517d668d1f93bc586eca1e120ca9d68f966518fd4268cfa352"
-url = "https://unofficial-builds.nodejs.org/download/release/v26.15.0/node-v26.15.0-linux-x64-musl.tar.gz"
-
 [tools.node."platforms.macos-arm64"]
 checksum = "sha256:6de622de10ad1bd66a25d6d5d9cef09aafc9b9985a79e83dfa0d52f0c93be406"
 url = "https://nodejs.org/dist/v26.15.0/node-v26.15.0-darwin-arm64.tar.gz"
-
-[tools.node."platforms.macos-x64"]
-checksum = "sha256:4cb7bb2d4757f21159359588d340a77df31c6055af4948e0891de910474f7f06"
-url = "https://nodejs.org/dist/v26.15.0/node-v26.15.0-darwin-x64.tar.gz"
 
 [tools.node."platforms.windows-x64"]
 checksum = "sha256:879421a4c4fc4c77a55c8e12ac1e1dadb3c4d4a52292d89d86a853468ba97f53"
@@ -302,21 +203,8 @@ specifiers = ["1.1.414"]
 version = "3.8.0"
 backend = "aqua:peripheryapp/periphery"
 specifiers = ["3.8.0"]
-unsupported_platforms = [
-    "linux-arm64",
-    "linux-arm64-musl",
-    "linux-x64",
-    "linux-x64-musl",
-    "windows-x64",
-]
 
 [tools.periphery."platforms.macos-arm64"]
-checksum = "sha256:07d4e286e31dd79164df39097e0b59f533c94badbe18158464a455ea88a166d7"
-checksum_source = "mise-versions"
-url = "https://github.com/peripheryapp/periphery/releases/download/3.8.0/periphery-3.8.0.zip"
-url_api = "https://api.github.com/repos/peripheryapp/periphery/releases/assets/489291944"
-
-[tools.periphery."platforms.macos-x64"]
 checksum = "sha256:07d4e286e31dd79164df39097e0b59f533c94badbe18158464a455ea88a166d7"
 checksum_source = "mise-versions"
 url = "https://github.com/peripheryapp/periphery/releases/download/3.8.0/periphery-3.8.0.zip"
@@ -333,34 +221,16 @@ url = "https://github.com/pnpm/pnpm/releases/download/v12.29.0/pnpm-linux-arm64.
 url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/857795066"
 provenance = "github-attestations"
 
-[tools.pnpm."platforms.linux-arm64-musl"]
-checksum = "sha256:0743d9881b6fb531ed44c0c92fde9a064e77c0227d9762794e5efe4a5b7bad01"
-url = "https://github.com/pnpm/pnpm/releases/download/v12.29.0/pnpm-linux-arm64-musl.tar.gz"
-url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/857795072"
-provenance = "github-attestations"
-
 [tools.pnpm."platforms.linux-x64"]
 checksum = "sha256:a53b536f534d100d1b1d7e7409495910bd52b2014a73156ae1dd463db8b61eaf"
 url = "https://github.com/pnpm/pnpm/releases/download/v12.29.0/pnpm-linux-x64.tar.gz"
 url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/857795063"
 provenance = "github-attestations"
 
-[tools.pnpm."platforms.linux-x64-musl"]
-checksum = "sha256:c996895e2487dc6946336576d188f24ac2ed315759f109bea0ef529deeac3b06"
-url = "https://github.com/pnpm/pnpm/releases/download/v12.29.0/pnpm-linux-x64-musl.tar.gz"
-url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/857795069"
-provenance = "github-attestations"
-
 [tools.pnpm."platforms.macos-arm64"]
 checksum = "sha256:4718bb2908ac21ceab16abc4d9d075d9ef4c4998982e95b334846f9386381a52"
 url = "https://github.com/pnpm/pnpm/releases/download/v12.29.0/pnpm-darwin-arm64.tar.gz"
 url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/857795071"
-provenance = "github-attestations"
-
-[tools.pnpm."platforms.macos-x64"]
-checksum = "sha256:432c7ca3b4b4789a176dd5760d881d45dc87fad1464eed3c838be2654c95dcb9"
-url = "https://github.com/pnpm/pnpm/releases/download/v12.29.0/pnpm-darwin-x64.tar.gz"
-url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/857795078"
 provenance = "github-attestations"
 
 [[tools.python]]
@@ -373,29 +243,14 @@ checksum = "sha256:21f1164afe6e7c5908b46d4b0759bb6dc7d7bb89fb8f1e5bbcdddfd9cd3ad
 url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261208/cpython-3.14.11+20261208-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz"
 provenance = "github-attestations"
 
-[tools.python."platforms.linux-arm64-musl"]
-checksum = "sha256:c7a791277b6f2b2a91664d0f207e0ef04507cdd361c65cb5412180809c03fa5b"
-url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261208/cpython-3.14.11+20261208-aarch64-unknown-linux-musl-install_only_stripped.tar.gz"
-provenance = "github-attestations"
-
 [tools.python."platforms.linux-x64"]
 checksum = "sha256:93d340a59969c47302e6f8e2a4fd8014d01f83996062dc3c3881a6f57ed86d3e"
 url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261208/cpython-3.14.11+20261208-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
 provenance = "github-attestations"
 
-[tools.python."platforms.linux-x64-musl"]
-checksum = "sha256:9abc91d1aa95102e2c0300ba20ac83d1a107e6a79df4a151b0427936eeae0d89"
-url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261208/cpython-3.14.11+20261208-x86_64-unknown-linux-musl-install_only_stripped.tar.gz"
-provenance = "github-attestations"
-
 [tools.python."platforms.macos-arm64"]
 checksum = "sha256:a69f847675d178c7569555ba9d5972eacbc35c537a9dae8cfe659aace7bff657"
 url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261208/cpython-3.14.11+20261208-aarch64-apple-darwin-install_only_stripped.tar.gz"
-provenance = "github-attestations"
-
-[tools.python."platforms.macos-x64"]
-checksum = "sha256:7edb3fba65467e121e3f95e33312b2b22ec4d4e9fdcd8b97ecb4e3ef4f03c486"
-url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261208/cpython-3.14.11+20261208-x86_64-apple-darwin-install_only_stripped.tar.gz"
 provenance = "github-attestations"
 
 [tools.python."platforms.windows-x64"]
@@ -409,12 +264,6 @@ backend = "aqua:linebender/resvg"
 specifiers = ["0.51.0"]
 
 [tools.resvg."platforms.linux-x64"]
-checksum = "sha256:e2a3e1fd663fe4d1bb9569b8080dd86115194a47cdf3462c98bdcb2f1c453bb8"
-checksum_source = "mise-versions"
-url = "https://github.com/linebender/resvg/releases/download/v0.51.0/resvg-linux-x86_64.tar.gz"
-url_api = "https://api.github.com/repos/linebender/resvg/releases/assets/846869903"
-
-[tools.resvg."platforms.linux-x64-musl"]
 checksum = "sha256:e2a3e1fd663fe4d1bb9569b8080dd86115194a47cdf3462c98bdcb2f1c453bb8"
 checksum_source = "mise-versions"
 url = "https://github.com/linebender/resvg/releases/download/v0.51.0/resvg-linux-x86_64.tar.gz"
@@ -437,34 +286,16 @@ url = "https://github.com/astral-sh/ruff/releases/download/0.17.7/ruff-aarch64-u
 url_api = "https://api.github.com/repos/astral-sh/ruff/releases/assets/861229926"
 provenance = "github-attestations"
 
-[tools.ruff."platforms.linux-arm64-musl"]
-checksum = "sha256:884bfa9e9b31a667ae92354a9ed8726db026202dd7e4acc8796c705c288793e9"
-url = "https://github.com/astral-sh/ruff/releases/download/0.17.7/ruff-aarch64-unknown-linux-musl.tar.gz"
-url_api = "https://api.github.com/repos/astral-sh/ruff/releases/assets/861229948"
-provenance = "github-attestations"
-
 [tools.ruff."platforms.linux-x64"]
 checksum = "sha256:1dedddb9cf7cf14b1e15192a5b8fc916a0fcab9517ada3a1a861f9cbcdd3a3cf"
 url = "https://github.com/astral-sh/ruff/releases/download/0.17.7/ruff-x86_64-unknown-linux-gnu.tar.gz"
 url_api = "https://api.github.com/repos/astral-sh/ruff/releases/assets/861230388"
 provenance = "github-attestations"
 
-[tools.ruff."platforms.linux-x64-musl"]
-checksum = "sha256:f1be1196d663ca7cb4809fdb9fa1739987e6b4bde5a34b3b699d489199cdc212"
-url = "https://github.com/astral-sh/ruff/releases/download/0.17.7/ruff-x86_64-unknown-linux-musl.tar.gz"
-url_api = "https://api.github.com/repos/astral-sh/ruff/releases/assets/861230413"
-provenance = "github-attestations"
-
 [tools.ruff."platforms.macos-arm64"]
 checksum = "sha256:85eeaf4bebec0a151e030f923096612a2a4eb6b55c676a8842f407ad2fac5ccf"
 url = "https://github.com/astral-sh/ruff/releases/download/0.17.7/ruff-aarch64-apple-darwin.tar.gz"
 url_api = "https://api.github.com/repos/astral-sh/ruff/releases/assets/861229879"
-provenance = "github-attestations"
-
-[tools.ruff."platforms.macos-x64"]
-checksum = "sha256:bc02f80afc48d0ff3d07c1eab066901f5119283eda815a315ac0c6cfbfb604a3"
-url = "https://github.com/astral-sh/ruff/releases/download/0.17.7/ruff-x86_64-apple-darwin.tar.gz"
-url_api = "https://api.github.com/repos/astral-sh/ruff/releases/assets/861230254"
 provenance = "github-attestations"
 
 [tools.ruff."platforms.windows-x64"]
@@ -496,31 +327,13 @@ checksum_source = "mise-versions"
 url = "https://github.com/nicklockwood/SwiftFormat/releases/download/0.64.8/swiftformat_linux_aarch64.zip"
 url_api = "https://api.github.com/repos/nicklockwood/SwiftFormat/releases/assets/842326359"
 
-[tools.swiftformat."platforms.linux-arm64-musl"]
-checksum = "sha256:ea69b64331f3ea01a508198fee2eb62c1888ac2af1e20e07a3b85458428db996"
-checksum_source = "mise-versions"
-url = "https://github.com/nicklockwood/SwiftFormat/releases/download/0.64.8/swiftformat_linux_aarch64.zip"
-url_api = "https://api.github.com/repos/nicklockwood/SwiftFormat/releases/assets/842326359"
-
 [tools.swiftformat."platforms.linux-x64"]
 checksum = "sha256:948ceac1e546861725c884027d67af936ceeea0e28ef52d269893e625559ce32"
 checksum_source = "mise-versions"
 url = "https://github.com/nicklockwood/SwiftFormat/releases/download/0.64.8/swiftformat_linux.zip"
 url_api = "https://api.github.com/repos/nicklockwood/SwiftFormat/releases/assets/842326350"
 
-[tools.swiftformat."platforms.linux-x64-musl"]
-checksum = "sha256:948ceac1e546861725c884027d67af936ceeea0e28ef52d269893e625559ce32"
-checksum_source = "mise-versions"
-url = "https://github.com/nicklockwood/SwiftFormat/releases/download/0.64.8/swiftformat_linux.zip"
-url_api = "https://api.github.com/repos/nicklockwood/SwiftFormat/releases/assets/842326350"
-
 [tools.swiftformat."platforms.macos-arm64"]
-checksum = "sha256:0e72c4bbd35c795723fcb1d9baf672eecac1a9569fed1bd8afc2f79f0c0ce67b"
-checksum_source = "mise-versions"
-url = "https://github.com/nicklockwood/SwiftFormat/releases/download/0.64.8/swiftformat.zip"
-url_api = "https://api.github.com/repos/nicklockwood/SwiftFormat/releases/assets/842326351"
-
-[tools.swiftformat."platforms.macos-x64"]
 checksum = "sha256:0e72c4bbd35c795723fcb1d9baf672eecac1a9569fed1bd8afc2f79f0c0ce67b"
 checksum_source = "mise-versions"
 url = "https://github.com/nicklockwood/SwiftFormat/releases/download/0.64.8/swiftformat.zip"
@@ -543,34 +356,16 @@ url = "https://github.com/astral-sh/uv/releases/download/0.13.14/uv-aarch64-unkn
 url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/860951053"
 provenance = "github-attestations"
 
-[tools.uv."platforms.linux-arm64-musl"]
-checksum = "sha256:1ab3f15aa9ab8bb856dc183edd2348e4e0f6ec26733d89e3ebd1de4f4611c66f"
-url = "https://github.com/astral-sh/uv/releases/download/0.13.14/uv-aarch64-unknown-linux-musl.tar.gz"
-url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/860951071"
-provenance = "github-attestations"
-
 [tools.uv."platforms.linux-x64"]
 checksum = "sha256:7102a7a85acbd33cd847451ead0b1e955ce28029e17ddb6bcc2bbc35f8fa2595"
 url = "https://github.com/astral-sh/uv/releases/download/0.13.14/uv-x86_64-unknown-linux-gnu.tar.gz"
 url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/860951552"
 provenance = "github-attestations"
 
-[tools.uv."platforms.linux-x64-musl"]
-checksum = "sha256:9d643b9d7195db774996f9d1eaf6a3ca9e0a48dded21572014cc0b24ef551c26"
-url = "https://github.com/astral-sh/uv/releases/download/0.13.14/uv-x86_64-unknown-linux-musl.tar.gz"
-url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/860951594"
-provenance = "github-attestations"
-
 [tools.uv."platforms.macos-arm64"]
 checksum = "sha256:698daab0890891db80485b6f400c1952b322c651f0a2a0213ce933da91e6a368"
 url = "https://github.com/astral-sh/uv/releases/download/0.13.14/uv-aarch64-apple-darwin.tar.gz"
 url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/860951007"
-provenance = "github-attestations"
-
-[tools.uv."platforms.macos-x64"]
-checksum = "sha256:6d070845aa31c6733cc1e6e1900ffbbbfbaad6069a5a52a6ce5f745f179c9c3b"
-url = "https://github.com/astral-sh/uv/releases/download/0.13.14/uv-x86_64-apple-darwin.tar.gz"
-url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/860951469"
 provenance = "github-attestations"
 
 [tools.uv."platforms.windows-x64"]
