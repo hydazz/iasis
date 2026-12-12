@@ -168,6 +168,7 @@ nonisolated struct AgentState: Codable, Equatable {
 
     struct Sharing: Codable, Equatable {
         var enabled: Bool
+        var ready: Bool
         var problem: String?
         var ports: [Port]
 
