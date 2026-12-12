@@ -32,13 +32,7 @@ function Overview() {
     <>
       <PageHero
         title="Programmable USB-C Hub"
-        visual={
-          <Stage
-            scene="hero"
-            label="Iasis with its screen on and a rainbow of lights across the 5 USB-C ports."
-            className="absolute inset-0"
-          />
-        }
+        visual={<Stage scene="case" label="Iasis USB-C hub" className="absolute inset-0" />}
       >
         <Lead>{siteSettings.description}</Lead>
         <div className="flex flex-wrap items-center gap-x-6 gap-y-4">

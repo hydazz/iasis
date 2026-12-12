@@ -10,7 +10,7 @@ import {
   useCamera,
   useTimeline,
 } from "./canvas";
-import { light, useHub } from "./hub";
+import { useHub } from "./hub";
 import { smooth, span, springOut } from "./motion";
 import { Kit } from "./objects";
 import { type ScreenState, setupScreens } from "./screens";
@@ -61,7 +61,7 @@ function screen(time: number, i: number, steps: number): ScreenState {
   return setupScreens[steps];
 }
 
-function Activation({ still, seen, element, onReady }: SceneProps) {
+function Activation({ still, seen, element }: SceneProps) {
   const hub = useHub("case");
   const rig = useMemo(() => {
     const kit = new Kit();
@@ -74,14 +74,7 @@ function Activation({ still, seen, element, onReady }: SceneProps) {
     return { kit, bench, frame };
   }, [hub]);
   useCamera(element, rig.frame, from);
-  useEffect(
-    () => () => {
-      rig.kit.dispose();
-      hub.dispose();
-    },
-    [rig, hub],
-  );
-  useEffect(() => onReady(), [onReady]);
+  useEffect(() => () => rig.kit.dispose(), [rig]);
 
   const clock = useTimeline({ still, seen }, length, rest);
   useFrame((_, delta) => {
@@ -104,15 +97,13 @@ function Activation({ still, seen, element, onReady }: SceneProps) {
       }
     }
     const swell = along < 0 ? 0 : 1.3 * Math.sin(along * Math.PI) ** 0.5;
-    bench.devices.forEach(({ device, cable }, i) => {
+    bench.devices.forEach(({ device, cable, light }, i) => {
       cable.swell(along, swell);
       device.inflate(0.22 * gulp);
       bench.rest(i);
       device.show(screen(time, i, steps));
-      hub.lights?.set(i, light.green, 0.5 + pressed * 0.5);
+      light("ready", 1 + pressed);
     });
-    hub.lights?.set(5, light.green, 0.5);
-    hub.lights?.paint();
   });
 
   return (
