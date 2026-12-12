@@ -1,4 +1,3 @@
-@testable import Iasis
 import Testing
 
 struct ImageSettingsTests {
