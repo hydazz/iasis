@@ -97,9 +97,9 @@ function Software() {
         aside={
           <Terminal
             title="Restore and Shut Down"
-            command="iasis restore --ports 3,5 --latest --shutdown-macs"
+            command="iasis restore 3,5 --latest --shutdown-macs on"
             prompt
-            output="  Restore: complete · macOS 27.2.1 (26B131) · Erase confirmed"
+            output={"Iasis 3  Job 12  Restored\nIasis 5  Job 13  Restored\n2 succeeded"}
             className="max-w-none"
           />
         }

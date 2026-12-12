@@ -12,7 +12,9 @@ publish.workspace = true
 anyhow = "1"
 base64 = "0.23"
 chrono = { workspace = true, features = ["clock"] }
-clap = { version = "4.6", features = ["derive"] }
+clap = { version = "4.6", features = ["derive", "string", "wrap_help"] }
+comfy-table = { version = "8.0.1", default-features = false }
+console = "0.16.8"
 ctrlc = { version = "3.5", features = ["termination"] }
 futures-core = "0.3"
 iasis-api.workspace = true
@@ -37,7 +39,6 @@ reqwest = { version = "0.12", default-features = false, features = [
 ] }
 restorekit.workspace = true
 restorekit-sys.workspace = true
-rpassword = "7"
 secrecy = "0.10"
 serde = { workspace = true, features = ["std"] }
 serde_json.workspace = true
@@ -49,6 +50,7 @@ zip = { version = "9.1.2", default-features = false, features = ["deflate-flate2
 
 [dev-dependencies]
 iasis-firmware = { path = "../firmware" }
+insta = "1.49.0"
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.32", features = ["fs", "net", "poll", "resource", "socket", "user"] }

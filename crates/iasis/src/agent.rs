@@ -2,7 +2,9 @@
 
 use std::{
     collections::{BTreeMap, HashSet, VecDeque},
-    io::Read,
+    fs,
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -28,7 +30,7 @@ use crate::{
     home::Home,
     host::{CommandPort, Link, Presented, Work},
     identity::models::Models,
-    images::{Network, Store},
+    images::{Choice, Network, Store},
     inventory::Inventory,
     job::{self, PortWork, Run},
     logging::hub_port,
@@ -46,7 +48,7 @@ const PREREQUISITES: Duration = Duration::from_secs(5);
 const UF2_BYTES: u64 = 4 << 20;
 /// A Restore hold can't offer the release choice the apps show, so it restores from a signed
 /// local image when there is one. This isn't a restore setting.
-const HOLD_PREFERS_LATEST: bool = false;
+const HOLD_RELEASE: Choice = Choice::Newest { latest: false };
 
 pub struct Options {
     pub serial: Option<u64>,
@@ -133,18 +135,49 @@ pub struct Agent {
 
 const RECENT_JOBS: usize = 64;
 
+/// Recent jobs, in memory only. The last ID is saved so a client can't mistake a new job for
+/// one from before the agent restarted.
 #[derive(Default)]
 struct Jobs {
+    file: PathBuf,
     last: u64,
     entries: VecDeque<(u64, PortWork)>,
 }
 
 impl Jobs {
-    fn register(&mut self, run: PortWork) -> u64 {
+    fn open(file: PathBuf) -> Self {
+        Self {
+            file,
+            ..Self::default()
+        }
+    }
+
+    // Reserve the whole batch before launching any workers. A failed write mustn't leave a
+    // running job whose ID a later agent could give to another device.
+    fn allocate(&mut self, count: usize) -> Result<std::ops::RangeInclusive<u64>> {
+        ensure!(count > 0, "No devices selected");
+        let file = &self.file;
+        let mut last = self.last;
+        if last == 0 {
+            last = match fs::read_to_string(file) {
+                Ok(text) => text
+                    .trim()
+                    .parse()
+                    .with_context(|| format!("Invalid job ID in {}", file.display()))?,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
+                Err(error) => return Err(error).with_context(|| file.display().to_string()),
+            };
+        }
+        let end = last.checked_add(count as u64).context("No job IDs left")?;
+        save_last(file, end).context("Couldn't save job IDs")?;
+        self.last = end;
+        Ok(last + 1..=end)
+    }
+
+    fn register(&mut self, id: u64, run: PortWork) {
         self.prune();
-        self.last += 1;
-        self.entries.push_back((self.last, run));
-        self.last
+        run.assign(id);
+        self.entries.push_back((id, run));
     }
 
     fn prune(&mut self) {
@@ -176,20 +209,34 @@ impl Jobs {
     }
 }
 
+fn save_last(file: &Path, last: u64) -> Result<()> {
+    let parent = file.parent().context("missing state directory")?;
+    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+    writeln!(temporary, "{last}")?;
+    temporary.persist(file)?;
+    Ok(())
+}
+
+/// Each job with its device's name, serial and model identifier, when known.
 fn job_records(
     jobs: Vec<(u64, PortWork)>,
-    identity: impl Fn(u64) -> (Option<String>, Option<String>),
+    identity: impl Fn(u64) -> [Option<String>; 3],
 ) -> Vec<JobRecord> {
     jobs.into_iter()
         .map(|(id, work)| {
             let run = work.snapshot();
-            let (device, serial) = run.device_ecid().map(&identity).unwrap_or_default();
+            let [device, serial, model] = run.device_ecid().map(&identity).unwrap_or_default();
             JobRecord {
                 id,
+                kind: work.kind,
                 hub: format!("{:016x}", work.hub),
                 port: work.port,
+                device_kind: crate::view::kind(device.as_deref(), model.as_deref()),
                 device,
                 serial,
+                started_at: work.started_at,
+                finished_at: work.ended_at(),
+                outcome: run.outcome(),
                 run,
             }
         })
@@ -486,7 +533,7 @@ impl Agent {
             supervision,
             hubs: Mutex::default(),
             updating: Mutex::default(),
-            jobs: Mutex::default(),
+            jobs: Mutex::new(Jobs::open(home.state.join("last-job"))),
             sharing: crate::sharing::Sharing::open(
                 home.state.join("usb-sharing.json"),
                 changes.clone(),
@@ -503,7 +550,7 @@ impl Agent {
     /// Each lock is released before the next subsystem is read. Request handlers hold hub ports
     /// while they take `jobs`, and the lease reporter waits on those ports.
     pub fn state(&self) -> State {
-        let updating_hubs = self
+        let updating_hubs: Vec<_> = self
             .updating
             .lock()
             .unwrap()
@@ -520,52 +567,63 @@ impl Agent {
             .collect();
         let restore_settings = self.restore_settings.get();
         let jobs = self.jobs.lock().unwrap().recent();
+        let mut hubs: Vec<_> = hubs
+            .into_iter()
+            .map(|(serial, hub)| {
+                let link = hub.link.lock().unwrap().clone();
+                let notice = hub.notice.lock().unwrap().clone();
+                match link.as_ref().and_then(|link| link.hub_view(&self.store)) {
+                    Some(mut view) => {
+                        view.notice = notice.or(view.notice);
+                        if !restore_settings.setup.enroll {
+                            for port in &mut view.ports {
+                                if let Some(left) = &mut port.advance_setup {
+                                    left.retain(|step| *step != StepKind::RequestEnrollment);
+                                }
+                            }
+                        }
+                        view
+                    }
+                    None => {
+                        let mut view = HubView::unreadable(
+                            format!("{serial:016x}"),
+                            notice.unwrap_or_else(|| "Waiting for the agent to connect".into()),
+                        );
+                        if let Some(info) = *hub.outdated.lock().unwrap()
+                            && update::carried().is_some()
+                        {
+                            view.name = info.name.as_str().to_owned();
+                            (view.firmware, view.update) =
+                                update::offer(info.firmware, &info.build, true);
+                            view.notice = None;
+                        }
+                        view
+                    }
+                }
+            })
+            .collect();
+        view::entitle(&mut hubs);
+        let images = self.store.snapshot();
+        let overall = view::overall(&hubs, &updating_hubs, &images);
         State {
             version: env!("CARGO_PKG_VERSION").into(),
             updating_hubs,
-            hubs: hubs
-                .into_iter()
-                .map(|(serial, hub)| {
-                    let link = hub.link.lock().unwrap().clone();
-                    let notice = hub.notice.lock().unwrap().clone();
-                    match link.as_ref().and_then(|link| link.hub_view(&self.store)) {
-                        Some(mut view) => {
-                            view.notice = notice.or(view.notice);
-                            if !restore_settings.setup.enroll {
-                                for port in &mut view.ports {
-                                    if let Some(left) = &mut port.advance_setup {
-                                        left.retain(|step| *step != StepKind::RequestEnrollment);
-                                    }
-                                }
-                            }
-                            view
-                        }
-                        None => {
-                            let mut view = HubView::unreadable(
-                                format!("{serial:016x}"),
-                                notice.unwrap_or_else(|| "Waiting for the agent to connect".into()),
-                            );
-                            if let Some(info) = *hub.outdated.lock().unwrap()
-                                && update::carried().is_some()
-                            {
-                                view.name = info.name.as_str().to_owned();
-                                (view.firmware, view.update) =
-                                    update::offer(info.firmware, &info.build, true);
-                                view.notice = None;
-                            }
-                            view
-                        }
-                    }
-                })
-                .collect(),
+            hubs,
             jobs: job_records(jobs, |id| {
-                (self.models.name(id, &self.store), self.models.serial(id))
+                [
+                    self.models.name(id, &self.store),
+                    self.models.serial(id),
+                    self.models
+                        .model(id)
+                        .and_then(|model| model.identifier().map(str::to_owned)),
+                ]
             }),
-            images: self.store.snapshot(),
+            images,
             sharing: self.sharing.state(),
             restore_settings,
             supervision: self.supervision.state(),
             missing: crate::native::mux::missing().into_iter().collect(),
+            overall,
         }
     }
 
@@ -609,11 +667,8 @@ impl Agent {
         hub.work.reserve_command(port)
     }
 
-    fn command(&self, serial: &str, port: u8, action: PortAction) -> Result<()> {
+    fn command(&self, serial: &str, port: Port, action: PortAction) -> Result<()> {
         let (hub, link) = self.hub(serial)?;
-        let port = Port::try_from(port)
-            .ok()
-            .context("ports are numbered 1 to 5")?;
         let _command = self.reserve_command(&hub, port)?;
         let mapping = matches!(action, PortAction::MapDebugUsb | PortAction::UnmapDebugUsb);
         // A manual Debug USB setting takes precedence for the rest of this attachment.
@@ -699,13 +754,15 @@ impl Agent {
         for (serial, _, _) in &asked {
             available(&updating, *serial)?;
         }
-        for (serial, group, target) in asked {
+        let ids = self.jobs.lock().unwrap().allocate(asked.len())?;
+        for (id, (serial, group, target)) in ids.zip(asked) {
             let changes = self.changes.clone();
             let run = Run::setup(serial, target, setup, changes);
             if let Err(error) = self.start_setup(group, target, &run) {
                 run.fail(&error);
             }
-            submitted.push(self.jobs.lock().unwrap().register(run));
+            self.jobs.lock().unwrap().register(id, run);
+            submitted.push(id);
         }
         self.changes.changed();
         Ok(submitted)
@@ -812,7 +869,11 @@ impl Agent {
                 let info = link.as_ref().map(|link| *link.hub().info());
                 let latest = link.and_then(|link| {
                     let (status, snapshot) = link.sample()?;
-                    Some((status, snapshot, link.hub_view(&self.store)?))
+                    let view = link.hub_view(&self.store)?;
+                    Some((
+                        view,
+                        view::diagnostics(link.hub().serial(), status, &snapshot),
+                    ))
                 });
                 HubNow {
                     serial: hub.work.hub,
@@ -936,7 +997,7 @@ impl Agent {
                     .and_then(|model| self.store.device_name(model.identifier(), model.hardware()));
                 Planned {
                     hub,
-                    port: port.number(),
+                    port,
                     ecid: format!("{ecid:016x}"),
                     device,
                     offer,
@@ -965,13 +1026,14 @@ impl Agent {
             &checked,
             &job::Ask {
                 operation: Operation::Revive,
-                latest,
+                release: Choice::Newest { latest },
                 after: job::AfterErase::default(),
             },
         )
     }
 
-    fn restore(&self, ecids: &[u64], latest: bool, after: job::AfterErase) -> Result<Vec<u64>> {
+    /// Restore each confirmed device with the release its confirmation showed.
+    fn restore(&self, confirmed: &[(u64, Choice)], after: job::AfterErase) -> Result<Vec<u64>> {
         let hubs: Vec<_> = self.hubs.lock().unwrap().values().cloned().collect();
         // An identity probe can interrupt a native worker. Hold the reservation lock until
         // all the jobs have been admitted.
@@ -988,12 +1050,17 @@ impl Agent {
             }
             Some((hub, status, snapshot))
         });
-        let ask = job::Ask {
-            operation: Operation::Restore,
-            latest,
-            after,
-        };
-        submit_confirmed(ecids, samples, &updating, |hub, target| {
+        let ecids: Vec<u64> = confirmed.iter().map(|(ecid, _)| *ecid).collect();
+        submit_confirmed(&ecids, samples, &updating, |hub, target| {
+            let (_, release) = confirmed
+                .iter()
+                .find(|(ecid, _)| Some(*ecid) == target.ecid)
+                .context("The device isn't one that was confirmed")?;
+            let ask = job::Ask {
+                operation: Operation::Restore,
+                release: release.clone(),
+                after: after.clone(),
+            };
             self.start_jobs(&updating, &[(hub, vec![target])], &ask)
         })
     }
@@ -1013,6 +1080,8 @@ impl Agent {
                 );
             }
         }
+        let count = hubs.iter().map(|(_, targets)| targets.len()).sum();
+        let allocated = self.jobs.lock().unwrap().allocate(count)?;
         let reserved = reserve(hubs, |hub, target| {
             let link = hub.link();
             let sample = link.as_ref().and_then(|l| l.sample());
@@ -1029,9 +1098,10 @@ impl Agent {
             )
         })?;
         let mut ids = Vec::new();
-        for (hub, target, run) in reserved {
+        for (id, (hub, target, run)) in allocated.zip(reserved) {
             *hub.notice.lock().unwrap() = None;
-            ids.push(self.jobs.lock().unwrap().register(run.clone()));
+            self.jobs.lock().unwrap().register(id, run.clone());
+            ids.push(id);
             job::spawn(self.job_host(), hub, target, ask.clone(), run);
         }
         self.changes.changed();
@@ -1118,24 +1188,29 @@ impl Agent {
                 };
             }
             Request::Restore {
-                ecids,
+                devices,
                 latest,
                 options,
             } => {
-                let parsed = ecids
-                    .iter()
-                    .map(|id| {
+                let confirmed = devices
+                    .into_iter()
+                    .map(|device| {
+                        let id = &device.ecid;
                         ensure!(
                             id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()),
                             "Invalid ECID {id}"
                         );
                         let ecid = u64::from_str_radix(id, 16)?;
                         ensure!(ecid != 0, "Invalid ECID {id}");
-                        Ok(ecid)
+                        let release = match device.build {
+                            Some(build) => Choice::Build(build),
+                            None => Choice::Newest { latest },
+                        };
+                        Ok((ecid, release))
                     })
                     .collect::<Result<Vec<_>>>();
                 let after = self.restore_settings.after_erase(&options);
-                return job_reply(parsed.and_then(|ids| self.restore(&ids, latest, after?)));
+                return job_reply(confirmed.and_then(|confirmed| self.restore(&confirmed, after?)));
             }
             Request::Revive { hubs, latest } => return job_reply(self.revive(&hubs, latest)),
             Request::Dfu { hubs } => self.signal(&hubs, PortAction::Dfu),
@@ -1271,7 +1346,12 @@ impl Agent {
                         .restore_settings
                         .after_erase(&RestoreOptions::default())
                         .and_then(|after| {
-                            self.restore(&selection.ecids, HOLD_PREFERS_LATEST, after)
+                            let confirmed: Vec<_> = selection
+                                .ecids
+                                .iter()
+                                .map(|ecid| (*ecid, HOLD_RELEASE))
+                                .collect();
+                            self.restore(&confirmed, after)
                         });
                     match result {
                         Ok(ids) if ids.is_empty() => {
@@ -2073,7 +2153,10 @@ mod socket {
                 converse(
                     server,
                     &changes,
-                    |_, _| Reply::Jobs(vec![jobs.lock().unwrap().register(run.clone())]),
+                    |_, _| {
+                        jobs.lock().unwrap().register(1, run.clone());
+                        Reply::Jobs(vec![1])
+                    },
                     State::default,
                 )
             });
@@ -2104,7 +2187,7 @@ mod socket {
                     |_, _| Reply::Ok,
                     || State {
                         jobs: job_records(jobs.lock().unwrap().recent(), |id| {
-                            (None, models.serial(id))
+                            [None, models.serial(id), None]
                         }),
                         ..State::default()
                     },
@@ -2318,6 +2401,25 @@ mod tests {
     }
 
     #[test]
+    fn a_restart_never_reassigns_an_issued_job_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("last-job");
+        let open = || Jobs::open(path.clone());
+        assert_eq!(open().allocate(2).unwrap(), 1..=2);
+        let mut restarted = open();
+        assert!(restarted.recent().is_empty());
+        assert_eq!(restarted.allocate(1).unwrap(), 3..=3);
+        fs::write(&path, "incomplete").unwrap();
+        assert!(open().allocate(1).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "incomplete");
+        assert!(
+            Jobs::open(dir.path().join("missing/last-job"))
+                .allocate(1)
+                .is_err()
+        );
+    }
+
+    #[test]
     fn retained_results_are_bounded_and_active_jobs_survive_eviction() {
         let mut jobs = Jobs::default();
         let run = || {
@@ -2334,10 +2436,11 @@ mod tests {
             )
         };
         let active = run();
-        let active_id = jobs.register(active.clone());
-        for _ in 0..RECENT_JOBS + 5 {
+        let active_id = 1;
+        jobs.register(active_id, active.clone());
+        for id in 2..=RECENT_JOBS + 6 {
             let r = run();
-            jobs.register(r.clone());
+            jobs.register(id as u64, r.clone());
             r.start();
             r.complete();
         }

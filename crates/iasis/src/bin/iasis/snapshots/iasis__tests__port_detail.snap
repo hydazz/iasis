@@ -1,0 +1,16 @@
+---
+source: crates/iasis/src/bin/iasis/tests.rs
+expression: "port::show(&state, hub, &hub.ports[0], &screen(100))"
+---
+Bench A · Port 1
+  Device     iPad (10th generation)
+  Model      iPad13,18
+  Serial     TESTDEVICE23
+  ECID       00100000a5150007
+  Mode       Restore
+  USB        USB 2 (480 Mb/s)
+  Power      PD 15 V 3 A (45 W)
+  Allocated  45 W
+  Status     Restoring 42% — ~7 min
+  Job        3 (iasis jobs 3)
+  Commands   restore, revive, reboot

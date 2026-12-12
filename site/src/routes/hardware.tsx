@@ -45,7 +45,7 @@ function PortsSection() {
   const [status, setStatus] = useState("");
   const run = () => {
     setOn(!on);
-    setStatus(on ? "Port 3 is off." : "Port 3 is on.");
+    setStatus(on ? "Port 3: off" : "Port 3: on");
   };
   return (
     <FramedSection aria-labelledby="ports-title" className="grid md:grid-cols-2">
@@ -67,7 +67,7 @@ function PortsSection() {
         <div className="flex max-w-md flex-wrap items-center gap-3 rounded-xl border bg-card py-2 pr-2 pl-4 shadow-xs">
           <code className="min-w-0 flex-1 font-mono text-sm">
             <span className="text-muted-foreground select-none">$ </span>
-            iasis power 3 {on ? "off" : "on"}
+            iasis port power {on ? "off" : "on"} 3
           </code>
           <Button onClick={run}>Run Command</Button>
         </div>

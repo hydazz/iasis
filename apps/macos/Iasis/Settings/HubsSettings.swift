@@ -11,7 +11,7 @@ struct HubsSettings: View {
                 Section {
                     Picker("Hub", selection: Binding(get: { selected.serial }, set: { selection = $0 })) {
                         ForEach(state.hubs) { hub in
-                            Text(state.title(for: hub)).tag(hub.serial)
+                            Text(hub.title).tag(hub.serial)
                         }
                     }
                 }

@@ -5,7 +5,7 @@ use std::{env, fs, path::Path};
 
 use iasis_protocol::{
     AppleMode, CommandResult, DebugActions, HostSession, Hue, Light, Orientation, Port, PortState,
-    RestorePhase, Status,
+    Status,
 };
 use serde::Serialize;
 
@@ -35,38 +35,44 @@ fn run(steps: Vec<OperationStep>) -> OperationRun {
     }
 }
 
+fn at(secs: i64) -> DateTime<Utc> {
+    DateTime::from_timestamp_secs(secs).unwrap()
+}
+
+const fn light(hue: Hue, pulse: bool, dim: bool) -> Light {
+    Light { hue, pulse, dim }
+}
+
 fn port(number: u8) -> PortView {
     PortView {
-        number,
+        number: Port::ALL[usize::from(number) - 1],
         generation: 7,
+        enabled: true,
         occupied: true,
+        status: PortStatus::Dfu,
         device: Some("MacBook Air (M1, 2020)".into()),
+        kind: Some(DeviceKind::MacBook),
         model: Some("MacBookAir10,1".into()),
         serial: Some("TESTDEVICE23".into()),
         system: None,
         ecid: Some("00100000a5150007".into()),
         usb: Some(Usb::Apple),
-        mode: Some(AppleMode::Dfu),
-        light: Light {
-            hue: Hue::Green,
-            pulse: false,
-            dim: false,
-        },
-        hint: None,
+        mode: Some(DeviceMode::Dfu),
+        light: light(Hue::Green, false, false),
         link: Some(UsbLink::Usb2),
         link_mbps: Some(480),
+        debug_usb: false,
         power: Some(PortPower {
-            source: PowerSource::Pd,
+            agreement: PowerAgreement::Pd,
             millivolts: 20_000,
             milliamps: 3_250,
         }),
         allocated_mw: 68_250,
         fault: None,
-        advance_setup: None,
         dfu: false,
+        advance_setup: None,
         reboot: true,
         restore: true,
-        enabled: true,
         job: None,
         awaiting: None,
         run: None,
@@ -74,187 +80,284 @@ fn port(number: u8) -> PortView {
     }
 }
 
-fn state() -> State {
-    let working = PortView {
-        hint: Some(Hint::WaitingForImage),
-        job: Some(Job {
-            operation: Operation::Restore,
-            phase: RestorePhase::Running,
-        }),
-        run: Some(run(vec![
-            OperationStep {
-                system: Some(SystemVersion {
-                    os: "iPadOS".into(),
-                    version: "26.2".into(),
-                    build: "24C101".into(),
-                }),
-                estimated_completion_at: chrono::DateTime::from_timestamp_secs(1_800_000_000),
-                progress: Some(Progress {
-                    name: "Restoring the system".into(),
-                    percent: 42,
-                }),
-                ..step(StepKind::Restore, StepState::Active)
-            },
-            step(StepKind::SetRegion, StepState::Pending),
-            step(StepKind::Activate, StepState::Pending),
-            step(StepKind::RequestEnrollment, StepState::Pending),
-        ])),
-        awaiting: Some("iPad_Fall_2022_26.2_24C101_Restore.ipsw".into()),
-        light: Light {
-            hue: Hue::Purple,
-            pulse: true,
-            dim: true,
-        },
-        ..port(1)
-    };
-    let modes = [
-        AppleMode::PortDfu,
-        AppleMode::Recovery,
-        AppleMode::Kis,
-        AppleMode::KisDfu,
-        AppleMode::Restore,
-    ];
-    let hints = [
-        Hint::EnteringDfu,
-        Hint::WaitingForPower,
-        Hint::Unlock,
-        Hint::NotDfuPort,
-        Hint::ContinueOnDevice,
-    ];
-    let ports = vec![
-        working,
-        PortView {
-            usb: Some(Usb::Other),
-            mode: None,
-            device: Some("USB Keyboard".into()),
-            ecid: None,
-            model: None,
-            serial: None,
-            hint: Some(Hint::DfuNotConfirmed),
-            link: Some(UsbLink::Usb3),
-            link_mbps: Some(5000),
-            power: Some(PortPower {
-                source: PowerSource::Usb,
-                millivolts: 5_000,
-                milliamps: 500,
-            }),
-            job: Some(Job {
-                operation: Operation::Revive,
-                phase: RestorePhase::Preparing,
-            }),
-            light: Light {
-                hue: Hue::Amber,
-                pulse: false,
-                dim: false,
-            },
-            run: Some(run(vec![OperationStep {
-                error: Some("The device disconnected".into()),
-                ..step(StepKind::Revive, StepState::Unconfirmed)
-            }])),
-            ..port(2)
-        },
-        PortView {
-            usb: Some(Usb::Ambiguous),
-            mode: None,
-            hint: Some(Hint::Restarting),
-            link: Some(UsbLink::Usb),
-            link_mbps: None,
-            fault: Some("Overcurrent".into()),
-            job: Some(Job {
-                operation: Operation::Restore,
-                phase: RestorePhase::Unconfirmed,
-            }),
-            light: Light {
-                hue: Hue::Red,
-                pulse: true,
-                dim: false,
-            },
-            ..port(3)
-        },
-        PortView {
-            usb: Some(Usb::Absent),
-            mode: Some(AppleMode::Booted),
+/// Job 3, on hub A's first port.
+fn restoring() -> Vec<OperationStep> {
+    vec![
+        OperationStep {
             system: Some(SystemVersion {
                 os: "iPadOS".into(),
                 version: "26.2".into(),
                 build: "24C101".into(),
             }),
-            device: None,
-            hint: Some(Hint::Identifying),
-            link: None,
+            estimated_completion_at: Some(at(1_800_000_000)),
+            progress: Some(Progress {
+                name: "Uploading image".into(),
+                percent: 42,
+            }),
+            ..step(StepKind::Restore, StepState::Active)
+        },
+        step(StepKind::SetRegion, StepState::Pending),
+        step(StepKind::Activate, StepState::Pending),
+        step(StepKind::RequestEnrollment, StepState::Pending),
+    ]
+}
+
+/// Hub A combines facts that can hold at once. The other hubs show one port per status.
+fn state() -> State {
+    let bench_a = vec![
+        PortView {
+            status: PortStatus::Working {
+                step: StepKind::Restore,
+                percent: Some(42),
+                finish_at: Some(at(1_800_000_000)),
+            },
+            device: Some("iPad (10th generation)".into()),
+            kind: Some(DeviceKind::IPad),
+            model: Some("iPad13,18".into()),
+            mode: Some(DeviceMode::Restore),
+            job: Some(3),
+            run: Some(run(restoring())),
+            power: Some(PortPower {
+                agreement: PowerAgreement::Pd,
+                millivolts: 15_000,
+                milliamps: 3_000,
+            }),
+            allocated_mw: 45_000,
+            light: light(Hue::Purple, true, true),
+            ..port(1)
+        },
+        PortView {
+            status: PortStatus::Finished {
+                kind: JobKind::Revive,
+                outcome: Outcome::Unconfirmed,
+            },
+            usb: Some(Usb::Other),
+            mode: None,
+            device: Some("USB Keyboard".into()),
+            kind: None,
+            ecid: None,
+            model: None,
+            serial: None,
+            link: Some(UsbLink::Usb3),
+            link_mbps: Some(5000),
+            power: Some(PortPower {
+                agreement: PowerAgreement::TypeC,
+                millivolts: 5_000,
+                milliamps: 1_500,
+            }),
+            allocated_mw: 7_500,
+            reboot: false,
+            restore: false,
+            job: Some(4),
+            run: Some(run(vec![OperationStep {
+                error: Some("The device disconnected".into()),
+                ..step(StepKind::Revive, StepState::Unconfirmed)
+            }])),
+            light: light(Hue::Amber, false, false),
+            ..port(2)
+        },
+        PortView {
+            status: PortStatus::Fault,
+            serial: Some("TESTDEVICE03".into()),
+            ecid: Some("00100000a5150003".into()),
+            usb: Some(Usb::Ambiguous),
+            mode: None,
+            link: Some(UsbLink::Usb),
             link_mbps: None,
             power: None,
-            advance_setup: Some(StepKind::SETUP.into()),
-            job: Some(Job {
-                operation: Operation::Restore,
-                phase: RestorePhase::Reported,
+            allocated_mw: 0,
+            reboot: false,
+            restore: false,
+            fault: Some("Overcurrent".into()),
+            light: light(Hue::Red, true, false),
+            ..port(3)
+        },
+        PortView {
+            status: PortStatus::WaitingForUsb,
+            usb: Some(Usb::Absent),
+            mode: Some(DeviceMode::Booted),
+            device: Some("iPhone 17 Pro".into()),
+            kind: Some(DeviceKind::IPhone),
+            model: Some("iPhone18,1".into()),
+            serial: Some("TESTDEVICE04".into()),
+            ecid: Some("00100000a5150004".into()),
+            system: Some(SystemVersion {
+                os: "iOS".into(),
+                version: "26.2".into(),
+                build: "24C101".into(),
             }),
-            run: Some(run(vec![
-                step(StepKind::SetRegion, StepState::Complete),
-                step(StepKind::Activate, StepState::Complete),
-                step(StepKind::RequestEnrollment, StepState::Active),
-            ])),
+            link: None,
+            link_mbps: None,
+            power: Some(PortPower {
+                agreement: PowerAgreement::Pd,
+                millivolts: 9_000,
+                milliamps: 3_000,
+            }),
+            allocated_mw: 27_000,
+            advance_setup: Some(StepKind::SETUP.into()),
             needs: Some("apple-devices".into()),
-            light: Light {
-                hue: Hue::White,
-                pulse: false,
-                dim: true,
-            },
+            light: light(Hue::White, false, true),
             ..port(4)
         },
         PortView {
-            occupied: false,
+            status: PortStatus::Off,
             enabled: false,
+            occupied: false,
             device: None,
+            kind: None,
+            model: None,
+            serial: None,
             ecid: None,
             usb: None,
             mode: None,
-            job: Some(Job {
-                operation: Operation::Restore,
-                phase: RestorePhase::Failed,
-            }),
-            light: Light {
-                hue: Hue::Off,
-                pulse: false,
-                dim: false,
-            },
+            link: None,
+            link_mbps: None,
+            power: None,
+            allocated_mw: 0,
+            reboot: false,
+            restore: false,
+            light: light(Hue::Off, false, false),
             ..port(5)
         },
     ];
-    let more = modes
-        .iter()
-        .enumerate()
-        .map(|(index, mode)| PortView {
-            mode: Some(*mode),
-            hint: Some(hints[index]),
-            advance_setup: (index == 0).then(Vec::new),
-            run: (*mode == AppleMode::Restore).then(|| {
+    use DeviceKind as K;
+    let one_each = [
+        (
+            PortStatus::WaitingForImage,
+            Some(K::MacMini),
+            "Mac mini (2024)",
+        ),
+        (
+            PortStatus::Restarting,
+            Some(K::MacStudio),
+            "Mac Studio (2025)",
+        ),
+        (PortStatus::EnteringDfu, Some(K::MacPro), "Mac Pro (2023)"),
+        (
+            PortStatus::DfuUnconfirmed,
+            Some(K::IMac),
+            "iMac (24-inch, 2024)",
+        ),
+        (
+            PortStatus::ContinueOnDevice,
+            Some(K::IPod),
+            "iPod touch (7th generation)",
+        ),
+        (PortStatus::Empty, None, ""),
+        (
+            PortStatus::WaitingForPower,
+            Some(K::HomePodMini),
+            "HomePod mini",
+        ),
+        (PortStatus::NotDfuPort, Some(K::Mac), "Mac"),
+        // Debug USB alone, before anything names the device.
+        (PortStatus::Identifying, None, ""),
+        (
+            PortStatus::Recovery,
+            Some(K::AppleWatch),
+            "Apple Watch Series 11",
+        ),
+        (PortStatus::Idle, Some(K::AppleVision), "Apple Vision Pro"),
+        (PortStatus::Dfu, Some(K::MacBook), "MacBook Air (M1, 2020)"),
+        (
+            PortStatus::Idle,
+            Some(K::HomePod),
+            "HomePod (2nd generation)",
+        ),
+        (
+            PortStatus::Idle,
+            Some(K::AppleTv),
+            "Apple TV 4K (3rd generation)",
+        ),
+    ];
+    let mode = |status| match status {
+        PortStatus::Recovery => Some(DeviceMode::Recovery),
+        PortStatus::Idle | PortStatus::ContinueOnDevice => Some(DeviceMode::Booted),
+        PortStatus::Dfu => Some(DeviceMode::Dfu),
+        PortStatus::Restarting => Some(DeviceMode::Restore),
+        PortStatus::NotDfuPort | PortStatus::Identifying | PortStatus::Empty => None,
+        _ => Some(DeviceMode::PortDfu),
+    };
+    // The Mac answers only through Debug USB, in DFU or not.
+    let debug_usb = |status| {
+        matches!(
+            status,
+            PortStatus::Dfu | PortStatus::NotDfuPort | PortStatus::Identifying
+        )
+    };
+    let mut ports = one_each.map(|(status, kind, device)| {
+        let empty = status == PortStatus::Empty;
+        let named = !device.is_empty();
+        PortView {
+            status,
+            occupied: !empty,
+            device: named.then(|| device.into()),
+            model: None,
+            serial: None,
+            ecid: None,
+            restore: named,
+            reboot: named,
+            link: (!empty).then_some(UsbLink::Usb2),
+            link_mbps: (!empty).then_some(480),
+            power: (!empty).then_some(PortPower {
+                agreement: PowerAgreement::Pd,
+                millivolts: 5_000,
+                milliamps: 3_000,
+            }),
+            allocated_mw: if empty { 0 } else { 15_000 },
+            kind,
+            mode: mode(status),
+            debug_usb: debug_usb(status),
+            awaiting: (status == PortStatus::WaitingForImage)
+                .then(|| "UniversalMac_27.2.1_26B131_Restore.ipsw".into()),
+            advance_setup: (status == PortStatus::Idle).then(Vec::new),
+            run: (status == PortStatus::ContinueOnDevice).then(|| {
                 run(vec![
                     OperationStep {
                         erase: Some(EraseVerdict::Unconfirmed),
                         ..step(StepKind::Restore, StepState::Complete)
                     },
-                    step(StepKind::SetRegion, StepState::OnDevice),
+                    OperationStep {
+                        error: Some("Choose a Wi-Fi network on the device".into()),
+                        ..step(StepKind::SetRegion, StepState::OnDevice)
+                    },
                 ])
             }),
-            light: Light {
-                hue: if *mode == AppleMode::Restore {
-                    Hue::Purple
-                } else {
-                    Hue::Green
-                },
-                pulse: *mode == AppleMode::Restore,
-                dim: false,
-            },
-            ..port(index as u8 + 1)
-        })
-        .collect();
+            light: light(Hue::Purple, true, false),
+            ..port(1)
+        }
+    });
+    let hub = |serial: &str, name: &str, title: &str, ports: &mut [PortView]| {
+        for (port, number) in ports.iter_mut().zip(Port::ALL) {
+            port.number = number;
+        }
+        HubView {
+            name: name.into(),
+            title: title.into(),
+            session: Some(1),
+            firmware: "0.1.0".into(),
+            supply: Supply::Host,
+            host: true,
+            ports: ports.to_vec(),
+            notice: None,
+            ..HubView::unreadable(serial.into(), String::new())
+        }
+    };
+    let (b, rest) = ports.split_at_mut(5);
+    let (c, d) = rest.split_at_mut(5);
+    let bench_b = HubView {
+        restore_power_warning: Some("The hub has reached its shared USB power limit. Connect a power supply to the hub or disconnect some devices.".into()),
+        ..hub("a0000000a5150010", "Bench B", "Bench B", b)
+    };
+    let bench_c = hub("a0000000a5150011", "Bench", "Bench · 0011", c);
+    let bench_d = hub("a0000000a5150012", "Bench", "Bench · 0012", d);
     State {
         version: "0.2.0".into(),
         hubs: vec![
             HubView {
                 serial: "80000000a515000f".into(),
                 name: "Bench A".into(),
+                title: "Bench A".into(),
                 session: Some(3),
                 firmware: "0.1.0".into(),
                 update: Some(FirmwareUpdate {
@@ -266,28 +369,23 @@ fn state() -> State {
                 restore_power_warning: None,
                 pool: Some(Pool {
                     budget_mw: 90_000,
-                    allocated_mw: 68_250,
+                    allocated_mw: 79_500,
                 }),
                 host: true,
                 restores: true,
                 brightness: 50,
-                ports,
+                ports: bench_a,
                 notice: Some("The hub declined the restore request".into()),
             },
+            bench_b,
+            bench_c,
+            bench_d,
             HubView {
-                serial: "a0000000a5150010".into(),
-                name: "Bench B".into(),
-                session: Some(1),
-                firmware: "0.1.0".into(),
-                supply: Supply::Host,
-                restore_power_warning: Some("The hub has reached its shared USB power limit. Connect a power supply to the hub or disconnect some devices.".into()),
-                host: true,
-                ports: more,
-                notice: None,
-                ..HubView::unreadable(String::new(), String::new())
+                title: "Iasis".into(),
+                ..HubView::unreadable("e0000000a5150014".into(), "Waiting for the agent to connect".into())
             },
-            HubView::unreadable("e0000000a5150014".into(), "Waiting for the agent to connect".into()),
             HubView {
+                title: "Iasis".into(),
                 firmware: "0.1.0".into(),
                 update: Some(FirmwareUpdate {
                     version: "0.2.0".into(),
@@ -298,25 +396,7 @@ fn state() -> State {
             },
         ],
         updating_hubs: vec!["30000000a515000b".into()],
-        jobs: vec![
-            JobRecord {
-                id: 1, hub: "80000000a515000f".into(), port: Port::ALL[1],
-                device: Some("iPad (10th generation)".into()), serial: Some("TESTDEVICE23".into()),
-                run: run(vec![
-                step(StepKind::Restore, StepState::Complete),
-                OperationStep {
-                    error: Some("The device does not support the requested region".into()),
-                    ..step(StepKind::SetRegion, StepState::Failed)
-                },
-                step(StepKind::Activate, StepState::Skipped),
-                step(StepKind::RequestEnrollment, StepState::Skipped),
-            ]) },
-            JobRecord {
-                id: 2, hub: "a0000000a5150010".into(), port: Port::ALL[2],
-                device: None, serial: None,
-                run: run(vec![step(StepKind::Revive, StepState::Active)]),
-            },
-        ],
+        jobs: jobs(),
         images: Images {
             images: vec![
                 Image {
@@ -353,7 +433,7 @@ fn state() -> State {
                 build: "24C101".into(),
                 bytes: 8_000_000_000,
                 done: 1_000_000_000,
-                estimated_completion_at: chrono::DateTime::from_timestamp_secs(1_800_000_600),
+                estimated_completion_at: Some(at(1_800_000_600)),
             }),
         },
         sharing: Some(Sharing {
@@ -362,7 +442,7 @@ fn state() -> State {
             problem: Some("No route to the internet".into()),
             ports: vec![SharingPort {
                 hub: "80000000a515000f".into(),
-                port: 2,
+                port: Port::ALL[1],
                 active: true,
                 problem: Some("DHCP failed".into()),
             }],
@@ -375,6 +455,7 @@ fn state() -> State {
         supervision: Supervision {
             name: Some("Iasis on bench".into()),
             certificate: Some("MIIBszCCAVmgAwIBAgIIb3Vy".into()),
+            fingerprint: Some("3F:2A:9C:00:5B:E1:47:D8:6C:21:A0:9E:44:B7:13:C5:8D:F2:06:7A:19:E4:BB:30:52:C8:0D:6F:A1:93:27:E5".into()),
             problem: Some("supervision.pem contains no supervision certificate".into()),
         },
         missing: vec![
@@ -386,7 +467,86 @@ fn state() -> State {
                     .into(),
             },
         ],
+        overall: Overall::Attention,
     }
+}
+
+/// One job per outcome, and one still running.
+fn jobs() -> Vec<JobRecord> {
+    let job = |id, kind, port: usize, steps| {
+        let run = run(steps);
+        let outcome = run.outcome();
+        JobRecord {
+            id,
+            kind,
+            hub: "80000000a515000f".into(),
+            port: Port::ALL[port - 1],
+            device: Some("iPad (10th generation)".into()),
+            serial: Some("TESTDEVICE23".into()),
+            device_kind: Some(DeviceKind::IPad),
+            started_at: at(1_799_990_000 + id as i64 * 60),
+            finished_at: outcome.map(|_| at(1_799_991_500 + id as i64 * 60)),
+            outcome,
+            run,
+        }
+    };
+    vec![
+        job(
+            1,
+            JobKind::Restore,
+            2,
+            vec![
+                OperationStep {
+                    erase: Some(EraseVerdict::Confirmed {
+                        evidence: "The device reported its erase checkpoint".into(),
+                    }),
+                    ..step(StepKind::Restore, StepState::Complete)
+                },
+                OperationStep {
+                    error: Some("The device does not support the requested region".into()),
+                    ..step(StepKind::SetRegion, StepState::Failed)
+                },
+                step(StepKind::Activate, StepState::Skipped),
+                step(StepKind::RequestEnrollment, StepState::Skipped),
+            ],
+        ),
+        job(
+            2,
+            JobKind::AdvanceSetup,
+            3,
+            vec![
+                step(StepKind::SetRegion, StepState::Complete),
+                step(StepKind::Activate, StepState::Complete),
+                step(StepKind::RequestEnrollment, StepState::Skipped),
+            ],
+        ),
+        job(3, JobKind::Restore, 1, restoring()),
+        job(
+            4,
+            JobKind::Revive,
+            2,
+            vec![OperationStep {
+                error: Some("The device disconnected".into()),
+                ..step(StepKind::Revive, StepState::Unconfirmed)
+            }],
+        ),
+        JobRecord {
+            device: None,
+            serial: None,
+            device_kind: None,
+            ..job(
+                5,
+                JobKind::Restore,
+                4,
+                vec![OperationStep {
+                    erase: Some(EraseVerdict::Failed {
+                        evidence: "The data volume still holds user files".into(),
+                    }),
+                    ..step(StepKind::Restore, StepState::Complete)
+                }],
+            )
+        },
+    ]
 }
 
 fn selection() -> Selection {
@@ -410,7 +570,16 @@ fn requests() -> Vec<Request> {
             hubs: vec![selection()],
         },
         Request::Restore {
-            ecids: vec!["00020000a5150009".into()],
+            devices: vec![
+                Confirmed {
+                    ecid: "00020000a5150009".into(),
+                    build: Some("26B131".into()),
+                },
+                Confirmed {
+                    ecid: "00100000a5150007".into(),
+                    build: None,
+                },
+            ],
             latest: true,
             options: RestoreOptions::default(),
         },
@@ -430,12 +599,12 @@ fn requests() -> Vec<Request> {
         },
         Request::Power {
             hub: hub(),
-            port: 2,
+            port: Port::ALL[1],
             on: true,
         },
         Request::DebugUsb {
             hub: hub(),
-            port: 1,
+            port: Port::ALL[0],
             on: true,
         },
         Request::Rename {
@@ -521,7 +690,7 @@ fn replies() -> Vec<Reply> {
             Planned {
                 ecid: "00020000a5150009".into(),
                 hub: "80000000a515000f".into(),
-                port: 2,
+                port: Port::ALL[1],
                 device: Some("MacBook Air (13-inch, M5)".into()),
                 offer: Some(Offer {
                     latest: Some(release()),
@@ -531,12 +700,13 @@ fn replies() -> Vec<Reply> {
                         ..release()
                     }),
                     problem: Some("The image catalog did not respond".into()),
+                    newer: true,
                 }),
             },
             Planned {
                 ecid: "00100000a5150007".into(),
                 hub: "80000000a515000f".into(),
-                port: 3,
+                port: Port::ALL[2],
                 device: None,
                 offer: None,
             },
@@ -596,7 +766,7 @@ fn diagnostics() -> Diagnostics {
         apple: None,
     };
     let port = |number: u8, superspeed, devices| PortUsb {
-        number,
+        number: Port::ALL[usize::from(number) - 1],
         usb2: topology(&[2, number]),
         superspeed,
         devices,
@@ -606,6 +776,7 @@ fn diagnostics() -> Diagnostics {
         status,
         hub: topology(&[2]),
         upstream_mbps: Some(10_000),
+        unmapped: None,
         ports: vec![
             PortUsb {
                 assessment: "USB DFU (05ac:1227), ECID 00100000a5150007. DFU is already present."
@@ -702,6 +873,42 @@ fn every_message_matches_its_fixture() {
 }
 
 #[test]
+fn a_run_reports_one_outcome() {
+    let outcome = |steps| run(steps).outcome();
+    let restored = || step(StepKind::Restore, StepState::Complete);
+    assert_eq!(
+        outcome(vec![step(StepKind::Restore, StepState::Active)]),
+        None
+    );
+    assert_eq!(outcome(vec![restored()]), Some(Outcome::Succeeded));
+    assert_eq!(
+        outcome(vec![
+            restored(),
+            step(StepKind::SetRegion, StepState::OnDevice)
+        ]),
+        Some(Outcome::Partial)
+    );
+    assert_eq!(
+        outcome(vec![
+            step(StepKind::Restore, StepState::NotStarted),
+            step(StepKind::SetRegion, StepState::NotStarted)
+        ]),
+        Some(Outcome::Failed)
+    );
+    let erase_failed = OperationStep {
+        erase: Some(EraseVerdict::Failed {
+            evidence: String::new(),
+        }),
+        ..restored()
+    };
+    assert_eq!(outcome(vec![erase_failed]), Some(Outcome::Failed));
+    assert_eq!(
+        outcome(vec![step(StepKind::Revive, StepState::Unconfirmed)]),
+        Some(Outcome::Unconfirmed)
+    );
+}
+
+#[test]
 fn a_target_names_its_device_by_ecid() {
     let wire = r#"{"port":1,"generation":7,"ecid":"000000000000002a"}"#;
     let target: Target = serde_json::from_str(wire).unwrap();
@@ -718,7 +925,7 @@ fn a_target_names_its_device_by_ecid() {
 
 #[test]
 fn a_request_overrides_only_the_settings_it_names() {
-    let wire = r#"{"op":"restore","ecids":["00020000a5150009"],"latest":false,"options":{"advance_setup":true,"setup":{"language":"fr-CA"}}}"#;
+    let wire = r#"{"op":"restore","devices":[{"ecid":"00020000a5150009","build":"26B131"}],"latest":false,"options":{"advance_setup":true,"setup":{"language":"fr-CA"}}}"#;
     let Request::Restore { options, .. } = serde_json::from_str(wire).unwrap() else {
         panic!("expected a restore");
     };

@@ -8,36 +8,33 @@ The [macOS](../../apps/macos/README.md#install), [Linux](../../apps/linux/README
 
 ## CLI
 
-Run `iasis` to see the devices on each port. With several hubs connected, select one by name or by the serial from `iasis list`. Names are case-insensitive. Use the serial when names match.
+Run `iasis` to see each hub's ports and what they're doing. With multiple hubs, choose a name or serial from `iasis hub list`. Give it after the verb in `iasis hub` commands, or use `--hub` for a device or port. Names are case-insensitive. Use the serial when names match. With one hub, omit the selector.
 
 ```sh
-iasis watch
-iasis --serial 0123456789abcdef rename "Bench A"
-iasis --hub "Bench A" dfu 1
-iasis --hub "Bench A" ports --watch
+iasis status --watch
+iasis hub rename 0123456789abcdef "Bench A"
+iasis hub show "Bench A"
+iasis dfu 1 --hub "Bench A"
+iasis port show 2 --hub "Bench A"
 ```
 
 Restore ports 1 and 2 and shut down any restored Macs:
 
 ```sh
-iasis --hub "Bench A" restore --ports 1,2 --shutdown-macs on
+iasis restore 1,2 --hub "Bench A" --shutdown-macs on
 ```
 
-`restore` identifies devices by ECID before prompting for erasure. Identification can restart a device into DFU or recovery. Each confirmed ECID gets a job if still connected, even on a different port. Use `--yes` to skip the prompt.
+`restore` identifies devices by ECID before asking to erase them, and shows the image and settings each will get. Identification can restart a device into DFU or recovery. Each confirmed ECID gets a job if it's still connected, even on a different port. Use `--yes` to skip the question.
 
-The CLI prints job IDs and follows progress. Closing it leaves the jobs running. Use `iasis jobs` to list active and recent jobs, including those started by the app or hub button. To follow specific jobs from another terminal:
+The CLI follows the jobs it starts until they finish. Press Control-C to stop following: the jobs keep running. `--detach` prints the job IDs and returns at once. Use `iasis jobs` to list active and recent jobs, including those started by an app or the hub button, and `iasis jobs 12 13 --watch` to follow some from another terminal. The agent keeps jobs only while it runs, so restarting it clears the list. It never reuses an ID.
 
-```sh
-iasis jobs 12,13 --watch
-```
-
-Installation and erase results are independent. A reported erase failure skips automatic setup. `No erase checkpoint reported` means the device supplied no erase verdict.
+Installation and erase results are independent. A reported erase failure skips automatic setup.
 
 Use `--latest` to download the newest signed release even if an older signed image is on hand. To see what you can download ahead of time:
 
 ```sh
 iasis images releases Macmini9,1
-iasis images fetch Macmini9,1
+iasis images download Macmini9,1
 ```
 
 Inspect host defaults with `iasis settings`, or set them for the next batch:
@@ -49,6 +46,17 @@ iasis settings --advance-setup on --language en-AU --locale en_AU
 Options given to `restore` or `advance-setup` apply to that operation.
 
 `iasis supervision create` generates an identity when the host has none. `iasis supervision certificate <file>` saves the host's supervision certificate for an enrollment profile. `iasis supervision export <file>` backs up the identity with its private key in a password-protected PKCS #12 file, and `import` replaces it. On Linux, approve the export or import when prompted, or run it with `sudo`. On Windows, use a terminal opened as administrator.
+
+### Scripts
+
+`--json` prints the [agent's own messages](../api/README.md), so scripts and the apps read the same fields. With `--watch`, it prints each new state as one line. Without `--json`, `iasis status --watch` into a pipe prints a timestamped line each time a port or notice changes.
+
+| Exit Status | Meaning                                    |
+| ----------- | ------------------------------------------ |
+| 0           | Done, and every followed job succeeded     |
+| 1           | An error, or a followed job didn't succeed |
+| 2           | The command line couldn't be parsed        |
+| 130         | You stopped following with Control-C       |
 
 ## Save a Diagnostic Report
 
@@ -94,6 +102,6 @@ mise run host:build
 mise run host:test
 ```
 
-The executables are in `target/release/`. The build bundles [IasisOS](../firmware/README.md) for `iasis update`. For a Debian package run `mise run //apps/linux:package`. For the Windows MSI run `mise run //apps/windows:package`.
+The executables are in `target/release/`. The build bundles [IasisOS](../firmware/README.md) for `iasis hub update`. For a Debian package run `mise run //apps/linux:package`. For the Windows MSI run `mise run //apps/windows:package`.
 
 To run a development agent, stop the installed agent first. On macOS turn off Iasis under **System Settings → General → Login Items & Extensions → Background App Activity**. Start `target/release/iasisd` and use `target/release/iasis` in another terminal. Set `IASIS_HOME` in both terminals to use a separate directory for state, cache and the [agent socket](../api/README.md).

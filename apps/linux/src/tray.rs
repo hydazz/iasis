@@ -4,14 +4,14 @@
 use std::collections::BTreeSet;
 
 use gtk::{gio, glib::prelude::*};
-use iasis_api::State;
+use iasis_api::{Overall, State};
 use ksni::{
     MenuItem, ToolTip,
     blocking::{Handle, TrayMethods},
     menu::{StandardItem, SubMenu},
 };
 
-use crate::model::{self, Device, DeviceActions, DeviceId, Download, HubDevices, TrayStatus};
+use crate::model::{self, Device, DeviceActions, DeviceId, Download, HubDevices};
 
 /// A device as a menu showed it. An ECID survives a restart; until one is known, a command
 /// applies only to the attachment it was shown for.
@@ -143,9 +143,13 @@ impl Tray {
             available.then(|| Command::Device(attachment.clone(), command))
         };
         let name = device.name();
-        let mut text = format!("{}  {}", device.port.number, model::short_name(&name));
-        if let Some(subtitle) = device.menu_subtitle() {
-            text = format!("{text} — {subtitle}");
+        let mut text = format!(
+            "{}  {}",
+            device.port.number.number(),
+            model::short_name(&name)
+        );
+        if let Some(summary) = device.summary() {
+            text = format!("{text} — {summary}");
         }
         SubMenu {
             label: label(&text),
@@ -180,8 +184,15 @@ impl Tray {
         .into()
     }
 
+    /// Without the agent, nothing is connected.
+    fn overall(&self) -> Overall {
+        self.state
+            .as_ref()
+            .map_or(Overall::Offline, |state| state.overall)
+    }
+
     fn hub(&self, group: &HubDevices) -> Vec<MenuItem<Self>> {
-        let mut items = vec![self.item(&group.title, None)];
+        let mut items = vec![self.item(&group.hub.title, None)];
         let devices: Vec<&Device> = group
             .devices
             .iter()
@@ -212,18 +223,24 @@ impl ksni::Tray for Tray {
     }
 
     fn icon_name(&self) -> String {
-        match TrayStatus::new(self.state.as_ref()) {
-            TrayStatus::Offline => "tools.iasis-offline-symbolic",
-            TrayStatus::Ready => "tools.iasis-symbolic",
-            TrayStatus::Busy => "tools.iasis-busy-symbolic",
-            TrayStatus::Fault => "tools.iasis-attention-symbolic",
+        match self.overall() {
+            Overall::Offline => "tools.iasis-offline-symbolic",
+            Overall::Ready => "tools.iasis-symbolic",
+            Overall::Busy => "tools.iasis-busy-symbolic",
+            Overall::Attention => "tools.iasis-attention-symbolic",
         }
         .into()
     }
 
     fn tool_tip(&self) -> ToolTip {
+        let title = match self.overall() {
+            Overall::Offline => "Iasis, no hub connected",
+            Overall::Ready => "Iasis, ready",
+            Overall::Busy => "Iasis, busy",
+            Overall::Attention => "Iasis, needs attention",
+        };
         ToolTip {
-            title: TrayStatus::new(self.state.as_ref()).description().into(),
+            title: title.into(),
             ..Default::default()
         }
     }
@@ -352,7 +369,7 @@ mod tests {
         // Restarting keeps the device while the hub counts a new attachment.
         state.hubs[0].ports[3].occupied = false;
         state.hubs[0].ports[3].generation += 1;
-        state.hubs[0].ports[3].hint = Some(iasis_api::Hint::Restarting);
+        state.hubs[0].ports[3].status = iasis_api::PortStatus::Restarting;
         assert!(!shown.holds(&model::devices(&state)[3]));
 
         // A different device on the same port is a different attachment.

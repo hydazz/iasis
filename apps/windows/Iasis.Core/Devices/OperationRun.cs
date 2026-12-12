@@ -1,50 +1,12 @@
-using System.Globalization;
 using Iasis.Agent;
 
 namespace Iasis.Devices;
 
 public static class OperationRuns
 {
-    public static bool InProgress(this OperationRun run) =>
-        run.Steps.Any(step => step.State is StepState.Active or StepState.Pending);
-
-    public static string? Activity(this OperationRun run)
-    {
-        if (run.Steps.Any(step => step.Erase?.Status == EraseStatus.Failed))
-        {
-            return "Erase Failed";
-        }
-        if (run.Steps.FirstOrDefault(step => step.State == StepState.Active) is { } active)
-        {
-            if (active.ActiveRestoreProgress() is { } progress)
-            {
-                return $"{active.Kind.ActiveTitle()} {progress.Percent}%";
-            }
-            return active.IsActiveRestore() ? $"Preparing to {active.Kind.Title()}" : active.Kind.ActiveTitle();
-        }
-        if (run.Steps.FirstOrDefault(step => step.State is StepState.Failed or StepState.NotStarted or StepState.Unconfirmed) is { } problem)
-        {
-            return problem.StateTitle();
-        }
-        return run.Steps.FirstOrDefault(step => step.State == StepState.Pending)?.StateTitle();
-    }
-
-    public static Mark Mark(this OperationRun run, bool waitingForImage)
-    {
-        if (!waitingForImage && run.Steps.Select(step => step.ActiveRestoreProgress()).FirstOrDefault(progress => progress is not null) is { } progress)
-        {
-            return Devices.Mark.Progress(progress.Percent / 100.0);
-        }
-        if (run.InProgress())
-        {
-            return Devices.Mark.Progress(null);
-        }
-        if (run.Steps.Any(step => step.State is StepState.Failed or StepState.NotStarted || step.Erase?.Status == EraseStatus.Failed))
-        {
-            return Devices.Mark.Failed;
-        }
-        return run.Steps.Any(step => step.State == StepState.Unconfirmed) ? Devices.Mark.Unconfirmed : Devices.Mark.None;
-    }
+    /// The step under way, such as "Restoring 43%".
+    public static string Working(this StepKind kind, int? percent) =>
+        percent is { } value ? $"{kind.ActiveTitle()} {value}%" : kind.ActiveTitle();
 
     public static string? Detail(this OperationStep step)
     {
@@ -75,11 +37,6 @@ public static class OperationRuns
 
     public static bool IsActiveRestore(this OperationStep step) =>
         step.State == StepState.Active && step.Kind is StepKind.Restore or StepKind.Revive;
-
-    /// The phase name in sentence case, as the progress detail shows it.
-    public static string? Caption(this Progress progress) => progress.Name.Length == 0
-        ? null
-        : char.ToUpper(progress.Name[0], CultureInfo.CurrentCulture) + progress.Name[1..].ToLower(CultureInfo.CurrentCulture);
 
     public static string Title(this StepKind kind) => kind switch
     {
@@ -122,9 +79,9 @@ public static class OperationRuns
 
     public static string Title(this EraseVerdict erase) => erase.Status switch
     {
-        EraseStatus.Confirmed => "Erase Confirmed",
-        EraseStatus.Failed => erase.Evidence is { } evidence ? $"Erase Failed: {evidence}" : "Erase Failed",
-        _ => "No Erase Checkpoint Reported",
+        EraseStatus.Confirmed => "Erase confirmed",
+        EraseStatus.Failed => erase.Evidence is { } evidence ? $"Erase failed: {evidence}" : "Erase failed",
+        _ => "Erase not confirmed",
     };
 }
 
@@ -134,7 +91,7 @@ public sealed class ActiveRestores
     public int Count { get; }
     public TimeEstimate? Estimate { get; }
 
-    /// The window subtitle, such as "3 restores · About 14 min remaining". Empty while none run.
+    /// The window subtitle, such as "3 restores — About 14 min remaining". Empty while none run.
     public string Subtitle(DateTimeOffset now)
     {
         var restores = Count == 1 ? "1 restore" : $"{Count} restores";
@@ -142,24 +99,18 @@ public sealed class ActiveRestores
         {
             (0, _) => "",
             (_, null) => $"{restores} in progress",
-            (_, var remaining) => $"{restores} · {remaining}",
+            (_, var remaining) => $"{restores} — {remaining}",
         };
     }
 
     public ActiveRestores(IEnumerable<Device> devices)
     {
-        var finishes = new List<DateTimeOffset?>();
-        foreach (var device in devices)
-        {
-            if (device.Run?.Steps.FirstOrDefault(step => step.IsActiveRestore()) is { } step)
-            {
-                finishes.Add(device.Port.Awaiting is null ? step.EstimatedCompletionAt : null);
-            }
-            else if (device.Run is null && device.Port.Job is { Phase: RestorePhase.Running or RestorePhase.Preparing })
-            {
-                finishes.Add(null);
-            }
-        }
+        var finishes = devices
+            .Select(device => device.Port.Status)
+            .OfType<PortStatus.Working>()
+            .Where(working => working.Step is StepKind.Restore or StepKind.Revive)
+            .Select(working => working.FinishAt)
+            .ToList();
         Count = finishes.Count;
         var known = finishes.OfType<DateTimeOffset>().ToList();
         if (known.Count > 0 && known.Count == Count)
