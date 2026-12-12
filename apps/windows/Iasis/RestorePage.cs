@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using CommunityToolkit.WinUI.Controls;
 using Iasis.Agent;
 using Iasis.Devices;
@@ -68,7 +67,7 @@ public sealed partial class RestorePage : SettingsPage
         import.Click += (_, _) => Import();
         copyFingerprint.Click += (_, _) =>
         {
-            if (Fingerprint(model.State?.Supervision) is { } fingerprint)
+            if (model.State?.Supervision.Fingerprint is { } fingerprint)
             {
                 var package = new DataPackage();
                 package.SetText(fingerprint);
@@ -91,7 +90,7 @@ public sealed partial class RestorePage : SettingsPage
         identityActions.IsEnabled = model.State is not null;
         create.IsEnabled = supervision is { Certificate: null, Problem: null };
         export.IsEnabled = supervision?.Certificate is not null;
-        var fingerprint = Fingerprint(supervision);
+        var fingerprint = supervision?.Fingerprint;
         copyFingerprint.IsEnabled = fingerprint is not null;
         identity.Description = supervision?.Certificate is not null ? supervision.Name ?? "Unnamed" : "No Identity";
         ToolTipService.SetToolTip(identity, fingerprint is null ? null : $"SHA-256 {fingerprint}");
@@ -150,22 +149,6 @@ public sealed partial class RestorePage : SettingsPage
             box.ItemsSource = choices.Select(choice => choice.Name).ToList();
         }
         box.SelectedIndex = ids.IndexOf(selected);
-    }
-
-    private static string? Fingerprint(Supervision? supervision)
-    {
-        if (supervision?.Certificate is not { } certificate)
-        {
-            return null;
-        }
-        try
-        {
-            return string.Join(":", SHA256.HashData(Convert.FromBase64String(certificate)).Select(part => part.ToString("X2", System.Globalization.CultureInfo.InvariantCulture)));
-        }
-        catch (FormatException)
-        {
-            return null;
-        }
     }
 
     private async void Export()

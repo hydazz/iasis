@@ -96,7 +96,7 @@ final class AgentModel {
         if !updating.isEmpty {
             return true
         }
-        return state?.jobs.contains(where: \.run.inProgress)
+        return state?.jobs.contains { $0.finishedAt == nil }
     }
 
     func updateFirmware(of hub: String) {

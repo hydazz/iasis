@@ -148,7 +148,7 @@ public sealed partial class DeviceInspector : UserControl
         }
         appleDevicesNotice = notice;
 
-        kind.Glyph = Glyphs.Kind(device.Kind);
+        kind.Glyph = Glyphs.Kind(device.Port.Kind);
         name.Text = device.Name;
         ToolTipService.SetToolTip(name, device.Name);
         model.Text = device.Port.Model ?? "";
@@ -185,7 +185,7 @@ public sealed partial class DeviceInspector : UserControl
 
         Make.Collapse(statusCard, note is null && device.Run is null && device.Activity is null && device.Needs is null);
 
-        Make.Collapse(identityCard, !device.IsApple);
+        Make.Collapse(identityCard, !device.IsApple || device.Port.Status is PortStatus.Identifying);
         state.Value = device.State ?? "Unknown";
         Make.Collapse(system, device.Port.System is null);
         if (device.Port.System is { } version)
@@ -199,7 +199,7 @@ public sealed partial class DeviceInspector : UserControl
         ecid.Value = device.Ecid ?? "";
 
         port.Value = $"{device.HubTitle} · {device.Port.Number}";
-        usb.Value = device.Port.Link?.Title(device.Port.LinkMbps) ?? "None";
+        usb.Value = device.Usb;
         power.Value = device.Port.Power?.Reading() ?? "None";
     }
 

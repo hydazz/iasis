@@ -62,7 +62,7 @@ impl Signal {
             Self::WaitingPower => {
                 "The hub can't power this port yet. Check the power supply and the load on the other ports."
             }
-            Self::Fault => "Port or power supply fault. Check `iasis status`.",
+            Self::Fault => "The port or its power supply has a fault.",
             Self::Busy => "A port command is pending.",
             Self::Settling => "Waiting for the device's power connection to settle.",
             Self::NoPdContract => {

@@ -108,7 +108,7 @@ public sealed partial class ActivityWindow : Window
             return;
         }
         var all = filter.SelectedIndex == 1;
-        var jobs = Enumerable.Reverse(state!.Jobs).Where(job => all || job.IsRestore()).ToList();
+        var jobs = Enumerable.Reverse(state!.Jobs).Where(job => all || job.Kind == JobKind.Restore).ToList();
         for (var index = 0; index < jobs.Count; index++)
         {
             var job = jobs[index];
@@ -143,8 +143,8 @@ public sealed partial class ActivityWindow : Window
             return;
         }
         var hub = state.Hubs.FirstOrDefault(hub => hub.Serial == job.Hub);
-        detailsTitle.Text = $"{(hub is null ? job.Hub : state.Title(hub))} · Port {job.Port}";
-        steps.Show(job.Run.Steps, false);
+        detailsTitle.Text = $"{hub?.Title ?? job.Hub} · Port {job.Port}";
+        steps.Show(job.Run.Steps, waitingForImage: false, showEraseResult: true);
         if (shownDetails != job.Id && details.Child is ScrollViewer scroller)
         {
             scroller.ChangeView(null, 0, null, true);
@@ -226,7 +226,7 @@ public sealed partial class JobRow : Grid
     public void Show(JobRecord job)
     {
         var name = job.Device ?? "Apple Device";
-        icon.Glyph = Glyphs.Kind(DeviceKinds.Of(name));
+        icon.Glyph = Glyphs.Kind(job.DeviceKind);
         device.Text = name;
         ToolTipService.SetToolTip(device, name);
         Serial = job.Serial;

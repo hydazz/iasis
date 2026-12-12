@@ -7,7 +7,7 @@ use std::{
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
-use iasis_api::{JobRecord, OperationRun, StepKind};
+use iasis_api::{JobKind, JobRecord, OperationRun};
 
 use crate::{app::App, inspector::StepRow, model, window::OFFLINE_ICON};
 
@@ -269,10 +269,7 @@ impl Activity {
             .jobs
             .iter()
             .rev()
-            .filter(|job| {
-                self.all.get()
-                    || job.run.steps.first().map(|step| step.kind) == Some(StepKind::Restore)
-            })
+            .filter(|job| self.all.get() || job.kind == JobKind::Restore)
             .cloned()
             .collect();
         if jobs.is_empty() {
@@ -306,7 +303,8 @@ impl Activity {
         }
         for (row, job) in self.rows.borrow().iter().zip(&jobs) {
             let name = job.device.as_deref().unwrap_or("Apple Device");
-            row.icon.set_icon_name(Some(model::kind_icon(name)));
+            row.icon
+                .set_icon_name(Some(model::kind_icon(job.device_kind)));
             row.device.set_label(name);
             row.serial.set_label(job.serial.as_deref().unwrap_or("—"));
             row.port.set_label(&job.port.number().to_string());
@@ -320,7 +318,7 @@ impl Activity {
         let hub_titles: Vec<(String, String)> = state
             .hubs
             .iter()
-            .map(|hub| (hub.serial.clone(), model::hub_title(state, hub)))
+            .map(|hub| (hub.serial.clone(), hub.title.clone()))
             .collect();
         *self.jobs.borrow_mut() = state.jobs.clone();
         self.show_detail_with(&hub_titles);
@@ -405,7 +403,7 @@ impl Activity {
                     state
                         .hubs
                         .iter()
-                        .map(|hub| (hub.serial.clone(), model::hub_title(state, hub)))
+                        .map(|hub| (hub.serial.clone(), hub.title.clone()))
                         .collect::<Vec<_>>(),
                 )
             })
@@ -439,7 +437,7 @@ impl Activity {
             .iter()
             .map(|step| {
                 let row = StepRow::new();
-                row.show(step, false);
+                row.show(step, false, true);
                 self.steps.append(&row.widget);
                 row
             })

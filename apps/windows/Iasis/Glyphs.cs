@@ -42,15 +42,15 @@ internal static class Glyphs
 
     public static string Kind(DeviceKind? kind) => kind switch
     {
-        DeviceKind.Phone => "\uE8EA",
-        DeviceKind.Tablet => "\uE70A",
-        DeviceKind.Laptop => "\uE7F8",
+        DeviceKind.IPhone or DeviceKind.IPod => "\uE8EA",
+        DeviceKind.IPad => "\uE70A",
+        DeviceKind.MacBook => "\uE7F8",
         DeviceKind.MacMini or DeviceKind.MacStudio or DeviceKind.MacPro => "\uE977",
-        DeviceKind.Desktop => "\uE7FB",
+        DeviceKind.IMac or DeviceKind.Mac => "\uE7FB",
         DeviceKind.HomePod or DeviceKind.HomePodMini => "\uE7F5",
         DeviceKind.AppleTv => "\uE7F4",
-        DeviceKind.Watch => "\uE916",
-        DeviceKind.Vision => "\uE890",
+        DeviceKind.AppleWatch => "\uE916",
+        DeviceKind.AppleVision => "\uE890",
         _ => Unknown,
     };
 

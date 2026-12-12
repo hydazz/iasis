@@ -31,11 +31,13 @@ struct DeviceBrowserTests {
         var cart = state.hubs[0]
         cart.serial = "80000000a515000f"
         cart.name = "Cart"
+        cart.title = "Cart"
         cart.ports[3].ecid = "00020000a5150012"
         cart.restorePowerWarning = "Use a larger power supply."
         var spare = cart
         spare.serial = "spare"
         spare.name = "Spare"
+        spare.title = "Spare"
         state.hubs += [cart, spare]
         let (model, agent) = try await started(state)
         let browser = DeviceBrowser(model: model)
@@ -60,7 +62,7 @@ struct DeviceBrowserTests {
             Issue.record("Expected the planned devices to remain available for confirmation")
             return
         }
-        #expect(confirmation.ecids == ["00100000a5150007", "00020000a5150009", "00020000a5150012"])
+        #expect(confirmation.devices(latest: false).map(\.ecid) == ["00100000a5150007", "00020000a5150009", "00020000a5150012"])
         #expect(await agent.received == [.plan(hubs: hubs)])
     }
 

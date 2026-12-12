@@ -183,7 +183,11 @@ impl PortSlot {
 
     pub fn describe(&self, row: &mut PortView) {
         let held = self.busy() || self.restarting();
-        row.run = self.run.as_ref().and_then(|run| run.visible(row, held));
+        let shown = self
+            .run
+            .as_ref()
+            .and_then(|run| Some((run.id(), run.visible(row, held)?)));
+        (row.job, row.run) = shown.map_or((None, None), |(id, run)| (id, Some(run)));
         if self.busy() || self.restart.is_some_and(|restart| restart.operation) {
             row.restore = false;
             row.advance_setup = None;
@@ -238,7 +242,7 @@ pub(crate) struct AfterErase {
 pub(crate) struct Ask {
     pub after: AfterErase,
     pub operation: Operation,
-    pub latest: bool,
+    pub release: crate::images::Choice,
 }
 
 /// Establish an identity the host can resolve when the operator confirms erasure.
@@ -440,7 +444,7 @@ impl Job {
         let store = self.host.store.clone();
         let (chip, board) = store.hardware_for(model)?;
         let mut absent = None;
-        let image = store.obtain(chip, board, self.ask.latest, |image, fetch| {
+        let image = store.obtain(chip, board, &self.ask.release.clone(), |image, fetch| {
             let here = if let Some(link) = self.hub.link()
                 && let Some((status, mut snapshot)) = link.sample()
             {

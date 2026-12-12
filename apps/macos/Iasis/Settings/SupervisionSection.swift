@@ -1,4 +1,3 @@
-import CryptoKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -192,12 +191,5 @@ private struct ExportedFile: FileDocument {
 
     func fileWrapper(configuration _: WriteConfiguration) throws -> FileWrapper {
         FileWrapper(regularFileWithContents: data)
-    }
-}
-
-private extension AgentState.Supervision {
-    var fingerprint: String? {
-        guard let certificate = certificate.flatMap({ Data(base64Encoded: $0) }) else { return nil }
-        return SHA256.hash(data: certificate).map { String(format: "%02X", $0) }.joined(separator: ":")
     }
 }

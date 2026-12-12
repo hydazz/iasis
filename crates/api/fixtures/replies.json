@@ -47,7 +47,8 @@
             "build": "26A100",
             "bytes": 19000000000
           },
-          "problem": "The image catalog did not respond"
+          "problem": "The image catalog did not respond",
+          "newer": true
         }
       },
       {
