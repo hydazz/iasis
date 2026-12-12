@@ -18,6 +18,7 @@ export const setupScreens: readonly ScreenState[] = [
   { show: "setup", step: 0 },
   { show: "setup", step: 1 },
   { show: "setup", step: 2 },
+  { show: "home" },
 ];
 
 // Lucide paths in their original 24-unit viewBox.
