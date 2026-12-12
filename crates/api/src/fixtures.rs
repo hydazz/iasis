@@ -358,6 +358,7 @@ fn state() -> State {
         },
         sharing: Some(Sharing {
             enabled: true,
+            ready: false,
             problem: Some("No route to the internet".into()),
             ports: vec![SharingPort {
                 hub: "80000000a515000f".into(),

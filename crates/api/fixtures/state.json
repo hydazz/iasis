@@ -631,6 +631,7 @@
   },
   "sharing": {
     "enabled": true,
+    "ready": false,
     "problem": "No route to the internet",
     "ports": [
       {

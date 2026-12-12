@@ -761,6 +761,8 @@ pub struct Fetch {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sharing {
     pub enabled: bool,
+    /// The host can serve USB devices, even if no port is using it yet.
+    pub ready: bool,
     pub problem: Option<String>,
     pub ports: Vec<SharingPort>,
 }

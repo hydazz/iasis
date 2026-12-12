@@ -47,6 +47,23 @@ struct Inputs {
     configurations: BTreeMap<u64, u8>,
 }
 
+impl Inputs {
+    fn read(resolver: &mut Resolver, network_version: u64, targets: Vec<Target>) -> Result<Self> {
+        let network = Network::read(resolver)?;
+        #[cfg(target_os = "macos")]
+        super::macos::check_helper()?;
+        Ok(Self {
+            network_version,
+            targets,
+            read: Instant::now(),
+            network,
+            interfaces: topology::ncm_interfaces()?,
+            #[cfg(target_os = "linux")]
+            configurations: super::linux::usb_configurations()?,
+        })
+    }
+}
+
 struct Network {
     dns: Ipv4Addr,
     subnets: Vec<(u32, u32)>,
@@ -303,10 +320,12 @@ enum Service {
 }
 
 impl Service {
-    fn start(gateway: &Gateway, changes: &Arc<Watch>, problem: Option<String>) -> Self {
+    fn start(gateway: &Gateway, changes: &Arc<Watch>, problem: Option<String>) -> Result<Self> {
         match Worker::start(gateway, changes) {
-            Ok(worker) => Self::Running { worker, problem },
-            Err(e) => Self::retry(Some(format!("{e:#}"))),
+            Ok(worker) => Ok(Self::Running { worker, problem }),
+            #[cfg(target_os = "macos")]
+            Err(e) if e.is::<super::macos::HelperUnavailable>() => Err(e),
+            Err(e) => Ok(Self::retry(Some(format!("{e:#}")))),
         }
     }
 
@@ -333,14 +352,14 @@ impl Drop for PortGateway {
 }
 
 impl PortGateway {
-    fn start(hub: u64, port: Port, gateway: Gateway, changes: &Arc<Watch>) -> Self {
-        let service = Service::start(&gateway, changes, None);
-        Self {
+    fn start(hub: u64, port: Port, gateway: Gateway, changes: &Arc<Watch>) -> Result<Self> {
+        let service = Service::start(&gateway, changes, None)?;
+        Ok(Self {
             hub_port: hub_port(hub, port),
             gateway,
             service,
             logged: None,
-        }
+        })
     }
 
     /// Log what changed. A retry with the same problem changes nothing.
@@ -376,17 +395,17 @@ impl PortGateway {
         }
     }
 
-    fn status(&mut self, changes: &Arc<Watch>) -> (bool, Option<String>) {
+    fn status(&mut self, changes: &Arc<Watch>) -> Result<(bool, Option<String>)> {
         if let Service::Retry { at, problem } = &mut self.service
             && Instant::now() >= *at
         {
             let problem = problem.take();
-            self.service = Service::start(&self.gateway, changes, problem);
+            self.service = Service::start(&self.gateway, changes, problem)?;
         }
         if let Service::Running { worker, problem } = &mut self.service {
             self.service = match worker.poll() {
-                Ok(Progress::Starting) => return (false, problem.clone()),
-                Ok(Progress::Active) => return (true, None),
+                Ok(Progress::Starting) => return Ok((false, problem.clone())),
+                Ok(Progress::Active) => return Ok((true, None)),
                 #[cfg(target_os = "linux")]
                 Ok(Progress::Prepared) => Service::retry(None),
                 #[cfg(target_os = "linux")]
@@ -394,12 +413,12 @@ impl PortGateway {
                 Err(e) => Service::retry(Some(format!("{e:#}"))),
             };
         }
-        match &self.service {
+        Ok(match &self.service {
             Service::Retry { problem, .. } => (false, problem.clone()),
             #[cfg(target_os = "linux")]
             Service::Waiting(problem) => (false, problem.clone()),
             _ => (false, None),
-        }
+        })
     }
 }
 
@@ -440,22 +459,25 @@ fn reconcile(
     }
     // Release old captures before a reused interface name starts serving a new attachment.
     gateways.retain(|key, value| desired.get(key) == Some(&value.gateway));
-    Ok(desired
-        .into_iter()
-        .map(|((serial, port), gateway)| {
-            let entry = gateways
-                .entry((serial, port))
-                .or_insert_with(|| PortGateway::start(serial, port, gateway, changes));
-            let (active, problem) = entry.status(changes);
-            entry.log(active, problem.as_deref());
-            PortState {
-                hub: format!("{serial:016x}"),
-                port: port.number(),
-                active,
-                problem,
+    let mut ports = Vec::with_capacity(desired.len());
+    for ((serial, port), gateway) in desired {
+        use std::collections::btree_map::Entry;
+        let entry = match gateways.entry((serial, port)) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                entry.insert(PortGateway::start(serial, port, gateway, changes)?)
             }
-        })
-        .collect())
+        };
+        let (active, problem) = entry.status(changes)?;
+        entry.log(active, problem.as_deref());
+        ports.push(PortState {
+            hub: format!("{serial:016x}"),
+            port: port.number(),
+            active,
+            problem,
+        });
+    }
+    Ok(ports)
 }
 
 impl Sharing {
@@ -476,24 +498,31 @@ impl Sharing {
         }
         let mut inputs: Option<Inputs> = None;
         let mut gateways = Gateways::new();
+        let mut retry = None;
         loop {
             let seen = self.changes.count();
             let hubs = attended();
-            let targets: Vec<Target> = hubs
-                .iter()
-                .flat_map(|(serial, link)| {
-                    link.sharing_targets()
-                        .into_iter()
-                        .map(|(port, device)| (*serial, port, device))
-                })
-                .collect();
             let enabled = self.state.lock().unwrap().enabled;
             let mut due = None;
-            let result = if !enabled || targets.is_empty() {
+            let result = if !enabled || hubs.is_empty() {
                 inputs = None;
+                retry = None;
                 gateways.clear();
-                Ok(Vec::new())
+                Ok(None)
+            } else if retry.is_some_and(|at| at > Instant::now()) {
+                // Hub status and port changes can't make a failed host check succeed.
+                self.changes.wait(seen, retry);
+                continue;
             } else {
+                retry = None;
+                let targets = hubs
+                    .iter()
+                    .flat_map(|(serial, link)| {
+                        link.sharing_targets()
+                            .into_iter()
+                            .map(|(port, device)| (*serial, port, device))
+                    })
+                    .collect::<Vec<_>>();
                 (|| {
                     let version = network_version.load(Ordering::Relaxed);
                     let current = inputs.take().filter(|inputs| {
@@ -503,24 +532,18 @@ impl Sharing {
                     });
                     let current = match current {
                         Some(current) => current,
-                        None => Inputs {
-                            network_version: version,
-                            targets: targets.clone(),
-                            read: Instant::now(),
-                            network: Network::read(&mut resolver)?,
-                            interfaces: topology::ncm_interfaces()?,
-                            #[cfg(target_os = "linux")]
-                            configurations: super::linux::usb_configurations()?,
-                        },
+                        None => Inputs::read(&mut resolver, version, targets)?,
                     };
                     let current = inputs.insert(current);
                     due = Some(current.read + REFRESH);
-                    reconcile(&mut gateways, current, &self.changes)
+                    reconcile(&mut gateways, current, &self.changes).map(Some)
                 })()
             };
             if result.is_err() {
+                inputs = None;
                 gateways.clear();
-                due = Some(Instant::now() + RETRY);
+                retry = Some(Instant::now() + RETRY);
+                due = retry;
             }
             for at in gateways.values().filter_map(PortGateway::due) {
                 due = Some(due.map_or(at, |due| due.min(at)));
@@ -538,23 +561,24 @@ impl Sharing {
     /// Publish a pass made with sharing `enabled` and return whether the hubs may advertise
     /// sharing. None if `configure` changed the preference during the pass. It has already
     /// cleared the ports and woken the supervisor for another pass.
-    fn publish(&self, enabled: bool, result: Result<Vec<PortState>>) -> Option<bool> {
+    fn publish(&self, enabled: bool, result: Result<Option<Vec<PortState>>>) -> Option<bool> {
         let mut state = self.state.lock().unwrap();
         if state.enabled != enabled {
             return None;
         }
         let before = state.clone();
-        (state.problem, state.ports) = match result {
-            Ok(ports) => (None, ports),
+        (state.ready, state.problem, state.ports) = match result {
+            Ok(Some(ports)) => (true, None, ports),
+            Ok(None) => (false, None, Vec::new()),
             Err(error) => {
                 let problem = format!("{error:#}");
                 if before.problem.as_ref() != Some(&problem) {
                     log::warn!("Internet sharing stopped: {problem}");
                 }
-                (Some(problem), Vec::new())
+                (false, Some(problem), Vec::new())
             }
         };
-        let sharing = state.enabled && state.problem.is_none();
+        let sharing = state.ready;
         let moved = before != *state;
         drop(state);
         if moved {
@@ -591,6 +615,28 @@ mod tests {
     }
 
     #[test]
+    fn the_indicator_tracks_readiness_even_without_a_device() {
+        let dir = tempfile::tempdir().unwrap();
+        let sharing = Sharing::open(dir.path().join("sharing.json"), Arc::default());
+        sharing.configure(true).unwrap();
+        assert!(!sharing.state().unwrap().ready);
+        assert_eq!(sharing.publish(true, Ok(Some(vec![]))), Some(true));
+        assert!(sharing.state().unwrap().ready);
+
+        let error = anyhow::anyhow!("Helper unavailable");
+        assert_eq!(sharing.publish(true, Err(error)), Some(false));
+        let state = sharing.state().unwrap();
+        assert!(state.enabled && !state.ready);
+        assert_eq!(state.problem.as_deref(), Some("Helper unavailable"));
+        assert!(state.ports.is_empty());
+
+        assert_eq!(sharing.publish(true, Ok(Some(vec![]))), Some(true));
+        assert!(sharing.state().unwrap().problem.is_none());
+        sharing.configure(false).unwrap();
+        assert!(!sharing.state().unwrap().ready);
+    }
+
+    #[test]
     fn turning_sharing_off_during_a_pass_discards_the_pass() {
         let dir = tempfile::tempdir().unwrap();
         let sharing = Sharing::open(dir.path().join("sharing.json"), Arc::default());
@@ -603,10 +649,10 @@ mod tests {
             active: true,
             problem: None,
         };
-        assert_eq!(sharing.publish(enabled, Ok(vec![port])), None);
+        assert_eq!(sharing.publish(enabled, Ok(Some(vec![port]))), None);
         let state = sharing.state().unwrap();
         assert!(!state.enabled && state.ports.is_empty());
-        assert_eq!(sharing.publish(false, Ok(Vec::new())), Some(false));
+        assert_eq!(sharing.publish(false, Ok(None)), Some(false));
     }
 
     #[test]

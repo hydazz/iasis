@@ -439,7 +439,7 @@ impl Window {
         }
         let sharing = state
             .and_then(|state| state.sharing.as_ref())
-            .filter(|sharing| sharing.enabled)
+            .filter(|sharing| sharing.ready || sharing.problem.is_some())
             .map(|sharing| Sharing {
                 ports: Vec::new(),
                 ..sharing.clone()

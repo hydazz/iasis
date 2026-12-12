@@ -1045,7 +1045,13 @@ fn sharing(state: &State, json: bool) -> Result<()> {
     }
     println!(
         "USB Internet Sharing {}",
-        if sharing.enabled { "on" } else { "off" }
+        if sharing.ready {
+            "ready"
+        } else if sharing.enabled {
+            "on (inactive)"
+        } else {
+            "off"
+        }
     );
     if let Some(problem) = &sharing.problem {
         println!("{problem}");

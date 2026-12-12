@@ -52,7 +52,9 @@ To back up the identity or use it on another host, export the certificate **and 
 
 On macOS or Linux, enable **Share Internet over USB** in **Settings > General**, or run `iasis settings --sharing on`. macOS requires [helper approval](macos/README.md#permissions). On Linux, [device support depends on the USB driver](linux/README.md#usb-internet-sharing).
 
-Sharing resumes after a device restarts and keeps the host awake while a port is sharing. Check **Internet Sharing** in **Details** or run `iasis sharing` for per-port status.
+The network icon on the hub and in the app means the host is ready to share. Check **Internet Sharing** in **Details** or run `iasis sharing` to see which ports are active.
+
+Sharing resumes after a device restarts and keeps the host awake while a port is sharing.
 
 ## Save a Diagnostic Report
 
