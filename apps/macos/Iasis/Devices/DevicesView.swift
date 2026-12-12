@@ -191,7 +191,7 @@ private struct HubHeader: View {
                             .foregroundStyle(.orange)
                             .help(problem)
                             .accessibilityLabel("USB internet sharing. \(problem)")
-                    } else {
+                    } else if sharing.ready {
                         Image(systemName: DeviceSymbol.lan)
                             .help("Sharing internet over USB")
                             .accessibilityLabel("Sharing internet over USB")
