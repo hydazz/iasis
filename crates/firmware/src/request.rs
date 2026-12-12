@@ -1,7 +1,8 @@
 //! Port command delivery and the subsequent USB observation of DFU or reboot.
 
 use iasis_protocol::{
-    CommandError, CommandResult, PortAction, PortCommand, PortStatus, Request, Usb,
+    CommandError, CommandResult, DebugActions, PortAction, PortCommand, PortState, PortStatus,
+    Request, Usb,
 };
 
 pub fn accept(port: &mut PortStatus, command: PortCommand) -> bool {
@@ -21,6 +22,28 @@ pub fn complete(port: &mut PortStatus, id: u32, result: CommandResult) {
     if port.command_id == id && port.command_result == CommandResult::Pending {
         port.command_result = result;
     }
+}
+
+pub fn check_device_action(port: &PortStatus, command: PortCommand) -> Result<(), CommandError> {
+    if port.generation != command.generation {
+        return Err(CommandError::StaleAttachment);
+    }
+    // Debug USB routing is dispatched by the PD engine after the link is quiet.
+    if port.restoring()
+        || (port.pd_transition && matches!(command.action, PortAction::Dfu | PortAction::Reboot))
+    {
+        return Err(CommandError::Busy);
+    }
+    if !matches!(port.state, PortState::Ready | PortState::Contract) {
+        return Err(CommandError::NotReady);
+    }
+    if !port.offers(command.action) {
+        return Err(match port.debug_actions {
+            DebugActions::Pending => CommandError::NotReady,
+            _ => CommandError::Unsupported,
+        });
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -133,7 +156,7 @@ impl Tracker {
 mod tests {
     use super::*;
     use iasis_protocol::{
-        AppleMode, Observed, PortError, PortState, REQUEST_MS, RestorePhase, RestoreStatus,
+        AppleMode, DEBUG_USB, DFU_USB, Observed, PortError, REQUEST_MS, RestorePhase, RestoreStatus,
     };
 
     #[test]
@@ -176,6 +199,40 @@ mod tests {
         assert_eq!(
             (first.command_id, first.command_result),
             (2, CommandResult::Unconfirmed)
+        );
+    }
+
+    #[test]
+    fn debug_usb_mapping_can_queue_during_pd_negotiation() {
+        let mut port = attached(3);
+        port.pd_transition = true;
+        port.debug_actions =
+            DebugActions::Listed([DEBUG_USB, DFU_USB, 0x0106, 0x0105, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let mut command = PortCommand {
+            id: 1,
+            port: iasis_protocol::Port::ALL[0],
+            generation: 3,
+            action: PortAction::MapDebugUsb,
+        };
+        for action in [PortAction::MapDebugUsb, PortAction::UnmapDebugUsb] {
+            command.action = action;
+            assert_eq!(check_device_action(&port, command), Ok(()));
+        }
+        for action in [PortAction::Dfu, PortAction::Reboot] {
+            command.action = action;
+            assert_eq!(check_device_action(&port, command), Err(CommandError::Busy));
+        }
+        command.action = PortAction::MapDebugUsb;
+        port.restore = Some(RestoreStatus {
+            ecid: 1,
+            phase: RestorePhase::Running,
+            progress: 0,
+        });
+        assert_eq!(check_device_action(&port, command), Err(CommandError::Busy));
+        command.generation += 1;
+        assert_eq!(
+            check_device_action(&port, command),
+            Err(CommandError::StaleAttachment)
         );
     }
 
