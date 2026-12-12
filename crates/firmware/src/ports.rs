@@ -639,32 +639,22 @@ impl Ports {
                     CommandResult::Pending
                 }
             }
-            _ if status.generation != command.generation => {
-                CommandResult::Failed(CommandError::StaleAttachment)
-            }
-            _ if status.pd_transition || status.restoring() => {
-                CommandResult::Failed(CommandError::Busy)
-            }
-            _ if !matches!(status.state, PortState::Ready | PortState::Contract) => {
-                CommandResult::Failed(CommandError::NotReady)
-            }
-            action if !status.offers(action) => CommandResult::Failed(match status.debug_actions {
-                DebugActions::Pending => CommandError::NotReady,
-                _ => CommandError::Unsupported,
-            }),
-            action => {
-                if matches!(action, PortAction::Dfu | PortAction::Reboot)
-                    && status
-                        .restore
-                        .is_some_and(|job| job.phase == RestorePhase::Reported)
-                {
-                    status.restore = None;
+            action => match request::check_device_action(&status, command) {
+                Err(error) => CommandResult::Failed(error),
+                Ok(()) => {
+                    if matches!(action, PortAction::Dfu | PortAction::Reboot)
+                        && status
+                            .restore
+                            .is_some_and(|job| job.phase == RestorePhase::Reported)
+                    {
+                        status.restore = None;
+                    }
+                    port.action
+                        .set(Some((command, Instant::now() + Duration::from_secs(2))));
+                    port.reoffer.signal(());
+                    CommandResult::Pending
                 }
-                port.action
-                    .set(Some((command, Instant::now() + Duration::from_secs(2))));
-                port.reoffer.signal(());
-                CommandResult::Pending
-            }
+            },
         };
         port.status.set(status);
         port.wake.signal(());
