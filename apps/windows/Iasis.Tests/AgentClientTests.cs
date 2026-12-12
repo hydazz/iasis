@@ -34,7 +34,7 @@ public sealed class AgentClientTests : IDisposable
             await writer.WriteLineAsync("""{"jobs":[]}""");
         });
         await Assert.ThrowsAsync<NothingToRestoreException>(() =>
-            new AgentClient(path).Send(new RestoreRequest(["00100000a5150007"], false), token));
+            new AgentClient(path).Send(new RestoreRequest([new("00100000a5150007", "26B131")], false), token));
         await serving;
     }
 

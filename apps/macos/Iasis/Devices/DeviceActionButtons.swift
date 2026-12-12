@@ -73,25 +73,45 @@ enum DeviceSymbol {
         }
     }
 
-    static func kind(of name: String) -> String {
+    static func kind(_ kind: AgentState.DeviceKind) -> String {
+        switch kind {
+        case .macBook: "laptopcomputer"
+        case .macMini: "macmini"
+        case .macStudio: "macstudio"
+        case .macPro: "macpro.gen3"
+        case .mac, .iMac: "desktopcomputer"
+        case .iPad: "ipad"
+        case .iPhone: "iphone"
+        case .iPod: "ipodtouch"
+        case .homePod: "homepod"
+        case .homePodMini: "homepodmini"
+        case .appleTV: "appletv"
+        case .appleWatch: "applewatch"
+        case .appleVision: "vision.pro"
+        }
+    }
+
+    /// Catalog entries name a device without its kind.
+    static func kind(named name: String) -> String {
         let name = name.lowercased()
-        let kinds = [
-            ("ipad", "ipad"),
-            ("iphone", "iphone"),
-            ("macbook", "laptopcomputer"),
-            ("mac mini", "macmini"),
-            ("mac studio", "macstudio"),
-            ("mac pro", "macpro.gen3"),
-            ("imac", "desktopcomputer"),
-            ("mac", "desktopcomputer"),
-            ("homepod mini", "homepodmini"),
-            ("homepod", "homepod"),
-            ("audioaccessory", "homepod"),
-            ("apple tv", "appletv"),
-            ("appletv", "appletv"),
-            ("apple watch", "applewatch"),
-            ("apple vision", "vision.pro"),
+        let kinds: [(String, AgentState.DeviceKind)] = [
+            ("ipad", .iPad),
+            ("iphone", .iPhone),
+            ("ipod", .iPod),
+            ("macbook", .macBook),
+            ("mac mini", .macMini),
+            ("mac studio", .macStudio),
+            ("mac pro", .macPro),
+            ("imac", .iMac),
+            ("mac", .mac),
+            ("homepod mini", .homePodMini),
+            ("homepod", .homePod),
+            ("audioaccessory", .homePod),
+            ("apple tv", .appleTV),
+            ("appletv", .appleTV),
+            ("apple watch", .appleWatch),
+            ("apple vision", .appleVision),
         ]
-        return kinds.first { name.hasPrefix($0.0) }?.1 ?? unknown
+        return kinds.first { name.hasPrefix($0.0) }.map { kind($0.1) } ?? unknown
     }
 }

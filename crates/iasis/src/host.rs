@@ -1372,16 +1372,18 @@ impl Link {
             let held = slot
                 .held_on(state.generation, row.occupied, seen)
                 .filter(|held| ecid.is_none_or(|id| id == *held));
-            if state
+            let mut hub_job = state
                 .restore
-                .is_some_and(|job| ecid.is_some_and(|id| id != job.ecid))
-            {
-                row.job = None;
-            }
+                .filter(|job| ecid.is_none_or(|id| id == job.ecid))
+                .map(|job| crate::view::HubJob {
+                    operation: iasis_api::Operation::Restore,
+                    phase: job.phase,
+                });
             if let Some(job) = &jobs[index]
                 && ecid.is_none_or(|id| id == job.status.ecid)
+                && let Some(described) = crate::view::describe_job(row, job, state.generation, seen)
             {
-                crate::view::describe_job(row, job, state.generation, seen);
+                hub_job = Some(described);
             }
             // Keep the device identity through an operation and its restart unless another
             // device appears.
@@ -1405,6 +1407,7 @@ impl Link {
                 uptime_ms: status.uptime_ms,
                 busy: slot.busy(),
                 restarting: slot.restarting() && held.is_some(),
+                job: hub_job,
             };
             crate::view::present(row, state, &context, unnamed[index]);
         }
@@ -1751,8 +1754,9 @@ mod tests {
             uptime_ms: 0,
             busy: slot.busy(),
             restarting: slot.restarting(),
+            job: None,
         };
-        crate::view::hint(row, port, &context) == Some(iasis_api::Hint::Restarting)
+        crate::view::status(row, port, &context) == iasis_api::PortStatus::Restarting
     }
 
     #[test]
@@ -2013,6 +2017,7 @@ mod tests {
                 uptime_ms: 0,
                 busy: false,
                 restarting: false,
+                job: None,
             };
             crate::view::present(&mut row, &status.ports[0], &settled, unnamed[0]);
             row
@@ -2062,7 +2067,7 @@ mod tests {
         let row = sample(&mut status, &usb, &models);
         assert_eq!(row.device.as_deref(), Some("iPad (10th generation)"));
         assert_eq!(row.ecid.as_deref(), Some("000000000000002a"));
-        assert_eq!(row.mode, Some(AppleMode::Booted));
+        assert_eq!(row.mode, Some(iasis_api::DeviceMode::Booted));
         assert_eq!(
             (row.link, row.link_mbps),
             (Some(iasis_api::UsbLink::Usb2), Some(480))
@@ -2100,7 +2105,7 @@ mod tests {
         let dfu = sample(&mut status, &usb, &models);
         assert_eq!(dfu.device, row.device);
         assert_eq!(dfu.serial.as_deref(), Some("TESTSERIAL"));
-        assert_eq!(dfu.mode, Some(AppleMode::Dfu));
+        assert_eq!(dfu.mode, Some(iasis_api::DeviceMode::Dfu));
 
         // A cable that holds its own attachment can change devices.
         usb.ports[0].devices = vec![apple(99, "iPhone16,1")];
@@ -2447,12 +2452,13 @@ mod tests {
                 uptime_ms: ms,
                 busy: false,
                 restarting: false,
+                job: None,
             };
-            crate::view::hint(&row, &status.ports[0], &context)
+            crate::view::status(&row, &status.ports[0], &context)
         };
-        let identifying = Some(iasis_api::Hint::Identifying);
+        let identifying = iasis_api::PortStatus::Identifying;
         assert_eq!(sample(0, &usb), identifying);
-        assert_eq!(sample(12_000, &usb), Some(iasis_api::Hint::Unlock));
+        assert_eq!(sample(12_000, &usb), iasis_api::PortStatus::WaitingForUsb);
         usb.ports[0].devices.push(device(one, 0x05ac, 0x12ab, None));
         assert_eq!(sample(130_000, &usb), identifying);
         usb.ports[0].devices.clear();

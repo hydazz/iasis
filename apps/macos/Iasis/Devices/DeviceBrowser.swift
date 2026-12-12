@@ -14,18 +14,23 @@ final class DeviceBrowser {
         self.model = model
     }
 
+    /// The jobs that install an image on a selection.
+    enum Operation {
+        case restore, revive
+    }
+
     func openDevice(_ id: Device.ID) {
         selection = [id]
         showsDetails = true
         portToReveal = id
     }
 
-    func begin(_ operation: AgentState.Operation, on restore: [RestoreSelection]?, showDevices: () -> Void = {}) {
+    func begin(_ operation: Operation, on restore: [RestoreSelection]?, showDevices: () -> Void = {}) {
         guard let restore, let state = model.state else { return }
         // Name each hub only when there's more than one.
         let warnings = state.hubs.compactMap { hub -> String? in
             guard restore.contains(where: { $0.hub == hub.serial }), let warning = hub.restorePowerWarning else { return nil }
-            return state.hubs.count > 1 ? "\(state.title(for: hub))\n\(warning)" : warning
+            return state.hubs.count > 1 ? "\(hub.title)\n\(warning)" : warning
         }
         if operation == .restore || !warnings.isEmpty {
             showDevices()
@@ -38,7 +43,7 @@ final class DeviceBrowser {
         }
     }
 
-    func proceed(with operation: AgentState.Operation, on restore: [RestoreSelection]) {
+    func proceed(with operation: Operation, on restore: [RestoreSelection]) {
         if operation == .revive {
             model.perform([.revive(hubs: restore, latest: false)])
             return
@@ -70,7 +75,7 @@ final class DeviceBrowser {
 }
 
 enum RestorePrompt {
-    case power(String, AgentState.Operation, [RestoreSelection])
+    case power(String, DeviceBrowser.Operation, [RestoreSelection])
     case restore(RestoreConfirmation)
 
     var title: String {

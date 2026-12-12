@@ -6,7 +6,9 @@ use std::cell::{Cell, RefCell};
 use adw::prelude::*;
 use chrono::{DateTime, Utc};
 use gtk::gio;
-use iasis_api::{EraseVerdict, OperationRun, OperationStep, Prerequisite, StepKind, StepState};
+use iasis_api::{
+    EraseVerdict, OperationRun, OperationStep, PortStatus, Prerequisite, StepKind, StepState,
+};
 
 use crate::{
     model::{self, Device, Mark, Note},
@@ -108,7 +110,7 @@ impl StepRow {
         }
     }
 
-    pub fn show(&self, step: &OperationStep, waiting_for_image: bool) {
+    pub fn show(&self, step: &OperationStep, waiting_for_image: bool, show_erase_result: bool) {
         let glyph = match step.state {
             StepState::Pending => Glyph::Pending,
             StepState::Active if model::is_active_restore(step) => {
@@ -153,16 +155,19 @@ impl StepRow {
                 let failed = matches!(erase, EraseVerdict::Failed { .. });
                 set_class(&self.erase, "error", failed);
                 set_class(&self.erase, "dimmed", !failed);
-                self.erase.set_visible(true);
+                self.erase.set_visible(
+                    failed || (show_erase_result && step.state == StepState::Complete),
+                );
             }
             None => self.erase.set_visible(false),
         }
         self.error
             .set_label(step.error.as_deref().unwrap_or_default());
         self.error.set_visible(step.error.is_some());
-        let caption = progress.and_then(model::activity_caption);
-        self.caption
-            .set_label(caption.as_deref().unwrap_or_default());
+        let caption = progress
+            .map(|progress| progress.name.as_str())
+            .filter(|name| !name.is_empty());
+        self.caption.set_label(caption.unwrap_or_default());
         self.caption.set_visible(caption.is_some());
         self.finish.set(
             step.estimated_completion_at
@@ -382,7 +387,8 @@ impl Inspector {
         self.show_status(device);
 
         let port = &device.port;
-        self.identity.set_visible(device.is_apple());
+        self.identity
+            .set_visible(device.is_apple() && port.status != PortStatus::Identifying);
         self.state.set_subtitle(device.state().unwrap_or("Unknown"));
         self.system.set_visible(port.system.is_some());
         if let Some(system) = &port.system {
@@ -394,11 +400,8 @@ impl Inspector {
         show_value(&self.ecid, device.ecid().as_deref());
 
         self.port
-            .set_subtitle(&format!("{} · {}", device.hub_title, port.number));
-        self.usb.set_subtitle(&port.link.map_or_else(
-            || "None".to_owned(),
-            |link| model::link_title(link, port.link_mbps),
-        ));
+            .set_subtitle(&format!("{} · {}", device.hub_title, port.number.number()));
+        self.usb.set_subtitle(&model::usb_title(port));
         self.power.set_subtitle(
             &port
                 .power
@@ -453,7 +456,7 @@ impl Inspector {
             let mut steps = self.steps.borrow_mut();
             for step in &run.steps {
                 let view = StepRow::new();
-                view.show(step, status.waiting_for_image);
+                view.show(step, status.waiting_for_image, false);
                 rows.push(
                     adw::PreferencesRow::builder()
                         .child(&view.widget)

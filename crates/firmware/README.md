@@ -11,15 +11,15 @@ mise install
 mise run host:build
 ```
 
-Start the matching [host agent](../iasis/README.md) and run `target/release/iasis list` to find the hub serial. An update cuts power to all 5 target ports. Finish any restore or revive before updating.
+Start the matching [host agent](../iasis/README.md) and run `target/release/iasis hub list` to find the hub serial. An update cuts power to all 5 target ports. Finish any restore or revive before updating.
 
 ```sh
-target/release/iasis --serial <hub-serial> update
+target/release/iasis hub update <hub-serial>
 ```
 
 The agent restarts the RP2354 in its boot ROM, checks its chip ID and internal USB port, writes the bundled image and reads it back before restarting the hub. The hub keeps its name and brightness.
 
-To build just the firmware, run `mise run firmware:build`. It produces `target/thumbv8m.main-none-eabihf/release/IasisOS.uf2`. To install a particular image, pass its path after `update`.
+To build just the firmware, run `mise run firmware:build`. It produces `target/thumbv8m.main-none-eabihf/release/IasisOS.uf2`. To install a particular image, use `iasis hub update <hub-serial> --file path/to/IasisOS.uf2`.
 
 After changing the display, run `mise run firmware:screen` to redraw [its diagram](screen.svg).
 
@@ -80,7 +80,7 @@ The [linker script](memory.x) uses Embassy's Apache-2.0 [RP235x layout](https://
 
 ## Diagnostics
 
-`iasis status --watch` shows port faults, the two board temperatures and the RP2354 die temperature. Sensor A (TH1191) is near the port 1 and 2 output switches. Sensor B (TH1192) is near the shared core regulator. The firmware samples temperatures once a second. The die reading uses the nominal 3.3 V ADC reference and is uncalibrated.
+`iasis diagnostics --watch` shows port faults, the two board temperatures and the RP2354 die temperature. Sensor A (TH1191) is near the port 1 and 2 output switches. Sensor B (TH1192) is near the shared core regulator. The firmware samples temperatures once a second. The die reading uses the nominal 3.3 V ADC reference and is uncalibrated.
 
 An I²C transaction times out after 20 ms. IasisOS resets the mux and I²C controller and isolates the affected branch until reboot. A timeout on channel 7 affects both the screen and charging-input controller. An unrecoverable root fault cuts target power and leaves USB diagnostics available.
 

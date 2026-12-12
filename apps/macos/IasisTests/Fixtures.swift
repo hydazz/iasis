@@ -3,13 +3,16 @@ import Testing
 
 nonisolated enum Fixtures {
     static let stateLine = #"""
-    {"state":{"version":"0.1.0","hubs":[{"serial":"a0000000a5150010","name":"Repair Bench","session":77,"firmware":"0.1.0","upstream_mbps":10000,"supply":"brick","pool":{"budget_mw":70443,"allocated_mw":68970},"host":true,"restores":true,"brightness":50,"notice":null,"ports":[
-    {"number":1,"light":{"hue":"off","pulse":false,"dim":false},"occupied":false,"generation":1,"usb":null,"link":null,"power":null,"allocated_mw":0,"fault":null,"dfu":false,"reboot":false,"advance_setup":null,"restore":false,"enabled":true,"job":null,"hint":null,"run":null},
-    {"number":2,"light":{"hue":"green","pulse":false,"dim":false},"occupied":true,"generation":2,"device":"MacBook Air (13-inch, M5)","model":"Mac17,3","serial":"TESTDEVICE23","mode":"kis_dfu","ecid":"00100000a5150007","usb":"apple","link":"usb2","power":{"source":"pd","millivolts":9000,"milliamps":3000},"allocated_mw":28350,"fault":null,"dfu":false,"reboot":true,"advance_setup":null,"restore":false,"enabled":true,"job":null,"hint":null,"run":null},
-    {"number":3,"light":{"hue":"purple","pulse":true,"dim":false},"occupied":true,"generation":3,"device":"iPad","mode":"restore","usb":"apple","link":"usb2","power":{"source":"pd","millivolts":5000,"milliamps":3000},"allocated_mw":16050,"fault":null,"dfu":false,"reboot":false,"advance_setup":null,"restore":false,"enabled":true,"job":{"phase":"Running","operation":"restore"},"run":{"ecid":null,"steps":[{"kind":"restore","state":"active","system":{"os":"iPadOS","version":"27.2.1","build":"24B156"},"progress":{"name":"Sending Filesystem","percent":43}},{"kind":"set_region","state":"pending","language":{"language":"en-AU","locale":"en_AU"}},{"kind":"activate","state":"pending"},{"kind":"request_enrollment","state":"pending"}]}},
-    {"number":4,"light":{"hue":"green","pulse":false,"dim":false},"occupied":true,"generation":4,"ecid":"00020000a5150009","usb":"apple","link":"usb3","power":{"source":"pd","millivolts":9000,"milliamps":2600},"allocated_mw":24570,"fault":null,"dfu":true,"reboot":true,"advance_setup":null,"restore":true,"enabled":true,"job":null,"run":{"ecid":"00020000a5150009","steps":[{"kind":"restore","state":"complete","system":{"os":"macOS","version":"27.2.1","build":"26B131"},"progress":{"name":"Complete","percent":100}}]}},
-    {"number":5,"light":{"hue":"red","pulse":false,"dim":false},"occupied":true,"generation":5,"usb":null,"link":null,"power":null,"allocated_mw":0,"fault":"Protection tripped","dfu":false,"reboot":false,"advance_setup":null,"restore":false,"enabled":true,"job":null,"hint":null,"run":null}]}],
-    "updating_hubs":[],"jobs":[],
+    {"state":{"version":"0.1.0","overall":"attention","hubs":[{"serial":"a0000000a5150010","name":"Repair Bench","title":"Repair Bench","session":77,"firmware":"0.1.0","upstream_mbps":10000,"supply":"brick","pool":{"budget_mw":70443,"allocated_mw":68970},"host":true,"restores":true,"brightness":50,"notice":null,"ports":[
+    {"number":1,"generation":1,"enabled":true,"occupied":false,"status":{"state":"empty"},"light":{"hue":"off","pulse":false,"dim":false},"usb":null,"link":null,"debug_usb":false,"power":null,"allocated_mw":0,"fault":null,"dfu":false,"reboot":false,"advance_setup":null,"restore":false,"job":null,"run":null},
+    {"number":2,"generation":2,"enabled":true,"occupied":true,"status":{"state":"dfu"},"device":"MacBook Air (13-inch, M5)","kind":"macbook","model":"Mac17,3","serial":"TESTDEVICE23","mode":"dfu","ecid":"00100000a5150007","usb":"apple","link":"usb2","debug_usb":true,"light":{"hue":"green","pulse":false,"dim":false},"power":{"agreement":"pd","millivolts":9000,"milliamps":3000},"allocated_mw":28350,"fault":null,"dfu":false,"reboot":true,"advance_setup":null,"restore":false,"job":null,"run":null},
+    {"number":3,"generation":3,"enabled":true,"occupied":true,"status":{"state":"working","step":"restore","percent":43},"device":"iPad","kind":"ipad","mode":"restore","usb":"apple","link":"usb2","debug_usb":false,"light":{"hue":"purple","pulse":true,"dim":false},"power":{"agreement":"pd","millivolts":5000,"milliamps":3000},"allocated_mw":16050,"fault":null,"dfu":false,"reboot":false,"advance_setup":null,"restore":false,"job":2,"run":{"ecid":null,"steps":[{"kind":"restore","state":"active","system":{"os":"iPadOS","version":"27.2.1","build":"24B156"},"progress":{"name":"Sending filesystem","percent":43}},{"kind":"set_region","state":"pending","language":{"language":"en-AU","locale":"en_AU"}},{"kind":"activate","state":"pending"},{"kind":"request_enrollment","state":"pending"}]}},
+    {"number":4,"generation":4,"enabled":true,"occupied":true,"status":{"state":"finished","kind":"restore","outcome":"succeeded"},"ecid":"00020000a5150009","usb":"apple","link":"usb3","debug_usb":false,"light":{"hue":"green","pulse":false,"dim":false},"power":{"agreement":"pd","millivolts":9000,"milliamps":2600},"allocated_mw":24570,"fault":null,"dfu":true,"reboot":true,"advance_setup":null,"restore":true,"job":1,"run":{"ecid":"00020000a5150009","steps":[{"kind":"restore","state":"complete","system":{"os":"macOS","version":"27.2.1","build":"26B131"},"progress":{"name":"Complete","percent":100}}]}},
+    {"number":5,"generation":5,"enabled":true,"occupied":true,"status":{"state":"fault"},"light":{"hue":"red","pulse":false,"dim":false},"usb":null,"link":null,"debug_usb":false,"power":null,"allocated_mw":0,"fault":"Protection tripped","dfu":false,"reboot":false,"advance_setup":null,"restore":false,"job":null,"run":null}]}],
+    "updating_hubs":[],
+    "jobs":[
+    {"id":1,"kind":"restore","hub":"a0000000a5150010","port":4,"started_at":"2027-01-15T05:14:20Z","finished_at":"2027-01-15T05:39:20Z","outcome":"succeeded","run":{"ecid":"00020000a5150009","steps":[{"kind":"restore","state":"complete","system":{"os":"macOS","version":"27.2.1","build":"26B131"},"progress":{"name":"Complete","percent":100}}]}},
+    {"id":2,"kind":"restore","hub":"a0000000a5150010","port":3,"device":"iPad","started_at":"2027-01-15T05:40:00Z","run":{"ecid":null,"steps":[{"kind":"restore","state":"active","system":{"os":"iPadOS","version":"27.2.1","build":"24B156"},"progress":{"name":"Sending filesystem","percent":43}},{"kind":"set_region","state":"pending","language":{"language":"en-AU","locale":"en_AU"}},{"kind":"activate","state":"pending"},{"kind":"request_enrollment","state":"pending"}]}}],
     "images":{"images":[
     {"id":"UniversalMac_27.2.1_26B131_Restore.ipsw","os":"macOS","version":"27.2.1","build":"26B131","bytes":25595954706,"models":["MacBook Air (M1, Late 2020)","Mac mini (M1, Late 2020)","MacBook Pro (M3 Max, 14-inch, Nov 2023)"],"ready":true,"error":null,"path":"/Users/Shared/Iasis/images/UniversalMac_27.2.1_26B131_Restore.ipsw","in_use":false},
     {"id":"iPad_Fall_2022_27.2.1_24B156_Restore.ipsw","os":"iPadOS","version":"27.2.1","build":"24B156","bytes":10941876409,"models":["iPad (WiFi, 10th generation)"],"ready":false,"error":null,"path":null,"in_use":false}],
@@ -17,21 +20,37 @@ nonisolated enum Fixtures {
     "sharing":{"enabled":true,"ready":true,"problem":null,
     "ports":[{"hub":"a0000000a5150010","port":3,"active":true},{"hub":"a0000000a5150010","port":4,"active":false,"problem":"Cannot open USB interface"}]},
     "restore_settings":{"shutdown_macs":false,"advance_setup":false,"setup":{"language":"en-AU","locale":"en_AU","enroll":false}},
-    "supervision":{"name":"Iasis on bench","certificate":"MIIBszCCAVmgAwIBAgIIb3Vy","problem":null},
+    "supervision":{"name":"Iasis on bench","certificate":"MIIBszCCAVmgAwIBAgIIb3Vy","fingerprint":"3F:2A:9C:00:5B:E1:47:D8:6C:21:A0:9E:44:B7:13:C5:8D:F2:06:7A:19:E4:BB:30:52:C8:0D:6F:A1:93:27:E5","problem":null},
     "missing":[]}}
     """#
 
-    static func decode(_ line: String) throws -> AgentReply {
-        try AgentReply(line: Data(line.utf8))
+    /// The agent's wire examples, which the contract generates.
+    static func contract(_ name: String) throws -> Data {
+        let fixtures = URL(filePath: #filePath)
+            .deletingLastPathComponent()
+            .appending(path: "../../../crates/api/fixtures")
+            .standardized
+        return try Data(contentsOf: fixtures.appending(path: name))
+    }
+
+    /// The agent's example state, with a port for every status.
+    static var contractState: AgentState {
+        get throws {
+            try state(from: AgentReply(line: Data(#"{"state":"#.utf8) + contract("state.json") + Data("}".utf8)))
+        }
     }
 
     static var state: AgentState {
         get throws {
-            guard case let .state(state) = try decode(stateLine) else {
-                throw AgentError.unavailable
-            }
-            return state
+            try state(from: AgentReply(line: Data(stateLine.utf8)))
         }
+    }
+
+    private static func state(from reply: AgentReply) throws -> AgentState {
+        guard case let .state(state) = reply else {
+            throw AgentError.unavailable
+        }
+        return state
     }
 }
 

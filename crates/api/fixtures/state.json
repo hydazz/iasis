@@ -4,6 +4,7 @@
     {
       "serial": "80000000a515000f",
       "name": "Bench A",
+      "title": "Bench A",
       "session": 3,
       "firmware": "0.1.0",
       "update": {
@@ -14,7 +15,7 @@
       "supply": "brick",
       "pool": {
         "budget_mw": 90000,
-        "allocated_mw": 68250
+        "allocated_mw": 79500
       },
       "host": true,
       "restores": true,
@@ -23,39 +24,43 @@
         {
           "number": 1,
           "generation": 7,
+          "enabled": true,
           "occupied": true,
-          "device": "MacBook Air (M1, 2020)",
-          "model": "MacBookAir10,1",
+          "status": {
+            "state": "working",
+            "step": "restore",
+            "percent": 42,
+            "finish_at": "2027-01-15T08:00:00Z"
+          },
+          "device": "iPad (10th generation)",
+          "kind": "ipad",
+          "model": "iPad13,18",
           "serial": "TESTDEVICE23",
           "system": null,
           "ecid": "00100000a5150007",
           "usb": "apple",
-          "mode": "dfu",
+          "mode": "restore",
           "light": {
             "hue": "purple",
             "pulse": true,
             "dim": true
           },
-          "hint": "waiting_for_image",
           "link": "usb2",
           "link_mbps": 480,
+          "debug_usb": false,
           "power": {
-            "source": "pd",
-            "millivolts": 20000,
-            "milliamps": 3250
+            "agreement": "pd",
+            "millivolts": 15000,
+            "milliamps": 3000
           },
-          "allocated_mw": 68250,
+          "allocated_mw": 45000,
           "fault": null,
           "dfu": false,
           "advance_setup": null,
           "reboot": true,
           "restore": true,
-          "enabled": true,
-          "job": {
-            "operation": "restore",
-            "phase": "Running"
-          },
-          "awaiting": "iPad_Fall_2022_26.2_24C101_Restore.ipsw",
+          "job": 3,
+          "awaiting": null,
           "run": {
             "ecid": "00100000a5150007",
             "steps": [
@@ -68,7 +73,7 @@
                   "build": "24C101"
                 },
                 "progress": {
-                  "name": "Restoring the system",
+                  "name": "Uploading image",
                   "percent": 42
                 },
                 "estimated_completion_at": "2027-01-15T08:00:00Z"
@@ -96,8 +101,15 @@
         {
           "number": 2,
           "generation": 7,
+          "enabled": true,
           "occupied": true,
+          "status": {
+            "state": "finished",
+            "kind": "revive",
+            "outcome": "unconfirmed"
+          },
           "device": "USB Keyboard",
+          "kind": null,
           "model": null,
           "serial": null,
           "system": null,
@@ -109,25 +121,21 @@
             "pulse": false,
             "dim": false
           },
-          "hint": "dfu_not_confirmed",
           "link": "usb3",
           "link_mbps": 5000,
+          "debug_usb": false,
           "power": {
-            "source": "usb",
+            "agreement": "type_c",
             "millivolts": 5000,
-            "milliamps": 500
+            "milliamps": 1500
           },
-          "allocated_mw": 68250,
+          "allocated_mw": 7500,
           "fault": null,
           "dfu": false,
           "advance_setup": null,
-          "reboot": true,
-          "restore": true,
-          "enabled": true,
-          "job": {
-            "operation": "revive",
-            "phase": "Preparing"
-          },
+          "reboot": false,
+          "restore": false,
+          "job": 4,
           "awaiting": null,
           "run": {
             "ecid": "00100000a5150007",
@@ -144,12 +152,17 @@
         {
           "number": 3,
           "generation": 7,
+          "enabled": true,
           "occupied": true,
+          "status": {
+            "state": "fault"
+          },
           "device": "MacBook Air (M1, 2020)",
+          "kind": "macbook",
           "model": "MacBookAir10,1",
-          "serial": "TESTDEVICE23",
+          "serial": "TESTDEVICE03",
           "system": null,
-          "ecid": "00100000a5150007",
+          "ecid": "00100000a5150003",
           "usb": "ambiguous",
           "mode": null,
           "light": {
@@ -157,25 +170,17 @@
             "pulse": true,
             "dim": false
           },
-          "hint": "restarting",
           "link": "usb",
           "link_mbps": null,
-          "power": {
-            "source": "pd",
-            "millivolts": 20000,
-            "milliamps": 3250
-          },
-          "allocated_mw": 68250,
+          "debug_usb": false,
+          "power": null,
+          "allocated_mw": 0,
           "fault": "Overcurrent",
           "dfu": false,
           "advance_setup": null,
-          "reboot": true,
-          "restore": true,
-          "enabled": true,
-          "job": {
-            "operation": "restore",
-            "phase": "Unconfirmed"
-          },
+          "reboot": false,
+          "restore": false,
+          "job": null,
           "awaiting": null,
           "run": null,
           "needs": null
@@ -183,16 +188,21 @@
         {
           "number": 4,
           "generation": 7,
+          "enabled": true,
           "occupied": true,
-          "device": null,
-          "model": "MacBookAir10,1",
-          "serial": "TESTDEVICE23",
+          "status": {
+            "state": "waiting_for_usb"
+          },
+          "device": "iPhone 17 Pro",
+          "kind": "iphone",
+          "model": "iPhone18,1",
+          "serial": "TESTDEVICE04",
           "system": {
-            "os": "iPadOS",
+            "os": "iOS",
             "version": "26.2",
             "build": "24C101"
           },
-          "ecid": "00100000a5150007",
+          "ecid": "00100000a5150004",
           "usb": "absent",
           "mode": "booted",
           "light": {
@@ -200,11 +210,15 @@
             "pulse": false,
             "dim": true
           },
-          "hint": "identifying",
           "link": null,
           "link_mbps": null,
-          "power": null,
-          "allocated_mw": 68250,
+          "debug_usb": false,
+          "power": {
+            "agreement": "pd",
+            "millivolts": 9000,
+            "milliamps": 3000
+          },
+          "allocated_mw": 27000,
           "fault": null,
           "dfu": false,
           "advance_setup": [
@@ -214,42 +228,23 @@
           ],
           "reboot": true,
           "restore": true,
-          "enabled": true,
-          "job": {
-            "operation": "restore",
-            "phase": "Reported"
-          },
+          "job": null,
           "awaiting": null,
-          "run": {
-            "ecid": "00100000a5150007",
-            "steps": [
-              {
-                "kind": "set_region",
-                "state": "complete",
-                "language": {
-                  "language": "en-AU",
-                  "locale": "en_AU"
-                }
-              },
-              {
-                "kind": "activate",
-                "state": "complete"
-              },
-              {
-                "kind": "request_enrollment",
-                "state": "active"
-              }
-            ]
-          },
+          "run": null,
           "needs": "apple-devices"
         },
         {
           "number": 5,
           "generation": 7,
+          "enabled": false,
           "occupied": false,
+          "status": {
+            "state": "off"
+          },
           "device": null,
-          "model": "MacBookAir10,1",
-          "serial": "TESTDEVICE23",
+          "kind": null,
+          "model": null,
+          "serial": null,
           "system": null,
           "ecid": null,
           "usb": null,
@@ -259,25 +254,17 @@
             "pulse": false,
             "dim": false
           },
-          "hint": null,
-          "link": "usb2",
-          "link_mbps": 480,
-          "power": {
-            "source": "pd",
-            "millivolts": 20000,
-            "milliamps": 3250
-          },
-          "allocated_mw": 68250,
+          "link": null,
+          "link_mbps": null,
+          "debug_usb": false,
+          "power": null,
+          "allocated_mw": 0,
           "fault": null,
           "dfu": false,
           "advance_setup": null,
-          "reboot": true,
-          "restore": true,
-          "enabled": false,
-          "job": {
-            "operation": "restore",
-            "phase": "Failed"
-          },
+          "reboot": false,
+          "restore": false,
+          "job": null,
           "awaiting": null,
           "run": null,
           "needs": null
@@ -288,6 +275,7 @@
     {
       "serial": "a0000000a5150010",
       "name": "Bench B",
+      "title": "Bench B",
       "session": 1,
       "firmware": "0.1.0",
       "update": null,
@@ -302,70 +290,78 @@
         {
           "number": 1,
           "generation": 7,
+          "enabled": true,
           "occupied": true,
-          "device": "MacBook Air (M1, 2020)",
-          "model": "MacBookAir10,1",
-          "serial": "TESTDEVICE23",
+          "status": {
+            "state": "waiting_for_image"
+          },
+          "device": "Mac mini (2024)",
+          "kind": "mac_mini",
+          "model": null,
+          "serial": null,
           "system": null,
-          "ecid": "00100000a5150007",
+          "ecid": null,
           "usb": "apple",
           "mode": "port_dfu",
           "light": {
-            "hue": "green",
-            "pulse": false,
+            "hue": "purple",
+            "pulse": true,
             "dim": false
           },
-          "hint": "entering_dfu",
           "link": "usb2",
           "link_mbps": 480,
+          "debug_usb": false,
           "power": {
-            "source": "pd",
-            "millivolts": 20000,
-            "milliamps": 3250
+            "agreement": "pd",
+            "millivolts": 5000,
+            "milliamps": 3000
           },
-          "allocated_mw": 68250,
+          "allocated_mw": 15000,
           "fault": null,
           "dfu": false,
-          "advance_setup": [],
+          "advance_setup": null,
           "reboot": true,
           "restore": true,
-          "enabled": true,
           "job": null,
-          "awaiting": null,
+          "awaiting": "UniversalMac_27.2.1_26B131_Restore.ipsw",
           "run": null,
           "needs": null
         },
         {
           "number": 2,
           "generation": 7,
+          "enabled": true,
           "occupied": true,
-          "device": "MacBook Air (M1, 2020)",
-          "model": "MacBookAir10,1",
-          "serial": "TESTDEVICE23",
+          "status": {
+            "state": "restarting"
+          },
+          "device": "Mac Studio (2025)",
+          "kind": "mac_studio",
+          "model": null,
+          "serial": null,
           "system": null,
-          "ecid": "00100000a5150007",
+          "ecid": null,
           "usb": "apple",
-          "mode": "recovery",
+          "mode": "restore",
           "light": {
-            "hue": "green",
-            "pulse": false,
+            "hue": "purple",
+            "pulse": true,
             "dim": false
           },
-          "hint": "waiting_for_power",
           "link": "usb2",
           "link_mbps": 480,
+          "debug_usb": false,
           "power": {
-            "source": "pd",
-            "millivolts": 20000,
-            "milliamps": 3250
+            "agreement": "pd",
+            "millivolts": 5000,
+            "milliamps": 3000
           },
-          "allocated_mw": 68250,
+          "allocated_mw": 15000,
           "fault": null,
           "dfu": false,
           "advance_setup": null,
           "reboot": true,
           "restore": true,
-          "enabled": true,
           "job": null,
           "awaiting": null,
           "run": null,
@@ -374,34 +370,38 @@
         {
           "number": 3,
           "generation": 7,
+          "enabled": true,
           "occupied": true,
-          "device": "MacBook Air (M1, 2020)",
-          "model": "MacBookAir10,1",
-          "serial": "TESTDEVICE23",
+          "status": {
+            "state": "entering_dfu"
+          },
+          "device": "Mac Pro (2023)",
+          "kind": "mac_pro",
+          "model": null,
+          "serial": null,
           "system": null,
-          "ecid": "00100000a5150007",
+          "ecid": null,
           "usb": "apple",
-          "mode": "kis",
+          "mode": "port_dfu",
           "light": {
-            "hue": "green",
-            "pulse": false,
+            "hue": "purple",
+            "pulse": true,
             "dim": false
           },
-          "hint": "unlock",
           "link": "usb2",
           "link_mbps": 480,
+          "debug_usb": false,
           "power": {
-            "source": "pd",
-            "millivolts": 20000,
-            "milliamps": 3250
+            "agreement": "pd",
+            "millivolts": 5000,
+            "milliamps": 3000
           },
-          "allocated_mw": 68250,
+          "allocated_mw": 15000,
           "fault": null,
           "dfu": false,
           "advance_setup": null,
           "reboot": true,
           "restore": true,
-          "enabled": true,
           "job": null,
           "awaiting": null,
           "run": null,
@@ -410,34 +410,38 @@
         {
           "number": 4,
           "generation": 7,
+          "enabled": true,
           "occupied": true,
-          "device": "MacBook Air (M1, 2020)",
-          "model": "MacBookAir10,1",
-          "serial": "TESTDEVICE23",
+          "status": {
+            "state": "dfu_unconfirmed"
+          },
+          "device": "iMac (24-inch, 2024)",
+          "kind": "imac",
+          "model": null,
+          "serial": null,
           "system": null,
-          "ecid": "00100000a5150007",
+          "ecid": null,
           "usb": "apple",
-          "mode": "kis_dfu",
+          "mode": "port_dfu",
           "light": {
-            "hue": "green",
-            "pulse": false,
+            "hue": "purple",
+            "pulse": true,
             "dim": false
           },
-          "hint": "not_dfu_port",
           "link": "usb2",
           "link_mbps": 480,
+          "debug_usb": false,
           "power": {
-            "source": "pd",
-            "millivolts": 20000,
-            "milliamps": 3250
+            "agreement": "pd",
+            "millivolts": 5000,
+            "milliamps": 3000
           },
-          "allocated_mw": 68250,
+          "allocated_mw": 15000,
           "fault": null,
           "dfu": false,
           "advance_setup": null,
           "reboot": true,
           "restore": true,
-          "enabled": true,
           "job": null,
           "awaiting": null,
           "run": null,
@@ -446,34 +450,38 @@
         {
           "number": 5,
           "generation": 7,
+          "enabled": true,
           "occupied": true,
-          "device": "MacBook Air (M1, 2020)",
-          "model": "MacBookAir10,1",
-          "serial": "TESTDEVICE23",
+          "status": {
+            "state": "continue_on_device"
+          },
+          "device": "iPod touch (7th generation)",
+          "kind": "ipod",
+          "model": null,
+          "serial": null,
           "system": null,
-          "ecid": "00100000a5150007",
+          "ecid": null,
           "usb": "apple",
-          "mode": "restore",
+          "mode": "booted",
           "light": {
             "hue": "purple",
             "pulse": true,
             "dim": false
           },
-          "hint": "continue_on_device",
           "link": "usb2",
           "link_mbps": 480,
+          "debug_usb": false,
           "power": {
-            "source": "pd",
-            "millivolts": 20000,
-            "milliamps": 3250
+            "agreement": "pd",
+            "millivolts": 5000,
+            "milliamps": 3000
           },
-          "allocated_mw": 68250,
+          "allocated_mw": 15000,
           "fault": null,
           "dfu": false,
           "advance_setup": null,
           "reboot": true,
           "restore": true,
-          "enabled": true,
           "job": null,
           "awaiting": null,
           "run": {
@@ -492,7 +500,8 @@
                 "language": {
                   "language": "en-AU",
                   "locale": "en_AU"
-                }
+                },
+                "error": "Choose a Wi-Fi network on the device"
               }
             ]
           },
@@ -502,8 +511,399 @@
       "notice": null
     },
     {
+      "serial": "a0000000a5150011",
+      "name": "Bench",
+      "title": "Bench · 0011",
+      "session": 1,
+      "firmware": "0.1.0",
+      "update": null,
+      "upstream_mbps": null,
+      "supply": "host",
+      "pool": null,
+      "host": true,
+      "restores": false,
+      "brightness": 0,
+      "ports": [
+        {
+          "number": 1,
+          "generation": 7,
+          "enabled": true,
+          "occupied": false,
+          "status": {
+            "state": "empty"
+          },
+          "device": null,
+          "kind": null,
+          "model": null,
+          "serial": null,
+          "system": null,
+          "ecid": null,
+          "usb": "apple",
+          "mode": null,
+          "light": {
+            "hue": "purple",
+            "pulse": true,
+            "dim": false
+          },
+          "link": null,
+          "link_mbps": null,
+          "debug_usb": false,
+          "power": null,
+          "allocated_mw": 0,
+          "fault": null,
+          "dfu": false,
+          "advance_setup": null,
+          "reboot": false,
+          "restore": false,
+          "job": null,
+          "awaiting": null,
+          "run": null,
+          "needs": null
+        },
+        {
+          "number": 2,
+          "generation": 7,
+          "enabled": true,
+          "occupied": true,
+          "status": {
+            "state": "waiting_for_power"
+          },
+          "device": "HomePod mini",
+          "kind": "homepod_mini",
+          "model": null,
+          "serial": null,
+          "system": null,
+          "ecid": null,
+          "usb": "apple",
+          "mode": "port_dfu",
+          "light": {
+            "hue": "purple",
+            "pulse": true,
+            "dim": false
+          },
+          "link": "usb2",
+          "link_mbps": 480,
+          "debug_usb": false,
+          "power": {
+            "agreement": "pd",
+            "millivolts": 5000,
+            "milliamps": 3000
+          },
+          "allocated_mw": 15000,
+          "fault": null,
+          "dfu": false,
+          "advance_setup": null,
+          "reboot": true,
+          "restore": true,
+          "job": null,
+          "awaiting": null,
+          "run": null,
+          "needs": null
+        },
+        {
+          "number": 3,
+          "generation": 7,
+          "enabled": true,
+          "occupied": true,
+          "status": {
+            "state": "not_dfu_port"
+          },
+          "device": "Mac",
+          "kind": "mac",
+          "model": null,
+          "serial": null,
+          "system": null,
+          "ecid": null,
+          "usb": "apple",
+          "mode": null,
+          "light": {
+            "hue": "purple",
+            "pulse": true,
+            "dim": false
+          },
+          "link": "usb2",
+          "link_mbps": 480,
+          "debug_usb": true,
+          "power": {
+            "agreement": "pd",
+            "millivolts": 5000,
+            "milliamps": 3000
+          },
+          "allocated_mw": 15000,
+          "fault": null,
+          "dfu": false,
+          "advance_setup": null,
+          "reboot": true,
+          "restore": true,
+          "job": null,
+          "awaiting": null,
+          "run": null,
+          "needs": null
+        },
+        {
+          "number": 4,
+          "generation": 7,
+          "enabled": true,
+          "occupied": true,
+          "status": {
+            "state": "identifying"
+          },
+          "device": null,
+          "kind": null,
+          "model": null,
+          "serial": null,
+          "system": null,
+          "ecid": null,
+          "usb": "apple",
+          "mode": null,
+          "light": {
+            "hue": "purple",
+            "pulse": true,
+            "dim": false
+          },
+          "link": "usb2",
+          "link_mbps": 480,
+          "debug_usb": true,
+          "power": {
+            "agreement": "pd",
+            "millivolts": 5000,
+            "milliamps": 3000
+          },
+          "allocated_mw": 15000,
+          "fault": null,
+          "dfu": false,
+          "advance_setup": null,
+          "reboot": false,
+          "restore": false,
+          "job": null,
+          "awaiting": null,
+          "run": null,
+          "needs": null
+        },
+        {
+          "number": 5,
+          "generation": 7,
+          "enabled": true,
+          "occupied": true,
+          "status": {
+            "state": "recovery"
+          },
+          "device": "Apple Watch Series 11",
+          "kind": "apple_watch",
+          "model": null,
+          "serial": null,
+          "system": null,
+          "ecid": null,
+          "usb": "apple",
+          "mode": "recovery",
+          "light": {
+            "hue": "purple",
+            "pulse": true,
+            "dim": false
+          },
+          "link": "usb2",
+          "link_mbps": 480,
+          "debug_usb": false,
+          "power": {
+            "agreement": "pd",
+            "millivolts": 5000,
+            "milliamps": 3000
+          },
+          "allocated_mw": 15000,
+          "fault": null,
+          "dfu": false,
+          "advance_setup": null,
+          "reboot": true,
+          "restore": true,
+          "job": null,
+          "awaiting": null,
+          "run": null,
+          "needs": null
+        }
+      ],
+      "notice": null
+    },
+    {
+      "serial": "a0000000a5150012",
+      "name": "Bench",
+      "title": "Bench · 0012",
+      "session": 1,
+      "firmware": "0.1.0",
+      "update": null,
+      "upstream_mbps": null,
+      "supply": "host",
+      "pool": null,
+      "host": true,
+      "restores": false,
+      "brightness": 0,
+      "ports": [
+        {
+          "number": 1,
+          "generation": 7,
+          "enabled": true,
+          "occupied": true,
+          "status": {
+            "state": "idle"
+          },
+          "device": "Apple Vision Pro",
+          "kind": "apple_vision",
+          "model": null,
+          "serial": null,
+          "system": null,
+          "ecid": null,
+          "usb": "apple",
+          "mode": "booted",
+          "light": {
+            "hue": "purple",
+            "pulse": true,
+            "dim": false
+          },
+          "link": "usb2",
+          "link_mbps": 480,
+          "debug_usb": false,
+          "power": {
+            "agreement": "pd",
+            "millivolts": 5000,
+            "milliamps": 3000
+          },
+          "allocated_mw": 15000,
+          "fault": null,
+          "dfu": false,
+          "advance_setup": [],
+          "reboot": true,
+          "restore": true,
+          "job": null,
+          "awaiting": null,
+          "run": null,
+          "needs": null
+        },
+        {
+          "number": 2,
+          "generation": 7,
+          "enabled": true,
+          "occupied": true,
+          "status": {
+            "state": "dfu"
+          },
+          "device": "MacBook Air (M1, 2020)",
+          "kind": "macbook",
+          "model": null,
+          "serial": null,
+          "system": null,
+          "ecid": null,
+          "usb": "apple",
+          "mode": "dfu",
+          "light": {
+            "hue": "purple",
+            "pulse": true,
+            "dim": false
+          },
+          "link": "usb2",
+          "link_mbps": 480,
+          "debug_usb": true,
+          "power": {
+            "agreement": "pd",
+            "millivolts": 5000,
+            "milliamps": 3000
+          },
+          "allocated_mw": 15000,
+          "fault": null,
+          "dfu": false,
+          "advance_setup": null,
+          "reboot": true,
+          "restore": true,
+          "job": null,
+          "awaiting": null,
+          "run": null,
+          "needs": null
+        },
+        {
+          "number": 3,
+          "generation": 7,
+          "enabled": true,
+          "occupied": true,
+          "status": {
+            "state": "idle"
+          },
+          "device": "HomePod (2nd generation)",
+          "kind": "homepod",
+          "model": null,
+          "serial": null,
+          "system": null,
+          "ecid": null,
+          "usb": "apple",
+          "mode": "booted",
+          "light": {
+            "hue": "purple",
+            "pulse": true,
+            "dim": false
+          },
+          "link": "usb2",
+          "link_mbps": 480,
+          "debug_usb": false,
+          "power": {
+            "agreement": "pd",
+            "millivolts": 5000,
+            "milliamps": 3000
+          },
+          "allocated_mw": 15000,
+          "fault": null,
+          "dfu": false,
+          "advance_setup": [],
+          "reboot": true,
+          "restore": true,
+          "job": null,
+          "awaiting": null,
+          "run": null,
+          "needs": null
+        },
+        {
+          "number": 4,
+          "generation": 7,
+          "enabled": true,
+          "occupied": true,
+          "status": {
+            "state": "idle"
+          },
+          "device": "Apple TV 4K (3rd generation)",
+          "kind": "apple_tv",
+          "model": null,
+          "serial": null,
+          "system": null,
+          "ecid": null,
+          "usb": "apple",
+          "mode": "booted",
+          "light": {
+            "hue": "purple",
+            "pulse": true,
+            "dim": false
+          },
+          "link": "usb2",
+          "link_mbps": 480,
+          "debug_usb": false,
+          "power": {
+            "agreement": "pd",
+            "millivolts": 5000,
+            "milliamps": 3000
+          },
+          "allocated_mw": 15000,
+          "fault": null,
+          "dfu": false,
+          "advance_setup": [],
+          "reboot": true,
+          "restore": true,
+          "job": null,
+          "awaiting": null,
+          "run": null,
+          "needs": null
+        }
+      ],
+      "notice": null
+    },
+    {
       "serial": "e0000000a5150014",
       "name": "",
+      "title": "Iasis",
       "session": null,
       "firmware": "",
       "update": null,
@@ -519,6 +919,7 @@
     {
       "serial": "50000000a515000c",
       "name": "",
+      "title": "Iasis",
       "session": null,
       "firmware": "0.1.0",
       "update": {
@@ -541,16 +942,25 @@
   "jobs": [
     {
       "id": 1,
+      "kind": "restore",
       "hub": "80000000a515000f",
       "port": 2,
       "device": "iPad (10th generation)",
       "serial": "TESTDEVICE23",
+      "device_kind": "ipad",
+      "started_at": "2027-01-15T05:14:20Z",
+      "finished_at": "2027-01-15T05:39:20Z",
+      "outcome": "partial",
       "run": {
         "ecid": "00100000a5150007",
         "steps": [
           {
             "kind": "restore",
-            "state": "complete"
+            "state": "complete",
+            "erase": {
+              "status": "confirmed",
+              "evidence": "The device reported its erase checkpoint"
+            }
           },
           {
             "kind": "set_region",
@@ -574,16 +984,127 @@
     },
     {
       "id": 2,
-      "hub": "a0000000a5150010",
+      "kind": "advance_setup",
+      "hub": "80000000a515000f",
       "port": 3,
-      "device": null,
-      "serial": null,
+      "device": "iPad (10th generation)",
+      "serial": "TESTDEVICE23",
+      "device_kind": "ipad",
+      "started_at": "2027-01-15T05:15:20Z",
+      "finished_at": "2027-01-15T05:40:20Z",
+      "outcome": "succeeded",
+      "run": {
+        "ecid": "00100000a5150007",
+        "steps": [
+          {
+            "kind": "set_region",
+            "state": "complete",
+            "language": {
+              "language": "en-AU",
+              "locale": "en_AU"
+            }
+          },
+          {
+            "kind": "activate",
+            "state": "complete"
+          },
+          {
+            "kind": "request_enrollment",
+            "state": "skipped"
+          }
+        ]
+      }
+    },
+    {
+      "id": 3,
+      "kind": "restore",
+      "hub": "80000000a515000f",
+      "port": 1,
+      "device": "iPad (10th generation)",
+      "serial": "TESTDEVICE23",
+      "device_kind": "ipad",
+      "started_at": "2027-01-15T05:16:20Z",
+      "finished_at": null,
+      "outcome": null,
+      "run": {
+        "ecid": "00100000a5150007",
+        "steps": [
+          {
+            "kind": "restore",
+            "state": "active",
+            "system": {
+              "os": "iPadOS",
+              "version": "26.2",
+              "build": "24C101"
+            },
+            "progress": {
+              "name": "Uploading image",
+              "percent": 42
+            },
+            "estimated_completion_at": "2027-01-15T08:00:00Z"
+          },
+          {
+            "kind": "set_region",
+            "state": "pending",
+            "language": {
+              "language": "en-AU",
+              "locale": "en_AU"
+            }
+          },
+          {
+            "kind": "activate",
+            "state": "pending"
+          },
+          {
+            "kind": "request_enrollment",
+            "state": "pending"
+          }
+        ]
+      }
+    },
+    {
+      "id": 4,
+      "kind": "revive",
+      "hub": "80000000a515000f",
+      "port": 2,
+      "device": "iPad (10th generation)",
+      "serial": "TESTDEVICE23",
+      "device_kind": "ipad",
+      "started_at": "2027-01-15T05:17:20Z",
+      "finished_at": "2027-01-15T05:42:20Z",
+      "outcome": "unconfirmed",
       "run": {
         "ecid": "00100000a5150007",
         "steps": [
           {
             "kind": "revive",
-            "state": "active"
+            "state": "unconfirmed",
+            "error": "The device disconnected"
+          }
+        ]
+      }
+    },
+    {
+      "id": 5,
+      "kind": "restore",
+      "hub": "80000000a515000f",
+      "port": 4,
+      "device": null,
+      "serial": null,
+      "device_kind": null,
+      "started_at": "2027-01-15T05:18:20Z",
+      "finished_at": "2027-01-15T05:43:20Z",
+      "outcome": "failed",
+      "run": {
+        "ecid": "00100000a5150007",
+        "steps": [
+          {
+            "kind": "restore",
+            "state": "complete",
+            "erase": {
+              "status": "failed",
+              "evidence": "The data volume still holds user files"
+            }
           }
         ]
       }
@@ -654,6 +1175,7 @@
   "supervision": {
     "name": "Iasis on bench",
     "certificate": "MIIBszCCAVmgAwIBAgIIb3Vy",
+    "fingerprint": "3F:2A:9C:00:5B:E1:47:D8:6C:21:A0:9E:44:B7:13:C5:8D:F2:06:7A:19:E4:BB:30:52:C8:0D:6F:A1:93:27:E5",
     "problem": "supervision.pem contains no supervision certificate"
   },
   "missing": [
@@ -663,5 +1185,6 @@
       "url": "https://apps.microsoft.com/detail/9NP83LWLPZ9K",
       "reason": "Install Apple Devices and sign in to Windows to restore or revive a running iPhone or iPad."
     }
-  ]
+  ],
+  "overall": "attention"
 }

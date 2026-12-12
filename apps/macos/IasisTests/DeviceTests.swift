@@ -29,50 +29,56 @@ struct DeviceTests {
         state.hubs[0].ports[3].generation += 1
         state.hubs[0].ports[3].ecid = "0000000000001234"
         #expect(state.devices.map(\.id) == devices.map(\.id))
-
-        state.hubs[0].ports[0].enabled = false
-        #expect(state.devices[0].name == "Off")
     }
 
     @Test func aPeripheralWithNoAppleModeIsAnOrdinaryDevice() throws {
         var state = try Fixtures.state
         state.hubs[0].ports[0].occupied = true
-        state.hubs[0].ports[0].hint = .identifying
+        state.hubs[0].ports[0].status = .identifying
         #expect(state.devices[0].name == "Identifying…")
+        #expect(state.devices[0].symbol == DeviceSymbol.unknown)
         #expect(state.devices[0].note == nil)
-        state.hubs[0].ports[0].hint = nil
+        state.hubs[0].ports[0].status = .idle
         #expect(state.devices[0].name == "Unknown Device")
         state.hubs[0].ports[0].device = "USB JTAG/serial debug unit"
         #expect(state.devices[0].name == "USB JTAG/serial debug unit")
+        #expect(state.devices[0].symbol == DeviceSymbol.unknown)
         #expect(state.devices[0].note == nil && state.devices[0].mark == .none)
         #expect(!state.devices[0].isApple)
     }
 
-    @Test func waitingForUSBShowsTheHintAndKeepsRestoreAvailable() throws {
+    @Test(arguments: [
+        (.macBook, "Wake or Unlock the Mac"),
+        (.mac, "Wake or Unlock the Mac"),
+        (.iPhone, "Unlock to Identify Device"),
+        (.appleTV, "Waiting for USB"),
+        (nil, "Waiting for USB"),
+    ] as [(AgentState.DeviceKind?, String)])
+    func aDeviceSilentOnUSBSaysWhatToDoAndKeepsRestoreAvailable(kind: AgentState.DeviceKind?, words: String) throws {
         var state = try Fixtures.state
         var port = state.hubs[0].ports[0]
         port.occupied = true
         port.device = "Apple Device"
+        port.kind = kind
         port.usb = .absent
-        port.hint = .unlock
+        port.status = .waitingForUsb
         port.dfu = true
         port.restore = true
         state.hubs[0].ports[0] = port
         let device = state.devices[0]
-        #expect(device.name == "Apple Device")
-        #expect(device.note == Note("Unlock to Identify Device"))
-        #expect(device.menuSubtitle == "Unlock to Identify Device")
+        #expect(device.note == Note(words))
+        #expect(device.menuSubtitle == words)
         #expect(DeviceActions([device]).restore != nil)
     }
 
-    @Test func aSilentAppleDeviceIsAppleWhateverItsHint() throws {
+    @Test func aSilentAppleDeviceIsAppleWhateverItsStatus() throws {
         var state = try Fixtures.state
         var port = state.hubs[0].ports[0]
         port.occupied = true
         port.device = "Apple Device"
         port.usb = .absent
-        for hint in [nil, .unlock, .notDfuPort, .enteringDfu] as [AgentState.Hint?] {
-            port.hint = hint
+        for status: AgentState.PortStatus in [.idle, .waitingForUsb, .notDfuPort, .enteringDfu] {
+            port.status = status
             state.hubs[0].ports[0] = port
             #expect(state.devices[0].isApple)
         }
@@ -82,7 +88,8 @@ struct DeviceTests {
         var state = try Fixtures.state
         var port = state.hubs[0].ports[3]
         port.device = "MacBook Neo"
-        port.hint = .restarting
+        port.kind = .macBook
+        port.status = .restarting
         port.dfu = false
         port.reboot = false
         port.restore = false
@@ -93,13 +100,14 @@ struct DeviceTests {
             #expect(device.name == "MacBook Neo")
             #expect(device.symbol == "laptopcomputer")
             #expect(device.note == Note("Restarting"))
-            #expect(device.mark == .none)
+            #expect(device.mark == .progress(nil))
             #expect(device.isPresent && device.appearsInStatusMenu)
             #expect(DeviceActions([device]).restore == nil)
         }
         port.device = nil
+        port.kind = nil
         port.occupied = false
-        port.hint = nil
+        port.status = .empty
         state.hubs[0].ports[3] = port
         #expect(state.devices[3].name == "Empty" && !state.devices[3].isPresent)
     }
@@ -109,9 +117,9 @@ struct DeviceTests {
     }
 
     @Test func precisePowerReadingsDistinguishAnAllowanceFromAContract() {
-        let usb = AgentState.PortPower(source: .usb, millivolts: 5000, milliamps: 900)
-        #expect(usb.reading == "USB 5 V 900 mA (4.5 W)")
-        var pd = AgentState.PortPower(source: .pd, millivolts: 20000, milliamps: 780)
+        let typeC = AgentState.PortPower(agreement: .typeC, millivolts: 5000, milliamps: 900)
+        #expect(typeC.reading == "USB-C 5 V 900 mA (4.5 W)")
+        var pd = AgentState.PortPower(agreement: .pd, millivolts: 20000, milliamps: 780)
         #expect(pd.reading == "20 V 780 mA (15.6 W)")
         pd.milliamps = 2250
         #expect(pd.reading == "20 V 2.25 A (45 W)")
@@ -119,47 +127,75 @@ struct DeviceTests {
         #expect(pd.reading == "20 V 0 A (0 W)")
     }
 
-    @Test func aPortSaysWhatItNeedsInWords() throws {
-        var state = try Fixtures.state
-        let device = { (state: AgentState, port: Int) in state.devices[port - 1] }
-        #expect(device(state, 1).note == nil)
-        #expect(device(state, 2).note == Note("DFU"))
-        #expect(device(state, 3).note == nil)
-        #expect(device(state, 5).note == Note("Protection tripped", alert: true))
-        state.hubs[0].ports[4].enabled = false
-        #expect(device(state, 5).note == Note("Protection tripped", alert: true))
-
-        state.hubs[0].ports[1].mode = .booted
-        #expect(device(state, 2).note == nil)
-        state.hubs[0].ports[1].mode = nil
-        state.hubs[0].ports[1].hint = .restarting
-        #expect(device(state, 2).note == Note("Restarting"))
-        state.hubs[0].ports[1].hint = .notDfuPort
-        #expect(device(state, 2).note?.text == "Not the DFU Port")
-
-        state.hubs[0].ports[3].run = .init(steps: [.init(kind: .requestEnrollment, state: .onDevice, error: "Sign in to continue enrollment.")])
-        state.hubs[0].ports[3].hint = .continueOnDevice
-        #expect(device(state, 4).note == Note("Continue on Device", detail: "Sign in to continue enrollment."))
+    @Test func eachStatusReadsAsItsMeaning() throws {
+        let devices = try Fixtures.contractState.devices
+        let expected: [(String, String?, Mark)] = [
+            ("iPad (10th generation)", nil, .progress(0.42)),
+            ("USB Keyboard", "Revive Outcome Unknown", .unconfirmed),
+            ("MacBook Air (M1, 2020)", "Overcurrent", .none),
+            ("iPhone 17 Pro", "Unlock to Identify Device", .none),
+            ("Off", nil, .none),
+            ("Mac mini (2024)", "Waiting for Image", .progress(nil)),
+            ("Mac Studio (2025)", "Restarting", .progress(nil)),
+            ("Mac Pro (2023)", "Entering DFU", .progress(nil)),
+            ("iMac (24-inch, 2024)", "DFU Not Confirmed", .none),
+            ("iPod touch (7th generation)", "Continue on Device", .none),
+            ("Empty", nil, .none),
+            ("HomePod mini", "Waiting for Power", .none),
+            ("Mac", "Not the DFU Port", .none),
+            ("Identifying…", nil, .none),
+            ("Apple Watch Series 11", "Recovery", .none),
+            ("Apple Vision Pro", nil, .none),
+            ("MacBook Air (M1, 2020)", "DFU", .none),
+            ("HomePod (2nd generation)", nil, .none),
+            ("Apple TV 4K (3rd generation)", nil, .none),
+        ]
+        #expect(devices.count == expected.count)
+        for (device, row) in zip(devices, expected) {
+            #expect((device.name, device.note?.text, device.mark) == row)
+        }
+        #expect(devices[0].activity == "Restoring 42%")
+        #expect(devices[1].activity == "Revive Outcome Unknown")
+        #expect(devices[2].note?.alert == true)
+        #expect(devices[9].note?.detail == "Choose a Wi-Fi network on the device")
+        #expect(devices[16].attention == nil)
+        #expect([4, 10, 13].map { devices[$0].symbol } == [nil, nil, DeviceSymbol.unknown])
+        // A device on Debug USB alone is unknown until the agent identifies it.
+        #expect(devices[13].state == nil)
+        #expect(devices[16].usb == "USB 2 (480 Mb/s) · Debug USB")
+        #expect(devices[17].usb == "USB 2 (480 Mb/s)")
     }
 
     @Test func aPortShowsItsOperationInOneMark() throws {
         var state = try Fixtures.state
-        let device = { (state: AgentState, port: Int) in state.devices[port - 1] }
-        #expect(device(state, 1).mark == .none)
-        #expect(device(state, 3).mark == .progress(0.43))
-        #expect(device(state, 3).activity == "Restoring 43%")
+        let device = { (state: AgentState) in state.devices[2] }
+        #expect(device(state).mark == .progress(0.43))
+        #expect(device(state).activity == "Restoring 43%")
+        #expect(device(state).menuSubtitle == "Restoring 43%")
+        state.hubs[0].ports[2].status = .working(step: .setRegion, percent: nil, finishAt: nil)
+        #expect(device(state).mark == .progress(nil))
+        #expect(device(state).activity == "Setting Language and Region")
+        #expect(device(state).note == nil)
+    }
 
-        #expect(device(state, 4).mark == .none)
-        state.hubs[0].ports[3].run?.steps[0].state = .failed
-        #expect(device(state, 4).mark == .failed)
-        #expect(device(state, 4).activity == "Restore Failed")
-        state.hubs[0].ports[3].run?.steps[0].state = .unconfirmed
-        #expect(device(state, 4).mark == .unconfirmed)
-        state.hubs[0].ports[3].run = nil
-        #expect(device(state, 4).mark == .none)
-        state.hubs[0].ports[3].job = .init(operation: .revive, phase: .running)
-        #expect(device(state, 4).mark == .progress(nil))
-        #expect(device(state, 4).activity == "Reviving")
+    @Test(arguments: [
+        (.restore, .succeeded, "Restored", .none),
+        (.revive, .succeeded, "Revived", .none),
+        (.advanceSetup, .succeeded, "Set Up", .none),
+        (.revive, .partial, "Revived", .none),
+        (.advanceSetup, .partial, "Setup Incomplete", .none),
+        (.restore, .failed, "Restore Failed", .failed),
+        (.advanceSetup, .failed, "Advance Setup Failed", .failed),
+        (.revive, .unconfirmed, "Revive Outcome Unknown", .unconfirmed),
+        (.advanceSetup, .unconfirmed, "Advance Setup Outcome Unknown", .unconfirmed),
+    ] as [(AgentState.JobKind, AgentState.Outcome, String, Mark)])
+    func aFinishedPortNamesItsResultByJob(kind: AgentState.JobKind, outcome: AgentState.Outcome, result: String, mark: Mark) throws {
+        var state = try Fixtures.state
+        state.hubs[0].ports[3].status = .finished(kind, outcome)
+        let device = state.devices[3]
+        #expect(device.note?.text == result)
+        #expect(device.mark == mark)
+        #expect(device.menuSubtitle == result)
     }
 
     @Test func aStepDetailNamesItsSystemOrLanguage() throws {
@@ -171,129 +207,63 @@ struct DeviceTests {
     @Test func onlyAnActiveRestoreReportsItsPercent() throws {
         var step = try #require(Fixtures.state.devices[2].port.run?.steps[0])
         #expect(step.activeRestoreProgress?.percent == 43)
-        #expect(step.activeRestoreProgress?.activityCaption == "Sending filesystem")
-        step.progress?.name = "Sending Image"
-        #expect(step.activeRestoreProgress?.activityCaption == "Sending image")
         step.state = .failed
         #expect(step.activeRestoreProgress == nil)
         step.state = .complete
         #expect(step.activeRestoreProgress == nil)
     }
 
-    typealias Step = AgentState.OperationStep
+    @Test func eachJobNamesItsResultAndWhatItLeftUndone() throws {
+        #expect(try Fixtures.contractState.jobs.map(\.result) == [
+            Note("Restored", detail: "Set Region Failed"),
+            Note("Set Up"),
+            Note("Restoring 42%"),
+            Note("Revive Outcome Unknown"),
+            Note("Erase Failed"),
+        ])
 
-    @Test(arguments: [
-        ([Step(kind: .restore, state: .active)], "Preparing to Restore" as String?, Mark.progress(nil)),
-        ([Step(kind: .restore, state: .notStarted)], "Restore Did Not Start", .failed),
-        ([Step(kind: .restore, state: .complete, erase: .init(status: .failed, evidence: "Failed"))], "Erase Failed", .failed),
-        ([Step(kind: .restore, state: .complete, erase: .init(status: .unconfirmed))], nil, .none),
-        ([Step(kind: .restore, state: .complete), Step(kind: .setRegion, state: .active)], "Setting Language and Region", .progress(nil)),
-        (
-            [
-                Step(kind: .restore, state: .complete),
-                Step(kind: .setRegion, state: .failed),
-                Step(kind: .activate, state: .skipped),
-                Step(kind: .requestEnrollment, state: .skipped),
-            ],
-            "Set Region Failed",
-            .failed
-        ),
-        ([Step(kind: .setRegion, state: .complete), Step(kind: .activate, state: .active)], "Activating", .progress(nil)),
-        ([Step(kind: .setRegion, state: .skipped), Step(kind: .activate, state: .skipped)], nil, .none),
-        ([Step(kind: .requestEnrollment, state: .active)], "Requesting Enrollment", .progress(nil)),
-        ([Step(kind: .requestEnrollment, state: .complete)], nil, .none),
-        ([Step(kind: .requestEnrollment, state: .unconfirmed)], "Request Enrollment Unconfirmed", .unconfirmed),
-        ([Step(kind: .setRegion, state: .complete), Step(kind: .requestEnrollment, state: .onDevice)], nil, .none),
-    ])
-    func aRunReportsItsActivityAndMark(steps: [Step], activity: String?, mark: Mark) {
-        let run = AgentState.OperationRun(steps: steps)
-        #expect(run.activity == activity)
-        #expect(run.mark(waitingForImage: false) == mark)
-    }
-
-    @Test func aFinishedJobNamesItsResultAndWhatFollowedIt() {
-        var job = AgentState.RecordedJob(id: 1, hub: "a0e0", port: 2, run: .init(steps: [
-            .init(kind: .restore, state: .complete),
-            .init(kind: .setRegion, state: .failed),
-        ]))
-        #expect(job.result == "Restored")
-        #expect(job.followUp == "Set Region Failed")
-
-        job.run.steps = [job.run.steps[0]]
-        job.run.steps[0].erase = .init(status: .failed)
-        #expect(job.result == "Restored")
-        #expect(job.followUp == "Erase Failed")
+        var job = try Fixtures.state.jobs[0]
         job.run.steps[0].erase = .init(status: .unconfirmed)
-        #expect(job.followUp == "No Erase Checkpoint Reported")
-    }
-
-    @Test func aPortWaitingForADownloadSaysSo() throws {
-        var state = try Fixtures.state
-        state.hubs[0].ports[2].awaiting = state.images.fetch?.id
-        state.hubs[0].ports[2].hint = .waitingForImage
-        #expect(state.devices[2].mark == .progress(nil))
-        #expect(state.devices[2].note?.text == "Waiting for Image")
+        #expect(job.result == Note("Restored"))
+        job.outcome = .partial
+        job.run.steps.append(.init(kind: .requestEnrollment, state: .onDevice, error: "Sign in to continue enrollment."))
+        #expect(job.result == Note("Restored", detail: "Continue on Device"))
     }
 
     @Test func theEstimateCoversEveryActiveRestoreOrNone() throws {
         var state = try Fixtures.state
         let at = { (seconds: TimeInterval) in Date(timeIntervalSince1970: seconds) }
         let restores = { ActiveRestores(devices: state.devices) }
-        state.hubs[0].ports[2].run?.steps[0].estimatedCompletionAt = at(1000)
+        state.hubs[0].ports[2].status = .working(step: .restore, percent: 43, finishAt: at(1000))
         #expect(restores().count == 1)
         #expect(restores().estimate?.secondsRemaining(at: at(900)) == 100)
 
-        state.hubs[0].ports[3].run?.steps[0].kind = .revive
-        state.hubs[0].ports[3].run?.steps[0].state = .active
+        state.hubs[0].ports[3].status = .working(step: .revive, percent: nil, finishAt: nil)
         #expect(restores().count == 2)
         #expect(restores().estimate == nil)
-        state.hubs[0].ports[3].run?.steps[0].estimatedCompletionAt = at(1090)
+        state.hubs[0].ports[3].status = .working(step: .revive, percent: nil, finishAt: at(1090))
         let estimate = try #require(restores().estimate)
         #expect(estimate.secondsRemaining(at: at(935)) == 155)
         #expect(estimate.secondsRemaining(at: at(999)) == 91)
         #expect(estimate.secondsRemaining(at: at(1000)) == nil)
 
-        for phase: AgentState.RestorePhase in [.preparing, .running] {
-            state.hubs[0].ports[1].job = .init(operation: .restore, phase: phase)
-            #expect(restores().count == 3)
-            #expect(restores().estimate == nil)
-        }
-        state.hubs[0].ports[1].job = nil
-        state.hubs[0].ports[2].awaiting = "image"
-        #expect(restores().estimate == nil)
-        state.hubs[0].ports[2].awaiting = nil
-        state.hubs[0].ports[2].run?.steps[0].progress = nil
-        #expect(restores().estimate?.secondsRemaining(at: at(935)) == 155)
-
-        state.hubs[0].ports[2].run?.steps[0].state = .complete
-        state.hubs[0].ports[2].run?.steps[1].state = .active
+        state.hubs[0].ports[2].status = .working(step: .setRegion, percent: nil, finishAt: nil)
         #expect(restores().count == 1)
         let remaining = try #require(restores().estimate)
         #expect(remaining.secondsRemaining(at: at(1030)) == 60)
         #expect(remaining.remaining(at: at(1031)) == "Less than a minute remaining")
         #expect(remaining.remaining(at: at(1090)) == nil)
-        state.hubs[0].ports[3].run?.steps[0].estimatedCompletionAt = nil
-        #expect(restores().estimate == nil)
-        state.hubs[0].ports[3].run?.steps[0].estimatedCompletionAt = at(1090)
-        state.hubs[0].ports[3].run?.steps[0].state = .failed
+        state.hubs[0].ports[3].status = .finished(.restore, .failed)
         #expect(restores().count == 0)
         #expect(restores().estimate == nil)
-    }
-
-    @Test func anActiveRunStaysWithTheDeviceTheAgentHolds() throws {
-        var state = try Fixtures.state
-        state.hubs[0].ports[2].occupied = false
-        state.hubs[0].ports[2].job = nil
-        let away = state.devices[2]
-        #expect(away.name == "iPad" && away.isPresent)
-        #expect(away.activity == "Restoring 43%")
-        #expect(away.mark == .progress(0.43))
     }
 
     @Test func menuActionsFollowARestartButNeverAReplacement() throws {
         var state = try Fixtures.state
         let shown = state.devices[1]
         state.hubs[0].ports[1].generation += 1
+        state.hubs[0].ports[1].occupied = false
+        state.hubs[0].ports[1].status = .restarting
         #expect(shown.attachment(state.devices[1]) != nil)
         state.hubs[0].session = 78
         #expect(shown.attachment(state.devices[1]) == nil)
@@ -342,28 +312,28 @@ struct DeviceTests {
         let older = release("26.6", "25G80")
 
         var planned: [AgentState.Planned] = [
-            .init(hub: hub, port: 2, ecid: "00100000a5150007", offer: .init(latest: newest, held: newest)),
-            .init(hub: hub, port: 4, ecid: "00020000a5150009", offer: .init(latest: newest)),
+            .init(hub: hub, port: 2, ecid: "00100000a5150007", offer: .init(latest: newest, held: newest, newer: false)),
+            .init(hub: hub, port: 4, ecid: "00020000a5150009", offer: .init(latest: newest, newer: false)),
         ]
         var confirmation = RestoreConfirmation(planned: planned)
         #expect(confirmation.choices.map(\.latest) == [false])
 
-        planned[0].offer = .init(latest: newest, held: older)
+        planned[0].offer = .init(latest: newest, held: older, newer: true)
         confirmation = RestoreConfirmation(planned: planned)
         #expect(confirmation.choices.map(\.latest) == [true, false])
-        // Numeric build ordering matters when the OS versions match.
-        #expect(AgentState.Offer(latest: release("27.2.1", "26B131"), held: release("27.2.1", "26B99")).newer != nil)
-        #expect(AgentState.Offer(latest: older, held: newest).newer == nil)
 
-        planned[0].offer = .init(problem: "no route")
+        planned[0].offer = .init(problem: "no route", newer: false)
         confirmation = RestoreConfirmation(planned: planned)
         #expect(confirmation.choices.map(\.latest) == [false])
-        #expect(confirmation.ecids == ["00100000a5150007", "00020000a5150009"])
+        #expect(confirmation.devices(latest: false) == [
+            ConfirmedDevice(ecid: "00100000a5150007", build: nil),
+            ConfirmedDevice(ecid: "00020000a5150009", build: "26B131"),
+        ])
         #expect(confirmation.title == "Restore 2 devices to factory settings?")
         planned[0].device = "MacBook Air (13-inch, M5)"
         let one = RestoreConfirmation(planned: [planned[0]])
         #expect(one.title == "Restore “MacBook Air” to factory settings?")
-        #expect(one.ecids == ["00100000a5150007"])
+        #expect(one.devices(latest: true) == [ConfirmedDevice(ecid: "00100000a5150007", build: nil)])
         #expect(RestoreConfirmation(planned: [planned[1]]).title == "Restore this device to factory settings?")
     }
 
@@ -403,14 +373,5 @@ struct DeviceTests {
         // A device that can't take Advance Setup withholds it.
         state.hubs[0].ports[3].advanceSetup = nil
         #expect(offered([2, 4]).isEmpty)
-    }
-
-    @Test func hubsWithOneNameAreToldApart() throws {
-        var state = try Fixtures.state
-        var other = state.hubs[0]
-        other.serial = "80000000a515000f"
-        other.name = other.name.uppercased()
-        state.hubs.append(other)
-        #expect(state.hubDevices.map(\.title) == ["Repair Bench · 0010", "REPAIR BENCH · 000f"])
     }
 }

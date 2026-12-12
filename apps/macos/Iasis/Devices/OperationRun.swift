@@ -1,43 +1,9 @@
 import Foundation
 
 extension AgentState.OperationRun {
-    var inProgress: Bool {
-        steps.contains { $0.state == .active || $0.state == .pending }
-    }
-
-    var activity: String? {
-        if steps.contains(where: { $0.erase?.status == .failed }) {
-            return "Erase Failed"
-        }
-        if let active = steps.first(where: { $0.state == .active }) {
-            if let progress = active.activeRestoreProgress {
-                return "\(active.kind.activeTitle) \(progress.percent)%"
-            }
-            return active.isActiveRestore ? "Preparing to \(active.kind.title)" : active.kind.activeTitle
-        }
-        if let problem = steps.first(where: { $0.state == .failed || $0.state == .notStarted || $0.state == .unconfirmed }) {
-            return problem.stateTitle
-        }
-        if let pending = steps.first(where: { $0.state == .pending }) {
-            return pending.stateTitle
-        }
-        return nil
-    }
-
-    func mark(waitingForImage: Bool) -> Mark {
-        if !waitingForImage, let progress = steps.lazy.compactMap(\.activeRestoreProgress).first {
-            return .progress(Double(progress.percent) / 100)
-        }
-        if inProgress {
-            return .progress(nil)
-        }
-        if steps.contains(where: { $0.state == .failed || $0.state == .notStarted || $0.erase?.status == .failed }) {
-            return .failed
-        }
-        if steps.contains(where: { $0.state == .unconfirmed }) {
-            return .unconfirmed
-        }
-        return .none
+    /// The step a partial run left undone.
+    var followUp: String? {
+        steps.lazy.compactMap(\.problem).first
     }
 }
 
@@ -53,16 +19,14 @@ extension AgentState.OperationStep {
         return nil
     }
 
-    var stateTitle: String {
+    /// Such as "Set Region Failed", for a step that stopped short.
+    var problem: String? {
         switch state {
-        case .pending: "\(kind.title) Pending"
-        case .active: kind.activeTitle
-        case .complete: kind.completedTitle
         case .onDevice: "Continue on Device"
         case .notStarted: "\(kind.title) Did Not Start"
         case .failed: "\(kind.title) Failed"
         case .unconfirmed: "\(kind.title) Unconfirmed"
-        case .skipped: "\(kind.title) Skipped"
+        case .pending, .active, .complete, .skipped: nil
         }
     }
 
@@ -75,6 +39,7 @@ extension AgentState.OperationStep {
     }
 }
 
+/// Restores and revives under way, and when the last should finish.
 struct ActiveRestores {
     let count: Int
     let estimate: TimeEstimate?
@@ -82,11 +47,8 @@ struct ActiveRestores {
     init(devices: [Device]) {
         var finishes: [Date?] = []
         for device in devices {
-            let run = device.run
-            if let step = run?.steps.first(where: \.isActiveRestore) {
-                finishes.append(device.port.awaiting == nil ? step.estimatedCompletionAt : nil)
-            } else if run == nil, let job = device.port.job, job.phase == .running || job.phase == .preparing {
-                finishes.append(nil)
+            if case let .working(step, _, finishAt) = device.port.status, step == .restore || step == .revive {
+                finishes.append(finishAt)
             }
         }
         count = finishes.count
@@ -137,13 +99,6 @@ struct TimeEstimate {
     }
 }
 
-extension AgentState.Progress {
-    var activityCaption: String? {
-        guard let first = name.first else { return nil }
-        return first.uppercased() + name.dropFirst().lowercased()
-    }
-}
-
 extension AgentState.StepKind {
     var title: String {
         switch self {
@@ -155,6 +110,11 @@ extension AgentState.StepKind {
         }
     }
 
+    /// A step under way, such as `Restoring 43%`.
+    func working(percent: Int?) -> String {
+        percent.map { "\(activeTitle) \($0)%" } ?? activeTitle
+    }
+
     var activeTitle: String {
         switch self {
         case .restore: "Restoring"
@@ -162,16 +122,6 @@ extension AgentState.StepKind {
         case .setRegion: "Setting Language and Region"
         case .activate: "Activating"
         case .requestEnrollment: "Requesting Enrollment"
-        }
-    }
-
-    fileprivate var completedTitle: String {
-        switch self {
-        case .restore: "Restore Complete"
-        case .revive: "Revive Complete"
-        case .setRegion: "Language and Region Set"
-        case .activate: "Activated"
-        case .requestEnrollment: "Enrollment Requested"
         }
     }
 }

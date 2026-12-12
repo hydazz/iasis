@@ -2,6 +2,7 @@
 
 pub mod agent;
 pub mod awake;
+pub mod describe;
 pub mod dfu;
 mod history;
 pub mod home;
@@ -14,7 +15,6 @@ pub mod logging;
 pub mod native;
 mod permissions;
 mod post_restore;
-pub mod progress;
 pub mod restore;
 mod restore_settings;
 pub mod sharing;
@@ -28,7 +28,7 @@ pub mod watch;
 
 use std::time::{Duration, Instant};
 
-use iasis_protocol::{self as protocol, CommandError, Info, Port, PortCommand, Status};
+use iasis_protocol::{self as protocol, CommandError, Info, PortCommand, Status};
 use nusb::{
     DeviceInfo, Endpoint, Interface, MaybeFuture,
     transfer::{Buffer, ControlIn, ControlOut, ControlType, In, Interrupt, Recipient},
@@ -69,7 +69,7 @@ pub enum Error {
     #[error("The hub's settings storage is full. Unplug the devices briefly, then try again.")]
     SettingsFull,
     /// Firmware version mismatch. Identification and bootloader entry remain available.
-    #[error("This hub's firmware is incompatible with the agent. Run `iasis update`.")]
+    #[error("This hub's IasisOS doesn't work with this version of Iasis. Update the hub.")]
     Firmware(Info),
 }
 
@@ -300,10 +300,6 @@ fn read(interface: &Interface, request: u8, value: u16) -> Result<Vec<u8>, Error
 
 fn decode<T: DeserializeOwned>(data: &[u8]) -> Result<T, Error> {
     protocol::decode(data).map_err(|_| Error::Protocol)
-}
-
-pub fn parse_port(value: &str) -> Result<Port, String> {
-    Port::try_from(value.parse::<u8>().map_err(|error| error.to_string())?).map_err(str::to_owned)
 }
 
 pub fn parse_serial(value: &str) -> Result<u64, String> {

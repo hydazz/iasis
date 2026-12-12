@@ -1,22 +1,22 @@
 //! Diagnostic report shared by the app, CLI and agent API.
 
-use std::fmt::{self, Display, Write};
+use std::fmt::{self, Write};
 
 use anyhow::Result;
 use chrono::Utc;
-use iasis_api::{HubView, PortView};
-use iasis_protocol::{FaultContract, HostRp, Info, Milli, Port, PortFaults, PortStatus, Status};
+use iasis_api::{Diagnostics, HubView};
+use iasis_protocol::Info;
 
 use super::{time, timeline};
-use crate::{topology::Snapshot, update, view};
+use crate::{describe::known, update};
 
 pub(crate) struct HubNow {
     pub serial: u64,
     /// The computer lists the hub's management USB device.
     pub listed: bool,
     pub info: Option<Info>,
-    /// The hub's latest status, with what the computer and the app show for it.
-    pub latest: Option<(Status, Snapshot, HubView)>,
+    /// What the app shows for the hub, and the hub's latest status as the computer sees it.
+    pub latest: Option<(HubView, Diagnostics)>,
 }
 
 pub(crate) fn report(hubs: &[HubNow]) -> Result<String> {
@@ -40,31 +40,11 @@ fn head(report: &mut String, hubs: &[HubNow]) -> fmt::Result {
     Ok(())
 }
 
-fn known(value: Option<impl Display>, unit: &str) -> String {
-    value.map_or("unknown".into(), |value| format!("{value}{unit}"))
-}
-
-fn volts(millivolts: Option<u16>) -> String {
-    known(millivolts.map(|mv| Milli(mv.into())), " V")
-}
-
-fn seconds(milliseconds: u64) -> String {
-    format!("{}.{:03} s", milliseconds / 1000, milliseconds % 1000)
-}
-
-fn yes(value: bool) -> &'static str {
-    if value { "yes" } else { "no" }
-}
-
-fn fault_pins(pins: Option<PortFaults>) -> String {
-    pins.map_or("fault pins unknown".into(), |pins| pins.to_string())
-}
-
 fn describe(report: &mut String, hub: &HubNow) -> fmt::Result {
     writeln!(report, "Hub {:016x}", hub.serial)?;
     let latest = hub.latest.as_ref();
     let name = latest
-        .map(|(status, ..)| status.settings.name)
+        .map(|(_, diagnostics)| diagnostics.status.settings.name)
         .or(hub.info.map(|info| info.name));
     let name = match &name {
         Some(name) if name.as_str().is_empty() => "none",
@@ -87,176 +67,10 @@ fn describe(report: &mut String, hub: &HubNow) -> fmt::Result {
         known(firmware, ""),
         if hub.listed { "listed" } else { "not listed" }
     )?;
-    let Some((status, snapshot, view)) = latest else {
+    let Some((view, diagnostics)) = latest else {
         return writeln!(report, "  no current status");
     };
-    writeln!(
-        report,
-        "  uptime: {}, CHIP_RESET {:#x}, WATCHDOG_REASON {}, started by an update: {}",
-        seconds(status.uptime_ms),
-        status.reset_reason,
-        status.watchdog_reason,
-        yes(status.retained_update)
-    )?;
-    writeln!(
-        report,
-        "  supply: {}, {} of {} W allocated, input {} ({} V requested), input fault: {}",
-        status.supply,
-        Milli(status.allocated_mw()),
-        Milli(status.charging_budget_mw),
-        volts(status.bus_mv),
-        Milli(status.brick_requested_mv.into()),
-        yes(status.brick_input_fault)
-    )?;
-    writeln!(
-        report,
-        "  host: Rp {}, current limit {} A, eFuse fault pin {} ({} assertions since boot), \
-         power short: {}",
-        HostRp(status.host_allowance_ma),
-        Milli(status.host_limit_ma.into()),
-        if status.host_limiter_fault {
-            "asserted"
-        } else {
-            "clear"
-        },
-        status.host_limiter_assertions,
-        yes(status.host_power_short)
-    )?;
-    writeln!(
-        report,
-        "  host USB: upstream {}, session: {}",
-        known(snapshot.upstream_mbps, " Mb/s"),
-        yes(status.host.is_some())
-    )?;
-    writeln!(
-        report,
-        "  I2C: {} timeouts, {} recoveries, isolated channels {:#x}, root fault: {}",
-        status.i2c_timeouts,
-        status.i2c_recoveries,
-        status.i2c_isolated,
-        yes(status.i2c_root_fault)
-    )?;
-    let [a, b] = status.thermistor_ratio_ppm.map(|ratio| {
-        known(
-            ratio.and_then(view::temperature).map(|c| c.round() as i32),
-            " °C",
-        )
-    });
-    writeln!(report, "  temperature: A {a}, B {b}")?;
-    writeln!(
-        report,
-        "  RP2354 die: {}",
-        view::die_temperature(status.rp_die_mc)
-    )?;
-    if let Some(reason) = &snapshot.unmapped {
-        writeln!(report, "  USB devices can't be matched to ports: {reason}")?;
-    }
-    for (port, row) in Port::ALL.into_iter().zip(&view.ports) {
-        describe_port(report, port, &status.ports[port.index()], row)?;
-        let devices = &snapshot.ports[port.index()].devices;
-        if devices.is_empty() && snapshot.unmapped.is_none() {
-            writeln!(report, "    no matching USB device")?;
-        }
-        for device in devices {
-            writeln!(report, "    USB device {device}")?;
-        }
-    }
-    Ok(())
-}
-
-fn describe_port(
-    report: &mut String,
-    port: Port,
-    state: &PortStatus,
-    row: &PortView,
-) -> fmt::Result {
-    write!(report, "  port {}: {}", port.number(), state.state)?;
-    match state.orientation {
-        Some(orientation) => {
-            writeln!(report, ", {orientation}, attachment {}", state.generation)?;
-        }
-        None => writeln!(report)?,
-    }
-    if let Some(device) = device(row) {
-        writeln!(report, "    device: {device}")?;
-    }
-    let contract_now = match state.contract_mv {
-        0 if state.type_c_ma > 0 => format!(
-            "no contract, {} A allowed at 5 V",
-            Milli(state.type_c_ma.into())
-        ),
-        0 => "no contract".into(),
-        mv => format!(
-            "contract {} V {} A",
-            Milli(mv.into()),
-            Milli(state.contract_ma.into())
-        ),
-    };
-    writeln!(
-        report,
-        "    supply: {}, {contract_now}, VBUS {}, {} W allocated",
-        state.supply,
-        volts(state.vbus_mv),
-        Milli(state.allocated_mw)
-    )?;
-    writeln!(
-        report,
-        "    USB link: {}, Apple debug actions: {}, {}",
-        known(state.link, ""),
-        state.debug_actions,
-        fault_pins(state.faults)
-    )?;
-    writeln!(
-        report,
-        "    counters: {} hard resets initiated, {} received, {} requests rejected, {} PD writes \
-         repeated, {} faults",
-        state.hard_resets_sent,
-        state.hard_resets_received,
-        state.requests_rejected,
-        state.pd_write_retries,
-        state.recoveries
-    )?;
-    if let Some(error) = state.error {
-        writeln!(report, "    error: {error}")?;
-    }
-    if let Some(sample) = state.fault_sample {
-        writeln!(
-            report,
-            "    latest fault: {} after start, {}, VBUS {}, {}, contract {}, pending contract {}",
-            seconds(sample.uptime_ms),
-            sample.state,
-            volts(sample.vbus_mv),
-            fault_pins(sample.faults),
-            contract(sample.contract),
-            contract(sample.target)
-        )?;
-    }
-    Ok(())
-}
-
-/// What the app shows for a port's device. It stays through the restarts Iasis starts.
-fn device(row: &PortView) -> Option<String> {
-    let system = row.system.as_ref();
-    let parts = [
-        row.device.clone(),
-        row.model.clone(),
-        row.serial.as_ref().map(|serial| format!("serial {serial}")),
-        row.ecid.as_ref().map(|ecid| format!("ECID {ecid}")),
-        system.map(|system| format!("{} {} ({})", system.os, system.version, system.build)),
-    ];
-    let parts: Vec<_> = parts.into_iter().flatten().collect();
-    (!parts.is_empty()).then(|| parts.join(", "))
-}
-
-fn contract(contract: Option<FaultContract>) -> String {
-    contract.map_or("none".into(), |contract| {
-        format!(
-            "{} V {} A (limit {} A)",
-            Milli(contract.millivolts.into()),
-            Milli(contract.operating_ma.into()),
-            Milli(contract.limit_ma.into())
-        )
-    })
+    crate::describe::hub(report, view, diagnostics)
 }
 
 #[cfg(target_os = "macos")]
@@ -308,6 +122,7 @@ fn system() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::topology::Snapshot;
     use crate::{
         history::tests::{ECID, HUB},
         identity::AppleDevice,
@@ -315,8 +130,8 @@ mod tests {
     };
     use iasis_api::SystemVersion;
     use iasis_protocol::{
-        Build, DebugActions, FaultSample, HostSession, HubName, Orientation, PortError, PortState,
-        Settings, Supply,
+        Build, DebugActions, FaultContract, FaultSample, HostSession, HubName, Orientation,
+        PortError, PortState, Settings, Status, Supply,
     };
 
     fn hub() -> HubNow {
@@ -383,7 +198,7 @@ mod tests {
             debug_assertions: false,
             name,
         };
-        let mut view = view::hub(HUB, &info, &status);
+        let mut view = crate::view::hub(HUB, &info, &status);
         let row = &mut view.ports[2];
         row.device = Some("iPad mini".into());
         row.model = Some("iPad16,1".into());
@@ -397,7 +212,7 @@ mod tests {
             serial: HUB,
             listed: true,
             info: Some(info),
-            latest: Some((status, snapshot, view)),
+            latest: Some((view, crate::view::diagnostics(HUB, status, &snapshot))),
         }
     }
 
@@ -410,7 +225,7 @@ mod tests {
             "IasisOS 0.1.0+eaeaeaea, compatible protocol, USB device listed\n",
             "  temperature: A 25 °C, B unknown\n  RP2354 die: 27.5 °C\n",
             "  uptime: 5.000 s, ",
-            "  host USB: upstream unknown, session: yes\n",
+            "  host USB: upstream unknown, session: yes, USB 2 hub 02-3\n",
             "  port 3: attached, PD contract, CC2, attachment 17\n",
             "    device: iPad mini, iPad16,1, serial FVFXJ0ABCDEF, ECID 00100000a5150006, \
              iPadOS 26.0 (23A341)\n",
@@ -447,9 +262,9 @@ mod tests {
     fn a_hub_that_cant_be_mapped_doesnt_say_its_ports_are_empty() {
         let mut report = String::new();
         let mut hub = hub();
-        let (_, snapshot, _) = hub.latest.as_mut().unwrap();
-        snapshot.ports[2].devices.clear();
-        snapshot.unmapped = Some("USB enumeration failed".into());
+        let (_, diagnostics) = hub.latest.as_mut().unwrap();
+        diagnostics.ports[2].devices.clear();
+        diagnostics.unmapped = Some("USB enumeration failed".into());
         head(&mut report, &[hub]).unwrap();
         assert!(report.contains("can't be matched to ports: USB enumeration failed"));
         assert!(!report.contains("no matching USB device"));

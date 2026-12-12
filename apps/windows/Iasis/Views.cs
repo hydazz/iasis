@@ -269,7 +269,7 @@ public sealed partial class StepRow : Grid
 
     public StepKind Kind => step.Kind;
 
-    public void Show(OperationStep step, bool waitingForImage)
+    public void Show(OperationStep step, bool waitingForImage, bool showEraseResult)
     {
         this.step = step;
         this.waitingForImage = waitingForImage;
@@ -281,7 +281,8 @@ public sealed partial class StepRow : Grid
         var restoring = step.ActiveRestoreProgress();
         Make.Collapse(bar, restoring is null);
         bar.Value = restoring?.Percent ?? 0;
-        Make.Collapse(erase, step.Erase is null);
+        var showErase = step.Erase is { } verdict && (verdict.Status == EraseStatus.Failed || (showEraseResult && step.State == StepState.Complete));
+        Make.Collapse(erase, !showErase);
         erase.Text = step.Erase?.Title() ?? "";
         erase.Style = Theme.Style(step.Erase?.Status == EraseStatus.Failed ? "CaptionCritical" : "CaptionSecondary");
         ToolTipService.SetToolTip(erase, step.Erase?.Evidence);
@@ -296,7 +297,7 @@ public sealed partial class StepRow : Grid
     public void Tick(DateTimeOffset now)
     {
         var restoring = step.ActiveRestoreProgress();
-        var text = restoring?.Caption();
+        var text = restoring is { Name.Length: > 0 } ? restoring.Name : null;
         var finish = step.IsActiveRestore() ? step.EstimatedCompletionAt : null;
         var minutes = finish is { } end ? new TimeEstimate(end).MinutesRemaining(now) : null;
         var shown = step.Error is null && !waitingForImage && (text is not null || minutes is not null);
@@ -342,7 +343,7 @@ public sealed partial class StepList : StackPanel
         Spacing = 12;
     }
 
-    public void Show(IReadOnlyList<OperationStep> steps, bool waitingForImage)
+    public void Show(IReadOnlyList<OperationStep> steps, bool waitingForImage, bool showEraseResult = false)
     {
         var rows = Children.OfType<StepRow>().ToList();
         if (rows.Count != steps.Count || rows.Where((row, index) => row.Kind != steps[index].Kind).Any())
@@ -356,7 +357,7 @@ public sealed partial class StepList : StackPanel
         }
         for (var index = 0; index < steps.Count; index++)
         {
-            rows[index].Show(steps[index], waitingForImage);
+            rows[index].Show(steps[index], waitingForImage, showEraseResult);
         }
     }
 

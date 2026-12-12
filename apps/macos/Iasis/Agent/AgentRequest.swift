@@ -5,7 +5,7 @@ nonisolated enum AgentRequest: Encodable, Equatable {
     case watch
     case plan(hubs: [RestoreSelection])
     /// The caller must confirm the erase before sending this request.
-    case restore(ecids: [String], latest: Bool)
+    case restore(devices: [ConfirmedDevice], latest: Bool)
     case revive(hubs: [RestoreSelection], latest: Bool)
     case dfu(hubs: [RestoreSelection])
     case reboot(hubs: [RestoreSelection])
@@ -43,7 +43,7 @@ nonisolated enum AgentRequest: Encodable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case op, hub, hubs, ecids, port, name, on, percent, bytes, model, build, enabled, image, latest, pkcs12, password, setup
+        case op, hub, hubs, devices, port, name, on, percent, bytes, model, build, enabled, image, latest, pkcs12, password, setup
         case shutdownMacs = "shutdown_macs", advanceSetup = "advance_setup"
     }
 
@@ -63,9 +63,9 @@ nonisolated enum AgentRequest: Encodable, Equatable {
         case let .plan(hubs):
             try fields.encode("plan", forKey: .op)
             try fields.encode(hubs, forKey: .hubs)
-        case let .restore(ecids, latest):
+        case let .restore(devices, latest):
             try fields.encode("restore", forKey: .op)
-            try fields.encode(ecids, forKey: .ecids)
+            try fields.encode(devices, forKey: .devices)
             try fields.encode(latest, forKey: .latest)
         case let .revive(hubs, latest):
             try fields.encode("revive", forKey: .op)
@@ -202,6 +202,13 @@ nonisolated struct RestoreSelection: Encodable, Equatable {
     let hub: String
     let session: UInt32
     var targets: [RestoreTarget]
+}
+
+/// A device the operator confirmed, with the build its confirmation offered. A nil build lets
+/// `latest` decide.
+nonisolated struct ConfirmedDevice: Encodable, Equatable {
+    let ecid: String
+    let build: String?
 }
 
 nonisolated struct RestoreTarget: Encodable, Equatable {

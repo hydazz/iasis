@@ -610,7 +610,7 @@ fn follow_records(
                     continue;
                 }
                 last_step = Some((step, fraction));
-                state.progress.name = name;
+                state.progress.name = progress::caption(&name);
                 if step == restorekit::restore::FILESYSTEM_STREAM_STEP {
                     estimate.filesystem(fraction, now)
                 } else {
@@ -1063,7 +1063,7 @@ printf '%s\n' '{FINISHED}'
             Estimate::new(history.timing(Some(model), Operation::Restore, true, now)),
         );
         let status = status.into_inner().unwrap();
-        assert_eq!(status.progress.name, "verifying filesystem");
+        assert_eq!(status.progress.name, "Verifying filesystem");
         assert!(status.progress.percent < 100);
         let finish = status.estimated_completion_at.unwrap();
         assert_eq!(finish.timestamp_subsec_nanos(), 0);
@@ -1142,7 +1142,7 @@ esac
             );
             assert_eq!(
                 status.lock().unwrap().progress.name,
-                "uploading image",
+                "Uploading image",
                 "{arg}"
             );
             if let Some(reason) = reason {
