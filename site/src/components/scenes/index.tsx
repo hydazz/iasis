@@ -4,10 +4,10 @@ import { ChipScene } from "./chip";
 import { FanScene } from "./fan";
 import { FlowScene } from "./flow";
 import { RestoreScene } from "./restore";
-import { ClearScene, HeroScene, LightsScene } from "./showcase";
+import { LightsScene, Showcase } from "./showcase";
 
 export type SceneName =
-  | "hero"
+  | "case"
   | "clear"
   | "lights"
   | "rp2354"
@@ -19,8 +19,7 @@ export type SceneName =
   | "fan";
 
 export default function Scene({ name, ...props }: SceneProps & { name: SceneName }) {
-  if (name === "hero") return <HeroScene {...props} />;
-  if (name === "clear") return <ClearScene {...props} />;
+  if (name === "case" || name === "clear") return <Showcase name={name} {...props} />;
   if (name === "lights") return <LightsScene {...props} />;
   if (name === "rp2354" || name === "usb7206c") return <ChipScene name={name} {...props} />;
   if (name === "restore") return <RestoreScene {...props} />;

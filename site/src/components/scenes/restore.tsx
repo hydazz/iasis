@@ -11,9 +11,8 @@ import {
   useCamera,
   useTimeline,
 } from "./canvas";
-import { light, type Light, pulsing, useHub } from "./hub";
+import { pulsing, useHub } from "./hub";
 import { Confetti, Kit } from "./objects";
-import type { ScreenState } from "./screens";
 
 const spots: Spot[] = [
   ...row([
@@ -40,7 +39,7 @@ const rest = 6.9;
 
 const from: Direction = [0, 0.75, 1];
 
-function Restore({ still, seen, element, onReady }: SceneProps) {
+function Restore({ still, seen, element }: SceneProps) {
   const hub = useHub("case");
   const rig = useMemo(() => {
     const kit = new Kit();
@@ -58,14 +57,7 @@ function Restore({ still, seen, element, onReady }: SceneProps) {
     return { kit, bench, confetti, origin, frame };
   }, [hub]);
   useCamera(element, rig.frame, from);
-  useEffect(
-    () => () => {
-      rig.kit.dispose();
-      hub.dispose();
-    },
-    [rig, hub],
-  );
-  useEffect(() => onReady(), [onReady]);
+  useEffect(() => () => rig.kit.dispose(), [rig]);
 
   const clock = useTimeline({ still, seen }, length, rest);
   const previous = useRef(0);
@@ -73,27 +65,22 @@ function Restore({ still, seen, element, onReady }: SceneProps) {
     const { bench, confetti } = rig;
     const time = clock(delta);
 
-    bench.devices.forEach(({ device }, i) => {
+    bench.devices.forEach(({ device, light }, i) => {
       const [dfu, start, done] = steps[i];
-      let screen: ScreenState = { show: "hello" };
-      let port: Light = light.green;
-      let level = 0.5;
       if (time < dfu) {
-        screen = { show: "home" };
+        device.show({ show: "home" });
+        light("ready");
       } else if (time < start) {
-        screen = { show: "off" };
-        port = light.white;
-        level = 0.4 * pulsing(time);
+        device.show({ show: "off" });
+        light("white", 0.8 * pulsing(time));
       } else if (time < done) {
-        screen = { show: "logo", progress: (time - start) / (done - start) };
-        port = light.purple;
-        level = pulsing(time);
+        device.show({ show: "logo", progress: (time - start) / (done - start) });
+        light("purple", pulsing(time));
+      } else {
+        device.show({ show: "hello" });
+        light("ready");
       }
-      device.show(screen);
-      hub.lights?.set(i, port, level);
     });
-    hub.lights?.set(5, light.green, 0.5);
-    hub.lights?.paint();
 
     if (previous.current < last && time >= last) confetti.burst(rig.origin, 36);
     previous.current = time;
