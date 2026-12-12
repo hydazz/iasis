@@ -1,5 +1,9 @@
 [tools]
-blender = "5.3.1"
+blender = { version = "5.3.1", os = [
+  "linux/x64",
+  "macos/arm64",
+  "windows/x64",
+] }
 
 [tasks.assets]
 depends = ["//:firmware:screen", "//hardware/boards/...:ply"]
