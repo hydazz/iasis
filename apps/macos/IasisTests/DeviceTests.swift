@@ -1,5 +1,4 @@
 import Foundation
-@testable import Iasis
 import Testing
 
 struct DeviceTests {
@@ -289,6 +288,22 @@ struct DeviceTests {
         #expect(away.name == "iPad" && away.isPresent)
         #expect(away.activity == "Restoring 43%")
         #expect(away.mark == .progress(0.43))
+    }
+
+    @Test func menuActionsFollowARestartButNeverAReplacement() throws {
+        var state = try Fixtures.state
+        let shown = state.devices[1]
+        state.hubs[0].ports[1].generation += 1
+        #expect(shown.attachment(state.devices[1]) != nil)
+        state.hubs[0].session = 78
+        #expect(shown.attachment(state.devices[1]) == nil)
+        state.hubs[0].session = shown.session
+        state.hubs[0].ports[1].ecid = "0000000000001234"
+        #expect(shown.attachment(state.devices[1]) == nil)
+        state.hubs[0].ports[1].ecid = nil
+        let unidentified = state.devices[1]
+        state.hubs[0].ports[1].generation += 1
+        #expect(unidentified.attachment(state.devices[1]) == nil)
     }
 
     @Test func aRestorePinsEveryAttachmentAcrossHubs() throws {

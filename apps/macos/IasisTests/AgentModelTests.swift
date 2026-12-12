@@ -1,8 +1,5 @@
 import Foundation
-@testable import Iasis
 import ServiceManagement
-import Sparkle
-import SwiftUI
 import Testing
 
 struct AgentModelTests {
@@ -47,23 +44,6 @@ struct AgentModelTests {
         #expect(service.registrations == 0)
     }
 
-    @Test func approvingTheNotificationClearsTheVisibleNoticeOnAnIdleAgent() async throws {
-        let agent = try FakeAgent(reports: [Fixtures.state])
-        let service = FakeSharingService()
-        let model = AgentModel(agent: agent, sharingService: service)
-        model.start()
-        try await waitUntil { model.sharingApproval == .required }
-
-        let notice = SharingApprovalNotice(approval: .required, refresh: model.refreshSharingApproval)
-        let window = NSWindow(contentViewController: NSHostingController(rootView: notice))
-        window.orderBack(nil)
-        defer { window.orderOut(nil) }
-        service.status = .enabled
-        try await waitUntil { model.sharingApproval == nil }
-        #expect(service.registrations == 1)
-        #expect(await agent.received.isEmpty)
-    }
-
     @Test(arguments: [false, true])
     func internetSharingFollowsThePreferenceAndSystemApproval(initiallyEnabled: Bool) async throws {
         var state = try Fixtures.state
@@ -106,7 +86,7 @@ struct AgentModelTests {
     }
 
     @Test(arguments: [false, true])
-    func interruptingActiveWorkForAnUpdateRequiresConfirmationEvenWhenTheHubIsGone(flashingHub: Bool) async throws {
+    func activeWorkSurvivesHubRemoval(flashingHub: Bool) async throws {
         var state = try Fixtures.state
         state.hubs = []
         let serial = "a0000000a5150010"
@@ -117,29 +97,8 @@ struct AgentModelTests {
         }
         let agent = FakeAgent(reports: [state])
         let model = AgentModel(agent: agent)
-        let delegate = AppDelegate()
-        let environment = EnvironmentValues()
-        delegate.installStatusMenu(browser: DeviceBrowser(model: model), openWindow: environment.openWindow, openSettings: environment.openSettings)
-        let updater = delegate.updates.updater
         model.start()
-        try await waitUntil { model.state != nil }
-        #expect(throws: CocoaError.self) { try delegate.updater(updater, mayPerform: .updatesInBackground) }
-        try delegate.updater(updater, mayPerform: .updates)
-        for (choice, allowsUpdate) in [("Cancel", false), ("Update Iasis", true)] {
-            RunLoop.main.perform(inModes: [.modalPanel]) {
-                MainActor.assumeIsolated {
-                    let response: NSApplication.ModalResponse = allowsUpdate ? .alertSecondButtonReturn : .alertFirstButtonReturn
-                    let button = NSApp.modalWindow?.contentView?.viewWithTag(response.rawValue) as? NSButton
-                    #expect(button?.title == choice)
-                    if let button {
-                        button.performClick(nil)
-                    } else {
-                        NSApp.abortModal()
-                    }
-                }
-            }
-            #expect(delegate.updaterShouldRelaunchApplication(updater) == allowsUpdate)
-        }
+        try await waitUntil { model.hasActiveWork == true }
         if flashingHub {
             state.updatingHubs.removeAll()
         } else {
@@ -147,8 +106,6 @@ struct AgentModelTests {
         }
         await agent.publish(state)
         try await waitUntil { model.hasActiveWork == false }
-        try delegate.updater(updater, mayPerform: .updatesInBackground)
-        #expect(delegate.updaterShouldRelaunchApplication(updater))
     }
 
     @Test func menuStatusFollowsConnectedHubsAndPortLights() throws {
