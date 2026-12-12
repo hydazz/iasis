@@ -43,7 +43,7 @@ function SiteHeader() {
           >
             <GitHubIcon />
           </a>
-          <Link to="/waitlist" className={cn(buttonVariants(), "rounded-full px-3.5")}>
+          <Link to="/waitlist" className={cn(buttonVariants(), "px-3.5")}>
             Join Waitlist
           </Link>
           <MobileNav />
