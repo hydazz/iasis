@@ -77,9 +77,14 @@ async fn configure(bus: &mut Bus, outputs: &mut Outputs) -> Result<(), PortError
         write(bus, register, flags[0] | mask).await?;
     }
     write(bus, hub::I2S_FEATURES, 0).await?;
-    write(bus, hub::USB2_MAX_POWER, 100 / 2).await?;
-    write(bus, hub::USB2_CONTROLLER_CURRENT, 100).await?;
-    write(bus, hub::USB3_MAX_POWER, 240 / 8).await?;
+    // USB 2 accounts for the board and both captive devices on Default USB power.
+    // SuperSpeed adds just the upstream link (~0.51 W typical with conversion,
+    // USB7206C Table 9-2). Budget one unit load per hub in whole descriptor units.
+    const USB2_UNIT_MA: u8 = 100;
+    const SUPERSPEED_UNIT_MA: u8 = 150;
+    write(bus, hub::USB2_MAX_POWER, USB2_UNIT_MA / 2).await?;
+    write(bus, hub::USB2_CONTROLLER_CURRENT, USB2_UNIT_MA).await?;
+    write(bus, hub::USB3_MAX_POWER, SUPERSPEED_UNIT_MA / 8).await?;
     bus.write(hub::ADDRESS, &hub::ATTACH).await
 }
 

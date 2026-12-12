@@ -430,6 +430,24 @@ mod tests {
     }
 
     #[test]
+    fn a_restore_cannot_keep_a_higher_host_allowance() {
+        let paths = [Supply::HostPresence; 5];
+        let restoring = [PortDemand {
+            attached: true,
+            restoring: true,
+            ..Default::default()
+        }; 5];
+        let high = host_limit(3000);
+        let reduced = allocate(0, 0, host_limit(1500), high, paths, restoring);
+        assert_eq!(reduced.tier.unwrap().upper_ma, 550);
+        assert_eq!(reduced.shares, [Grant::Presence; 5]);
+
+        let lost = allocate(0, 0, None, reduced.tier, paths, restoring);
+        assert_eq!(lost.tier, None);
+        assert_eq!(lost.shares, [Grant::Off; 5]);
+    }
+
+    #[test]
     fn only_the_restoring_port_stays_on_presence_when_the_brick_arrives() {
         let sink = PortDemand {
             attached: true,
