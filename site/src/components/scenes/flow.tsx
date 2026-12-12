@@ -11,7 +11,7 @@ import {
   useCamera,
   useTimeline,
 } from "./canvas";
-import { type Hub, light, pulsing, useHub } from "./hub";
+import { type Hub, pulsing, useHub } from "./hub";
 import { span } from "./motion";
 import {
   Cable,
@@ -151,7 +151,7 @@ function connect(rig: Rig, hub: Hub) {
   rig.link.route(linkPath);
 }
 
-function FlowRig({ flow, still, seen, element, onReady }: SceneProps & { flow: Flow }) {
+function FlowRig({ flow, still, seen, element }: SceneProps & { flow: Flow }) {
   const hub = useHub("case");
   const layout = layouts[flow];
   const rig = useMemo(() => build(hub, flow, layout), [hub, flow, layout]);
@@ -167,26 +167,17 @@ function FlowRig({ flow, still, seen, element, onReady }: SceneProps & { flow: F
     );
   }, [rig, hub]);
   useCamera(element, frame, layout.from);
-  useEffect(
-    () => () => {
-      rig.kit.dispose();
-      hub.dispose();
-    },
-    [rig, hub],
-  );
-  useEffect(() => onReady(), [onReady]);
+  useEffect(() => () => rig.kit.dispose(), [rig]);
 
   const clock = useTimeline({ still, seen }, Infinity, rest);
   useFrame((_, delta) => {
     const time = clock(delta);
     const { bench, computer, pulse, lamp, snooze } = rig;
     computer.show({ show: "app" });
-    for (let i = 0; i < bench.devices.length; i++) {
-      if (flow === "power") hub.lights?.set(i, light.purple, pulsing(time));
-      else hub.lights?.set(i, light.green, 0.5);
+    for (const { light } of bench.devices) {
+      if (flow === "power") light("purple", pulsing(time));
+      else light("ready");
     }
-    hub.lights?.set(5, light.green, 0.5);
-    hub.lights?.paint();
     pulse.update(time);
     snooze.update(time);
     lamp?.color

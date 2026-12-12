@@ -195,7 +195,7 @@ function useBoard(name: ChipName): Board {
   }, [scene, copper]);
 }
 
-function Chip({ name, state, still, element, onReady }: SceneProps & { name: ChipName }) {
+function Chip({ name, state, still, element }: SceneProps & { name: ChipName }) {
   const board = useBoard(name);
   const invalidate = useThree((three) => three.invalidate);
   const { copper } = chips[name];
@@ -218,7 +218,6 @@ function Chip({ name, state, still, element, onReady }: SceneProps & { name: Chi
   useCamera(element, frame, from, 0.62, "still");
 
   useEffect(() => () => board.dispose(), [board]);
-  useEffect(() => onReady(), [onReady]);
   useEffect(() => {
     aim.current = lit;
     settled.current = false;

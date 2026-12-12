@@ -129,21 +129,22 @@ def framebuffer():
 
 
 def panel_lights():
-    width, height = 768, 112
+    width, height = 384, 56
     x, z = np.meshgrid(
         (np.arange(width) + 0.5) / width * 136 - 68, (np.arange(height) + 0.5) / height * 20 - 6
     )
     pixels = np.zeros((height, width, 4), dtype=np.float32)
     pixels[..., 3] = 1
-    for name, colour in (("port-lights", (0, 1, 0)), ("status-light", (0, 10 / 12, 2 / 12))):
+    # Colours seen through the lid, with radii in millimetres.
+    for name, colour in (("port-lights", (0, 1, 0)), ("status-light", (0, 0.95, 0.76))):
         rows = (ASSETS / f"{name}.ply").read_text().split("end_header\n")[1]
         for row in rows.splitlines():
             led_x, _, led_z = map(float, row.split())
-            radius = np.hypot(x - led_x, z - led_z)
-            fade = np.maximum(1 - (radius / 4.2) ** 2, 0) ** 3
-            centre = 0.13 * np.exp(-((radius / 1.5) ** 2))
-            tint = np.array(colour) + centre[..., None] * (1 - np.array(colour))
-            pixels[..., :3] += fade[..., None] * tint
+            r2 = (x - led_x) ** 2 + (z - led_z) ** 2
+            glow = 0.33 * np.exp(-r2 / 1.6**2) + 0.67 * np.exp(-r2 / 4.6**2)
+            core = 0.46 * np.exp(-r2 / 1.05**2)
+            tint = (glow - core)[..., None] * colour + core[..., None]
+            pixels[..., :3] += 0.9 * tint
     write_image("panel-lights.png", pixels)
 
 

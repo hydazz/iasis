@@ -1,6 +1,7 @@
 import {
   Component,
   lazy,
+  startTransition,
   Suspense,
   useCallback,
   useEffect,
@@ -10,12 +11,14 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { preload } from "react-dom";
 
 import { cn } from "@/lib/utils";
 
 import type { SceneName } from "./scenes";
+import { hubModels } from "./scenes/models";
 
-const Scene = lazy(() => import("./scenes"));
+const Scene = import.meta.env.SSR ? null : lazy(() => import("./scenes"));
 
 class Boundary extends Component<
   { children: ReactNode; onError: () => void },
@@ -79,13 +82,19 @@ export function Stage({
   const [near, setNear] = useState(false);
   const [active, setActive] = useState(false);
   const [seen, setSeen] = useState(false);
-  const [ready, setReady] = useState(false);
   const [crashed, setCrashed] = useState(false);
   const webgl = useSyncExternalStore(unchanging, supportsWebGL, () => true);
   const still = useSyncExternalStore(watchMotion, prefersStill, () => false);
   const failed = !webgl || crashed;
-  const onReady = useCallback(() => setReady(true), []);
   const onError = useCallback(() => setCrashed(true), []);
+
+  if (scene === "case" || scene === "clear") {
+    preload(hubModels[scene], {
+      as: "fetch",
+      crossOrigin: "anonymous",
+      fetchPriority: "low",
+    });
+  }
 
   useEffect(() => {
     const node = element.current;
@@ -93,10 +102,11 @@ export function Stage({
     const approach = new IntersectionObserver(
       ([entry]) => {
         if (!entry.isIntersecting) return;
-        setNear(true);
+        // Keep the existing stage until the scene is ready to draw.
+        startTransition(() => setNear(true));
         approach.disconnect();
       },
-      { rootMargin: "400px 0px" },
+      { rootMargin: "160px 0px" },
     );
     let half = false;
     let cued = !cue?.current;
@@ -140,13 +150,10 @@ export function Stage({
         className,
       )}
     >
-      {near && !failed && (
-        <div
-          data-ready={ready || undefined}
-          className="absolute inset-0 opacity-0 transition-opacity duration-700 ease-out data-ready:opacity-100 motion-reduce:transition-none"
-        >
-          <Boundary onError={onError}>
-            <Suspense fallback={null}>
+      <Suspense fallback={null}>
+        {Scene && near && !failed && (
+          <div className="absolute inset-0">
+            <Boundary onError={onError}>
               <Scene
                 name={scene}
                 state={state}
@@ -154,12 +161,11 @@ export function Stage({
                 seen={seen}
                 still={still}
                 element={element}
-                onReady={onReady}
               />
-            </Suspense>
-          </Boundary>
-        </div>
-      )}
+            </Boundary>
+          </div>
+        )}
+      </Suspense>
     </div>
   );
 }
