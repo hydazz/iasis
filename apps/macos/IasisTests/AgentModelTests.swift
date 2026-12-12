@@ -89,11 +89,10 @@ struct AgentModelTests {
     func activeWorkSurvivesHubRemoval(flashingHub: Bool) async throws {
         var state = try Fixtures.state
         state.hubs = []
-        let serial = "a0000000a5150010"
+        // The fixture's second job is under way.
         if flashingHub {
-            state.updatingHubs = [serial]
-        } else {
-            state.jobs = [.init(id: 1, hub: serial, port: 2, run: .init(steps: [.init(kind: .restore, state: .active)]))]
+            state.jobs.removeLast()
+            state.updatingHubs = ["a0000000a5150010"]
         }
         let agent = FakeAgent(reports: [state])
         let model = AgentModel(agent: agent)
@@ -102,31 +101,11 @@ struct AgentModelTests {
         if flashingHub {
             state.updatingHubs.removeAll()
         } else {
-            state.jobs[0].run.steps[0].state = .complete
+            state.jobs[1].finishedAt = .now
+            state.jobs[1].outcome = .succeeded
         }
         await agent.publish(state)
         try await waitUntil { model.hasActiveWork == false }
-    }
-
-    @Test func menuStatusFollowsConnectedHubsAndPortLights() throws {
-        var state = try Fixtures.state
-        #expect(MenuBarStatus(nil) == .offline)
-        #expect(MenuBarStatus(state) == .fault)
-        state.hubs[0].ports.removeAll { $0.light.hue == .red }
-        state.images.fetch = nil
-        #expect(MenuBarStatus(state) == .busy)
-        state.hubs[0].ports.removeAll { $0.light.pulse }
-        #expect(MenuBarStatus(state) == .ready)
-        state.hubs[0].ports[0].run = .init(steps: [.init(kind: .setRegion, state: .active)])
-        #expect(MenuBarStatus(state) == .busy)
-        state.hubs[0].ports[0].run?.steps[0].state = .complete
-        #expect(MenuBarStatus(state) == .ready)
-        state.images.fetch = try Fixtures.state.images.fetch
-        #expect(MenuBarStatus(state) == .busy)
-        state.hubs[0].notice = "Cannot read hub"
-        #expect(MenuBarStatus(state) == .fault)
-        state.hubs = []
-        #expect(MenuBarStatus(state) == .offline)
     }
 }
 

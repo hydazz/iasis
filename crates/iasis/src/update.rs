@@ -96,7 +96,7 @@ fn compare(
     (installed, offered)
 }
 
-pub(crate) fn versions() -> String {
+pub fn versions() -> String {
     let firmware = carried().map_or("missing or unreadable".into(), |build| {
         describe(release(), &build)
     });

@@ -84,7 +84,7 @@ private struct ConnectionMarks: View {
                 }
             }
             MarkPlace {
-                if let power = device.port.power, power.source == .pd, power.milliamps > 0 {
+                if let power = device.port.power, power.agreement == .pd, power.milliamps > 0 {
                     Image(systemName: "bolt.fill")
                         .help(power.reading)
                         .accessibilityLabel("Powered, \(power.reading)")

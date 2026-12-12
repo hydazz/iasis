@@ -11,18 +11,25 @@ nonisolated struct AgentState: Codable, Equatable {
     var restoreSettings: RestoreSettings
     var supervision: Supervision
     var missing: [Prerequisite]
+    var overall: Overall
 
-    func title(for hub: Hub) -> String {
-        let matches = hubs.filter { $0.displayName.caseInsensitiveCompare(hub.displayName) == .orderedSame }
-        guard matches.count > 1 else { return hub.displayName }
-        let suffix = hub.serial.suffix(4)
-        let unique = !matches.contains { $0.serial != hub.serial && $0.serial.hasSuffix(suffix) }
-        return "\(hub.displayName) · \(unique ? String(suffix) : hub.serial)"
+    /// The host at a glance, as the menu bar icon shows it.
+    enum Overall: String, Codable, CaseIterable {
+        /// No hub is connected.
+        case offline
+        case ready
+        /// A job or image download is under way.
+        case busy
+        /// A hub notice, port fault or failed job needs attention.
+        case attention
     }
 
     struct Hub: Codable, Equatable, Identifiable {
         var serial: String
+        /// Empty for an unnamed hub. Only renaming uses it; everything else shows `title`.
         var name: String
+        /// The name, or Iasis, with enough of the serial to tell apart hubs that share it.
+        var title: String
         var session: UInt32?
         /// Empty if the agent could not read the hub firmware version.
         var firmware: String
@@ -44,10 +51,6 @@ nonisolated struct AgentState: Codable, Equatable {
         var id: String {
             serial
         }
-
-        var displayName: String {
-            name.isEmpty ? "Iasis" : name
-        }
     }
 
     struct FirmwareUpdate: Codable, Equatable {
@@ -65,20 +68,26 @@ nonisolated struct AgentState: Codable, Equatable {
     struct Port: Codable, Equatable, Identifiable {
         var number: Int
         var generation: UInt32
+        var enabled: Bool
         var occupied: Bool
+        /// One summary of the port for lists and icons. The fields below keep their own facts,
+        /// since several can hold at once.
+        var status: PortStatus
         /// The agent retains the name and identifiers across a device restart.
         var device: String?
+        var kind: DeviceKind?
         var model: String?
         var serial: String?
         var system: SystemVersion?
         var ecid: String?
         var usb: USB?
-        var mode: AppleMode?
+        var mode: DeviceMode?
         var light: Light
-        var hint: Hint?
         var link: USBLink?
         /// The link's signalling rate, when the host enumerated the device on it.
         var linkMbps: Int?
+        /// The host sees Apple Debug USB on this port, possibly beside a direct link.
+        var debugUsb: Bool
         var power: PortPower?
         /// Reserved power, in milliwatts.
         var allocatedMw: Int
@@ -88,8 +97,8 @@ nonisolated struct AgentState: Codable, Equatable {
         var restore: Bool
         /// Setup steps left, or nil when the device can't take Advance Setup.
         var advanceSetup: [StepKind]?
-        var enabled: Bool
-        var job: Job?
+        /// The job whose steps `run` shows.
+        var job: UInt64?
         /// Image ID for a download blocking this port.
         var awaiting: String?
         var run: OperationRun?
@@ -111,34 +120,161 @@ nonisolated struct AgentState: Codable, Equatable {
         case apple
     }
 
-    enum Hint: String, Codable {
+    enum PortStatus: Codable, Equatable {
+        case off
+        /// `fault` says what.
+        case fault
+        /// A restore waits for the image `awaiting` names.
+        case waitingForImage
+        case working(step: StepKind, percent: Int?, finishAt: Date?)
         case restarting
-        case enteringDfu = "entering_dfu"
-        case dfuNotConfirmed = "dfu_not_confirmed"
-        case waitingForImage = "waiting_for_image"
-        case continueOnDevice = "continue_on_device"
-        case waitingForPower = "waiting_for_power"
-        case unlock
-        case notDfuPort = "not_dfu_port"
+        case enteringDfu
+        /// The hub signalled DFU, but the host hasn't seen the device enter it.
+        case dfuUnconfirmed
+        /// A step handed over to someone at the device. The step's `error` says what to do.
+        case continueOnDevice
+        /// The port's job has ended. `job` and `run` hold the details.
+        case finished(JobKind, Outcome)
+        case empty
+        case waitingForPower
+        /// The Mac reports that this connector can't take it into DFU.
+        case notDfuPort
         case identifying
+        /// An Apple device answers the hub but shows nothing on USB.
+        case waitingForUsb
+        /// An idle device in DFU.
+        case dfu
+        /// An idle device in recovery.
+        case recovery
+        /// A device or charger is attached and nothing is pending.
+        case idle
+
+        private enum State: String, Codable {
+            case off, fault, working, restarting, finished, empty, identifying, dfu, recovery, idle
+            case waitingForImage = "waiting_for_image"
+            case enteringDfu = "entering_dfu"
+            case dfuUnconfirmed = "dfu_unconfirmed"
+            case continueOnDevice = "continue_on_device"
+            case waitingForPower = "waiting_for_power"
+            case notDfuPort = "not_dfu_port"
+            case waitingForUsb = "waiting_for_usb"
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case state, step, percent, finishAt, kind, outcome
+        }
+
+        init(from decoder: any Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            self = switch try fields.decode(State.self, forKey: .state) {
+            case .off: .off
+            case .fault: .fault
+            case .waitingForImage: .waitingForImage
+            case .working: try .working(
+                    step: fields.decode(StepKind.self, forKey: .step),
+                    percent: fields.decodeIfPresent(Int.self, forKey: .percent),
+                    finishAt: fields.decodeIfPresent(Date.self, forKey: .finishAt)
+                )
+            case .restarting: .restarting
+            case .enteringDfu: .enteringDfu
+            case .dfuUnconfirmed: .dfuUnconfirmed
+            case .continueOnDevice: .continueOnDevice
+            case .finished: try .finished(
+                    fields.decode(JobKind.self, forKey: .kind),
+                    fields.decode(Outcome.self, forKey: .outcome)
+                )
+            case .empty: .empty
+            case .waitingForPower: .waitingForPower
+            case .notDfuPort: .notDfuPort
+            case .identifying: .identifying
+            case .waitingForUsb: .waitingForUsb
+            case .dfu: .dfu
+            case .recovery: .recovery
+            case .idle: .idle
+            }
+        }
+
+        func encode(to encoder: any Encoder) throws {
+            var fields = encoder.container(keyedBy: CodingKeys.self)
+            let state: State = switch self {
+            case .off: .off
+            case .fault: .fault
+            case .waitingForImage: .waitingForImage
+            case .working: .working
+            case .restarting: .restarting
+            case .enteringDfu: .enteringDfu
+            case .dfuUnconfirmed: .dfuUnconfirmed
+            case .continueOnDevice: .continueOnDevice
+            case .finished: .finished
+            case .empty: .empty
+            case .waitingForPower: .waitingForPower
+            case .notDfuPort: .notDfuPort
+            case .identifying: .identifying
+            case .waitingForUsb: .waitingForUsb
+            case .dfu: .dfu
+            case .recovery: .recovery
+            case .idle: .idle
+            }
+            try fields.encode(state, forKey: .state)
+            switch self {
+            case let .working(step, percent, finishAt):
+                try fields.encode(step, forKey: .step)
+                try fields.encodeIfPresent(percent, forKey: .percent)
+                try fields.encodeIfPresent(finishAt, forKey: .finishAt)
+            case let .finished(kind, outcome):
+                try fields.encode(kind, forKey: .kind)
+                try fields.encode(outcome, forKey: .outcome)
+            default:
+                break
+            }
+        }
     }
 
-    enum AppleMode: String, Codable {
+    /// The kind of Apple device, from its name or what it reports to the hub.
+    enum DeviceKind: String, Codable {
+        /// A Mac whose form isn't known.
+        case mac
+        case macBook = "macbook"
+        case macMini = "mac_mini"
+        case macStudio = "mac_studio"
+        case macPro = "mac_pro"
+        case iMac = "imac"
+        case iPad = "ipad"
+        case iPhone = "iphone"
+        case iPod = "ipod"
+        case homePod = "homepod"
+        case homePodMini = "homepod_mini"
+        case appleTV = "apple_tv"
+        case appleWatch = "apple_watch"
+        case appleVision = "apple_vision"
+
+        var isMac: Bool {
+            switch self {
+            case .mac, .macBook, .macMini, .macStudio, .macPro, .iMac: true
+            default: false
+            }
+        }
+    }
+
+    /// An Apple device's mode. Debug USB isn't one: see `Port.debugUsb`.
+    enum DeviceMode: String, Codable {
         case dfu
         case portDfu = "port_dfu"
         case recovery
-        case kis
-        case kisDfu = "kis_dfu"
         case restore
         case booted
     }
 
+    /// The power agreement with the attached device. Iasis doesn't measure what the device draws.
     struct PortPower: Codable, Equatable {
-        enum Source: String, Codable {
-            case pd, usb
+        enum Agreement: String, Codable {
+            /// A negotiated USB Power Delivery contract.
+            case pd
+            /// The current the port advertises at 5 V to a device without a contract.
+            case typeC = "type_c"
         }
 
-        var source: Source
+        var agreement: Agreement
         var millivolts: Int
         var milliamps: Int
     }
@@ -192,6 +328,8 @@ nonisolated struct AgentState: Codable, Equatable {
         var name: String?
         /// Base64-encoded DER certificate.
         var certificate: String?
+        /// The certificate's SHA-256 digest in colon-separated hex.
+        var fingerprint: String?
         var problem: String?
     }
 
@@ -213,11 +351,6 @@ nonisolated struct AgentState: Codable, Equatable {
         }
     }
 
-    struct Job: Codable, Equatable {
-        var operation: Operation
-        var phase: RestorePhase
-    }
-
     struct Progress: Codable, Equatable {
         var name: String
         var percent: UInt8
@@ -233,39 +366,35 @@ nonisolated struct AgentState: Codable, Equatable {
         case off, red, green, blue, amber, purple, white
     }
 
-    enum RestorePhase: String, Codable {
-        case preparing = "Preparing"
-        case running = "Running"
-        case reported = "Reported"
-        case unconfirmed = "Unconfirmed"
-        case failed = "Failed"
-    }
-
-    enum Operation: String, Codable {
-        case restore, revive
-
-        var title: String {
-            switch self {
-            case .restore: "Restore"
-            case .revive: "Revive"
-            }
-        }
-
-        var running: String {
-            switch self {
-            case .restore: "Restoring"
-            case .revive: "Reviving"
-            }
-        }
-    }
-
+    /// One job the running agent retains, including after its device disconnects. IDs aren't
+    /// reused, but the agent forgets its jobs when it stops.
     struct RecordedJob: Codable, Equatable, Identifiable {
         var id: UInt64
+        var kind: JobKind
         var hub: String
         var port: Int
         var device: String?
         var serial: String?
+        var deviceKind: DeviceKind?
+        var startedAt: Date
+        var finishedAt: Date?
+        /// The whole job's result once it has finished. Each step keeps its own.
+        var outcome: Outcome?
         var run: OperationRun
+    }
+
+    enum JobKind: String, Codable {
+        case restore, revive
+        case advanceSetup = "advance_setup"
+    }
+
+    enum Outcome: String, Codable {
+        case succeeded
+        /// The first step succeeded, and a later one failed or was handed over to the device.
+        case partial
+        case failed
+        /// The device left before it reported a result.
+        case unconfirmed
     }
 
     struct OperationRun: Codable, Equatable {
@@ -353,14 +482,13 @@ nonisolated struct AgentState: Codable, Equatable {
         /// Newest compatible local image eligible for this restore.
         var held: Release?
         var problem: String?
+        /// `latest` isn't `held`, so preferring the latest downloads it.
+        var newer: Bool
 
-        var newer: Release? {
-            guard let held, let latest else { return nil }
-            let version = held.version.compare(latest.version, options: .numeric)
-            let older = version == .orderedSame
-                ? held.build.compare(latest.build, options: .numeric) == .orderedAscending
-                : version == .orderedAscending
-            return older ? latest : nil
+        /// The release a device gets: the stored one, unless `latest` asks for a newer one or
+        /// none is stored.
+        func chosen(latest: Bool) -> Release? {
+            if let held, !(latest && newer) { held } else { self.latest }
         }
     }
 

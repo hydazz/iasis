@@ -407,6 +407,16 @@ struct Download {
     asked: bool,
 }
 
+/// Which release a job installs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Choice {
+    /// The newest stored image, or Apple's newest signed release when none is stored or
+    /// `latest` asks for it.
+    Newest { latest: bool },
+    /// The build the operator confirmed, from the store or downloaded.
+    Build(String),
+}
+
 enum Pick {
     Held(Lease),
     Fetch(Wanted),
@@ -1340,24 +1350,29 @@ impl Store {
             .map(|(_, releases)| releases.as_slice());
         let state = self.0.lock();
         let held = state.survey(chip, board, signed).held;
+        let latest = listed.as_ref().ok().and_then(|(device, releases)| {
+            let newest = releases.first()?;
+            Some(Release {
+                os: system(&device.identifier).unwrap_or_default().into(),
+                version: newest.version.clone(),
+                build: newest.build.clone(),
+                bytes: newest.bytes,
+            })
+        });
+        let held = held.first().map(|image| image.describe());
         Offer {
-            latest: listed.as_ref().ok().and_then(|(device, releases)| {
-                let newest = releases.first()?;
-                Some(Release {
-                    os: system(&device.identifier).unwrap_or_default().into(),
-                    version: newest.version.clone(),
-                    build: newest.build.clone(),
-                    bytes: newest.bytes,
-                })
-            }),
-            held: held.first().map(|image| image.describe()),
+            // Preferring the latest takes Apple's newest signed release, as `pick` does.
+            newer: matches!((&latest, &held), (Some(latest), Some(held)) if latest.build != held.build),
+            latest,
+            held,
             problem: listed.err().map(|error| format!("{error:#}")),
         }
     }
 
-    /// Prefer the newest eligible local image unless `latest` requests a newer signed
-    /// release. Fall back to a matching local image when the catalog is unreachable.
-    fn pick(&self, chip: u32, board: u32, latest: bool) -> Result<Pick> {
+    /// Take the release the operator confirmed, or else prefer the newest eligible local image
+    /// unless `latest` requests a newer signed release. Fall back to a matching local image
+    /// when the catalog is unreachable.
+    fn pick(&self, chip: u32, board: u32, choice: &Choice) -> Result<Pick> {
         let listed = self.listed(chip, board);
         let mut state = self.0.lock();
         if self.0.forget_cleared(&mut state) {
@@ -1368,7 +1383,14 @@ impl Store {
             .ok()
             .map(|(_, releases)| releases.as_slice());
         let survey = state.survey(chip, board, signed);
-        let held = survey.held.first().map(|image| image.ipsw.clone());
+        let held = survey
+            .held
+            .iter()
+            .find(|image| match choice {
+                Choice::Newest { .. } => true,
+                Choice::Build(build) => image.ipsw.build_version == *build,
+            })
+            .map(|image| image.ipsw.clone());
         let lapsed: Vec<String> = survey
             .lapsed
             .iter()
@@ -1385,6 +1407,7 @@ impl Store {
             }
             self.0.save(&state);
         }
+        let latest = matches!(choice, Choice::Newest { latest: true });
         let (device, releases) = match (listed, held) {
             (Ok(listed), None) => listed,
             (Ok(listed), Some(_)) if latest => listed,
@@ -1395,10 +1418,16 @@ impl Store {
             }
             (Err(error), None) => return Err(error),
         };
-        let firmware = releases
-            .into_iter()
-            .next()
-            .with_context(|| format!("Apple isn't signing a release for {}", device.name))?;
+        let firmware = match choice {
+            Choice::Newest { .. } => releases
+                .into_iter()
+                .next()
+                .with_context(|| format!("Apple isn't signing a release for {}", device.name))?,
+            Choice::Build(build) => releases
+                .into_iter()
+                .find(|release| release.build == *build)
+                .with_context(|| format!("Apple no longer signs {build} for {}", device.name))?,
+        };
         Ok(Pick::Fetch(Wanted {
             device,
             firmware,
@@ -1459,11 +1488,11 @@ impl Store {
         &self,
         chip: u32,
         board: u32,
-        latest: bool,
+        choice: &Choice,
         mut waiting: impl FnMut(&str, Option<&Fetch>) -> Result<()>,
     ) -> Result<Lease> {
         let mut seen = self.0.changes.count();
-        let wanted = match self.pick(chip, board, latest)? {
+        let wanted = match self.pick(chip, board, choice)? {
             Pick::Held(ipsw) => return Ok(ipsw),
             Pick::Fetch(wanted) => wanted,
         };
@@ -1928,7 +1957,9 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let shelf = Shelf::new();
         let store = open(temp.path(), shelf.clone()).unwrap();
-        let fetched = store.obtain(0x8103, 34, false, |_, _| Ok(())).unwrap();
+        let fetched = store
+            .obtain(0x8103, 34, &Choice::Newest { latest: false }, |_, _| Ok(()))
+            .unwrap();
         let cache = temp.path().join("cache");
         assert!(fetched.path().starts_with(&cache));
         fs::remove_dir_all(&cache).unwrap();
@@ -1939,7 +1970,9 @@ mod tests {
         until("the requested image to return", || {
             store.snapshot().images.iter().any(|image| image.ready)
         });
-        let again = store.obtain(0x8103, 34, false, |_, _| Ok(())).unwrap();
+        let again = store
+            .obtain(0x8103, 34, &Choice::Newest { latest: false }, |_, _| Ok(()))
+            .unwrap();
         assert!(again.path().is_file());
         assert_eq!(shelf.fetched(), 2);
         assert_eq!(builds(&store), ["25A354"]);
@@ -1954,7 +1987,7 @@ mod tests {
         assert_eq!(store.offer(0x8103, 34).held, None);
         let mut waits = 0;
         let image = store
-            .obtain(0x8103, 34, false, |_, _| {
+            .obtain(0x8103, 34, &Choice::Newest { latest: false }, |_, _| {
                 waits += 1;
                 Ok(())
             })
@@ -1968,7 +2001,9 @@ mod tests {
         assert_eq!(images[0].models, ["A Macmini9,1"]);
         for latest in [false, true] {
             store
-                .obtain(0x8103, 34, latest, |_, _| bail!("waited"))
+                .obtain(0x8103, 34, &Choice::Newest { latest }, |_, _| {
+                    bail!("waited")
+                })
                 .unwrap();
         }
         assert_eq!(shelf.fetched(), 1);
@@ -1990,7 +2025,9 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let shelf = Shelf::new();
         let store = open(temp.path(), shelf.clone()).unwrap();
-        store.obtain(0x8103, 34, false, |_, _| Ok(())).unwrap();
+        store
+            .obtain(0x8103, 34, &Choice::Newest { latest: false }, |_, _| Ok(()))
+            .unwrap();
         shelf.sign("Macmini9,1", &[("26.1", "25B78"), ("26.0", "25A354")]);
         relist(&store);
         let offer = store.offer(0x8103, 34);
@@ -2000,15 +2037,21 @@ mod tests {
         assert_eq!(offer.problem, None);
 
         let held = store
-            .obtain(0x8103, 34, false, |_, _| bail!("waited"))
+            .obtain(0x8103, 34, &Choice::Newest { latest: false }, |_, _| {
+                bail!("waited")
+            })
             .unwrap();
         assert_eq!(held.build_version, "25A354");
-        let newest = store.obtain(0x8103, 34, true, |_, _| Ok(())).unwrap();
+        let newest = store
+            .obtain(0x8103, 34, &Choice::Newest { latest: true }, |_, _| Ok(()))
+            .unwrap();
         assert_eq!(newest.build_version, "25B78");
         assert_eq!(shelf.fetched(), 2);
         assert_eq!(builds(&store), ["25A354", "25B78"]);
         let reused = store
-            .obtain(0x8103, 34, false, |_, _| bail!("waited"))
+            .obtain(0x8103, 34, &Choice::Newest { latest: false }, |_, _| {
+                bail!("waited")
+            })
             .unwrap();
         assert_eq!(reused.build_version, "25B78");
         let offer = store.offer(0x8103, 34);
@@ -2016,22 +2059,58 @@ mod tests {
     }
 
     #[test]
+    fn a_confirmed_build_is_the_one_installed() {
+        let temp = tempfile::tempdir().unwrap();
+        let shelf = Shelf::new();
+        let store = open(temp.path(), shelf.clone()).unwrap();
+        let build = |build: &str| Choice::Build(build.into());
+        store
+            .obtain(0x8103, 34, &build("25A354"), |_, _| Ok(()))
+            .unwrap();
+        shelf.sign("Macmini9,1", &[("26.1", "25B78"), ("26.0", "25A354")]);
+        relist(&store);
+        let newest = store
+            .obtain(0x8103, 34, &build("25B78"), |_, _| Ok(()))
+            .unwrap();
+        assert_eq!(newest.build_version, "25B78");
+        // A newer image in the store doesn't replace the one confirmed.
+        let held = store
+            .obtain(0x8103, 34, &build("25A354"), |_, _| bail!("waited"))
+            .unwrap();
+        assert_eq!(held.build_version, "25A354");
+        let error = store
+            .obtain(0x8103, 34, &build("24G84"), |_, _| bail!("waited"))
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("no longer signs 24G84"),
+            "{error:#}"
+        );
+        assert_eq!(shelf.fetched(), 2);
+    }
+
+    #[test]
     fn an_image_apple_no_longer_signs_gives_way_to_the_newest() {
         let temp = tempfile::tempdir().unwrap();
         let shelf = Shelf::new();
         let store = open(temp.path(), shelf.clone()).unwrap();
-        let old = store.obtain(0x8103, 20, false, |_, _| Ok(())).unwrap();
+        let old = store
+            .obtain(0x8103, 20, &Choice::Newest { latest: false }, |_, _| Ok(()))
+            .unwrap();
         assert_eq!(old.build_version, "23A340");
         shelf.release("iPad13,18", "26.1", "23B85");
         relist(&store);
         assert_eq!(store.offer(0x8103, 20).held, None);
         let old_path = old.path().to_owned();
-        let new = store.obtain(0x8103, 20, false, |_, _| Ok(())).unwrap();
+        let new = store
+            .obtain(0x8103, 20, &Choice::Newest { latest: false }, |_, _| Ok(()))
+            .unwrap();
         assert_eq!(new.build_version, "23B85");
         assert!(old.path().exists());
         drop(old);
         store
-            .obtain(0x8103, 20, false, |_, _| bail!("waited"))
+            .obtain(0x8103, 20, &Choice::Newest { latest: false }, |_, _| {
+                bail!("waited")
+            })
             .unwrap();
         assert!(!old_path.exists());
         assert_eq!(builds(&store), ["23B85"]);
@@ -2043,7 +2122,9 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let shelf = Shelf::new();
         let store = open(temp.path(), shelf.clone()).unwrap();
-        store.obtain(0x8103, 34, false, |_, _| Ok(())).unwrap();
+        store
+            .obtain(0x8103, 34, &Choice::Newest { latest: false }, |_, _| Ok(()))
+            .unwrap();
         shelf.offline.store(true, Ordering::SeqCst);
         relist(&store);
         let offer = store.offer(0x8103, 34);
@@ -2052,11 +2133,15 @@ mod tests {
         assert!(offer.problem.unwrap().contains("no route"));
         for latest in [false, true] {
             let image = store
-                .obtain(0x8103, 34, latest, |_, _| bail!("waited"))
+                .obtain(0x8103, 34, &Choice::Newest { latest }, |_, _| {
+                    bail!("waited")
+                })
                 .unwrap();
             assert_eq!(image.build_version, "25A354");
         }
-        let error = store.obtain(0x8103, 20, false, |_, _| Ok(())).unwrap_err();
+        let error = store
+            .obtain(0x8103, 20, &Choice::Newest { latest: false }, |_, _| Ok(()))
+            .unwrap_err();
         assert!(format!("{error:#}").contains("no route"), "{error:#}");
     }
 
@@ -2066,8 +2151,12 @@ mod tests {
         let shelf = Shelf::new();
         shelf.release("iPad13,18", "26.0", "25A354");
         let store = open(temp.path(), shelf.clone()).unwrap();
-        let mac = store.obtain(0x8103, 34, false, |_, _| Ok(())).unwrap();
-        let ipad = store.obtain(0x8103, 20, false, |_, _| Ok(())).unwrap();
+        let mac = store
+            .obtain(0x8103, 34, &Choice::Newest { latest: false }, |_, _| Ok(()))
+            .unwrap();
+        let ipad = store
+            .obtain(0x8103, 20, &Choice::Newest { latest: false }, |_, _| Ok(()))
+            .unwrap();
         assert_eq!(mac.build_version, ipad.build_version);
         assert_ne!(mac.path(), ipad.path());
         assert!(ipad.erases(0x8103, 20) && !mac.erases(0x8103, 20));
@@ -2080,7 +2169,9 @@ mod tests {
         assert!(!mac_path.exists() && ipad.path().exists());
         assert!(store.snapshot().images.is_empty());
         assert!(!matches!(
-            store.pick(0x8103, 20, false).unwrap(),
+            store
+                .pick(0x8103, 20, &Choice::Newest { latest: false })
+                .unwrap(),
             Pick::Held(_)
         ));
         drop(ipad);
@@ -2097,7 +2188,13 @@ mod tests {
         let asking: Vec<_> = [20, 21, 21]
             .map(|board| {
                 let store = store.clone();
-                thread::spawn(move || store.obtain(0x8103, board, false, |_, _| Ok(())).unwrap())
+                thread::spawn(move || {
+                    store
+                        .obtain(0x8103, board, &Choice::Newest { latest: false }, |_, _| {
+                            Ok(())
+                        })
+                        .unwrap()
+                })
             })
             .into();
         let images: Vec<_> = asking
@@ -2127,7 +2224,9 @@ mod tests {
         store.download("Macmini9,1", Some("25A354")).unwrap();
         until("the older image", || builds(&store) == ["25A354"]);
         let image = store
-            .obtain(0x8103, 34, false, |_, _| bail!("waited"))
+            .obtain(0x8103, 34, &Choice::Newest { latest: false }, |_, _| {
+                bail!("waited")
+            })
             .unwrap();
         assert_eq!(image.build_version, "25A354");
         store.download("Macmini9,1", Some("25A354")).unwrap();
@@ -2265,7 +2364,10 @@ mod tests {
             let shelf = Shelf::new();
             let (done, resume) = shelf.pause_before_return();
             let store = open(temp.path(), shelf.clone()).unwrap();
-            let Pick::Fetch(wanted) = store.pick(0x8103, 20, false).unwrap() else {
+            let Pick::Fetch(wanted) = store
+                .pick(0x8103, 20, &Choice::Newest { latest: false })
+                .unwrap()
+            else {
                 panic!("the store holds no image yet");
             };
             let first = store.queue(&wanted);
@@ -2304,7 +2406,10 @@ mod tests {
         let shelf = Shelf::new();
         let (done, resume) = shelf.pause_before_return();
         let store = open(temp.path(), shelf.clone()).unwrap();
-        let Pick::Fetch(wanted) = store.pick(0x8103, 20, false).unwrap() else {
+        let Pick::Fetch(wanted) = store
+            .pick(0x8103, 20, &Choice::Newest { latest: false })
+            .unwrap()
+        else {
             panic!("the store holds no image yet");
         };
         let old = store.queue(&wanted);
@@ -2325,7 +2430,9 @@ mod tests {
         let shelf = Shelf::new();
         *shelf.served_build.lock().unwrap() = Some("AnotherBuild".into());
         let store = open(temp.path(), shelf).unwrap();
-        let error = store.obtain(0x8103, 20, false, |_, _| Ok(())).unwrap_err();
+        let error = store
+            .obtain(0x8103, 20, &Choice::Newest { latest: false }, |_, _| Ok(()))
+            .unwrap_err();
         assert!(format!("{error:#}").contains("AnotherBuild"), "{error:#}");
         assert!(files(&temp.path().join("cache")).is_empty());
         drop(store);
@@ -2335,7 +2442,9 @@ mod tests {
             reopened.is_some()
         });
         let store = reopened.unwrap();
-        store.obtain(0x8103, 20, false, |_, _| Ok(())).unwrap();
+        store
+            .obtain(0x8103, 20, &Choice::Newest { latest: false }, |_, _| Ok(()))
+            .unwrap();
         assert_eq!(builds(&store), ["23A340"]);
     }
 
@@ -2345,15 +2454,23 @@ mod tests {
         let shelf = Shelf::new();
         *shelf.fail.lock().unwrap() = Some("no route".into());
         let store = open(temp.path(), shelf.clone()).unwrap();
-        let error = store.obtain(0x8103, 20, false, |_, _| Ok(())).unwrap_err();
+        let error = store
+            .obtain(0x8103, 20, &Choice::Newest { latest: false }, |_, _| Ok(()))
+            .unwrap_err();
         assert!(format!("{error:#}").contains("no route"), "{error:#}");
         let images = store.snapshot().images;
         assert!(!images[0].ready && images[0].error.as_deref() == Some("no route"));
         *shelf.fail.lock().unwrap() = None;
-        store.obtain(0x8103, 20, false, |_, _| Ok(())).unwrap();
+        store
+            .obtain(0x8103, 20, &Choice::Newest { latest: false }, |_, _| Ok(()))
+            .unwrap();
         assert_eq!(shelf.fetched(), 2);
         shelf.sign("Macmini9,1", &[]);
-        assert!(store.obtain(0x8103, 34, false, |_, _| Ok(())).is_err());
+        assert!(
+            store
+                .obtain(0x8103, 34, &Choice::Newest { latest: false }, |_, _| Ok(()))
+                .is_err()
+        );
         assert_eq!(shelf.fetched(), 2);
     }
 
@@ -2364,9 +2481,14 @@ mod tests {
         *shelf.fail.lock().unwrap() = Some("no route".into());
         let store = open(temp.path(), shelf.clone()).unwrap();
         let wanted: Vec<Wanted> = (0..2)
-            .map(|_| match store.pick(0x8103, 20, false).unwrap() {
-                Pick::Fetch(wanted) => wanted,
-                Pick::Held(_) => panic!("the store holds no image yet"),
+            .map(|_| {
+                match store
+                    .pick(0x8103, 20, &Choice::Newest { latest: false })
+                    .unwrap()
+                {
+                    Pick::Fetch(wanted) => wanted,
+                    Pick::Held(_) => panic!("the store holds no image yet"),
+                }
             })
             .collect();
         assert_eq!(wanted[0].id(), wanted[1].id());
@@ -2406,7 +2528,9 @@ mod tests {
             assert_eq!(store.offer(0x8103, 34).held.unwrap().build, "25J1a");
             assert_eq!(
                 store
-                    .obtain(0x8103, 34, false, |_, _| bail!("waited"))
+                    .obtain(0x8103, 34, &Choice::Newest { latest: false }, |_, _| bail!(
+                        "waited"
+                    ))
                     .unwrap()
                     .path(),
                 beta.path()
@@ -2416,7 +2540,7 @@ mod tests {
             assert!(store.offer(0x8103, 34).held.is_none());
             assert_eq!(
                 store
-                    .obtain(0x8103, 34, false, |_, _| Ok(()))
+                    .obtain(0x8103, 34, &Choice::Newest { latest: false }, |_, _| Ok(()))
                     .unwrap()
                     .build_version,
                 "25J10"
@@ -2438,10 +2562,14 @@ mod tests {
         assert!(import(&store, &local).is_err());
         assert!(added.path().starts_with(temp.path().join("store/cache")));
         let image = store
-            .obtain(0x8103, 34, false, |_, _| bail!("waited"))
+            .obtain(0x8103, 34, &Choice::Newest { latest: false }, |_, _| {
+                bail!("waited")
+            })
             .unwrap();
         assert_eq!(image.build_version, "24A1");
-        let newest = store.obtain(0x8103, 34, true, |_, _| Ok(())).unwrap();
+        let newest = store
+            .obtain(0x8103, 34, &Choice::Newest { latest: true }, |_, _| Ok(()))
+            .unwrap();
         assert_eq!(newest.build_version, "25A354");
         assert!(added.path().exists());
         let id = file_id(added.path());
@@ -2459,7 +2587,9 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let shelf = Shelf::new();
         let store = open(temp.path(), shelf.clone()).unwrap();
-        let image = store.obtain(0x8103, 34, false, |_, _| Ok(())).unwrap();
+        let image = store
+            .obtain(0x8103, 34, &Choice::Newest { latest: false }, |_, _| Ok(()))
+            .unwrap();
         let id = file_id(image.path()).to_owned();
         let path = image.path().to_owned();
         store.remove(&id).unwrap();
@@ -2470,11 +2600,15 @@ mod tests {
         assert!(path.is_file());
         assert_eq!(builds(&store), ["25A354"]);
         let lease = store
-            .obtain(0x8103, 34, false, |_, _| bail!("waited"))
+            .obtain(0x8103, 34, &Choice::Newest { latest: false }, |_, _| {
+                bail!("waited")
+            })
             .unwrap();
         store.remove(&id).unwrap();
         let again = store
-            .obtain(0x8103, 34, false, |_, _| bail!("waited"))
+            .obtain(0x8103, 34, &Choice::Newest { latest: false }, |_, _| {
+                bail!("waited")
+            })
             .unwrap();
         assert_eq!(again.path(), path);
         drop(lease);

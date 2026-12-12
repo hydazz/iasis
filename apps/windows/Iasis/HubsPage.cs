@@ -119,15 +119,15 @@ public sealed partial class HubsPage : SettingsPage
         if (!fresh.SequenceEqual(serials))
         {
             serials = fresh;
-            picker.ItemsSource = hubs.Select(state.Title).ToList();
+            picker.ItemsSource = hubs.Select(hub => hub.Title).ToList();
         }
         else
         {
             for (var index = 0; index < hubs.Count; index++)
             {
-                if (picker.Items[index] as string != state.Title(hubs[index]))
+                if (picker.Items[index] as string != hubs[index].Title)
                 {
-                    picker.ItemsSource = hubs.Select(state.Title).ToList();
+                    picker.ItemsSource = hubs.Select(hub => hub.Title).ToList();
                     break;
                 }
             }

@@ -176,7 +176,7 @@ public sealed partial class MainWindow : Window
         };
         if (chosen is not null)
         {
-            model.Perform(new RestoreRequest(confirmation.Ecids, chosen.Latest));
+            model.Perform(new RestoreRequest(confirmation.Devices(chosen.Latest), chosen.Latest));
         }
     }
 

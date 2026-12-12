@@ -33,10 +33,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         withObservationTracking {
             let state = browser.model.state
             _ = browser.model.updating
-            let status = MenuBarStatus(state)
-            if item.button?.image !== status.image {
-                item.button?.image = status.image
-                item.button?.setAccessibilityLabel(status.rawValue)
+            let overall = state?.overall ?? .offline
+            if item.button?.image !== overall.image {
+                item.button?.image = overall.image
+                item.button?.setAccessibilityLabel(overall.label)
             }
             if tracking {
                 refresh(state)
@@ -108,7 +108,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private func addHub(_ group: HubDevices) {
         let model = browser.model
         let serial = group.id
-        let header = NSMenuItem.sectionHeader(title: group.title)
+        let header = NSMenuItem.sectionHeader(title: group.hub.title)
         menu.insertItem(header, at: menu.index(of: downloadDivider))
         let message = NSMenuItem(title: "", action: #selector(updateFirmware), keyEquivalent: "")
         message.target = self
@@ -117,7 +117,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         var rows: [Int: DeviceMenu] = [:]
         updateHubs[serial] = { [menu, browser, showDevices] live, canChangeRows in
             if let live {
-                header.title = live.title
+                header.title = live.hub.title
             }
             let devices = live?.devices.filter(\.appearsInStatusMenu) ?? []
             if canChangeRows {
@@ -278,10 +278,10 @@ extension Device {
     }
 
     var appearsInStatusMenu: Bool {
-        isPresent || !port.enabled || run?.inProgress == true
+        isPresent || !port.enabled
     }
 
     var menuSubtitle: String? {
-        mark == .none ? note?.text : activity ?? note?.text
+        activity ?? note?.text
     }
 }

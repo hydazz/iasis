@@ -9,6 +9,15 @@ pub(crate) fn starting() -> Progress {
     }
 }
 
+/// restorekit names steps in lowercase, keeping acronyms such as NAND.
+pub(super) fn caption(name: &str) -> String {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
 pub(super) fn advance(
     progress: &mut Progress,
     elapsed: Duration,

@@ -3,72 +3,54 @@ using Iasis.Agent;
 
 namespace Iasis.Devices;
 
-/// The notification-area icon's state.
-public enum TrayStatus { Offline, Ready, Busy, Fault }
-
-public static class TrayStatuses
+public static class OverallTitles
 {
-    public static TrayStatus Of(AgentState? state)
+    /// The notification-area icon's tooltip.
+    public static string Description(this Overall overall) => overall switch
     {
-        if (state is null || state.Hubs.Count == 0)
-        {
-            return TrayStatus.Offline;
-        }
-        var ports = state.Hubs.SelectMany(hub => hub.Ports).ToList();
-        if (state.Hubs.Any(hub => hub.Notice is not null) || ports.Any(port => port.Light.Hue == Hue.Red))
-        {
-            return TrayStatus.Fault;
-        }
-        if (state.Images.Fetch is not null || ports.Any(port => port.Light.Pulse || port.Run?.InProgress() == true))
-        {
-            return TrayStatus.Busy;
-        }
-        return TrayStatus.Ready;
-    }
-
-    public static string Description(this TrayStatus status) => status switch
-    {
-        TrayStatus.Offline => "No hub connected",
-        TrayStatus.Ready => "Ready",
-        TrayStatus.Busy => "Busy",
+        Overall.Offline => "No hub connected",
+        Overall.Ready => "Ready",
+        Overall.Busy => "Busy",
         _ => "Needs attention",
     };
 }
 
 public static class JobResults
 {
-    private static OperationStep? CompletedInstallation(JobRecord job) =>
-        job.Run.Steps.FirstOrDefault() is { State: StepState.Complete, Kind: StepKind.Restore or StepKind.Revive } step ? step : null;
-
-    public static string Result(this JobRecord job)
+    public static string Title(this JobKind kind) => kind switch
     {
-        if (CompletedInstallation(job) is { } install)
-        {
-            return install.Kind == StepKind.Restore ? "Restored" : "Revived";
-        }
-        return job.Run.Activity()
-            ?? (job.Run.Steps.LastOrDefault(step => step.State != StepState.Skipped) ?? job.Run.Steps.FirstOrDefault())?.StateTitle()
-            ?? "—";
-    }
+        JobKind.Restore => "Restore",
+        JobKind.Revive => "Revive",
+        _ => "Advance Setup",
+    };
 
-    public static string? FollowUp(this JobRecord job)
+    /// How a job ended, such as "Restored" or "Erase Failed". A partial restore or revive still
+    /// installed its system, and the follow-up names what didn't finish.
+    public static string Title(this Outcome outcome, JobKind kind, OperationRun? run) => (outcome, kind) switch
     {
-        if (CompletedInstallation(job) is not { } install)
-        {
-            return null;
-        }
-        if (job.Run.Activity() is { } activity)
-        {
-            return activity;
-        }
-        if (job.Run.Steps.FirstOrDefault(step => step.State == StepState.OnDevice) is { } handoff)
-        {
-            return handoff.StateTitle();
-        }
-        return install.Erase?.Status == EraseStatus.Unconfirmed ? install.Erase.Title() : null;
-    }
+        (Outcome.Failed, _) when run?.Steps.FirstOrDefault()?.Erase?.Status == EraseStatus.Failed => "Erase Failed",
+        (Outcome.Succeeded, JobKind.AdvanceSetup) => "Set Up",
+        (Outcome.Partial, JobKind.AdvanceSetup) => "Setup Incomplete",
+        (Outcome.Succeeded or Outcome.Partial, JobKind.Restore) => "Restored",
+        (Outcome.Succeeded or Outcome.Partial, _) => "Revived",
+        (Outcome.Failed, _) => $"{kind.Title()} Failed",
+        _ => $"{kind.Title()} Outcome Unknown",
+    };
 
-    public static bool IsRestore(this JobRecord job) => job.Run.Steps.FirstOrDefault()?.Kind == StepKind.Restore;
+    /// The step that didn't finish after a partial job.
+    public static string? FollowUp(this Outcome outcome, OperationRun? run) => outcome switch
+    {
+        Outcome.Partial => run?.Steps.FirstOrDefault(step => step.State is not (StepState.Complete or StepState.Skipped))?.StateTitle(),
+        _ => null,
+    };
+
+    /// How the job ended, or the step under way.
+    public static string Result(this JobRecord job) =>
+        job.Outcome is { } outcome ? outcome.Title(job.Kind, job.Run)
+        : job.Run.Steps.FirstOrDefault(step => step.State is StepState.Active or StepState.Pending) is { } step ? step.Kind.Working(step.Progress?.Percent)
+        : "In Progress";
+
+    public static string? FollowUp(this JobRecord job) => job.Outcome?.FollowUp(job.Run);
 }
 
 public static class ImageTitles

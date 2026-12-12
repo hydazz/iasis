@@ -20,84 +20,104 @@ public sealed record Device(
     /// During a restart the agent retains the identity while the port is unoccupied.
     public bool IsPresent => Port.Enabled && (Port.Occupied || Port.Device is not null);
 
-    public string Name =>
-        !Port.Enabled ? "Off"
-        : Port.Device is { } device ? device
-        : !Port.Occupied ? "Empty"
-        : Port.Hint == Hint.Identifying ? "Identifying…"
-        : "Unknown Device";
+    public string Name => Port.Status switch
+    {
+        PortStatus.Off => "Off",
+        _ when Port.Device is { } device => device,
+        PortStatus.Empty => "Empty",
+        PortStatus.Identifying => "Identifying…",
+        _ => "Unknown Device",
+    };
 
     public static string ShortName(string name) => name.Split(" (")[0];
 
-    public DeviceKind? Kind => Port.Device is { } device ? DeviceKinds.Of(device) : null;
-
     public string? State => Port.Mode switch
     {
-        AppleMode.Dfu or AppleMode.KisDfu => "DFU",
-        AppleMode.PortDfu => "Port DFU",
-        AppleMode.Recovery => "Recovery",
-        AppleMode.Kis => "Debug USB",
-        AppleMode.Restore => "Restore",
-        AppleMode.Booted => "Booted",
+        DeviceMode.Dfu => "DFU",
+        DeviceMode.PortDfu => "Port DFU",
+        DeviceMode.Recovery => "Recovery",
+        DeviceMode.Restore => "Restore",
+        DeviceMode.Booted => "Booted",
         _ => null,
     };
+
+    /// The link, such as "USB 2 (480 Mb/s)", and Apple Debug USB when the host sees it too.
+    public string Usb
+    {
+        get
+        {
+            if (Port.Link?.Title(Port.LinkMbps) is not { } link)
+            {
+                return Port.DebugUsb ? "Debug USB" : "None";
+            }
+            return Port.DebugUsb ? $"{link} · Debug USB" : link;
+        }
+    }
 
     /// Matches the hexadecimal ECID shown in Apple Configurator.
     public string? Ecid => Port.Ecid is { } hex && ulong.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var value)
         ? "0x" + value.ToString("X", CultureInfo.InvariantCulture)
         : null;
 
-    public Note? Note
+    /// What the row says after the name. An idle device names its Apple mode, unless it's booted.
+    public Note? Note => Port.Status switch
     {
-        get
-        {
-            if (Attention is { } attention)
-            {
-                return attention;
-            }
-            if (Port.Hint is not null || Run?.InProgress() == true || Port.Mode == AppleMode.Booted || State is not { } state)
-            {
-                return null;
-            }
-            return new Note(state);
-        }
-    }
+        PortStatus.Off or PortStatus.Empty or PortStatus.Identifying or PortStatus.Working => null,
+        PortStatus.Finished(var kind, var outcome) => new Note(outcome.Title(kind, Run), outcome.FollowUp(Run)),
+        PortStatus.Dfu or PortStatus.Recovery or PortStatus.Idle =>
+            Attention ?? (Port.Mode == DeviceMode.Booted || State is not { } state ? null : new Note(state)),
+        _ => Attention,
+    };
 
-    public Note? Attention =>
-        Port.Fault is { } fault ? new Note(fault, Alert: true)
-        : Port.Hint is { } hint && Note.For(hint, Run) is { } note ? note
-        : Port.Usb == Usb.InterfaceUnavailable ? Note.WaitingForDriver
-        : null;
-
-    public Mark Mark
+    /// What the inspector calls out. It shows a fault even on a port that's off.
+    public Note? Attention => Port.Fault is { } fault ? new Note(fault, Alert: true) : Port.Status switch
     {
-        get
+        PortStatus.WaitingForImage => new("Waiting for Image", "Installation starts when the image finishes downloading."),
+        PortStatus.Restarting => new("Restarting"),
+        PortStatus.EnteringDfu => new("Entering DFU"),
+        PortStatus.DfuUnconfirmed => new(
+            "DFU Not Confirmed",
+            "The host hasn't detected the device in DFU. Check the data cable and DFU port, or put the device in DFU manually."),
+        PortStatus.ContinueOnDevice => new("Continue on Device", Run?.Steps.FirstOrDefault(step => step.State == StepState.OnDevice)?.Error),
+        PortStatus.WaitingForPower => new(
+            "Waiting for Power",
+            "Disconnect some devices or give the hub more power. If a supply is already connected, use one with a higher power rating."),
+        PortStatus.NotDfuPort => new("Not the DFU Port", "Connect the cable to the Mac's DFU port to enter DFU or restore."),
+        PortStatus.WaitingForUsb => new(Port.Kind switch
         {
-            if (Run is { } run)
-            {
-                return run.Mark(waitingForImage: Port.Awaiting is not null);
-            }
-            return Port.Job?.Phase switch
-            {
-                RestorePhase.Preparing or RestorePhase.Running => Mark.Progress(null),
-                RestorePhase.Failed => Mark.Failed,
-                RestorePhase.Unconfirmed => Mark.Unconfirmed,
-                _ => Mark.None,
-            };
-        }
-    }
+            { } kind when kind.IsMac() => "Wake or Unlock the Mac",
+            DeviceKind.IPhone or DeviceKind.IPad or DeviceKind.IPod => "Unlock to Identify Device",
+            _ => "Waiting for USB",
+        }),
+        _ when Port.Usb == Agent.Usb.InterfaceUnavailable => Note.WaitingForDriver,
+        _ => null,
+    };
 
-    public string? Activity => Run?.Activity() ?? (Port.Job is { } job ? job.Phase.Title(job.Operation) : null);
+    public Mark Mark => Port.Status switch
+    {
+        PortStatus.Working(_, var percent, _) => Mark.Progress(percent / 100.0),
+        PortStatus.WaitingForImage or PortStatus.Restarting or PortStatus.EnteringDfu => Mark.Progress(null),
+        PortStatus.Finished(_, Outcome.Failed) => Mark.Failed,
+        PortStatus.Finished(_, Outcome.Unconfirmed) => Mark.Unconfirmed,
+        _ => Mark.None,
+    };
+
+    /// What the mark stands for: the step under way, such as "Restoring 43%", or the result it flags.
+    public string? Activity => Port.Status switch
+    {
+        PortStatus.Working(var step, var percent, _) => step.Working(percent),
+        _ => Mark == Mark.None ? null : Note?.Text,
+    };
 
     public Target Target => new(Port.Number, Port.Generation, Port.Ecid);
 
     /// Without USB, the agent names only Apple devices.
     public bool IsApple =>
-        Port.Usb == Usb.Apple || Port.Ecid is not null || Port.Model is not null || (Port.Usb == Usb.Absent && Port.Device is not null);
+        Port.Usb == Agent.Usb.Apple || Port.Ecid is not null || Port.Model is not null || (Port.Usb == Agent.Usb.Absent && Port.Device is not null);
 
-    public bool AppearsInTrayMenu => IsPresent || !Port.Enabled || Run?.InProgress() == true;
+    public bool AppearsInTrayMenu => IsPresent || Port.Status is PortStatus.Off or PortStatus.Working;
 
-    public string? TraySubtitle => Mark == Mark.None ? Note?.Text : Activity ?? Note?.Text;
+    public string? TraySubtitle => Activity ?? Note?.Text;
 
     /// The same attachment as this one, if it is still there. An ECID survives a restart; until
     /// it is known, only the same hub session and port generation match.
@@ -121,24 +141,6 @@ public sealed record Note(string Text, string? Detail = null, bool Alert = false
     public static Note WaitingForDriver { get; } = new(
         "Waiting for USB Driver",
         "Windows found this device but hasn't loaded its USB driver. If it stays unavailable, install Apple's USB drivers from Windows Update.");
-
-    public static Note? For(Hint hint, OperationRun? run) => hint switch
-    {
-        Hint.Identifying => null,
-        Hint.Restarting => new("Restarting"),
-        Hint.EnteringDfu => new("Entering DFU"),
-        Hint.DfuNotConfirmed => new(
-            "DFU Not Confirmed",
-            "The host hasn't detected the device in DFU. Check the data cable and DFU port, or put the device in DFU manually."),
-        Hint.WaitingForImage => new("Waiting for Image", "Installation starts when the image finishes downloading."),
-        Hint.ContinueOnDevice => new("Continue on Device", run?.Steps.FirstOrDefault(step => step.State == StepState.OnDevice)?.Error),
-        Hint.WaitingForPower => new(
-            "Waiting for Power",
-            "Disconnect some devices or give the hub more power. If a supply is already connected, use one with a higher power rating."),
-        Hint.Unlock => new("Unlock to Identify Device"),
-        Hint.NotDfuPort => new("Not the DFU Port", "Connect the cable to the Mac's DFU port to enter DFU or restore."),
-        _ => null,
-    };
 }
 
 /// The one mark at the end of a row.
@@ -153,48 +155,18 @@ public sealed record Mark(MarkKind Kind, double? Fraction = null)
 
 public enum MarkKind { None, Progress, Failed, Unconfirmed }
 
-public static class RestorePhaseTitles
-{
-    public static string? Title(this RestorePhase phase, Operation operation) => phase switch
-    {
-        RestorePhase.Preparing => "Preparing",
-        RestorePhase.Running => operation.Running(),
-        RestorePhase.Failed => $"{operation.Title()} Failed",
-        RestorePhase.Unconfirmed => $"{operation.Title()} Outcome Unknown",
-        _ => null,
-    };
-
-    public static string Title(this Operation operation) => operation == Operation.Restore ? "Restore" : "Revive";
-
-    public static string Running(this Operation operation) => operation == Operation.Restore ? "Restoring" : "Reviving";
-}
-
-public sealed record HubDevices(Hub Hub, string Title, List<Device> Devices);
+public sealed record HubDevices(Hub Hub, List<Device> Devices);
 
 public static class StateDevices
 {
-    public static string Title(this AgentState state, Hub hub)
-    {
-        var matches = state.Hubs.Where(other => string.Equals(other.DisplayName, hub.DisplayName, StringComparison.OrdinalIgnoreCase)).ToList();
-        if (matches.Count <= 1)
-        {
-            return hub.DisplayName;
-        }
-        var suffix = hub.Serial.Length > 4 ? hub.Serial[^4..] : hub.Serial;
-        var unique = !matches.Any(other => other.Serial != hub.Serial && other.Serial.EndsWith(suffix, StringComparison.Ordinal));
-        return $"{hub.DisplayName} · {(unique ? suffix : hub.Serial)}";
-    }
-
-    public static List<HubDevices> HubDevices(this AgentState state) => state.Hubs.Select(hub =>
-    {
-        var title = state.Title(hub);
-        return new HubDevices(hub, title, hub.Ports.Select(port => new Device(
-            title,
+    public static List<HubDevices> HubDevices(this AgentState state) => state.Hubs.Select(hub => new HubDevices(
+        hub,
+        hub.Ports.Select(port => new Device(
+            hub.Title,
             hub.Serial,
             hub.Session,
             port,
-            state.Missing.FirstOrDefault(missing => missing.Id == port.Needs))).ToList());
-    }).ToList();
+            state.Missing.FirstOrDefault(missing => missing.Id == port.Needs))).ToList())).ToList();
 
     public static List<Device> Devices(this AgentState state) => state.HubDevices().SelectMany(hub => hub.Devices).ToList();
 
@@ -228,7 +200,7 @@ public static class StateDevices
     {
         var warnings = state.Hubs
             .Where(hub => hub.RestorePowerWarning is not null && selections.Any(selection => selection.Hub == hub.Serial))
-            .Select(hub => state.Hubs.Count > 1 ? $"{state.Title(hub)}\n{hub.RestorePowerWarning}" : hub.RestorePowerWarning!)
+            .Select(hub => state.Hubs.Count > 1 ? $"{hub.Title}\n{hub.RestorePowerWarning}" : hub.RestorePowerWarning!)
             .ToList();
         return warnings.Count == 0 ? null : string.Join("\n\n", warnings);
     }
@@ -263,7 +235,7 @@ public sealed class DeviceActions
                 Restart = new RebootRequest(hubs);
             }
         }
-        var entering = devices.Where(device => device.Port.Mode is not (AppleMode.Dfu or AppleMode.KisDfu)).ToList();
+        var entering = devices.Where(device => device.Port.Mode != DeviceMode.Dfu).ToList();
         if (entering.Count > 0 && entering.All(device => device.Port.Dfu) && entering.Selections() is { } dfu)
         {
             Dfu = new DfuRequest(dfu);
@@ -283,7 +255,9 @@ public sealed record RestoreChoice(string Title, bool Latest);
 
 public sealed record RestoreConfirmation(List<Planned> Planned)
 {
-    public List<string> Ecids => Planned.Select(planned => planned.Ecid).ToList();
+    /// Each device with the release the choice gives it, so the agent installs what was offered.
+    public List<Confirmed> Devices(bool latest) =>
+        Planned.Select(planned => new Confirmed(planned.Ecid, planned.Offer?.Chosen(latest)?.Build)).ToList();
 
     /// Names the model only when one device is planned.
     public string Title => $"Restore {Planned switch
@@ -296,24 +270,9 @@ public sealed record RestoreConfirmation(List<Planned> Planned)
     public string Message => "This erases all data and can't be undone.";
 
     public List<RestoreChoice> Choices =>
-        Planned.Any(planned => planned.Offer?.Newer() is not null)
+        Planned.Any(planned => planned.Offer?.Newer == true)
             ? [new("Restore with Latest Signed Releases", true), new("Prefer Local Images and Restore", false)]
             : [new("Restore", false)];
-}
-
-public static class Offers
-{
-    /// The latest signed release, when it is newer than the image the store holds.
-    public static Release? Newer(this Offer offer)
-    {
-        if (offer.Held is not { } held || offer.Latest is not { } latest)
-        {
-            return null;
-        }
-        var version = Numeric.Compare(held.Version, latest.Version);
-        var older = version == 0 ? Numeric.Compare(held.Build, latest.Build) < 0 : version < 0;
-        return older ? latest : null;
-    }
 }
 
 /// Compares strings as Finder does, with digit runs as numbers.
@@ -366,7 +325,7 @@ public static class PowerReadings
         var volts = Scaled(power.Millivolts, 1000);
         var current = power.Milliamps is > 0 and < 1000 ? $"{power.Milliamps} mA" : $"{Scaled(power.Milliamps, 1000)} A";
         var watts = Scaled((long)power.Millivolts * power.Milliamps, 1_000_000);
-        return $"{(power.Source == PowerSource.Pd ? "" : "USB ")}{volts} V {current} ({watts} W)";
+        return $"{(power.Agreement == PowerAgreement.Pd ? "" : "USB-C ")}{volts} V {current} ({watts} W)";
     }
 
     public static int WholeWatts(uint milliwatts) => (int)((milliwatts + 500) / 1000);
@@ -375,30 +334,31 @@ public static class PowerReadings
         ((decimal)value / divisor).ToString("0.######", CultureInfo.CurrentCulture);
 }
 
-public enum DeviceKind { Tablet, Phone, Laptop, MacMini, MacStudio, MacPro, Desktop, HomePodMini, HomePod, AppleTv, Watch, Vision, Unknown }
-
 public static class DeviceKinds
 {
+    /// The agent sends the kind of each device, but catalog models carry only a name. These
+    /// prefixes follow the agent's.
     private static readonly (string Prefix, DeviceKind Kind)[] Prefixes =
     [
-        ("ipad", DeviceKind.Tablet),
-        ("iphone", DeviceKind.Phone),
-        ("macbook", DeviceKind.Laptop),
+        ("macbook", DeviceKind.MacBook),
         ("mac mini", DeviceKind.MacMini),
         ("mac studio", DeviceKind.MacStudio),
         ("mac pro", DeviceKind.MacPro),
-        ("imac", DeviceKind.Desktop),
-        ("mac", DeviceKind.Desktop),
+        ("imac", DeviceKind.IMac),
+        ("mac", DeviceKind.Mac),
+        ("ipad", DeviceKind.IPad),
+        ("iphone", DeviceKind.IPhone),
+        ("ipod", DeviceKind.IPod),
         ("homepod mini", DeviceKind.HomePodMini),
         ("homepod", DeviceKind.HomePod),
         ("audioaccessory", DeviceKind.HomePod),
         ("apple tv", DeviceKind.AppleTv),
         ("appletv", DeviceKind.AppleTv),
-        ("apple watch", DeviceKind.Watch),
-        ("apple vision", DeviceKind.Vision),
+        ("apple watch", DeviceKind.AppleWatch),
+        ("apple vision", DeviceKind.AppleVision),
     ];
 
-    public static DeviceKind Of(string name)
+    public static DeviceKind? Of(string name)
     {
         var lower = name.ToLowerInvariant();
         foreach (var (prefix, kind) in Prefixes)
@@ -408,18 +368,21 @@ public static class DeviceKinds
                 return kind;
             }
         }
-        return DeviceKind.Unknown;
+        return null;
     }
+
+    public static bool IsMac(this DeviceKind kind) =>
+        kind is DeviceKind.Mac or DeviceKind.MacBook or DeviceKind.MacMini or DeviceKind.MacStudio or DeviceKind.MacPro or DeviceKind.IMac;
 
     /// Null for an archive whose system Iasis doesn't recognise.
     public static DeviceKind? OfSystem(string os) => os switch
     {
-        "macOS" => DeviceKind.Laptop,
-        "iPadOS" => DeviceKind.Tablet,
-        "iOS" => DeviceKind.Phone,
+        "macOS" => DeviceKind.MacBook,
+        "iPadOS" => DeviceKind.IPad,
+        "iOS" => DeviceKind.IPhone,
         "tvOS" => DeviceKind.AppleTv,
-        "watchOS" => DeviceKind.Watch,
-        "visionOS" => DeviceKind.Vision,
+        "watchOS" => DeviceKind.AppleWatch,
+        "visionOS" => DeviceKind.AppleVision,
         "HomePod Software" => DeviceKind.HomePod,
         _ => null,
     };

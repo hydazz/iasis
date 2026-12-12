@@ -274,6 +274,17 @@ impl PortDevices {
         self.target_index().map(|index| &mut self.devices[index])
     }
 
+    /// Apple Debug USB on the port's USB 2 pair, whatever else the port carries.
+    pub fn debug_usb(&self) -> bool {
+        self.debug_index().is_some()
+    }
+
+    fn debug_index(&self) -> Option<usize> {
+        self.devices.iter().position(|device| {
+            device.topology == self.usb2 && (device.vendor_id, device.product_id) == DEBUG_USB
+        })
+    }
+
     fn target_index(&self) -> Option<usize> {
         let direct = |device: &UsbDevice| {
             device.topology == self.usb2
@@ -282,9 +293,7 @@ impl PortDevices {
         if let [device] = self.devices.as_slice() {
             return direct(device).then_some(0);
         }
-        let debug = self.devices.iter().position(|device| {
-            device.topology == self.usb2 && (device.vendor_id, device.product_id) == DEBUG_USB
-        })?;
+        let debug = self.debug_index()?;
         let tunnel = &self.devices[debug].topology;
         let mut serial = None;
         let mut target = None;

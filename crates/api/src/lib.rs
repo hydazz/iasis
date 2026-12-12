@@ -2,7 +2,7 @@
 //! line.
 
 use chrono::{DateTime, Utc};
-pub use iasis_protocol::{AppleMode, Hue, Light, Port, RestorePhase, Status};
+pub use iasis_protocol::{AppleMode, Hue, Light, Port, Status};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -15,11 +15,12 @@ pub enum Request {
     Plan {
         hubs: Vec<Selection>,
     },
-    /// Erase the selected devices. The client must confirm the selection first. Set `latest`
-    /// to prefer a new download over an older signed image. `options` overrides the restore
-    /// settings for this request only.
+    /// Erase the planned devices. The client must confirm them first, with the release each
+    /// will get. `options` overrides the restore settings for this request only.
     Restore {
-        ecids: Vec<String>,
+        devices: Vec<Confirmed>,
+        /// For a device without a confirmed build, prefer a new download over an older signed
+        /// image.
         latest: bool,
         #[serde(default, skip_serializing_if = "RestoreOptions::is_empty")]
         options: RestoreOptions,
@@ -44,13 +45,13 @@ pub enum Request {
     },
     Power {
         hub: String,
-        port: u8,
+        port: Port,
         on: bool,
     },
     /// Map Apple Debug USB to the primary USB 2 pair when enabled.
     DebugUsb {
         hub: String,
-        port: u8,
+        port: Port,
         on: bool,
     },
     Rename {
@@ -178,11 +179,21 @@ mod ecid {
     }
 }
 
+/// A device the operator confirmed for erasure.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Confirmed {
+    pub ecid: String,
+    /// The build its confirmation showed, installed from the store or downloaded. Absent when
+    /// the plan had no offer for the device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Planned {
     pub ecid: String,
     pub hub: String,
-    pub port: u8,
+    pub port: Port,
     /// The model's catalog name, such as `MacBook Air (13-inch, M5)`. Absent when the catalog
     /// doesn't list the model.
     pub device: Option<String>,
@@ -198,6 +209,8 @@ pub struct Offer {
     pub held: Option<Release>,
     /// Catalog error, if signing status is unavailable.
     pub problem: Option<String>,
+    /// `latest` isn't `held`, so preferring the latest downloads it.
+    pub newer: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -228,18 +241,61 @@ pub struct State {
     pub restore_settings: RestoreSettings,
     pub supervision: Supervision,
     pub missing: Vec<Prerequisite>,
+    pub overall: Overall,
 }
 
-/// One operation retained by the running agent, including after its device disconnects.
+/// The host's state at a glance, as a menu bar or tray icon shows it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Overall {
+    /// No hub is connected.
+    #[default]
+    Offline,
+    Ready,
+    /// A job or image download is under way.
+    Busy,
+    /// A hub notice, port fault or failed job needs attention.
+    Attention,
+}
+
+/// One operation retained by the running agent, including after its device disconnects. IDs
+/// aren't reused, but the agent forgets its jobs when it stops.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JobRecord {
     pub id: u64,
+    pub kind: JobKind,
     pub hub: String,
     pub port: Port,
     /// Display name and hardware serial of the device identified by this run.
     pub device: Option<String>,
     pub serial: Option<String>,
+    pub device_kind: Option<DeviceKind>,
+    pub started_at: DateTime<Utc>,
+    pub finished_at: Option<DateTime<Utc>>,
+    /// The whole job's result once it has finished. Each step keeps its own.
+    pub outcome: Option<Outcome>,
     pub run: OperationRun,
+}
+
+/// What a job was asked to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobKind {
+    Restore,
+    Revive,
+    AdvanceSetup,
+}
+
+/// A finished job's result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    Succeeded,
+    /// The first step succeeded, and a later one failed or was handed over to the device.
+    Partial,
+    Failed,
+    /// The device left before it reported a result.
+    Unconfirmed,
 }
 
 /// Host defaults for restore and setup.
@@ -331,6 +387,9 @@ pub struct HubView {
     pub serial: String,
     /// Empty for an unnamed hub.
     pub name: String,
+    /// The name to show: `name`, or `Iasis` for an unnamed hub, with enough of the serial to
+    /// tell apart connected hubs that share it.
+    pub title: String,
     pub session: Option<u32>,
     /// Empty when the agent cannot read the firmware version.
     pub firmware: String,
@@ -358,6 +417,7 @@ impl HubView {
         Self {
             serial,
             name: String::new(),
+            title: String::new(),
             session: None,
             firmware: String::new(),
             update: None,
@@ -397,11 +457,16 @@ pub struct Pool {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PortView {
-    pub number: u8,
+    pub number: Port,
     pub generation: u32,
+    pub enabled: bool,
     pub occupied: bool,
+    /// One summary of the port for lists and icons. The fields below stay the record of their
+    /// own facts, since several can hold at once.
+    pub status: PortStatus,
     /// Device identity persists through restarts initiated by Iasis.
     pub device: Option<String>,
+    pub kind: Option<DeviceKind>,
     /// The model identifier, such as `Mac17,3`.
     pub model: Option<String>,
     /// Hardware serial reported in recovery, by a booted Mac, or by a paired iPhone or iPad.
@@ -411,14 +476,15 @@ pub struct PortView {
     /// ECID as a 16-digit hex string.
     pub ecid: Option<String>,
     pub usb: Option<Usb>,
-    /// Present only for an Apple USB device.
-    pub mode: Option<AppleMode>,
+    /// The Apple device's mode, when it shows one on USB.
+    pub mode: Option<DeviceMode>,
     pub light: Light,
-    /// What the port is doing, or the next step it needs.
-    pub hint: Option<Hint>,
     pub link: Option<UsbLink>,
     /// The link's signalling rate in Mb/s, when the host enumerated the device on it.
     pub link_mbps: Option<u16>,
+    /// The host sees Apple Debug USB on this port. It can sit beside a direct link, so it
+    /// doesn't say how `link` is carried.
+    pub debug_usb: bool,
     pub power: Option<PortPower>,
     pub allocated_mw: u32,
     /// Fault text shared with the hub screen.
@@ -431,8 +497,8 @@ pub struct PortView {
     pub reboot: bool,
     /// Enables both restore and revive.
     pub restore: bool,
-    pub enabled: bool,
-    pub job: Option<Job>,
+    /// The job whose steps `run` shows.
+    pub job: Option<u64>,
     /// Image ID for a restore waiting on a download. Match it to [`Images::fetch`].
     pub awaiting: Option<String>,
     /// Steps for the current device, retained until it returns from restart or its failure
@@ -443,20 +509,97 @@ pub struct PortView {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Hint {
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum PortStatus {
+    /// The port is switched off.
+    Off,
+    /// `fault` says what.
+    Fault,
+    /// A restore waits for the image `awaiting` names.
+    WaitingForImage,
+    Working {
+        step: StepKind,
+        percent: Option<u8>,
+        finish_at: Option<DateTime<Utc>>,
+    },
     Restarting,
     EnteringDfu,
-    /// The hub sent DFU but the host has not observed entry.
-    DfuNotConfirmed,
-    WaitingForImage,
+    /// The hub signalled DFU, but the host hasn't seen the device enter it.
+    DfuUnconfirmed,
+    /// A step handed over to someone at the device. The step's `error` says what to do.
     ContinueOnDevice,
+    /// The port's job has ended. `job` and `run` hold the details.
+    Finished {
+        kind: JobKind,
+        outcome: Outcome,
+    },
+    /// Nothing is attached.
+    Empty,
+    /// The hub needs more power before it can supply the device.
     WaitingForPower,
-    /// USB data access needs approval on the device.
-    Unlock,
-    /// The Mac reports that this connector lacks DFU USB.
+    /// The Mac reports that this connector can't take it into DFU.
     NotDfuPort,
+    /// The host is still identifying a new attachment.
     Identifying,
+    /// An Apple device answers the hub but shows nothing on USB. A Mac may be asleep; an
+    /// iPhone or iPad may need unlocking.
+    WaitingForUsb,
+    /// An idle device in DFU.
+    Dfu,
+    /// An idle device in recovery.
+    Recovery,
+    /// A device or charger is attached and nothing is pending.
+    Idle,
+}
+
+/// An Apple device's mode, as a port shows it. Debug USB isn't one: see
+/// [`PortView::debug_usb`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceMode {
+    Dfu,
+    /// Waiting to switch from Port DFU to DFU.
+    PortDfu,
+    Recovery,
+    Restore,
+    Booted,
+}
+
+/// The kind of Apple device, from its name or what it reports to the hub.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceKind {
+    /// A Mac whose form isn't known.
+    Mac,
+    #[serde(rename = "macbook")]
+    MacBook,
+    MacMini,
+    MacStudio,
+    MacPro,
+    #[serde(rename = "imac")]
+    IMac,
+    #[serde(rename = "ipad")]
+    IPad,
+    #[serde(rename = "iphone")]
+    IPhone,
+    #[serde(rename = "ipod")]
+    IPod,
+    #[serde(rename = "homepod")]
+    HomePod,
+    #[serde(rename = "homepod_mini")]
+    HomePodMini,
+    AppleTv,
+    AppleWatch,
+    AppleVision,
+}
+
+impl DeviceKind {
+    pub fn is_mac(self) -> bool {
+        matches!(
+            self,
+            Self::Mac | Self::MacBook | Self::MacMini | Self::MacStudio | Self::MacPro | Self::IMac
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -479,25 +622,21 @@ pub enum UsbLink {
     Usb3,
 }
 
-/// PD contract, or what the device can draw without one. Actual draw is unknown.
+/// The power agreement with the attached device. Iasis doesn't measure what the device draws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PortPower {
-    pub source: PowerSource,
+    pub agreement: PowerAgreement,
     pub millivolts: u16,
     pub milliamps: u16,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum PowerSource {
+pub enum PowerAgreement {
+    /// A negotiated USB Power Delivery contract.
     Pd,
-    Usb,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Job {
-    pub operation: Operation,
-    pub phase: RestorePhase,
+    /// The current the port advertises at 5 V to a device without a contract.
+    TypeC,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -520,35 +659,6 @@ impl std::fmt::Display for Operation {
 pub struct Progress {
     pub name: String,
     pub percent: u8,
-}
-
-impl PortView {
-    /// When the port's restore or revive should finish. `Some(None)` means one is under way
-    /// without an estimate.
-    pub fn restore_finish(&self) -> Option<Option<DateTime<Utc>>> {
-        if let Some(step) = self.run.as_ref().and_then(OperationRun::active_restore) {
-            Some(
-                step.estimated_completion_at
-                    .filter(|_| self.awaiting.is_none()),
-            )
-        } else if self.run.is_none()
-            && self.job.is_some_and(|job| {
-                matches!(job.phase, RestorePhase::Preparing | RestorePhase::Running)
-            })
-        {
-            Some(None)
-        } else {
-            None
-        }
-    }
-}
-
-/// Time remaining until the last selected restore or revive finishes.
-pub fn selected_restore_remaining_secs<'a>(
-    ports: impl IntoIterator<Item = &'a PortView>,
-    now: DateTime<Utc>,
-) -> Option<u32> {
-    restore_remaining_secs(ports.into_iter().filter_map(PortView::restore_finish), now)
 }
 
 /// Returns `None` unless every active job has a future estimate.
@@ -719,9 +829,30 @@ impl OperationRun {
     }
 
     pub fn succeeded(&self) -> bool {
-        self.steps.iter().all(|step| {
-            matches!(step.state, StepState::Complete | StepState::Skipped)
-                && !matches!(step.erase, Some(EraseVerdict::Failed { .. }))
+        self.outcome() == Some(Outcome::Succeeded)
+    }
+
+    /// The run's result once every step has finished. The first step decides whether the run
+    /// failed; later steps can only make a success partial.
+    pub fn outcome(&self) -> Option<Outcome> {
+        let (first, later) = self.steps.split_first()?;
+        if !self.finished() {
+            return None;
+        }
+        if matches!(first.erase, Some(EraseVerdict::Failed { .. })) {
+            return Some(Outcome::Failed);
+        }
+        let done =
+            |step: &OperationStep| matches!(step.state, StepState::Complete | StepState::Skipped);
+        Some(match first.state {
+            StepState::Unconfirmed => Outcome::Unconfirmed,
+            StepState::Complete | StepState::Skipped if later.iter().all(done) => {
+                Outcome::Succeeded
+            }
+            StepState::Complete | StepState::Skipped | StepState::OnDevice => Outcome::Partial,
+            StepState::Failed | StepState::NotStarted | StepState::Pending | StepState::Active => {
+                Outcome::Failed
+            }
         })
     }
 }
@@ -770,7 +901,7 @@ pub struct Sharing {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SharingPort {
     pub hub: String,
-    pub port: u8,
+    pub port: Port,
     /// The port's gateway is running.
     pub active: bool,
     pub problem: Option<String>,
@@ -783,6 +914,8 @@ pub struct Supervision {
     pub name: Option<String>,
     /// Base64-encoded DER certificate for the enrollment profile.
     pub certificate: Option<String>,
+    /// The certificate's SHA-256 digest in colon-separated hex.
+    pub fingerprint: Option<String>,
     pub problem: Option<String>,
 }
 
@@ -793,12 +926,14 @@ pub struct Diagnostics {
     /// The hub's USB 2 hub function.
     pub hub: Topology,
     pub upstream_mbps: Option<u16>,
+    /// Why the host can't match USB devices to ports, if it can't.
+    pub unmapped: Option<String>,
     pub ports: Vec<PortUsb>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PortUsb {
-    pub number: u8,
+    pub number: Port,
     pub usb2: Topology,
     pub superspeed: Companion,
     /// USB enumeration can be empty even with a device physically attached.

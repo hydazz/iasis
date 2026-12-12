@@ -1,0 +1,146 @@
+//! This computer's settings, and its supervision identity.
+
+use std::{io::Write, path::Path};
+
+use anyhow::{Context, Result, bail};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use console::Term;
+use iasis::agent::Client;
+use iasis_api::{Reply, Request, RestoreOptions, State, Supervision};
+use serde::Serialize;
+use zeroize::{Zeroize, Zeroizing};
+
+use crate::{
+    cli::{self, SupervisionCommand},
+    output::{self, Details},
+    words,
+};
+
+/// The settings `iasis settings --json` prints.
+#[derive(Serialize)]
+struct Shown<'a> {
+    sharing: Option<&'a iasis_api::Sharing>,
+    restore_settings: &'a iasis_api::RestoreSettings,
+}
+
+pub fn run(client: &mut Client, args: cli::Settings) -> Result<()> {
+    if let Some(sharing) = args.sharing {
+        client.request(&Request::Sharing {
+            enabled: sharing.on(),
+        })?;
+    }
+    let restore = RestoreOptions::from(args.restore);
+    if !restore.is_empty() {
+        client.request(&Request::RestoreSettings(restore))?;
+    }
+    let state = client.state()?;
+    if args.json {
+        return output::json(&Shown {
+            sharing: state.sharing.as_ref(),
+            restore_settings: &state.restore_settings,
+        });
+    }
+    print!("{}", view(&state));
+    Ok(())
+}
+
+/// Each line is named for the option that changes it.
+pub fn view(state: &State) -> String {
+    let mut details = Details::default();
+    if let Some(sharing) = &state.sharing {
+        let value = match (&sharing.problem, sharing.enabled, sharing.ready) {
+            (_, false, _) => "off".to_owned(),
+            (Some(problem), true, _) => format!("on, not working: {problem}"),
+            (None, true, true) => "on".into(),
+            (None, true, false) => "on, starting".into(),
+        };
+        details.add("sharing", value);
+    }
+    let settings = &state.restore_settings;
+    details.add("shutdown-macs", words::switch(settings.shutdown_macs));
+    details.add("advance-setup", words::switch(settings.advance_setup));
+    details.add("language", settings.setup.region.language.clone());
+    details.add("locale", settings.setup.region.locale.clone());
+    details.add("enroll", words::switch(settings.setup.enroll));
+    details.render(0)
+}
+
+pub fn supervision(client: &mut Client, command: Option<SupervisionCommand>) -> Result<()> {
+    match &command {
+        Some(SupervisionCommand::Create) => client.request(&Request::CreateSupervision)?,
+        Some(SupervisionCommand::Import { file }) => {
+            let archive = std::fs::read(file).with_context(|| file.display().to_string())?;
+            let mut request = Request::ImportSupervision {
+                pkcs12: STANDARD.encode(archive),
+                password: password("Password: ")?.to_string(),
+            };
+            let imported = client.request(&request);
+            if let Request::ImportSupervision { password, .. } = &mut request {
+                password.zeroize();
+            }
+            imported?;
+        }
+        Some(SupervisionCommand::Export { file }) => {
+            let password = password("Password: ")?;
+            if *password != *self::password("Confirm password: ")? {
+                bail!("The passwords don't match");
+            }
+            let mut request = Request::ExportSupervision {
+                password: password.to_string(),
+            };
+            let reply = client.ask(&request);
+            if let Request::ExportSupervision { password } = &mut request {
+                password.zeroize();
+            }
+            let archive = match reply? {
+                Reply::Supervision(archive) => Zeroizing::new(STANDARD.decode(archive)?),
+                Reply::Error(error) => bail!(error),
+                _ => bail!("The agent sent no identity"),
+            };
+            save(file, &archive)?;
+        }
+        Some(SupervisionCommand::Certificate { .. }) | None => {}
+    }
+    let supervision = client.state()?.supervision;
+    if let Some(problem) = &supervision.problem {
+        bail!("{problem}");
+    }
+    let certificate = supervision.certificate.as_deref().context(
+        "This computer has no supervision identity. Create one with `iasis supervision create`, \
+         or import one.",
+    )?;
+    if let Some(SupervisionCommand::Certificate { file }) = &command {
+        std::fs::write(file, STANDARD.decode(certificate)?)
+            .with_context(|| file.display().to_string())?;
+    }
+    print!("{}", view_supervision(&supervision));
+    Ok(())
+}
+
+pub fn view_supervision(supervision: &Supervision) -> String {
+    let mut details = Details::default();
+    details.add("Name", supervision.name.as_deref().unwrap_or("Unnamed"));
+    details.add_some("SHA-256", supervision.fingerprint.clone());
+    details.render(0)
+}
+
+fn password(prompt: &str) -> Result<Zeroizing<String>> {
+    let term = Term::stderr();
+    term.write_str(prompt)?;
+    Ok(Zeroizing::new(term.read_secure_line()?))
+}
+
+/// A new temporary file is readable only by its owner, so the key never sits in a file others
+/// can read.
+fn save(file: &Path, bytes: &[u8]) -> Result<()> {
+    let folder = file
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut saved = tempfile::NamedTempFile::new_in(folder)?;
+    saved.write_all(bytes)?;
+    saved
+        .persist(file)
+        .with_context(|| file.display().to_string())?;
+    Ok(())
+}

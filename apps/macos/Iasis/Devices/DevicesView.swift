@@ -122,7 +122,7 @@ struct DevicesView: View {
                 Button("Cancel", role: .cancel) {}
             case let .restore(confirmation):
                 ForEach(confirmation.choices) { choice in
-                    Button(choice.title, role: .destructive) { model.perform([.restore(ecids: confirmation.ecids, latest: choice.latest)]) }
+                    Button(choice.title, role: .destructive) { model.perform([.restore(devices: confirmation.devices(latest: choice.latest), latest: choice.latest)]) }
                 }
                 Button(confirmation.choices.isEmpty ? "OK" : "Cancel", role: .cancel) {}
             }
@@ -181,7 +181,7 @@ private struct HubHeader: View {
 
     var body: some View {
         HStack {
-            Text(group.title)
+            Text(group.hub.title)
                 .help("IasisOS \(group.hub.firmware), serial \(group.hub.serial)")
             Spacer()
             Group {
@@ -233,7 +233,7 @@ private struct RestoreSubtitle: View {
         guard restores.count > 0 else { return "" }
         let count = restores.count == 1 ? "1 restore" : "\(restores.count) restores"
         guard let remaining = restores.estimate?.remaining(at: date) else { return "\(count) in progress" }
-        return "\(count) · \(remaining)"
+        return "\(count) — \(remaining)"
     }
 }
 

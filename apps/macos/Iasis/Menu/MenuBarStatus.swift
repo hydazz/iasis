@@ -1,23 +1,12 @@
 import AppKit
 
-enum MenuBarStatus: String, CaseIterable {
-    case offline = "Iasis, no hub connected"
-    case ready = "Iasis, ready"
-    case busy = "Iasis, busy"
-    case fault = "Iasis, needs attention"
-
-    init(_ state: AgentState?) {
-        guard let state, !state.hubs.isEmpty else {
-            self = .offline
-            return
-        }
-        let ports = state.hubs.lazy.flatMap(\.ports)
-        if state.hubs.contains(where: { $0.notice != nil }) || ports.contains(where: { $0.light.hue == .red }) {
-            self = .fault
-        } else if state.images.fetch != nil || ports.contains(where: { $0.light.pulse || $0.run?.inProgress == true }) {
-            self = .busy
-        } else {
-            self = .ready
+extension AgentState.Overall {
+    var label: String {
+        switch self {
+        case .offline: "Iasis, no hub connected"
+        case .ready: "Iasis, ready"
+        case .busy: "Iasis, busy"
+        case .attention: "Iasis, needs attention"
         }
     }
 
@@ -44,7 +33,7 @@ enum MenuBarStatus: String, CaseIterable {
             context.setBlendMode(.clear)
             context.fillEllipse(in: corner.insetBy(dx: -1, dy: -1))
             context.setBlendMode(.normal)
-            if self == .fault {
+            if self == .attention {
                 // The red badge disables template rendering. Apply the menu bar text color to the base icon.
                 context.setBlendMode(.sourceIn)
                 context.setFillColor(NSColor.labelColor.cgColor)
@@ -61,8 +50,8 @@ enum MenuBarStatus: String, CaseIterable {
             )
             return true
         }
-        image.isTemplate = self != .fault
-        image.accessibilityDescription = rawValue
+        image.isTemplate = self != .attention
+        image.accessibilityDescription = label
         return image
     }
 
@@ -73,7 +62,7 @@ enum MenuBarStatus: String, CaseIterable {
         case .busy:
             NSImage(systemSymbolName: "arrow.trianglehead.2.clockwise.rotate.90", accessibilityDescription: nil)?
                 .withSymbolConfiguration(.init(pointSize: 8, weight: .bold))
-        case .fault:
+        case .attention:
             NSImage(systemSymbolName: "exclamationmark.circle.fill", accessibilityDescription: nil)?
                 .withSymbolConfiguration(
                     NSImage.SymbolConfiguration(pointSize: 8, weight: .bold)
