@@ -31,7 +31,7 @@ export function HubScreen() {
             src={screen}
             width={128}
             height={64}
-            alt="The screen with port 1 selected. The port's box is highlighted and its voltage shows below."
+            alt="The voltage appears below the selected port."
             className="block h-auto w-full"
           />
           <span

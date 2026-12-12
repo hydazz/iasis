@@ -74,14 +74,14 @@ function remaining(minutes: number, percent: number) {
 }
 
 function activity(step: Step) {
-  if (step === "dfu") return "Preparing to Restore";
-  if (step === "done") return undefined;
+  if (step === "dfu") return "Entering DFU";
+  if (step === "done") return "Restore complete";
   return `Restoring ${step}%`;
 }
 
 export function HostMock() {
   return (
-    <Card className={styles.window} role="group" aria-label="Iasis device list and inspector">
+    <Card className={styles.window} role="group" aria-label="Iasis app preview">
       <CardHeader className={styles.bar}>
         <span className={styles.lamps} aria-hidden="true">
           <i />
@@ -108,9 +108,7 @@ export function HostMock() {
                   value={name}
                   key={name}
                   className={styles.device}
-                  aria-label={[`Port ${i + 1}`, name, step === "dfu" && "Entering DFU", doing]
-                    .filter(Boolean)
-                    .join(", ")}
+                  aria-label={`Port ${i + 1}, ${name}, ${doing}`}
                 >
                   <span
                     className={styles.port}
@@ -121,7 +119,7 @@ export function HostMock() {
                   <Device className={styles.deviceIcon} aria-hidden="true" />
                   <span className={styles.deviceName}>
                     {name}
-                    {step === "dfu" && <span className={styles.note}> Entering DFU</span>}
+                    {step === "dfu" && <span className={styles.note}> {doing}</span>}
                   </span>
                   {step === "done" ? (
                     <span className={styles.ringPlace} />

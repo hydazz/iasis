@@ -21,21 +21,9 @@ export const Route = createFileRoute("/waitlist")({
 });
 
 const parts = [
-  {
-    src: board,
-    label: "Mainboard",
-    alt: "The Iasis mainboard, with 5 USB-C device ports along the front edge.",
-  },
-  {
-    src: enclosure,
-    label: "Case",
-    alt: "The empty enclosure with an open display window and five USB-C openings.",
-  },
-  {
-    src: display,
-    label: "Screen",
-    alt: "The screen module, showing each port's state and voltage.",
-  },
+  { src: board, label: "Mainboard" },
+  { src: enclosure, label: "Case" },
+  { src: display, label: "Screen" },
 ];
 
 function WaitlistPage() {
@@ -52,13 +40,13 @@ function WaitlistPage() {
       </section>
       <FramedSection aria-labelledby="parts-title" className="mt-0">
         <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-4 px-(--site-pad) py-10 md:py-12">
-          <h2 id="parts-title">Inside the Case</h2>
+          <h2 id="parts-title">What Might Come</h2>
           <a className={textLink} href={siteSettings.emailHref}>
             {siteSettings.email}
           </a>
         </div>
         <ul className="grid gap-px border-t bg-border md:grid-cols-3">
-          {parts.map(({ src, label, alt }, index) => (
+          {parts.map(({ src, label }, index) => (
             <li key={label} className="relative bg-background">
               {index > 0 && (
                 <span
@@ -71,7 +59,7 @@ function WaitlistPage() {
               <figure className="flex flex-col gap-4 p-(--site-pad) pt-10 md:pt-(--site-pad)">
                 <img
                   src={src}
-                  alt={alt}
+                  alt=""
                   width={1200}
                   height={750}
                   loading="lazy"
