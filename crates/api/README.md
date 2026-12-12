@@ -39,8 +39,8 @@ Use the [request examples](fixtures/requests.json) and [reply examples](fixtures
 ## Submit Work
 
 1. When the user chooses Restore, send `plan` with each selected hub, session, port, attachment generation and known ECID. The agent can interrupt an unidentified device to enter DFU or recovery. The reply lists each device with its model name, when the catalog lists it, and its image offers.
-2. Ask the user to confirm erasure. Send the planned ECIDs in `restore`. The agent locates each available device on its current port and starts it independently. An absent device is skipped. Each job keeps the restore settings in effect when the agent accepts it.
-3. `restore`, `revive` and `advance_setup` reply with job IDs. Read `state.jobs` or send `watch` on any connection to follow them. The running agent retains active jobs and up to 64 completed jobs, including results for devices that have left. An empty list of IDs means no work started.
+2. Ask the user to confirm erasure. Send each planned ECID in `restore` with the build its confirmation showed, so the agent installs what the user saw. `latest` applies only to a device sent without a build. The agent locates each available device on its current port and starts it independently. An absent device is skipped, and a confirmed build that Apple no longer signs fails that device's job. Each job keeps the restore settings in effect when the agent accepts it.
+3. `restore`, `revive` and `advance_setup` reply with job IDs. Read `state.jobs` or send `watch` on any connection to follow them. Each job names its device and `device_kind` for an icon. The running agent retains active jobs and up to 64 completed jobs, including results for devices that have left. It forgets them when it stops, but never reuses an ID. An empty list of IDs means no work started.
 
 Revive, DFU, reboot and standalone setup use physical port selections. A firmware update and device work on the same hub are mutually exclusive.
 
@@ -52,24 +52,28 @@ Revive, DFU, reboot and standalone setup use physical port selections. A firmwar
 
 ## Read a Port
 
-Hubs are identified by a 16-digit hexadecimal USB serial. Ports are numbered 1–5. Use the action flags on each port to enable controls. `restore` also covers revive. A port's `hint` describes what needs attention, and `needs` identifies an entry in the agent's `missing` list with instructions for fixing it.
+Hubs are identified by a 16-digit hexadecimal USB serial. Show a hub by its `title`, which tells apart connected hubs that share a name. Ports are numbered 1–5. Use the action flags on each port to enable controls. `restore` also covers revive. `needs` identifies an entry in the agent's `missing` list with instructions for fixing it. `state.overall` summarises every hub for a menu bar or tray icon.
 
-| Field                 | Contract                                                                                                                                                                           |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `generation`, `ecid`  | The generation identifies the attachment. The ECID identifies an Apple device across mode changes.                                                                                 |
-| `usb`, `mode`, `link` | What the host sees, the Apple USB mode and the link speed. A powered device can be absent from USB.                                                                                |
-| `advance_setup`       | Setup steps left, including any the agent couldn't check. Enable Advance Setup if it lists a requested step. Empty means none are left. Null means setup is unavailable.           |
-| `job`, `run`          | The hub reports the restore job. The agent records each step and its outcome in `run`. It keeps a successful run for 5 seconds or until the restart wait ends, whichever is later. |
-| `awaiting`            | ID of an IPSW being fetched for this port. Match it to `images.fetch` for download progress. Use the image ID for removal too. Several archives can share a build number.          |
-| `light`, `fault`      | The physical light's colour, pulse and dimming, and any fault shown on the hub. See the [mainboard controls](../../hardware/boards/iasis/README.md#controls).                      |
+A port's `status` is the one summary to show in a list: what the port is doing, or what it waits for. Its `state` tag names the case. `working` carries its step and progress, and `finished` carries the job's `kind` and `outcome`. The fields below stay the record of each fact, since several can hold at once.
 
-The restore step reports installation and the media-key erase verdict separately. An explicit erase failure skips automatic setup.
+| Field                 | Contract                                                                                                                                                                       |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `generation`, `ecid`  | The generation identifies the attachment. The ECID identifies an Apple device across mode changes.                                                                             |
+| `device`, `kind`      | The device's name, and its kind for an icon. An unidentified Mac is named `Mac`. Neither is set while the port is `identifying`.                                               |
+| `usb`, `mode`, `link` | What the host sees, the Apple device's mode and the link speed. A powered device can be absent from USB.                                                                       |
+| `debug_usb`           | The host sees Apple Debug USB on the port. It's connection information, not a mode, and can sit beside a direct link, so it doesn't say how `link` is carried.                 |
+| `advance_setup`       | Setup steps left, including any the agent couldn't check. Enable Advance Setup if it lists a requested step. Empty means none are left. Null means setup is unavailable.       |
+| `job`, `run`          | The ID of the port's job in `state.jobs`, and its steps and their outcomes. The agent keeps a successful run for 5 seconds or until the restart wait ends, whichever is later. |
+| `awaiting`            | ID of an IPSW being fetched for this port. Match it to `images.fetch` for download progress. Use the image ID for removal too. Several archives can share a build number.      |
+| `light`, `fault`      | The physical light's colour, pulse and dimming, and any fault shown on the hub. See the [mainboard controls](../../hardware/boards/iasis/README.md#controls).                  |
+
+The restore step reports installation and the media-key erase verdict separately. An explicit erase failure skips automatic setup. A job's `outcome` is `partial` when the first step succeeded and a later one didn't finish.
 
 For an `on_device` step, show the instructions in `error`. Earlier steps keep their outcomes.
 
 An enrollment acknowledgement means the device accepted the request. `advance_setup` can offer enrollment before the agent knows whether a configuration is assigned. If none is assigned, the enrollment step fails.
 
-A restore estimate is an optional UTC timestamp. For a batch, show the latest estimate only while every active restore or revive has a future estimate.
+A restore estimate is an optional UTC timestamp, also in a `working` status as `finish_at`. For a batch, show the latest estimate only while every active restore or revive has a future estimate.
 
 ## Change the API
 

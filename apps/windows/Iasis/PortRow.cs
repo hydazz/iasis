@@ -23,7 +23,8 @@ public sealed partial class PortRow(Device device) : INotifyPropertyChanged
 
     public bool Pulse => Device.Port.Light.Pulse;
 
-    public string KindGlyph => Device.Kind is { } kind ? Glyphs.Kind(kind) : "";
+    /// A present device the agent hasn't identified shows a question mark.
+    public string KindGlyph => Device.IsPresent ? Glyphs.Kind(Device.Port.Kind) : "";
 
     public string Name => Device.Name;
 
@@ -42,7 +43,7 @@ public sealed partial class PortRow(Device device) : INotifyPropertyChanged
 
     public string LinkHelp => Device.Port.Link?.Title(Device.Port.LinkMbps) ?? "";
 
-    public Visibility PowerVisibility => Visible(Device.Port.Power is { Source: PowerSource.Pd, Milliamps: > 0 });
+    public Visibility PowerVisibility => Visible(Device.Port.Power is { Agreement: PowerAgreement.Pd, Milliamps: > 0 });
 
     public string PowerHelp => Device.Port.Power is { } power ? $"Powered, {power.Reading()}" : "";
 
@@ -102,7 +103,7 @@ public sealed partial class HubGroup(string serial) : ObservableCollection<PortR
 
     public void Update(HubDevices hub, bool updating)
     {
-        Title = hub.Title;
+        Title = hub.Hub.Title;
         Detail = hub.Hub.Detail();
         upstream = hub.Hub.Upstream();
         UpstreamDetail = hub.Hub.UpstreamDetail() ?? "";

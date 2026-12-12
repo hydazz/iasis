@@ -472,7 +472,7 @@ fn reconcile(
         entry.log(active, problem.as_deref());
         ports.push(PortState {
             hub: format!("{serial:016x}"),
-            port: port.number(),
+            port,
             active,
             problem,
         });
@@ -645,7 +645,7 @@ mod tests {
         sharing.configure(false).unwrap();
         let port = PortState {
             hub: "0000000000000001".into(),
-            port: 1,
+            port: Port::ALL[0],
             active: true,
             problem: None,
         };

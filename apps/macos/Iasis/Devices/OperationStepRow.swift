@@ -3,10 +3,11 @@ import SwiftUI
 struct OperationStepRow: View {
     let step: AgentState.OperationStep
     let waitingForImage: Bool
+    var showEraseResult = false
 
     var body: some View {
         let progress = step.activeRestoreProgress
-        let caption = progress?.activityCaption
+        let caption = progress?.name
         let finish = step.isActiveRestore ? step.estimatedCompletionAt : nil
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             mark
@@ -14,7 +15,7 @@ struct OperationStepRow: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(step.state == .notStarted ? step.stateTitle : step.kind.title)
+                    Text(step.state == .notStarted ? step.problem ?? step.kind.title : step.kind.title)
                         .foregroundStyle(step.state == .pending || step.state == .skipped ? .secondary : .primary)
                         .layoutPriority(1)
                     if let detail = step.detail {
@@ -32,7 +33,7 @@ struct OperationStepRow: View {
                         .tint(.accentColor)
                         .accessibilityHidden(true)
                 }
-                if let erase = step.erase {
+                if let erase = step.erase, erase.status == .failed || (showEraseResult && step.state == .complete) {
                     Text(erase.title)
                         .font(.callout)
                         .foregroundStyle(erase.status == .failed ? Color.red : .secondary)
@@ -130,9 +131,9 @@ private extension AgentState.StepState {
 extension AgentState.EraseVerdict {
     var title: String {
         switch status {
-        case .confirmed: "Erase Confirmed"
-        case .failed: evidence.map { "Erase Failed: \($0)" } ?? "Erase Failed"
-        case .unconfirmed: "No Erase Checkpoint Reported"
+        case .confirmed: "Erase confirmed"
+        case .failed: evidence.map { "Erase failed: \($0)" } ?? "Erase failed"
+        case .unconfirmed: "Erase not confirmed"
         }
     }
 }

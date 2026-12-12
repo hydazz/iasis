@@ -297,7 +297,7 @@ impl Preferences {
         let weak = Rc::downgrade(self);
         add_action(identity, "copy-fingerprint", move || {
             if let Some(this) = weak.upgrade()
-                && let Some(fingerprint) = fingerprint(&this.supervision.borrow())
+                && let Some(fingerprint) = this.supervision.borrow().fingerprint.clone()
             {
                 this.dialog.clipboard().set_text(&fingerprint);
             }
@@ -387,9 +387,9 @@ impl Preferences {
             } else {
                 "No Identity".into()
             });
-        let fingerprint = fingerprint(&supervision);
         self.identity.set_tooltip_text(
-            fingerprint
+            supervision
+                .fingerprint
                 .as_ref()
                 .map(|fingerprint| format!("SHA-256 {fingerprint}"))
                 .as_deref(),
@@ -403,7 +403,7 @@ impl Preferences {
             ),
             ("export", supervision.certificate.is_some()),
             ("import", state.is_some()),
-            ("copy-fingerprint", fingerprint.is_some()),
+            ("copy-fingerprint", supervision.fingerprint.is_some()),
         ] {
             if let Some(action) = self
                 .identity_actions
@@ -417,11 +417,7 @@ impl Preferences {
         *self.supervision.borrow_mut() = supervision;
 
         let updating = app.updating();
-        self.show_hubs(
-            state.as_ref().map(|state| state.hubs.as_slice()),
-            &updating,
-            &app,
-        );
+        self.show_hubs(state.as_ref().map(|state| state.hubs.as_slice()), &updating);
         let importing = app.importing();
         self.show_images(
             state.as_ref().map(|state| &state.images),
@@ -493,9 +489,7 @@ impl Preferences {
         self: &Rc<Self>,
         hubs: Option<&[HubView]>,
         updating: &std::collections::BTreeSet<String>,
-        app: &App,
     ) {
-        let state = app.state();
         let selected = hubs.and_then(|hubs| {
             let chosen = self.hub.borrow().clone();
             hubs.iter()
@@ -505,12 +499,7 @@ impl Preferences {
         let titles: Vec<(String, String)> = hubs
             .unwrap_or_default()
             .iter()
-            .map(|hub| {
-                let title = state
-                    .as_ref()
-                    .map_or_else(String::new, |state| model::hub_title(state, hub));
-                (hub.serial.clone(), title)
-            })
+            .map(|hub| (hub.serial.clone(), hub.title.clone()))
             .collect();
         let shape = HubShape {
             connected: hubs.is_some(),
@@ -527,7 +516,6 @@ impl Preferences {
                 .map(|update| update.version.clone()),
             updating: selected.is_some_and(|hub| updating.contains(&hub.serial)),
         };
-        drop(state);
         let current = self
             .hub_view
             .borrow()
@@ -1472,7 +1460,7 @@ impl ReleasePicker {
                 .build();
             row.add_prefix(
                 &gtk::Image::builder()
-                    .icon_name(model::kind_icon(&entry.name))
+                    .icon_name(model::kind_icon(model::named_kind(&entry.name)))
                     .css_classes(["dimmed"])
                     .build(),
             );
@@ -1702,19 +1690,6 @@ async fn ask_import(parent: &impl IsA<gtk::Widget>) -> Option<String> {
     (dialog.choose_future(Some(parent)).await == "replace").then(|| password.text().to_string())
 }
 
-/// The certificate's SHA-256 fingerprint in colon-separated pairs.
-fn fingerprint(supervision: &Supervision) -> Option<String> {
-    let certificate = glib::base64_decode(supervision.certificate.as_deref()?);
-    let hex = glib::compute_checksum_for_data(glib::ChecksumType::Sha256, &certificate)?;
-    Some(
-        hex.as_bytes()
-            .chunks(2)
-            .map(|pair| String::from_utf8_lossy(pair).to_uppercase())
-            .collect::<Vec<_>>()
-            .join(":"),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1735,20 +1710,5 @@ mod tests {
         // Releasing on the displayed level writes nothing.
         level.drag(58.2);
         assert_eq!(level.release(58), None);
-    }
-
-    #[test]
-    fn a_fingerprint_pairs_the_certificate_digest() {
-        let supervision = Supervision {
-            name: None,
-            certificate: Some(glib::base64_encode(b"certificate").to_string()),
-            problem: None,
-        };
-        assert_eq!(
-            fingerprint(&supervision).as_deref(),
-            Some(
-                "03:D6:6D:D0:88:35:C1:CA:3F:12:8C:CE:AC:D1:F3:1A:C9:41:63:09:6B:20:F4:45:AE:84:28:5B:C0:83:2D:72"
-            )
-        );
     }
 }

@@ -1,0 +1,175 @@
+//! Stored restore images, downloads and Apple's signed releases.
+
+use std::{fs::File, path::Path};
+
+use anyhow::{Context, Result, bail};
+use iasis::agent::Client;
+use iasis_api::{Image, Images, Release, Reply, Request};
+
+use crate::{
+    cli::ImagesCommand,
+    output::{self, Details, Grid, Screen},
+    progress, target, words,
+};
+
+pub fn run(client: &mut Client, command: Option<ImagesCommand>) -> Result<()> {
+    match command.unwrap_or(ImagesCommand::List { json: false }) {
+        ImagesCommand::List { json } => {
+            let images = client.state()?.images;
+            if json {
+                return output::json(&images);
+            }
+            print!("{}", list(&images, &Screen::current()));
+        }
+        ImagesCommand::Show { id, json } => {
+            let images = client.state()?.images;
+            let image = target::image(&images.images, &id)?;
+            if json {
+                return output::json(image);
+            }
+            print!("{}", show(&images, image, &Screen::current()));
+        }
+        ImagesCommand::Releases { model, json } => {
+            let releases = match client.ask(&Request::Releases { model })? {
+                Reply::Releases(releases) => releases,
+                Reply::Error(error) => bail!(error),
+                _ => bail!("The agent sent no releases"),
+            };
+            if json {
+                return output::json(&releases);
+            }
+            let images = client.state()?.images;
+            print!("{}", releases_view(&releases, &images, &Screen::current()));
+        }
+        ImagesCommand::Download { model, build } => {
+            client.request(&Request::Download {
+                model: model.clone(),
+                build,
+            })?;
+            println!("Downloading for {model}. Run `iasis images` to see its progress.");
+        }
+        ImagesCommand::Import { file } => import(client, &file)?,
+        ImagesCommand::Remove { id } => {
+            let images = client.state()?.images;
+            let image = target::image(&images.images, &id)?;
+            client.request(&Request::Remove {
+                image: image.id.clone(),
+            })?;
+            if image.ready {
+                println!("Removed {}", image.id);
+            } else {
+                println!("Cancelled the download of {}", image.id);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn state(images: &Images, image: &Image) -> String {
+    if let Some(fetch) = images.fetch.as_ref().filter(|fetch| fetch.id == image.id) {
+        return format!("Downloading {}%", fetch.done * 100 / fetch.bytes.max(1));
+    }
+    match (&image.error, image.ready, image.in_use) {
+        (Some(error), ..) => format!("Failed: {error}"),
+        (None, true, true) => "In use".into(),
+        (None, true, false) => "Ready".into(),
+        (None, false, _) => "Waiting to download".into(),
+    }
+}
+
+fn devices(image: &Image) -> String {
+    match image.models.as_slice() {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first, rest @ ..] => format!("{first} and {} more", rest.len()),
+    }
+}
+
+pub fn list(images: &Images, screen: &Screen) -> String {
+    if images.images.is_empty() {
+        return "No stored images. Restores download what they need.\n".into();
+    }
+    let mut grid = Grid::new(["ID", "SYSTEM", "SIZE", "DEVICES", "STATUS"]);
+    for (image, id) in images.images.iter().zip(target::short_ids(&images.images)) {
+        grid.row([
+            id,
+            format!("{} {} ({})", image.os, image.version, image.build),
+            words::size(image.bytes),
+            devices(image),
+            state(images, image),
+        ]);
+    }
+    grid.render(0, &grid.widths(), screen.width)
+}
+
+pub fn show(images: &Images, image: &Image, screen: &Screen) -> String {
+    let mut details = Details::default();
+    details.add(
+        "System",
+        format!("{} {} ({})", image.os, image.version, image.build),
+    );
+    details.add("Size", words::size(image.bytes));
+    details.add("Status", state(images, image));
+    if let Some(fetch) = images.fetch.as_ref().filter(|fetch| fetch.id == image.id) {
+        details.add(
+            "Downloaded",
+            format!(
+                "{} of {}",
+                words::size(fetch.done),
+                words::size(fetch.bytes)
+            ),
+        );
+        details.add_some(
+            "Remaining",
+            fetch
+                .estimated_completion_at
+                .and_then(|at| words::remaining(at, screen.now)),
+        );
+    }
+    details.add_some("Path", image.path.clone());
+    for (index, model) in image.models.iter().enumerate() {
+        details.add(if index == 0 { "Devices" } else { "" }, model.clone());
+    }
+    format!("{}\n{}", image.id, details.render(2))
+}
+
+pub fn releases_view(releases: &[Release], images: &Images, screen: &Screen) -> String {
+    if releases.is_empty() {
+        return "Apple signs no releases for this model.\n".into();
+    }
+    let mut grid = Grid::new(["SYSTEM", "BUILD", "SIZE", "STORED"]);
+    for release in releases {
+        let stored = images
+            .images
+            .iter()
+            .find(|image| image.build == release.build && image.os == release.os);
+        grid.row([
+            format!("{} {}", release.os, release.version),
+            release.build.clone(),
+            words::size(release.bytes),
+            stored.map_or_else(String::new, |image| state(images, image)),
+        ]);
+    }
+    grid.render(0, &grid.widths(), screen.width)
+}
+
+fn import(client: &mut Client, path: &Path) -> Result<()> {
+    let mut file = File::open(path).with_context(|| path.display().to_string())?;
+    let bytes = file.metadata()?.len();
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .context("The file has no name")?;
+    let transfer = progress::transfer(bytes, format!("Sending {name}"), "Checking the IPSW".into());
+    let sent = client.upload(
+        &Request::Import {
+            name: name.into(),
+            bytes,
+        },
+        &mut transfer.read(&mut file),
+    );
+    transfer.bar.finish_and_clear();
+    sent?;
+    println!("Imported {name}");
+    Ok(())
+}

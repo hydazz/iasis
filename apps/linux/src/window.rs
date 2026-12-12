@@ -10,7 +10,7 @@ use std::{
 use adw::prelude::*;
 use chrono::{DateTime, Utc};
 use gtk::{gdk, gio, glib};
-use iasis_api::{Operation, Request, Sharing, State};
+use iasis_api::{HubView, Operation, Port, Request, Sharing, State};
 
 use crate::{
     app::App,
@@ -28,14 +28,14 @@ struct Section {
     hub: String,
     notice: Option<String>,
     update_required: bool,
-    ports: Vec<u8>,
+    ports: Vec<Port>,
 }
 
 /// What a hub's section header shows: the hub without its ports, and internet sharing while
 /// it's on.
 #[derive(Clone, PartialEq)]
 struct Header {
-    hub: HubDevices,
+    hub: HubView,
     sharing: Option<Sharing>,
 }
 
@@ -234,7 +234,8 @@ impl Window {
             .sidebar_position(gtk::PackType::End)
             .sidebar_width_unit(adw::LengthUnit::Px)
             .min_sidebar_width(280.0)
-            .max_sidebar_width(280.0)
+            .max_sidebar_width(330.0)
+            .sidebar_width_fraction(0.35)
             .build();
         split
             .bind_property("show-sidebar", &toggle, "active")
@@ -307,7 +308,7 @@ impl Window {
                 headers
                     .borrow()
                     .iter()
-                    .find(|header| &header.hub.hub.serial == hub)
+                    .find(|header| &header.hub.serial == hub)
                     .map(|header| row::hub_header(&header.hub, header.sharing.as_ref()))
             });
             row.set_header(header.as_ref());
@@ -450,11 +451,7 @@ impl Window {
                 let mut hub = group.hub.clone();
                 hub.ports.clear();
                 Header {
-                    hub: HubDevices {
-                        hub,
-                        title: group.title.clone(),
-                        devices: Vec::new(),
-                    },
+                    hub,
                     sharing: sharing.clone(),
                 }
             })
@@ -522,7 +519,7 @@ impl Window {
                 hubs.push(serial.clone());
             }
             for device in &group.devices {
-                let row = Box::new(PortRow::new(device.port.number));
+                let row = Box::new(PortRow::new(device.port.number.number()));
                 row.update(device);
                 entries.push(Entry::Port(row, device.id()));
                 hubs.push(serial.clone());

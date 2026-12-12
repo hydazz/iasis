@@ -7,8 +7,8 @@ use std::{
 
 use chrono::{DateTime, Utc};
 use iasis_api::{
-    EraseVerdict, Operation, OperationRun, OperationStep, PortView, Progress, SetupLanguage,
-    SetupOptions, StepKind, StepState, SystemVersion, Target,
+    EraseVerdict, JobKind, Operation, OperationRun, OperationStep, PortView, Progress,
+    SetupLanguage, SetupOptions, StepKind, StepState, SystemVersion, Target,
 };
 use log::Level;
 
@@ -20,8 +20,12 @@ pub(crate) struct Run {
     pub hub: u64,
     pub port: iasis_protocol::Port,
     pub(crate) generation: u32,
+    pub kind: JobKind,
+    /// Assigned once the agent accepts the job.
+    id: OnceLock<u64>,
+    pub started_at: DateTime<Utc>,
     state: Mutex<OperationRun>,
-    finished_at: OnceLock<Instant>,
+    finished: OnceLock<(Instant, DateTime<Utc>)>,
     changes: Arc<Watch>,
 }
 
@@ -53,7 +57,13 @@ fn setup_steps(settings: &SetupOptions) -> Vec<OperationStep> {
 }
 
 impl Run {
-    fn new(hub: u64, target: Target, steps: Vec<OperationStep>, changes: Arc<Watch>) -> PortWork {
+    fn new(
+        hub: u64,
+        target: Target,
+        kind: JobKind,
+        steps: Vec<OperationStep>,
+        changes: Arc<Watch>,
+    ) -> PortWork {
         let hub_port = hub_port(hub, target.port);
         let ecid = target.ecid.map(|id| format!("{id:016x}"));
         let kinds: Vec<_> = steps.iter().map(|step| step.kind.to_string()).collect();
@@ -66,9 +76,12 @@ impl Run {
             hub,
             port: target.port,
             generation: target.generation,
+            kind,
+            id: OnceLock::new(),
+            started_at: Utc::now(),
             changes,
             state: Mutex::new(OperationRun { ecid, steps }),
-            finished_at: OnceLock::new(),
+            finished: OnceLock::new(),
         })
     }
 
@@ -79,14 +92,15 @@ impl Run {
         setup: Option<&SetupOptions>,
         changes: Arc<Watch>,
     ) -> PortWork {
-        let mut steps = vec![step(match operation {
-            Operation::Restore => StepKind::Restore,
-            Operation::Revive => StepKind::Revive,
-        })];
+        let (kind, first) = match operation {
+            Operation::Restore => (JobKind::Restore, StepKind::Restore),
+            Operation::Revive => (JobKind::Revive, StepKind::Revive),
+        };
+        let mut steps = vec![step(first)];
         if let Some(setup) = setup {
             steps.extend(setup_steps(setup));
         }
-        Self::new(hub, target, steps, changes)
+        Self::new(hub, target, kind, steps, changes)
     }
 
     pub fn setup(
@@ -95,7 +109,13 @@ impl Run {
         settings: &SetupOptions,
         changes: Arc<Watch>,
     ) -> PortWork {
-        Self::new(hub, target, setup_steps(settings), changes)
+        Self::new(
+            hub,
+            target,
+            JobKind::AdvanceSetup,
+            setup_steps(settings),
+            changes,
+        )
     }
 
     pub fn snapshot(&self) -> OperationRun {
@@ -107,7 +127,19 @@ impl Run {
     }
 
     pub fn finished_at(&self) -> Option<Instant> {
-        self.finished_at.get().copied()
+        self.finished.get().map(|(at, _)| *at)
+    }
+
+    pub fn ended_at(&self) -> Option<DateTime<Utc>> {
+        self.finished.get().map(|(_, at)| *at)
+    }
+
+    pub fn id(&self) -> Option<u64> {
+        self.id.get().copied()
+    }
+
+    pub fn assign(&self, id: u64) {
+        self.id.set(id).expect("a job is registered once");
     }
 
     pub fn succeeded(&self) -> bool {
@@ -142,7 +174,7 @@ impl Run {
             return;
         }
         if state.finished() {
-            self.finished_at.get_or_init(Instant::now);
+            self.finished.get_or_init(|| (Instant::now(), Utc::now()));
         }
         let states = before.steps.iter().map(|step| step.state);
         let states = states.chain(std::iter::repeat(StepState::Pending));

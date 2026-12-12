@@ -7,7 +7,7 @@ struct ActivityView: View {
 
     var body: some View {
         if let state = model.state, !state.jobs.isEmpty {
-            let jobs = state.jobs.reversed().filter { allJobs || $0.run.steps.first?.kind == .restore }
+            let jobs = state.jobs.reversed().filter { allJobs || $0.kind == .restore }
             VStack(alignment: .leading, spacing: 0) {
                 Picker("Show", selection: $allJobs) {
                     Text("Restores").tag(false)
@@ -21,8 +21,7 @@ struct ActivityView: View {
 
                 Table(jobs, selection: $selection) {
                     TableColumn("Device") { job in
-                        let name = job.device ?? "Apple Device"
-                        Label(name, systemImage: DeviceSymbol.kind(of: name))
+                        Label(job.device ?? "Apple Device", systemImage: job.deviceKind.map(DeviceSymbol.kind) ?? DeviceSymbol.unknown)
                     }
                     .width(min: 170, ideal: 235)
                     TableColumn("Serial Number") { job in Text(job.serial ?? "—") }
@@ -30,9 +29,10 @@ struct ActivityView: View {
                     TableColumn("Port") { job in Text(String(job.port)) }
                         .width(36)
                     TableColumn("Result") { job in
+                        let result = job.result
                         VStack(alignment: .leading) {
-                            Text(job.result)
-                            if let detail = job.followUp {
+                            Text(result.text)
+                            if let detail = result.detail {
                                 Text(detail).font(.callout).foregroundStyle(.secondary)
                             }
                         }
@@ -58,10 +58,10 @@ struct ActivityView: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 8) {
                             let hub = state.hubs.first { $0.serial == job.hub }
-                            Text("\(hub.map(state.title(for:)) ?? job.hub) · Port \(job.port)")
+                            Text("\(hub?.title ?? job.hub) · Port \(job.port)")
                                 .font(.headline)
                             ForEach(job.run.steps, id: \.kind) { step in
-                                OperationStepRow(step: step, waitingForImage: false)
+                                OperationStepRow(step: step, waitingForImage: false, showEraseResult: true)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -80,26 +80,11 @@ struct ActivityView: View {
 }
 
 extension AgentState.RecordedJob {
-    private var completedInstallation: AgentState.OperationStep? {
-        guard let step = run.steps.first, step.state == .complete, step.kind == .restore || step.kind == .revive else { return nil }
-        return step
-    }
-
-    var result: String {
-        if let install = completedInstallation {
-            return install.kind == .restore ? "Restored" : "Revived"
+    var result: Note {
+        if let outcome {
+            return kind.result(outcome, run: run)
         }
-        return run.activity ?? (run.steps.last { $0.state != .skipped } ?? run.steps.first)?.stateTitle ?? "—"
-    }
-
-    var followUp: String? {
-        guard let install = completedInstallation else { return nil }
-        if let activity = run.activity {
-            return activity
-        }
-        if let handoff = run.steps.first(where: { $0.state == .onDevice }) {
-            return handoff.stateTitle
-        }
-        return install.erase?.status == .unconfirmed ? install.erase?.title : nil
+        let step = run.steps.first { $0.state == .active || $0.state == .pending }
+        return Note(step.map { $0.kind.working(percent: $0.progress.map { Int($0.percent) }) } ?? "In Progress")
     }
 }

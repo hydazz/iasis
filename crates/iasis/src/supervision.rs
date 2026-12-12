@@ -101,14 +101,17 @@ impl Supervision {
 
     pub fn state(&self) -> iasis_api::Supervision {
         match &*self.identity.lock().unwrap() {
-            Ok(Some(identity)) => iasis_api::Supervision {
-                name: identity.name(),
-                certificate: identity
-                    .certificate()
-                    .ok()
-                    .map(|der| base64::engine::general_purpose::STANDARD.encode(der)),
-                problem: None,
-            },
+            Ok(Some(identity)) => {
+                let der = identity.certificate().ok();
+                iasis_api::Supervision {
+                    name: identity.name(),
+                    certificate: der
+                        .as_ref()
+                        .map(|der| base64::engine::general_purpose::STANDARD.encode(der)),
+                    fingerprint: der.as_deref().map(fingerprint),
+                    problem: None,
+                }
+            }
             Ok(None) => iasis_api::Supervision::default(),
             Err(problem) => iasis_api::Supervision {
                 problem: Some(problem.clone()),
@@ -116,6 +119,16 @@ impl Supervision {
             },
         }
     }
+}
+
+/// SHA-256 in colon-separated hex, as Apple Configurator and Keychain Access show it.
+fn fingerprint(der: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(der)
+        .iter()
+        .map(|byte| format!("{byte:02X}"))
+        .collect::<Vec<_>>()
+        .join(":")
 }
 
 fn load(file: &Path) -> Result<Option<Supervisor>> {
