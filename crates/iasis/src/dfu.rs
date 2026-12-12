@@ -175,12 +175,10 @@ impl Assessment {
     ) -> Actions {
         let refused = |signal: Signal| Err(self.reason(signal));
         let hub = dfu_signal(port);
-        // Include an idle restore OS left on USB after an interrupted job.
-        let wants_dfu = match self.signal {
-            Signal::Available | Signal::AlreadyRecovery | Signal::Recoverable => true,
-            Signal::Restoring => self.usb_mode == Some(AppleMode::Restore) && !port.restoring(),
-            _ => false,
-        };
+        let wants_dfu = matches!(
+            self.signal,
+            Signal::Available | Signal::AlreadyRecovery | Signal::Recoverable
+        );
         let dfu = if !wants_dfu {
             refused(self.signal)
         } else if hub != Signal::Available {
@@ -191,8 +189,8 @@ impl Assessment {
             Ok(())
         };
         let reboot = match self.signal {
-            Signal::Restoring if port.restoring() => refused(Signal::Restoring),
-            signal @ (Signal::HostComputer
+            signal @ (Signal::Restoring
+            | Signal::HostComputer
             | Signal::Fault
             | Signal::Disabled
             | Signal::NoAttachment
@@ -374,10 +372,6 @@ fn dfu_signal(p: &PortStatus) -> Signal {
     }
 }
 
-pub fn job_in_progress(p: &PortStatus) -> bool {
-    p.restoring()
-}
-
 pub fn assess(
     serial: u64,
     port: Port,
@@ -397,7 +391,8 @@ pub fn assess(
         Signal::HostComputer
     } else if (!devices.is_empty() && single.is_none()) || duplicates {
         Signal::Ambiguous
-    } else if job_in_progress(p) || usb_mode == Some(AppleMode::Restore) {
+    } else if p.restoring() {
+        // An interrupted job can leave an idle restore OS on USB indefinitely.
         Signal::Restoring
     } else if matches!(usb_mode, Some(AppleMode::Dfu | AppleMode::KisDfu)) {
         // Only DFU confirmed on USB skips the DFU action. Debug USB alone does
@@ -670,7 +665,7 @@ pub(crate) mod tests {
         s.ports[0].devices = vec![tunnelled, debug, direct];
         let st = status();
         let seen = report(&st, &s, None);
-        assert_eq!(seen.signal, Signal::Restoring);
+        assert_eq!(seen.signal, Signal::Available);
         assert_eq!(
             (seen.usb_mode, seen.ecid),
             (Some(AppleMode::Restore), Some(0x1234))
@@ -712,7 +707,7 @@ pub(crate) mod tests {
             (AppleMode::PortDfu, Signal::PortDfu),
             (AppleMode::Recovery, Signal::AlreadyRecovery),
             (AppleMode::Booted, Signal::Available),
-            (AppleMode::Restore, Signal::Restoring),
+            (AppleMode::Restore, Signal::Available),
         ] {
             s.ports[0].devices = vec![apple(mode, 0x1227, Some(42))];
             let observation = report(&st, &s, None);
@@ -1039,7 +1034,9 @@ pub(crate) mod tests {
             phase: iasis_protocol::RestorePhase::Running,
             progress: 10,
         });
-        let running = report(&st, &usb, None).actions(&st.ports[0], none);
+        let running = report(&st, &usb, None);
+        assert_eq!(running.signal, Signal::Restoring);
+        let running = running.actions(&st.ports[0], none);
         assert!(running.dfu.is_err() && running.reboot.is_err() && running.restore.is_err());
         st.ports[0].restore = None;
 
