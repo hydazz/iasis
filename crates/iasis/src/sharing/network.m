@@ -6,8 +6,8 @@
 
 static const char service[] = "tools.iasis.gateway";
 
-// The only request is an IOKit attachment ID. The reply transfers a socket
-// for that attachment's Ethernet frames, never a BPF device descriptor.
+// Zero checks the broker without opening a device. For an IOKit attachment
+// the reply transfers a frame socket, never a BPF device descriptor.
 int iasis_network_open(uint64_t target) {
     xpc_connection_t connection = xpc_connection_create_mach_service(
         service, NULL, XPC_CONNECTION_MACH_SERVICE_PRIVILEGED);
@@ -19,7 +19,11 @@ int iasis_network_open(uint64_t target) {
     }
     xpc_connection_activate(connection);
     xpc_object_t request = xpc_dictionary_create(NULL, NULL, 0);
-    xpc_dictionary_set_uint64(request, "attachment", target);
+    if (target == 0) {
+        xpc_dictionary_set_bool(request, "check", true);
+    } else {
+        xpc_dictionary_set_uint64(request, "attachment", target);
+    }
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     __block xpc_object_t reply;
     xpc_connection_send_message_with_reply(connection, request, NULL, ^(xpc_object_t response) {
@@ -33,6 +37,7 @@ int iasis_network_open(uint64_t target) {
     if (xpc_get_type(reply) != XPC_TYPE_DICTIONARY) return -ENOTCONN;
     error = (int)xpc_dictionary_get_int64(reply, "error");
     if (error != 0) return -error;
+    if (target == 0) return xpc_dictionary_get_bool(reply, "ready") ? 0 : -ENOTCONN;
     int fd = xpc_dictionary_dup_fd(reply, "frames");
     return fd >= 0 ? fd : -ENOTCONN;
 }
@@ -63,6 +68,8 @@ int iasis_network_listen(int (*open_frames)(uint64_t)) {
             uint64_t attachment = xpc_dictionary_get_uint64(request, "attachment");
             if (!is_console_user) {
                 xpc_dictionary_set_int64(reply, "error", EACCES);
+            } else if (xpc_dictionary_get_bool(request, "check")) {
+                xpc_dictionary_set_bool(reply, "ready", true);
             } else if (attachment == 0) {
                 xpc_dictionary_set_int64(reply, "error", EINVAL);
             } else {

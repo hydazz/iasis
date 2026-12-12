@@ -172,6 +172,7 @@ public sealed class Fetch
 public sealed class Sharing
 {
     public bool Enabled { get; set; }
+    public bool Ready { get; set; }
     public string? Problem { get; set; }
     public List<SharingPort> Ports { get; set; } = [];
 }
