@@ -216,18 +216,9 @@ private final class DeviceMenu: NSObject {
         update(device)
     }
 
-    /// An ECID survives a restart. Until it is known, bind the submenu to this attachment.
-    private func attachment(_ device: Device?) -> Device? {
-        guard let shown, let device, device.appearsInStatusMenu, shown.session == device.session else { return nil }
-        if let ecid = shown.port.ecid {
-            return device.port.ecid == ecid ? device : nil
-        }
-        return shown.port.generation == device.port.generation ? device : nil
-    }
-
     func update(_ device: Device?) {
         let previousHue = shown?.port.light.hue ?? .off
-        shown = attachment(device)
+        shown = shown?.attachment(device)
         let hue = shown?.port.light.hue ?? .off
         if item.image == nil || hue != previousHue {
             let tint = NSImage.SymbolConfiguration(paletteColors: [hue == .off ? .secondaryLabelColor : hue.color])
@@ -252,7 +243,7 @@ private final class DeviceMenu: NSObject {
     }
 
     @objc private func chooseDeviceAction(_ command: NSMenuItem) {
-        guard let live = attachment(browser.model.state?.devices.first { $0.id == id }) else { return }
+        guard let live = shown?.attachment(browser.model.state?.devices.first { $0.id == id }) else { return }
         let actions = DeviceActions([live])
         switch command {
         case openDevice:
@@ -277,6 +268,15 @@ private extension NSMenuItem {
 }
 
 extension Device {
+    /// An ECID survives a restart. Until it is known, bind the submenu to this attachment.
+    func attachment(_ device: Device?) -> Device? {
+        guard let device, device.appearsInStatusMenu, id == device.id, session == device.session else { return nil }
+        if let ecid = port.ecid {
+            return device.port.ecid == ecid ? device : nil
+        }
+        return port.generation == device.port.generation ? device : nil
+    }
+
     var appearsInStatusMenu: Bool {
         isPresent || !port.enabled || run?.inProgress == true
     }

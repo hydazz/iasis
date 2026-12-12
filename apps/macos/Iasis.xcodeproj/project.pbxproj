@@ -16,16 +16,6 @@
 		1A5100332F00000000A0E012 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 1A5100372F00000000A0E012 /* Sparkle */; };
 /* End PBXBuildFile section */
 
-/* Begin PBXContainerItemProxy section */
-		1A5100032F00000000A0E012 /* PBXContainerItemProxy */ = {
-			isa = PBXContainerItemProxy;
-			containerPortal = 1A5100002F00000000A0E012 /* Project object */;
-			proxyType = 1;
-			remoteGlobalIDString = 1A5100012F00000000A0E012;
-			remoteInfo = Iasis;
-		};
-/* End PBXContainerItemProxy section */
-
 /* Begin PBXCopyFilesBuildPhase section */
 		1A5100242F00000000A0E012 /* Embed Host Tools */ = {
 			isa = PBXCopyFilesBuildPhase;
@@ -74,9 +64,27 @@
 		1A5100382F00000000A0E012 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		1A51003A2F00000000A0E012 /* Exceptions for Iasis in IasisTests */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				AppIcon.icon,
+				Application/AppCommands.swift,
+				Application/AppDelegate.swift,
+				Application/IasisApp.swift,
+				Settings/GeneralSettings.swift,
+				Settings/SettingsView.swift,
+			);
+			target = 1A5100022F00000000A0E012 /* IasisTests */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
+
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		1A5100072F00000000A0E012 /* Iasis */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				1A51003A2F00000000A0E012 /* Exceptions for Iasis in IasisTests */,
+			);
 			path = Iasis;
 			sourceTree = "<group>";
 		};
@@ -183,9 +191,9 @@
 			buildRules = (
 			);
 			dependencies = (
-				1A5100142F00000000A0E012 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
+				1A5100072F00000000A0E012 /* Iasis */,
 				1A5100082F00000000A0E012 /* IasisTests */,
 			);
 			name = IasisTests;
@@ -208,7 +216,6 @@
 					};
 					1A5100022F00000000A0E012 = {
 						CreatedOnToolsVersion = 27.2;
-						TestTargetID = 1A5100012F00000000A0E012;
 					};
 				};
 			};
@@ -273,14 +280,6 @@
 			);
 		};
 /* End PBXSourcesBuildPhase section */
-
-/* Begin PBXTargetDependency section */
-		1A5100142F00000000A0E012 /* PBXTargetDependency */ = {
-			isa = PBXTargetDependency;
-			target = 1A5100012F00000000A0E012 /* Iasis */;
-			targetProxy = 1A5100032F00000000A0E012 /* PBXContainerItemProxy */;
-		};
-/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		1A5100162F00000000A0E012 /* Debug configuration for PBXProject "Iasis" */ = {
@@ -486,7 +485,6 @@
 		1A51001A2F00000000A0E012 /* Debug configuration for PBXNativeTarget "IasisTests" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = SMLKBTR495;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -497,14 +495,12 @@
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_VERSION = 6.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Iasis.app/Contents/MacOS/Iasis";
 			};
 			name = Debug;
 		};
 		1A51001B2F00000000A0E012 /* Release configuration for PBXNativeTarget "IasisTests" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = SMLKBTR495;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -515,7 +511,6 @@
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_VERSION = 6.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Iasis.app/Contents/MacOS/Iasis";
 			};
 			name = Release;
 		};

@@ -1,5 +1,4 @@
 import Foundation
-@testable import Iasis
 import Testing
 
 struct ContractTests {
