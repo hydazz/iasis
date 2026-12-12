@@ -21,7 +21,7 @@ use restorekit::PostRestoreAction;
 use crate::{
     agent::Attendance,
     dfu,
-    host::{Awaiting, PortJob},
+    host::{Download, PortJob},
     identity::{
         AppleMode, Observation, TargetTracker,
         models::{DeviceModel, Models},
@@ -171,7 +171,9 @@ impl PortSlot {
             self.restart = None;
             changed = true;
         }
-        if self.leaves.is_some_and(|at| now >= at) {
+        // A finished job remains in history. Its result belongs to this attachment only.
+        let detached = !status.occupied() && self.run.as_ref().is_some_and(|run| !run.busy());
+        if detached || self.leaves.is_some_and(|at| now >= at) {
             self.run = None;
             self.leaves = None;
             changed = true;
@@ -269,7 +271,6 @@ pub(crate) fn spawn(host: Host, hub: Arc<Attendance>, target: Target, ask: Ask, 
         .name(format!("job-{}", port.number()))
         .spawn(move || {
             if let Err(error) = job.run() {
-                job.hub.work.awaiting(port, None);
                 let state = crate::post_restore::error_state(&error);
                 if job.run.snapshot().active_restore().is_some() {
                     job.hub.work.job(port, None);
@@ -320,13 +321,16 @@ impl Job {
         );
         let taken = self.hub.work.take(self.port);
         if let Some(ecid) = self.ecid {
-            self.report(ecid, RestorePhase::Preparing);
+            self.preparing(ecid, None);
         }
         let awake = crate::awake::hold("Preparing a restore");
         let (worker, tracker, image) = self.prepare()?;
         drop(awake);
         let job = self.follow(worker, &tracker, &image);
         drop(taken);
+        if let Some(erase) = &job.erase {
+            self.run.erase(erase);
+        }
         if job.state != RestoreState::RestoreReported {
             self.run.stop(
                 if job.pid.is_none() {
@@ -413,7 +417,7 @@ impl Job {
                 self.ecid = Some(seen.tracker.ecid);
                 self.generation = seen.generation;
                 self.run.identify(seen.tracker.ecid);
-                self.report(seen.tracker.ecid, RestorePhase::Preparing);
+                self.preparing(seen.tracker.ecid, None);
                 seen.model
             }
         };
@@ -469,19 +473,17 @@ impl Job {
                 );
             }
             let percent = fetch.map_or(0, |fetch| fetch.done * 100 / fetch.bytes.max(1));
-            self.hub.work.awaiting(
-                self.port,
-                Some(Awaiting {
-                    generation: self.generation,
-                    ecid: tracker.ecid,
+            self.preparing(
+                tracker.ecid,
+                Some(Download {
                     image: image.into(),
                     percent: percent.min(100) as u8,
                 }),
             );
             Ok(())
         });
-        self.hub.work.awaiting(self.port, None);
         let image = image?;
+        self.preparing(tracker.ecid, None);
         let os = model
             .identifier()
             .and_then(crate::images::system)
@@ -553,18 +555,25 @@ impl Job {
         )
     }
 
-    /// Tell the hub where the job stands before its worker reports.
-    fn report(&self, ecid: u64, phase: RestorePhase) {
+    fn preparing(&self, ecid: u64, download: Option<Download>) {
+        self.report(
+            RestoreStatus {
+                ecid,
+                phase: RestorePhase::Preparing,
+                progress: 0,
+            },
+            download,
+        );
+    }
+
+    fn report(&self, status: RestoreStatus, download: Option<Download>) {
         self.hub.work.job(
             self.port,
             Some(PortJob {
                 generation: self.generation,
-                status: RestoreStatus {
-                    ecid,
-                    phase,
-                    progress: 0,
-                },
+                status,
                 operation: self.ask.operation,
+                download,
             }),
         );
     }
@@ -578,17 +587,19 @@ impl Job {
         image: &TargetImage,
     ) -> crate::restore::RestoreStatus {
         let mut relaunches = 0;
-        let mut previous_failure = None;
+        let mut previous_failure: Option<crate::restore::RestoreStatus> = None;
         let mut seen = self.host.changes.count();
         loop {
-            let job = worker.status();
+            let mut job = worker.status();
             if job.state.is_terminal()
-                && job.pid.is_none()
                 && let Some(failure) = previous_failure.take()
             {
-                log::warn!("{}: retry did not start: {}", self.hub_port(), job.message);
-                self.hub.work.end(self.port, RestorePhase::Failed);
-                return failure;
+                if job.pid.is_none() {
+                    log::warn!("{}: retry did not start: {}", self.hub_port(), job.message);
+                    self.hub.work.end(self.port, RestorePhase::Failed);
+                    return failure;
+                }
+                job.erase = retry_erase(failure.erase, job.erase);
             }
             let erase_failed = matches!(job.erase, Some(EraseVerdict::Failed { .. }));
             if job.pid.is_some() {
@@ -608,68 +619,84 @@ impl Job {
                     }
                     observed
                 });
+            // A retry belongs to the same job. Publishing Failed here would flash red
+            // and release the port before the next attempt.
+            if job.state == RestoreState::TransportLost && !erase_failed {
+                // A cached USB observation can outlive the physical attachment.
+                let attached = link
+                    .as_ref()
+                    .and_then(|link| link.hub().status().ok())
+                    .is_none_or(|status| status.ports[self.port.index()].occupied());
+                if let Err(reason) = restart(observed.as_ref(), attached, relaunches) {
+                    log::warn!(
+                        "{}: the {} won't be retried: {reason}",
+                        self.hub_port(),
+                        job.operation
+                    );
+                    if !attached {
+                        job.message = reason;
+                    }
+                } else {
+                    relaunches += 1;
+                    log::warn!(
+                        "{}: waiting for {:016x} in DFU or recovery to retry the {} ({relaunches} of {RELAUNCHES})",
+                        self.hub_port(),
+                        tracker.ecid,
+                        job.operation
+                    );
+                    self.run.preparing();
+                    self.preparing(tracker.ecid, None);
+                    match self.launch(tracker, image, Purpose::Retry) {
+                        Ok(again) => {
+                            previous_failure = Some(job);
+                            worker = again;
+                            continue;
+                        }
+                        Err(error) => {
+                            log::warn!("{}: retry not started: {error:#}", self.hub_port())
+                        }
+                    }
+                }
+            }
             // Never follow a selected device to another port.
             let moved = matches!(
                 observed,
                 Some(Observation::Moved { .. } | Observation::Replaced { .. })
             );
-            self.hub.work.job(
-                self.port,
-                (!moved && !(job.state.is_terminal() && job.pid.is_none())).then(|| PortJob {
-                    generation: self.generation,
-                    status: RestoreStatus {
+            if moved || (job.state.is_terminal() && job.pid.is_none()) {
+                self.hub.work.job(self.port, None);
+            } else {
+                let phase = if job.state.is_terminal() && erase_failed {
+                    RestorePhase::Failed
+                } else {
+                    phase(job.state)
+                };
+                self.report(
+                    RestoreStatus {
                         ecid: job.ecid,
-                        phase: if job.state.is_terminal() && erase_failed {
-                            RestorePhase::Failed
-                        } else {
-                            phase(job.state)
-                        },
+                        phase,
                         progress: job.progress.percent,
                     },
-                    operation: job.operation,
-                }),
-            );
+                    None,
+                );
+            }
             if job.state.is_terminal() {
-                if let Some(erase) = &job.erase {
-                    self.run.erase(erase);
-                }
-                // Wait until the hub has received the failure before attempting another
-                // recovery.
-                if job.state == RestoreState::TransportLost && !erase_failed {
-                    match restart(observed.as_ref(), relaunches) {
-                        Ok(()) => {
-                            relaunches += 1;
-                            log::warn!(
-                                "{}: waiting for {:016x} in DFU or recovery to retry the {} ({relaunches} of {RELAUNCHES})",
-                                self.hub_port(),
-                                tracker.ecid,
-                                job.operation
-                            );
-                            self.run.preparing();
-                            self.report(tracker.ecid, RestorePhase::Preparing);
-                            match self.launch(tracker, image, Purpose::Retry) {
-                                Ok(again) => {
-                                    previous_failure = Some(job);
-                                    worker = again;
-                                    continue;
-                                }
-                                Err(error) => {
-                                    self.hub.work.end(self.port, RestorePhase::Failed);
-                                    log::warn!("{}: retry not started: {error:#}", self.hub_port());
-                                }
-                            }
-                        }
-                        Err(reason) => log::warn!(
-                            "{}: the {} won't be retried: {reason}",
-                            self.hub_port(),
-                            job.operation
-                        ),
-                    }
-                }
                 return job;
             }
             seen = self.host.changes.wait(seen, Some(Instant::now() + LOOK));
         }
+    }
+}
+
+/// A retry needn't repeat a confirmed erase. A missing checkpoint says nothing about
+/// the next attempt and a reported failure always wins.
+fn retry_erase(
+    previous: Option<EraseVerdict>,
+    current: Option<EraseVerdict>,
+) -> Option<EraseVerdict> {
+    match (&previous, &current) {
+        (Some(EraseVerdict::Confirmed { .. }), None | Some(EraseVerdict::Unconfirmed)) => previous,
+        _ => current,
     }
 }
 
@@ -918,8 +945,11 @@ fn moved(port: Port) -> String {
     format!("the target moved to port {}", port.number())
 }
 
-/// Only retry the selected device on its original port while it is still in DFU or recovery.
-fn restart(observed: Option<&Observation>, relaunches: u32) -> Result<(), String> {
+/// USB can disappear during a mode change. An empty connector ends the job.
+fn restart(observed: Option<&Observation>, attached: bool, relaunches: u32) -> Result<(), String> {
+    if !attached {
+        return Err("The device was disconnected".into());
+    }
     if relaunches >= RELAUNCHES {
         return Err(format!("all {relaunches} restore retries have been used"));
     }
@@ -966,6 +996,21 @@ fn after(operation: Operation, shutdown_macs: bool, product_types: &[String]) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_retry_keeps_evidence_but_not_the_absence_of_evidence() {
+        let confirmed = Some(EraseVerdict::Confirmed {
+            evidence: "erased".into(),
+        });
+        let failed = Some(EraseVerdict::Failed {
+            evidence: "couldn't erase".into(),
+        });
+        let unknown = Some(EraseVerdict::Unconfirmed);
+        assert_eq!(retry_erase(unknown.clone(), None), None);
+        assert_eq!(retry_erase(unknown.clone(), confirmed.clone()), confirmed);
+        assert_eq!(retry_erase(confirmed.clone(), unknown), confirmed);
+        assert_eq!(retry_erase(confirmed, failed.clone()), failed);
+    }
 
     #[test]
     fn only_an_erased_mac_powers_off_after_its_restore() {
@@ -1157,6 +1202,17 @@ mod tests {
             purpose: Purpose::Retry,
             requested: None,
         };
+        // On reconnect the hub can still be protecting the previous attempt.
+        status.ports[0].restore = Some(RestoreStatus {
+            ecid: 42,
+            phase: RestorePhase::Running,
+            progress: 18,
+        });
+        assert!(matches!(
+            entry.observe(8, &status, &usb, |_| None),
+            Ok(Next::Wait)
+        ));
+        status.ports[0].restore.as_mut().unwrap().phase = RestorePhase::Preparing;
         assert!(matches!(
             entry.observe(8, &status, &usb, |_| None),
             Ok(Next::Ready(_))
@@ -1185,10 +1241,14 @@ mod tests {
         };
         for relaunches in 0..RELAUNCHES {
             for observed in [None, Some(&Observation::Missing), Some(&recovery)] {
-                assert_eq!(restart(observed, relaunches), Ok(()));
+                assert_eq!(restart(observed, true, relaunches), Ok(()));
+                assert_eq!(
+                    restart(observed, false, relaunches),
+                    Err("The device was disconnected".into())
+                );
             }
         }
-        assert!(restart(Some(&recovery), RELAUNCHES).is_err());
+        assert!(restart(Some(&recovery), true, RELAUNCHES).is_err());
         for gone in [
             Observation::Moved { port: Port::ALL[1] },
             Observation::Replaced { ecid: 43 },
@@ -1197,7 +1257,7 @@ mod tests {
                 mode: AppleMode::Booted,
             },
         ] {
-            assert!(restart(Some(&gone), 0).is_err(), "{gone:?}");
+            assert!(restart(Some(&gone), true, 0).is_err(), "{gone:?}");
         }
     }
 }

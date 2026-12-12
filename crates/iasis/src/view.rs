@@ -355,6 +355,7 @@ pub(crate) fn describe_job(row: &mut PortView, job: &PortJob, generation: u32, s
     {
         return;
     }
+    row.awaiting = job.download.as_ref().map(|download| download.image.clone());
     row.job = Some(Job {
         phase: job.status.phase,
         operation: job.operation,
@@ -944,10 +945,14 @@ pub(crate) mod tests {
         let job = PortJob {
             generation: 8,
             operation: Operation::Revive,
+            download: Some(crate::host::Download {
+                image: "iPad.ipsw".into(),
+                percent: 10,
+            }),
             status: RestoreStatus {
-                phase: RestorePhase::Running,
+                phase: RestorePhase::Preparing,
                 ecid: 42,
-                progress: 10,
+                progress: 0,
             },
         };
         let mut view = hub(1, &info(), &status);
@@ -959,8 +964,10 @@ pub(crate) mod tests {
         assert!(view.ports[0].job.is_none());
         describe_job(&mut view.ports[0], &job, 8, seen(Some(77)));
         assert!(view.ports[0].job.is_none());
+        assert!(view.ports[0].awaiting.is_none());
         describe_job(&mut view.ports[0], &job, 8, seen(None));
         assert_eq!(view.ports[0].job.unwrap().operation, Operation::Revive);
+        assert_eq!(view.ports[0].awaiting.as_deref(), Some("iPad.ipsw"));
     }
 
     #[test]
