@@ -193,10 +193,7 @@ impl Run {
     pub fn erase(&self, verdict: &EraseVerdict) {
         self.update(|run| {
             let (install, setup) = run.steps.split_first_mut().expect("an installation step");
-            // An installation retry can finish without repeating an earlier erase checkpoint.
-            if install.erase.is_none() || !matches!(verdict, EraseVerdict::Unconfirmed) {
-                install.erase = Some(verdict.clone());
-            }
+            install.erase = Some(verdict.clone());
             if matches!(verdict, EraseVerdict::Failed { .. }) {
                 for step in setup {
                     step.state = StepState::Skipped;

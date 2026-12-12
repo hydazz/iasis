@@ -60,7 +60,6 @@ pub(crate) struct Work {
     pub hub: u64,
     pub ports: PortSlots,
     jobs: Mutex<[Option<PortJob>; PORT_COUNT]>,
-    awaiting: Mutex<[Option<Awaiting>; PORT_COUNT]>,
     unreported: AtomicBool,
     changes: Arc<Watch>,
     taken: [AtomicBool; PORT_COUNT],
@@ -110,7 +109,6 @@ impl Work {
             hub,
             ports: PortSlots::default(),
             jobs: Mutex::default(),
-            awaiting: Mutex::default(),
             unreported: AtomicBool::new(false),
             changes,
             taken: Default::default(),
@@ -201,16 +199,7 @@ impl Work {
         if jobs[port.index()] != job {
             jobs[port.index()] = job;
             drop(jobs);
-            self.moved();
-        }
-    }
-
-    pub(crate) fn awaiting(&self, port: Port, awaiting: Option<Awaiting>) {
-        let mut ports = self.awaiting.lock().unwrap();
-        if ports[port.index()] != awaiting {
-            ports[port.index()] = awaiting;
-            drop(ports);
-            self.moved();
+            self.report_changed();
         }
     }
 
@@ -228,8 +217,9 @@ impl Work {
             .filter(|job| !finished(&job.status))
         {
             job.status.phase = phase;
+            job.download = None;
             drop(jobs);
-            self.moved();
+            self.report_changed();
         }
     }
 
@@ -251,7 +241,7 @@ impl Work {
         iasis_api::restore_remaining_secs(estimates, now)
     }
 
-    fn moved(&self) {
+    fn report_changed(&self) {
         self.unreported.store(true, Ordering::Relaxed);
         self.changes.changed();
     }
@@ -262,6 +252,13 @@ pub(crate) struct PortJob {
     pub generation: u32,
     pub status: RestoreStatus,
     pub operation: Operation,
+    pub download: Option<Download>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Download {
+    pub image: String,
+    pub percent: u8,
 }
 
 pub type Seen = [Option<(u32, Observed)>; PORT_COUNT];
@@ -497,7 +494,6 @@ struct View {
     /// The devices last logged for each port.
     listed: [Vec<String>; PORT_COUNT],
     unmapped: Option<String>,
-    access: [RestoreAccess; PORT_COUNT],
     /// A fall in hub uptime identifies a restart.
     uptime_ms: u64,
     sample: Option<(Status, Snapshot)>,
@@ -599,39 +595,26 @@ fn settle(
     settled
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Awaiting {
-    pub generation: u32,
-    pub ecid: u64,
-    pub image: String,
-    pub percent: u8,
-}
-
 fn compose(
     seen: &Seen,
     access: [RestoreAccess; PORT_COUNT],
     jobs: &[Option<PortJob>; PORT_COUNT],
-    awaiting: &[Option<Awaiting>; PORT_COUNT],
 ) -> [Option<PortReport>; PORT_COUNT] {
-    let mut ports = [None; PORT_COUNT];
-    for (index, entry) in ports.iter_mut().enumerate() {
-        *entry = seen[index].map(|(generation, observed)| PortReport {
+    std::array::from_fn(|index| {
+        let (generation, observed) = seen[index]?;
+        let job = jobs[index]
+            .as_ref()
+            .filter(|job| same_target(job.generation, generation, observed, job.status.ecid));
+        Some(PortReport {
             generation,
             observed,
             restore_access: access[index],
-            restore: jobs[index]
-                .as_ref()
-                .filter(|job| same_target(job.generation, generation, observed, job.status.ecid))
-                .map(|job| job.status),
-            fetch: awaiting[index]
-                .as_ref()
-                .filter(|awaiting| {
-                    same_target(awaiting.generation, generation, observed, awaiting.ecid)
-                })
-                .map(|awaiting| awaiting.percent),
-        });
-    }
-    ports
+            restore: job.map(|job| job.status),
+            fetch: job
+                .and_then(|job| job.download.as_ref())
+                .map(|download| download.percent),
+        })
+    })
 }
 
 struct Shared {
@@ -645,7 +628,6 @@ struct Shared {
     internet_sharing: AtomicBool,
     alive: AtomicBool,
     stop: AtomicBool,
-    unreported: AtomicBool,
     view: Mutex<View>,
     /// Keep lease reports independent of the view lock and slow USB reads.
     reported: Mutex<(Seen, [RestoreAccess; PORT_COUNT])>,
@@ -753,7 +735,7 @@ impl Shared {
         let held = self.work.held();
         let settled = settle(&mut self.work.jobs.lock().unwrap(), &status, &held, false);
         let seen = view.observer.sample(&status, &snapshot, now);
-        view.access = Port::ALL.map(|port| {
+        let access = Port::ALL.map(|port| {
             let slot = &status.ports[port.index()];
             if seen[port.index()] != Some((slot.generation, observe(&snapshot, port))) {
                 return RestoreAccess::Unavailable;
@@ -763,15 +745,14 @@ impl Shared {
                 .restore
                 .unwrap_or_default()
         });
-        let report = (view.observer.stable, view.access);
+        let report = (seen, access);
         let unreported = std::mem::replace(&mut *self.reported.lock().unwrap(), report) != report;
         let aged = read.is_some() && ages(&status, &view.observer.identify_from_ms);
         view.sample = Some((status, snapshot));
         drop(view);
         if unreported {
-            self.unreported.store(true, Ordering::Relaxed);
-        }
-        if unreported || state_moved || usb_moved || settled || aged || reboot_ended {
+            self.work.report_changed();
+        } else if state_moved || usb_moved || settled || aged || reboot_ended {
             self.changes.changed();
         }
         Ok(())
@@ -786,12 +767,7 @@ impl Shared {
                 internet_sharing: self.internet_sharing.load(Ordering::Relaxed),
                 restore_remaining_secs: self.work.restore_remaining_secs(Utc::now()),
             },
-            ports: compose(
-                &seen,
-                access,
-                &self.work.jobs.lock().unwrap(),
-                &self.work.awaiting.lock().unwrap(),
-            ),
+            ports: compose(&seen, access, &self.work.jobs.lock().unwrap()),
         };
         match self.hub.host_report(&report) {
             Ok(()) => Ok(()),
@@ -813,11 +789,6 @@ impl Shared {
         self.changes.changed();
     }
 
-    fn report_soon(&self) {
-        self.unreported.store(true, Ordering::Relaxed);
-        self.changes.changed();
-    }
-
     /// Retry transient USB failures during a restore. Lease renewal must never wait on device
     /// enumeration or a slow client.
     fn report(&self) {
@@ -827,11 +798,8 @@ impl Shared {
         let mut seen = self.changes.count();
         while !self.stop.load(Ordering::Relaxed) {
             let now = Instant::now();
-            let unreported = self.unreported.load(Ordering::Relaxed)
-                || self.work.unreported.load(Ordering::Relaxed);
-            let changed = unreported && now >= sent + REPORT_GAP;
+            let changed = self.work.unreported.load(Ordering::Relaxed) && now >= sent + REPORT_GAP;
             if changed || now >= sent + HEARTBEAT {
-                self.unreported.store(false, Ordering::Relaxed);
                 self.work.unreported.store(false, Ordering::Relaxed);
                 sent = now;
                 match self.send() {
@@ -858,14 +826,12 @@ impl Shared {
                         if reached.elapsed() >= UNREACHABLE {
                             return self.fail(error.context("session reports kept failing"));
                         }
-                        self.unreported.store(true, Ordering::Relaxed);
+                        self.work.unreported.store(true, Ordering::Relaxed);
                     }
                 }
             }
             let mut until = sent + HEARTBEAT;
-            if self.unreported.load(Ordering::Relaxed)
-                || self.work.unreported.load(Ordering::Relaxed)
-            {
+            if self.work.unreported.load(Ordering::Relaxed) {
                 until = until.min(sent + REPORT_GAP);
             }
             seen = self.changes.wait(seen, Some(until));
@@ -1191,7 +1157,6 @@ impl Link {
             internet_sharing: AtomicBool::new(false),
             alive: AtomicBool::new(true),
             stop: AtomicBool::new(false),
-            unreported: AtomicBool::new(false),
             view: Mutex::default(),
             reported: Mutex::default(),
             identified: Mutex::default(),
@@ -1326,7 +1291,7 @@ impl Link {
 
     pub fn set_internet_sharing(&self, active: bool) {
         if self.shared.internet_sharing.swap(active, Ordering::Relaxed) != active {
-            self.shared.report_soon();
+            self.shared.work.report_changed();
         }
     }
 
@@ -1385,7 +1350,6 @@ impl Link {
         let mut unnamed =
             crate::view::describe_devices(&mut hub, self.hub().serial(), status, snapshot, &host);
         let jobs = self.shared.work.jobs.lock().unwrap();
-        let awaiting = self.shared.work.awaiting.lock().unwrap();
         let slots = self.shared.work.ports.lock().unwrap();
         let trusted = self.shared.trusted.lock().unwrap();
         for (index, row) in hub.ports.iter_mut().enumerate() {
@@ -1419,13 +1383,6 @@ impl Link {
             {
                 crate::view::describe_job(row, job, state.generation, seen);
             }
-            row.awaiting = awaiting[index]
-                .as_ref()
-                .filter(|awaiting| {
-                    ecid.is_none_or(|id| id == awaiting.ecid)
-                        && same_target(awaiting.generation, state.generation, seen, awaiting.ecid)
-                })
-                .map(|awaiting| awaiting.image.clone());
             // Keep the device identity through an operation and its restart unless another
             // device appears.
             if row.ecid.is_none()
@@ -1897,7 +1854,7 @@ mod tests {
     }
 
     #[test]
-    fn a_successful_run_stays_to_be_read_and_a_failed_one_until_it_is_replaced() {
+    fn a_successful_run_lingers_briefly_and_a_failed_one_until_detach() {
         let now = Instant::now();
         let port = Port::ALL[0];
         let status = attached([Some(29), None, None, None, None]);
@@ -1934,10 +1891,20 @@ mod tests {
         assert!(!observe(&mut failed, 0));
         // A new run starts its own time on the port.
         failed = PortSlot::new(run.clone());
+        let empty = Status::default();
+        assert!(!failed.observe(port, &empty.ports[0], &usb, now));
         assert!(!observe(&mut failed, 5_000));
         run.stop(iasis_api::StepState::Failed, "Activation failed".into());
         assert!(!observe(&mut failed, 3_600_000));
         assert!(failed.run.is_some());
+
+        // Plugging the same ECID back in must not resurrect a previous failure.
+        assert!(failed.observe(port, &empty.ports[0], &usb, now + Duration::from_secs(3601)));
+        let mut back = attached([Some(30), None, None, None, None]);
+        back.ports[0].ecid = Some(42);
+        assert!(!failed.observe(port, &back.ports[0], &usb, now + Duration::from_secs(3602)));
+        assert!(failed.run.is_none());
+        assert!(run.finished_at().is_some());
     }
 
     #[test]
@@ -2245,6 +2212,7 @@ mod tests {
         jobs[0] = Some(PortJob {
             generation: 7,
             status: running,
+            download: None,
             operation: Operation::Restore,
         });
         let mut seen: Seen = [None; PORT_COUNT];
@@ -2260,12 +2228,7 @@ mod tests {
                 internet_sharing: false,
                 restore_remaining_secs: None,
             },
-            ports: compose(
-                seen,
-                Default::default(),
-                jobs,
-                &[const { None }; PORT_COUNT],
-            ),
+            ports: compose(seen, Default::default(), jobs),
         };
         let apply = |port: &mut PortStatus, report: HostReport| {
             if let Some(entry) = iasis_firmware::host_session::entry(&report, 0, port) {
@@ -2321,16 +2284,11 @@ mod tests {
             generation,
             status: job(phase),
             operation: Operation::Restore,
-        };
-        let fetch = |generation| {
-            Some(Awaiting {
-                generation,
-                ecid: 42,
+            download: (phase == RestorePhase::Preparing).then(|| Download {
                 image: "iPad.ipsw".into(),
                 percent: 40,
-            })
+            }),
         };
-        let awaiting = [fetch(3), fetch(2), None, None, None];
         let mut jobs = [const { None }; PORT_COUNT];
         jobs[0] = Some(on(3, RestorePhase::Preparing));
         jobs[1] = Some(on(2, RestorePhase::Running));
@@ -2342,7 +2300,7 @@ mod tests {
             None,
         ];
         let unheld = [None; PORT_COUNT];
-        let report = compose(&view, Default::default(), &jobs, &awaiting);
+        let report = compose(&view, Default::default(), &jobs);
         assert_eq!(
             report[0].unwrap().restore,
             Some(job(RestorePhase::Preparing))
@@ -2352,8 +2310,11 @@ mod tests {
         assert_eq!(report[1].unwrap().fetch, None);
         let mut returned = view;
         returned[1] = Some((4, seen(Some(42))));
-        let report = compose(&returned, Default::default(), &jobs, &awaiting);
+        let report = compose(&returned, Default::default(), &jobs);
         assert_eq!(report[1].unwrap().restore, Some(job(RestorePhase::Running)));
+        assert_eq!(report[1].unwrap().fetch, None);
+        jobs[1] = Some(on(2, RestorePhase::Preparing));
+        let report = compose(&returned, Default::default(), &jobs);
         assert_eq!(report[1].unwrap().fetch, Some(40));
         let replaced: Seen = [
             Some((3, seen(Some(8)))),
@@ -2362,7 +2323,7 @@ mod tests {
             None,
             None,
         ];
-        let report = compose(&replaced, Default::default(), &jobs, &awaiting);
+        let report = compose(&replaced, Default::default(), &jobs);
         assert_eq!(report[0].unwrap().restore, None);
         assert_eq!(report[0].unwrap().fetch, None);
         assert_eq!(report[1].unwrap().restore, None);
