@@ -4,8 +4,8 @@ monorepo_root = true
 [tools]
 python = "3.14.11"
 rust = { version = "1.100.1", components = "rustfmt,clippy", targets = "thumbv8m.main-none-eabihf" }
-uv = "0.13.13"
-ruff = "0.17.6"
+uv = "0.13.14"
+ruff = "0.17.7"
 lefthook = "2.3.2"
 jactionlint = "2.7.1"
 "github:oxc-project/oxc" = { version = "0.82.0", version_prefix = "oxfmt_v", matching_regex = "^oxfmt-", rename_exe = "oxfmt" }
