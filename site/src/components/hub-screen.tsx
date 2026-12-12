@@ -3,7 +3,7 @@ import screen from "@/assets/screen-port.svg";
 // Callout targets in screen pixels (128 × 64), from the frame that `mise run firmware:screen`
 // draws with port 1 selected.
 const port = { x: 2.5, y: 18.5 };
-const voltage = { x: 10.5, y: 51.5 };
+const charging = { x: 33.5, y: 58 };
 
 const leader = "pointer-events-none absolute left-[calc(var(--bezel)/-2)] border-muted-foreground";
 const label = "ml-[calc(var(--bezel)/2)] text-sm text-muted-foreground";
@@ -31,7 +31,7 @@ export function HubScreen() {
             src={screen}
             width={128}
             height={64}
-            alt="The voltage appears below the selected port."
+            alt="The bottom row shows the selected port's voltage, current and power."
             className="block h-auto w-full"
           />
           <span
@@ -48,16 +48,16 @@ export function HubScreen() {
             className={`${leader} border-t-[1.5px] border-l-[1.5px]`}
             style={{
               bottom: `calc(${clear} - var(--bezel) - var(--gap))`,
-              width: `calc(var(--bezel) / 2 + ${(voltage.x / 128) * 100}%)`,
-              height: `calc(var(--bezel) + var(--gap) - ${clear} + ${((64 - voltage.y) / 64) * 100}%)`,
+              width: `calc(var(--bezel) / 2 + ${(charging.x / 128) * 100}%)`,
+              height: `calc(var(--bezel) + var(--gap) - ${clear} + ${((64 - charging.y) / 64) * 100}%)`,
             }}
           />
           <Dot {...port} />
-          <Dot {...voltage} />
+          <Dot {...charging} />
         </div>
       </div>
       <span aria-hidden="true" className={label}>
-        Port voltage
+        Voltage, current and power
       </span>
     </figure>
   );
