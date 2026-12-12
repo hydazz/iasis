@@ -83,6 +83,7 @@ impl Sharing {
             if enabled { "on" } else { "off" }
         );
         state.enabled = enabled;
+        state.ready = false;
         state.problem = None;
         state.ports.clear();
         drop(state);
