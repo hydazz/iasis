@@ -32,7 +32,6 @@ export type SceneProps = {
   still: boolean;
   state?: string;
   element: RefObject<HTMLDivElement | null>;
-  onReady: () => void;
 };
 
 export type Direction = readonly [number, number, number];
@@ -320,6 +319,17 @@ function Floor({ cell }: { cell: number }) {
   );
 }
 
+// Mount inside the canvas's Suspense boundary so the fade waits for the model.
+function FadeIn() {
+  const canvas = useThree((state) => state.gl.domElement);
+  useLayoutEffect(() => {
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return undefined;
+    const fade = canvas.animate({ opacity: [0, 1] }, { duration: 300, easing: "ease-out" });
+    return () => fade.cancel();
+  }, [canvas]);
+  return null;
+}
+
 export function SceneCanvas({
   running = false,
   shadow = { scale: 1.2, far: 0.5, opacity: 0.42 },
@@ -342,6 +352,7 @@ export function SceneCanvas({
       <Lighting />
       {floor && <Floor cell={floor} />}
       {children}
+      <FadeIn />
       {shadow && (
         <ContactShadows
           position={[0, -0.0005, 0]}

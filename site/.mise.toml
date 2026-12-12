@@ -53,8 +53,8 @@ description = "Export hub models for the website"
 depends = ["//hardware/renders:assets"]
 run = [
   "mise -C ../hardware/renders exec -- blender -b renders.blend --python-exit-code 1 --python models.py",
-  "gltfpack -i ../build/renders/iasis-site.glb -o src/assets/models/iasis.glb -si 0.2 -sp -se 0.0025",
-  "gltfpack -i ../build/renders/hardware-site.glb -o src/assets/models/hardware.glb -si 0.075 -sp -se 0.0025",
+  "gltfpack -i ../build/renders/iasis-site.glb -o src/assets/models/iasis.glb -si 0.2 -sp -se 0.0025 -c",
+  "gltfpack -i ../build/renders/hardware-site.glb -o src/assets/models/hardware.glb -si 0.075 -sp -se 0.0025 -c",
 ]
 
 [tasks.chips]

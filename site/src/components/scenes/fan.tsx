@@ -10,7 +10,7 @@ import {
   useCamera,
   useTimeline,
 } from "./canvas";
-import { light, pulsing, useHub } from "./hub";
+import { pulsing, useHub } from "./hub";
 import { Fan, Kit } from "./objects";
 import type { ScreenState } from "./screens";
 
@@ -39,7 +39,7 @@ const rest = 20;
 
 const from: Direction = [0, 0.75, 1];
 
-function Port({ state, still, seen, element, onReady }: SceneProps) {
+function Port({ state, still, seen, element }: SceneProps) {
   const hub = useHub("case");
   const rig = useMemo(() => {
     const kit = new Kit();
@@ -54,14 +54,7 @@ function Port({ state, still, seen, element, onReady }: SceneProps) {
     return { kit, bench, fan, frame };
   }, [hub]);
   useCamera(element, rig.frame, from);
-  useEffect(
-    () => () => {
-      rig.kit.dispose();
-      hub.dispose();
-    },
-    [rig, hub],
-  );
-  useEffect(() => onReady(), [onReady]);
+  useEffect(() => () => rig.kit.dispose(), [rig]);
 
   const on = useRef(state !== "off");
   const invalidate = useThree((three) => three.invalidate);
@@ -85,20 +78,18 @@ function Port({ state, still, seen, element, onReady }: SceneProps) {
     }
     fan.spin(spinning.angle, spinning.speed);
 
-    bench.devices.forEach(({ device }, i) => {
+    bench.devices.forEach(({ device, light }, i) => {
       if (i === fanPort) {
-        hub.lights?.set(i, light.white, on.current ? 0.32 : 0);
+        light("white", on.current ? 0.64 : 0);
         return;
       }
       const [start, seconds] = restores[i];
       const progress = start + time / seconds;
       const screen: ScreenState = progress < 1 ? { show: "logo", progress } : { show: "hello" };
       device.show(screen);
-      if (progress < 1) hub.lights?.set(i, light.purple, pulsing(time));
-      else hub.lights?.set(i, light.green, 0.5);
+      if (progress < 1) light("purple", pulsing(time));
+      else light("ready");
     });
-    hub.lights?.set(5, light.green, 0.5);
-    hub.lights?.paint();
   });
 
   return (
