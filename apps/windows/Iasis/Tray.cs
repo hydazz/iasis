@@ -16,7 +16,7 @@ internal sealed class Tray : IDisposable
     private readonly MainWindow main;
     private readonly TaskbarIcon icon;
     private readonly UISettings settings = new();
-    private (TrayStatus, bool)? shown;
+    private (Overall, bool)? shown;
 
     public Tray(App app, AgentModel model, MainWindow main)
     {
@@ -31,7 +31,7 @@ internal sealed class Tray : IDisposable
             // Windows names the icon by its first tooltip followed by the current one, so the
             // status tooltips leave out the app's name.
             ToolTipText = "Iasis",
-            Icon = TrayIcons.For(TrayStatus.Offline, TrayIcons.LightTaskbar),
+            Icon = TrayIcons.For(Overall.Offline, TrayIcons.LightTaskbar),
         };
         icon.ForceCreate(enablesEfficiencyMode: false);
         var dispatcher = DispatcherQueue.GetForCurrentThread();
@@ -50,13 +50,13 @@ internal sealed class Tray : IDisposable
     private void Render()
     {
         var state = model.State;
-        var status = TrayStatuses.Of(state);
-        var key = (status, TrayIcons.LightTaskbar);
+        var overall = state?.Overall ?? Overall.Offline;
+        var key = (overall, TrayIcons.LightTaskbar);
         if (shown != key)
         {
             shown = key;
-            icon.Icon = TrayIcons.For(status, key.Item2);
-            icon.ToolTipText = status.Description();
+            icon.Icon = TrayIcons.For(overall, key.Item2);
+            icon.ToolTipText = overall.Description();
         }
         icon.ContextFlyout = Menu(state);
     }
@@ -73,7 +73,7 @@ internal sealed class Tray : IDisposable
         var updating = model.Updating;
         foreach (var hub in hubs)
         {
-            menu.Items.Add(Disabled(hub.Title));
+            menu.Items.Add(Disabled(hub.Hub.Title));
             var devices = hub.Devices.Where(device => device.AppearsInTrayMenu).ToList();
             if (hub.Hub.Notice is { } notice)
             {

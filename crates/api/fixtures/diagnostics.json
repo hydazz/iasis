@@ -295,6 +295,7 @@
       ]
     },
     "upstream_mbps": 10000,
+    "unmapped": null,
     "ports": [
       {
         "number": 1,

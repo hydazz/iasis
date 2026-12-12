@@ -2,13 +2,8 @@ import Foundation
 import Testing
 
 struct ContractTests {
-    private static let fixtures = URL(filePath: #filePath)
-        .deletingLastPathComponent()
-        .appending(path: "../../../crates/api/fixtures")
-        .standardized
-
     @Test func theStateReadsWhole() throws {
-        let json = try fixture("state.json")
+        let json = try Fixtures.contract("state.json")
         let reply = try AgentReply(line: Data(#"{"state":"#.utf8) + json + Data("}".utf8))
         guard case let .state(state) = reply else {
             Issue.record("read as \(reply)")
@@ -18,7 +13,7 @@ struct ContractTests {
     }
 
     @Test func everyReplyReadsWhole() throws {
-        let examples = try #require(JSONSerialization.jsonObject(with: fixture("replies.json")) as? [Any])
+        let examples = try #require(JSONSerialization.jsonObject(with: Fixtures.contract("replies.json")) as? [Any])
         for example in examples {
             let line = try JSONSerialization.data(withJSONObject: example, options: .fragmentsAllowed)
             #expect(try members(written(AgentReply(line: line))) == members(line))
@@ -33,7 +28,10 @@ struct ContractTests {
             .state,
             .watch,
             .plan(hubs: selection),
-            .restore(ecids: ["00020000a5150009"], latest: true),
+            .restore(
+                devices: [ConfirmedDevice(ecid: "00020000a5150009", build: "26B131"), ConfirmedDevice(ecid: "00100000a5150007", build: nil)],
+                latest: true
+            ),
             .revive(hubs: selection, latest: false),
             .dfu(hubs: selection),
             .reboot(hubs: selection),
@@ -58,7 +56,7 @@ struct ContractTests {
         ]
         let lines = try requests.map { try $0.line() }
         let sent = Data("[".utf8) + lines.joined(separator: Data(",".utf8)) + Data("]".utf8)
-        #expect(try members(sent) == members(fixture("requests.json")))
+        #expect(try members(sent) == members(Fixtures.contract("requests.json")))
     }
 
     @Test func aSettingsChangeNamesOnlyWhatItChanges() throws {
@@ -75,10 +73,6 @@ struct ContractTests {
     @Test func anUnknownReplyIsRejected() {
         #expect(throws: DecodingError.self) { try AgentReply(line: Data(#""unknown""#.utf8)) }
         #expect(throws: DecodingError.self) { try AgentReply(line: Data(#"{"surprise":1}"#.utf8)) }
-    }
-
-    private func fixture(_ name: String) throws -> Data {
-        try Data(contentsOf: Self.fixtures.appending(path: name))
     }
 
     private func written(_ reply: AgentReply) throws -> Data {

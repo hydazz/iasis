@@ -7,29 +7,6 @@ namespace Iasis.Tests;
 public class PresentationTests
 {
     [Fact]
-    public void TheTrayIconFollowsConnectedHubsAndPortLights()
-    {
-        var state = Fixtures.State;
-        Assert.Equal(TrayStatus.Offline, TrayStatuses.Of(null));
-        Assert.Equal(TrayStatus.Fault, TrayStatuses.Of(state));
-        state.Hubs[0].Ports.RemoveAll(port => port.Light.Hue == Hue.Red);
-        state.Images.Fetch = null;
-        Assert.Equal(TrayStatus.Busy, TrayStatuses.Of(state));
-        state.Hubs[0].Ports.RemoveAll(port => port.Light.Pulse);
-        Assert.Equal(TrayStatus.Ready, TrayStatuses.Of(state));
-        state.Hubs[0].Ports[0].Run = new OperationRun { Steps = [new() { Kind = StepKind.SetRegion, State = StepState.Active }] };
-        Assert.Equal(TrayStatus.Busy, TrayStatuses.Of(state));
-        state.Hubs[0].Ports[0].Run!.Steps[0].State = StepState.Complete;
-        Assert.Equal(TrayStatus.Ready, TrayStatuses.Of(state));
-        state.Images.Fetch = Fixtures.State.Images.Fetch;
-        Assert.Equal(TrayStatus.Busy, TrayStatuses.Of(state));
-        state.Hubs[0].Notice = "Cannot read hub";
-        Assert.Equal(TrayStatus.Fault, TrayStatuses.Of(state));
-        state.Hubs.Clear();
-        Assert.Equal(TrayStatus.Offline, TrayStatuses.Of(state));
-    }
-
-    [Fact]
     public void AppleDevicesIsOpenedWhenInstalledAndOfferedWhenNot()
     {
         var state = Fixtures.State;

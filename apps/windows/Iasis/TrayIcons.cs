@@ -1,7 +1,7 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Globalization;
-using Iasis.Devices;
+using Iasis.Agent;
 using Microsoft.Win32;
 
 namespace Iasis;
@@ -15,7 +15,7 @@ internal static class TrayIcons
         "C6.6 14.2 7.6 15.3 9.35 15.3C11 15.3 12.2 13.95 13.28 11.9L14.55 9.48L16.15 10.32L14.88 12.74" +
         "C13.39 15.58 11.84 17.1 9.35 17.1C6.45 17.1 4.8 15.25 4.8 12.15V10.9H4.05Q3.4 10.9 3.4 10.25V4.65Q3.4 4 4.05 4Z";
 
-    private static readonly Dictionary<(TrayStatus, bool), Icon> Cache = [];
+    private static readonly Dictionary<(Overall, bool), Icon> Cache = [];
 
     public static bool LightTaskbar
     {
@@ -26,9 +26,9 @@ internal static class TrayIcons
         }
     }
 
-    public static Icon For(TrayStatus status, bool lightTaskbar)
+    public static Icon For(Overall overall, bool lightTaskbar)
     {
-        if (Cache.TryGetValue((status, lightTaskbar), out var cached))
+        if (Cache.TryGetValue((overall, lightTaskbar), out var cached))
         {
             return cached;
         }
@@ -43,12 +43,12 @@ internal static class TrayIcons
             graphics.ScaleTransform(scale, scale);
             var ink = lightTaskbar ? Color.Black : Color.White;
             using (var glyph = Path(Glyph))
-            using (var brush = new SolidBrush(status == TrayStatus.Offline ? Color.FromArgb(107, ink) : ink))
+            using (var brush = new SolidBrush(overall == Overall.Offline ? Color.FromArgb(107, ink) : ink))
             {
                 graphics.FillPath(brush, glyph);
             }
             var corner = new RectangleF(10.5f, 6.5f, 8.5f, 8.5f);
-            if (status is TrayStatus.Busy or TrayStatus.Fault)
+            if (overall is Overall.Busy or Overall.Attention)
             {
                 graphics.CompositingMode = CompositingMode.SourceCopy;
                 using (var clear = new SolidBrush(Color.Transparent))
@@ -57,7 +57,7 @@ internal static class TrayIcons
                 }
                 graphics.CompositingMode = CompositingMode.SourceOver;
             }
-            if (status == TrayStatus.Busy)
+            if (overall == Overall.Busy)
             {
                 using var pen = new Pen(ink, 1.5f) { StartCap = LineCap.Round };
                 var ring = RectangleF.Inflate(corner, -1, -1);
@@ -67,7 +67,7 @@ internal static class TrayIcons
                 using var head = new SolidBrush(ink);
                 graphics.FillPolygon(head, [new PointF(end.X - 2.4f, end.Y - 1.6f), new PointF(end.X + 1.6f, end.Y - 2.2f), new PointF(end.X + 0.6f, end.Y + 1.8f)]);
             }
-            else if (status == TrayStatus.Fault)
+            else if (overall == Overall.Attention)
             {
                 using (var red = new SolidBrush(Color.FromArgb(0xE8, 0x11, 0x23)))
                 {
@@ -80,7 +80,7 @@ internal static class TrayIcons
             }
         }
         var icon = Icon.FromHandle(bitmap.GetHicon());
-        Cache[(status, lightTaskbar)] = icon;
+        Cache[(overall, lightTaskbar)] = icon;
         return icon;
     }
 

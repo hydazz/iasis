@@ -20,24 +20,35 @@ public sealed class AgentState
     public RestoreSettings RestoreSettings { get; set; } = new();
     public Supervision Supervision { get; set; } = new();
     public List<Prerequisite> Missing { get; set; } = [];
+    public Overall Overall { get; set; }
 }
 
-/// One operation retained by the running agent, including after its device disconnects.
+/// One operation retained by the running agent, including after its device disconnects. IDs
+/// aren't reused, but the agent forgets its jobs when it stops.
 public sealed class JobRecord
 {
     public ulong Id { get; set; }
+    public JobKind Kind { get; set; }
     public string Hub { get; set; } = "";
     public int Port { get; set; }
     public string? Device { get; set; }
     public string? Serial { get; set; }
+    public DeviceKind? DeviceKind { get; set; }
+    public DateTimeOffset StartedAt { get; set; }
+    public DateTimeOffset? FinishedAt { get; set; }
+    /// The whole job's result once it has finished. Each step keeps its own.
+    public Outcome? Outcome { get; set; }
     public OperationRun Run { get; set; } = new();
 }
 
 public sealed class Hub
 {
     public string Serial { get; set; } = "";
-    /// Empty for an unnamed hub.
+    /// Empty for an unnamed hub. Only renaming uses it: `Title` names the hub.
     public string Name { get; set; } = "";
+    /// `Name`, or Iasis for an unnamed hub, with enough of the serial to tell apart connected
+    /// hubs that share it.
+    public string Title { get; set; } = "";
     public uint? Session { get; set; }
     /// Empty when the agent cannot read the firmware version.
     public string Firmware { get; set; } = "";
@@ -52,9 +63,6 @@ public sealed class Hub
     public int Brightness { get; set; }
     public List<Port> Ports { get; set; } = [];
     public string? Notice { get; set; }
-
-    [JsonIgnore]
-    public string DisplayName => Name.Length == 0 ? "Iasis" : Name;
 }
 
 /// A required update means the agent can't use the ports until the hub installs it.
@@ -66,20 +74,27 @@ public sealed class Port
 {
     public int Number { get; set; }
     public uint Generation { get; set; }
+    public bool Enabled { get; set; }
     public bool Occupied { get; set; }
+    /// One summary of the port for lists and icons. The members below keep their own facts,
+    /// since several can hold at once.
+    public PortStatus Status { get; set; } = new PortStatus.Empty();
     /// The agent retains the name and identifiers across a device restart.
     public string? Device { get; set; }
+    public DeviceKind? Kind { get; set; }
     public string? Model { get; set; }
     public string? Serial { get; set; }
     public SystemVersion? System { get; set; }
     public string? Ecid { get; set; }
     public Usb? Usb { get; set; }
-    public AppleMode? Mode { get; set; }
+    public DeviceMode? Mode { get; set; }
     public Light Light { get; set; } = new(Hue.Off, false, false);
-    public Hint? Hint { get; set; }
     public UsbLink? Link { get; set; }
     /// The link's signalling rate, when the host enumerated the device on it.
     public int? LinkMbps { get; set; }
+    /// The host sees Apple Debug USB on this port. It can sit beside a direct link, so it
+    /// doesn't say how `Link` is carried.
+    public bool DebugUsb { get; set; }
     public PortPower? Power { get; set; }
     public uint AllocatedMw { get; set; }
     public string? Fault { get; set; }
@@ -89,8 +104,8 @@ public sealed class Port
     public bool Reboot { get; set; }
     /// Enables both restore and revive.
     public bool Restore { get; set; }
-    public bool Enabled { get; set; }
-    public Job? Job { get; set; }
+    /// The job whose steps `Run` shows.
+    public ulong? Job { get; set; }
     /// Image ID for a restore waiting on a download.
     public string? Awaiting { get; set; }
     public OperationRun? Run { get; set; }
@@ -100,9 +115,79 @@ public sealed class Port
 
 public sealed record Light(Hue Hue, bool Pulse, bool Dim);
 
-public sealed record PortPower(PowerSource Source, int Millivolts, int Milliamps);
+/// One summary of a port for lists and icons.
+[JsonPolymorphic(TypeDiscriminatorPropertyName = "state")]
+[JsonDerivedType(typeof(PortStatus.Off), "off")]
+[JsonDerivedType(typeof(PortStatus.Fault), "fault")]
+[JsonDerivedType(typeof(PortStatus.WaitingForImage), "waiting_for_image")]
+[JsonDerivedType(typeof(PortStatus.Working), "working")]
+[JsonDerivedType(typeof(PortStatus.Restarting), "restarting")]
+[JsonDerivedType(typeof(PortStatus.EnteringDfu), "entering_dfu")]
+[JsonDerivedType(typeof(PortStatus.DfuUnconfirmed), "dfu_unconfirmed")]
+[JsonDerivedType(typeof(PortStatus.ContinueOnDevice), "continue_on_device")]
+[JsonDerivedType(typeof(PortStatus.Finished), "finished")]
+[JsonDerivedType(typeof(PortStatus.Empty), "empty")]
+[JsonDerivedType(typeof(PortStatus.WaitingForPower), "waiting_for_power")]
+[JsonDerivedType(typeof(PortStatus.NotDfuPort), "not_dfu_port")]
+[JsonDerivedType(typeof(PortStatus.Identifying), "identifying")]
+[JsonDerivedType(typeof(PortStatus.WaitingForUsb), "waiting_for_usb")]
+[JsonDerivedType(typeof(PortStatus.Dfu), "dfu")]
+[JsonDerivedType(typeof(PortStatus.Recovery), "recovery")]
+[JsonDerivedType(typeof(PortStatus.Idle), "idle")]
+public abstract record PortStatus
+{
+    /// The port is switched off.
+    public sealed record Off : PortStatus;
 
-public sealed record Job(Operation Operation, RestorePhase Phase);
+    /// `Port.Fault` says what.
+    public sealed record Fault : PortStatus;
+
+    /// A restore waits for the image `Port.Awaiting` names.
+    public sealed record WaitingForImage : PortStatus;
+
+    public sealed record Working(StepKind Step, int? Percent = null, DateTimeOffset? FinishAt = null) : PortStatus;
+
+    public sealed record Restarting : PortStatus;
+
+    public sealed record EnteringDfu : PortStatus;
+
+    /// The hub signalled DFU, but the host hasn't seen the device enter it.
+    public sealed record DfuUnconfirmed : PortStatus;
+
+    /// A step handed over to someone at the device. The step's error says what to do.
+    public sealed record ContinueOnDevice : PortStatus;
+
+    /// The port's job has ended. `Port.Job` and `Port.Run` hold the details.
+    public sealed record Finished(JobKind Kind, Outcome Outcome) : PortStatus;
+
+    /// Nothing is attached.
+    public sealed record Empty : PortStatus;
+
+    /// The hub needs more power before it can supply the device.
+    public sealed record WaitingForPower : PortStatus;
+
+    /// The Mac reports that this connector can't take it into DFU.
+    public sealed record NotDfuPort : PortStatus;
+
+    /// The host is still identifying a new attachment.
+    public sealed record Identifying : PortStatus;
+
+    /// An Apple device answers the hub but shows nothing on USB. A Mac may be asleep; an
+    /// iPhone or iPad may need unlocking.
+    public sealed record WaitingForUsb : PortStatus;
+
+    /// An idle device in DFU.
+    public sealed record Dfu : PortStatus;
+
+    /// An idle device in recovery.
+    public sealed record Recovery : PortStatus;
+
+    /// A device or charger is attached and nothing is pending.
+    public sealed record Idle : PortStatus;
+}
+
+/// The power agreement with the attached device. Iasis doesn't measure what the device draws.
+public sealed record PortPower(PowerAgreement Agreement, int Millivolts, int Milliamps);
 
 public sealed class Progress
 {
@@ -124,7 +209,6 @@ public sealed class OperationStep
     public SystemVersion? System { get; set; }
     public SetupLanguage? Language { get; set; }
     public Progress? Progress { get; set; }
-    [JsonConverter(typeof(UtcTimestamp))]
     public DateTimeOffset? EstimatedCompletionAt { get; set; }
     public string? Error { get; set; }
 }
@@ -165,7 +249,6 @@ public sealed class Fetch
     public long Bytes { get; set; }
     public long Done { get; set; }
     /// When the download should finish at its average rate so far.
-    [JsonConverter(typeof(UtcTimestamp))]
     public DateTimeOffset? EstimatedCompletionAt { get; set; }
 }
 
@@ -179,8 +262,9 @@ public sealed class Sharing
 
 public sealed record SharingPort(string Hub, int Port, bool Active, string? Problem = null);
 
-/// Devices enrolled with this supervision certificate can pair without a Trust prompt.
-public sealed record Supervision(string? Name = null, string? Certificate = null, string? Problem = null);
+/// Devices enrolled with this supervision certificate can pair without a Trust prompt. The
+/// fingerprint is the certificate's SHA-256 digest in colon-separated hex.
+public sealed record Supervision(string? Name = null, string? Certificate = null, string? Fingerprint = null, string? Problem = null);
 
 /// Missing host dependency or service needed by a device.
 public sealed record Prerequisite(string Id, string Name, string? Url, string Reason);
@@ -203,7 +287,12 @@ public sealed record SetupOptions(string Language, string Locale, bool Enroll);
 /// Device is the model's catalog name, absent when the catalog doesn't list the model.
 public sealed record Planned(string Ecid, string Hub, int Port, string? Device = null, Offer? Offer = null);
 
-public sealed record Offer(Release? Latest = null, Release? Held = null, string? Problem = null);
+/// Newer means preferring the latest release downloads it rather than using the held image.
+public sealed record Offer(Release? Latest = null, Release? Held = null, string? Problem = null, bool Newer = false)
+{
+    /// The held image unless the operator prefers the latest release and it's newer.
+    public Release? Chosen(bool latest) => Held is not null && !(latest && Newer) ? Held : Latest;
+}
 
 public sealed record Release(string Os, string Version, string Build, long Bytes);
 
@@ -215,6 +304,8 @@ public sealed class Diagnostics
     public JsonElement Status { get; set; }
     public Topology Hub { get; set; } = new("", []);
     public int? UpstreamMbps { get; set; }
+    /// Why the host can't match USB devices to ports, if it can't.
+    public string? Unmapped { get; set; }
     public List<PortUsb> Ports { get; set; } = [];
 }
 
@@ -253,18 +344,50 @@ public enum Usb
 [JsonConverter(typeof(SnakeCaseEnum<AppleMode>))]
 public enum AppleMode { Dfu, PortDfu, Recovery, Kis, KisDfu, Restore, Booted }
 
-[JsonConverter(typeof(SnakeCaseEnum<Hint>))]
-public enum Hint
+/// An Apple device's mode, as a port shows it. Debug USB isn't one: see `Port.DebugUsb`.
+[JsonConverter(typeof(SnakeCaseEnum<DeviceMode>))]
+public enum DeviceMode
 {
-    Restarting,
-    EnteringDfu,
-    DfuNotConfirmed,
-    WaitingForImage,
-    ContinueOnDevice,
-    WaitingForPower,
-    Unlock,
-    NotDfuPort,
-    Identifying,
+    Dfu,
+    /// Waiting to switch from Port DFU to DFU.
+    PortDfu,
+    Recovery,
+    Restore,
+    Booted,
+}
+
+/// The host's state at a glance, as the notification-area icon shows it.
+[JsonConverter(typeof(SnakeCaseEnum<Overall>))]
+public enum Overall
+{
+    /// No hub is connected.
+    Offline,
+    Ready,
+    /// A job or image download is under way.
+    Busy,
+    /// A hub notice, port fault or failed job needs attention.
+    Attention,
+}
+
+/// The kind of Apple device, from its name or what it reports to the hub.
+[JsonConverter(typeof(SnakeCaseEnum<DeviceKind>))]
+public enum DeviceKind
+{
+    /// A Mac whose form isn't known.
+    Mac,
+    [JsonStringEnumMemberName("macbook")] MacBook,
+    MacMini,
+    MacStudio,
+    MacPro,
+    [JsonStringEnumMemberName("imac")] IMac,
+    [JsonStringEnumMemberName("ipad")] IPad,
+    [JsonStringEnumMemberName("iphone")] IPhone,
+    [JsonStringEnumMemberName("ipod")] IPod,
+    [JsonStringEnumMemberName("homepod")] HomePod,
+    [JsonStringEnumMemberName("homepod_mini")] HomePodMini,
+    AppleTv,
+    AppleWatch,
+    AppleVision,
 }
 
 [JsonConverter(typeof(SnakeCaseEnum<Hue>))]
@@ -273,15 +396,22 @@ public enum Hue { Off, Red, Green, White, Blue, Amber, Purple }
 [JsonConverter(typeof(SnakeCaseEnum<UsbLink>))]
 public enum UsbLink { Usb, Usb2, Usb3 }
 
-[JsonConverter(typeof(SnakeCaseEnum<PowerSource>))]
-public enum PowerSource { Pd, Usb }
+/// A negotiated USB Power Delivery contract, or the current the port advertises at 5 V to a
+/// device without one.
+[JsonConverter(typeof(SnakeCaseEnum<PowerAgreement>))]
+public enum PowerAgreement { Pd, TypeC }
 
 [JsonConverter(typeof(SnakeCaseEnum<Operation>))]
 public enum Operation { Restore, Revive }
 
-/// The hub's restore phases keep their Rust names on the wire.
-[JsonConverter(typeof(JsonStringEnumConverter<RestorePhase>))]
-public enum RestorePhase { Preparing, Running, Reported, Unconfirmed, Failed }
+/// What a job was asked to do.
+[JsonConverter(typeof(SnakeCaseEnum<JobKind>))]
+public enum JobKind { Restore, Revive, AdvanceSetup }
+
+/// A finished job's result. Partial means the first step succeeded and a later one failed or
+/// was handed over to the device; unconfirmed means the device left before it reported.
+[JsonConverter(typeof(SnakeCaseEnum<Outcome>))]
+public enum Outcome { Succeeded, Partial, Failed, Unconfirmed }
 
 [JsonConverter(typeof(SnakeCaseEnum<StepKind>))]
 public enum StepKind { Restore, Revive, SetRegion, Activate, RequestEnrollment }
@@ -302,18 +432,13 @@ public sealed class SnakeCaseEnum<T>() : JsonStringEnumConverter<T>(JsonNamingPo
     where T : struct, Enum;
 
 /// chrono writes UTC timestamps with a `Z` and only the fractional digits it needs.
-public sealed class UtcTimestamp : JsonConverter<DateTimeOffset?>
+public sealed class UtcTimestamp : JsonConverter<DateTimeOffset>
 {
-    public override DateTimeOffset? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
-        reader.TokenType == JsonTokenType.Null ? null : reader.GetDateTimeOffset();
+    public override DateTimeOffset Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+        reader.GetDateTimeOffset();
 
-    public override void Write(Utf8JsonWriter writer, DateTimeOffset? value, JsonSerializerOptions options)
+    public override void Write(Utf8JsonWriter writer, DateTimeOffset time, JsonSerializerOptions options)
     {
-        if (value is not { } time)
-        {
-            writer.WriteNullValue();
-            return;
-        }
         var utc = time.UtcDateTime;
         var fraction = utc.Ticks % TimeSpan.TicksPerSecond;
         var text = utc.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture);
@@ -360,8 +485,12 @@ public sealed record WatchRequest : Request;
 /// Identify the selected devices for restore confirmation. This may enter DFU or recovery.
 public sealed record PlanRequest(List<Selection> Hubs) : Request;
 
-/// The caller must confirm the erase before sending this request.
-public sealed record RestoreRequest(List<string> Ecids, bool Latest) : Request;
+/// The caller must confirm the erase, with the release each device will get, before sending
+/// this request. Latest applies only to a device without a confirmed build.
+public sealed record RestoreRequest(List<Confirmed> Devices, bool Latest) : Request;
+
+/// Build is the release the confirmation showed, absent when the plan had no offer.
+public sealed record Confirmed(string Ecid, string? Build = null);
 
 public sealed record ReviveRequest(List<Selection> Hubs, bool Latest) : Request;
 
@@ -535,7 +664,8 @@ public sealed class ReplyConverter : JsonConverter<Reply>
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-    AllowOutOfOrderMetadataProperties = true)]
+    AllowOutOfOrderMetadataProperties = true,
+    Converters = [typeof(UtcTimestamp)])]
 [JsonSerializable(typeof(AgentState))]
 [JsonSerializable(typeof(Request))]
 [JsonSerializable(typeof(Reply))]

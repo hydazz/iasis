@@ -9,9 +9,9 @@ use std::{
 
 use adw::prelude::*;
 use gtk::cairo;
-use iasis_api::{Hue, PowerSource, Sharing, UsbLink};
+use iasis_api::{HubView, Hue, PowerAgreement, Sharing, UsbLink};
 
-use crate::model::{self, Device, HubDevices, Mark};
+use crate::model::{self, Device, Mark};
 
 /// What a mark place shows.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -386,19 +386,20 @@ impl PortRow {
             });
         let power = port
             .power
-            .filter(|power| power.source == PowerSource::Pd && power.milliamps > 0);
+            .filter(|power| power.agreement == PowerAgreement::Pd && power.milliamps > 0);
         self.power.set_icon_name(power.map(|_| POWER_ICON));
         self.power
             .set_tooltip_text(power.map(|power| model::power_reading(&power)).as_deref());
-        let activity = device.activity();
-        self.mark.show(device.mark().into(), activity.as_deref());
+        let mark = device.mark();
+        let summary = device.summary().filter(|_| mark != Mark::None);
+        self.mark.show(mark.into(), summary.as_deref());
         *self.shown.borrow_mut() = Some(device.clone());
     }
 }
 
 /// A hub's section header: its title, then its host link, power pool and, while it's on,
 /// internet sharing.
-pub fn hub_header(hub: &HubDevices, sharing: Option<&Sharing>) -> gtk::Box {
+pub fn hub_header(hub: &HubView, sharing: Option<&Sharing>) -> gtk::Box {
     let header = gtk::Box::builder()
         .spacing(12)
         .margin_top(12)
@@ -413,10 +414,7 @@ pub fn hub_header(hub: &HubDevices, sharing: Option<&Sharing>) -> gtk::Box {
         .hexpand(true)
         .ellipsize(gtk::pango::EllipsizeMode::End)
         .css_classes(["heading"])
-        .tooltip_text(format!(
-            "IasisOS {}, serial {}",
-            hub.hub.firmware, hub.hub.serial
-        ))
+        .tooltip_text(format!("IasisOS {}, serial {}", hub.firmware, hub.serial))
         .build();
     header.append(&title);
     let caption = |icon: &str, text: Option<&str>, tooltip: &str| {
@@ -444,7 +442,7 @@ pub fn hub_header(hub: &HubDevices, sharing: Option<&Sharing>) -> gtk::Box {
             }
         }
     }
-    if let Some(speed) = hub.hub.upstream_mbps {
+    if let Some(speed) = hub.upstream_mbps {
         let link = if speed >= 5000 {
             UsbLink::Usb3
         } else {
@@ -460,7 +458,7 @@ pub fn hub_header(hub: &HubDevices, sharing: Option<&Sharing>) -> gtk::Box {
             item.add_css_class("accent");
         }
     }
-    if let Some(pool) = hub.hub.pool {
+    if let Some(pool) = hub.pool {
         caption(
             PLUG_ICON,
             Some(&format!(

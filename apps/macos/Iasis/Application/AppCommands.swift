@@ -73,7 +73,7 @@ struct HubMenuItems: View {
     var body: some View {
         if let state = model.state, !state.hubs.isEmpty {
             ForEach(state.hubs) { hub in
-                Section(state.title(for: hub)) {
+                Section(hub.title) {
                     Button("Update IasisOS") { model.updateFirmware(of: hub.serial) }
                         .disabled(hub.update == nil || model.updating.contains(hub.serial))
                 }

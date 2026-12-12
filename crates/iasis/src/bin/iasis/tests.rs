@@ -1,0 +1,163 @@
+//! Snapshot representative layouts. Check content and selection rules independently.
+
+use chrono::DateTime;
+use iasis_api::{Reply, RestoreOptions, State};
+
+use crate::{actions, diagnostics, hub, images, jobs, output::Screen, port, settings, status};
+
+fn fixture<T: serde::de::DeserializeOwned>(name: &str) -> T {
+    let path = format!("{}/../api/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+fn state() -> State {
+    fixture("state.json")
+}
+
+fn screen(width: u16) -> Screen {
+    Screen {
+        // Seven minutes before the fixture's restore estimate.
+        now: DateTime::from_timestamp_secs(1_800_000_000 - 7 * 60).unwrap(),
+        local: |at| at.naive_utc(),
+        width,
+    }
+}
+
+fn two_hubs() -> State {
+    let mut state = state();
+    state.hubs.truncate(2);
+    state.updating_hubs.clear();
+    state.missing.clear();
+    state.hubs[0].notice = None;
+    state.hubs[0].update = None;
+    state.images.fetch = None;
+    state
+}
+
+#[test]
+fn overview() {
+    insta::assert_snapshot!(status::view(&two_hubs(), &screen(80)));
+}
+
+#[test]
+fn overview_and_jobs_fit_common_terminal_widths() {
+    let state = two_hubs();
+    for width in [80, 100, 120] {
+        let screen = screen(width);
+        let jobs = jobs::list(&state, &screen);
+        let overview = status::view(&state, &screen);
+        assert_eq!(jobs.lines().count(), state.jobs.len() + 1);
+        for line in jobs.lines().chain(overview.lines()) {
+            assert!(console::measure_text_width(line) <= width.into(), "{line}");
+        }
+    }
+}
+
+#[test]
+fn piped_progress_changes_in_tens_without_counting_down() {
+    let state = state();
+    let line = &status::rows(&state)[0].1;
+    assert!(line.contains("40%") && !line.contains("min"));
+}
+
+#[test]
+fn jobs() {
+    let state = state();
+    insta::assert_snapshot!(jobs::list(&state, &screen(120)));
+    insta::assert_snapshot!(
+        "job_detail",
+        jobs::detail(&state, &state.jobs[0], &screen(100))
+    );
+}
+
+#[test]
+fn port_detail() {
+    let state = state();
+    let hub = &state.hubs[0];
+    insta::assert_snapshot!(port::show(&state, hub, &hub.ports[0], &screen(100)));
+}
+
+#[test]
+fn a_fault_does_not_hide_the_job_or_its_internet_connection() {
+    let mut state = state();
+    let port = &mut state.hubs[0].ports[0];
+    port.status = iasis_api::PortStatus::Fault;
+    port.fault = Some("Overcurrent".into());
+    let sharing = &mut state.sharing.as_mut().unwrap().ports[0];
+    sharing.port = port.number;
+    sharing.problem = None;
+    let hub = &state.hubs[0];
+    let details = port::show(&state, hub, &hub.ports[0], &screen(100));
+    assert!(details.contains("Overcurrent") && details.contains("iasis jobs 3"));
+    assert!(details.contains("Sharing"));
+    let job = state.jobs.iter().find(|job| job.id == 3).unwrap();
+    let details = jobs::detail(&state, job, &screen(100));
+    assert!(details.contains("Overcurrent") && details.contains("Uploading image 42%"));
+}
+
+#[test]
+fn narrow_hub_lists_preserve_the_update_command() {
+    let state = state();
+    let list = hub::list(&state, &screen(80));
+    assert!(list.contains(r#"iasis hub update "Bench A""#));
+}
+
+#[test]
+fn image_details_track_the_download() {
+    let images = state().images;
+    let fetch = images.fetch.as_ref().unwrap();
+    let image = images
+        .images
+        .iter()
+        .find(|image| image.id == fetch.id)
+        .unwrap();
+    let details = images::show(&images, image, &screen(100));
+    assert!(details.contains("12%") && details.contains("1.0 GB") && details.contains("8.0 GB"));
+}
+
+#[test]
+fn supervision_shows_the_fingerprint_without_dumping_the_certificate() {
+    let identity = state().supervision;
+    let text = settings::view_supervision(&identity);
+    assert!(text.contains(identity.fingerprint.as_deref().unwrap()));
+    assert!(!text.contains(identity.certificate.as_deref().unwrap()));
+}
+
+#[test]
+fn restore_plan() {
+    let state = state();
+    let planned = fixture::<Vec<Reply>>("replies.json")
+        .into_iter()
+        .find_map(|reply| match reply {
+            Reply::Plan(devices) => Some(devices),
+            _ => None,
+        })
+        .unwrap();
+    let mut options = actions::resolve(&state.restore_settings, RestoreOptions::default());
+    let stored = actions::plan(&state, &planned, &options, false);
+    let latest = actions::plan(&state, &planned, &options, true);
+    assert!(stored.contains("26A100") && stored.contains("--latest"));
+    assert!(latest.contains("26B131") && !latest.contains("26A100"));
+    assert!(!stored.contains("en-AU") && !latest.contains("en-AU"));
+
+    options.shutdown_macs = Some(true);
+    let mut mobile = planned[0].clone();
+    let offer = mobile.offer.as_mut().unwrap();
+    offer.held.as_mut().unwrap().os = "iPadOS".into();
+    let text = actions::plan(&state, std::slice::from_ref(&mobile), &options, false);
+    assert!(text.contains("en-AU"));
+    assert!(!text.contains("shut down"));
+    let text = actions::plan(&state, &[planned[0].clone(), mobile], &options, false);
+    assert!(text.contains("shut down") && text.contains("en-AU"));
+}
+
+#[test]
+fn diagnostics_include_usb_paths_and_identity() {
+    let state = state();
+    let Reply::Diagnostics(diagnostics) = fixture::<Reply>("diagnostics.json") else {
+        panic!("diagnostics");
+    };
+    let text = diagnostics::view(&state.hubs[0], &diagnostics);
+    assert!(text.contains("05ac:1227") && text.contains("00100000a5150007"));
+    assert!(text.contains("1-2.1") && text.contains("1-3.1"));
+}

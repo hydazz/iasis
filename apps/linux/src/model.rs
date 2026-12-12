@@ -1,14 +1,12 @@
 //! Presentation rules shared by the window, the tray and the Activity window. They match the
 //! macOS app's `Device.swift` and `OperationRun.swift`.
 
-use std::cmp::Ordering;
-
 use chrono::{DateTime, Utc};
 use iasis_api::{
-    AppleMode, EraseVerdict, Hint, HubView, Image, JobRecord, Offer, Operation, OperationRun,
-    OperationStep, Planned, Port, PortPower, PortView, PowerSource, Prerequisite, Progress,
-    Release, Request, RestoreOptions, RestorePhase, Selection, SetupChoices, SharingPort, State,
-    StepKind, StepState, Target, Usb, UsbLink,
+    Confirmed, DeviceKind, DeviceMode, EraseVerdict, HubView, Image, JobKind, JobRecord, Offer,
+    OperationRun, OperationStep, Outcome, Planned, Port, PortPower, PortStatus, PortView,
+    PowerAgreement, Prerequisite, Progress, Release, Request, RestoreOptions, Selection,
+    SetupChoices, SharingPort, State, StepKind, StepState, Target, Usb, UsbLink,
 };
 
 use crate::locales;
@@ -16,7 +14,7 @@ use crate::locales;
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct DeviceId {
     pub hub: String,
-    pub port: u8,
+    pub port: Port,
 }
 
 /// One port of one hub and what is on it.
@@ -59,26 +57,26 @@ impl Device {
             device.clone()
         } else if !self.port.occupied {
             "Empty".into()
-        } else if self.port.hint == Some(Hint::Identifying) {
+        } else if self.port.status == PortStatus::Identifying {
             "Identifying…".into()
         } else {
             "Unknown Device".into()
         }
     }
 
-    /// The device-kind icon, for a port the agent has named.
+    /// The device-kind icon for anything attached. A device the agent hasn't identified gets
+    /// the unknown icon.
     pub fn kind(&self) -> Option<&'static str> {
-        self.port.device.as_deref().map(kind_icon)
+        self.is_present().then(|| kind_icon(self.port.kind))
     }
 
     pub fn state(&self) -> Option<&'static str> {
         Some(match self.port.mode? {
-            AppleMode::Dfu | AppleMode::KisDfu => "DFU",
-            AppleMode::PortDfu => "Port DFU",
-            AppleMode::Recovery => "Recovery",
-            AppleMode::Kis => "Debug USB",
-            AppleMode::Restore => "Restore",
-            AppleMode::Booted => "Booted",
+            DeviceMode::Dfu => "DFU",
+            DeviceMode::PortDfu => "Port DFU",
+            DeviceMode::Recovery => "Recovery",
+            DeviceMode::Restore => "Restore",
+            DeviceMode::Booted => "Booted",
         })
     }
 
@@ -88,59 +86,126 @@ impl Device {
         Some(format!("0x{ecid:X}"))
     }
 
+    /// The one note after the device's name: what needs attention, a finished job's result or
+    /// the Apple mode.
     pub fn note(&self) -> Option<Note> {
         if let Some(attention) = self.attention() {
             return Some(attention);
         }
-        if self.port.hint.is_some()
-            || self.run().is_some_and(in_progress)
-            || self.port.mode == Some(AppleMode::Booted)
-        {
-            return None;
+        match self.port.status {
+            PortStatus::Finished { kind, outcome } => {
+                let run = self.run()?;
+                Some(Note {
+                    detail: follow_up(outcome, run),
+                    ..Note::new(&outcome_title(kind, outcome, run))
+                })
+            }
+            PortStatus::Dfu | PortStatus::Recovery | PortStatus::Idle
+                if self.port.mode != Some(DeviceMode::Booted) =>
+            {
+                self.state().map(Note::new)
+            }
+            _ => None,
         }
-        self.state().map(Note::new)
     }
 
+    /// What the port needs, or is waiting for, before it can go on.
     pub fn attention(&self) -> Option<Note> {
-        if let Some(fault) = &self.port.fault {
-            return Some(Note {
+        Some(match self.port.status {
+            PortStatus::Fault => Note {
                 alert: true,
-                ..Note::new(fault)
-            });
-        }
-        Note::from_hint(self.port.hint?, self.run())
+                ..Note::new(self.port.fault.as_deref().unwrap_or("Fault"))
+            },
+            PortStatus::WaitingForImage => Note::with_detail(
+                "Waiting for Image",
+                "Installation starts when the image finishes downloading.",
+            ),
+            PortStatus::Restarting => Note::new("Restarting"),
+            PortStatus::EnteringDfu => Note::new("Entering DFU"),
+            PortStatus::DfuUnconfirmed => Note::with_detail(
+                "DFU Not Confirmed",
+                "The host hasn't detected the device in DFU. Check the data cable and DFU port, or put the device in DFU manually.",
+            ),
+            PortStatus::ContinueOnDevice => Note {
+                detail: self.run().and_then(|run| {
+                    run.steps
+                        .iter()
+                        .find(|step| step.state == StepState::OnDevice)?
+                        .error
+                        .clone()
+                }),
+                ..Note::new("Continue on Device")
+            },
+            PortStatus::WaitingForPower => Note::with_detail(
+                "Waiting for Power",
+                "Disconnect some devices or give the hub more power. If a supply is already connected, use one with a higher power rating.",
+            ),
+            PortStatus::NotDfuPort => Note::with_detail(
+                "Not the DFU Port",
+                "Connect the cable to the Mac's DFU port to enter DFU or restore.",
+            ),
+            PortStatus::WaitingForUsb => Note::new(match self.port.kind {
+                Some(kind) if kind.is_mac() => "Wake or Unlock the Mac",
+                Some(DeviceKind::IPhone | DeviceKind::IPad | DeviceKind::IPod) => {
+                    "Unlock to Identify Device"
+                }
+                _ => "Waiting for USB",
+            }),
+            PortStatus::Off
+            | PortStatus::Empty
+            | PortStatus::Identifying
+            | PortStatus::Working { .. }
+            | PortStatus::Finished { .. }
+            | PortStatus::Dfu
+            | PortStatus::Recovery
+            | PortStatus::Idle => return None,
+        })
     }
 
     pub fn mark(&self) -> Mark {
-        if let Some(run) = self.run() {
-            return run_mark(run, self.port.awaiting.is_some());
-        }
-        match self.port.job.map(|job| job.phase) {
-            Some(RestorePhase::Preparing | RestorePhase::Running) => Mark::Progress(None),
-            Some(RestorePhase::Failed) => Mark::Failed,
-            Some(RestorePhase::Unconfirmed) => Mark::Unconfirmed,
-            Some(RestorePhase::Reported) | None => Mark::None,
+        match self.port.status {
+            PortStatus::Working { percent, .. } => {
+                Mark::Progress(percent.map(|percent| f64::from(percent) / 100.0))
+            }
+            PortStatus::WaitingForImage | PortStatus::Restarting | PortStatus::EnteringDfu => {
+                Mark::Progress(None)
+            }
+            PortStatus::Finished {
+                outcome: Outcome::Failed,
+                ..
+            } => Mark::Failed,
+            PortStatus::Finished {
+                outcome: Outcome::Unconfirmed,
+                ..
+            } => Mark::Unconfirmed,
+            _ => Mark::None,
         }
     }
 
+    /// The step under way, such as `Restoring 43%`.
     pub fn activity(&self) -> Option<String> {
-        if let Some(activity) = self.run().and_then(run_activity) {
-            return Some(activity);
+        match self.port.status {
+            PortStatus::Working { step, percent, .. } => Some(working_title(step, percent)),
+            _ => None,
         }
-        let job = self.port.job?;
-        phase_title(job.phase, job.operation)
     }
 
-    pub fn restore_target(&self) -> Option<Target> {
-        Some(Target {
-            port: Port::try_from(self.port.number).ok()?,
+    /// The status in a few words, as the tray menu and the row's mark say it.
+    pub fn summary(&self) -> Option<String> {
+        self.activity()
+            .or_else(|| self.note().map(|note| note.text))
+    }
+
+    pub fn restore_target(&self) -> Target {
+        Target {
+            port: self.port.number,
             generation: self.port.generation,
             ecid: self
                 .port
                 .ecid
                 .as_deref()
                 .and_then(|ecid| u64::from_str_radix(ecid, 16).ok()),
-        })
+        }
     }
 
     pub fn is_apple(&self) -> bool {
@@ -152,20 +217,11 @@ impl Device {
     }
 
     pub fn appears_in_status_menu(&self) -> bool {
-        self.is_present() || !self.port.enabled || self.run().is_some_and(in_progress)
-    }
-
-    pub fn menu_subtitle(&self) -> Option<String> {
-        let note = || self.note().map(|note| note.text);
-        if self.mark() == Mark::None {
-            note()
-        } else {
-            self.activity().or_else(note)
-        }
+        self.is_present() || !self.port.enabled
     }
 }
 
-/// The one note after a device's name: a fault, the agent's hint or the Apple mode.
+/// The one note after a device's name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Note {
     pub text: String,
@@ -188,41 +244,6 @@ impl Note {
             ..Self::new(text)
         }
     }
-
-    fn from_hint(hint: Hint, run: Option<&OperationRun>) -> Option<Self> {
-        Some(match hint {
-            Hint::Identifying => return None,
-            Hint::Restarting => Self::new("Restarting"),
-            Hint::EnteringDfu => Self::new("Entering DFU"),
-            Hint::DfuNotConfirmed => Self::with_detail(
-                "DFU Not Confirmed",
-                "The host hasn't detected the device in DFU. Check the data cable and DFU port, or put the device in DFU manually.",
-            ),
-            Hint::WaitingForImage => Self::with_detail(
-                "Waiting for Image",
-                "Installation starts when the image finishes downloading.",
-            ),
-            Hint::ContinueOnDevice => Self {
-                detail: run.and_then(|run| {
-                    run.steps
-                        .iter()
-                        .find(|step| step.state == StepState::OnDevice)?
-                        .error
-                        .clone()
-                }),
-                ..Self::new("Continue on Device")
-            },
-            Hint::WaitingForPower => Self::with_detail(
-                "Waiting for Power",
-                "Disconnect some devices or give the hub more power. If a supply is already connected, use one with a higher power rating.",
-            ),
-            Hint::Unlock => Self::new("Unlock to Identify Device"),
-            Hint::NotDfuPort => Self::with_detail(
-                "Not the DFU Port",
-                "Connect the cable to the Mac's DFU port to enter DFU or restore.",
-            ),
-        })
-    }
 }
 
 /// The row's one mark for an operation.
@@ -235,32 +256,12 @@ pub enum Mark {
     Unconfirmed,
 }
 
-pub fn operation_title(operation: Operation) -> &'static str {
-    match operation {
-        Operation::Restore => "Restore",
-        Operation::Revive => "Revive",
-    }
-}
-
-fn phase_title(phase: RestorePhase, operation: Operation) -> Option<String> {
-    Some(match phase {
-        RestorePhase::Preparing => "Preparing".into(),
-        RestorePhase::Running => match operation {
-            Operation::Restore => "Restoring".into(),
-            Operation::Revive => "Reviving".into(),
-        },
-        RestorePhase::Reported => return None,
-        RestorePhase::Failed => format!("{} Failed", operation_title(operation)),
-        RestorePhase::Unconfirmed => format!("{} Outcome Unknown", operation_title(operation)),
-    })
-}
-
 /// Capture the hub session and port generation so replacements cannot inherit pending actions.
 pub fn selections(devices: &[&Device]) -> Option<Vec<Selection>> {
     let mut hubs: Vec<Selection> = Vec::new();
     for device in devices {
         let session = device.session?;
-        let target = device.restore_target()?;
+        let target = device.restore_target();
         match hubs.iter_mut().find(|hub| hub.hub == device.hub) {
             Some(hub) => hub.targets.push(target),
             None => hubs.push(Selection {
@@ -276,34 +277,7 @@ pub fn selections(devices: &[&Device]) -> Option<Vec<Selection>> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct HubDevices {
     pub hub: HubView,
-    pub title: String,
     pub devices: Vec<Device>,
-}
-
-pub fn display_name(hub: &HubView) -> &str {
-    if hub.name.is_empty() {
-        "Iasis"
-    } else {
-        &hub.name
-    }
-}
-
-/// A hub's name, with enough of its serial to tell hubs of one name apart.
-pub fn hub_title(state: &State, hub: &HubView) -> String {
-    let name = display_name(hub);
-    let matches: Vec<&HubView> = state
-        .hubs
-        .iter()
-        .filter(|other| display_name(other).to_lowercase() == name.to_lowercase())
-        .collect();
-    if matches.len() < 2 {
-        return name.to_owned();
-    }
-    let suffix = &hub.serial[hub.serial.len().saturating_sub(4)..];
-    let unique = !matches
-        .iter()
-        .any(|other| other.serial != hub.serial && other.serial.ends_with(suffix));
-    format!("{name} · {}", if unique { suffix } else { &hub.serial })
 }
 
 pub fn hub_devices(state: &State) -> Vec<HubDevices> {
@@ -311,12 +285,11 @@ pub fn hub_devices(state: &State) -> Vec<HubDevices> {
         .hubs
         .iter()
         .map(|hub| {
-            let title = hub_title(state, hub);
             let devices = hub
                 .ports
                 .iter()
                 .map(|port| Device {
-                    hub_title: title.clone(),
+                    hub_title: hub.title.clone(),
                     hub: hub.serial.clone(),
                     session: hub.session,
                     port: port.clone(),
@@ -340,7 +313,6 @@ pub fn hub_devices(state: &State) -> Vec<HubDevices> {
                 .collect();
             HubDevices {
                 hub: hub.clone(),
-                title,
                 devices,
             }
         })
@@ -435,7 +407,7 @@ impl DeviceActions {
         let entering: Vec<&Device> = devices
             .iter()
             .copied()
-            .filter(|device| !matches!(device.port.mode, Some(AppleMode::Dfu | AppleMode::KisDfu)))
+            .filter(|device| device.port.mode != Some(DeviceMode::Dfu))
             .collect();
         if !entering.is_empty()
             && entering.iter().all(|device| device.port.dfu)
@@ -479,10 +451,7 @@ pub fn power_warnings(state: &State, restore: &[Selection]) -> Vec<(Option<Strin
         .filter(|hub| restore.iter().any(|selection| selection.hub == hub.serial))
         .filter_map(|hub| {
             let warning = hub.restore_power_warning.clone()?;
-            Some((
-                (state.hubs.len() > 1).then(|| hub_title(state, hub)),
-                warning,
-            ))
+            Some(((state.hubs.len() > 1).then(|| hub.title.clone()), warning))
         })
         .collect()
 }
@@ -498,12 +467,21 @@ pub struct RestoreConfirmation {
 }
 
 impl RestoreConfirmation {
+    /// Names the release each device was offered, so the agent installs what the choice
+    /// described.
     pub fn request(&self, latest: bool) -> Request {
         Request::Restore {
-            ecids: self
+            devices: self
                 .planned
                 .iter()
-                .map(|planned| planned.ecid.clone())
+                .map(|planned| Confirmed {
+                    ecid: planned.ecid.clone(),
+                    build: planned
+                        .offer
+                        .as_ref()
+                        .and_then(|offer| chosen(offer, latest))
+                        .map(|release| release.build.clone()),
+                })
                 .collect(),
             latest,
             options: RestoreOptions::default(),
@@ -530,7 +508,7 @@ impl RestoreConfirmation {
         if !self
             .planned
             .iter()
-            .any(|planned| planned.offer.as_ref().and_then(newer).is_some())
+            .any(|planned| planned.offer.as_ref().is_some_and(|offer| offer.newer))
         {
             return vec![Choice {
                 title: "Restore",
@@ -550,52 +528,18 @@ impl RestoreConfirmation {
     }
 }
 
+/// The release a device gets: the stored one, unless `latest` asks for a newer one or none
+/// is stored.
+fn chosen(offer: &Offer, latest: bool) -> Option<&Release> {
+    match &offer.held {
+        Some(held) if !(latest && offer.newer) => Some(held),
+        _ => offer.latest.as_ref(),
+    }
+}
+
 /// A model name without its qualifier, such as `MacBook Air` for `MacBook Air (13-inch, M5)`.
 pub(crate) fn short_name(name: &str) -> &str {
     name.split(" (").next().unwrap_or(name)
-}
-
-/// The latest signed release when the store holds an older one.
-pub fn newer(offer: &Offer) -> Option<&Release> {
-    let (held, latest) = (offer.held.as_ref()?, offer.latest.as_ref()?);
-    let older = match numeric_cmp(&held.version, &latest.version) {
-        Ordering::Equal => numeric_cmp(&held.build, &latest.build) == Ordering::Less,
-        order => order == Ordering::Less,
-    };
-    older.then_some(latest)
-}
-
-/// Compares digit runs by value, as Finder sorts names.
-fn numeric_cmp(a: &str, b: &str) -> Ordering {
-    let (mut a, mut b) = (a.chars().peekable(), b.chars().peekable());
-    loop {
-        match (a.peek().copied(), b.peek().copied()) {
-            (None, None) => return Ordering::Equal,
-            (None, Some(_)) => return Ordering::Less,
-            (Some(_), None) => return Ordering::Greater,
-            (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
-                let take = |chars: &mut std::iter::Peekable<std::str::Chars>| {
-                    let mut digits = String::new();
-                    while let Some(digit) = chars.next_if(char::is_ascii_digit) {
-                        digits.push(digit);
-                    }
-                    digits.trim_start_matches('0').to_owned()
-                };
-                let (x, y) = (take(&mut a), take(&mut b));
-                let order = x.len().cmp(&y.len()).then_with(|| x.cmp(&y));
-                if order != Ordering::Equal {
-                    return order;
-                }
-            }
-            (Some(x), Some(y)) => {
-                if x != y {
-                    return x.cmp(&y);
-                }
-                a.next();
-                b.next();
-            }
-        }
-    }
 }
 
 pub fn power_reading(power: &PortPower) -> String {
@@ -607,10 +551,10 @@ pub fn power_reading(power: &PortPower) -> String {
     };
     format!(
         "{}{} V {current} ({} W)",
-        if power.source == PowerSource::Pd {
+        if power.agreement == PowerAgreement::Pd {
             ""
         } else {
-            "USB "
+            "USB-C "
         },
         scaled(millivolts, 1000),
         scaled(millivolts * milliamps, 1_000_000)
@@ -632,6 +576,18 @@ pub fn whole_watts(milliwatts: u32) -> u32 {
     (milliwatts + 500) / 1000
 }
 
+/// The port's USB connection, such as `USB 3 (10 Gb/s) · Debug USB`.
+pub fn usb_title(port: &PortView) -> String {
+    let Some(link) = port.link else {
+        return if port.debug_usb { "Debug USB" } else { "None" }.into();
+    };
+    let mut title = link_title(link, port.link_mbps);
+    if port.debug_usb {
+        title.push_str(" · Debug USB");
+    }
+    title
+}
+
 /// Such as "USB 3 (10 Gb/s)".
 pub fn link_title(link: UsbLink, mbps: Option<u16>) -> String {
     let name = match link {
@@ -644,76 +600,6 @@ pub fn link_title(link: UsbLink, mbps: Option<u16>) -> String {
         Some(mbps) => format!("{name} ({mbps} Mb/s)"),
         None => name.to_owned(),
     }
-}
-
-pub fn in_progress(run: &OperationRun) -> bool {
-    run.steps
-        .iter()
-        .any(|step| matches!(step.state, StepState::Active | StepState::Pending))
-}
-
-pub fn run_activity(run: &OperationRun) -> Option<String> {
-    if run
-        .steps
-        .iter()
-        .any(|step| matches!(step.erase, Some(EraseVerdict::Failed { .. })))
-    {
-        return Some("Erase Failed".into());
-    }
-    if let Some(active) = run
-        .steps
-        .iter()
-        .find(|step| step.state == StepState::Active)
-    {
-        if let Some(progress) = active_restore_progress(active) {
-            return Some(format!(
-                "{} {}%",
-                kind_active_title(active.kind),
-                progress.percent
-            ));
-        }
-        return Some(if is_active_restore(active) {
-            format!("Preparing to {}", kind_title(active.kind))
-        } else {
-            kind_active_title(active.kind).into()
-        });
-    }
-    let problem = run.steps.iter().find(|step| {
-        matches!(
-            step.state,
-            StepState::Failed | StepState::NotStarted | StepState::Unconfirmed
-        )
-    });
-    let pending = || {
-        run.steps
-            .iter()
-            .find(|step| step.state == StepState::Pending)
-    };
-    problem.or_else(pending).map(state_title)
-}
-
-pub fn run_mark(run: &OperationRun, waiting_for_image: bool) -> Mark {
-    if !waiting_for_image && let Some(progress) = run.steps.iter().find_map(active_restore_progress)
-    {
-        return Mark::Progress(Some(f64::from(progress.percent) / 100.0));
-    }
-    if in_progress(run) {
-        return Mark::Progress(None);
-    }
-    if run.steps.iter().any(|step| {
-        matches!(step.state, StepState::Failed | StepState::NotStarted)
-            || matches!(step.erase, Some(EraseVerdict::Failed { .. }))
-    }) {
-        return Mark::Failed;
-    }
-    if run
-        .steps
-        .iter()
-        .any(|step| step.state == StepState::Unconfirmed)
-    {
-        return Mark::Unconfirmed;
-    }
-    Mark::None
 }
 
 /// The OS a step installs, or the language and region it sets.
@@ -752,18 +638,6 @@ pub fn active_restore_progress(step: &OperationStep) -> Option<&Progress> {
     step.progress.as_ref().filter(|_| is_active_restore(step))
 }
 
-/// A restore phase as a caption: "Sending filesystem".
-pub fn activity_caption(progress: &Progress) -> Option<String> {
-    let mut chars = progress.name.chars();
-    let first = chars.next()?;
-    Some(
-        first
-            .to_uppercase()
-            .chain(chars.as_str().to_lowercase().chars())
-            .collect(),
-    )
-}
-
 pub fn kind_title(kind: StepKind) -> &'static str {
     match kind {
         StepKind::Restore => "Restore",
@@ -794,12 +668,20 @@ fn kind_completed_title(kind: StepKind) -> &'static str {
     }
 }
 
+/// A step under way, such as `Restoring 43%`.
+pub fn working_title(step: StepKind, percent: Option<u8>) -> String {
+    match percent {
+        Some(percent) => format!("{} {percent}%", kind_active_title(step)),
+        None => kind_active_title(step).into(),
+    }
+}
+
 pub fn erase_title(erase: &EraseVerdict) -> String {
     match erase {
-        EraseVerdict::Confirmed { .. } => "Erase Confirmed".into(),
-        EraseVerdict::Failed { evidence } if evidence.is_empty() => "Erase Failed".into(),
-        EraseVerdict::Failed { evidence } => format!("Erase Failed: {evidence}"),
-        EraseVerdict::Unconfirmed => "No Erase Checkpoint Reported".into(),
+        EraseVerdict::Confirmed { .. } => "Erase confirmed".into(),
+        EraseVerdict::Failed { evidence } if evidence.is_empty() => "Erase failed".into(),
+        EraseVerdict::Failed { evidence } => format!("Erase failed: {evidence}"),
+        EraseVerdict::Unconfirmed => "Erase not confirmed".into(),
     }
 }
 
@@ -809,7 +691,14 @@ pub fn restore_finishes<'a>(
 ) -> Vec<Option<DateTime<Utc>>> {
     devices
         .into_iter()
-        .filter_map(|device| device.port.restore_finish())
+        .filter_map(|device| match device.port.status {
+            PortStatus::Working {
+                step: StepKind::Restore | StepKind::Revive,
+                finish_at,
+                ..
+            } => Some(finish_at),
+            _ => None,
+        })
         .collect()
 }
 
@@ -830,7 +719,7 @@ pub fn time_remaining(minutes: i64) -> String {
     format!("{} remaining", about_minutes(minutes))
 }
 
-/// The window subtitle while restores run, such as `3 restores · About 14 min remaining`.
+/// The window subtitle while restores run, such as `3 restores — About 14 min remaining`.
 pub fn restores_subtitle(count: usize, minutes: Option<i64>) -> String {
     let restores = if count == 1 {
         "1 restore".to_owned()
@@ -840,7 +729,7 @@ pub fn restores_subtitle(count: usize, minutes: Option<i64>) -> String {
     match (count, minutes) {
         (0, _) => String::new(),
         (_, None) => format!("{restores} in progress"),
-        (_, Some(minutes)) => format!("{restores} · {}", time_remaining(minutes)),
+        (_, Some(minutes)) => format!("{restores} — {}", time_remaining(minutes)),
     }
 }
 
@@ -856,87 +745,60 @@ pub fn now() -> DateTime<Utc> {
     std::time::SystemTime::now().into()
 }
 
-fn completed_installation(job: &JobRecord) -> Option<&OperationStep> {
-    job.run.steps.first().filter(|step| {
-        step.state == StepState::Complete
-            && matches!(step.kind, StepKind::Restore | StepKind::Revive)
-    })
+/// A finished job's result. A failed erase is the result, whatever the restore reported.
+pub fn outcome_title(kind: JobKind, outcome: Outcome, run: &OperationRun) -> String {
+    let erase_failed = run
+        .steps
+        .first()
+        .is_some_and(|step| matches!(step.erase, Some(EraseVerdict::Failed { .. })));
+    let (done, noun) = match kind {
+        JobKind::Restore => ("Restored", "Restore"),
+        JobKind::Revive => ("Revived", "Revive"),
+        JobKind::AdvanceSetup => ("Set Up", "Advance Setup"),
+    };
+    match (outcome, kind) {
+        (Outcome::Failed, _) if erase_failed => "Erase Failed".into(),
+        (Outcome::Partial, JobKind::AdvanceSetup) => "Setup Incomplete".into(),
+        (Outcome::Succeeded | Outcome::Partial, _) => done.into(),
+        (Outcome::Failed, _) => format!("{noun} Failed"),
+        (Outcome::Unconfirmed, _) => format!("{noun} Outcome Unknown"),
+    }
 }
 
-pub fn job_result(job: &JobRecord) -> String {
-    if let Some(install) = completed_installation(job) {
-        return if install.kind == StepKind::Restore {
-            "Restored".into()
-        } else {
-            "Revived".into()
-        };
+/// The step that didn't finish after a partial job.
+pub fn follow_up(outcome: Outcome, run: &OperationRun) -> Option<String> {
+    match outcome {
+        Outcome::Partial => run
+            .steps
+            .iter()
+            .find(|step| !matches!(step.state, StepState::Complete | StepState::Skipped))
+            .map(state_title),
+        Outcome::Succeeded | Outcome::Failed | Outcome::Unconfirmed => None,
     }
-    run_activity(&job.run)
-        .or_else(|| {
-            job.run
-                .steps
-                .iter()
-                .rev()
-                .find(|step| step.state != StepState::Skipped)
-                .or_else(|| job.run.steps.first())
-                .map(state_title)
-        })
-        .unwrap_or_else(|| "—".into())
+}
+
+/// A job's result, or its step under way.
+pub fn job_result(job: &JobRecord) -> String {
+    if let Some(outcome) = job.outcome {
+        return outcome_title(job.kind, outcome, &job.run);
+    }
+    job.run
+        .steps
+        .iter()
+        .find(|step| matches!(step.state, StepState::Active | StepState::Pending))
+        .map_or_else(
+            || "In Progress".into(),
+            |step| {
+                working_title(
+                    step.kind,
+                    step.progress.as_ref().map(|progress| progress.percent),
+                )
+            },
+        )
 }
 
 pub fn job_follow_up(job: &JobRecord) -> Option<String> {
-    let install = completed_installation(job)?;
-    if let Some(activity) = run_activity(&job.run) {
-        return Some(activity);
-    }
-    if let Some(handoff) = job
-        .run
-        .steps
-        .iter()
-        .find(|step| step.state == StepState::OnDevice)
-    {
-        return Some(state_title(handoff));
-    }
-    matches!(install.erase, Some(EraseVerdict::Unconfirmed))
-        .then(|| erase_title(&EraseVerdict::Unconfirmed))
-}
-
-/// The tray icon's state.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TrayStatus {
-    Offline,
-    Ready,
-    Busy,
-    Fault,
-}
-
-impl TrayStatus {
-    pub fn new(state: Option<&State>) -> Self {
-        let Some(state) = state.filter(|state| !state.hubs.is_empty()) else {
-            return Self::Offline;
-        };
-        let ports = || state.hubs.iter().flat_map(|hub| &hub.ports);
-        if state.hubs.iter().any(|hub| hub.notice.is_some())
-            || ports().any(|port| port.light.hue == iasis_api::Hue::Red)
-        {
-            Self::Fault
-        } else if state.images.fetch.is_some()
-            || ports().any(|port| port.light.pulse || port.run.as_ref().is_some_and(in_progress))
-        {
-            Self::Busy
-        } else {
-            Self::Ready
-        }
-    }
-
-    pub fn description(self) -> &'static str {
-        match self {
-            Self::Offline => "Iasis, no hub connected",
-            Self::Ready => "Iasis, ready",
-            Self::Busy => "Iasis, busy",
-            Self::Fault => "Iasis, needs attention",
-        }
-    }
+    follow_up(job.outcome?, &job.run)
 }
 
 pub fn image_title(os: &str, version: &str) -> String {
@@ -997,26 +859,40 @@ pub fn byte_count(bytes: u64) -> String {
     gtk::glib::format_size(bytes).to_string()
 }
 
-pub fn kind_icon(name: &str) -> &'static str {
-    const KINDS: [(&str, &str); 12] = [
-        ("ipad", "computer-apple-ipad-symbolic"),
-        ("iphone", "phone-apple-iphone-symbolic"),
-        ("ipod", "multimedia-player-apple-ipod-touch-symbolic"),
-        ("macbook", "computer-symbolic"),
-        ("mac", "computer-symbolic"),
-        ("imac", "computer-symbolic"),
-        ("homepod", "audio-speakers-symbolic"),
-        ("audioaccessory", "audio-speakers-symbolic"),
-        ("apple tv", "tv-symbolic"),
-        ("appletv", "tv-symbolic"),
-        ("apple watch", "preferences-system-time-symbolic"),
-        ("watch", "preferences-system-time-symbolic"),
+pub fn kind_icon(kind: Option<DeviceKind>) -> &'static str {
+    match kind {
+        Some(DeviceKind::IPad) => "computer-apple-ipad-symbolic",
+        Some(DeviceKind::IPhone) => "phone-apple-iphone-symbolic",
+        Some(DeviceKind::IPod) => "multimedia-player-apple-ipod-touch-symbolic",
+        Some(kind) if kind.is_mac() => "computer-symbolic",
+        Some(DeviceKind::HomePod | DeviceKind::HomePodMini) => "audio-speakers-symbolic",
+        Some(DeviceKind::AppleTv) => "tv-symbolic",
+        Some(DeviceKind::AppleWatch) => "preferences-system-time-symbolic",
+        _ => UNKNOWN_ICON,
+    }
+}
+
+/// The kind a name describes, for catalog models, which the agent names without a kind.
+pub fn named_kind(name: &str) -> Option<DeviceKind> {
+    const KINDS: [(&str, DeviceKind); 12] = [
+        ("ipad", DeviceKind::IPad),
+        ("iphone", DeviceKind::IPhone),
+        ("ipod", DeviceKind::IPod),
+        ("macbook", DeviceKind::MacBook),
+        ("mac", DeviceKind::Mac),
+        ("imac", DeviceKind::IMac),
+        ("homepod", DeviceKind::HomePod),
+        ("audioaccessory", DeviceKind::HomePod),
+        ("apple tv", DeviceKind::AppleTv),
+        ("appletv", DeviceKind::AppleTv),
+        ("apple watch", DeviceKind::AppleWatch),
+        ("watch", DeviceKind::AppleWatch),
     ];
     let name = name.to_lowercase();
     KINDS
         .iter()
         .find(|(prefix, _)| name.starts_with(prefix))
-        .map_or(UNKNOWN_ICON, |(_, icon)| icon)
+        .map(|(_, kind)| *kind)
 }
 
 pub const UNKNOWN_ICON: &str = "dialog-question-symbolic";
@@ -1035,7 +911,6 @@ pub fn system_icon(os: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use iasis_api::{EraseVerdict, Job, OperationStep};
 
     use super::*;
     use crate::fixtures;
@@ -1044,22 +919,21 @@ mod tests {
         DeviceActions::new(devices)
     }
 
-    fn step(kind: StepKind, state: StepState) -> OperationStep {
-        OperationStep {
-            kind,
-            state,
-            erase: None,
-            system: None,
-            language: None,
-            progress: None,
-            estimated_completion_at: None,
-            error: None,
-        }
+    fn port(number: u8) -> Port {
+        Port::try_from(number).unwrap()
     }
 
-    fn target(port: u8, generation: u32, ecid: u64) -> Target {
+    /// The devices on the numbered ports of every hub.
+    fn on(state: &State, ports: &[u8]) -> Vec<Device> {
+        devices(state)
+            .into_iter()
+            .filter(|device| ports.contains(&device.port.number.number()))
+            .collect()
+    }
+
+    fn target(number: u8, generation: u32, ecid: u64) -> Target {
         Target {
-            port: Port::try_from(port).unwrap(),
+            port: port(number),
             generation,
             ecid: Some(ecid),
         }
@@ -1087,7 +961,7 @@ mod tests {
             sharing(&state),
             [DeviceId {
                 hub: "a0000000a5150010".into(),
-                port: 3
+                port: port(3)
             }]
         );
         state.sharing.as_mut().unwrap().ports.clear();
@@ -1100,9 +974,9 @@ mod tests {
         let name = |state: &State, port: usize| devices(state)[port - 1].name();
         assert_eq!(name(&state, 1), "Empty");
         assert_eq!(name(&state, 2), "MacBook Air (13-inch, M5)");
-        assert_eq!(name(&state, 4), "Unknown Device");
+        assert_eq!(name(&state, 5), "Unknown Device");
         state.hubs[0].ports[0].occupied = true;
-        state.hubs[0].ports[0].hint = Some(Hint::Identifying);
+        state.hubs[0].ports[0].status = PortStatus::Identifying;
         assert_eq!(name(&state, 1), "Identifying…");
         state.hubs[0].ports[1].enabled = false;
         assert_eq!(name(&state, 2), "Off");
@@ -1125,19 +999,12 @@ mod tests {
         let mut state = fixtures::state();
         let port = &mut state.hubs[0].ports[3];
         port.device = Some("MacBook Neo".into());
-        port.hint = Some(Hint::Restarting);
+        port.status = PortStatus::Restarting;
         port.occupied = false;
         let restarting = devices(&state)[3].clone();
         assert_eq!(restarting.name(), "MacBook Neo");
         assert!(restarting.is_present() && restarting.appears_in_status_menu());
         assert_eq!(actions(&[restarting]), DeviceActions::default());
-
-        let mut state = fixtures::state();
-        state.hubs[0].ports[2].occupied = false;
-        state.hubs[0].ports[2].job = None;
-        let restoring = devices(&state)[2].clone();
-        assert!(restoring.is_present());
-        assert_eq!(restoring.mark(), Mark::Progress(Some(0.43)));
     }
 
     #[test]
@@ -1151,15 +1018,15 @@ mod tests {
     }
 
     #[test]
-    fn power_readings_mark_a_usb_allowance_and_scale_their_units() {
-        for (source, millivolts, milliamps, expected) in [
-            (PowerSource::Usb, 5000, 900, "USB 5 V 900 mA (4.5 W)"),
-            (PowerSource::Pd, 20000, 780, "20 V 780 mA (15.6 W)"),
-            (PowerSource::Pd, 20000, 2250, "20 V 2.25 A (45 W)"),
-            (PowerSource::Pd, 20000, 0, "20 V 0 A (0 W)"),
+    fn power_readings_mark_a_type_c_current_and_scale_their_units() {
+        for (agreement, millivolts, milliamps, expected) in [
+            (PowerAgreement::TypeC, 5000, 1500, "USB-C 5 V 1.5 A (7.5 W)"),
+            (PowerAgreement::Pd, 20000, 780, "20 V 780 mA (15.6 W)"),
+            (PowerAgreement::Pd, 20000, 2250, "20 V 2.25 A (45 W)"),
+            (PowerAgreement::Pd, 20000, 0, "20 V 0 A (0 W)"),
         ] {
             let power = PortPower {
-                source,
+                agreement,
                 millivolts,
                 milliamps,
             };
@@ -1167,51 +1034,95 @@ mod tests {
         }
     }
 
+    /// The contract's example holds a port in each status.
     #[test]
-    fn the_note_is_a_fault_then_a_hint_then_the_mode() {
-        let mut state = fixtures::state();
-        let note = |state: &State, port: usize| devices(state)[port - 1].note();
-        let text = |note: Option<Note>| note.map(|note| note.text);
-        assert_eq!(text(note(&state, 2)).as_deref(), Some("DFU"));
-        // A restore under way needs no mode note.
-        assert_eq!(note(&state, 3), None);
+    fn a_row_says_what_the_agents_status_means() {
+        let mut state = fixtures::contract();
+        let text = |text: &str| Some(text.to_owned());
+        let shown: Vec<(Option<String>, Mark)> = devices(&state)
+            .iter()
+            .map(|device| (device.summary(), device.mark()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (text("Restoring 42%"), Mark::Progress(Some(0.42))),
+                // Job 4 was a revive.
+                (text("Revive Outcome Unknown"), Mark::Unconfirmed),
+                (text("Overcurrent"), Mark::None),
+                (text("Unlock to Identify Device"), Mark::None),
+                (None, Mark::None),
+                (text("Waiting for Image"), Mark::Progress(None)),
+                (text("Restarting"), Mark::Progress(None)),
+                (text("Entering DFU"), Mark::Progress(None)),
+                (text("DFU Not Confirmed"), Mark::None),
+                (text("Continue on Device"), Mark::None),
+                (None, Mark::None),
+                (text("Waiting for Power"), Mark::None),
+                (text("Not the DFU Port"), Mark::None),
+                (None, Mark::None),
+                (text("Recovery"), Mark::None),
+                // A booted device has nothing to say.
+                (None, Mark::None),
+                (text("DFU"), Mark::None),
+                (None, Mark::None),
+                (None, Mark::None),
+            ]
+        );
+        let list = devices(&state);
+        assert!(list[2].note().is_some_and(|fault| fault.alert));
+        assert_eq!(
+            list[9].note().and_then(|note| note.detail).as_deref(),
+            Some("Choose a Wi-Fi network on the device")
+        );
+        let names: Vec<String> = [4, 10, 13].map(|index| list[index].name()).into();
+        assert_eq!(names, ["Off", "Empty", "Identifying…"]);
+        // A device on Debug USB alone is unknown until the agent identifies it.
+        let icons = [4, 10, 13].map(|index| list[index].kind());
+        assert_eq!(icons, [None, None, Some(UNKNOWN_ICON)]);
+        assert_eq!(list[13].state(), None);
+        assert_eq!(usb_title(&list[16].port), "USB 2 (480 Mb/s) · Debug USB");
 
-        state.hubs[0].ports[1].hint = Some(Hint::Identifying);
-        assert_eq!(note(&state, 2), None);
-        state.hubs[0].ports[1].hint = Some(Hint::Restarting);
-        assert_eq!(text(note(&state, 2)).as_deref(), Some("Restarting"));
-        state.hubs[0].ports[1].hint = None;
-        state.hubs[0].ports[1].mode = Some(AppleMode::Booted);
-        assert_eq!(note(&state, 2), None);
-
-        let fault = note(&state, 5).unwrap();
-        assert!(fault.alert);
-        state.hubs[0].ports[4].enabled = false;
-        state.hubs[0].ports[4].hint = Some(Hint::Restarting);
-        assert_eq!(note(&state, 5), Some(fault));
+        // A Mac that answers the hub but not USB may be asleep.
+        state.hubs[0].ports[3].kind = Some(DeviceKind::MacBook);
+        assert_eq!(devices(&state)[3].summary(), text("Wake or Unlock the Mac"));
+        state.hubs[0].ports[3].kind = None;
+        assert_eq!(devices(&state)[3].summary(), text("Waiting for USB"));
+        state.hubs[3].ports[1].mode = Some(DeviceMode::PortDfu);
+        assert_eq!(devices(&state)[16].summary(), text("Port DFU"));
     }
 
     #[test]
-    fn a_row_is_marked_by_its_operation_outcome() {
-        let mut state = fixtures::state();
-        let mark = |state: &State, port: usize| devices(state)[port - 1].mark();
-        assert_eq!(mark(&state, 1), Mark::None);
-        assert_eq!(mark(&state, 3), Mark::Progress(Some(0.43)));
-        assert_eq!(mark(&state, 4), Mark::None);
-        state.hubs[0].ports[3].run.as_mut().unwrap().steps[0].state = StepState::Failed;
-        assert_eq!(mark(&state, 4), Mark::Failed);
-        state.hubs[0].ports[3].run.as_mut().unwrap().steps[0].state = StepState::Unconfirmed;
-        assert_eq!(mark(&state, 4), Mark::Unconfirmed);
+    fn the_job_list_shows_each_result_and_what_it_left_undone() {
+        let state = fixtures::contract();
+        let shown: Vec<(String, Option<String>)> = state
+            .jobs
+            .iter()
+            .map(|job| (job_result(job), job_follow_up(job)))
+            .collect();
+        let row = |result: &str, follow_up: Option<&str>| {
+            (result.to_owned(), follow_up.map(str::to_owned))
+        };
+        assert_eq!(
+            shown,
+            [
+                row("Restored", Some("Set Region Failed")),
+                row("Set Up", None),
+                row("Restoring 42%", None),
+                row("Revive Outcome Unknown", None),
+                row("Erase Failed", None),
+            ]
+        );
 
-        // With no run, the job's phase marks the row.
-        state.hubs[0].ports[3].run = None;
-        assert_eq!(mark(&state, 4), Mark::None);
-        state.hubs[0].ports[3].job = Some(Job {
-            operation: Operation::Revive,
-            phase: RestorePhase::Running,
-        });
-        assert_eq!(mark(&state, 4), Mark::Progress(None));
-        assert!(devices(&state)[3].activity().is_some());
+        let mut failed = state.jobs[4].clone();
+        failed.run.steps[0].erase = None;
+        assert_eq!(job_result(&failed), "Restore Failed");
+        let mut restored = state.jobs[0].clone();
+        restored.outcome = Some(Outcome::Succeeded);
+        restored.run.steps.truncate(1);
+        assert_eq!(job_follow_up(&restored), None);
+        restored.run.steps[0].erase = Some(EraseVerdict::Unconfirmed);
+        assert_eq!(job_follow_up(&restored), None);
     }
 
     #[test]
@@ -1222,15 +1133,6 @@ mod tests {
             active_restore_progress(&run.steps[0]).map(|progress| progress.percent),
             Some(43)
         );
-        assert!(
-            devices(&state)[2]
-                .activity()
-                .is_some_and(|activity| activity.contains("43%"))
-        );
-        assert_eq!(
-            activity_caption(active_restore_progress(&run.steps[0]).unwrap()).as_deref(),
-            Some("Sending filesystem")
-        );
         for finished in [StepState::Failed, StepState::Complete] {
             run.steps[0].state = finished;
             assert!(active_restore_progress(&run.steps[0]).is_none());
@@ -1238,163 +1140,35 @@ mod tests {
     }
 
     #[test]
-    fn a_run_is_marked_and_described_by_its_steps() {
-        use StepKind::*;
-        use StepState::*;
-        let with_erase = |erase| OperationStep {
-            erase: Some(erase),
-            ..step(Restore, Complete)
-        };
-        let cases = [
-            (
-                "preparing",
-                vec![step(Restore, Active)],
-                Mark::Progress(None),
-                Some("Restore"),
-            ),
-            (
-                "not started",
-                vec![step(Restore, NotStarted)],
-                Mark::Failed,
-                Some("Restore"),
-            ),
-            (
-                "a later step running",
-                vec![step(Restore, Complete), step(SetRegion, Active)],
-                Mark::Progress(None),
-                Some("Region"),
-            ),
-            (
-                "a later step failed",
-                vec![
-                    step(Restore, Complete),
-                    step(SetRegion, Failed),
-                    step(Activate, Skipped),
-                ],
-                Mark::Failed,
-                Some("Region"),
-            ),
-            (
-                "a later step unconfirmed",
-                vec![
-                    step(Restore, Complete),
-                    step(RequestEnrollment, Unconfirmed),
-                ],
-                Mark::Unconfirmed,
-                Some("Enrollment"),
-            ),
-            (
-                "erase failed",
-                vec![with_erase(EraseVerdict::Failed {
-                    evidence: "Failed".into(),
-                })],
-                Mark::Failed,
-                Some("Erase"),
-            ),
-            (
-                "erase unconfirmed",
-                vec![with_erase(EraseVerdict::Unconfirmed)],
-                Mark::None,
-                None,
-            ),
-            (
-                "handed to the device",
-                vec![step(SetRegion, Complete), step(RequestEnrollment, OnDevice)],
-                Mark::None,
-                None,
-            ),
-            (
-                "everything skipped",
-                vec![step(SetRegion, Skipped), step(Activate, Skipped)],
-                Mark::None,
-                None,
-            ),
-            (
-                "everything complete",
-                vec![step(Restore, Complete), step(SetRegion, Complete)],
-                Mark::None,
-                None,
-            ),
-        ];
-        for (name, steps, mark, activity) in cases {
-            let run = OperationRun { ecid: None, steps };
-            assert_eq!(run_mark(&run, false), mark, "{name}");
-            match (run_activity(&run), activity) {
-                (Some(shown), Some(fragment)) => {
-                    assert!(shown.contains(fragment), "{name}: {shown}")
-                }
-                (shown, None) => assert_eq!(shown, None, "{name}"),
-                (None, Some(_)) => panic!("{name}: no activity"),
-            }
-        }
-    }
-
-    #[test]
-    fn a_hand_off_to_the_device_passes_on_the_devices_message() {
-        let mut state = fixtures::state();
-        let mut handoff = step(StepKind::RequestEnrollment, StepState::OnDevice);
-        handoff.error = Some("Sign in to continue enrollment.".into());
-        state.hubs[0].ports[3].run = Some(OperationRun {
-            ecid: None,
-            steps: vec![step(StepKind::SetRegion, StepState::Complete), handoff],
-        });
-        state.hubs[0].ports[3].hint = Some(Hint::ContinueOnDevice);
-        let note = devices(&state)[3].note().unwrap();
-        assert_eq!(
-            note.detail.as_deref(),
-            Some("Sign in to continue enrollment.")
-        );
-    }
-
-    #[test]
-    fn a_device_waiting_for_the_downloading_image_shows_no_percent() {
-        let mut state = fixtures::state();
-        state.hubs[0].ports[2].awaiting = state.images.fetch.as_ref().map(|fetch| fetch.id.clone());
-        assert_eq!(devices(&state)[2].mark(), Mark::Progress(None));
-    }
-
-    #[test]
     fn the_estimate_is_the_last_finish_while_every_active_restore_has_one() {
         let mut state = fixtures::state();
         let remaining =
             |state: &State, now| minutes_remaining(restore_finishes(&devices(state)), now);
+        let working = |step, finish_at| PortStatus::Working {
+            step,
+            percent: None,
+            finish_at,
+        };
         // The iPad's restore is due at 1000 s and a Mac's revive at 1090 s.
-        state.hubs[0].ports[2].run.as_mut().unwrap().steps[0].estimated_completion_at =
-            Some(at(1000));
-        let restore = &mut state.hubs[0].ports[3].run.as_mut().unwrap().steps[0];
-        restore.kind = StepKind::Revive;
-        restore.state = StepState::Active;
-        restore.estimated_completion_at = Some(at(1090));
+        state.hubs[0].ports[2].status = working(StepKind::Restore, Some(at(1000)));
+        state.hubs[0].ports[3].status = working(StepKind::Revive, Some(at(1090)));
         assert_eq!(remaining(&state, at(935)), Some(3));
         assert_eq!(remaining(&state, at(999)), Some(2));
         assert_eq!(remaining(&state, at(1000)), None);
 
-        // A restore with no estimate, or waiting for its image, makes the whole estimate unknown.
-        for phase in [RestorePhase::Preparing, RestorePhase::Running] {
-            state.hubs[0].ports[1].job = Some(Job {
-                operation: Operation::Restore,
-                phase,
-            });
-            assert!(remaining(&state, at(935)).is_none());
-        }
-        state.hubs[0].ports[1].job = None;
-        state.hubs[0].ports[2].awaiting = Some("image".into());
-        assert!(remaining(&state, at(935)).is_none());
-        state.hubs[0].ports[2].awaiting = None;
-        state.hubs[0].ports[3].run.as_mut().unwrap().steps[0].estimated_completion_at = None;
+        // A restore with no estimate makes the whole estimate unknown.
+        state.hubs[0].ports[1].status = working(StepKind::Restore, None);
         assert!(remaining(&state, at(935)).is_none());
 
-        // A finished restore leaves the estimate. Under a minute reads as zero.
-        let revive = &mut state.hubs[0].ports[3].run.as_mut().unwrap().steps[0];
-        revive.estimated_completion_at = Some(at(1090));
-        let steps = &mut state.hubs[0].ports[2].run.as_mut().unwrap().steps;
-        steps[0].state = StepState::Complete;
-        steps[1].state = StepState::Active;
+        // Setup steps and finished restores leave the estimate. Under a minute reads as zero.
+        state.hubs[0].ports[1].status = working(StepKind::SetRegion, None);
+        state.hubs[0].ports[2].status = PortStatus::Finished {
+            kind: JobKind::Restore,
+            outcome: Outcome::Succeeded,
+        };
         assert_eq!(remaining(&state, at(1030)), Some(1));
         assert_eq!(remaining(&state, at(1031)), Some(0));
         assert_eq!(remaining(&state, at(1090)), None);
-        state.hubs[0].ports[3].run.as_mut().unwrap().steps[0].state = StepState::Failed;
-        assert!(remaining(&state, at(935)).is_none());
     }
 
     #[test]
@@ -1407,16 +1181,12 @@ mod tests {
         other.session = Some(9);
         state.hubs.push(other);
 
-        let chosen: Vec<Device> = devices(&state)
-            .into_iter()
-            .filter(|device| [2, 4].contains(&device.port.number))
-            .collect();
         let targets = vec![
             target(2, 2, 0x0010_0000_a515_0007),
             target(4, 4, 0x0002_0000_a515_0009),
         ];
         assert_eq!(
-            actions(&chosen).restore,
+            actions(&on(&state, &[2, 4])).restore,
             Some(vec![
                 Selection {
                     hub: "a0000000a5150010".into(),
@@ -1430,19 +1200,13 @@ mod tests {
                 },
             ])
         );
-        let pick = |state: &State, ports: [u8; 2]| -> Vec<Device> {
-            devices(state)
-                .into_iter()
-                .filter(|device| ports.contains(&device.port.number))
-                .collect()
-        };
-        assert!(actions(&pick(&state, [3, 4])).restore.is_none());
+        assert!(actions(&on(&state, &[3, 4])).restore.is_none());
         state.hubs[1].session = None;
-        assert!(actions(&pick(&state, [2, 4])).restore.is_none());
+        assert!(actions(&on(&state, &[2, 4])).restore.is_none());
     }
 
     #[test]
-    fn a_restore_offers_the_latest_release_only_when_the_store_holds_an_older_one() {
+    fn a_restore_offers_the_latest_release_only_when_it_is_newer_than_the_held_one() {
         let release = |version: &str, build: &str| Release {
             os: "macOS".into(),
             version: version.into(),
@@ -1450,20 +1214,21 @@ mod tests {
             bytes: 25_600_000_000,
         };
         let (newest, older) = (release("27.2.1", "26B131"), release("26.6", "25G80"));
-        let offer = |latest: &Release, held: &Release| Offer {
-            latest: Some(latest.clone()),
+        let offer = |held: &Release| Offer {
+            latest: Some(newest.clone()),
             held: Some(held.clone()),
             problem: None,
+            newer: *held != newest,
         };
-        let planned = |port: u8, ecid: &str, offer: Offer| Planned {
+        let planned = |number: u8, ecid: &str, offer: Offer| Planned {
             ecid: ecid.into(),
             hub: "a0000000a5150010".into(),
-            port,
+            port: port(number),
             device: None,
             offer: Some(offer),
         };
         let mut plan = vec![
-            planned(2, "00100000a5150007", offer(&newest, &newest)),
+            planned(2, "00100000a5150007", offer(&newest)),
             planned(
                 4,
                 "00020000a5150009",
@@ -1485,28 +1250,36 @@ mod tests {
         };
         assert_eq!(latest_flags(&plan), [false]);
 
-        plan[0].offer = Some(offer(&newest, &older));
+        plan[0].offer = Some(offer(&older));
         assert_eq!(latest_flags(&plan), [true, false]);
+        let builds = |latest| -> Vec<Option<String>> {
+            let Request::Restore { devices, .. } = confirm(&plan).request(latest) else {
+                panic!("expected a restore");
+            };
+            devices.into_iter().map(|device| device.build).collect()
+        };
+        let build = |build: &str| Some(build.to_owned());
+        assert_eq!(builds(true), [build("26B131"), build("26B131")]);
+        assert_eq!(builds(false), [build("25G80"), build("26B131")]);
         plan[0].offer = Some(Offer {
             problem: Some("no route".into()),
             ..Offer::default()
         });
         assert_eq!(latest_flags(&plan), [false]);
 
-        // The build breaks a tie between equal versions, numerically.
-        assert!(
-            newer(&offer(
-                &release("27.2.1", "26B131"),
-                &release("27.2.1", "26B99")
-            ))
-            .is_some()
-        );
-        assert!(newer(&offer(&older, &newest)).is_none());
-
         assert_eq!(
             confirm(&plan).request(true),
             Request::Restore {
-                ecids: vec!["00100000a5150007".into(), "00020000a5150009".into()],
+                devices: vec![
+                    Confirmed {
+                        ecid: "00100000a5150007".into(),
+                        build: None,
+                    },
+                    Confirmed {
+                        ecid: "00020000a5150009".into(),
+                        build: Some("26B131".into()),
+                    },
+                ],
                 latest: true,
                 options: RestoreOptions::default(),
             }
@@ -1520,7 +1293,10 @@ mod tests {
         assert_eq!(
             one.request(false),
             Request::Restore {
-                ecids: vec!["00100000a5150007".into()],
+                devices: vec![Confirmed {
+                    ecid: "00100000a5150007".into(),
+                    build: None,
+                }],
                 latest: false,
                 options: RestoreOptions::default(),
             }
@@ -1593,12 +1369,12 @@ mod tests {
             })
         );
         state.hubs[0].ports[3].dfu = false;
-        for mode in [AppleMode::Dfu, AppleMode::PortDfu, AppleMode::Kis] {
+        for mode in [DeviceMode::Dfu, DeviceMode::PortDfu] {
             state.hubs[0].ports[3].mode = Some(mode);
             assert!(actions(&chosen(&state)).dfu.is_none());
         }
         state.hubs[0].ports[3].dfu = true;
-        state.hubs[0].ports[1].mode = Some(AppleMode::PortDfu);
+        state.hubs[0].ports[1].mode = Some(DeviceMode::PortDfu);
         assert!(actions(&chosen(&state)).dfu.is_none());
     }
 
@@ -1606,11 +1382,7 @@ mod tests {
     fn advance_setup_leaves_out_devices_with_nothing_left_to_set_up() {
         let mut state = fixtures::state();
         let offered = |state: &State, ports: &[u8]| -> Vec<u8> {
-            let chosen: Vec<Device> = devices(state)
-                .into_iter()
-                .filter(|device| ports.contains(&device.port.number))
-                .collect();
-            match actions(&chosen).advance_setup {
+            match actions(&on(state, ports)).advance_setup {
                 None => Vec::new(),
                 Some(Request::AdvanceSetup { hubs, setup }) => {
                     assert!(setup.is_empty());
@@ -1633,32 +1405,16 @@ mod tests {
     }
 
     #[test]
-    fn hubs_with_one_name_are_told_apart_by_their_serials() {
-        let mut state = fixtures::state();
-        assert_eq!(hub_devices(&state)[0].title, "Repair Bench");
-        let mut other = state.hubs[0].clone();
-        other.serial = "80000000a515000f".into();
-        other.name = other.name.to_uppercase();
-        state.hubs.push(other);
-        let titles: Vec<String> = hub_devices(&state)
-            .into_iter()
-            .map(|hub| hub.title)
-            .collect();
-        assert!(titles[0].starts_with("Repair Bench") && titles[0].ends_with("0010"));
-        assert!(titles[1].starts_with("REPAIR BENCH") && titles[1].ends_with("000f"));
-    }
-
-    #[test]
     fn a_power_warning_names_its_hub_only_among_several() {
         let mut state = fixtures::state();
         state.hubs[0].restore_power_warning = Some("Connect a power supply.".into());
         let mut cart = state.hubs[0].clone();
         cart.serial = "80000000a515000f".into();
-        cart.name = "Cart".into();
+        cart.title = "Cart".into();
         cart.restore_power_warning = Some("Use a larger power supply.".into());
         let mut spare = cart.clone();
         spare.serial = "spare".into();
-        spare.name = "Spare".into();
+        spare.title = "Spare".into();
         state.hubs.extend([cart, spare]);
         let selection = |hub: &str| Selection {
             hub: hub.into(),
@@ -1685,52 +1441,6 @@ mod tests {
         );
         state.hubs[0].restore_power_warning = None;
         assert_eq!(power_warnings(&state, &[selection("a0000000a5150010")]), []);
-    }
-
-    #[test]
-    fn a_completed_install_is_the_result_and_a_later_problem_the_follow_up() {
-        let state: State =
-            serde_json::from_str(include_str!("../../../crates/api/fixtures/state.json")).unwrap();
-        let mut job = state.jobs[0].clone();
-        assert_eq!(job_result(&job), "Restored");
-        assert!(job_follow_up(&job).is_some_and(|problem| problem.contains("Region")));
-        job.run.steps.truncate(1);
-        assert_eq!(job_follow_up(&job), None);
-        job.run.steps[0].erase = Some(EraseVerdict::Failed {
-            evidence: String::new(),
-        });
-        assert_eq!(job_result(&job), "Restored");
-        assert!(job_follow_up(&job).is_some_and(|problem| problem.contains("Erase")));
-        job.run.steps[0].erase = Some(EraseVerdict::Unconfirmed);
-        assert!(job_follow_up(&job).is_some());
-        assert_eq!(job_follow_up(&state.jobs[1]), None);
-    }
-
-    #[test]
-    fn the_tray_follows_connected_hubs_and_port_lights() {
-        let mut state = fixtures::state();
-        assert_eq!(TrayStatus::new(None), TrayStatus::Offline);
-        assert_eq!(TrayStatus::new(Some(&state)), TrayStatus::Fault);
-        state.hubs[0]
-            .ports
-            .retain(|port| port.light.hue != iasis_api::Hue::Red);
-        let fetch = state.images.fetch.take();
-        assert_eq!(TrayStatus::new(Some(&state)), TrayStatus::Busy);
-        state.hubs[0].ports.retain(|port| !port.light.pulse);
-        assert_eq!(TrayStatus::new(Some(&state)), TrayStatus::Ready);
-        state.hubs[0].ports[0].run = Some(OperationRun {
-            ecid: None,
-            steps: vec![step(StepKind::SetRegion, StepState::Active)],
-        });
-        assert_eq!(TrayStatus::new(Some(&state)), TrayStatus::Busy);
-        state.hubs[0].ports[0].run.as_mut().unwrap().steps[0].state = StepState::Complete;
-        assert_eq!(TrayStatus::new(Some(&state)), TrayStatus::Ready);
-        state.images.fetch = fetch;
-        assert_eq!(TrayStatus::new(Some(&state)), TrayStatus::Busy);
-        state.hubs[0].notice = Some("Cannot read hub".into());
-        assert_eq!(TrayStatus::new(Some(&state)), TrayStatus::Fault);
-        state.hubs.clear();
-        assert_eq!(TrayStatus::new(Some(&state)), TrayStatus::Offline);
     }
 
     #[test]

@@ -33,7 +33,7 @@ At rest, the status light is green when the host agent is connected and white wh
 | Pulsing Purple | Restore in progress, including preparation. Leave connected. |
 | Red            | Port fault                                                   |
 
-Some cables keep the light white after you unplug the device. Check `iasis ports` for what the host sees. Set all 6 lights with `iasis brightness 35` (10–100%, default 50%). The hub remembers the setting.
+Some cables keep the light white after you unplug the device. Check `iasis port show` for what the host sees. Set all 6 lights with `iasis hub brightness 35` (10–100%, default 50%). The hub remembers the setting.
 
 ### Screen
 
@@ -72,7 +72,7 @@ A new device can wait a few seconds for its 5 V, 900 mA starting allowance. Devi
 
 When you connect the supply, idle ports switch feeds at 5 V and offer charging on the existing attachment. Some devices briefly disconnect and reconnect. Devices preparing or running a restore or revive on host power keep that feed while it remains available. If available power falls, active restores take priority while their contracts fit.
 
-A protection trip shuts off the affected port. Unplug the target, or run `iasis power 1 on` to retry port 1. A port also shuts off after 3 negotiation or voltage failures in 30 seconds. Changing supply can clear that lockout.
+A protection trip shuts off the affected port. Unplug the target, or run `iasis port power on 1` to retry port 1. A port also shuts off after 3 negotiation or voltage failures in 30 seconds. Changing supply can clear that lockout.
 
 ## Fabrication
 
