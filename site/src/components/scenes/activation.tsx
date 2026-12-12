@@ -31,13 +31,13 @@ const restarts = [
   [0.5, 2.1],
   [0.35, 1.9],
 ] as const;
-// Language and region, activation, enrollment.
-const squeezes = [2.6, 3.9, 5.2];
+// Hello appears on restart. Each subsequent screen gets one pulse down the cables.
+const firstSqueeze = 2.6;
+const interval = 1.3;
+const squeezes = setupScreens.slice(1).map((_, i) => firstSqueeze + i * interval);
 const leave = 0.24;
 const travel = 0.55;
-const length = 6.6;
-// Reduced motion shows the iPads at enrollment.
-const rest = length;
+const length = firstSqueeze + squeezes.length * interval;
 
 const from: Direction = [0, 0.95, 1];
 
@@ -76,7 +76,7 @@ function Activation({ still, seen, element }: SceneProps) {
   useCamera(element, rig.frame, from);
   useEffect(() => () => rig.kit.dispose(), [rig]);
 
-  const clock = useTimeline({ still, seen }, length, rest);
+  const clock = useTimeline({ still, seen }, length, length);
   useFrame((_, delta) => {
     const { bench } = rig;
     const time = clock(delta);
