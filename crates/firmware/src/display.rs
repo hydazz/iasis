@@ -9,13 +9,13 @@ use embedded_graphics::{
     },
     pixelcolor::BinaryColor,
     prelude::*,
-    primitives::{Circle, Line, PrimitiveStyle, Rectangle},
+    primitives::{Line, PrimitiveStyle, Rectangle},
     text::{Baseline, Text},
 };
 use heapless::{String, Vec};
 use iasis_protocol::{
-    AppleMode, CommandError, CommandResult, Gesture, Link, Port, PortAction, PortError, PortState,
-    PortStatus, RestorePhase, Status, Supply, Usb,
+    AppleMode, CommandResult, Gesture, Link, Port, PortState, PortStatus, RestorePhase, Status,
+    Supply, Usb,
 };
 
 use crate::{button::Button, egg};
@@ -64,7 +64,6 @@ enum Face {
 enum Indicator {
     None,
     Attention,
-    Activity(u8),
     Progress(u32),
 }
 
@@ -127,39 +126,34 @@ impl View {
 pub fn view(status: &Status, button: &Button, now: u64) -> View {
     let ports = button.marked(status);
     let acting = button.confirmation().is_some() || button.action().is_some();
-    let tick = (now / FRAME_MS % 3) as u8;
     let columns = status.ports.each_ref().map(|port| {
         let indicator = if attention(port) {
             Indicator::Attention
+        } else if !port.live_restore() {
+            Indicator::None
+        } else if let Some(percent) = fetching(port) {
+            Indicator::Progress((u32::from(percent) * 23).div_ceil(100))
+        } else if let Some(job) = port
+            .restore
+            .filter(|job| job.phase == RestorePhase::Running && job.progress > 0)
+        {
+            Indicator::Progress((u32::from(job.progress) * 23).div_ceil(100).min(22))
         } else {
-            match port.restore.map(|r| (r.phase, r.progress)) {
-                _ if let Some(percent) = fetching(port) => {
-                    Indicator::Progress((u32::from(percent) * 23).div_ceil(100))
-                }
-                Some((RestorePhase::Preparing, _) | (RestorePhase::Running, 0)) => {
-                    Indicator::Activity(tick)
-                }
-                Some((RestorePhase::Running, percent)) => {
-                    Indicator::Progress((u32::from(percent) * 23).div_ceil(100).min(22))
-                }
-                _ => Indicator::None,
-            }
+            Indicator::None
         };
         (
             label(port, now, status.restore_session().is_some()),
             indicator,
         )
     });
+    let restoring = status.ports.iter().any(PortStatus::live_restore);
     let face = if status.i2c_root_fault
         || status.brick_input_fault
         || columns.iter().any(|(_, i)| *i == Indicator::Attention)
     {
         Face::Fault
-    } else if columns
-        .iter()
-        .any(|(_, i)| matches!(i, Indicator::Activity(_) | Indicator::Progress(_)))
-    {
-        Face::Busy(tick)
+    } else if restoring {
+        Face::Busy((now / FRAME_MS % 3) as u8)
     } else if now % 6000 >= 5800 {
         Face::Blink
     } else {
@@ -207,19 +201,17 @@ pub fn view(status: &Status, button: &Button, now: u64) -> View {
         if action == Gesture::Reboot && selected.is_some_and(PortStatus::dfu_on_another_port) {
             view.lines = pair("Use target's DFU port", "");
         }
-    } else if let Some(lines) = selected
-        .map(|port| details(status, port))
-        .filter(|lines| !lines[0].is_empty())
-    {
-        view.lines = lines;
+    } else if let Some(fault) = selected.and_then(fault) {
+        view.lines = pair(fault, "");
     } else if let Some(notice) = button.notice(now) {
         view.lines = pair(notice, "");
     } else if let Some(port) = selected {
-        view.lines = readings(port);
+        view.lines[0] = port_line(status, port);
     } else {
         for (cell, port) in view.cells.iter_mut().zip(&status.ports) {
             if let Some(mv) = port.vbus_mv.map(u32::from)
                 && port.occupied()
+                && port.supply == Supply::Brick
             {
                 if mv >= 9950 {
                     write!(cell, "{}V", (mv + 500) / 1000).unwrap();
@@ -229,7 +221,7 @@ pub fn view(status: &Status, button: &Button, now: u64) -> View {
                 }
             }
         }
-        view.lines[1] = overview(status);
+        view.lines[1] = overview(status, restoring);
     }
     view
 }
@@ -241,12 +233,6 @@ fn pair(first: &str, second: &str) -> [String<32>; 2] {
 fn attention(port: &PortStatus) -> bool {
     port.error.is_some()
         || port.state == PortState::Fault
-        || (port.restore.is_none()
-            && matches!(port.state, PortState::Ready | PortState::Contract)
-            && matches!(
-                port.attachment_result(),
-                CommandResult::Failed(_) | CommandResult::Unconfirmed
-            ))
         || port
             .restore
             .is_some_and(|r| matches!(r.phase, RestorePhase::Failed | RestorePhase::Unconfirmed))
@@ -255,7 +241,7 @@ fn attention(port: &PortStatus) -> bool {
 fn fetching(port: &PortStatus) -> Option<u8> {
     port.fetch.filter(|_| {
         port.restore
-            .is_none_or(|job| job.phase == RestorePhase::Preparing)
+            .is_some_and(|job| job.phase == RestorePhase::Preparing)
     })
 }
 
@@ -270,35 +256,31 @@ fn label(port: &PortStatus, now: u64, restore_ready: bool) -> &'static str {
             "--"
         };
     }
-    if fetching(port).is_some() {
+    if port.live_restore() {
         return "REST";
     }
     if let Some(job) = port.restore {
         return match job.phase {
-            RestorePhase::Preparing | RestorePhase::Running => "REST",
+            RestorePhase::Preparing | RestorePhase::Running => "HOLD",
             RestorePhase::Reported => "DONE",
-            RestorePhase::Unconfirmed => "UNKN",
-            RestorePhase::Failed => "FAIL",
+            RestorePhase::Unconfirmed | RestorePhase::Failed => "FAIL",
         };
     }
     if matches!(port.state, PortState::Ready | PortState::Contract) {
         let usb = port.observed.map(|seen| seen.usb);
-        if usb == Some(Usb::Apple(AppleMode::Restore)) {
-            return "REST";
-        }
-        if let Some(request) = port.mode_request() {
-            return if request.pending(now) { "BUSY" } else { "UNKN" };
+        if port
+            .mode_request()
+            .is_some_and(|request| request.pending(now))
+        {
+            return "BUSY";
         }
         match usb {
             Some(Usb::Apple(AppleMode::Dfu | AppleMode::KisDfu)) => return "DFU",
             Some(Usb::Apple(AppleMode::Recovery)) => return "REC",
             _ => {}
         }
-        match port.attachment_result() {
-            CommandResult::Failed(_) => return "FAIL",
-            CommandResult::Unconfirmed => return "UNKN",
-            CommandResult::Pending => return "BUSY",
-            _ => {}
+        if port.attachment_result() == CommandResult::Pending {
+            return "BUSY";
         }
     }
     match port.state {
@@ -315,162 +297,49 @@ fn label(port: &PortStatus, now: u64, restore_ready: bool) -> &'static str {
     }
 }
 
-fn details(status: &Status, port: &PortStatus) -> [String<32>; 2] {
-    if let Some(error) = port.error {
-        let mut lines = pair(error.text(), "");
-        match error {
-            PortError::PortProtection {
-                pins: f,
-                converter_status,
-            } => {
-                let pins = match (f.cc, f.power) {
-                    (true, true) => "CC and power",
-                    (true, false) => "CC",
-                    (false, true) => "Power",
-                    (false, false) => "",
-                };
-                lines[1].push_str(pins).unwrap();
-                if let Some(raw) = converter_status {
-                    write!(lines[1], " {raw:#04x}").unwrap();
-                }
-            }
-            PortError::ConverterStatus { raw } => write!(lines[1], "STATUS {raw:#04x}").unwrap(),
-            PortError::ConverterMode { raw, .. } => write!(lines[1], "MODE {raw:#04x}").unwrap(),
-            PortError::ConverterCurrentLimitDisabled { raw } => {
-                write!(lines[1], "IOUT_LIMIT {raw:#04x}").unwrap()
-            }
-            PortError::StageReadback { register, raw, .. } => {
-                write!(lines[1], "Reg {register:#04x} = {raw:#x}").unwrap()
-            }
-            PortError::I2c {
-                address, operation, ..
-            } => {
-                use iasis_protocol::I2cOperation::*;
-                let (op, byte) = match operation {
-                    Read { register } => ("R", Some(register)),
-                    Write { register } => ("W", register),
-                    Select { mask } => ("Select", Some(mask)),
-                    DisplayWrite { control } => ("W", Some(control)),
-                };
-                write!(lines[1], "{op} {address:#04x}").unwrap();
-                if let Some(byte) = byte {
-                    write!(lines[1], " {byte:#04x}").unwrap();
-                }
-            }
-            _ => {}
-        }
-        return lines;
-    }
-    if port.state == PortState::Fault {
-        return pair("Port fault", "");
-    }
-    if let Some(percent) = fetching(port) {
-        let mut lines = pair("Fetching image", "");
-        write!(lines[1], "{percent}%").unwrap();
-        return lines;
-    }
-    if let Some(job) = port.restore {
-        return match job.phase {
-            RestorePhase::Preparing => pair("Preparing", ""),
-            RestorePhase::Running => {
-                let mut lines = pair("Installing", "");
-                if job.progress > 0 {
-                    write!(lines[1], "{}%", job.progress.min(99)).unwrap();
-                }
-                lines
-            }
-            RestorePhase::Reported => pair("Done", ""),
-            RestorePhase::Unconfirmed => pair("Outcome unknown", "Check host"),
-            RestorePhase::Failed => pair("Install failed", "Check host"),
-        };
-    }
-    if port.state == PortState::WaitingPower {
-        let mut lines = pair("Waiting for power", "");
-        if let Some(error) = status.upstream_error {
-            lines[1].push_str(error.text()).unwrap();
-        } else if status.supply == Supply::Brick {
-            lines[1].push_str("Charging power in use").unwrap();
-        } else if status.host_allowance_ma == 0 || status.host_power_short {
-            lines[1].push_str("Connect power supply").unwrap();
-        } else {
-            write!(lines[1], "Host offers {}mA", status.host_allowance_ma).unwrap();
-        }
-        return lines;
-    }
-    if let Some(request) = port.mode_request()
-        && matches!(port.state, PortState::Ready | PortState::Contract)
-    {
-        return match request.action {
-            PortAction::Reboot => pair("Reboot sent", ""),
-            _ if status.host.is_some() => pair("DFU sent", "Waiting for USB"),
-            _ => pair("DFU sent", "No host to confirm"),
-        };
-    }
-    let message = if matches!(port.state, PortState::Ready | PortState::Contract) {
-        match port.attachment_result() {
-            CommandResult::Pending => "Sending signal",
-            CommandResult::Unconfirmed => return pair("No PD reply", "Check target"),
-            CommandResult::Failed(error) => match error {
-                CommandError::StaleAttachment => "Attachment changed",
-                CommandError::NotReady => "Target not ready",
-                CommandError::Busy => "Target busy",
-                CommandError::Hardware => "Hardware error",
-                CommandError::Transmission => "Signal failed",
-                CommandError::Unsupported => "Action unsupported",
-                CommandError::Mapping => "Mapping mismatch",
-            },
-            _ => "",
-        }
-    } else {
-        ""
-    };
-    pair(message, "")
+fn fault(port: &PortStatus) -> Option<&'static str> {
+    port.error
+        .map(|error| error.text())
+        .or((port.state == PortState::Fault).then_some("Port fault"))
 }
 
 fn watts(milliwatts: u32) -> u32 {
     (milliwatts + 500) / 1000
 }
 
-fn readings(port: &PortStatus) -> [String<32>; 2] {
-    if !port.occupied() {
-        return pair("No target", "");
-    }
-    let mut lines = pair("", "");
-    if let Some(mv) = port.vbus_mv {
-        write!(lines[0], "VBUS {}.{:02}V", mv / 1000, mv % 1000 / 10).unwrap();
-    }
-    let link = match port.link {
-        Some(Link::Usb2) => Some("USB2"),
-        Some(Link::Usb3) => Some("USB3"),
-        Some(Link::Down) | None => None,
-    };
-    if let Some(link) = link {
-        if !lines[0].is_empty() {
-            lines[0].push(' ').unwrap();
+/// Restore progress, or the power the hub supplies from its charging input.
+fn port_line(status: &Status, port: &PortStatus) -> String<32> {
+    let mut line = String::new();
+    if port.live_restore() {
+        if let Some(percent) = fetching(port) {
+            write!(line, "Fetching image {percent}%").unwrap();
+        } else if let Some(job) = port.restore {
+            match job.phase {
+                RestorePhase::Preparing => line.push_str("Preparing").unwrap(),
+                _ if job.progress > 0 => {
+                    write!(line, "Installing {}%", job.progress.min(99)).unwrap()
+                }
+                _ => line.push_str("Installing").unwrap(),
+            }
         }
-        lines[0].push_str(link).unwrap();
+    } else if port.state == PortState::WaitingPower && status.supply != Supply::Brick {
+        line.push_str("Connect power supply").unwrap();
+    } else if port.supply == Supply::Brick {
+        let (mv, ma) = if port.contract_mv > 0 {
+            (port.contract_mv, port.contract_ma)
+        } else if port.type_c_ma > 0 {
+            (5000, port.type_c_ma)
+        } else {
+            return line;
+        };
+        write!(line, "{}V ", mv / 1000).unwrap();
+        iasis_pd::write_current(&mut line, ma).unwrap();
+        write!(line, " {}W", watts(u32::from(mv) * u32::from(ma) / 1000)).unwrap();
     }
-    if port.supply == Supply::HostPresence {
-        if port.contract_mv > 0 {
-            lines[1].push_str("No charging").unwrap();
-        }
-        return lines;
-    }
-    let (kind, mv, ma) = if port.contract_mv > 0 {
-        ("PD", port.contract_mv, port.contract_ma)
-    } else if port.type_c_ma > 0 {
-        ("USB", 5000, port.type_c_ma)
-    } else {
-        return lines;
-    };
-    write!(lines[1], "{kind} {}V ", mv / 1000).unwrap();
-    iasis_pd::write_current(&mut lines[1], ma).unwrap();
-    let mw = u32::from(mv) * u32::from(ma) / 1000;
-    write!(lines[1], " ({}W)", watts(mw)).unwrap();
-    lines
+    line
 }
 
-fn overview(status: &Status) -> String<32> {
+fn overview(status: &Status, restoring: bool) -> String<32> {
     let mut line = String::new();
     if status.supply != Supply::Brick
         && let Some(error) = status.upstream_error
@@ -478,7 +347,9 @@ fn overview(status: &Status) -> String<32> {
         line.push_str(error.text()).unwrap();
     } else if status.supply == Supply::Off {
         line.push_str("Target power off").unwrap();
-    } else if let Some(seconds) = status.host.and_then(|host| host.restore_remaining_secs) {
+    } else if restoring
+        && let Some(seconds) = status.host.and_then(|host| host.restore_remaining_secs)
+    {
         if seconds < 60 {
             line.push_str("Less than 1 min left").unwrap();
         } else {
@@ -577,18 +448,6 @@ pub fn draw<D: DrawTarget<Color = BinaryColor>>(
             Indicator::None => {}
             Indicator::Attention => line(target, (x, 36), (x + 22, 36), ON)?,
             Indicator::Progress(width) => fill(target, x, 36, *width, 2)?,
-            Indicator::Activity(active) => {
-                for i in 0..3 {
-                    let style = if i == *active {
-                        PrimitiveStyle::with_fill(ON)
-                    } else {
-                        PrimitiveStyle::with_stroke(ON, 1)
-                    };
-                    Circle::new(Point::new(x + 3 + i32::from(i) * 7, 34), 4)
-                        .into_styled(style)
-                        .draw(target)?;
-                }
-            }
         }
     }
     line(target, (0, 39), (127, 39), ON)?;
@@ -759,7 +618,9 @@ mod tests {
         image::GetPixel,
         pixelcolor::raw::{BigEndian, RawU1},
     };
-    use iasis_protocol::{DebugActions, Orientation, RestoreStatus};
+    use iasis_protocol::{
+        DebugActions, Observed, Orientation, PortAction, PortError, RestoreStatus,
+    };
 
     fn frame(view: &View) -> Framebuffer<BinaryColor, RawU1, BigEndian, 128, 64, 1024> {
         let mut pixels = Framebuffer::new();
@@ -804,7 +665,7 @@ mod tests {
         let all = Button::default();
         assert_eq!(view(&status, &all, 0).ports, 0b10011);
         let one = selecting(0);
-        let readings = pair("", "PD 5V 900mA (5W)");
+        let readings = pair("5V 900mA 5W", "");
         for now in [0, 3000, 15_000, 90_000] {
             let view = view(&status, &one, now);
             assert_eq!(view.ports, 1);
@@ -813,39 +674,32 @@ mod tests {
         let empty = selecting(2);
         let vacant = view(&status, &empty, 0);
         assert_eq!(vacant.ports, 0);
-        assert!(!vacant.lines[0].is_empty());
+        assert_eq!(vacant.lines, pair("", ""));
         status.i2c_root_fault = true;
         let fault = view(&status, &one, 0).lines;
         assert!(!fault[0].is_empty() && fault != readings);
     }
 
     #[test]
-    fn a_selected_port_shows_its_contract_and_measured_voltage() {
+    fn a_selected_port_shows_only_the_power_the_hub_supplies() {
         let mut status = Status::default();
         status.ports[0] = contract(20_000, 2250);
+        status.ports[0].vbus_mv = Some(20_038);
+        status.ports[0].link = Some(Link::Usb3);
         let button = selecting(0);
-        status.ports[0].vbus_mv = None;
-        assert_eq!(
-            view(&status, &button, 0).lines,
-            pair("", "PD 20V 2.25A (45W)")
-        );
-        status.ports[0].vbus_mv = Some(5038);
-        assert_eq!(
-            view(&status, &button, 0).lines,
-            pair("VBUS 5.03V", "PD 20V 2.25A (45W)")
-        );
+        assert_eq!(view(&status, &button, 0).lines, pair("20V 2.25A 45W", ""));
         status.ports[0] = PortStatus {
             allocated_mw: iasis_pd::Contract::USB_DEFAULT.cost_mw(),
             ..contract(5000, 0)
         };
-        assert_eq!(view(&status, &button, 0).lines[1], "PD 5V 0A (0W)");
+        assert_eq!(view(&status, &button, 0).lines[0], "5V 0A 0W");
+        // The host's 5 V / 0 mA contract carries Apple commands, not charging.
         status.ports[0] = PortStatus {
             supply: Supply::HostPresence,
+            vbus_mv: Some(5038),
             ..contract(5000, 0)
         };
-        let host_power = view(&status, &button, 0).lines;
-        assert_eq!(host_power[0], "");
-        assert!(!host_power[1].is_empty() && !host_power[1].starts_with("PD"));
+        assert_eq!(view(&status, &button, 0).lines, pair("", ""));
     }
 
     #[test]
@@ -856,21 +710,21 @@ mod tests {
             ..contract(0, 0)
         };
         for (port, row) in [
-            (contract(20_000, 780), "PD 20V 780mA (16W)"),
-            (contract(20_000, 220), "PD 20V 220mA (4W)"),
-            (contract(5000, 30), "PD 5V 30mA (0W)"),
-            (contract(5000, 0), "PD 5V 0A (0W)"),
-            (usb(900), "USB 5V 900mA (5W)"),
-            (usb(1500), "USB 5V 1.5A (8W)"),
-            (usb(3000), "USB 5V 3A (15W)"),
+            (contract(20_000, 780), "20V 780mA 16W"),
+            (contract(20_000, 220), "20V 220mA 4W"),
+            (contract(5000, 30), "5V 30mA 0W"),
+            (contract(5000, 0), "5V 0A 0W"),
+            (usb(900), "5V 900mA 5W"),
+            (usb(1500), "5V 1.5A 8W"),
+            (usb(3000), "5V 3A 15W"),
         ] {
             let mut status = Status::default();
             status.ports[0] = port;
             let view = view(&status, &selecting(0), 0);
-            assert_eq!(view.lines[1], row);
+            assert_eq!(view.lines, pair(row, ""));
             let frame = frame(&view);
             let mut lit =
-                (0..128).filter(|&x| (54..64).any(|y| frame.pixel(Point::new(x, y)) == Some(ON)));
+                (0..128).filter(|&x| (47..57).any(|y| frame.pixel(Point::new(x, y)) == Some(ON)));
             let left = lit.next().unwrap();
             let right = 127 - lit.next_back().unwrap();
             assert!(left.abs_diff(right) <= 2, "{row}: {left}, {right}");
@@ -879,7 +733,6 @@ mod tests {
 
     #[test]
     fn power_only_and_usb_attachments_share_a_label() {
-        use iasis_protocol::Observed;
         let mut status = Status::default();
         status.ports[0] = PortStatus {
             state: PortState::Ready,
@@ -888,17 +741,17 @@ mod tests {
             supply: Supply::HostPresence,
             ..PortStatus::default()
         };
-        for (link, usb, reading) in [
-            (None, None, "VBUS 5.03V"),
-            (Some(Link::Down), Some(Usb::Absent), "VBUS 5.03V"),
-            (Some(Link::Usb3), None, "VBUS 5.03V USB3"),
-            (None, Some(Usb::Other), "VBUS 5.03V"),
+        for (link, usb) in [
+            (None, None),
+            (Some(Link::Down), Some(Usb::Absent)),
+            (Some(Link::Usb3), None),
+            (None, Some(Usb::Other)),
         ] {
             status.ports[0].link = link;
             status.ports[0].observed = usb.map(|usb| Observed { usb, ecid: None });
             let view = view(&status, &selecting(0), 0);
             assert_eq!(view.columns[0].0, "CONN");
-            assert_eq!(view.lines, pair(reading, ""));
+            assert_eq!(view.lines, pair("", ""));
             assert_eq!(status.gesture_mask(Gesture::Dfu), 0);
             assert_eq!(status.gesture_mask(Gesture::Restore), 0);
         }
@@ -922,11 +775,20 @@ mod tests {
         }
         status.ports[0].command_result = CommandResult::Pending;
         assert_eq!(view(&status, &button, 0).columns[0].0, "BUSY");
+        // A command's outcome shows on the light. The label goes back to the device.
+        for result in [
+            CommandResult::Unconfirmed,
+            CommandResult::Failed(iasis_protocol::CommandError::Transmission),
+        ] {
+            status.ports[0].command_result = result;
+            assert_eq!(view(&status, &button, 0).columns[0].0, "RDY");
+            assert!(!attention(&status.ports[0]));
+        }
     }
 
     #[test]
     fn a_host_names_the_mode_and_a_sent_dfu_waits_for_one() {
-        use iasis_protocol::{HostSession, Observed, Request};
+        use iasis_protocol::{HostSession, Request};
         let mut status = Status::default();
         status.ports[0] = contract(9000, 3000);
         let button = selecting(0);
@@ -944,10 +806,10 @@ mod tests {
         assert_eq!(label(&status.ports[0], 0, false), "BUSY");
         assert_eq!(
             label(&status.ports[0], iasis_protocol::REQUEST_MS, false),
-            "UNKN"
+            "RDY"
         );
-        let unconfirmable = view(&status, &button, 0).lines;
-        assert!(!unconfirmable[0].is_empty() && !unconfirmable[1].is_empty());
+        let power = pair("9V 3A 27W", "");
+        assert_eq!(view(&status, &button, 0).lines, power);
         status.host = Some(HostSession {
             id: 1,
             restore_ready: false,
@@ -957,29 +819,30 @@ mod tests {
         assert!(view(&status, &button, 0).connected);
         status.ports[0].observed = seen(AppleMode::Booted);
         assert_eq!(label(&status.ports[0], 0, false), "BUSY");
-        let waiting = view(&status, &button, 0).lines;
-        assert!(!waiting[0].is_empty() && !waiting[1].is_empty());
-        assert_ne!(waiting, unconfirmable);
+        assert_eq!(view(&status, &button, 0).lines, power);
         for mode in [AppleMode::Dfu, AppleMode::KisDfu] {
             status.ports[0].observed = seen(mode);
             assert_eq!(label(&status.ports[0], 0, false), "DFU");
-            assert_eq!(view(&status, &button, 0).lines, pair("", "PD 9V 3A (27W)"));
+            assert_eq!(view(&status, &button, 0).lines, power);
         }
         status.ports[0].request = None;
         assert_eq!(label(&status.ports[0], 0, false), "DFU");
         status.ports[0].fetch = Some(43);
-        assert_eq!(label(&status.ports[0], 0, false), "REST");
-        let fetching = view(&status, &button, 0).lines;
-        assert_eq!(fetching[1], "43%");
+        assert_eq!(label(&status.ports[0], 0, false), "DFU");
+        assert_eq!(view(&status, &button, 0).lines, power);
         status.ports[0].restore = Some(RestoreStatus {
             ecid: 1,
             phase: RestorePhase::Preparing,
             progress: 0,
         });
         assert_eq!(label(&status.ports[0], 0, false), "REST");
-        assert_eq!(view(&status, &button, 0).lines, fetching);
+        assert_eq!(
+            view(&status, &button, 0).lines,
+            pair("Fetching image 43%", "")
+        );
         status.ports[0].fetch = None;
         assert_eq!(label(&status.ports[0], 0, false), "REST");
+        assert_eq!(view(&status, &button, 0).lines, pair("Preparing", ""));
         status.ports[0].restore = None;
         status.ports[0].observed = seen(AppleMode::Recovery);
         assert_eq!(label(&status.ports[0], 0, false), "REC");
@@ -990,8 +853,7 @@ mod tests {
             at_ms: 0,
         });
         assert_eq!(label(&status.ports[0], 0, false), "BUSY");
-        let rebooting = view(&status, &button, 0).lines;
-        assert!(!rebooting[0].is_empty() && rebooting[1].is_empty());
+        assert_eq!(view(&status, &button, 0).lines, power);
     }
 
     #[test]
@@ -1007,7 +869,7 @@ mod tests {
         let mut button = selecting(4);
         button.sample(&status, None, false, 0);
         assert_eq!(label(&status.ports[4], 0, false), "RDY");
-        assert_eq!(view(&status, &button, 0).lines[1], "PD 5V 0A (0W)");
+        assert_eq!(view(&status, &button, 0).lines[0], "5V 0A 0W");
         for now in [10, 50, 600] {
             button.sample(&status, None, true, now);
         }
@@ -1139,32 +1001,18 @@ mod tests {
     }
 
     #[test]
-    fn a_selected_port_names_its_link() {
+    fn usb_links_show_as_bars_beside_the_port_number() {
         let mut status = Status::default();
         status.ports[0] = contract(9000, 3000);
-        status.ports[0].vbus_mv = Some(9030);
-        let button = selecting(0);
-        let line = |status: &Status| view(status, &button, 0).lines[0].clone();
-        assert_eq!(line(&status), "VBUS 9.03V");
-        for (link, text) in [
-            (Link::Down, "VBUS 9.03V"),
-            (Link::Usb2, "VBUS 9.03V USB2"),
-            (Link::Usb3, "VBUS 9.03V USB3"),
-        ] {
-            status.ports[0].link = Some(link);
-            assert_eq!(line(&status), text);
-        }
         status.ports[0].link = Some(Link::Down);
+        let button = selecting(0);
         let before = view(&status, &button, 0);
         assert_eq!(before.bars, [0; 5]);
         status.ports[0].link = Some(Link::Usb3);
         status.ports[1].link = Some(Link::Usb2);
         let after = view(&status, &button, 0);
         assert_eq!(after.bars, [2, 1, 0, 0, 0]);
-        assert_eq!(
-            after.changed_pages(Some(&before)) & 0b0000_0110,
-            0b0000_0110
-        );
+        assert_eq!(after.changed_pages(Some(&before)), 0b0000_0110);
     }
 
     #[test]
@@ -1188,10 +1036,7 @@ mod tests {
             status.ports[port].vbus_mv = Some(mv);
         }
         let button = Button::default();
-        assert_eq!(
-            view(&status, &selecting(3), 0).lines[1],
-            "USB 5V 900mA (5W)"
-        );
+        assert_eq!(view(&status, &selecting(3), 0).lines[0], "5V 900mA 5W");
         let brick = view(&status, &button, 0);
         assert_eq!(brick.cells, ["20V", "9.0V", "", "5.0V", ""]);
         assert_eq!(brick.lines, pair("", "20.1V  58/68W"));
@@ -1224,6 +1069,10 @@ mod tests {
         };
         status.ports[0] = PortStatus {
             vbus_mv: Some(5040),
+            observed: Some(Observed {
+                usb: Usb::Absent,
+                ecid: None,
+            }),
             restore: Some(RestoreStatus {
                 ecid: 1,
                 phase: RestorePhase::Running,
@@ -1262,42 +1111,61 @@ mod tests {
             assert_eq!(view(&status, &all, 0).lines[1], text);
         }
         assert_eq!(view(&status, &all, 0).columns[0].0, "REST");
-        let installing = view(&status, &selecting(0), 0).lines;
-        assert!(!installing[0].is_empty());
-        assert_eq!(installing[1], "42%");
+        assert_eq!(
+            view(&status, &selecting(0), 0).lines,
+            pair("Installing 42%", "")
+        );
+        // A live session can omit a port while its attachment settles.
+        status.ports[0].observed = None;
+        assert_eq!(view(&status, &all, 0).lines, power.lines);
         let session = crate::host_session::Session::default();
         assert!(session.report(status.host.unwrap(), 0));
         status.host = session.active(iasis_protocol::HOST_SESSION_MS);
         assert_eq!(view(&status, &all, 0).lines, power.lines);
+        let held = view(&status, &selecting(0), 0);
+        assert_eq!(held.columns[0].0, "HOLD");
+        assert!(held.columns[0].1 == Indicator::None);
+        assert!(held.face == Face::Idle);
+        assert_eq!(held.lines, pair("5V 900mA 5W", ""));
+        assert!(status.ports[0].restoring());
     }
 
     #[test]
-    fn selected_job_uses_the_workspace_without_repeating_the_port() {
+    fn a_selected_restore_shows_progress_and_its_outcome_stays_in_the_label() {
         let mut status = Status::default();
         status.ports[1] = PortStatus {
             command_result: CommandResult::Acknowledged,
+            observed: Some(Observed {
+                usb: Usb::Absent,
+                ecid: None,
+            }),
             ..contract(5000, 900)
         };
         let button = selecting(1);
-        assert_eq!(view(&status, &button, 0).lines[1], "PD 5V 900mA (5W)");
+        let power = pair("5V 900mA 5W", "");
+        assert_eq!(view(&status, &button, 0).lines, power);
         status.ports[1].restore = Some(RestoreStatus {
             ecid: 1,
             phase: RestorePhase::Running,
             progress: 255,
         });
-        let running = view(&status, &button, 0).lines;
-        assert!(!running[0].is_empty());
-        assert_eq!(running[1], "99%");
+        assert_eq!(view(&status, &button, 0).lines, pair("Installing 99%", ""));
         assert_eq!(view(&status, &Button::default(), 0).lines[0], "");
         status.ports[1].restore.as_mut().unwrap().progress = 0;
-        assert_eq!(view(&status, &button, 0).lines, pair(&running[0], ""));
-        status.ports[1].restore.as_mut().unwrap().phase = RestorePhase::Reported;
-        let done = view(&status, &button, 0).lines;
-        assert!(!done[0].is_empty() && done[0] != running[0] && done[1].is_empty());
+        assert_eq!(view(&status, &button, 0).lines, pair("Installing", ""));
+        for (phase, shown) in [
+            (RestorePhase::Reported, "DONE"),
+            (RestorePhase::Failed, "FAIL"),
+            (RestorePhase::Unconfirmed, "FAIL"),
+        ] {
+            status.ports[1].restore.as_mut().unwrap().phase = phase;
+            let view = view(&status, &button, 0);
+            assert_eq!((view.columns[1].0, &view.lines), (shown, &power));
+        }
         status.ports[1].error = Some(PortError::DischargeTimeout);
         assert_eq!(
-            view(&status, &button, 0).lines[0],
-            PortError::DischargeTimeout.text()
+            view(&status, &button, 0).lines,
+            pair(PortError::DischargeTimeout.text(), "")
         );
     }
 
@@ -1366,11 +1234,11 @@ mod tests {
             PortError::DischargeTimeout.text()
         );
         status.ports[0].error = None;
-        assert_eq!(view(&status, &button, 3900).lines[1], "PD 5V 900mA (5W)");
+        assert_eq!(view(&status, &button, 3900).lines[0], "5V 900mA 5W");
     }
 
     #[test]
-    fn waiting_explains_the_budget_without_repeating_selection() {
+    fn a_waiting_port_asks_for_a_power_supply_only_without_one() {
         let mut status = Status {
             ports: [PortStatus {
                 enabled: true,
@@ -1378,32 +1246,27 @@ mod tests {
                 orientation: Some(Orientation::Cc1),
                 ..PortStatus::default()
             }; 5],
+            supply: Supply::HostPresence,
+            host_allowance_ma: 1500,
+            host_power_short: true,
             ..Status::default()
         };
-        let waiting = view(&status, &selecting(0), 0).lines;
-        assert!(!waiting[0].is_empty() && !waiting[1].is_empty());
+        let connect = pair("Connect power supply", "");
         for port in 0..5 {
             let view = view(&status, &selecting(port), 0);
             assert_eq!(view.ports, 1 << port);
-            assert_eq!(view.lines, waiting);
+            assert_eq!(view.lines, connect);
         }
-
-        // Host power carries some devices but not all of them.
-        status.supply = Supply::HostPresence;
-        status.host_allowance_ma = 1500;
-        status.host_power_short = true;
-        assert_eq!(details(&status, &status.ports[0]), waiting);
         let all = Button::default();
-        let overview = view(&status, &all, 0).lines;
-        assert_eq!(overview[0], "");
-        assert_eq!(overview[1], waiting[1]);
+        assert_eq!(view(&status, &all, 0).lines, pair("", &connect[0]));
         status.supply = Supply::Brick;
-        assert_ne!(view(&status, &all, 0).lines, overview);
+        assert_eq!(view(&status, &selecting(0), 0).lines, pair("", ""));
+        assert_ne!(view(&status, &all, 0).lines[1], connect[0]);
     }
 
     #[test]
     fn inactive_fault_pins_and_old_commands_do_not_override_an_idle_port() {
-        let status = Status::default();
+        let mut status = Status::default();
         let mut port = PortStatus {
             state: PortState::Unattached,
             faults: Some(iasis_protocol::PortFaults {
@@ -1415,7 +1278,7 @@ mod tests {
         };
         assert_eq!(label(&port, 0, false), "--");
         assert!(!attention(&port));
-        assert_eq!(details(&status, &port), pair("", ""));
+        assert_eq!(fault(&port), None);
         port.state = PortState::Fault;
         let error = PortError::PortProtection {
             pins: iasis_protocol::PortFaults {
@@ -1432,7 +1295,11 @@ mod tests {
         });
         assert_eq!(label(&port, 0, false), "FAIL");
         assert!(attention(&port));
-        assert_eq!(details(&status, &port), pair(error.text(), "CC"));
+        status.ports[0] = port;
+        assert_eq!(
+            view(&status, &selecting(0), 0).lines,
+            pair(error.text(), "")
+        );
     }
 
     #[test]
@@ -1517,6 +1384,10 @@ mod tests {
         for (index, port) in status.ports.iter_mut().enumerate() {
             *port = PortStatus {
                 vbus_mv: Some(5038),
+                observed: Some(Observed {
+                    usb: Usb::Apple(AppleMode::Restore),
+                    ecid: Some(index as u64 + 1),
+                }),
                 ..contract(0, 0)
             };
             port.restore = Some(RestoreStatus {
@@ -1534,6 +1405,9 @@ mod tests {
         ] {
             if now == 400 {
                 status.ports[4].restore.as_mut().unwrap().progress = 0;
+            }
+            if now == 600 {
+                status.ports[1].observed = None;
             }
             if now == 17_600 {
                 status = Status::default();
@@ -1568,12 +1442,10 @@ mod tests {
                 for (x, column) in bar_row.iter().enumerate() {
                     assert_eq!(column & (1 << 5) != 0, x < 9);
                 }
+                // An install without a percentage leaves the indicator row clear.
                 if (400..=800).contains(&now) {
-                    let active = (now / FRAME_MS % 3) as usize;
-                    for i in 0..3 {
-                        let center = 4 * 26 + 4 + i * 7;
-                        assert_eq!(frame.pixels[4 * 128 + center] & (1 << 3) != 0, i == active);
-                    }
+                    let row = &frame.pixels[4 * 128 + 4 * 26..4 * 128 + 4 * 26 + 23];
+                    assert!(row.iter().all(|column| column & 0b0111_1100 == 0));
                 }
             }
             let changed = view.changed_pages(previous.as_ref());

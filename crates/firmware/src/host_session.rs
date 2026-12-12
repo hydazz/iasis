@@ -22,21 +22,8 @@ pub fn restore_feedback(
             job.ecid != 0 && job.progress <= 100 && target.is_none_or(|id| id == job.ecid)
         })
         .or_else(|| {
-            previous.filter(|job| {
-                job.phase == RestorePhase::Reported
-                    && target == Some(job.ecid)
-                    && entry.fetch.is_none()
-            })
+            previous.filter(|job| job.phase == RestorePhase::Reported && target == Some(job.ecid))
         })
-}
-
-/// A missed heartbeat changes what the panel can confirm. Power policy uses the last phase the host supplied.
-pub fn visible_restore(port: &PortStatus, now: u64, deadline: u64) -> Option<RestoreStatus> {
-    let mut job = port.restore?;
-    if port.operating() && now >= deadline {
-        job.phase = RestorePhase::Unconfirmed;
-    }
-    Some(job)
 }
 
 #[derive(Default)]
@@ -174,30 +161,6 @@ mod tests {
     }
 
     #[test]
-    fn silence_leaves_the_last_host_job_in_charge_of_power() {
-        for phase in [RestorePhase::Preparing, RestorePhase::Running] {
-            let job = RestoreStatus {
-                ecid: 1,
-                phase,
-                progress: 32,
-            };
-            let port = PortStatus {
-                restore: Some(job),
-                ..PortStatus::default()
-            };
-            assert_eq!(visible_restore(&port, 4999, 5000), Some(job));
-            assert_eq!(
-                visible_restore(&port, 5000, 5000),
-                Some(RestoreStatus {
-                    phase: RestorePhase::Unconfirmed,
-                    ..job
-                })
-            );
-            assert!(port.operating());
-        }
-    }
-
-    #[test]
     fn a_completed_restore_survives_the_host_dropping_its_job() {
         use iasis_protocol::{AppleMode, Observed, Usb};
         let done = RestoreStatus {
@@ -217,7 +180,18 @@ mod tests {
         };
         assert_eq!(restore_feedback(Some(done), Some(1), entry), Some(done));
         entry.fetch = Some(10);
-        assert_eq!(restore_feedback(Some(done), Some(1), entry), None);
+        assert_eq!(restore_feedback(Some(done), Some(1), entry), Some(done));
+        let preparing = RestoreStatus {
+            phase: RestorePhase::Preparing,
+            progress: 0,
+            ..done
+        };
+        entry.restore = Some(preparing);
+        assert_eq!(
+            restore_feedback(Some(done), Some(1), entry),
+            Some(preparing)
+        );
+        entry.restore = None;
         entry.fetch = None;
         assert_eq!(restore_feedback(Some(done), Some(2), entry), None);
         assert_eq!(restore_feedback(Some(done), None, entry), None);
