@@ -389,8 +389,8 @@ async fn main(_spawner: Spawner) {
         let mut revision = 0u32;
         let mut metadata_due = 0;
         let mut button = Button::default();
-        let mut panel_due = 0;
         let mut last_led_frame = None;
+        let mut lights = iasis_firmware::panel::Lights::default();
         let mut oled = oled::Oled::new();
         let mut links_due = 0;
         let mut reclaim_due = 0;
@@ -685,19 +685,13 @@ async fn main(_spawner: Spawner) {
             }
             next.revision = revision;
             status.set(next);
-            if Instant::now().as_millis() >= panel_due {
-                let frame = iasis_firmware::panel::dim(
-                    iasis_firmware::panel::indicators(&next, &button, now),
-                    next.settings.brightness,
-                );
-                if last_led_frame != Some(frame) {
-                    let colors = frame.map(|[r, g, b]| smart_leds::RGB8 { r, g, b });
-                    leds.write(&colors).await;
-                    // The SK6812SIDE-A needs a reset pulse longer than 200 µs.
-                    Timer::after_micros(400).await;
-                    last_led_frame = Some(frame);
-                }
-                panel_due = Instant::now().as_millis() + 100;
+            let frame = lights.show(&next, &button, now);
+            if last_led_frame != Some(frame) {
+                let colors = frame.map(|[r, g, b]| smart_leds::RGB8 { r, g, b });
+                leds.write(&colors).await;
+                // The SK6812SIDE-A needs a reset pulse longer than 200 µs.
+                Timer::after_micros(400).await;
+                last_led_frame = Some(frame);
             }
             watchdog.feed(Duration::from_secs(2));
             Timer::after_millis(2).await;

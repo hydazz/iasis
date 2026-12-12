@@ -1,7 +1,10 @@
 //! Front-panel LEDs in chain order, from the status LED through ports 5 to 1.
 
 use crate::{button::Button, egg};
-use iasis_protocol::{BRIGHTNESS_MAX, BRIGHTNESS_MIN, Gesture, Hue, Port, Status};
+use iasis_protocol::{
+    BRIGHTNESS_MAX, BRIGHTNESS_MIN, CommandResult, Gesture, Hue, PORT_COUNT, Port, PortState,
+    RestorePhase, RestoreStatus, Status,
+};
 
 const OFF: [u8; 3] = [0; 3];
 const RED: [u8; 3] = [32, 0, 0];
@@ -11,6 +14,9 @@ const BLUE: [u8; 3] = [0, 8, 24];
 const AMBER: [u8; 3] = [24, 10, 0];
 const PURPLE: [u8; 3] = [24, 0, 24];
 const PULSE_MS: u64 = 1200;
+/// Spread the brighter frames across each group of four. Use the same threshold
+/// for all channels so dim white and purple keep their hue.
+const DITHER: [u8; 4] = [0, 2, 1, 3];
 
 fn port(status: &Status, index: Port, now: u64) -> ([u8; 3], bool) {
     let light = status.ports[index.index()].light(now, status.restore_session().is_some());
@@ -31,33 +37,41 @@ fn port(status: &Status, index: Port, now: u64) -> ([u8; 3], bool) {
     (color, !light.pulse)
 }
 
-fn pulse(color: [u8; 3], now: u64) -> [u8; 3] {
+fn pulse(color: [u8; 3], now: u64, threshold: u8) -> [u8; 3] {
     let phase = now % PULSE_MS;
     let rise = phase.min(PULSE_MS - phase);
-    let scale = 64 + rise * 192 / (PULSE_MS / 2);
-    color.map(|value| (u64::from(value) * scale).div_ceil(256) as u8)
+    let half = PULSE_MS / 2;
+    // At minimum brightness white has only two nonzero levels. Interpolate
+    // from 25% to 100% in quarter steps, keeping lit channels above zero.
+    color.map(|peak| {
+        if peak == 0 {
+            return 0;
+        }
+        let quarters = (u64::from(peak) * (half + 3 * rise) + half / 2) / half;
+        let level = quarters / 4 + u64::from(quarters % 4 > u64::from(threshold));
+        level.max(1) as u8
+    })
 }
 
 /// Limit the sum of RGB values for each LED.
 const PIXEL_LIMIT: u16 = 85;
 
 /// Scale relative to the default brightness, preserving dimly lit channels.
-pub fn dim(frame: [[u8; 3]; 6], brightness: u8) -> [[u8; 3]; 6] {
+fn dim(pixel: [u8; 3], brightness: u8) -> [u8; 3] {
     let percent = u16::from(brightness.clamp(BRIGHTNESS_MIN, BRIGHTNESS_MAX));
-    frame.map(|pixel| {
-        let scaled = pixel.map(|value| (u16::from(value) * percent).div_ceil(50));
-        let sum: u16 = scaled.iter().sum();
-        scaled.map(|value| {
-            if sum > PIXEL_LIMIT {
-                (value * PIXEL_LIMIT / sum) as u8
-            } else {
-                value as u8
-            }
-        })
+    let scaled = pixel.map(|value| (u16::from(value) * percent).div_ceil(50));
+    let sum: u16 = scaled.iter().sum();
+    scaled.map(|value| {
+        if sum > PIXEL_LIMIT {
+            (value * PIXEL_LIMIT / sum) as u8
+        } else {
+            value as u8
+        }
     })
 }
 
-pub fn indicators(status: &Status, control: &Button, now: u64) -> [[u8; 3]; 6] {
+fn indicators(status: &Status, control: &Button, now: u64, threshold: u8) -> [[u8; 3]; 6] {
+    let scale = |pixel| dim(pixel, status.settings.brightness);
     if let Some(played) = control.egg(now) {
         let mut pixels = egg::lights(played / egg::FRAME_MS);
         for index in Port::ALL {
@@ -66,7 +80,7 @@ pub fn indicators(status: &Status, control: &Button, now: u64) -> [[u8; 3]; 6] {
                 pixels[5 - index.index()] = color;
             }
         }
-        return pixels;
+        return pixels.map(scale);
     }
     let mut pixels = [OFF; 6];
     pixels[0] = if status.i2c_root_fault || status.brick_input_fault {
@@ -88,19 +102,93 @@ pub fn indicators(status: &Status, control: &Button, now: u64) -> [[u8; 3]; 6] {
     } else {
         WHITE
     };
+    pixels[0] = scale(pixels[0]);
     let marked = control.marked(status);
     for index in Port::ALL {
-        let (color, steady) = port(status, index, now);
-        let pixel = &mut pixels[5 - index.index()];
-        *pixel = if steady { color } else { pulse(color, now) };
-        if color == OFF || color == RED {
-            continue;
+        let (mut color, steady) = port(status, index, now);
+        if color != RED && marked & (1 << index.index()) == 0 {
+            color = color.map(|value| value.div_ceil(4));
         }
-        if marked & (1 << index.index()) == 0 {
-            *pixel = pixel.map(|value| value.div_ceil(4));
-        }
+        let peak = scale(color);
+        pixels[5 - index.index()] = if steady {
+            peak
+        } else {
+            pulse(peak, now, threshold)
+        };
     }
     pixels
+}
+
+/// Each on or off step of an outcome flicker.
+const FLICKER_MS: u64 = 200;
+const FLICKERS: u64 = 3;
+
+#[derive(Default)]
+struct Outcome {
+    generation: u32,
+    active: Option<u64>,
+    failed_command: u32,
+    /// Start time and restore result. A failed command has no restore result.
+    flicker: Option<(u64, Option<RestoreStatus>)>,
+}
+
+#[derive(Default)]
+pub struct Lights {
+    step: usize,
+    outcomes: [Outcome; PORT_COUNT],
+}
+
+impl Lights {
+    pub fn show(&mut self, status: &Status, button: &Button, now: u64) -> [[u8; 3]; 6] {
+        let mut pixels = indicators(status, button, now, DITHER[self.step]);
+        self.step = (self.step + 1) % DITHER.len();
+        // Show a result once, on the attachment that produced it.
+        for (i, (last, port)) in self.outcomes.iter_mut().zip(&status.ports).enumerate() {
+            if last.generation != port.generation {
+                *last = Outcome {
+                    generation: port.generation,
+                    ..Default::default()
+                };
+            }
+            let failed = matches!(port.attachment_result(), CommandResult::Failed(_))
+                && last.failed_command != port.command_id;
+            if failed {
+                last.failed_command = port.command_id;
+            }
+            let active = port
+                .restore
+                .filter(|_| port.operating())
+                .map(|job| job.ecid);
+            let previous = core::mem::replace(&mut last.active, active);
+            if port.error.is_some()
+                || !matches!(port.state, PortState::Ready | PortState::Contract)
+                || active.is_some()
+            {
+                last.flicker = None;
+                continue;
+            }
+            let result = port.restore.filter(|job| previous == Some(job.ecid));
+            if result.is_some() || failed {
+                last.flicker = Some((now, result));
+            }
+            if let Some((start, result)) = last.flicker {
+                let step = now.saturating_sub(start) / FLICKER_MS;
+                if step >= 2 * FLICKERS || (result.is_some() && result != port.restore) {
+                    last.flicker = None;
+                    continue;
+                }
+                let color = if !step.is_multiple_of(2) {
+                    OFF
+                } else if result.is_some_and(|job| job.phase == RestorePhase::Reported) {
+                    GREEN
+                } else {
+                    RED
+                };
+                pixels[5 - i] = dim(color, status.settings.brightness);
+            }
+        }
+        pixels
+    }
 }
 
 #[cfg(test)]
@@ -111,6 +199,10 @@ mod tests {
         PortError, PortState, PortStatus, REQUEST_MS, Request, RestoreAccess, RestorePhase,
         RestoreSelection, RestoreStatus, Usb,
     };
+
+    fn indicators(status: &Status, button: &Button, now: u64) -> [[u8; 3]; 6] {
+        Lights::default().show(status, button, now)
+    }
 
     fn ready() -> Status {
         let mut status = Status::default();
@@ -349,6 +441,7 @@ mod tests {
     #[test]
     fn a_restore_pulses_purple_and_completion_returns_to_the_attachment_light() {
         let mut status = ready();
+        status.ports[0].observed = seen(AppleMode::Restore);
         let mut job = RestoreStatus {
             ecid: 1,
             phase: RestorePhase::Preparing,
@@ -370,22 +463,162 @@ mod tests {
         job.phase = RestorePhase::Unconfirmed;
         assert_eq!(look(job, 0), GREEN);
         job.phase = RestorePhase::Failed;
-        assert_eq!(look(job, 0), RED);
+        assert_eq!(look(job, 0), GREEN);
         status.ports[2].observed = seen(AppleMode::Dfu);
         status.ports[2].fetch = Some(40);
-        assert_eq!(steady(&status)[3], [6, 0, 6]);
-        status.ports[2].fetch = None;
         assert_eq!(steady(&status)[3], GREEN);
-        // Restore started outside Iasis.
+        status.ports[2].restore = Some(RestoreStatus {
+            phase: RestorePhase::Preparing,
+            ..job
+        });
+        assert_eq!(steady(&status)[3], [6, 0, 6]);
+        // An interrupted restore can leave the device in its restore OS.
         status.ports[1].observed = seen(AppleMode::Restore);
-        assert_eq!(steady(&status)[4], [6, 0, 6]);
-        assert_eq!(indicators(&status, &Button::default(), 600)[4], PURPLE);
+        assert_eq!(steady(&status)[4], GREEN);
 
         job.phase = RestorePhase::Reported;
         status.ports[0].restore = Some(job);
         assert_eq!(steady(&status)[5], GREEN);
         status.ports[0].debug_actions = DebugActions::Pending;
         assert_eq!(steady(&status)[5], WHITE);
+    }
+
+    #[test]
+    fn a_missing_report_holds_purple_but_a_usb_restart_keeps_pulsing() {
+        let mut status = ready();
+        let mut lights = Lights::default();
+        for phase in [RestorePhase::Preparing, RestorePhase::Running] {
+            status.ports[0].restore = Some(RestoreStatus {
+                ecid: 1,
+                phase,
+                progress: 42,
+            });
+            for observed in [
+                seen(AppleMode::Recovery),
+                None,
+                Some(Observed {
+                    usb: Usb::Absent,
+                    ecid: None,
+                }),
+            ] {
+                status.ports[0].observed = observed;
+                let pixels = lights.show(&status, &Button::default(), 0);
+                assert_eq!(
+                    pixels[5],
+                    if observed.is_some() {
+                        [6, 0, 6]
+                    } else {
+                        PURPLE
+                    }
+                );
+                assert!(status.ports[0].operating());
+            }
+        }
+    }
+
+    #[test]
+    fn an_outcome_cannot_cover_a_fault_or_follow_a_device_to_its_replacement() {
+        let mut status = ready();
+        for port in &mut status.ports {
+            port.restore = Some(RestoreStatus {
+                ecid: 1,
+                phase: RestorePhase::Running,
+                progress: 42,
+            });
+        }
+        let mut lights = Lights::default();
+        lights.show(&status, &Button::default(), 0);
+        for port in &mut status.ports {
+            port.restore.as_mut().unwrap().phase = RestorePhase::Reported;
+        }
+        lights.show(&status, &Button::default(), 100);
+        status.ports[0].state = PortState::Fault;
+        status.ports[1].generation += 1;
+        status.ports[1].restore = None;
+        status.ports[2] = PortStatus::default();
+        status.ports[3].restore.as_mut().unwrap().phase = RestorePhase::Preparing;
+        let pixels = lights.show(&status, &Button::default(), 300);
+        assert_eq!(pixels[5], RED);
+        assert_eq!(pixels[4], GREEN);
+        assert_eq!(pixels[3], OFF);
+        assert_eq!(pixels[2], PURPLE);
+        assert_eq!(pixels[1], OFF);
+        // An active cable can stay attached when a different target arrives.
+        status.ports[4].restore = None;
+        status.ports[4].debug_actions = DebugActions::Silent;
+        let next = lights.show(&status, &Button::default(), 500);
+        assert_eq!(next[3], OFF);
+        assert_eq!(next[1], WHITE);
+    }
+
+    #[test]
+    fn a_restore_flickers_its_outcome_three_times_as_it_ends() {
+        let mut status = ready();
+        let button = Button::default();
+        let mut lights = Lights::default();
+        let mut frame = |status: &Status, now| lights.show(status, &button, now)[5];
+        let job = |phase| {
+            Some(RestoreStatus {
+                ecid: 1,
+                phase,
+                progress: 100,
+            })
+        };
+
+        status.ports[0].restore = job(RestorePhase::Running);
+        assert_eq!(frame(&status, 600), PURPLE);
+        status.ports[0].restore = job(RestorePhase::Reported);
+        let seen: [_; 7] = core::array::from_fn(|step| frame(&status, 1000 + step as u64 * 200));
+        assert_eq!(seen, [GREEN, OFF, GREEN, OFF, GREEN, OFF, GREEN]);
+
+        status.ports[0].restore = job(RestorePhase::Running);
+        frame(&status, 3000);
+        status.ports[0].restore = job(RestorePhase::Failed);
+        assert_eq!(frame(&status, 3000), RED);
+        assert_eq!(frame(&status, 3200), OFF);
+        assert_eq!(frame(&status, 4200), GREEN);
+
+        status.ports[0].restore = job(RestorePhase::Running);
+        frame(&status, 5000);
+        status.ports[0].restore = job(RestorePhase::Unconfirmed);
+        assert_eq!(frame(&status, 5000), RED);
+
+        // A pulled device leaves an empty port.
+        let attached = status.ports[0];
+        status.ports[0].restore = job(RestorePhase::Running);
+        frame(&status, 7000);
+        status.ports[0] = PortStatus {
+            generation: attached.generation + 1,
+            ..PortStatus::default()
+        };
+        assert_eq!(frame(&status, 7100), OFF);
+
+        // A restore that had already ended before the panel saw it doesn't flicker.
+        let mut lights = Lights::default();
+        status.ports[0] = PortStatus {
+            restore: job(RestorePhase::Failed),
+            ..attached
+        };
+        assert_eq!(lights.show(&status, &Button::default(), 0)[5], GREEN);
+    }
+
+    #[test]
+    fn a_failed_command_flickers_red_once_and_leaves_the_attachment_light() {
+        let mut status = ready();
+        let button = Button::default();
+        let mut lights = Lights::default();
+        let mut frame = |status: &Status, now| lights.show(status, &button, now)[5];
+        status.ports[0].command_id = 1;
+        status.ports[0].command_result = CommandResult::Pending;
+        assert_eq!(frame(&status, 0), GREEN);
+        status.ports[0].command_result =
+            CommandResult::Failed(iasis_protocol::CommandError::Transmission);
+        assert_eq!(frame(&status, 100), RED);
+        assert_eq!(frame(&status, 300), OFF);
+        assert_eq!(frame(&status, 1300), GREEN);
+        assert_eq!(frame(&status, 1500), GREEN);
+        status.ports[0].command_id = 2;
+        assert_eq!(frame(&status, 2000), RED);
     }
 
     #[test]
@@ -405,24 +638,41 @@ mod tests {
     #[test]
     fn brightness_scales_every_light_within_its_limit() {
         let frame = [RED, GREEN, WHITE, BLUE, [1, 0, 0], OFF];
-        assert_eq!(dim(frame, BRIGHTNESS_DEFAULT), frame);
-        assert_eq!(dim(frame, 0), dim(frame, BRIGHTNESS_MIN));
-        assert_eq!(dim(frame, 255), dim(frame, BRIGHTNESS_MAX));
+        let scaled = |brightness| frame.map(|pixel| dim(pixel, brightness));
+        assert_eq!(scaled(BRIGHTNESS_DEFAULT), frame);
+        assert_eq!(scaled(0), scaled(BRIGHTNESS_MIN));
+        assert_eq!(scaled(255), scaled(BRIGHTNESS_MAX));
         assert_eq!(
-            dim(frame, BRIGHTNESS_MIN),
+            scaled(BRIGHTNESS_MIN),
             [[7, 0, 0], [0, 3, 0], [2, 2, 2], [0, 2, 5], [1, 0, 0], OFF]
         );
         assert_eq!(
-            dim(frame, BRIGHTNESS_MAX)[..4],
+            scaled(BRIGHTNESS_MAX)[..4],
             [[64, 0, 0], [0, 24, 0], [16, 16, 16], [0, 16, 48]]
         );
-        assert_eq!(dim([[24, 0, 24]; 6], BRIGHTNESS_MAX), [[42, 0, 42]; 6]);
+        assert_eq!(dim(PURPLE, BRIGHTNESS_MAX), [42, 0, 42]);
         for brightness in 0..=255 {
-            for pixel in dim(
-                [[32, 32, 32], [0, 32, 0], PURPLE, RED, WHITE, OFF],
-                brightness,
-            ) {
+            for color in [[32, 32, 32], [0, 32, 0], PURPLE, RED, WHITE, OFF] {
+                let pixel = dim(color, brightness);
                 assert!(pixel.into_iter().map(u16::from).sum::<u16>() <= PIXEL_LIMIT);
+            }
+        }
+    }
+
+    #[test]
+    fn pulses_keep_their_hue_and_stay_lit_at_every_brightness() {
+        for brightness in BRIGHTNESS_MIN..=BRIGHTNESS_MAX {
+            for color in [WHITE, PURPLE] {
+                let peak = dim(color, brightness);
+                for threshold in DITHER {
+                    for time in 0..PULSE_MS {
+                        let level = pulse(peak, time, threshold);
+                        assert!((1..=peak[0]).contains(&level[0]));
+                        assert_eq!(level[2], level[0]);
+                        assert_eq!(level[1], if color == WHITE { level[0] } else { 0 });
+                    }
+                    assert_eq!(pulse(peak, PULSE_MS / 2, threshold), peak);
+                }
             }
         }
     }
@@ -430,6 +680,9 @@ mod tests {
     #[test]
     fn the_lights_the_hub_shows_stay_within_the_pixel_limit() {
         let mut status = ready();
+        status.settings.brightness = BRIGHTNESS_MAX;
+        status.ports[4].observed = seen(AppleMode::Restore);
+        let mut lights = Lights::default();
         for port in &mut status.ports[1..4] {
             *port = PortStatus::default();
         }
@@ -446,7 +699,7 @@ mod tests {
                 progress: 50,
             });
             for now in [0, 300, 600] {
-                for pixel in indicators(&status, &Button::default(), now) {
+                for pixel in lights.show(&status, &Button::default(), now) {
                     assert!(pixel.into_iter().map(u16::from).sum::<u16>() <= PIXEL_LIMIT);
                 }
             }
