@@ -4,7 +4,7 @@ import { Fragment, useEffect, useState, type Ref } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-function CopyButton({ text }: { text: string }) {
+function CopyButton({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return undefined;
@@ -16,7 +16,7 @@ function CopyButton({ text }: { text: string }) {
       <Button
         variant="ghost"
         size="icon-xs"
-        aria-label="Copy"
+        aria-label={label}
         className="-my-0.5 text-muted-foreground"
         onClick={() =>
           navigator.clipboard.writeText(text).then(
@@ -94,7 +94,7 @@ export function Terminal({
             <Wrapping text={command} />
           </code>
         </pre>
-        <CopyButton text={command} />
+        <CopyButton text={command} label={prompt ? "Copy command" : "Copy API request"} />
       </div>
       {output && (
         <div className="flex flex-col gap-1 border-t bg-muted/40 px-4 py-3">

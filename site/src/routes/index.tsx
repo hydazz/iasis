@@ -32,9 +32,12 @@ function Overview() {
     <>
       <PageHero
         title="Programmable USB-C Hub"
-        visual={<Stage scene="case" label="Iasis USB-C hub" className="absolute inset-0" />}
+        visual={<Stage scene="case" label={siteSettings.product} className="absolute inset-0" />}
       >
-        <Lead>{siteSettings.description}</Lead>
+        <Lead>
+          Iasis was built to take the manual work out of erasing, updating and deploying Apple
+          devices, but there's no reason to stop there.
+        </Lead>
         <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
           <ShimmerButton render={<Link to="/waitlist" />}>
             Join Waitlist <ArrowRight data-icon="inline-end" />

@@ -1,7 +1,7 @@
 export const siteSettings = {
   name: "Iasis",
-  description:
-    "Iasis was built to take the manual work out of erasing, updating and deploying Apple devices, but there's no reason to stop there.",
+  product: "Iasis USB-C hub",
+  description: "Restore up to five Apple devices at once with Iasis, a programmable USB-C hub.",
   url: "https://iasis.tools",
   email: "bench@iasis.tools",
   emailHref: "mailto:bench@iasis.tools",
