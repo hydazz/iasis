@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { ArrowRight } from "lucide-react";
-import { useRef, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import { GuideLink } from "@/components/guide-link";
 import { FramedSection, Lead, SplitSection } from "@/components/page-section";
@@ -71,7 +71,7 @@ function RestoreTimes() {
       <TableBody>
         {times.map(({ model, link, one, five }) => (
           <TableRow key={model}>
-            <TableHead scope="row" className="font-normal whitespace-normal">
+            <TableHead scope="row" className="py-2 font-normal whitespace-normal">
               <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 {model} <Badge variant="outline">{link}</Badge>
               </span>
@@ -86,26 +86,19 @@ function RestoreTimes() {
 }
 
 export function RestoreSection() {
-  const heading = useRef<HTMLHeadingElement>(null);
   return (
     <FramedSection aria-labelledby="restore-title" className="grid md:grid-cols-2">
-      <div className="site-cell flex flex-col gap-5">
-        <h2 id="restore-title" ref={heading}>
-          Restore 5 at Once
-        </h2>
+      <div className="site-cell flex flex-col gap-5 max-md:pb-0">
+        <h2 id="restore-title">Restore 5 at Once</h2>
         <Lead>
           Pick the devices to erase. Iasis gets them into DFU or recovery and installs a fresh copy
           of the OS. Need to keep the data? Choose Revive.
         </Lead>
       </div>
-      <Stage
-        scene="restore"
-        cue={heading}
-        className="aspect-square border-y md:order-last md:col-span-2 md:aspect-[12/5] md:border-b-0"
-      />
-      <div className="site-cell flex items-center md:border-l">
+      <div className="site-cell flex min-w-0 items-center max-md:pt-5 md:border-l">
         <RestoreTimes />
       </div>
+      <Stage scene="restore" className="aspect-square border-t md:col-span-2 md:aspect-[12/5]" />
     </FramedSection>
   );
 }
