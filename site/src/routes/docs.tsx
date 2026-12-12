@@ -9,8 +9,7 @@ export const Route = createFileRoute("/docs")({
   head: () =>
     seo({
       title: "Documentation",
-      description:
-        "Guides for the Iasis app, command line, controls, power, firmware and local API.",
+      description: "Iasis setup guides, API reference and hardware files.",
       pathname: "/docs",
     }),
   component: Docs,

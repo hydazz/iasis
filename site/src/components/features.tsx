@@ -101,7 +101,6 @@ export function RestoreSection() {
       <Stage
         scene="restore"
         cue={heading}
-        label="5 devices restoring on Iasis."
         className="aspect-square border-y md:order-last md:col-span-2 md:aspect-[12/5] md:border-b-0"
       />
       <div className="site-cell flex items-center md:border-l">
@@ -117,11 +116,7 @@ export function ActivationSection() {
       aria-labelledby="activation-title"
       bleed
       aside={
-        <Stage
-          scene="activation"
-          label="5 iPads restart, then pick up the language and region, activate and request enrollment."
-          className="aspect-[4/3] w-full md:aspect-auto md:min-h-[32rem]"
-        />
+        <Stage scene="activation" className="aspect-[4/3] w-full md:aspect-auto md:min-h-[32rem]" />
       }
     >
       <h2 id="activation-title">Activation and Enrollment</h2>
@@ -166,13 +161,7 @@ export function CableSections() {
       <Feature
         id="sharing"
         title="USB Internet Sharing"
-        stage={
-          <Stage
-            scene="sharing"
-            label="A laptop shares its connection over USB. The Wi-Fi router is asleep."
-            className="aspect-[4/3] border-t"
-          />
-        }
+        stage={<Stage scene="sharing" className="aspect-[4/3] border-t" />}
       >
         <Lead>
           Devices can get online for setup over the same cable that restores and charges them.
@@ -197,13 +186,7 @@ export function CableSections() {
       <Feature
         id="bench"
         title="A Portable Bench"
-        stage={
-          <Stage
-            scene="power"
-            label="Iasis runs from the laptop. Its charger is asleep."
-            className="aspect-[4/3] border-t"
-          />
-        }
+        stage={<Stage scene="power" className="aspect-[4/3] border-t" />}
       >
         <Lead>
           A laptop can power Iasis and share its internet connection over USB-C. Even a table

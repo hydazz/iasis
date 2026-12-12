@@ -53,7 +53,6 @@ function ApiSection() {
         <Stage
           scene="lights"
           cue={request}
-          label="The 6 lights on Iasis dim together."
           className="aspect-[4/3] w-full md:aspect-auto md:min-h-[26rem]"
         />
       }

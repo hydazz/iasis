@@ -15,25 +15,21 @@ const chips = {
         key: "usb-c",
         name: "USB-C",
         text: "I²C connects the RP2354 to the PD controller on each port.",
-        label: "USB-C controller connections on the RP2354.",
       },
       {
         key: "power",
         name: "Power",
         text: "Each port can run from the host or the charging supply. A fault cuts power to that port.",
-        label: "Port power switch connections on the RP2354.",
       },
       {
         key: "sensing",
         name: "Sensing",
         text: "The RP2354 reads the voltage at each port and at the charging input.",
-        label: "Voltage sensing connections on the RP2354.",
       },
       {
         key: "controls",
         name: "Controls",
         text: "The button, the 6 lights and the optional screen.",
-        label: "Button, light and screen connections on the RP2354.",
       },
     ],
   },
@@ -45,19 +41,16 @@ const chips = {
         key: "devices",
         name: "Ports",
         text: "Each socket has a USB 2 pair and separate pairs for 10 Gbps data.",
-        label: "The 5 device ports' data lines at the USB7206C.",
       },
       {
         key: "host",
         name: "Host",
         text: "All 5 ports share this 10 Gbps link.",
-        label: "The host link's data lines at the USB7206C.",
       },
       {
         key: "rp2354",
         name: "RP2354",
         text: "USB for host commands, I²C for hub configuration.",
-        label: "The RP2354's USB and I²C lines at the USB7206C.",
       },
     ],
   },
@@ -66,7 +59,6 @@ const chips = {
 export function ChipSection({ chip }: { chip: keyof typeof chips }) {
   const { title, lead, groups } = chips[chip];
   const [lit, setLit] = useState(groups[0].key);
-  const group = groups.find(({ key }) => key === lit) ?? groups[0];
   return (
     <SplitSection
       aria-labelledby={`${chip}-title`}
@@ -75,7 +67,6 @@ export function ChipSection({ chip }: { chip: keyof typeof chips }) {
         <Stage
           scene={chip}
           state={lit}
-          label={group.label}
           className="aspect-square w-full md:aspect-auto md:min-h-[30rem]"
         />
       }
