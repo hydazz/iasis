@@ -17,11 +17,17 @@ const PORTS: &[(Hue, Option<&str>, &str, &str)] = &[
     (Hue::Amber, None, "Amber", "Waiting for power"),
     (
         Hue::Purple,
+        None,
+        "Purple",
+        "Waiting for a restore update from the host",
+    ),
+    (
+        Hue::Purple,
         Some("pulse"),
         "Pulsing Purple",
         "Preparing or restoring",
     ),
-    (Hue::Red, None, "Red", "Port fault or failed action"),
+    (Hue::Red, None, "Red", "Port fault"),
 ];
 
 const STATUS: &[(Hue, Option<&str>, &str, &str)] = &[
