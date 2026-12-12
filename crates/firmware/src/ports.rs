@@ -241,7 +241,6 @@ struct Shared {
     rearm: Cell<bool>,
     withdrawn: Cell<bool>,
     precharge_failed: Cell<bool>,
-    feedback_deadline: Cell<u64>,
     report: Cell<Option<PortReport>>,
     /// Pair the ECID with the attachment generation on which it was observed.
     identity: Cell<Option<(u32, u64)>>,
@@ -318,11 +317,6 @@ impl Shared {
                 .and_then(|entry| entry.fetch)
                 .map(|percent| percent.min(100)),
             request: self.tracker.get().request(),
-            restore: iasis_firmware::host_session::visible_restore(
-                &status,
-                now_ms(),
-                self.feedback_deadline.get(),
-            ),
             ..status
         }
     }
@@ -591,11 +585,6 @@ impl Ports {
                         port.identity(status.generation),
                         entry,
                     );
-                    if job.is_some_and(|job| {
-                        matches!(job.phase, RestorePhase::Preparing | RestorePhase::Running)
-                    }) {
-                        port.feedback_deadline.set(now + 5000);
-                    }
                     if status.restore != job {
                         port.update(|status| status.restore = job);
                         port.wake.signal(());
