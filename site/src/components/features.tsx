@@ -1,5 +1,12 @@
 import { Link } from "@tanstack/react-router";
-import { ArrowRight } from "lucide-react";
+import {
+  ArrowLeftRight,
+  ArrowRight,
+  PlugZap,
+  SlidersHorizontal,
+  UsbCPort,
+  type LucideIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 
 import { GuideLink } from "@/components/guide-link";
@@ -19,26 +26,27 @@ import {
 } from "@/components/ui/table";
 import { guides } from "@/content";
 
-const specs = [
-  { value: "5 × USB-C", label: "10 Gbps per port" },
-  { value: "10 Gbps", label: "Shared host link" },
-  { value: "100 W", label: "USB-C PD input" },
-  { value: "60 W", label: "Max per port" },
+const specs: { icon: LucideIcon; value: string; label: string }[] = [
+  { icon: UsbCPort, value: "5 × USB-C", label: "Device ports" },
+  { icon: ArrowLeftRight, value: "10 Gbps", label: "Shared host link" },
+  { icon: PlugZap, value: "USB PD", label: "Up to 60 W per port" },
+  { icon: SlidersHorizontal, value: "Per-Port Control", label: "Power, DFU and reboot" },
 ];
 
 export function Specs() {
   return (
     <section aria-label="Specifications" className="site-container frame my-(--site-gap)">
       <ul className="grid grid-cols-2 gap-px bg-border lg:grid-cols-4">
-        {specs.map(({ value, label }) => (
+        {specs.map(({ icon: Icon, value, label }) => (
           <li
             key={label}
-            className="flex flex-col gap-2 bg-background px-(--site-pad) py-6 md:py-8"
+            className="@container flex flex-col gap-2 bg-background px-3 py-6 sm:ps-(--site-pad) md:py-8"
           >
-            <span className="text-2xl leading-snug font-medium tracking-[-0.03em] md:text-3xl">
+            <Icon className="mb-2 size-6 text-muted-foreground" strokeWidth={1.5} />
+            <span className="text-[clamp(1rem,13.5cqi,1.875rem)] leading-snug font-medium tracking-[-0.03em]">
               {value}
             </span>
-            <span className="text-sm text-muted-foreground">{label}</span>
+            <span className="text-sm text-pretty text-muted-foreground">{label}</span>
           </li>
         ))}
       </ul>
