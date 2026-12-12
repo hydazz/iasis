@@ -41,11 +41,7 @@ export const Route = createRootRoute({
       { property: "og:image", content: absoluteSiteUrl(share) },
       { property: "og:image:width", content: "1200" },
       { property: "og:image:height", content: "630" },
-      {
-        property: "og:image:alt",
-        content:
-          "Iasis on a dark desk with its screen on, five green port lights and the host status light on.",
-      },
+      { property: "og:image:alt", content: siteSettings.product },
       { name: "twitter:card", content: "summary_large_image" },
     ],
     links: [

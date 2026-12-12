@@ -9,7 +9,7 @@ export const Route = createFileRoute("/notices")({
   head: () =>
     seo({
       title: "Notices",
-      description: "Licences and trademarks for Iasis and the software and assets this site uses.",
+      description: "Project credits, licences and trademarks for Iasis.",
       pathname: "/notices",
     }),
   component: Notices,
