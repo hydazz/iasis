@@ -126,8 +126,8 @@ function Hardware() {
       <SplitSection aria-labelledby="controls-title" aside={<HubScreen />}>
         <h2 id="controls-title">Button and Screen</h2>
         <Lead>
-          Tap the button to select a port. Its voltage or restore progress shows on the screen. Hold
-          to open Actions.
+          Tap the button to select a port and see its charging limits or restore progress. Hold to
+          open Actions.
         </Lead>
         <GuideLink href={`${guides.mainboard}#controls`}>Controls</GuideLink>
       </SplitSection>
