@@ -48,7 +48,7 @@ Revive, DFU, reboot and standalone setup use physical port selections. A firmwar
 
 `state.restore_settings` contains the host's defaults for shutdown and setup after an erase. Send `restore_settings` with only the fields you want to change. For a single operation, send overrides in `restore.options` or `advance_setup.setup`. A restore that skips setup rejects setup overrides.
 
-`state.sharing` is null on Windows.
+`state.sharing.enabled` is the saved preference. Use `ready` for the host's sharing indicator and `ports[].active` to see which ports are sharing. `state.sharing` is null on Windows.
 
 ## Read a Port
 
