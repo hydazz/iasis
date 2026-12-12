@@ -66,7 +66,6 @@ export function Stage({
   state,
   cue,
   label,
-  spin,
   className,
 }: {
   scene: SceneName;
@@ -74,8 +73,7 @@ export function Stage({
   state?: string;
   // The timeline also waits for this element to be fully in view.
   cue?: RefObject<HTMLElement | null>;
-  label: string;
-  spin?: boolean;
+  label?: string;
   className?: string;
 }) {
   const element = useRef<HTMLDivElement>(null);
@@ -85,6 +83,7 @@ export function Stage({
   const [crashed, setCrashed] = useState(false);
   const webgl = useSyncExternalStore(unchanging, supportsWebGL, () => true);
   const still = useSyncExternalStore(watchMotion, prefersStill, () => false);
+  const spin = scene === "clear";
   const failed = !webgl || crashed;
   const onError = useCallback(() => setCrashed(true), []);
 
@@ -139,8 +138,10 @@ export function Stage({
   return (
     <div
       ref={element}
-      role="img"
+      role={label ? "img" : undefined}
+      aria-hidden={label ? undefined : true}
       aria-label={label}
+      aria-description={spin ? "Use the left and right arrow keys to rotate." : undefined}
       tabIndex={spin ? 0 : undefined}
       className={cn(
         "relative min-w-0",

@@ -23,8 +23,7 @@ export const Route = createFileRoute("/hardware")({
   head: () =>
     seo({
       title: "Hardware",
-      description:
-        "Explore the mainboard, follow the USB traces and see how the 5 ports share power.",
+      description: "How Iasis controls each USB-C port and shares power across all five.",
       pathname: "/hardware",
     }),
   component: Hardware,
@@ -60,7 +59,6 @@ function PortsSection() {
       <Stage
         scene="fan"
         state={on ? "on" : "off"}
-        label="A USB desk fan on port 3, beside devices on the other ports."
         className="aspect-[4/3] border-y md:col-start-2 md:row-span-2 md:row-start-1 md:aspect-auto md:min-h-[30rem] md:border-y-0 md:border-l"
       />
       <div className="site-cell flex flex-col gap-3 md:pt-0">
@@ -84,14 +82,7 @@ function Hardware() {
     <>
       <PageHero
         title="Inside Iasis"
-        visual={
-          <Stage
-            scene="clear"
-            spin
-            label="Mainboard inside the clear case. Drag to turn it."
-            className="absolute inset-0"
-          />
-        }
+        visual={<Stage scene="clear" label="Iasis mainboard" className="absolute inset-0" />}
       >
         <Lead>
           Each USB-C port can switch its power independently and send Apple's DFU and reboot
