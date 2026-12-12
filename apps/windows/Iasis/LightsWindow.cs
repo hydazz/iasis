@@ -22,8 +22,9 @@ public sealed partial class LightsWindow : Window
             Light(Hue.Green, "Green", "Device ready for hub actions"),
             Light(Hue.White, "Pulsing White", "DFU or reboot requested", Pattern.Pulse),
             Light(Hue.Amber, "Amber", "Waiting for power"),
+            Light(Hue.Purple, "Purple", "Waiting for a restore update from the host"),
             Light(Hue.Purple, "Pulsing Purple", "Preparing or restoring", Pattern.Pulse),
-            Light(Hue.Red, "Red", "Port fault or failed action")));
+            Light(Hue.Red, "Red", "Port fault")));
         page.Children.Add(new TextBlock
         {
             Text = "Unselected ports dim. Faults stay bright.",

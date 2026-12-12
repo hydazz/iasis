@@ -83,7 +83,7 @@ The port retains its last known target ECID across USB mode changes and host dis
 
 After DFU or reboot, `request` records what the hub sent and when. Confirmed DFU clears it. A reboot clears after 15 seconds. After 15 seconds a DFU request clears when the host sees another mode or the settled attachment changes. A sustained unplug, port fault, disable or running restore also clears the request.
 
-Report the target ECID, restore phase and overall percentage. Reserve 100 for completion. Use `fetch` for image download progress.
+Report the target ECID, restore phase and overall percentage. Reserve 100 for completion. Include `fetch` only while a `Preparing` job waits for its image.
 
 | Phase       | Port Behaviour                                                                                                                   |
 | ----------- | -------------------------------------------------------------------------------------------------------------------------------- |
@@ -92,7 +92,7 @@ Report the target ECID, restore phase and overall percentage. Reserve 100 for co
 
 Report the job across target restarts, success until the target returns, and failure until it leaves. The hub keeps a reported success after the host omits the job while the same target remains on the port. A new DFU, reboot or restore operation clears it.
 
-A matching port entry with an empty `restore` clears a preparing or running job. Without an update, the hub keeps that job on its feed while power is available and shows it as `Unconfirmed` after 5 seconds. Terminal results have no heartbeat timeout.
+A matching port entry with an empty `restore` clears a preparing or running job. If the entry is missing or the session ends, the hub keeps the last phase and protects the port's supply while power is available. In that case `observed` is `None` and progress is stale. Continue reporting the job with `Usb::Absent` while the target restarts.
 
 ## Confirm a Button Restore
 

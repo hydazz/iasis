@@ -21,7 +21,6 @@ impl Edges {
 const DEBOUNCE_MS: u64 = 30;
 const HOLD_MS: u64 = 500;
 const CONFIRM_MS: u64 = 3000;
-const VACANT_MS: u64 = 30_000;
 const EGG_MS: u64 = 10_000;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -49,7 +48,6 @@ enum Press {
 #[derive(Default)]
 pub struct Button {
     pub selected: Option<Port>,
-    vacant_since: Option<u64>,
     session: Option<u32>,
     restore: RestorePrompt,
     /// Target masks in Gesture::ALL order.
@@ -161,21 +159,14 @@ impl Button {
             self.session = session;
         }
         let mut decision = None;
-        // Keep an empty port selected during reattachment. Falling back to All could send
-        // the next action to unrelated targets.
-        match self.selected {
-            Some(port)
-                if !status.ports[port.index()].occupied()
-                    && self.action.is_none()
-                    && matches!(self.restore, RestorePrompt::Closed) =>
-            {
-                let since = *self.vacant_since.get_or_insert(now);
-                if !busy && now.saturating_sub(since) >= VACANT_MS {
-                    self.selected = None;
-                    self.vacant_since = None;
-                }
-            }
-            _ => self.vacant_since = None,
+        // An open action keeps its port, so the next hold can't reach ports it never showed.
+        if let Some(port) = self.selected
+            && !status.ports[port.index()].occupied()
+            && !busy
+            && self.action.is_none()
+            && matches!(self.restore, RestorePrompt::Closed)
+        {
+            self.selected = None;
         }
         self.targets =
             Gesture::ALL.map(|gesture| self.selected_mask() & status.gesture_targets(gesture));
@@ -306,16 +297,10 @@ impl Button {
     }
 
     fn run(&mut self, gesture: Gesture, status: &Status, now: u64) -> Event {
-        self.tell(
-            match gesture {
-                Gesture::Dfu => "DFU requested",
-                Gesture::Reboot => "Reboot requested",
-                Gesture::Restore => "Waiting for host",
-            },
-            now,
-        );
-        if gesture == Gesture::Restore {
-            self.restore = RestorePrompt::Identifying;
+        match gesture {
+            Gesture::Dfu => self.tell("DFU requested", now),
+            Gesture::Reboot => self.tell("Reboot requested", now),
+            Gesture::Restore => self.restore = RestorePrompt::Identifying,
         }
         self.next_id = self.next_id.wrapping_add(1).max(1);
         Event::Action(ButtonEvent {
@@ -621,26 +606,14 @@ mod tests {
     }
 
     #[test]
-    fn an_emptied_selection_waits_for_a_replacement_before_returning_to_all() {
+    fn an_emptied_selection_returns_to_all() {
         let mut r = Rig::new(0b00110);
         r.tap();
         assert_eq!(r.selected(), Some(2));
         r.status.ports[1].state = PortState::Unattached;
         r.sample(false, 10);
-        assert_eq!(r.button.marked(&r.status), 0);
-        assert_eq!(r.hold(), None);
-        assert_eq!(r.selected(), Some(2));
-        r.status.ports[1].state = PortState::Contract;
-        r.status.ports[1].generation = 2;
-        r.sample(false, VACANT_MS);
-        assert!(action(Gesture::Dfu, 0b00010, None)(r.run(Gesture::Dfu)));
-
-        r.status.ports[1].state = PortState::Unattached;
-        r.sample(false, 10);
-        r.sample(false, VACANT_MS - 1);
-        assert_eq!(r.selected(), Some(2));
-        r.sample(false, 1);
         assert_eq!(r.selected(), None);
+        assert_eq!(r.button.marked(&r.status), 0b00100);
     }
 
     #[test]
@@ -649,8 +622,7 @@ mod tests {
         r.tap();
         r.hold();
         r.status.ports[0].state = PortState::Unattached;
-        r.sample(false, 1);
-        r.sample(false, VACANT_MS);
+        r.sample(false, 60_000);
         assert_eq!(r.selected(), Some(1));
         assert_eq!(r.button.action(), Some(Gesture::Dfu));
         assert_eq!(r.hold(), None);

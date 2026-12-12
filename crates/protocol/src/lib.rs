@@ -441,19 +441,8 @@ impl PortStatus {
         if !self.occupied() {
             return light(Hue::Off, false);
         }
-        match self.restore.map(|job| job.phase) {
-            Some(RestorePhase::Preparing | RestorePhase::Running) => {
-                return light(Hue::Purple, true);
-            }
-            Some(RestorePhase::Failed) => return light(Hue::Red, false),
-            Some(RestorePhase::Reported | RestorePhase::Unconfirmed) | None => {}
-        }
-        if self.fetch.is_some()
-            || self
-                .observed
-                .is_some_and(|seen| seen.usb == Usb::Apple(AppleMode::Restore))
-        {
-            return light(Hue::Purple, true);
+        if self.operating() {
+            return light(Hue::Purple, self.live_restore());
         }
         if self.state == PortState::WaitingPower {
             return Light {
@@ -463,9 +452,6 @@ impl PortStatus {
             };
         }
         if matches!(self.state, PortState::Ready | PortState::Contract) {
-            if matches!(self.attachment_result(), CommandResult::Failed(_)) {
-                return light(Hue::Red, false);
-            }
             if self
                 .mode_request()
                 .is_some_and(|request| request.pending(now))
@@ -533,17 +519,16 @@ impl PortStatus {
         mode && seen.ecid.is_some_and(|id| id != 0 && Some(id) == self.ecid)
     }
 
-    pub fn in_restorable_mode(&self) -> bool {
-        matches!(
-            self.restore_access,
-            RestoreAccess::InDfu | RestoreAccess::InRecovery
-        ) && self.restore_target_seen()
-    }
-
-    /// The host is preparing or running a restore on the target.
+    /// The last reported job still owns the port, including while the host is away.
     pub fn operating(&self) -> bool {
         self.restore
             .is_some_and(|job| matches!(job.phase, RestorePhase::Preparing | RestorePhase::Running))
+    }
+
+    /// A current report includes an observation even while USB is absent during a reboot.
+    /// The target's USB mode alone cannot tell us whether a restore is running.
+    pub fn live_restore(&self) -> bool {
+        self.observed.is_some() && self.operating()
     }
 
     /// During a restore, the port keeps its supply path and refuses DFU and reboot.
@@ -1386,13 +1371,11 @@ mod tests {
             ..PortStatus::default()
         };
         assert_eq!(status.gesture_mask(Gesture::Restore), 1);
-        assert!(!status.ports[0].in_restorable_mode());
         status.ports[0].observed = seen(AppleMode::Booted, 7);
         assert_eq!(status.gesture_mask(Gesture::Restore), 0);
         status.ports[0].restore_access = RestoreAccess::InRecovery;
         status.ports[0].observed = seen(AppleMode::Recovery, 42);
         assert_eq!(status.gesture_mask(Gesture::Restore), 1);
-        assert!(status.ports[0].in_restorable_mode());
         status.ports[0].restore_access = RestoreAccess::EnterRecovery;
         assert_eq!(status.gesture_mask(Gesture::Restore), 0);
     }

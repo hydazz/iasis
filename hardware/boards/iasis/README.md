@@ -6,7 +6,7 @@ The mainboard uses a Microchip USB7206C for the 5-port USB-C hub and an RP2354 f
 
 ## Controls
 
-The dot on the case marks port 1. Tap the button to cycle through **All** and each occupied port. Unselected port lights dim. If you unplug a selected device, its port stays selected for 30 seconds so you can swap devices.
+The dot on the case marks port 1. Tap the button to cycle through **All** and each occupied port. Unselected port lights dim.
 
 Hold to open Actions. Tap to highlight the next action, or tap past the last one to return to your port selection. Hold to run the highlighted action. Only ports that can take that action stay bright. Faults always stay red.
 
@@ -29,8 +29,9 @@ At rest, the status light is green when the host agent is connected and white wh
 | Green          | Device supports a hub action                                 |
 | Pulsing White  | DFU or reboot requested                                      |
 | Amber          | Waiting for power                                            |
+| Purple         | Waiting for a restore update from the host. Leave connected. |
 | Pulsing Purple | Restore in progress, including preparation. Leave connected. |
-| Red            | Port fault or failed action                                  |
+| Red            | Port fault                                                   |
 
 Some cables keep the light white after you unplug the device. Check `iasis ports` for what the host sees. Set all 6 lights with `iasis brightness 35` (10–100%, default 50%). The hub remembers the setting.
 
@@ -38,16 +39,17 @@ Some cables keep the light white after you unplug the device. Check `iasis ports
 
 <img src="../../../crates/firmware/screen.svg" alt="Annotated hub screen" width="560">
 
-Tap to select a port and read its power contract or restore progress. The screen shows measured port voltage and the current and watts agreed with the device. With **All** selected, a time estimate appears when the host can predict when the last device will finish.
+Tap to select a port and read its restore progress, or the voltage, current and watts agreed with the device on a charging supply. With **All** selected, a time estimate appears when the host can predict when the last device will finish.
 
-| Port Label     | Meaning                                                  |
-| -------------- | -------------------------------------------------------- |
-| `--`, `OFF`    | Empty or switched off                                    |
-| `CONN`, `RDY`  | Connected or ready for a hub action                      |
-| `BUSY`, `WAIT` | Action requested or waiting for power                    |
-| `DFU`, `REC`   | DFU or recovery confirmed by the host                    |
-| `REST`, `DONE` | Preparing or running a restore, or restore complete      |
-| `FAIL`, `UNKN` | Fault, failed action or unknown outcome. Check the host. |
+| Port Label     | Meaning                                             |
+| -------------- | --------------------------------------------------- |
+| `--`, `OFF`    | Empty or switched off                               |
+| `CONN`, `RDY`  | Connected or ready for a hub action                 |
+| `BUSY`, `WAIT` | Action requested or waiting for power               |
+| `DFU`, `REC`   | DFU or recovery confirmed by the host               |
+| `REST`, `DONE` | Preparing or running a restore, or restore complete |
+| `HOLD`         | Waiting for a restore update from the host          |
+| `FAIL`         | Port fault or restore issue. Check the host.        |
 
 ## Power
 
