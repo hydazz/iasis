@@ -11,7 +11,6 @@ pub(super) use platform::broker;
 pub(super) use platform::prepare_usb;
 
 use std::{
-    collections::HashSet,
     io::{self, Read, Write},
     net::Ipv4Addr,
     os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd},
@@ -24,14 +23,12 @@ use nix::{
     ifaddrs::getifaddrs,
     poll::{PollFd, PollFlags, PollTimeout, poll},
     sys::resource::{Resource, getrlimit, setrlimit},
-    sys::socket::{
-        MsgFlags, SockType, SockaddrStorage, UnixAddr, getpeername, getsockopt, recv, sockopt,
-    },
+    sys::socket::{MsgFlags, SockType, UnixAddr, getpeername, getsockopt, recv, sockopt},
 };
 use pcap::{Active, Capture, Direction, Error, Linktype};
 use pktkit::{Frame, MacAddr};
 
-use network::{Gateway, unicast};
+use network::{Gateway, Local, unicast};
 
 pub(super) enum Link<'a> {
     /// The host's network interface for a target's USB device, and the
@@ -145,40 +142,36 @@ fn write_frame(fd: BorrowedFd<'_>, frame: &[u8]) -> io::Result<()> {
     }
 }
 
-struct Addresses {
-    mac: MacAddr,
-    host: HashSet<Ipv4Addr>,
-}
-
-impl Addresses {
-    /// The host's station address exists only on a physical interface.
-    fn read(interface: Option<&str>) -> Result<Self> {
-        let mut mac = None;
-        let mut host = HashSet::new();
-        for interface_addrs in getifaddrs()? {
-            if Some(interface_addrs.interface_name.as_str()) == interface
-                && let Some(addr) = interface_addrs
-                    .address
-                    .as_ref()
-                    .and_then(SockaddrStorage::as_link_addr)
-            {
-                mac = addr.addr().map(MacAddr::new);
-            }
-            for addr in [interface_addrs.address, interface_addrs.broadcast]
-                .into_iter()
-                .flatten()
-            {
-                if let Some(v4) = addr.as_sockaddr_in() {
-                    host.insert(v4.ip());
-                }
+/// Every interface counts, including the USB device interface of a computer wired to its own
+/// hub. The served interface must still exist.
+fn local_addresses(interface: Option<&str>) -> Result<Local> {
+    let mut local = Local::default();
+    let mut served = interface.is_none();
+    for entry in getifaddrs()? {
+        served |= Some(entry.interface_name.as_str()) == interface;
+        #[cfg(target_os = "linux")]
+        if let Some(mac) = entry
+            .address
+            .as_ref()
+            .and_then(nix::sys::socket::SockaddrStorage::as_link_addr)
+            .and_then(|link| link.addr())
+        {
+            local.macs.insert(MacAddr::new(mac));
+        }
+        for addr in [entry.address, entry.broadcast].into_iter().flatten() {
+            if let Some(v4) = addr.as_sockaddr_in() {
+                local.ips.insert(v4.ip());
             }
         }
-        let mac = match interface {
-            Some(_) => mac.context("USB Ethernet interface disappeared")?,
-            None => MacAddr::zero(),
-        };
-        Ok(Self { mac, host })
     }
+    #[cfg(target_os = "macos")]
+    local.macs.extend(
+        iasis::topology::link_addresses()?
+            .into_iter()
+            .map(MacAddr::new),
+    );
+    ensure!(served, "USB Ethernet interface disappeared");
+    Ok(local)
 }
 
 fn verify_attachment(link: &str, id: u64) -> Result<()> {
@@ -241,9 +234,9 @@ pub(super) fn run(link: Link, network: Ipv4Addr, dns: Ipv4Addr) -> Result<()> {
         setrlimit(resource, wanted, hard).context("allow concurrent USB network connections")?;
     }
     let routes = platform::address_monitor()?;
-    let mut addresses = Addresses::read(interface.map(|(name, _)| name))?;
+    let mut local = local_addresses(interface.map(|(name, _)| name))?;
     ensure!(
-        unicast(dns) && !addresses.host.contains(&dns),
+        unicast(dns) && !local.ips.contains(&dns),
         "USB internet sharing needs a reachable IPv4 DNS server"
     );
     let (mut frames, tx) = match link {
@@ -268,7 +261,7 @@ pub(super) fn run(link: Link, network: Ipv4Addr, dns: Ipv4Addr) -> Result<()> {
         }
         Ok(())
     });
-    let mut gateway = Gateway::new(network, dns, addresses.mac, output)?;
+    let mut gateway = Gateway::new(network, dns, output)?;
     let mut owner = io::stdin().lock();
     let _awake = iasis::awake::hold(&format!("USB internet sharing on {network}/24"));
     println!("READY");
@@ -288,7 +281,7 @@ pub(super) fn run(link: Link, network: Ipv4Addr, dns: Ipv4Addr) -> Result<()> {
             let size = recv(routes.as_raw_fd(), &mut message, MsgFlags::empty())?;
             ensure!(size >= 4, "lost interface address monitor");
             if platform::addresses_changed(&message[..size]) {
-                addresses = Addresses::read(interface.map(|(name, _)| name))?;
+                local = local_addresses(interface.map(|(name, _)| name))?;
             }
         }
         if received || buffered || idle {
@@ -297,7 +290,7 @@ pub(super) fn run(link: Link, network: Ipv4Addr, dns: Ipv4Addr) -> Result<()> {
             for _ in 0..64 {
                 match frames.next()? {
                     Next::Frame(frame) => {
-                        gateway.receive(Frame::from_slice(frame), &addresses.host)?;
+                        gateway.receive(Frame::from_slice(frame), &local)?;
                     }
                     Next::Skipped => {}
                     Next::Drained => {

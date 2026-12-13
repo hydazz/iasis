@@ -69,10 +69,11 @@ pub(super) fn open_link(link: &str, target: u64) -> Result<(pcap::Capture<pcap::
 }
 
 pub(super) fn addresses_changed(_message: &[u8]) -> bool {
-    // This socket subscribes only to IPv4 address changes.
+    // This socket subscribes only to link and IPv4 address changes.
     true
 }
 
+/// An interface arriving reports RTM_NEWLINK before it can send its first DHCP request.
 pub(super) fn address_monitor() -> Result<OwnedFd> {
     let fd = socket(
         AddressFamily::Netlink,
@@ -82,7 +83,7 @@ pub(super) fn address_monitor() -> Result<OwnedFd> {
     )?;
     bind(
         fd.as_raw_fd(),
-        &NetlinkAddr::new(0, libc::RTMGRP_IPV4_IFADDR as u32),
+        &NetlinkAddr::new(0, (libc::RTMGRP_LINK | libc::RTMGRP_IPV4_IFADDR) as u32),
     )?;
     Ok(fd)
 }
