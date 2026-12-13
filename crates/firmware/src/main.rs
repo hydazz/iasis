@@ -645,12 +645,7 @@ async fn main(_spawner: Spawner) {
                     iasis_firmware::button::Event::Action(event) => {
                         let mask = PortMask(event.ports);
                         log!(Info, "button: {} on {mask}", event.gesture);
-                        let action = match event.gesture {
-                            protocol::Gesture::Dfu => Some(protocol::PortAction::Dfu),
-                            protocol::Gesture::Reboot => Some(protocol::PortAction::Reboot),
-                            protocol::Gesture::Restore => None,
-                        };
-                        if let Some(action) = action {
+                        if let Some(action) = iasis_firmware::button::command(event.gesture) {
                             for port in protocol::Port::ALL {
                                 let i = port.index();
                                 if event.ports & (1 << i) != 0
