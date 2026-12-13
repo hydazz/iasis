@@ -9,7 +9,12 @@ struct ImageSettings: View {
 
     var body: some View {
         Form {
-            if let store = model.state?.images {
+            if let error = model.state?.images.error {
+                Section {
+                    Text(error)
+                        .textSelection(.enabled)
+                }
+            } else if let store = model.state?.images {
                 Section {
                     ForEach(store.images) { image in
                         ImageRow(image: image, fetch: store.fetch, inspect: { inspecting = image }, cancel: { remove(image) })

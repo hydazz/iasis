@@ -421,6 +421,7 @@ fn state() -> State {
         updating_hubs: vec!["30000000a515000b".into()],
         jobs: jobs(),
         images: Images {
+            error: None,
             images: vec![
                 Image {
                     id: "26B131-UniversalMac_27.2.1_26B131_Restore.ipsw".into(),

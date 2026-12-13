@@ -19,7 +19,7 @@ public sealed partial class ImagesPage : SettingsPage
     private readonly SettingsCard importing = new() { HeaderIcon = new FontIcon { Glyph = Glyphs.Archive } };
     private readonly MarkView importMark = new();
     private readonly SettingsCard none = new() { Header = "No Images" };
-    private readonly SettingsCard unavailable = new() { Header = "Agent Not Running" };
+    private readonly SettingsCard unavailable = new();
     private readonly TextBlock summary = new() { Style = Theme.Style("Secondary"), VerticalAlignment = VerticalAlignment.Center };
     private readonly DropDownButton add = new() { Content = "Add Image" };
     private readonly StackPanel footer;
@@ -69,10 +69,12 @@ public sealed partial class ImagesPage : SettingsPage
     public override void Render()
     {
         var store = model.State?.Images;
-        Make.Collapse(unavailable, store is not null);
-        Make.Collapse(list, store is null);
-        Make.Collapse(footer, store is null);
-        if (store is null)
+        var available = store is { Error: null };
+        unavailable.Header = store?.Error ?? "Agent Not Running";
+        Make.Collapse(unavailable, available);
+        Make.Collapse(list, !available);
+        Make.Collapse(footer, !available);
+        if (store is null || !available)
         {
             return;
         }

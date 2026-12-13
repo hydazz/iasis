@@ -1129,6 +1129,7 @@ impl Store {
             in_use: false,
         });
         Images {
+            error: None,
             images: held.chain(coming).collect(),
             fetch: state.fetch.clone(),
         }

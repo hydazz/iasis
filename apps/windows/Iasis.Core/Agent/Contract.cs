@@ -222,6 +222,7 @@ public sealed record SetupLanguage(string Language, string Locale);
 
 public sealed class ImageStore
 {
+    public string? Error { get; set; }
     public List<Image> Images { get; set; } = [];
     public Fetch? Fetch { get; set; }
 }

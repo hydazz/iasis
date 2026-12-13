@@ -449,6 +449,7 @@ nonisolated struct AgentState: Codable, Equatable {
     }
 
     struct ImageStore: Codable, Equatable {
+        var error: String?
         var images: [Image]
         var fetch: Fetch?
 
