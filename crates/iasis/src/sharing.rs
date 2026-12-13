@@ -11,12 +11,22 @@ use serde::{Deserialize, Serialize};
 
 use crate::watch::Watch;
 
+#[cfg(unix)]
+pub mod apple;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(unix)]
 mod supervisor;
+
+#[cfg(target_os = "macos")]
+pub use crate::topology::ncm_interfaces as interfaces;
+
+#[cfg(target_os = "linux")]
+pub fn interfaces() -> io::Result<std::collections::BTreeMap<u64, String>> {
+    crate::topology::linux::ncm_interfaces(apple::public_ncm_control)
+}
 
 const SUPPORTED: bool = cfg!(unix);
 
