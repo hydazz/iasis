@@ -259,6 +259,31 @@ impl PortDevices {
         self.debug_index().is_some()
     }
 
+    /// The serial of another Iasis hub wired to this port by its host port.
+    pub fn hub(&self) -> Option<u64> {
+        let management = self.management();
+        let device = self.devices.iter().find(|device| {
+            device.topology == management
+                && (device.vendor_id, device.product_id) == IASIS
+                && device.product.as_deref() == Some("Iasis")
+        })?;
+        crate::parse_serial(device.serial_number.as_deref()?).ok()
+    }
+
+    /// Where another hub's management interface would be: port 6 of its own USB 2 hub
+    /// function, which takes this port.
+    fn management(&self) -> Topology {
+        let mut management = self.usb2.clone();
+        management.port_chain.push(MANAGEMENT_PORT);
+        management
+    }
+
+    /// A device on the port's own connector rather than behind a hub on it.
+    fn direct(&self, device: &UsbDevice) -> bool {
+        device.topology == self.usb2
+            || matches!(&self.superspeed, Companion::Mapped { topology } if *topology == device.topology)
+    }
+
     fn debug_index(&self) -> Option<usize> {
         self.devices.iter().position(|device| {
             device.topology == self.usb2 && (device.vendor_id, device.product_id) == DEBUG_USB
@@ -266,10 +291,13 @@ impl PortDevices {
     }
 
     fn target_index(&self) -> Option<usize> {
-        let direct = |device: &UsbDevice| {
-            device.topology == self.usb2
-                || matches!(&self.superspeed, Companion::Mapped { topology } if *topology == device.topology)
-        };
+        let direct = |device: &UsbDevice| self.direct(device);
+        if self.hub().is_some() {
+            // The other hub's USB 3 function carries its link, or its USB 2 function without one.
+            return (0..self.devices.len())
+                .filter(|index| direct(&self.devices[*index]))
+                .max_by_key(|index| is_superspeed(self.devices[*index].speed));
+        }
         if let [device] = self.devices.as_slice() {
             return direct(device).then_some(0);
         }
@@ -501,6 +529,10 @@ fn hub_path(management: &Topology) -> Result<&[u8], Error> {
 const USB2_HUB: (u16, u16) = (0x0424, 0x4206);
 const SUPERSPEED_HUB: (u16, u16) = (0x0424, 0x7206);
 const DEBUG_USB: (u16, u16) = (restorekit::device::APPLE_VID, restorekit::device::KIS_PID);
+const IASIS: (u16, u16) = (
+    iasis_protocol::DEVELOPMENT_VID,
+    iasis_protocol::DEVELOPMENT_PID,
+);
 
 fn usb2_hub<'a>(topology: &Topology, devices: &'a [UsbDevice]) -> Option<&'a UsbDevice> {
     let mut present = devices
@@ -676,6 +708,15 @@ fn group_devices(
             (&a.topology.bus, &a.topology.port_chain)
                 .cmp(&(&b.topology.bus, &b.topology.port_chain))
         });
+        // Another hub lists what's attached to it. This port keeps the hub's own functions.
+        if port.hub().is_some() {
+            let devices = std::mem::take(&mut port.devices);
+            let management = port.management();
+            port.devices = devices
+                .into_iter()
+                .filter(|device| port.direct(device) || device.topology == management)
+                .collect();
+        }
     }
     Ok(Snapshot {
         unmapped: None,
@@ -950,6 +991,46 @@ mod tests {
         let other = place(vec![usb2, usb3, target], &host);
         assert_eq!(other.ports[0].superspeed, Companion::Ambiguous);
         assert!(other.ports[0].devices.is_empty());
+    }
+
+    #[test]
+    fn a_hub_on_a_port_keeps_its_own_functions() {
+        let management = location("00", &[1, 6]);
+        let iasis = |chain: &[u8]| UsbDevice {
+            vendor_id: IASIS.0,
+            product_id: IASIS.1,
+            product: Some("Iasis".into()),
+            serial_number: Some("a0e012192cdfdb67".into()),
+            ..device("00", chain, Speed::Full)
+        };
+        let ours = [
+            hub("00", &[1], Speed::High),
+            hub("00", &[2], Speed::SuperPlus),
+        ];
+        let theirs = [
+            hub("00", &[1, 5], Speed::High),
+            hub("00", &[2, 5], Speed::SuperPlus),
+        ];
+        let attached = [
+            device("00", &[2, 5, 3], Speed::SuperPlus),
+            device("00", &[1, 5, 1], Speed::Full),
+        ];
+        let place = |devices: Vec<UsbDevice>| {
+            group_devices(&management, devices, &root_companions())
+                .unwrap()
+                .ports[4]
+                .clone()
+        };
+
+        let port = place([&ours[..], &theirs, &attached, &[iasis(&[1, 5, 6])]].concat());
+        assert_eq!(port.hub(), Some(0xa0e0_1219_2cdf_db67));
+        assert_eq!(port.devices.len(), 3);
+        assert_eq!(port.target().unwrap().topology, location("00", &[2, 5]));
+
+        // An Iasis further down belongs to the hub on this port.
+        let port = place([&ours[..], &theirs, &attached, &[iasis(&[1, 5, 1, 6])]].concat());
+        assert_eq!(port.hub(), None);
+        assert_eq!(port.devices.len(), 5);
     }
 
     #[cfg(target_os = "macos")]

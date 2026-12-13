@@ -23,6 +23,8 @@ pub(crate) const IDENTIFYING_MS: u64 = 12_000;
 const APPLE_DEVICE: &str = "Apple Device";
 /// The name of a Mac that nothing names yet.
 const MAC: &str = "Mac";
+/// The name of a hub with no name of its own.
+const IASIS: &str = "Iasis";
 /// Debug actions a Mac lists. iPads list most of these too, but add others such as `0x030a`.
 const MAC_ACTIONS: [u16; 12] = [
     0x4606, 0x0606, 0x0206, 0x0301, 0x0306, 0x0106, 0x0109, 0x0105, 0x0303, 0x0803, 0x0809, 0x0103,
@@ -196,6 +198,13 @@ pub(crate) fn describe_devices(
         }
         row.advance_setup =
             setup_ready(slot, seen, live, host.models).then(|| StepKind::SETUP.into());
+        if let Some(serial) = snapshot.ports[port.index()].hub() {
+            // `entitle` names it after the hub's title.
+            row.kind = Some(DeviceKind::Iasis);
+            row.serial = Some(format!("{serial:016x}"));
+            row.device = Some(IASIS.into());
+            continue;
+        }
         unnamed[port.index()] = identify(row, ecid, live, slot.debug_actions, host);
     }
     unnamed
@@ -437,7 +446,8 @@ pub(crate) fn present(row: &mut PortView, port: &PortStatus, context: &Context, 
     row.kind = if row.status == api::PortStatus::Identifying {
         None
     } else {
-        kind(row.device.as_deref(), row.model.as_deref())
+        row.kind
+            .or_else(|| kind(row.device.as_deref(), row.model.as_deref()))
             .or_else(|| (row.occupied && mac).then_some(DeviceKind::Mac))
     };
 }
@@ -529,12 +539,13 @@ pub(crate) fn describe_job(
     Some(job)
 }
 
-/// Title each hub as clients show it. Hubs that share a name, ignoring case, add the end of
-/// their serial, or all of it when that isn't enough.
+/// Title each hub as clients show it, and name each port another hub is wired to after it.
+/// Hubs that share a name, ignoring case, add the end of their serial, or all of it when that
+/// isn't enough.
 pub(crate) fn entitle(hubs: &mut [HubView]) {
     let base = |hub: &HubView| {
         if hub.name.is_empty() {
-            "Iasis".to_owned()
+            IASIS.to_owned()
         } else {
             hub.name.clone()
         }
@@ -560,8 +571,18 @@ pub(crate) fn entitle(hubs: &mut [HubView]) {
             }
         })
         .collect();
-    for (hub, title) in hubs.iter_mut().zip(titles) {
-        hub.title = title;
+    for (hub, title) in hubs.iter_mut().zip(&titles) {
+        hub.title.clone_from(title);
+    }
+    let serials: Vec<_> = hubs.iter().map(|hub| hub.serial.clone()).collect();
+    for port in hubs.iter_mut().flat_map(|hub| &mut hub.ports) {
+        if port.kind == Some(DeviceKind::Iasis)
+            && let Some(index) = serials
+                .iter()
+                .position(|serial| port.serial.as_ref() == Some(serial))
+        {
+            port.device = Some(titles[index].clone());
+        }
     }
 }
 
@@ -1370,6 +1391,90 @@ pub(crate) mod tests {
                 "Cart"
             ]
         );
+    }
+
+    #[test]
+    fn a_hub_on_a_port_takes_its_title() {
+        use crate::dfu::tests::{snapshot, status};
+        use crate::images::Network;
+        use crate::topology::Speed;
+        let mut usb = snapshot();
+        let port = &mut usb.ports[4];
+        let function = |topology: &crate::Topology, (vendor_id, product_id), speed| Device {
+            topology: topology.clone(),
+            vendor_id,
+            product_id,
+            serial_number: None,
+            product: None,
+            speed,
+            apple: None,
+            attachment: Default::default(),
+            info: None,
+        };
+        let crate::topology::Companion::Mapped {
+            topology: superspeed,
+        } = &port.superspeed
+        else {
+            unreachable!()
+        };
+        let mut management = port.usb2.clone();
+        management.port_chain.push(6);
+        port.devices = vec![
+            function(&port.usb2, (0x0424, 0x4206), Speed::High),
+            function(superspeed, (0x0424, 0x7206), Speed::SuperPlus),
+            Device {
+                product: Some("Iasis".into()),
+                serial_number: Some("a0e012192cdfdb67".into()),
+                ..function(&management, (0x1209, 0x0001), Speed::Full)
+            },
+        ];
+        let mut status = status();
+        status.ports[4] = iasis_protocol::PortStatus {
+            debug_actions: DebugActions::default(),
+            link: Some(Link::Usb3),
+            observed: Some(observe(&usb, Port::ALL[4])),
+            ..status.ports[0]
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(
+            dir.path().join("cache"),
+            dir.path(),
+            Network::new().unwrap(),
+            Default::default(),
+        )
+        .unwrap();
+        let models = Models::open(dir.path().join("models.json"));
+        let host = Host {
+            store: &store,
+            models: &models,
+        };
+        let mut upstream = hub(1, &info(), &status);
+        let unnamed = describe_devices(&mut upstream, 1, &status, &usb, &host);
+        present(
+            &mut upstream.ports[4],
+            &status.ports[4],
+            &context(0),
+            unnamed[4],
+        );
+        let downstream = HubView {
+            name: "Display Hub".into(),
+            ..HubView::unreadable("a0e012192cdfdb67".into(), String::new())
+        };
+        let mut hubs = [upstream, downstream];
+        entitle(&mut hubs);
+
+        let row = &hubs[0].ports[4];
+        assert_eq!(row.status, S::Idle);
+        assert_eq!(
+            (row.device.as_deref(), row.kind, row.serial.as_deref()),
+            (
+                Some("Display Hub"),
+                Some(DeviceKind::Iasis),
+                Some("a0e012192cdfdb67")
+            )
+        );
+        assert_eq!((row.usb, row.link_mbps), (Some(Usb::Other), Some(10_000)));
+        assert!(!row.restore && !row.dfu && !row.reboot);
     }
 
     #[test]
