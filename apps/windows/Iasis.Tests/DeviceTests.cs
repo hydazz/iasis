@@ -285,7 +285,7 @@ public class DeviceTests
         Assert.Equal(
             ["Restored", "Set Up", "Restoring 42%", "Revive Outcome Unknown", "Erase Failed"],
             jobs.Select(job => job.Result()));
-        Assert.Equal(["Set Region Failed", null, null, null, null], jobs.Select(job => job.FollowUp()));
+        Assert.Equal(["Set Region Failed", null, null, "The device disconnected", null], jobs.Select(job => job.FollowUp()));
 
         jobs[1].Run.Steps.ForEach(step => step.State = StepState.Skipped);
         Assert.Equal("Already Complete", jobs[1].Result());

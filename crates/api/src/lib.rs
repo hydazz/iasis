@@ -259,8 +259,7 @@ pub enum Overall {
     Attention,
 }
 
-/// One operation retained by the running agent, including after its device disconnects. IDs
-/// aren't reused, but the agent forgets its jobs when it stops.
+/// One active or recent operation. Its ID survives agent restarts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JobRecord {
     pub id: u64,
@@ -295,7 +294,7 @@ pub enum Outcome {
     /// The first step succeeded, and a later one failed or was handed over to the device.
     Partial,
     Failed,
-    /// The device left before it reported a result.
+    /// The agent couldn't confirm the result before the device disconnected or the agent stopped.
     Unconfirmed,
 }
 

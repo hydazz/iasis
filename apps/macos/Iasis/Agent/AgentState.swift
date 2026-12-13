@@ -376,8 +376,7 @@ nonisolated struct AgentState: Codable, Equatable {
         case off, red, green, blue, amber, purple, white
     }
 
-    /// One job the running agent retains, including after its device disconnects. IDs aren't
-    /// reused, but the agent forgets its jobs when it stops.
+    /// One active or recent operation. Its ID survives agent restarts.
     struct RecordedJob: Codable, Equatable, Identifiable {
         var id: UInt64
         var kind: JobKind

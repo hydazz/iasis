@@ -26,7 +26,9 @@ iasis restore 1,2 --hub "Bench A" --shutdown-macs on
 
 `restore` identifies devices by ECID before asking to erase them, and shows the image and settings each will get. Identification can restart a device into DFU or recovery. Each confirmed ECID gets a job if it's still connected, even on a different port. Use `--yes` to skip the question.
 
-The CLI follows the jobs it starts until they finish. Press Control-C to stop following: the jobs keep running. `--detach` prints the job IDs and returns at once. Use `iasis jobs` to list active and recent jobs, including those started by an app or the hub button, and `iasis jobs 12 13 --watch` to follow some from another terminal. The agent keeps jobs only while it runs, so restarting it clears the list. It never reuses an ID.
+The CLI follows the jobs it starts until they finish. Press Control-C to stop following and leave the jobs running. `--detach` prints the job IDs and returns at once. Use `iasis jobs` to list active and recent jobs, including those started by an app or the hub button, and `iasis jobs 12 13 --watch` to follow them from another terminal.
+
+If the agent restarts, use the same job IDs to check the results. The agent marks the interrupted step as unconfirmed and skips any remaining steps. Check the device and the erase result before starting another restore.
 
 Installation and erase results are independent. A reported erase failure skips automatic setup.
 
@@ -84,7 +86,7 @@ The agent keeps about 8 MiB of recent history, plus up to 3 MiB from before and 
 | Linux   | `/var/lib/iasis`                            | `/var/cache/iasis`             |
 | Windows | `%ProgramData%\Iasis\state`                 | `%ProgramData%\Iasis\cache`    |
 
-The state folder holds settings, the supervision identity and diagnostic history. The cache holds IPSWs and per-job extraction files under `restores/`. Purging the Debian package deletes both directories. The Windows uninstaller keeps the state directory.
+The state folder holds settings, the supervision identity, recent operations under `jobs/` and diagnostic history. The cache holds IPSWs and per-job extraction files under `restores/`. Purging the Debian package deletes both directories. The Windows uninstaller keeps the state directory.
 
 ## Build
 
