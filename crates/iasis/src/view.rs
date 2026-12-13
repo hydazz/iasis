@@ -12,8 +12,9 @@ use iasis_protocol::{
 
 use crate::{
     dfu,
-    host::{PortJob, observe},
+    host::PortJob,
     identity::models::{DeviceModel, Models},
+    identity::observe,
     images::Store,
     topology::{self, Snapshot, UsbDevice as Device},
 };
@@ -646,18 +647,7 @@ pub(crate) fn diagnostics(serial: u64, status: Status, snapshot: &Snapshot) -> D
                     apple: None,
                 }))
                 .collect(),
-            assessment: {
-                let assessment = dfu::assess(serial, slot.port, &status, snapshot, None);
-                let actions = assessment.actions(
-                    &status.ports[slot.port.index()],
-                    crate::native::mux::missing_for,
-                );
-                // Host prerequisites are reported separately from hardware faults.
-                match actions.needs {
-                    Some(needs) => format!("{} {}", assessment.describe(), needs.reason),
-                    None => assessment.describe(),
-                }
-            },
+            assessment: dfu_assessment(serial, slot.port, &status, snapshot),
         })
         .collect();
     Diagnostics {
@@ -667,6 +657,18 @@ pub(crate) fn diagnostics(serial: u64, status: Status, snapshot: &Snapshot) -> D
         unmapped: snapshot.unmapped.clone(),
         ports,
     }
+}
+
+fn dfu_assessment(serial: u64, port: Port, status: &Status, snapshot: &Snapshot) -> Option<String> {
+    let assessment = dfu::assess(serial, port, status, snapshot, None);
+    if assessment.signal == dfu::Signal::DifferentDevice {
+        return None;
+    }
+    let actions = assessment.actions(&status.ports[port.index()], crate::native::mux::missing_for);
+    Some(match actions.needs {
+        Some(needs) => format!("{} {}", assessment.describe(), needs.reason),
+        None => assessment.describe(),
+    })
 }
 
 fn usb_device(device: &topology::UsbDevice) -> UsbDevice {
@@ -1378,6 +1380,7 @@ pub(crate) mod tests {
             assert_eq!(row.serial.as_deref(), Some("ABC123"));
             assert_eq!(row.kind, None);
         }
+        assert_eq!(diagnostics(1, status, &usb).ports[0].assessment, None);
     }
 
     #[test]

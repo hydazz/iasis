@@ -44,7 +44,6 @@ const MAX_WAIT: Duration = Duration::from_millis(8);
 const QUIET: Duration = Duration::from_secs(1);
 const QUIET_WAIT: Duration = Duration::from_millis(40);
 const BATCH: usize = 0xf000;
-const DEBUG_USB: (u16, u16) = (restorekit::device::APPLE_VID, restorekit::device::KIS_PID);
 
 /// A tunnelled USB device belongs to a single RSM session.
 pub(crate) struct Session {
@@ -136,7 +135,7 @@ impl Tunnels {
             let [debug] = slot.devices.as_slice() else {
                 continue;
             };
-            if debug.topology != slot.usb2 || (debug.vendor_id, debug.product_id) != DEBUG_USB {
+            if !slot.debug_usb() {
                 continue;
             }
             if let Some(info) = &debug.info {
@@ -189,18 +188,20 @@ impl Tunnels {
         for (key, handle) in self.tunnels.lock().unwrap().iter() {
             let slot = &mut snapshot.ports[handle.port.index()];
             if let Some(apple) = handle.state.identity.lock().unwrap().clone()
-                && let Some(debug) = slot.devices.iter_mut().find(|device| {
-                    (device.vendor_id, device.product_id) == DEBUG_USB && device.attachment == *key
-                })
+                && let Some(debug) = slot
+                    .devices
+                    .iter_mut()
+                    .find(|device| device.is_debug_usb() && device.attachment == *key)
             {
                 debug.apple = Some(apple);
             }
             let Some(session) = handle.state.session.lock().unwrap().clone() else {
                 continue;
             };
-            let carried = slot.devices.iter().any(|device| {
-                (device.vendor_id, device.product_id) == DEBUG_USB && device.attachment == *key
-            });
+            let carried = slot
+                .devices
+                .iter()
+                .any(|device| device.is_debug_usb() && device.attachment == *key);
             if carried
                 && !slot
                     .devices
