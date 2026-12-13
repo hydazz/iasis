@@ -85,4 +85,6 @@ To remove the battery, unplug J104 and separate the boards before passing the pl
 
 ## CAD
 
-Run `mise run //hardware/case:test` to check fit, cable access and button travel for both sizes. [Icon credits](src/iasis_case/icons/NOTICE).
+Run `mise run //hardware/case:test` to check fit, cable access and button travel for both sizes.
+
+See the credits for the [Adafruit OLED model](src/iasis_case/models/NOTICE) and [icons](src/iasis_case/icons/NOTICE).
