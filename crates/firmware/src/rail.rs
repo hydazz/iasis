@@ -67,7 +67,8 @@ pub struct Load {
     /// The port's own eFuse is limiting its current or blocking reverse current, so VBUS
     /// isn't the rail's voltage.
     pub limited: bool,
-    pub restoring: bool,
+    /// Shed this load last and defer retries while it is powered.
+    pub protected: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -151,7 +152,7 @@ impl HostRail {
         }
         let port = (0..5)
             .filter(|&port| loads[port].on)
-            .max_by_key(|&port| (!loads[port].restoring, self.on_since[port]))?;
+            .max_by_key(|&port| (!loads[port].protected, self.on_since[port]))?;
         let retrying = |place: &Place| matches!(place, Place::Retrying(_));
         self.retry_failed = self.places.iter().any(retrying) || (self.retry_failed && self.short());
         self.places[port] = Place::Waiting(now);
@@ -169,7 +170,7 @@ impl HostRail {
         let last = self.places.iter().filter_map(Place::at).max()?;
         let busy = limiting
             || self.low_since.is_some()
-            || loads.iter().any(|load| load.on && load.restoring);
+            || loads.iter().any(|load| load.on && load.protected);
         let wait = if self.retry_failed {
             SETTLE_MS
         } else {
@@ -337,7 +338,7 @@ mod tests {
         on: [bool; 5],
         absent: [bool; 5],
         limited: [bool; 5],
-        restoring: [bool; 5],
+        protected: [bool; 5],
         vbus: [u16; 5],
         /// When each port first faulted.
         faults: [Option<u64>; 5],
@@ -369,7 +370,7 @@ mod tests {
                 present: !self.absent[port],
                 vbus_mv: Some(vbus[port]),
                 limited: self.limited[port],
-                restoring: self.restoring[port],
+                protected: self.protected[port],
             });
             let change = self.rail.take(now, limiting, loads);
             if let Some(Change::Shed { port, .. }) = change {
@@ -650,9 +651,9 @@ mod tests {
     }
 
     #[test]
-    fn a_running_restore_outlasts_newer_ports() {
+    fn a_protected_load_is_shed_last() {
         let mut hub = Hub::started(&[0, 1, 2]);
-        hub.restoring = [false, true, true, false, false];
+        hub.protected = [false, true, true, false, false];
         let changes = hub.hold(1100, 1170, true, 4020);
         let ports: Vec<_> = changes.iter().map(|(_, change)| *change).collect();
         assert_eq!(ports, [0, 2, 1].map(|port| shed(port, 4020)));
@@ -732,15 +733,15 @@ mod tests {
         let mut hub = Hub::started(&[0, 1]);
         hub.hold(1100, 1125, true, 4020);
         assert!(hub.rail.waiting(1));
-        hub.restoring[0] = true;
+        hub.protected[0] = true;
         assert!(hub.hold(1125, 40_000, false, RAIL).is_empty());
-        hub.restoring[0] = false;
+        hub.protected[0] = false;
         assert!(hub.hold(40_000, 40_100, true, 4500).is_empty());
         assert!(hub.hold(40_100, 40_110, false, 4300).is_empty());
-        // Port 1 is in range, even though its fault pin is asserted. The host can still
-        // report a restore on port 2.
+        // Port 1 is in range despite its fault pin. Protection on an unpowered port
+        // cannot block a retry.
         hub.limited[0] = true;
-        hub.restoring[1] = true;
+        hub.protected[1] = true;
         assert_eq!(
             hub.hold(40_110, 40_111, false, RAIL),
             [(40_110, Change::Retry(1))]
@@ -752,7 +753,7 @@ mod tests {
         let mut hub = Hub::started(&[0, 1, 2, 3]);
         hub.hold(1100, 1170, true, 4020);
         assert!([1, 2, 3].iter().all(|&port| hub.rail.waiting(port)));
-        hub.restoring[0] = true;
+        hub.protected[0] = true;
         hub.rail.forget(1);
         assert!(!hub.rail.waiting(1));
 
