@@ -56,7 +56,8 @@ public sealed class Hub
     public FirmwareUpdate? Update { get; set; }
     public int? UpstreamMbps { get; set; }
     public Supply Supply { get; set; }
-    public string? RestorePowerWarning { get; set; }
+    /// Why attached devices go without power. Null while the hub powers them all.
+    public Shortage? Shortage { get; set; }
     public Pool? Pool { get; set; }
     public bool Host { get; set; }
     public bool Restores { get; set; }
@@ -328,6 +329,10 @@ public sealed record AppleUsb(AppleMode Mode, string? Model, string? Ecid);
 
 [JsonConverter(typeof(SnakeCaseEnum<Supply>))]
 public enum Supply { Brick, Host, Off }
+
+/// The hub, not each port, needs the power: none for any port, or the host limit reached.
+[JsonConverter(typeof(SnakeCaseEnum<Shortage>))]
+public enum Shortage { NoPower, Limit }
 
 [JsonConverter(typeof(SnakeCaseEnum<Usb>))]
 public enum Usb

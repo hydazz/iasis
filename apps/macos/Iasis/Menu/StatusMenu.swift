@@ -122,9 +122,9 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             let devices = live?.devices.filter(\.appearsInStatusMenu) ?? []
             if canChangeRows {
                 header.isHidden = live == nil
-                message.isHidden = live == nil || (live?.hub.notice == nil && live?.hub.update?.required != true && !devices.isEmpty)
+                message.isHidden = live == nil || (live?.hub.notice == nil && live?.hub.shortage == nil && live?.hub.update?.required != true && !devices.isEmpty)
             }
-            if let notice = live?.hub.notice {
+            if let notice = live?.hub.notice ?? live?.hub.shortage?.title {
                 message.isEnabled = false
                 message.title = notice
                 message.image = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: nil)

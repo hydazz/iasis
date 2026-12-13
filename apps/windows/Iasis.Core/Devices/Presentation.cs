@@ -150,6 +150,14 @@ public static class HubFacts
         : null;
 
     public static string Detail(this Hub hub) => $"IasisOS {hub.Firmware}, serial {hub.Serial}";
+
+    /// What the hub's header calls out: an access error, else a power shortage.
+    public static string? Message(this Hub hub) => hub.Notice ?? hub.Shortage switch
+    {
+        Shortage.NoPower => "Needs Power",
+        Shortage.Limit => "Power Limit Reached",
+        _ => null,
+    };
 }
 
 public static class UsbLinks

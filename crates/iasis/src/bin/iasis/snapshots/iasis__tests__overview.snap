@@ -1,6 +1,6 @@
 ---
 source: crates/iasis/src/bin/iasis/tests.rs
-expression: "status::view(&state, &screen(80))"
+expression: "status::view(&two_hubs(), &screen(80))"
 ---
 Bench A  80000000a515000f
   Power supply (79.5 of 90 W allocated) · upstream 10 Gb/s
@@ -13,11 +13,11 @@ Bench A  80000000a515000f
   5                                                       Off
 
 Bench B  a0000000a5150010
-  Host power
+  Host power, limit reached
 
   PORT  DEVICE                 LINK      POWER            STATUS
   1     Mac mini (2024)        480 Mb/s  PD 5 V 3 A       Waiting for image
   2     Mac Studio (2025)      480 Mb/s  PD 5 V 3 A       Restarting
   3     Mac Pro (2023)         480 Mb/s  PD 5 V 3 A       Entering DFU
   4     iMac (24-inch, 2024)   480 Mb/s  PD 5 V 3 A       DFU not confirmed
-  5     iPod touch (7th…       480 Mb/s  PD 5 V 3 A       Continue on the device
+  5     iPod touch (7th…       480 Mb/s  PD 5 V 3 A       Continue on device

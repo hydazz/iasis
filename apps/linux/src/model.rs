@@ -6,7 +6,7 @@ use iasis_api::{
     Confirmed, DeviceKind, DeviceMode, EraseVerdict, HubView, Image, JobKind, JobRecord, Offer,
     OperationRun, OperationStep, Outcome, Planned, Port, PortPower, PortStatus, PortView,
     PowerAgreement, Prerequisite, Progress, Release, Request, RestoreOptions, Selection,
-    SetupChoices, SharingPort, State, StepKind, StepState, Target, Usb, UsbLink,
+    SetupChoices, SharingPort, Shortage, State, StepKind, StepState, Target, Usb, UsbLink,
 };
 
 use crate::locales;
@@ -24,8 +24,9 @@ pub struct Device {
     pub hub: String,
     pub session: Option<u32>,
     pub port: PortView,
+    /// Present only while the agent shares with this device: a booted Apple device on USB,
+    /// with sharing on.
     pub sharing: Option<SharingPort>,
-    pub sharing_enabled: bool,
     pub needs: Option<Prerequisite>,
 }
 
@@ -116,16 +117,10 @@ impl Device {
                 alert: true,
                 ..Note::new(self.port.fault.as_deref().unwrap_or("Fault"))
             },
-            PortStatus::WaitingForImage => Note::with_detail(
-                "Waiting for Image",
-                "Installation starts when the image finishes downloading.",
-            ),
+            PortStatus::WaitingForImage => Note::new("Waiting for Image"),
             PortStatus::Restarting => Note::new("Restarting"),
             PortStatus::EnteringDfu => Note::new("Entering DFU"),
-            PortStatus::DfuUnconfirmed => Note::with_detail(
-                "DFU Not Confirmed",
-                "The host hasn't detected the device in DFU. Check the data cable and DFU port, or put the device in DFU manually.",
-            ),
+            PortStatus::DfuUnconfirmed => Note::new("DFU Not Confirmed"),
             PortStatus::ContinueOnDevice => Note {
                 detail: self.run().and_then(|run| {
                     run.steps
@@ -136,21 +131,9 @@ impl Device {
                 }),
                 ..Note::new("Continue on Device")
             },
-            PortStatus::WaitingForPower => Note::with_detail(
-                "Waiting for Power",
-                "Disconnect some devices or give the hub more power. If a supply is already connected, use one with a higher power rating.",
-            ),
-            PortStatus::NotDfuPort => Note::with_detail(
-                "Not the DFU Port",
-                "Connect the cable to the Mac's DFU port to enter DFU or restore.",
-            ),
-            PortStatus::WaitingForUsb => Note::new(match self.port.kind {
-                Some(kind) if kind.is_mac() => "Wake or Unlock the Mac",
-                Some(DeviceKind::IPhone | DeviceKind::IPad | DeviceKind::IPod) => {
-                    "Unlock to Identify Device"
-                }
-                _ => "Waiting for USB",
-            }),
+            PortStatus::WaitingForPower => Note::new("Waiting for Power"),
+            PortStatus::NotDfuPort => Note::new("Not the DFU Port"),
+            PortStatus::WaitingForUsb => Note::new("Unlock to Identify"),
             PortStatus::Off
             | PortStatus::Empty
             | PortStatus::Identifying
@@ -237,13 +220,6 @@ impl Note {
             alert: false,
         }
     }
-
-    fn with_detail(text: &str, detail: &str) -> Self {
-        Self {
-            detail: Some(detail.to_owned()),
-            ..Self::new(text)
-        }
-    }
 }
 
 /// The row's one mark for an operation.
@@ -300,10 +276,6 @@ pub fn hub_devices(state: &State) -> Vec<HubDevices> {
                             .find(|shared| shared.hub == hub.serial && shared.port == port.number)
                             .cloned()
                     }),
-                    sharing_enabled: state
-                        .sharing
-                        .as_ref()
-                        .is_some_and(|sharing| sharing.enabled),
                     needs: state
                         .missing
                         .iter()
@@ -442,16 +414,25 @@ impl DeviceActions {
     }
 }
 
-/// The hub power warnings to read before restoring or reviving the selection. Each names its
-/// hub when there's more than one.
+/// What a hub's header calls out: an access error, else a power shortage.
+pub fn hub_message(hub: &HubView) -> Option<&str> {
+    hub.notice.as_deref().or(match hub.shortage? {
+        Shortage::NoPower => Some("Needs Power"),
+        Shortage::Limit => Some("Power Limit Reached"),
+    })
+}
+
+/// The selected hubs that have reached their host power limit, warned before a restore or
+/// revive. Each names its hub when there's more than one.
 pub fn power_warnings(state: &State, restore: &[Selection]) -> Vec<(Option<String>, String)> {
     state
         .hubs
         .iter()
         .filter(|hub| restore.iter().any(|selection| selection.hub == hub.serial))
-        .filter_map(|hub| {
-            let warning = hub.restore_power_warning.clone()?;
-            Some(((state.hubs.len() > 1).then(|| hub.title.clone()), warning))
+        .filter(|hub| hub.shortage == Some(Shortage::Limit))
+        .map(|hub| {
+            let title = (state.hubs.len() > 1).then(|| hub.title.clone());
+            (title, "Power limit reached.".to_owned())
         })
         .collect()
 }
@@ -1051,7 +1032,7 @@ mod tests {
                 // Job 4 was a revive.
                 (text("Revive Outcome Unknown"), Mark::Unconfirmed),
                 (text("Overcurrent"), Mark::None),
-                (text("Unlock to Identify Device"), Mark::None),
+                (text("Unlock to Identify"), Mark::None),
                 (None, Mark::None),
                 (text("Waiting for Image"), Mark::Progress(None)),
                 (text("Restarting"), Mark::Progress(None)),
@@ -1090,11 +1071,9 @@ mod tests {
             ("Bench B".to_owned(), Some("tools.iasis-symbolic"))
         );
 
-        // A Mac that answers the hub but not USB may be asleep.
+        // Any device that answers the hub but not USB needs attention, whatever its kind.
         state.hubs[0].ports[3].kind = Some(DeviceKind::MacBook);
-        assert_eq!(devices(&state)[3].summary(), text("Wake or Unlock the Mac"));
-        state.hubs[0].ports[3].kind = None;
-        assert_eq!(devices(&state)[3].summary(), text("Waiting for USB"));
+        assert_eq!(devices(&state)[3].summary(), text("Unlock to Identify"));
         state.hubs[3].ports[1].mode = Some(DeviceMode::PortDfu);
         assert_eq!(devices(&state)[16].summary(), text("Port DFU"));
     }
@@ -1414,11 +1393,10 @@ mod tests {
     #[test]
     fn a_power_warning_names_its_hub_only_among_several() {
         let mut state = fixtures::state();
-        state.hubs[0].restore_power_warning = Some("Connect a power supply.".into());
+        state.hubs[0].shortage = Some(Shortage::Limit);
         let mut cart = state.hubs[0].clone();
         cart.serial = "80000000a515000f".into();
         cart.title = "Cart".into();
-        cart.restore_power_warning = Some("Use a larger power supply.".into());
         let mut spare = cart.clone();
         spare.serial = "spare".into();
         spare.title = "Spare".into();
@@ -1434,19 +1412,17 @@ mod tests {
                 &[selection("80000000a515000f"), selection("a0000000a5150010")]
             ),
             [
-                (
-                    Some("Repair Bench".into()),
-                    "Connect a power supply.".into()
-                ),
-                (Some("Cart".into()), "Use a larger power supply.".into()),
+                (Some("Repair Bench".into()), "Power limit reached.".into()),
+                (Some("Cart".into()), "Power limit reached.".into()),
             ]
         );
         state.hubs.truncate(1);
         assert_eq!(
             power_warnings(&state, &[selection("a0000000a5150010")]),
-            [(None, "Connect a power supply.".into())]
+            [(None, "Power limit reached.".into())]
         );
-        state.hubs[0].restore_power_warning = None;
+        // A hub with no power for any port has nothing for a restore to share.
+        state.hubs[0].shortage = Some(Shortage::NoPower);
         assert_eq!(power_warnings(&state, &[selection("a0000000a5150010")]), []);
     }
 
