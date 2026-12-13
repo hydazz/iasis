@@ -11,6 +11,21 @@ pub fn entry(report: &HostReport, index: usize, port: &PortStatus) -> Option<Por
         .filter(|entry| entry.generation == port.generation && port.orientation.is_some())
 }
 
+/// Requirements of the operation held on this attachment, including during USB restarts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PowerRequirements {
+    pub keep_host_feed: bool,
+    /// Preserve the voltage and offer list and prioritize the funded contract.
+    pub protect_contract: bool,
+}
+
+pub fn power_requirements(port: &PortStatus) -> PowerRequirements {
+    PowerRequirements {
+        keep_host_feed: port.operating(),
+        protect_contract: port.restoring(),
+    }
+}
+
 pub fn restore_feedback(
     previous: Option<RestoreStatus>,
     target: Option<u64>,
@@ -107,6 +122,30 @@ mod tests {
                 restore_remaining_secs: None,
             },
             ports: [None; 5],
+        }
+    }
+
+    #[test]
+    fn power_protection_follows_the_job_even_without_usb() {
+        let mut port = PortStatus::default();
+        for (phase, keep_host_feed, protect_contract) in [
+            (RestorePhase::Preparing, true, false),
+            (RestorePhase::Running, true, true),
+            (RestorePhase::Reported, false, false),
+            (RestorePhase::Failed, false, false),
+        ] {
+            port.restore = Some(RestoreStatus {
+                ecid: 42,
+                phase,
+                progress: 0,
+            });
+            assert_eq!(
+                power_requirements(&port),
+                PowerRequirements {
+                    keep_host_feed,
+                    protect_contract
+                }
+            );
         }
     }
 
