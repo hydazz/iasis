@@ -30,7 +30,7 @@ use crate::{
     host::Work,
     identity::{AppleDevice, AppleMode, Identity, IdentitySource},
     logging::hub_port,
-    topology::{self, Attachment, Snapshot, Speed, UsbDevice},
+    topology::{Attachment, Snapshot, Speed, UsbDevice},
     watch::Watch,
 };
 
@@ -307,8 +307,9 @@ impl Tunnel {
             return Ok(Ended::Other);
         }
         let bytes = controller.configuration()?;
-        let control = ConfigurationDescriptor::new(&bytes)
-            .and_then(|config| topology::public_ncm_control(device.product, &config));
+        let control = ConfigurationDescriptor::new(&bytes).and_then(|config| {
+            crate::sharing::apple::public_ncm_control(device.vendor, device.product, &config)
+        });
         if let Some(control) = control {
             controller.connect(&bytes, control)?;
         }
