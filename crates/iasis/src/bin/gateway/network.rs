@@ -12,22 +12,24 @@ pub(super) fn unicast(ip: Ipv4Addr) -> bool {
     first != 0 && first < 224 && !ip.is_loopback() && !ip.is_link_local()
 }
 
+/// This computer's own addresses. A gateway never serves them: a computer wired
+/// to its own hub would otherwise lease an address and route through itself.
+#[derive(Default)]
+pub(super) struct Local {
+    pub(super) macs: HashSet<MacAddr>,
+    pub(super) ips: HashSet<Ipv4Addr>,
+}
+
 pub(super) struct Gateway {
     dhcp: Server,
     router: Arc<L2Adapter>,
     gateway: Ipv4Addr,
     client: Ipv4Addr,
-    host_mac: MacAddr,
     peer: Option<MacAddr>,
 }
 
 impl Gateway {
-    pub(super) fn new(
-        network: Ipv4Addr,
-        dns: Ipv4Addr,
-        host_mac: MacAddr,
-        output: L2Handler,
-    ) -> io::Result<Self> {
+    pub(super) fn new(network: Ipv4Addr, dns: Ipv4Addr, output: L2Handler) -> io::Result<Self> {
         let [a, b, c, _] = network.octets();
         let gateway = Ipv4Addr::new(a, b, c, 2);
         let client = Ipv4Addr::new(a, b, c, 15);
@@ -49,25 +51,24 @@ impl Gateway {
             router,
             gateway,
             client,
-            host_mac,
             peer: None,
         })
     }
 
-    fn forward(&self, packet: &Packet, dst: Ipv4Addr, host: &HashSet<Ipv4Addr>) -> bool {
+    fn forward(&self, packet: &Packet, dst: Ipv4Addr, local: &Local) -> bool {
         packet.ipv4_src_addr() == Some(self.client)
             && unicast(dst)
-            && !host.contains(&dst)
+            && !local.ips.contains(&dst)
             && dst.octets()[..3] != self.gateway.octets()[..3]
     }
 
-    pub(super) fn receive(&mut self, frame: &Frame, host: &HashSet<Ipv4Addr>) -> io::Result<()> {
+    pub(super) fn receive(&mut self, frame: &Frame, local: &Local) -> io::Result<()> {
         let Some(from) = frame.src_mac() else {
             return Ok(());
         };
         if !from.is_unicast()
             || from == MacAddr::zero()
-            || from == self.host_mac
+            || local.macs.contains(&from)
             || from == self.router.hw_addr()
             || self.peer.is_some_and(|peer| peer != from)
         {
@@ -91,7 +92,7 @@ impl Gateway {
                         .is_some_and(|udp| udp.src_port() == 68 && udp.dst_port() == 67)
                 {
                     &self.dhcp
-                } else if self.forward(ip, dst, host) {
+                } else if self.forward(ip, dst, local) {
                     &*self.router
                 } else {
                     return Ok(());
@@ -117,6 +118,8 @@ mod tests {
     const NETWORK: Ipv4Addr = Ipv4Addr::new(10, 197, 1, 0);
     const DNS: Ipv4Addr = Ipv4Addr::new(192, 168, 8, 1);
     const HOST: MacAddr = MacAddr([2, 0, 0, 0, 0, 1]);
+    /// This computer's USB device interface when it is wired to one of its own hub's ports.
+    const OWN_DEVICE: MacAddr = MacAddr([2, 0, 0, 0, 0, 4]);
     const PEER: MacAddr = MacAddr([2, 0, 0, 0, 0, 2]);
 
     fn discover(from: MacAddr) -> Vec<u8> {
@@ -144,17 +147,19 @@ mod tests {
         let mut gateway = Gateway::new(
             NETWORK,
             DNS,
-            HOST,
             Arc::new(move |f| {
                 output.lock().unwrap().push(f.as_bytes().to_vec());
                 Ok(())
             }),
         )
         .unwrap();
-        let host = HashSet::new();
-        for from in [HOST, PEER, MacAddr([2, 0, 0, 0, 0, 3])] {
+        let local = Local {
+            macs: HashSet::from([HOST, OWN_DEVICE]),
+            ips: HashSet::new(),
+        };
+        for from in [HOST, OWN_DEVICE, PEER, MacAddr([2, 0, 0, 0, 0, 3])] {
             gateway
-                .receive(Frame::from_slice(&discover(from)), &host)
+                .receive(Frame::from_slice(&discover(from)), &local)
                 .unwrap();
         }
         let replies = captured.lock().unwrap();
@@ -164,6 +169,7 @@ mod tests {
         let ip = Packet::from_slice(frame.payload());
         let payload = ip.udp().unwrap().payload();
         assert_eq!(&payload[16..20], &gateway.client.octets());
+        assert_eq!(&payload[28..34], PEER.as_slice());
         let mut remaining = &payload[240..];
         let mut options = std::collections::BTreeMap::new();
         while remaining[0] != 255 {
@@ -179,13 +185,16 @@ mod tests {
 
     #[test]
     fn permits_lan_dns_and_mdm_while_isolating_host_and_client_addresses() {
-        let gateway = Gateway::new(NETWORK, DNS, HOST, Arc::new(|_| Ok(()))).unwrap();
+        let gateway = Gateway::new(NETWORK, DNS, Arc::new(|_| Ok(()))).unwrap();
         let host_ip = Ipv4Addr::new(192, 168, 8, 20);
         let broadcast = Ipv4Addr::new(192, 168, 8, 255);
-        let host = HashSet::from([host_ip, broadcast]);
+        let local = Local {
+            macs: HashSet::new(),
+            ips: HashSet::from([host_ip, broadcast]),
+        };
         let forward = |src, dst| {
             let ip = build_ipv4(src, dst, Protocol::TCP, 64, &[]);
-            gateway.forward(Packet::from_slice(&ip), dst, &host)
+            gateway.forward(Packet::from_slice(&ip), dst, &local)
         };
         assert!(forward(gateway.client, DNS));
         assert!(forward(gateway.client, Ipv4Addr::new(192, 168, 8, 80)));

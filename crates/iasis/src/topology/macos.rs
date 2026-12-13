@@ -6,13 +6,15 @@ use std::{
 
 use core_foundation::{
     base::{CFType, TCFType},
+    data::CFData,
     number::CFNumber,
     string::CFString,
 };
 use io_kit_sys::{
-    IOIteratorNext, IOObjectRelease, IORegistryEntryCreateCFProperty, IORegistryEntryGetPath,
-    IORegistryEntryIDMatching, IOServiceGetMatchingService, IOServiceGetMatchingServices,
-    IOServiceMatching, types::io_object_t,
+    IOIteratorNext, IOObjectRelease, IORegistryEntryCreateCFProperty,
+    IORegistryEntryGetParentEntry, IORegistryEntryGetPath, IORegistryEntryIDMatching,
+    IOServiceGetMatchingService, IOServiceGetMatchingServices, IOServiceMatching,
+    types::io_object_t,
 };
 
 use super::HostPort;
@@ -27,23 +29,6 @@ impl Drop for Object {
             IOObjectRelease(self.0);
         }
     }
-}
-
-pub(crate) fn host_serial() -> Option<&'static str> {
-    static SERIAL: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    SERIAL
-        .get_or_init(|| {
-            let platform = unsafe {
-                IOServiceGetMatchingService(
-                    0,
-                    IOServiceMatching(c"IOPlatformExpertDevice".as_ptr()),
-                )
-            };
-            (platform != 0)
-                .then(|| Object(platform))
-                .and_then(|entry| string_property(&entry, "IOPlatformSerialNumber"))
-        })
-        .as_deref()
 }
 
 pub(super) fn host(devices: &[nusb::DeviceInfo]) -> io::Result<super::Host> {
@@ -180,16 +165,13 @@ fn location_id(id: u32) -> Option<Topology> {
     })
 }
 
-pub fn ncm_interfaces() -> io::Result<BTreeMap<u64, String>> {
-    use io_kit_sys::{
-        IOObjectConformsTo, IORegistryEntryGetParentEntry, IORegistryEntryGetRegistryEntryID,
-    };
-    let parent = |object: &Object| {
-        let mut parent = 0;
-        (unsafe { IORegistryEntryGetParentEntry(object.0, c"IOService".as_ptr(), &mut parent) }
-            == 0)
-            .then(|| Object(parent))
-    };
+fn parent(object: &Object) -> Option<Object> {
+    let mut parent = 0;
+    (unsafe { IORegistryEntryGetParentEntry(object.0, c"IOService".as_ptr(), &mut parent) } == 0)
+        .then(|| Object(parent))
+}
+
+fn ethernet_interfaces() -> io::Result<Vec<Object>> {
     let mut iterator = 0;
     let result = unsafe {
         IOServiceGetMatchingServices(
@@ -202,13 +184,30 @@ pub fn ncm_interfaces() -> io::Result<BTreeMap<u64, String>> {
         return Err(failed("IOKit network enumeration", result));
     }
     let iterator = Object(iterator);
-    let mut candidates = Vec::new();
-    loop {
+    Ok(std::iter::from_fn(|| {
         let id = unsafe { IOIteratorNext(iterator.0) };
-        if id == 0 {
-            break;
-        }
-        let iface = Object(id);
+        (id != 0).then(|| Object(id))
+    })
+    .collect())
+}
+
+/// The hardware address of every Ethernet interface on this computer. `getifaddrs` reports
+/// each as 02:00:00:00:00:00 to ordinary processes; the controller's IOKit property holds
+/// the real one.
+pub fn link_addresses() -> io::Result<Vec<[u8; 6]>> {
+    Ok(ethernet_interfaces()?
+        .iter()
+        .filter_map(|iface| {
+            let address = property(&parent(iface)?, "IOMACAddress")?.downcast_into::<CFData>()?;
+            address.bytes().try_into().ok()
+        })
+        .collect())
+}
+
+pub fn ncm_interfaces() -> io::Result<BTreeMap<u64, String>> {
+    use io_kit_sys::{IOObjectConformsTo, IORegistryEntryGetRegistryEntryID};
+    let mut candidates = Vec::new();
+    for iface in ethernet_interfaces()? {
         let Some(name) = string_property(&iface, "BSD Name") else {
             continue;
         };
@@ -263,6 +262,13 @@ mod tests {
             unique_interfaces(&bindings.map(|(id, name)| (id, name.into()))),
             BTreeMap::from([(12, "en6".into())]),
         );
+    }
+
+    #[test]
+    fn reads_real_link_addresses() {
+        let addresses = link_addresses().unwrap();
+        assert!(!addresses.is_empty());
+        assert!(!addresses.contains(&[2, 0, 0, 0, 0, 0]));
     }
 
     #[test]

@@ -8,10 +8,8 @@ mod macos;
 pub(crate) mod windows;
 #[cfg(target_os = "linux")]
 pub use linux::{behind_hub, linux_usb_id, ncm_interfaces, public_ncm_control};
-#[cfg(all(test, target_os = "macos"))]
-pub(crate) use macos::host_serial;
 #[cfg(target_os = "macos")]
-pub use macos::ncm_interfaces;
+pub use macos::{link_addresses, ncm_interfaces};
 
 use std::fmt;
 
@@ -180,7 +178,6 @@ impl UsbDevice {
     pub(crate) fn sharing_id(&self) -> Option<u64> {
         if self.vendor_id != restorekit::device::APPLE_VID
             || self.apple.as_ref()?.mode != AppleMode::Booted
-            || self.is_host()
         {
             return None;
         }
@@ -202,23 +199,6 @@ impl UsbDevice {
         }
         let family = restorekit::device::kind(name);
         (family != "device").then_some(family)
-    }
-
-    /// A Mac wired back to its own hub enumerates its gadget like another Mac.
-    pub(crate) fn is_host(&self) -> bool {
-        #[cfg(target_os = "macos")]
-        {
-            restorekit::device::describe(self.vendor_id, self.product_id, "").mode
-                == restorekit::UsbMode::Booted
-                && self
-                    .serial_number
-                    .as_deref()
-                    .is_some_and(|serial| Some(serial) == macos::host_serial())
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            false
-        }
     }
 }
 

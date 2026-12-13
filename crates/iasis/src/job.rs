@@ -736,11 +736,6 @@ fn locate(
     snapshot: &Snapshot,
 ) -> Result<Option<TargetTracker>> {
     use crate::identity::SelectionError;
-    ensure!(
-        !snapshot.target(port).is_some_and(|device| device.is_host()),
-        "{}",
-        dfu::Signal::HostComputer.description()
-    );
     if expected.is_some_and(|ecid| snapshot.ecid_elsewhere(port, ecid)) {
         bail!("The selected device is no longer on port {}", port.number());
     }
