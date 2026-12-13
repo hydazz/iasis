@@ -39,7 +39,6 @@ pub enum Signal {
     Ambiguous,
     DifferentDevice,
     InterfaceUnavailable,
-    HostComputer,
 }
 
 impl Signal {
@@ -74,7 +73,6 @@ impl Signal {
             Self::Ambiguous => {
                 "Iasis can't identify a single device on this port. Check for a USB hub or duplicate device identities."
             }
-            Self::HostComputer => "This port is connected to the computer running Iasis.",
             Self::InterfaceUnavailable => {
                 "Windows detected the device. Its USB interface is unavailable. If this persists, check Windows Update for Apple USB drivers."
             }
@@ -190,7 +188,6 @@ impl Assessment {
         };
         let reboot = match self.signal {
             signal @ (Signal::Restoring
-            | Signal::HostComputer
             | Signal::Fault
             | Signal::Disabled
             | Signal::NoAttachment
@@ -387,9 +384,7 @@ pub fn assess(
     let usb_mode = apple.map(|a| a.mode);
     let ecid = apple.and_then(|a| a.ecid());
     let duplicates = ecid.is_some_and(|id| snapshot.ecid_elsewhere(port, id));
-    let signal = if single.is_some_and(UsbDevice::is_host) {
-        Signal::HostComputer
-    } else if (!devices.is_empty() && single.is_none()) || duplicates {
+    let signal = if (!devices.is_empty() && single.is_none()) || duplicates {
         Signal::Ambiguous
     } else if p.restoring() {
         // An interrupted job can leave an idle restore OS on USB indefinitely.
@@ -626,28 +621,6 @@ pub(crate) mod tests {
         seen.actions(port, |mode| (!supports(mode)).then(lacking))
             .restore
             .unwrap_or_default()
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn the_mac_running_the_agent_cannot_be_its_own_target() {
-        let Some(serial) = crate::topology::host_serial() else {
-            return;
-        };
-        let mut snapshot = snapshot();
-        let mut mac = apple(AppleMode::Booted, 0x1905, Some(42));
-        mac.serial_number = Some(serial.into());
-        snapshot.ports[0].devices.push(mac);
-        let status = status();
-        let seen = report(&status, &snapshot, None);
-        assert_eq!(seen.signal, Signal::HostComputer);
-        let actions = seen.actions(&status.ports[0], |_| None);
-        assert!(actions.dfu.is_err() && actions.reboot.is_err() && actions.restore.is_err());
-        snapshot.ports[0].devices[0].serial_number = Some(format!("{serial}-other"));
-        assert_ne!(
-            report(&status, &snapshot, None).signal,
-            Signal::HostComputer
-        );
     }
 
     #[test]
