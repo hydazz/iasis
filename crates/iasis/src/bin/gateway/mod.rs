@@ -1,3 +1,5 @@
+#[cfg(target_os = "linux")]
+mod apple;
 mod network;
 #[cfg(target_os = "linux")]
 #[path = "linux.rs"]
@@ -5,10 +7,10 @@ mod platform;
 #[cfg(target_os = "macos")]
 #[path = "macos.rs"]
 mod platform;
+#[cfg(target_os = "linux")]
+pub(super) use apple::prepare_usb;
 #[cfg(target_os = "macos")]
 pub(super) use platform::broker;
-#[cfg(target_os = "linux")]
-pub(super) use platform::prepare_usb;
 
 use std::{
     io::{self, Read, Write},
@@ -176,7 +178,7 @@ fn local_addresses(interface: Option<&str>) -> Result<Local> {
 
 fn verify_attachment(link: &str, id: u64) -> Result<()> {
     ensure!(
-        iasis::topology::ncm_interfaces()?
+        iasis::sharing::interfaces()?
             .get(&id)
             .is_some_and(|iface| iface == link),
         "USB network attachment changed"
