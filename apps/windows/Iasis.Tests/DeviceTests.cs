@@ -57,14 +57,15 @@ public class DeviceTests
     public void AFinishedPortNamesItsJobsOutcome()
     {
         var state = Fixtures.Example;
-        var port = state.Hubs[0].Ports[1];
+        var port = state.Hubs[0].Ports[0];
+        port.Mode = DeviceMode.Booted;
         Device Shown(ulong job, Outcome outcome)
         {
             var record = state.Jobs.First(record => record.Id == job);
             port.Job = job;
             port.Run = record.Run;
             port.Status = new PortStatus.Finished(record.Kind, outcome);
-            return state.Devices()[1];
+            return state.Devices()[0];
         }
         var partial = Shown(1, Outcome.Partial);
         Assert.Equal("Restored · Set Region Failed", partial.TraySubtitle);
