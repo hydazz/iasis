@@ -12,17 +12,24 @@ use crate::{
     progress, target, words,
 };
 
+fn available(client: &mut Client) -> Result<Images> {
+    let images = client.state()?.images;
+    if let Some(error) = images.error {
+        bail!(error);
+    }
+    Ok(images)
+}
+
 pub fn run(client: &mut Client, command: Option<ImagesCommand>) -> Result<()> {
     match command.unwrap_or(ImagesCommand::List { json: false }) {
         ImagesCommand::List { json } => {
-            let images = client.state()?.images;
             if json {
-                return output::json(&images);
+                return output::json(&client.state()?.images);
             }
-            print!("{}", list(&images, &Screen::current()));
+            print!("{}", list(&available(client)?, &Screen::current()));
         }
         ImagesCommand::Show { id, json } => {
-            let images = client.state()?.images;
+            let images = available(client)?;
             let image = target::image(&images.images, &id)?;
             if json {
                 return output::json(image);
@@ -38,7 +45,7 @@ pub fn run(client: &mut Client, command: Option<ImagesCommand>) -> Result<()> {
             if json {
                 return output::json(&releases);
             }
-            let images = client.state()?.images;
+            let images = available(client)?;
             print!("{}", releases_view(&releases, &images, &Screen::current()));
         }
         ImagesCommand::Download { model, build } => {
@@ -50,7 +57,7 @@ pub fn run(client: &mut Client, command: Option<ImagesCommand>) -> Result<()> {
         }
         ImagesCommand::Import { file } => import(client, &file)?,
         ImagesCommand::Remove { id } => {
-            let images = client.state()?.images;
+            let images = available(client)?;
             let image = target::image(&images.images, &id)?;
             client.request(&Request::Remove {
                 image: image.id.clone(),

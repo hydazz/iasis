@@ -872,6 +872,8 @@ impl OperationRun {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Images {
+    /// Why the agent cannot access the image store.
+    pub error: Option<String>,
     pub images: Vec<Image>,
     pub fetch: Option<Fetch>,
 }
