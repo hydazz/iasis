@@ -78,12 +78,38 @@ fn port_detail() {
 }
 
 #[test]
+fn status_retains_the_outcome_and_the_specific_reason() {
+    let state = state();
+    let hub = &state.hubs[0];
+    let keyboard = &hub.ports[1];
+    let details = |port| port::show(&state, hub, port, &screen(100));
+    assert!(!details(keyboard).contains("Revive"));
+    assert!(details(&hub.ports[4]).contains("Off · Overcurrent"));
+    let job = &state.jobs[0];
+    let mut restored = hub.ports[0].clone();
+    restored.status = iasis_api::PortStatus::Finished {
+        kind: job.kind,
+        outcome: job.outcome.unwrap(),
+    };
+    restored.run = Some(job.run.clone());
+    let text = details(&restored);
+    assert!(text.contains("Restored · Set region failed"));
+    assert!(text.contains("The device does not support the requested region"));
+    let hub = &state.hubs[1];
+    let prompt = port::show(&state, hub, &hub.ports[4], &screen(100));
+    assert!(prompt.contains("Continue on device"));
+    assert!(prompt.contains("Choose a Wi-Fi network on the device"));
+}
+
+#[test]
 fn a_fault_does_not_hide_the_job_or_its_internet_connection() {
     let mut state = state();
-    let port = &mut state.hubs[0].ports[0];
+    let hub = &mut state.hubs[0];
+    let port = &mut hub.ports[0];
     port.status = iasis_api::PortStatus::Fault;
     port.fault = Some("Overcurrent".into());
     let sharing = &mut state.sharing.as_mut().unwrap().ports[0];
+    sharing.hub.clone_from(&hub.serial);
     sharing.port = port.number;
     sharing.problem = None;
     let hub = &state.hubs[0];

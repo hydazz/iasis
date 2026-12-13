@@ -7,10 +7,10 @@ Bench A  80000000a515000f
 
   PORT  DEVICE                 LINK      POWER            STATUS
   1     iPad (10th…            480 Mb/s  PD 15 V 3 A      Restoring 42% — ~7 min
-  2     USB Keyboard           5 Gb/s    USB-C 5 V 1.5 A  Revive unconfirmed
+  2     USB Keyboard           5 Gb/s    USB-C 5 V 1.5 A
   3     MacBook Air (M1,…      USB                        Overcurrent
   4     iPhone 17 Pro          No USB    PD 9 V 3 A       Unlock to identify
-  5                                                       Off
+  5                                                       Off · Overcurrent
 
 Bench B  a0000000a5150010
   Host power, limit reached

@@ -96,9 +96,10 @@ impl Device {
         match self.port.status {
             PortStatus::Finished { kind, outcome } => {
                 let run = self.run()?;
-                Some(Note {
-                    detail: follow_up(outcome, run),
-                    ..Note::new(&outcome_title(kind, outcome, run))
+                let title = outcome_title(kind, outcome, run);
+                Some(match follow_up(outcome, run) {
+                    Some(step) => Note::new(&format!("{title} · {step}")),
+                    None => Note::new(&title),
                 })
             }
             PortStatus::Dfu | PortStatus::Recovery | PortStatus::Idle
@@ -113,6 +114,10 @@ impl Device {
     /// What the port needs, or is waiting for, before it can go on.
     pub fn attention(&self) -> Option<Note> {
         Some(match self.port.status {
+            PortStatus::Off => Note {
+                alert: true,
+                ..Note::new(self.port.fault.as_deref()?)
+            },
             PortStatus::Fault => Note {
                 alert: true,
                 ..Note::new(self.port.fault.as_deref().unwrap_or("Fault"))
@@ -134,8 +139,7 @@ impl Device {
             PortStatus::WaitingForPower => Note::new("Waiting for Power"),
             PortStatus::NotDfuPort => Note::new("Not the DFU Port"),
             PortStatus::WaitingForUsb => Note::new("Unlock to Identify"),
-            PortStatus::Off
-            | PortStatus::Empty
+            PortStatus::Empty
             | PortStatus::Identifying
             | PortStatus::Working { .. }
             | PortStatus::Finished { .. }
@@ -996,6 +1000,27 @@ mod tests {
 
     /// The contract's example holds a port in each status.
     #[test]
+    fn a_completed_restore_keeps_its_failed_setup_step_visible() {
+        let mut state = fixtures::contract();
+        let job = &state.jobs[0];
+        let port = &mut state.hubs[0].ports[1];
+        port.run = Some(job.run.clone());
+        port.status = PortStatus::Finished {
+            kind: job.kind,
+            outcome: job.outcome.unwrap(),
+        };
+        let list = devices(&state);
+        assert_eq!(
+            list[1].summary().as_deref(),
+            Some("Restored · Set Region Failed")
+        );
+        assert_eq!(
+            list[1].run().unwrap().steps[1].error.as_deref(),
+            Some("The device does not support the requested region")
+        );
+    }
+
+    #[test]
     fn a_row_says_what_the_agents_status_means() {
         let mut state = fixtures::contract();
         let text = |text: &str| Some(text.to_owned());
@@ -1007,11 +1032,10 @@ mod tests {
             shown,
             [
                 (text("Restoring 42%"), Mark::Progress(Some(0.42))),
-                // Job 4 was a revive.
-                (text("Revive Outcome Unknown"), Mark::Unconfirmed),
+                (None, Mark::None),
                 (text("Overcurrent"), Mark::None),
                 (text("Unlock to Identify"), Mark::None),
-                (None, Mark::None),
+                (text("Overcurrent"), Mark::None),
                 (text("Waiting for Image"), Mark::Progress(None)),
                 (text("Restarting"), Mark::Progress(None)),
                 (text("Entering DFU"), Mark::Progress(None)),
@@ -1032,6 +1056,7 @@ mod tests {
         );
         let list = devices(&state);
         assert!(list[2].note().is_some_and(|fault| fault.alert));
+        assert!(list[4].note().is_some_and(|fault| fault.alert));
         assert_eq!(
             list[9].note().and_then(|note| note.detail).as_deref(),
             Some("Choose a Wi-Fi network on the device")

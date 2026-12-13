@@ -62,8 +62,10 @@ public sealed record Device(
     /// What the row says after the name. An idle device names its Apple mode, unless it's booted.
     public Note? Note => Port.Status switch
     {
-        PortStatus.Off or PortStatus.Empty or PortStatus.Identifying or PortStatus.Working => null,
-        PortStatus.Finished(var kind, var outcome) => new Note(outcome.Title(kind, Run), outcome.FollowUp(Run)),
+        PortStatus.Empty or PortStatus.Identifying or PortStatus.Working => null,
+        PortStatus.Finished(var kind, var outcome) => new Note(outcome.FollowUp(Run) is { } step
+            ? $"{outcome.Title(kind, Run)} · {step}"
+            : outcome.Title(kind, Run)),
         PortStatus.Dfu or PortStatus.Recovery or PortStatus.Idle =>
             Attention ?? (Port.Mode == DeviceMode.Booted || State is not { } state ? null : new Note(state)),
         _ => Attention,
