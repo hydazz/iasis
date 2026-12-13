@@ -76,6 +76,10 @@ struct Device: Identifiable, Equatable {
     /// The words after the device's name: what the port is doing or needs, else the Apple mode.
     var note: Note? {
         switch port.status {
+        case .finished:
+            attention.map { result in
+                result.detail.map { Note("\(result.text) · \($0)") } ?? result
+            }
         case .dfu, .recovery, .idle:
             // A booted device needs nothing, so it says nothing.
             port.mode == .booted ? nil : state.map { Note($0) }
@@ -87,7 +91,9 @@ struct Device: Identifiable, Equatable {
     /// What the port is doing or needs. The inspector lists the Apple mode with the identity.
     var attention: Note? {
         switch port.status {
-        case .off, .empty, .identifying, .working, .dfu, .recovery, .idle:
+        case .off:
+            port.fault.map { Note($0, alert: true) }
+        case .empty, .identifying, .working, .dfu, .recovery, .idle:
             nil
         case .fault:
             Note(port.fault ?? "Fault", alert: true)

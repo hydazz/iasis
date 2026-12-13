@@ -581,21 +581,29 @@ pub(crate) fn entitle(hubs: &mut [HubView]) {
     }
 }
 
-/// A fault, shortage or hub notice takes precedence over activity.
+/// Only current attachments contribute outcomes. History outlives the device that ran a job.
 pub(crate) fn overall(hubs: &[HubView], updating: &[String], images: &api::Images) -> api::Overall {
+    use api::PortStatus as S;
+
     let ports = || hubs.iter().flat_map(|hub| &hub.ports);
     if hubs.is_empty() && updating.is_empty() {
         api::Overall::Offline
     } else if hubs
         .iter()
         .any(|hub| hub.notice.is_some() || hub.shortage.is_some())
-        || ports().any(|port| port.fault.is_some())
+        || ports().any(|port| {
+            port.fault.is_some()
+                || match port.status {
+                    S::Fault | S::DfuUnconfirmed | S::ContinueOnDevice => true,
+                    S::Finished { outcome, .. } => outcome != api::Outcome::Succeeded,
+                    _ => false,
+                }
+        })
     {
         api::Overall::Attention
     } else if !updating.is_empty()
         || images.fetch.is_some()
         || ports().any(|port| {
-            use api::PortStatus as S;
             matches!(
                 port.status,
                 S::Working { .. } | S::WaitingForImage | S::Restarting | S::EnteringDfu
@@ -1559,6 +1567,28 @@ pub(crate) mod tests {
         hubs[0].ports[1].fault = Some("Port fault".into());
         assert_eq!(overall(&hubs, &[], &images), Overall::Attention);
         hubs[0].ports[1].fault = None;
+        for status in [S::ContinueOnDevice, S::DfuUnconfirmed] {
+            hubs[0].ports[1].status = status;
+            assert_eq!(overall(&hubs, &[], &images), Overall::Attention);
+        }
+        for outcome in [
+            api::Outcome::Failed,
+            api::Outcome::Partial,
+            api::Outcome::Unconfirmed,
+        ] {
+            hubs[0].ports[1].status = S::Finished {
+                kind: JobKind::Restore,
+                outcome,
+            };
+            assert_eq!(overall(&hubs, &[], &images), Overall::Attention);
+        }
+        hubs[0].ports[1].status = S::Finished {
+            kind: JobKind::Restore,
+            outcome: api::Outcome::Succeeded,
+        };
+        assert_eq!(overall(&hubs, &[], &images), Overall::Busy);
+        hubs[0].ports[0].status = S::Idle;
+        assert_eq!(overall(&hubs, &[], &images), Overall::Ready);
         hubs[0].notice = Some("The hub declined the restore request".into());
         assert_eq!(overall(&hubs, &[], &images), Overall::Attention);
     }

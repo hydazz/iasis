@@ -125,10 +125,10 @@ struct DeviceTests {
         let devices = try Fixtures.contractState.devices
         let expected: [(String, String?, Mark)] = [
             ("iPad (10th generation)", nil, .progress(0.42)),
-            ("USB Keyboard", "Revive Outcome Unknown", .unconfirmed),
+            ("USB Keyboard", nil, .none),
             ("MacBook Air (M1, 2020)", "Overcurrent", .none),
             ("iPhone 17 Pro", "Unlock to Identify", .none),
-            ("Off", nil, .none),
+            ("Off", "Overcurrent", .none),
             ("Mac mini (2024)", "Waiting for Image", .progress(nil)),
             ("Mac Studio (2025)", "Restarting", .progress(nil)),
             ("Mac Pro (2023)", "Entering DFU", .progress(nil)),
@@ -150,7 +150,8 @@ struct DeviceTests {
             #expect((device.name, device.note?.text, device.mark) == row)
         }
         #expect(devices[0].activity == "Restoring 42%")
-        #expect(devices[1].activity == "Revive Outcome Unknown")
+        #expect(devices[1].run == nil)
+        #expect(devices[4].attention?.alert == true)
         #expect(devices[2].note?.alert == true)
         #expect(devices[9].note?.detail == "Choose a Wi-Fi network on the device")
         #expect(devices[16].attention == nil)
@@ -160,6 +161,16 @@ struct DeviceTests {
         #expect(devices[13].state == nil)
         #expect(devices[16].usb == "USB 2 (480 Mb/s) · Debug USB")
         #expect(devices[17].usb == "USB 2 (480 Mb/s)")
+    }
+
+    @Test func restoredDeviceStillShowsFailedSetup() throws {
+        var state = try Fixtures.contractState
+        let job = state.jobs[0]
+        state.hubs[0].ports[1].run = job.run
+        state.hubs[0].ports[1].status = .finished(job.kind, try #require(job.outcome))
+        let device = state.devices[1]
+        #expect(device.menuSubtitle == "Restored · Set Region Failed")
+        #expect(device.run?.steps[1].error == "The device does not support the requested region")
     }
 
     @Test func aPortShowsItsOperationInOneMark() throws {

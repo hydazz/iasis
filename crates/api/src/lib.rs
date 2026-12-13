@@ -255,7 +255,7 @@ pub enum Overall {
     Ready,
     /// A job or image download is under way.
     Busy,
-    /// A hub notice, port fault or failed job needs attention.
+    /// A hub, port or current operation needs attention, including a handoff to the user.
     Attention,
 }
 
