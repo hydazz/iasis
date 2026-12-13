@@ -139,7 +139,7 @@ impl PortSlot {
             self.leaves = Some(now + RESULT);
         }
         if let Some(Restart { ecid, until, .. }) = self.restart {
-            let seen = crate::host::observe(snapshot, port);
+            let seen = crate::identity::observe(snapshot, port);
             let live_ecid = seen.identity(None);
             // Only another identity ends the hold. A restarting Mac can briefly show other USB
             // functions on its connector, such as its Debug USB interface.
@@ -887,7 +887,7 @@ fn enter(
         if let Some(link) = hub.link()
             && let Ok((status, mut snapshot)) = link.observe()
         {
-            if crate::host::observe(&snapshot, port)
+            if crate::identity::observe(&snapshot, port)
                 .identity(None)
                 .is_none()
             {

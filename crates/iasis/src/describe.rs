@@ -111,7 +111,9 @@ pub fn hub(out: &mut String, view: &HubView, diagnostics: &Diagnostics) -> fmt::
         for device in &usb.devices {
             writeln!(out, "    USB device {}", usb_device(device))?;
         }
-        writeln!(out, "    host: {}", usb.assessment)?;
+        if let Some(assessment) = &usb.assessment {
+            writeln!(out, "    host: {assessment}")?;
+        }
     }
     Ok(())
 }
