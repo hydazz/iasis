@@ -23,21 +23,18 @@ struct ActivityView: View {
                     TableColumn("Device") { job in
                         Label(job.device ?? "Apple Device", systemImage: job.deviceKind.map(DeviceSymbol.kind) ?? DeviceSymbol.unknown)
                     }
-                    .width(min: 170, ideal: 235)
+                    .width(min: 170, ideal: 210)
                     TableColumn("Serial Number") { job in Text(job.serial ?? "—") }
                         .width(min: 94, ideal: 115)
                     TableColumn("Port") { job in Text(String(job.port)) }
                         .width(36)
                     TableColumn("Result") { job in
                         let result = job.result
-                        VStack(alignment: .leading) {
-                            Text(result.text)
-                            if let detail = result.detail {
-                                Text(detail).font(.callout).foregroundStyle(.secondary)
-                            }
-                        }
+                        Text(result.text)
+                            .lineLimit(1)
+                            .help(result.detail ?? result.text)
                     }
-                    .width(min: 122, ideal: 165)
+                    .width(min: 122, ideal: 190)
                 }
                 .contextMenu(forSelectionType: UInt64.self) { ids in
                     if let serial = jobs.first(where: { ids.contains($0.id) })?.serial {
@@ -82,7 +79,8 @@ struct ActivityView: View {
 extension AgentState.RecordedJob {
     var result: Note {
         if let outcome {
-            return kind.result(outcome, run: run)
+            let result = kind.result(outcome, run: run)
+            return Note(result.summary, detail: run.steps.lazy.compactMap(\.error).first)
         }
         let step = run.steps.first { $0.state == .active || $0.state == .pending }
         return Note(step.map { $0.prompt ?? $0.kind.working(percent: $0.progress.map { Int($0.percent) }) } ?? "In Progress")

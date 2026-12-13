@@ -634,6 +634,7 @@ fn follow_records(
                     EraseVerdict::Unconfirmed => log::info!("{ecid:016x}: {erase}"),
                 }
                 state.erase = Some(erase);
+                changes.changed();
                 continue;
             }
             Record::Finished | Record::Failed { .. } => {

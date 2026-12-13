@@ -10,7 +10,7 @@ using Windows.ApplicationModel.DataTransfer;
 
 namespace Iasis;
 
-/// The operations the running agent remembers, newest first.
+/// Active and recent operations, newest first.
 public sealed partial class ActivityWindow : Window
 {
     private static readonly GridLength[] Columns =
@@ -235,6 +235,7 @@ public sealed partial class JobRow : Grid
         result.Text = job.Result();
         var detail = job.FollowUp();
         followUp.Text = detail ?? "";
+        ToolTipService.SetToolTip(followUp, detail);
         Make.Collapse(followUp, detail is null);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(this, $"{name}, port {job.Port}, {result.Text}");
     }

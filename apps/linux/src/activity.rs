@@ -313,6 +313,7 @@ impl Activity {
             row.follow_up
                 .set_label(follow_up.as_deref().unwrap_or_default());
             row.follow_up.set_visible(follow_up.is_some());
+            row.follow_up.set_tooltip_text(follow_up.as_deref());
         }
         drop(jobs);
         let hub_titles: Vec<(String, String)> = state
