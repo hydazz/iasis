@@ -165,6 +165,8 @@ def refresh_meshes():
         "Web substrate": substrate,
         "Web components": ply("parts", slots=1),
         "Web display PCB": stl("display-pcb"),
+        "Web display components": stl("display-components"),
+        "Web display flex": stl("display-flex"),
     }
     for name, mesh in meshes.items():
         mesh.name = name
