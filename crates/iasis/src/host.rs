@@ -2179,7 +2179,11 @@ mod tests {
     }
 
     #[test]
-    fn a_reconnected_host_keeps_reporting_the_job_on_its_attachment() {
+    fn a_session_timeout_keeps_power_protected_until_the_new_host_reconciles_the_attachment() {
+        use iasis_firmware::host_session::{Session, power_requirements};
+        use iasis_protocol::HOST_SESSION_MS;
+
+        let session = Session::default();
         let mut status = attached([Some(7), None, None, None, None]);
         let port = &mut status.ports[0];
         let running = RestoreStatus {
@@ -2187,7 +2191,6 @@ mod tests {
             phase: RestorePhase::Running,
             progress: 40,
         };
-        port.restore = Some(running);
         let mut jobs = [const { None }; PORT_COUNT];
         jobs[0] = Some(PortJob {
             generation: 7,
@@ -2210,17 +2213,38 @@ mod tests {
             },
             ports: compose(seen, Default::default(), jobs),
         };
-        let apply = |port: &mut PortStatus, report: HostReport| {
-            if let Some(entry) = iasis_firmware::host_session::entry(&report, 0, port) {
-                port.restore = iasis_firmware::host_session::restore_feedback(
-                    port.restore,
-                    entry.observed.identity(Some(42)),
-                    entry,
-                );
+        let apply = |port: &mut PortStatus, report: HostReport, now| {
+            let entry = session
+                .active(now)
+                .filter(|host| *host == report.session)
+                .and_then(|_| iasis_firmware::host_session::entry(&report, 0, port));
+            port.observed = entry.map(|entry| entry.observed);
+            if let Some(entry) = entry {
+                port.ecid = entry.observed.identity(port.ecid);
+                port.restore =
+                    iasis_firmware::host_session::restore_feedback(port.restore, port.ecid, entry);
             }
         };
-        apply(port, report(&seen, &jobs));
-        assert!(port.operating(), "the attachment is unchanged");
+        let mut first = report(&seen, &jobs);
+        first.session.id = 1;
+        assert!(session.report(first.session, 0));
+        apply(port, first, 0);
+        assert!(port.live_restore());
+        assert_eq!(port.restore, Some(running));
+
+        let after_timeout = HOST_SESSION_MS + 1;
+        assert_eq!(session.active(after_timeout), None);
+        assert!(!session.report(first.session, after_timeout));
+        apply(port, first, after_timeout);
+        assert!(!port.live_restore());
+        let held = power_requirements(port);
+        assert!(held.keep_host_feed && held.protect_contract);
+
+        let resumed = report(&seen, &jobs);
+        assert!(session.report(resumed.session, after_timeout));
+        apply(port, resumed, after_timeout);
+        assert!(port.live_restore());
+        assert_eq!(power_requirements(port), held);
         seen[0] = Some((
             7,
             Observed {
@@ -2228,8 +2252,23 @@ mod tests {
                 ecid: Some(42),
             },
         ));
-        apply(port, report(&seen, &jobs));
+        apply(port, report(&seen, &jobs), after_timeout);
         assert_eq!(port.restore, Some(running));
+
+        // A replacement can appear behind the same active cable.
+        seen[0] = Some((
+            7,
+            Observed {
+                usb: Usb::Apple(AppleMode::Booted),
+                ecid: Some(43),
+            },
+        ));
+        apply(port, report(&seen, &jobs), after_timeout);
+        assert_eq!(port.ecid, Some(43));
+        assert_eq!(power_requirements(port), Default::default());
+        assert_eq!(port.restore, None);
+
+        port.restore = Some(running);
         seen[0] = Some((
             7,
             Observed {
@@ -2237,7 +2276,7 @@ mod tests {
                 ecid: None,
             },
         ));
-        apply(port, report(&seen, &jobs));
+        apply(port, report(&seen, &jobs), after_timeout);
         assert!(
             port.restore.is_none(),
             "an observed replacement releases the hold"
@@ -2245,7 +2284,7 @@ mod tests {
         port.restore = Some(running);
         jobs[0] = None;
         seen[0] = Some((7, absent));
-        apply(port, report(&seen, &jobs));
+        apply(port, report(&seen, &jobs), after_timeout);
         assert!(!port.operating());
     }
 
