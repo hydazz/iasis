@@ -414,10 +414,10 @@ fn missing_identities(
         .fold(0, |mask, p| mask | (1 << p.index()))
 }
 
-fn restore_targets(status: &iasis_protocol::Status, selected: &[Target]) -> Result<Vec<Target>> {
+fn revive_targets(status: &iasis_protocol::Status, selected: &[Target]) -> Result<Vec<Target>> {
     for target in selected {
         ensure!(
-            status.gesture_mask(iasis_protocol::Gesture::Restore) & (1 << target.port.index()) != 0,
+            status.restore_mask() & (1 << target.port.index()) != 0,
             "There's no device ready to restore on port {}",
             target.port.number()
         );
@@ -1032,7 +1032,7 @@ impl Agent {
             let status = link
                 .status()
                 .context("The agent is waiting for the hub's status")?;
-            checked.push((hub, restore_targets(&status, &selection.targets)?));
+            checked.push((hub, revive_targets(&status, &selection.targets)?));
         }
         let updating = self.updating.lock().unwrap();
         self.start_jobs(
@@ -2587,22 +2587,22 @@ mod tests {
         let wire = r#"{"port":1,"generation":7,"ecid":"000000000000002a"}"#;
         let selected: Target = serde_json::from_str(wire).unwrap();
         assert_eq!(serde_json::to_string(&selected).unwrap(), wire);
-        assert!(restore_targets(&status, &[selected]).is_ok());
+        assert!(revive_targets(&status, &[selected]).is_ok());
         status.ports[0].ecid = Some(43);
-        assert!(restore_targets(&status, &[selected]).is_err());
+        assert!(revive_targets(&status, &[selected]).is_err());
         // A client can select a restarting device before the new generation learns its ECID.
         status.ports[0].ecid = None;
-        assert!(restore_targets(&status, &[selected]).is_ok());
+        assert!(revive_targets(&status, &[selected]).is_ok());
         status.ports[0].generation = 8;
-        assert!(restore_targets(&status, &[selected]).is_err());
+        assert!(revive_targets(&status, &[selected]).is_err());
         status.ports[0].generation = 7;
         let unidentified = Target {
             ecid: None,
             ..selected
         };
-        assert!(restore_targets(&status, &[unidentified]).is_ok());
+        assert!(revive_targets(&status, &[unidentified]).is_ok());
         status.ports[0].generation = 8;
-        assert!(restore_targets(&status, &[unidentified]).is_err());
+        assert!(revive_targets(&status, &[unidentified]).is_err());
         for bad in [
             "0",
             "fffffffffffffffff",
