@@ -44,6 +44,7 @@ public class DeviceTests
         Assert.Equal(expected, rows);
         var devices = Fixtures.Example.Devices();
         Assert.True(devices[2].Note!.Alert);
+        Assert.Equal(devices[5].Serial, devices[19].Port.DownstreamHub);
         Assert.Equal("Choose a Wi-Fi network on the device", devices[9].Note!.Detail);
         Assert.Equal([false, false, true], new[] { 4, 10, 13 }.Select(index => devices[index].IsPresent));
         // A device on Debug USB alone is unknown until the agent identifies it.

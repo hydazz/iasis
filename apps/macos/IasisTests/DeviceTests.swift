@@ -156,6 +156,7 @@ struct DeviceTests {
         #expect(devices[9].note?.detail == "Choose a Wi-Fi network on the device")
         #expect(devices[16].attention == nil)
         #expect(devices[19].symbol == DeviceSymbol.iasis)
+        #expect(devices[19].port.downstreamHub == devices[5].serial)
         #expect([4, 10, 13].map { devices[$0].symbol } == [nil, nil, DeviceSymbol.unknown])
         // A device on Debug USB alone is unknown until the agent identifies it.
         #expect(devices[13].state == nil)

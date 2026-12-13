@@ -72,6 +72,7 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
                     status: api::PortStatus::Empty,
                     device: None,
                     kind: None,
+                    downstream_hub: None,
                     model: None,
                     serial: None,
                     system: None,
@@ -192,28 +193,40 @@ pub(crate) fn describe_devices(
         if agreed {
             row.needs = actions.needs.map(|prerequisite| prerequisite.id);
         }
-        let live = snapshot.target(port).filter(|_| agreed);
+        let connector = &snapshot.ports[port.index()];
+        let live = connector.target().filter(|_| agreed);
+        let hub = if agreed && !row.debug_usb {
+            connector.direct_hub()
+        } else {
+            None
+        };
+        let attached = live.or(hub);
         if row.link.is_none() && agreed && seen.usb != iasis_protocol::Usb::Absent {
             use crate::topology::Speed;
-            row.link = Some(match live.map(|device| device.speed) {
+            row.link = Some(match attached.map(|device| device.speed) {
                 Some(Speed::Low | Speed::Full | Speed::High) => UsbLink::Usb2,
                 Some(Speed::Super | Speed::SuperPlus) => UsbLink::Usb3,
                 _ => UsbLink::Usb,
             });
         }
         // The hub reports only the USB generation. The host knows the rate.
-        if let (Some(link), Some(device)) = (row.link, live)
+        if let (Some(link), Some(device)) = (row.link, attached)
             && (link == UsbLink::Usb3) == crate::topology::is_superspeed(device.speed)
         {
             row.link_mbps = crate::topology::mbps(device.speed);
         }
         row.advance_setup =
             setup_ready(slot, seen, live, host.models).then(|| StepKind::SETUP.into());
-        if let Some(serial) = snapshot.ports[port.index()].hub() {
-            // `entitle` names it after the hub's title.
+        if let Some(child) = connector.hub().filter(|&id| id != serial) {
+            row.downstream_hub = Some(format!("{child:016x}"));
+            row.serial.clone_from(&row.downstream_hub);
             row.kind = Some(DeviceKind::Iasis);
-            row.serial = Some(format!("{serial:016x}"));
             row.device = Some(IASIS.into());
+            continue;
+        }
+        if let Some(hub) = hub {
+            row.device = Some(hub.product_name().unwrap_or("USB Hub").into());
+            row.serial = hub.hardware_serial().map(str::to_owned);
             continue;
         }
         unnamed[port.index()] = identify(row, ecid, live, slot.debug_actions, host);
@@ -571,10 +584,8 @@ pub(crate) fn entitle(hubs: &mut [HubView]) {
     }
     let serials: Vec<_> = hubs.iter().map(|hub| hub.serial.clone()).collect();
     for port in hubs.iter_mut().flat_map(|hub| &mut hub.ports) {
-        if port.kind == Some(DeviceKind::Iasis)
-            && let Some(index) = serials
-                .iter()
-                .position(|serial| port.serial.as_ref() == Some(serial))
+        if let Some(child) = &port.downstream_hub
+            && let Some(index) = serials.iter().position(|serial| serial == child)
         {
             port.device = Some(titles[index].clone());
         }
@@ -1381,6 +1392,7 @@ pub(crate) mod tests {
             models: &Models::default(),
         };
         for name in [
+            "Iasis",
             "MacroPad",
             "MacBook Stand",
             "iPhone Cable",
@@ -1393,9 +1405,47 @@ pub(crate) mod tests {
             present(row, &status.ports[0], &context(IDENTIFYING_MS), unnamed[0]);
             assert_eq!(row.device.as_deref(), Some(name));
             assert_eq!(row.serial.as_deref(), Some("ABC123"));
+            assert_eq!(row.downstream_hub, None);
             assert_eq!(row.kind, None);
         }
         assert_eq!(diagnostics(1, status, &usb).ports[0].assessment, None);
+    }
+
+    #[test]
+    fn a_mixed_hub_shows_its_own_identity_without_selecting_a_child() {
+        use crate::dfu::tests::{apple, snapshot, status};
+        let mut usb = snapshot();
+        let mut adapter = apple(AppleMode::Booted, 0x1234, None);
+        adapter.vendor_id = 0x1234;
+        adapter.apple = None;
+        adapter.product = Some("Desk Hub".into());
+        adapter.serial_number = Some("HUB42".into());
+        let mut keyboard = adapter.clone();
+        keyboard.topology.port_chain.push(1);
+        keyboard.product = Some("USB Keyboard".into());
+        let mut ipad = apple(AppleMode::Dfu, 0x1227, Some(42));
+        ipad.topology.port_chain.push(2);
+        usb.ports[0].devices = vec![adapter, keyboard, ipad];
+
+        let mut status = status();
+        let seen = observe(&usb, Port::ALL[0]);
+        assert_eq!(seen.usb, iasis_protocol::Usb::Ambiguous);
+        assert!(usb.target(Port::ALL[0]).is_none());
+        status.ports[0].observed = Some(seen);
+        let host = Host {
+            store: None,
+            models: &Models::default(),
+        };
+        let mut view = hub(1, &info(), &status);
+        describe_devices(&mut view, 1, &status, &usb, &host);
+        let row = &view.ports[0];
+        assert_eq!(row.device.as_deref(), Some("Desk Hub"));
+        assert_eq!(row.serial.as_deref(), Some("HUB42"));
+        assert_eq!(row.link_mbps, Some(480));
+        assert_eq!(row.downstream_hub, None);
+        assert_eq!((row.kind, row.ecid.as_ref()), (None, None));
+        assert!(!row.restore && !row.dfu && !row.reboot && row.advance_setup.is_none());
+        assert_eq!(diagnostics(1, status, &usb).ports[0].devices.len(), 3);
     }
 
     #[test]
@@ -1466,7 +1516,6 @@ pub(crate) mod tests {
     #[test]
     fn a_hub_on_a_port_takes_its_title() {
         use crate::dfu::tests::{snapshot, status};
-        use crate::images::Network;
         use crate::topology::Speed;
         let mut usb = snapshot();
         let port = &mut usb.ports[4];
@@ -1505,18 +1554,9 @@ pub(crate) mod tests {
             observed: Some(observe(&usb, Port::ALL[4])),
             ..status.ports[0]
         };
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(
-            dir.path().join("cache"),
-            dir.path(),
-            Network::new().unwrap(),
-            Default::default(),
-        )
-        .unwrap();
-        let models = Models::open(dir.path().join("models.json"));
         let host = Host {
-            store: Some(&store),
-            models: &models,
+            store: None,
+            models: &Models::default(),
         };
         let mut upstream = hub(1, &info(), &status);
         let unnamed = describe_devices(&mut upstream, 1, &status, &usb, &host);
@@ -1545,6 +1585,16 @@ pub(crate) mod tests {
         );
         assert_eq!((row.usb, row.link_mbps), (Some(Usb::Other), Some(10_000)));
         assert!(!row.restore && !row.dfu && !row.reboot);
+        assert_eq!(row.downstream_hub.as_deref(), Some("a0e012192cdfdb67"));
+
+        hubs[0].ports[4].kind = None;
+        hubs[0].ports[0].device = Some("Iasis".into());
+        hubs[0].ports[0].kind = Some(DeviceKind::Iasis);
+        hubs[0].ports[0].serial = Some(hubs[1].serial.clone());
+        hubs[1].name = "Cart".into();
+        entitle(&mut hubs);
+        assert_eq!(hubs[0].ports[4].device.as_deref(), Some("Cart"));
+        assert_eq!(hubs[0].ports[0].device.as_deref(), Some("Iasis"));
     }
 
     #[test]
