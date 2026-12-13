@@ -11,7 +11,10 @@ use iasis_api::{
 /// stands out.
 pub fn status(port: &PortView, now: DateTime<Utc>) -> String {
     match port.status {
-        PortStatus::Off => "Off".into(),
+        PortStatus::Off => port
+            .fault
+            .as_ref()
+            .map_or_else(|| "Off".into(), |fault| format!("Off · {fault}")),
         PortStatus::Fault => port.fault.clone().unwrap_or_else(|| "Fault".into()),
         PortStatus::WaitingForImage => "Waiting for image".into(),
         PortStatus::Working {
@@ -105,8 +108,27 @@ pub fn outcome(kind: JobKind, outcome: Outcome, run: Option<&OperationRun>) -> S
     };
     match (outcome, kind) {
         (Outcome::Succeeded, _) => done.into(),
-        (Outcome::Partial, JobKind::AdvanceSetup) => "Setup incomplete".into(),
-        (Outcome::Partial, _) => format!("{done}, setup incomplete"),
+        (Outcome::Partial, _) => {
+            let follow_up = run
+                .and_then(|run| {
+                    run.steps.iter().find_map(|step| {
+                        let title = step_title(step.kind);
+                        Some(match step.state {
+                            StepState::Failed => format!("{title} failed"),
+                            StepState::NotStarted => format!("{title} did not start"),
+                            StepState::Unconfirmed => format!("{title} unconfirmed"),
+                            StepState::OnDevice => "Continue on device".into(),
+                            _ => return None,
+                        })
+                    })
+                })
+                .unwrap_or_else(|| "Setup incomplete".into());
+            if kind == JobKind::AdvanceSetup {
+                follow_up
+            } else {
+                format!("{done} · {follow_up}")
+            }
+        }
         (Outcome::Failed, _) => format!("{noun} failed"),
         (Outcome::Unconfirmed, _) => format!("{noun} unconfirmed"),
     }
