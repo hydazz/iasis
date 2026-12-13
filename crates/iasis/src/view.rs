@@ -241,9 +241,14 @@ pub(crate) fn identify(
     row.model = either(DeviceModel::identifier);
     row.serial = ecid
         .and_then(|id| host.models.serial(id))
-        .or_else(|| live.and_then(|device| device.apple.as_ref()?.serial.clone()));
+        .or_else(|| live?.hardware_serial().map(str::to_owned));
     row.device = known_name(ecid, live, host);
-    row.device.is_none() && apple(ecid, live, debug)
+    let apple = apple(ecid, live, debug);
+    if apple {
+        row.kind = apple_kind(row.device.as_deref(), row.model.as_deref())
+            .or_else(|| lists_mac_actions(debug).then_some(DeviceKind::Mac));
+    }
+    apple && row.device.is_none()
 }
 
 pub(crate) fn setup_ready(
@@ -441,18 +446,13 @@ fn working_on(row: &PortView, job: Option<HubJob>) -> api::PortStatus {
 /// second before USB names the device.
 pub(crate) fn present(row: &mut PortView, port: &PortStatus, context: &Context, unnamed: bool) {
     row.status = status(row, port, context);
-    let mac = lists_mac_actions(port.debug_actions);
-    if unnamed && row.device.is_none() && row.status != api::PortStatus::Identifying {
+    if row.status == api::PortStatus::Identifying {
+        row.kind = None;
+    } else if unnamed && row.device.is_none() {
+        let mac = lists_mac_actions(port.debug_actions);
         row.device = Some(if mac { MAC } else { APPLE_DEVICE }.to_owned());
+        row.kind = mac.then_some(DeviceKind::Mac);
     }
-    // Nothing is known about a device while it's identifying, so it shows no kind.
-    row.kind = if row.status == api::PortStatus::Identifying {
-        None
-    } else {
-        row.kind
-            .or_else(|| kind(row.device.as_deref(), row.model.as_deref()))
-            .or_else(|| (row.occupied && mac).then_some(DeviceKind::Mac))
-    };
 }
 
 /// Only a Mac lists DFU through its debug actions without any action a Mac lacks.
@@ -465,54 +465,45 @@ fn lists_mac_actions(debug: DebugActions) -> bool {
     }
 }
 
-/// The kind of device a marketing name or model identifier describes.
-pub(crate) fn kind(name: Option<&str>, model: Option<&str>) -> Option<DeviceKind> {
+pub(crate) fn catalog_model(device: crate::images::Device) -> api::CatalogModel {
+    api::CatalogModel {
+        kind: apple_kind(Some(&device.name), Some(&device.identifier)),
+        identifier: device.identifier,
+        name: device.name,
+    }
+}
+
+/// Refine RestoreKit's family with the form factor shown in Apple's marketing name.
+pub(crate) fn apple_kind(name: Option<&str>, model: Option<&str>) -> Option<DeviceKind> {
     use DeviceKind as K;
-    const NAMES: [(&str, DeviceKind); 14] = [
-        ("macbook", K::MacBook),
-        ("mac mini", K::MacMini),
-        ("mac studio", K::MacStudio),
-        ("mac pro", K::MacPro),
-        ("imac", K::IMac),
-        ("mac", K::Mac),
-        ("ipad", K::IPad),
-        ("iphone", K::IPhone),
-        ("ipod", K::IPod),
-        ("homepod mini", K::HomePodMini),
-        ("homepod", K::HomePod),
-        ("apple tv", K::AppleTv),
-        ("apple watch", K::AppleWatch),
-        ("apple vision", K::AppleVision),
-    ];
-    // HomePod mini is AudioAccessory5,1. Later HomePods continue from AudioAccessory6.
-    const MODELS: [(&str, DeviceKind); 13] = [
-        ("MacBook", K::MacBook),
-        ("Macmini", K::MacMini),
-        ("MacPro", K::MacPro),
-        ("iMac", K::IMac),
-        ("Mac", K::Mac),
-        ("iPad", K::IPad),
-        ("iPhone", K::IPhone),
-        ("iPod", K::IPod),
-        ("AudioAccessory5,", K::HomePodMini),
-        ("AudioAccessory", K::HomePod),
-        ("AppleTV", K::AppleTv),
-        ("Watch", K::AppleWatch),
-        ("RealityDevice", K::AppleVision),
-    ];
-    let named = name.map(str::to_lowercase).and_then(|name| {
-        NAMES
-            .iter()
-            .find(|(prefix, _)| name.starts_with(prefix))
-            .map(|(_, kind)| *kind)
-    });
-    named.or_else(|| {
-        let model = model?;
-        MODELS
-            .iter()
-            .find(|(prefix, _)| model.starts_with(prefix))
-            .map(|(_, kind)| *kind)
-    })
+    fn classify(value: &str) -> Option<DeviceKind> {
+        Some(match value {
+            s if s.starts_with("MacBook") => K::MacBook,
+            s if s.starts_with("Mac mini") || s.starts_with("Macmini") => K::MacMini,
+            s if s.starts_with("Mac Studio") => K::MacStudio,
+            s if s.starts_with("Mac Pro") || s.starts_with("MacPro") => K::MacPro,
+            s if s.starts_with("iMac") => K::IMac,
+            s if s.starts_with("HomePod mini") || s.starts_with("AudioAccessory5,") => {
+                K::HomePodMini
+            }
+            s if s.starts_with("HomePod") => K::HomePod,
+            s if s.starts_with("Apple TV") => K::AppleTv,
+            s if s.starts_with("Apple Watch") => K::AppleWatch,
+            s if s.starts_with("Apple Vision") => K::AppleVision,
+            _ => match restorekit::device::kind(value) {
+                "Mac" => K::Mac,
+                "iPad" => K::IPad,
+                "iPhone" => K::IPhone,
+                "iPod" => K::IPod,
+                "HomePod" => K::HomePod,
+                "Apple TV" => K::AppleTv,
+                "Apple Watch" => K::AppleWatch,
+                "Apple Vision Pro" => K::AppleVision,
+                _ => return None,
+            },
+        })
+    }
+    name.and_then(classify).or_else(|| model.and_then(classify))
 }
 
 /// The hub's job on this port, if it's for the device there now.
@@ -1353,25 +1344,59 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn usb_product_strings_do_not_establish_apple_identity() {
+        use crate::dfu::tests::{apple, snapshot, status};
+        let mut usb = snapshot();
+        let mut device = apple(AppleMode::Booted, 0x201c, None);
+        device.vendor_id = 0x17ef;
+        device.apple = None;
+        device.serial_number = Some("  ABC123 ".into());
+        usb.ports[0].devices.push(device);
+        let mut status = status();
+        status.ports[0].observed = Some(observe(&usb, Port::ALL[0]));
+        let host = Host {
+            store: None,
+            models: &Models::default(),
+        };
+        for name in [
+            "MacroPad",
+            "MacBook Stand",
+            "iPhone Cable",
+            "Lenovo TB-X306F",
+        ] {
+            usb.ports[0].devices[0].product = Some(name.into());
+            let mut overview = hub(1, &info(), &status);
+            let unnamed = describe_devices(&mut overview, 1, &status, &usb, &host);
+            let row = &mut overview.ports[0];
+            present(row, &status.ports[0], &context(IDENTIFYING_MS), unnamed[0]);
+            assert_eq!(row.device.as_deref(), Some(name));
+            assert_eq!(row.serial.as_deref(), Some("ABC123"));
+            assert_eq!(row.kind, None);
+        }
+    }
+
+    #[test]
     fn a_device_kind_follows_its_name_then_its_model() {
         assert_eq!(
-            kind(Some("MacBook Air (M1, 2020)"), None),
+            apple_kind(Some("MacBook Air (M1, 2020)"), None),
             Some(DeviceKind::MacBook)
         );
+        let model = catalog_model(crate::images::Device {
+            identifier: "Mac16,10".into(),
+            name: "Mac mini (2024)".into(),
+            hardware: Vec::new(),
+        });
+        assert_eq!(model.kind, Some(DeviceKind::MacMini));
         assert_eq!(
-            kind(Some("Mac mini (2024)"), Some("Mac16,10")),
-            Some(DeviceKind::MacMini)
-        );
-        assert_eq!(
-            kind(Some("Apple Device"), Some("iPad13,18")),
+            apple_kind(Some("Apple Device"), Some("iPad13,18")),
             Some(DeviceKind::IPad)
         );
         assert_eq!(
-            kind(None, Some("AudioAccessory5,1")),
+            apple_kind(None, Some("AudioAccessory5,1")),
             Some(DeviceKind::HomePodMini)
         );
-        assert_eq!(kind(None, Some("Mac17,3")), Some(DeviceKind::Mac));
-        assert_eq!(kind(Some("USB Keyboard"), None), None);
+        assert_eq!(apple_kind(None, Some("Mac17,3")), Some(DeviceKind::Mac));
+        assert_eq!(apple_kind(Some("USB Keyboard"), None), None);
     }
 
     #[test]

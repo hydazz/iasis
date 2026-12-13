@@ -12,7 +12,7 @@ struct DeviceInspector: View {
             if hasStatus {
                 Section { status }
             }
-            if device.isApple, device.port.status != .identifying {
+            if device.hasIdentity {
                 Section { identity }
             }
             Section { connection }
@@ -55,7 +55,9 @@ struct DeviceInspector: View {
     }
 
     @ViewBuilder private var identity: some View {
-        LabeledContent("State", value: device.state ?? "Unknown")
+        if let state = device.state {
+            LabeledContent("State", value: state)
+        }
         if let system = device.port.system {
             LabeledContent(system.os, value: "\(system.version) (\(system.build))")
         }
@@ -110,12 +112,5 @@ private struct DeviceHeader: View {
         .help(device.name)
         .textCase(nil)
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-extension Device {
-    var isApple: Bool {
-        // Without USB, the agent only names Apple devices.
-        port.usb == .apple || port.ecid != nil || port.model != nil || (port.usb == .absent && port.device != nil)
     }
 }

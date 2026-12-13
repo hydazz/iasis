@@ -185,8 +185,9 @@ public sealed partial class DeviceInspector : UserControl
 
         Make.Collapse(statusCard, note is null && device.Run is null && device.Activity is null && device.Needs is null);
 
-        Make.Collapse(identityCard, !device.IsApple || device.Port.Status is PortStatus.Identifying);
-        state.Value = device.State ?? "Unknown";
+        Make.Collapse(identityCard, !device.HasIdentity);
+        Make.Collapse(state, device.State is null);
+        state.Value = device.State ?? "";
         Make.Collapse(system, device.Port.System is null);
         if (device.Port.System is { } version)
         {
