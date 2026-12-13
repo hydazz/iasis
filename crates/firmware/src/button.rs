@@ -1,7 +1,16 @@
 //! Button selection, local PD commands and physical confirmation of a host erase.
 
 use heapless::{Deque, Vec};
-use iasis_protocol::{ButtonEvent, Gesture, Port, RestoreSelection, Status};
+use iasis_protocol::{ButtonEvent, Gesture, Port, PortAction, RestoreSelection, Status};
+
+/// DFU and reboot run on the board. Restore asks the host to identify the devices first.
+pub fn command(gesture: Gesture) -> Option<PortAction> {
+    match gesture {
+        Gesture::Dfu => Some(PortAction::Dfu),
+        Gesture::Reboot => Some(PortAction::Reboot),
+        Gesture::Restore => None,
+    }
+}
 
 /// Timestamped GPIO edges, oldest first.
 #[derive(Default)]
@@ -168,8 +177,13 @@ impl Button {
         {
             self.selected = None;
         }
-        self.targets =
-            Gesture::ALL.map(|gesture| self.selected_mask() & status.gesture_targets(gesture));
+        self.targets = Gesture::ALL.map(|gesture| {
+            let candidates = match command(gesture) {
+                Some(action) => status.signal_targets(action),
+                None => status.restore_targets(),
+            };
+            self.selected_mask() & candidates
+        });
         let fault = status.i2c_root_fault || status.brick_input_fault;
         if fault {
             if busy && (self.action.is_some() || self.confirmation().is_some()) {

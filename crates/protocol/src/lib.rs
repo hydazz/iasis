@@ -404,23 +404,18 @@ impl PortStatus {
         }
     }
 
-    fn supports(&self, gesture: Gesture, restore_ready: bool) -> bool {
-        match gesture {
-            Gesture::Dfu => self.offers(PortAction::Dfu),
-            Gesture::Reboot => self.offers(PortAction::Reboot),
-            Gesture::Restore if restore_ready => match self.restore_access {
-                RestoreAccess::EnterDfu => self.offers(PortAction::Dfu),
-                _ => self.restore_target_seen(),
-            },
-            Gesture::Restore => false,
+    fn supports_restore(&self) -> bool {
+        match self.restore_access {
+            RestoreAccess::EnterDfu => self.offers(PortAction::Dfu),
+            _ => self.restore_target_seen(),
         }
     }
 
     /// Capabilities of this attachment persist while a live PD contract changes.
     pub fn operable(&self, restore_ready: bool) -> bool {
-        Gesture::ALL
-            .into_iter()
-            .any(|g| self.supports(g, restore_ready))
+        self.offers(PortAction::Dfu)
+            || self.offers(PortAction::Reboot)
+            || (restore_ready && self.supports_restore())
     }
 
     pub fn mode_request(&self) -> Option<Request> {
@@ -969,19 +964,32 @@ impl Status {
         mask
     }
 
-    /// The attachments that support this action, including those updating a contract.
-    pub fn gesture_targets(&self, gesture: Gesture) -> u8 {
-        let mut mask = 0;
+    /// Eligible attachments stay selected through a PD transition or a pending command.
+    fn targets(&self, supports: impl Fn(&PortStatus) -> bool) -> u8 {
+        let mut mask = self.held_mask();
         for (i, port) in self.ports.iter().enumerate() {
-            let offered =
-                !port.operating() && port.supports(gesture, self.restore_session().is_some());
-            mask |= u8::from(offered) << i;
+            if port.operating() || !supports(port) {
+                mask &= !(1 << i);
+            }
         }
-        mask & self.held_mask()
+        mask
     }
 
-    pub fn gesture_mask(&self, gesture: Gesture) -> u8 {
-        self.gesture_targets(gesture) & self.ready_mask()
+    pub fn signal_targets(&self, action: PortAction) -> u8 {
+        self.targets(|port| port.offers(action))
+    }
+
+    pub fn restore_targets(&self) -> u8 {
+        if self.restore_session().is_none() {
+            return 0;
+        }
+        self.targets(PortStatus::supports_restore)
+    }
+
+    /// A restore route is available and the port is ready to start. Erasure still requires
+    /// separate confirmation of the target ECID.
+    pub fn restore_mask(&self) -> u8 {
+        self.restore_targets() & self.ready_mask()
     }
 
     /// Stable powered attachments available for an operation.
@@ -1268,7 +1276,7 @@ mod tests {
     }
 
     #[test]
-    fn gestures_reach_only_targets_that_list_their_action() {
+    fn actions_require_a_supported_route_and_a_ready_port() {
         let listed = |ids: &[u16]| {
             let mut list = [0; MAX_ACTIONS];
             list[..ids.len()].copy_from_slice(ids);
@@ -1299,23 +1307,29 @@ mod tests {
         });
         status.ports[4].ecid = Some(42);
         assert_eq!(status.ready_mask(), 0b11111);
-        assert_eq!(status.gesture_mask(Gesture::Dfu), 0b00001);
-        assert_eq!(status.gesture_mask(Gesture::Reboot), 0b00101);
-        assert_eq!(status.gesture_mask(Gesture::Restore), 0);
+        assert_eq!(
+            status.signal_targets(PortAction::Dfu) & status.ready_mask(),
+            0b00001
+        );
+        assert_eq!(
+            status.signal_targets(PortAction::Reboot) & status.ready_mask(),
+            0b00101
+        );
+        assert_eq!(status.restore_mask(), 0);
         status.host = Some(HostSession {
             id: 1,
             restore_ready: false,
             internet_sharing: false,
             restore_remaining_secs: None,
         });
-        assert_eq!(status.gesture_mask(Gesture::Restore), 0);
+        assert_eq!(status.restore_mask(), 0);
         status.host = Some(HostSession {
             id: 1,
             restore_ready: true,
             internet_sharing: false,
             restore_remaining_secs: None,
         });
-        assert_eq!(status.gesture_mask(Gesture::Restore), 0b10001);
+        assert_eq!(status.restore_mask(), 0b10001);
         assert!(!status.ports[0].offers(PortAction::Enable));
         assert!(status.ports[0].offers(PortAction::MapDebugUsb));
         assert!(status.ports[2].offers(PortAction::UnmapDebugUsb));
@@ -1329,12 +1343,22 @@ mod tests {
         };
         status.ports[4].restore = job(RestorePhase::Preparing);
         assert_eq!(status.ready_mask(), 0b11111);
-        assert_eq!(status.gesture_mask(Gesture::Restore), 0b00001);
+        assert_eq!(status.restore_mask(), 0b00001);
         status.ports[4].restore = job(RestorePhase::Running);
         assert_eq!(status.ready_mask(), 0b01111);
         status.ports[4].restore = None;
         status.ports[0].pd_transition = true;
-        assert_eq!(status.gesture_mask(Gesture::Dfu), 0);
+        assert_eq!(status.restore_targets(), 0b10001);
+        assert_eq!(status.restore_mask(), 0b10000);
+        status.ports[4].command_result = CommandResult::Pending;
+        assert_eq!(status.restore_mask(), 0);
+        status.brick_input_fault = true;
+        assert_eq!(status.restore_targets(), 0);
+        status.brick_input_fault = false;
+        assert_eq!(
+            status.signal_targets(PortAction::Dfu) & status.ready_mask(),
+            0
+        );
         assert!(status.ports[2].dfu_on_another_port());
         assert!(!status.ports[0].dfu_on_another_port());
         assert!(!status.ports[1].dfu_on_another_port());
@@ -1370,14 +1394,14 @@ mod tests {
             ecid: Some(42),
             ..PortStatus::default()
         };
-        assert_eq!(status.gesture_mask(Gesture::Restore), 1);
+        assert_eq!(status.restore_mask(), 1);
         status.ports[0].observed = seen(AppleMode::Booted, 7);
-        assert_eq!(status.gesture_mask(Gesture::Restore), 0);
+        assert_eq!(status.restore_mask(), 0);
         status.ports[0].restore_access = RestoreAccess::InRecovery;
         status.ports[0].observed = seen(AppleMode::Recovery, 42);
-        assert_eq!(status.gesture_mask(Gesture::Restore), 1);
+        assert_eq!(status.restore_mask(), 1);
         status.ports[0].restore_access = RestoreAccess::EnterRecovery;
-        assert_eq!(status.gesture_mask(Gesture::Restore), 0);
+        assert_eq!(status.restore_mask(), 0);
     }
 
     #[test]
