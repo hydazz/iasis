@@ -56,16 +56,16 @@ Hubs are identified by a 16-digit hexadecimal USB serial. Show a hub by its `tit
 
 A port's `status` is the one summary to show in a list: what the port is doing, or what it waits for. Its `state` tag names the case. `working` carries its step and progress, and `finished` carries the job's `kind` and `outcome`. The fields below stay the record of each fact, since several can hold at once.
 
-| Field                 | Contract                                                                                                                                                                       |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `generation`, `ecid`  | The generation identifies the attachment. The ECID identifies an Apple device across mode changes.                                                                             |
-| `device`, `kind`      | The device's name, and its kind for an icon. An unidentified Mac is named `Mac`. Neither is set while the port is `identifying`.                                               |
-| `usb`, `mode`, `link` | What the host sees, the Apple device's mode and the link speed. A powered device can be absent from USB.                                                                       |
-| `debug_usb`           | The host sees Apple Debug USB on the port. It's connection information, not a mode, and can sit beside a direct link, so it doesn't say how `link` is carried.                 |
-| `advance_setup`       | Setup steps left, including any the agent couldn't check. Enable Advance Setup if it lists a requested step. Empty means none are left. Null means setup is unavailable.       |
-| `job`, `run`          | The ID of the port's job in `state.jobs`, and its steps and their outcomes. The agent keeps a successful run for 5 seconds or until the restart wait ends, whichever is later. |
-| `awaiting`            | ID of an IPSW being fetched for this port. Match it to `images.fetch` for download progress. Use the image ID for removal too. Several archives can share a build number.      |
-| `light`, `fault`      | The physical light's colour, pulse and dimming, and any fault shown on the hub. See the [mainboard controls](../../hardware/boards/iasis/README.md#controls).                  |
+| Field                 | Contract                                                                                                                                                                                                           |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `generation`, `ecid`  | The generation identifies the attachment. The ECID identifies an Apple device across mode changes.                                                                                                                 |
+| `device`, `kind`      | The device's name, and its kind for an icon. An unidentified Mac is named `Mac`. Neither is set while the port is `identifying`. Another hub on the port is kind `iasis`, named by its `title`, with its `serial`. |
+| `usb`, `mode`, `link` | What the host sees, the Apple device's mode and the link speed. A powered device can be absent from USB.                                                                                                           |
+| `debug_usb`           | The host sees Apple Debug USB on the port. It's connection information, not a mode, and can sit beside a direct link, so it doesn't say how `link` is carried.                                                     |
+| `advance_setup`       | Setup steps left, including any the agent couldn't check. Enable Advance Setup if it lists a requested step. Empty means none are left. Null means setup is unavailable.                                           |
+| `job`, `run`          | The ID of the port's job in `state.jobs`, and its steps and their outcomes. The agent keeps a successful run for 5 seconds or until the restart wait ends, whichever is later.                                     |
+| `awaiting`            | ID of an IPSW being fetched for this port. Match it to `images.fetch` for download progress. Use the image ID for removal too. Several archives can share a build number.                                          |
+| `light`, `fault`      | The physical light's colour, pulse and dimming, and any fault shown on the hub. See the [mainboard controls](../../hardware/boards/iasis/README.md#controls).                                                      |
 
 The restore step reports installation and the media-key erase verdict separately. An explicit erase failure skips automatic setup. A job's `outcome` is `partial` when the first step succeeded and a later one didn't finish.
 

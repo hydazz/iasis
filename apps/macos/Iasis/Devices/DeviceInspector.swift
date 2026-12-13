@@ -88,7 +88,7 @@ private struct DeviceHeader: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: device.symbol ?? DeviceSymbol.unknown)
+            DeviceImage(symbol: device.symbol ?? DeviceSymbol.unknown)
                 .font(.system(size: 26, weight: .light))
                 .foregroundStyle(.secondary)
                 .frame(width: 36, height: 36)

@@ -17,7 +17,7 @@ extension AgentState.Overall {
     private static let images = Dictionary(uniqueKeysWithValues: allCases.map { ($0, $0.makeImage()) })
 
     private func makeImage() -> NSImage {
-        let icon = NSImage(resource: .menuBar)
+        let icon = NSImage(resource: .iasis)
         let badge = badgeSymbol
         let image = NSImage(size: icon.size, flipped: true) { bounds in
             icon.draw(
