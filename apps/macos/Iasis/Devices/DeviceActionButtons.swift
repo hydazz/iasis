@@ -59,6 +59,8 @@ enum DeviceSymbol {
     static let lan = "rectangle.connected.to.line.below"
     static let download = "arrow.down.circle"
     static let unknown = "questionmark.square.dashed"
+    /// Not an SF Symbol: `DeviceImage` draws the app's own mark for another hub.
+    static let iasis = "iasis"
 
     static func system(_ name: String) -> String {
         switch name {
@@ -88,6 +90,7 @@ enum DeviceSymbol {
         case .appleTV: "appletv"
         case .appleWatch: "applewatch"
         case .appleVision: "vision.pro"
+        case .iasis: iasis
         }
     }
 
@@ -113,5 +116,26 @@ enum DeviceSymbol {
             ("apple vision", .appleVision),
         ]
         return kinds.first { name.hasPrefix($0.0) }.map { kind($0.1) } ?? unknown
+    }
+}
+
+/// A device's symbol at the current font size. Another hub takes the app's mark, sized to the
+/// box an SF Symbol would fill.
+struct DeviceImage: View {
+    let symbol: String
+
+    var body: some View {
+        if symbol == DeviceSymbol.iasis {
+            Image(systemName: "square")
+                .hidden()
+                .overlay {
+                    Image(.iasis)
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                }
+        } else {
+            Image(systemName: symbol)
+        }
     }
 }

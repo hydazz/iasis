@@ -565,7 +565,8 @@ pub enum DeviceMode {
     Booted,
 }
 
-/// The kind of Apple device, from its name or what it reports to the hub.
+/// The kind of device: an Apple device, from its name or what it reports to the hub, or
+/// another Iasis hub.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeviceKind {
@@ -591,6 +592,9 @@ pub enum DeviceKind {
     AppleTv,
     AppleWatch,
     AppleVision,
+    /// Another hub, wired to this port by its host port. The port takes that hub's title and
+    /// serial, and the hub's own view lists what's attached to it.
+    Iasis,
 }
 
 impl DeviceKind {

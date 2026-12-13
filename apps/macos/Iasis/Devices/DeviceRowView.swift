@@ -42,7 +42,7 @@ struct DeviceName: View {
         HStack(spacing: 6) {
             ZStack {
                 if let symbol = device.symbol {
-                    Image(systemName: symbol)
+                    DeviceImage(symbol: symbol)
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
                 }

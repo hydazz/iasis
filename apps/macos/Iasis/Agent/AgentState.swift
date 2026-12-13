@@ -247,6 +247,8 @@ nonisolated struct AgentState: Codable, Equatable {
         case appleTV = "apple_tv"
         case appleWatch = "apple_watch"
         case appleVision = "apple_vision"
+        /// Another hub, wired to this port by its host port.
+        case iasis
 
         var isMac: Bool {
             switch self {
