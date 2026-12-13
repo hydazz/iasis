@@ -52,6 +52,7 @@ fn port(number: u8) -> PortView {
         status: PortStatus::Dfu,
         device: Some("MacBook Air (M1, 2020)".into()),
         kind: Some(DeviceKind::MacBook),
+        downstream_hub: None,
         model: Some("MacBookAir10,1".into()),
         serial: Some("TESTDEVICE23".into()),
         system: None,
@@ -326,6 +327,7 @@ fn state() -> State {
         usb: Some(Usb::Other),
         mode: None,
         serial: Some("a0000000a5150010".into()),
+        downstream_hub: Some("a0000000a5150010".into()),
         link: Some(UsbLink::Usb3),
         link_mbps: Some(10_000),
         power: Some(PortPower {

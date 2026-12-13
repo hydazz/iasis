@@ -477,6 +477,8 @@ pub struct PortView {
     /// Device identity persists through restarts initiated by Iasis.
     pub device: Option<String>,
     pub kind: Option<DeviceKind>,
+    /// The serial of a directly connected Iasis, matching its entry in `State::hubs`.
+    pub downstream_hub: Option<String>,
     /// The model identifier, such as `Mac17,3`.
     pub model: Option<String>,
     /// USB serial for a peripheral, hub serial for Iasis, or a decoded Apple hardware serial.
