@@ -220,11 +220,17 @@ impl PortDevices {
     /// The serial of another Iasis hub wired to this port by its host port.
     pub fn hub(&self) -> Option<u64> {
         let management = self.management();
-        let device = self.devices.iter().find(|device| {
-            device.topology == management
-                && (device.vendor_id, device.product_id) == IASIS
-                && device.product.as_deref() == Some("Iasis")
-        })?;
+        let device = self
+            .devices
+            .iter()
+            .find(|device| device.topology == management)?;
+        if !crate::is_management_device(
+            device.vendor_id,
+            device.product_id,
+            device.product.as_deref(),
+        ) {
+            return None;
+        }
         crate::parse_serial(device.serial_number.as_deref()?).ok()
     }
 
@@ -240,6 +246,22 @@ impl PortDevices {
     pub(crate) fn direct(&self, device: &UsbDevice) -> bool {
         device.topology == self.usb2
             || matches!(&self.superspeed, Companion::Mapped { topology } if *topology == device.topology)
+    }
+
+    /// The upstream link of a USB hub. Descendants establish a hub even if the OS hasn't
+    /// supplied its class. They stay in diagnostics and are never a single restore target.
+    pub(crate) fn direct_hub(&self) -> Option<&UsbDevice> {
+        self.devices
+            .iter()
+            .filter(|device| self.direct(device))
+            .filter(|device| {
+                device.info.as_ref().is_some_and(|info| info.class() == 9)
+                    || self.devices.iter().any(|child| {
+                        child.topology != device.topology
+                            && below(&child.topology, &device.topology)
+                    })
+            })
+            .max_by_key(|device| is_superspeed(device.speed))
     }
 
     /// Resolve a single direct device or the upstream link of a downstream Iasis.
@@ -420,10 +442,6 @@ fn hub_path(management: &Topology) -> Result<&[u8], Error> {
 /// The hub's Microchip USB7206: its USB 2 and SuperSpeed hub functions.
 const USB2_HUB: (u16, u16) = (0x0424, 0x4206);
 const SUPERSPEED_HUB: (u16, u16) = (0x0424, 0x7206);
-const IASIS: (u16, u16) = (
-    iasis_protocol::DEVELOPMENT_VID,
-    iasis_protocol::DEVELOPMENT_PID,
-);
 
 fn usb2_hub<'a>(topology: &Topology, devices: &'a [UsbDevice]) -> Option<&'a UsbDevice> {
     let mut present = devices
@@ -895,8 +913,8 @@ mod tests {
     fn a_hub_on_a_port_keeps_its_own_functions() {
         let management = location("00", &[1, 6]);
         let iasis = |chain: &[u8]| UsbDevice {
-            vendor_id: IASIS.0,
-            product_id: IASIS.1,
+            vendor_id: iasis_protocol::DEVELOPMENT_VID,
+            product_id: iasis_protocol::DEVELOPMENT_PID,
             product: Some("Iasis".into()),
             serial_number: Some("a0e012192cdfdb67".into()),
             ..device("00", chain, Speed::Full)

@@ -56,12 +56,13 @@ If `state.images.error` is set, show it in Images and disable image management, 
 
 Hubs are identified by a 16-digit hexadecimal USB serial. Show a hub by its `title`, which tells apart connected hubs that share a name. Ports are numbered 1–5. Use the action flags on each port to enable controls. `restore` also covers revive. `needs` identifies an entry in the agent's `missing` list with instructions for fixing it. `state.overall` summarises every hub for a menu bar or tray icon.
 
-A port's `status` is the one summary to show in a list: what the port is doing, or what it waits for. Its `state` tag names the case. `working` carries its step and progress, and `finished` carries the job's `kind` and `outcome`. The fields below stay the record of each fact, since several can hold at once.
+A port's `status` summarises its current activity. Its `state` tag names the case. `working` carries the step and progress. `finished` carries the job's `kind` and `outcome`. Show a retained `fault` even when the port is `off`. For a partial restore, show both the installation result and the step that stopped setup. For `continue_on_device`, the `on_device` step describes what to do next.
 
 | Field                 | Contract                                                                                                                                                                           |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `generation`, `ecid`  | The generation identifies the attachment. The ECID identifies an Apple device across mode changes.                                                                                 |
 | `device`, `kind`      | The display name and an optional icon hint. An unidentified Mac is named `Mac`. A downstream Iasis hub uses its `title` and kind `iasis`. Catalog entries use the same icon hints. |
+| `downstream_hub`      | The serial of a directly connected Iasis. Match it to `state.hubs` for the child hub's title, session and status.                                                                  |
 | `serial`              | The USB serial of a peripheral, the serial of a downstream hub or the hardware serial of an Apple device, when known.                                                              |
 | `usb`, `mode`, `link` | What the host sees, the Apple device's mode and the link speed. A powered device can be absent from USB.                                                                           |
 | `debug_usb`           | The host sees Apple Debug USB on the port. It's connection information, not a mode, and can sit beside a direct link, so it doesn't say how `link` is carried.                     |

@@ -1056,6 +1056,10 @@ mod tests {
         );
         let list = devices(&state);
         assert!(list[2].note().is_some_and(|fault| fault.alert));
+        assert_eq!(
+            list[19].port.downstream_hub.as_ref(),
+            Some(&state.hubs[1].serial)
+        );
         assert!(list[4].note().is_some_and(|fault| fault.alert));
         assert_eq!(
             list[9].note().and_then(|note| note.detail).as_deref(),

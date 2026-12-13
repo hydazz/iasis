@@ -156,7 +156,8 @@ impl Assessment {
             Ok(())
         };
         let reboot = match self.signal {
-            signal @ (Signal::Restoring
+            signal @ (Signal::Ambiguous
+            | Signal::Restoring
             | Signal::Fault
             | Signal::Disabled
             | Signal::NoAttachment
