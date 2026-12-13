@@ -39,6 +39,7 @@ public class DeviceTests
             ("MacBook Air (M1, 2020)", "DFU", null, Mark.None),
             ("HomePod (2nd generation)", null, null, Mark.None),
             ("Apple TV 4K (3rd generation)", null, null, Mark.None),
+            ("Bench B", null, null, Mark.None),
         ];
         Assert.Equal(expected, rows);
         var devices = Fixtures.Example.Devices();

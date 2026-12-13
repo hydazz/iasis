@@ -149,6 +149,7 @@ struct DeviceTests {
             ("MacBook Air (M1, 2020)", "DFU", .none),
             ("HomePod (2nd generation)", nil, .none),
             ("Apple TV 4K (3rd generation)", nil, .none),
+            ("Bench B", nil, .none),
         ]
         #expect(devices.count == expected.count)
         for (device, row) in zip(devices, expected) {
@@ -159,6 +160,7 @@ struct DeviceTests {
         #expect(devices[2].note?.alert == true)
         #expect(devices[9].note?.detail == "Choose a Wi-Fi network on the device")
         #expect(devices[16].attention == nil)
+        #expect(devices[19].symbol == DeviceSymbol.iasis)
         #expect([4, 10, 13].map { devices[$0].symbol } == [nil, nil, DeviceSymbol.unknown])
         // A device on Debug USB alone is unknown until the agent identifies it.
         #expect(devices[13].state == nil)

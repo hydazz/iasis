@@ -135,6 +135,61 @@ public sealed partial class PortBadge : UserControl
     }
 }
 
+/// A device kind's icon: a Segoe Fluent glyph, or the app's own mark for another hub.
+public sealed partial class KindIcon : UserControl
+{
+    public static readonly DependencyProperty GlyphProperty =
+        DependencyProperty.Register(nameof(Glyph), typeof(string), typeof(KindIcon), new PropertyMetadata("", Changed));
+
+    private readonly FontIcon glyph = Make.Icon("");
+    private readonly Viewbox mark = new();
+
+    public KindIcon()
+    {
+        var path = new Microsoft.UI.Xaml.Shapes.Path
+        {
+            Data = (Geometry)Microsoft.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(typeof(Geometry), Glyphs.Mark),
+        };
+        // The glyph's style follows the theme, and the mark takes its colour.
+        path.SetBinding(Shape.FillProperty, new Microsoft.UI.Xaml.Data.Binding
+        {
+            Source = glyph,
+            Path = new PropertyPath(nameof(FontIcon.Foreground)),
+        });
+        mark.Child = new Canvas { Width = 19, Height = 18, Children = { path } };
+        Content = new Grid { Children = { glyph, mark } };
+        Apply();
+    }
+
+    public string Glyph
+    {
+        get => (string)GetValue(GlyphProperty);
+        set => SetValue(GlyphProperty, value);
+    }
+
+    /// The glyph's font size, and the box the mark fills.
+    public double Size
+    {
+        get => glyph.FontSize;
+        set
+        {
+            glyph.FontSize = value;
+            mark.Width = value;
+            mark.Height = value;
+        }
+    }
+
+    private static void Changed(DependencyObject owner, DependencyPropertyChangedEventArgs args) => ((KindIcon)owner).Apply();
+
+    private void Apply()
+    {
+        var iasis = Glyph == Glyphs.Iasis;
+        glyph.Glyph = iasis ? "" : Glyph;
+        Make.Collapse(glyph, iasis);
+        Make.Collapse(mark, !iasis);
+    }
+}
+
 /// The one mark at the end of a row: progress, failure or an unconfirmed outcome.
 public sealed partial class MarkView : UserControl
 {
