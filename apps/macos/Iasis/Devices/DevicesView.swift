@@ -138,7 +138,7 @@ struct DevicesView: View {
         return List(selection: $browser.selection) {
             ForEach(hubs) { group in
                 Section {
-                    if let notice = group.hub.notice {
+                    if let notice = group.hub.notice ?? group.hub.shortage?.title {
                         Label(notice, systemImage: "exclamationmark.triangle")
                             .foregroundStyle(.secondary)
                             .selectionDisabled()

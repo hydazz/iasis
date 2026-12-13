@@ -37,9 +37,10 @@ nonisolated struct AgentState: Codable, Equatable {
         var update: FirmwareUpdate?
         var upstreamMbps: Int?
         var supply: Supply
+        /// Why attached devices go without power. The hub needs the power, not each port.
+        var shortage: Shortage?
         /// Available only with an external power supply.
         var pool: Pool?
-        var restorePowerWarning: String?
         /// A host has claimed the hub.
         var host: Bool
         /// The host accepts restore requests from the hub button.
@@ -63,6 +64,20 @@ nonisolated struct AgentState: Codable, Equatable {
         case brick
         case host
         case off
+    }
+
+    enum Shortage: String, Codable {
+        /// The upstream port supplies only the hub, so no port gets power.
+        case noPower = "no_power"
+        /// Ports share the host power limit, which is reached.
+        case limit
+
+        var title: String {
+            switch self {
+            case .noPower: "Needs Power"
+            case .limit: "Power Limit Reached"
+            }
+        }
     }
 
     struct Port: Codable, Equatable, Identifiable {
@@ -249,13 +264,6 @@ nonisolated struct AgentState: Codable, Equatable {
         case appleVision = "apple_vision"
         /// Another hub, wired to this port by its host port.
         case iasis
-
-        var isMac: Bool {
-            switch self {
-            case .mac, .macBook, .macMini, .macStudio, .macPro, .iMac: true
-            default: false
-            }
-        }
     }
 
     /// An Apple device's mode. Debug USB isn't one: see `Port.debugUsb`.

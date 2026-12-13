@@ -47,14 +47,8 @@ struct DeviceTests {
         #expect(!state.devices[0].isApple)
     }
 
-    @Test(arguments: [
-        (.macBook, "Wake or Unlock the Mac"),
-        (.mac, "Wake or Unlock the Mac"),
-        (.iPhone, "Unlock to Identify Device"),
-        (.appleTV, "Waiting for USB"),
-        (nil, "Waiting for USB"),
-    ] as [(AgentState.DeviceKind?, String)])
-    func aDeviceSilentOnUSBSaysWhatToDoAndKeepsRestoreAvailable(kind: AgentState.DeviceKind?, words: String) throws {
+    @Test(arguments: [.macBook, .iPhone, nil] as [AgentState.DeviceKind?])
+    func aDeviceSilentOnUSBSaysWhatToDoAndKeepsRestoreAvailable(kind: AgentState.DeviceKind?) throws {
         var state = try Fixtures.state
         var port = state.hubs[0].ports[0]
         port.occupied = true
@@ -66,8 +60,8 @@ struct DeviceTests {
         port.restore = true
         state.hubs[0].ports[0] = port
         let device = state.devices[0]
-        #expect(device.note == Note(words))
-        #expect(device.menuSubtitle == words)
+        #expect(device.note == Note("Unlock to Identify"))
+        #expect(device.menuSubtitle == "Unlock to Identify")
         #expect(DeviceActions([device]).restore != nil)
     }
 
@@ -133,7 +127,7 @@ struct DeviceTests {
             ("iPad (10th generation)", nil, .progress(0.42)),
             ("USB Keyboard", "Revive Outcome Unknown", .unconfirmed),
             ("MacBook Air (M1, 2020)", "Overcurrent", .none),
-            ("iPhone 17 Pro", "Unlock to Identify Device", .none),
+            ("iPhone 17 Pro", "Unlock to Identify", .none),
             ("Off", nil, .none),
             ("Mac mini (2024)", "Waiting for Image", .progress(nil)),
             ("Mac Studio (2025)", "Restarting", .progress(nil)),

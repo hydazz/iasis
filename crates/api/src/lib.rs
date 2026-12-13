@@ -398,9 +398,8 @@ pub struct HubView {
     /// The negotiated rate between the host and the hub.
     pub upstream_mbps: Option<u16>,
     pub supply: Supply,
-    /// Warning to show before restoring devices that share a host current limit.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub restore_power_warning: Option<String>,
+    /// Why attached devices go without power. Absent while the hub powers them all.
+    pub shortage: Option<Shortage>,
     pub pool: Option<Pool>,
     /// Whether a host holds the firmware session.
     pub host: bool,
@@ -408,7 +407,7 @@ pub struct HubView {
     pub restores: bool,
     pub brightness: u8,
     pub ports: Vec<PortView>,
-    /// Hub access error, the last button restore error or why the hub needs a power supply.
+    /// Hub access error or the last button restore error.
     pub notice: Option<String>,
 }
 
@@ -423,7 +422,7 @@ impl HubView {
             update: None,
             upstream_mbps: None,
             supply: Supply::Off,
-            restore_power_warning: None,
+            shortage: None,
             pool: None,
             host: false,
             restores: false,
@@ -447,6 +446,16 @@ pub enum Supply {
     Brick,
     Host,
     Off,
+}
+
+/// Why the hub can't power everything attached. The hub, not each port, needs the power.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Shortage {
+    /// The upstream port supplies only the hub itself, so no port gets power.
+    NoPower,
+    /// Ports share the host power limit, which is reached.
+    Limit,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -535,7 +544,7 @@ pub enum PortStatus {
     },
     /// Nothing is attached.
     Empty,
-    /// The hub needs more power before it can supply the device.
+    /// The hub has power, but none left for this device. See [`HubView::shortage`].
     WaitingForPower,
     /// The Mac reports that this connector can't take it into DFU.
     NotDfuPort,

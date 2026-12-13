@@ -421,7 +421,7 @@ impl Window {
             .iter()
             .map(|group| Section {
                 hub: group.hub.serial.clone(),
-                notice: group.hub.notice.clone(),
+                notice: model::hub_message(&group.hub).map(str::to_owned),
                 update_required: group
                     .hub
                     .update
@@ -490,7 +490,7 @@ impl Window {
         let mut hubs = Vec::new();
         for group in groups {
             let serial = &group.hub.serial;
-            if let Some(notice) = &group.hub.notice {
+            if let Some(notice) = model::hub_message(&group.hub) {
                 let (row, _, label) = row::message_row(WARNING_ICON);
                 label.set_label(notice);
                 entries.push(Entry::Message(row));
