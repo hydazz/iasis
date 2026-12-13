@@ -236,23 +236,31 @@ impl Allocation {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PortLoad {
+    pub supply: Supply,
+    /// Moving from the host rail to a converter would interrupt this attachment.
+    pub keep_host_feed: bool,
+    pub demand: PortDemand,
+}
+
 pub fn allocate(
     brick_mw: u32,
     input_mv: u16,
     presence: Option<HostLimit>,
     programmed: Option<HostLimit>,
-    paths: [Supply; 5],
-    demands: [PortDemand; 5],
+    loads: [PortLoad; 5],
 ) -> Allocation {
-    let mut stages = demands;
-    let mut restoring_on_presence = false;
-    for (port, path) in stages.iter_mut().zip(paths) {
-        if path == Supply::HostPresence && port.restoring {
-            port.attached = false;
-            restoring_on_presence = true;
+    let mut retaining_host = false;
+    let stages = loads.map(|load| {
+        let mut demand = load.demand;
+        if load.supply == Supply::HostPresence && (load.keep_host_feed || demand.protect_contract) {
+            demand.attached = false;
+            retaining_host = true;
         }
-    }
-    let on_presence = paths.contains(&Supply::HostPresence);
+        demand
+    });
+    let on_presence = loads.iter().any(|load| load.supply == Supply::HostPresence);
     let retained = presence
         .zip(programmed)
         .filter(|_| on_presence)
@@ -268,9 +276,9 @@ pub fn allocate(
     let mut shares = pool::allocate(stage_mw, input_mv, stages);
     // Keep the live rail funded while ports can move to their converters at this tier.
     if tier.is_some()
-        && !restoring_on_presence
-        && !paths.iter().zip(shares).any(|(&path, share)| {
-            path == Supply::HostPresence && matches!(share, Grant::Brick { .. })
+        && !retaining_host
+        && !loads.iter().zip(shares).any(|(load, share)| {
+            load.supply == Supply::HostPresence && matches!(share, Grant::Brick { .. })
         })
     {
         tier = None;
@@ -280,13 +288,14 @@ pub fn allocate(
     if pool::capacity(brick_mw) == 0 {
         tier = presence;
     } else if let Some(ceiling) = presence {
-        let overflow = (0..5)
-            .any(|i| stages[i].attached && paths[i] == Supply::Off && shares[i] == Grant::Off);
+        let overflow = (0..5).any(|i| {
+            stages[i].attached && loads[i].supply == Supply::Off && shares[i] == Grant::Off
+        });
         if on_presence || overflow {
             let mut spare = brick_mw;
-            for ((port, grant), path) in stages.iter().zip(shares).zip(paths) {
+            for ((port, grant), load) in stages.iter().zip(shares).zip(loads) {
                 let floor = if grant == Grant::Off
-                    || (grant == Grant::Waiting && path == Supply::HostPresence)
+                    || (grant == Grant::Waiting && load.supply == Supply::HostPresence)
                 {
                     0
                 } else {
@@ -310,10 +319,10 @@ pub fn allocate(
     }
     for i in 0..5 {
         if tier.is_some()
-            && demands[i].attached
+            && loads[i].demand.attached
             && (shares[i] == Grant::Off
-                || (paths[i] == Supply::HostPresence && shares[i] == Grant::Waiting))
-            && paths[i] != Supply::Brick
+                || (loads[i].supply == Supply::HostPresence && shares[i] == Grant::Waiting))
+            && loads[i].supply != Supply::Brick
         {
             shares[i] = Grant::Presence;
         }
@@ -430,37 +439,44 @@ mod tests {
     }
 
     #[test]
-    fn a_restore_cannot_keep_a_higher_host_allowance() {
-        let paths = [Supply::HostPresence; 5];
-        let restoring = [PortDemand {
-            attached: true,
-            restoring: true,
-            ..Default::default()
+    fn retaining_a_feed_cannot_override_the_host_allowance() {
+        let loads = [PortLoad {
+            supply: Supply::HostPresence,
+            keep_host_feed: true,
+            demand: PortDemand {
+                attached: true,
+                ..Default::default()
+            },
         }; 5];
         let high = host_limit(3000);
-        let reduced = allocate(0, 0, host_limit(1500), high, paths, restoring);
+        let reduced = allocate(0, 0, host_limit(1500), high, loads);
         assert_eq!(reduced.tier.unwrap().upper_ma, 550);
         assert_eq!(reduced.shares, [Grant::Presence; 5]);
 
-        let lost = allocate(0, 0, None, reduced.tier, paths, restoring);
+        let lost = allocate(0, 0, None, reduced.tier, loads);
         assert_eq!(lost.tier, None);
         assert_eq!(lost.shares, [Grant::Off; 5]);
     }
 
     #[test]
-    fn only_the_restoring_port_stays_on_presence_when_the_brick_arrives() {
+    fn only_the_held_port_stays_on_presence_when_the_brick_arrives() {
         let sink = PortDemand {
             attached: true,
             ..Default::default()
         };
-        let mut demands = [sink; 5];
+        let mut loads = [PortLoad {
+            demand: sink,
+            ..Default::default()
+        }; 5];
         let tier = host_limit(3000);
-        let host = allocate(0, 0, tier, None, [Supply::Off; 5], demands);
+        let host = allocate(0, 0, tier, None, loads);
         assert_eq!(host.shares, [Grant::Presence; 5]);
 
-        let paths = [Supply::HostPresence; 5];
-        demands[0].restoring = true;
-        let brick = allocate(60_000, 19_000, tier, tier, paths, demands);
+        for load in &mut loads {
+            load.supply = Supply::HostPresence;
+        }
+        loads[0].keep_host_feed = true;
+        let brick = allocate(60_000, 19_000, tier, tier, loads);
         assert_eq!(brick.supply(), Supply::Brick);
         assert_eq!(brick.shares[0], Grant::Presence);
         assert_eq!(brick.tier, tier);
@@ -470,29 +486,30 @@ mod tests {
                 .iter()
                 .all(|grant| matches!(grant, Grant::Brick { .. }))
         );
-        let mut paths = [Supply::Brick; 5];
-        paths[0] = Supply::HostPresence;
-        demands[1].restoring = true;
-        let lost = allocate(0, 0, tier, tier, paths, demands);
+        for load in &mut loads[1..] {
+            load.supply = Supply::Brick;
+        }
+        loads[1].demand.protect_contract = true;
+        let lost = allocate(0, 0, tier, tier, loads);
         assert_eq!(lost.shares[0], Grant::Presence);
         assert_eq!(lost.shares[1..], [Grant::Off; 4]);
 
-        demands[0].restoring = false;
-        let finished = allocate(60_000, 19_000, tier, tier, paths, demands);
+        loads[0].keep_host_feed = false;
+        let finished = allocate(60_000, 19_000, tier, tier, loads);
         assert!(matches!(finished.shares[0], Grant::Brick { .. }));
     }
 
     #[test]
-    fn a_restore_keeps_presence_while_the_isolated_brick_qualifies_and_falls() {
+    fn a_protected_contract_keeps_presence_while_the_isolated_brick_qualifies_and_falls() {
         let mut status = Status {
             host_allowance_ma: 3000,
             ..Status::default()
         };
         status.ports[0].supply = Supply::HostPresence;
-        let paths = status.ports.map(|p| p.supply);
-        let mut demands = [PortDemand::default(); 5];
-        demands[0].attached = true;
-        demands[0].restoring = true;
+        let mut loads = [PortLoad::default(); 5];
+        loads[0].supply = Supply::HostPresence;
+        loads[0].demand.attached = true;
+        loads[0].demand.protect_contract = true;
         let mut isolated = true;
         let mut programmed = host_limit(3000);
         let mut attempt = InputAttempt::default();
@@ -515,14 +532,7 @@ mod tests {
             };
             let src = attempt.sources(&status, isolated, Some(inputs), qualified, admission, false);
             assert_eq!(src.isolate_input, expected_gate);
-            let plan = allocate(
-                src.brick_mw,
-                19_000,
-                src.presence,
-                programmed,
-                paths,
-                demands,
-            );
+            let plan = allocate(src.brick_mw, 19_000, src.presence, programmed, loads);
             assert_eq!(plan.shares[0], Grant::Presence);
             assert_eq!(plan.tier.unwrap().upper_ma, expected_ma);
             if qualified.is_none() {
@@ -670,51 +680,49 @@ mod tests {
     #[test]
     fn a_stage_waits_for_a_peer_to_release_watts_before_considering_presence() {
         let start = Contract::USB_DEFAULT.cost_mw();
-        let mut demands = [PortDemand::default(); 5];
-        let mut paths = [Supply::Off; 5];
-        paths[0] = Supply::Brick;
-        demands[0] = PortDemand {
+        let mut loads = [PortLoad::default(); 5];
+        loads[0].supply = Supply::Brick;
+        loads[0].demand = PortDemand {
             attached: true,
             active: Some(Contract::USB_DEFAULT),
             advertised_mw: 3 * start,
             ..Default::default()
         };
-        demands[1].attached = true;
+        loads[1].demand.attached = true;
         let tier = host_limit(3000);
-        let waiting = allocate(3 * start, 19_000, tier, None, paths, demands);
+        let waiting = allocate(3 * start, 19_000, tier, None, loads);
         assert_eq!(waiting.shares[1], Grant::Waiting);
         assert!(waiting.tier.is_none());
-        demands[0].advertised_mw = start;
-        let started = allocate(3 * start, 19_000, tier, None, paths, demands);
+        loads[0].demand.advertised_mw = start;
+        let started = allocate(3 * start, 19_000, tier, None, loads);
         assert!(matches!(started.shares[1], Grant::Brick { .. }));
         // The supply covers 1 charging port and the lowest shared tier.
         let weak = start + 1000;
-        let first = allocate(weak, 19_000, tier, None, paths, demands);
+        let first = allocate(weak, 19_000, tier, None, loads);
         assert_eq!(first.tier.unwrap().upper_ma, 170);
         assert_eq!(first.shares[1], Grant::Presence);
-        paths[1] = Supply::HostPresence;
-        let held = allocate(weak, 19_000, tier, first.tier, paths, demands);
+        loads[1].supply = Supply::HostPresence;
+        let held = allocate(weak, 19_000, tier, first.tier, loads);
         assert_eq!(held.shares, first.shares);
         assert_eq!(held.tier, first.tier);
 
-        demands[0].advertised_mw = 2 * start;
+        loads[0].demand.advertised_mw = 2 * start;
         let budget = 2 * start + 1000;
-        let waiting = allocate(budget, 19_000, tier, held.tier, paths, demands);
+        let waiting = allocate(budget, 19_000, tier, held.tier, loads);
         assert_eq!(waiting.shares[1], Grant::Presence);
-        demands[0].advertised_mw = start;
-        let ready = allocate(budget, 19_000, tier, waiting.tier, paths, demands);
+        loads[0].demand.advertised_mw = start;
+        let ready = allocate(budget, 19_000, tier, waiting.tier, loads);
         assert!(matches!(ready.shares[1], Grant::Brick { .. }));
     }
 
     #[test]
     fn an_idle_port_can_charge_from_a_brick_too_small_for_its_previous_limiter_tier() {
-        let mut demands = [PortDemand::default(); 5];
-        demands[0].attached = true;
-        let mut paths = [Supply::Off; 5];
-        paths[0] = Supply::HostPresence;
+        let mut loads = [PortLoad::default(); 5];
+        loads[0].demand.attached = true;
+        loads[0].supply = Supply::HostPresence;
         let brick_mw = Contract::USB_DEFAULT.cost_mw() + 1000;
         let allowed = presence_limit(3000, brick_mw);
-        let plan = allocate(brick_mw, 9000, allowed, host_limit(3000), paths, demands);
+        let plan = allocate(brick_mw, 9000, allowed, host_limit(3000), loads);
         assert!(matches!(plan.shares[0], Grant::Brick { .. }));
         assert!(plan.stage_mw + plan.tier.map_or(0, HostLimit::cost_mw) <= brick_mw);
     }
@@ -732,8 +740,11 @@ mod tests {
             19_400,
             Some(host),
             Some(host),
-            [Supply::HostPresence; 5],
-            [attached; 5],
+            [PortLoad {
+                supply: Supply::HostPresence,
+                demand: attached,
+                ..Default::default()
+            }; 5],
         );
         assert_eq!(plan.tier, Some(host));
         assert_eq!(plan.stage_mw, brick_mw - host.cost_mw());

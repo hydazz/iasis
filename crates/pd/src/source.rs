@@ -297,15 +297,15 @@ impl Funding {
     }
 }
 
-/// Keep the last advertisement through a restore while the active contract is funded. A
+/// Keep the last advertisement while the protected contract is funded. A
 /// request from that list still has to fit the current budget.
 pub fn advertisement(
     available: Offers,
     advertised: Offers,
-    restoring: Option<Contract>,
+    protected: Option<Contract>,
     funding: Funding,
 ) -> Offers {
-    match restoring {
+    match protected {
         Some(held) if !advertised.is_empty() && funding.covers(held) => advertised,
         _ => available,
     }
@@ -315,8 +315,8 @@ pub fn advertisement(
 pub enum Refusal {
     Invalid(RequestError),
     Unfunded,
-    /// The requested voltage would interrupt an active restore.
-    Restoring,
+    /// The port must stay at its current voltage.
+    VoltageLocked,
 }
 
 impl Refusal {
@@ -330,7 +330,7 @@ impl Refusal {
                 "its maximum current is more than the PDO offers"
             }
             Self::Unfunded => "the supply can't cover it",
-            Self::Restoring => "it would change the voltage during a restore",
+            Self::VoltageLocked => "the port must stay at its current voltage",
         }
     }
 }
@@ -347,12 +347,12 @@ pub fn evaluate(
         return Err(Refusal::Unfunded);
     }
     if keep_mv.is_some_and(|mv| mv != contract.millivolts) {
-        return Err(Refusal::Restoring);
+        return Err(Refusal::VoltageLocked);
     }
     Ok(contract)
 }
 
-/// The 5 V / 0 mA offer allows Apple PD signalling on host power.
+/// The 5 V / 0 mA offer allows PD signalling on host power.
 pub fn host_offers() -> Offers {
     let mut offers = Offers::default();
     offers.0[0] = Some(fixed(5000, 0).with_usb_communications_capable(true));
@@ -540,14 +540,14 @@ mod tests {
     }
 
     #[test]
-    fn a_restore_keeps_its_advertisement_while_its_contract_is_funded() {
+    fn a_funded_protected_contract_keeps_its_advertisement() {
         let brick = |budget_mw| Funding::Brick {
             budget_mw,
             input_mv: INPUT_MV,
         };
         let offered = fixed_offers(max_port_cost_mw(INPUT_MV), INPUT_MV, true);
         let held = contract(20_000, 1500);
-        // A smaller budget still covers the active restore contract even though the old
+        // A smaller budget still covers the active contract even though the old
         // advertisement includes unfunded 3 A offers.
         let shrunk = fixed_offers(held.cost_mw(), INPUT_MV, true);
         assert_eq!(
@@ -599,7 +599,7 @@ mod tests {
         );
         assert_eq!(
             evaluate(&offered, request(2, 1000, 1000), funding, Some(20_000)),
-            Err(Refusal::Restoring)
+            Err(Refusal::VoltageLocked)
         );
         assert_eq!(
             evaluate(&offered, request(4, 1000, 1000), funding, Some(20_000)),
