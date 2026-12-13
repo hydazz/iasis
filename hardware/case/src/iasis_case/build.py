@@ -7,7 +7,7 @@ from build123d import Rot
 from build123d.topology.shape_core import Shape
 
 from . import board as kicad
-from . import case, printing
+from . import case, display, printing
 
 BUILD = Path(__file__).resolve().parents[4] / "build" / "case" / "iasis"
 
@@ -32,10 +32,12 @@ def write(prefix: str, a: case.Assembly, output: Path) -> Path:
     for lid in a.lids.values():
         extra.append(lid.part)
         extra.append(lid.markings)
-        if lid.module is not None:
-            extra.extend([lid.module, *case.display_pins(lay)])
+    attach = list(getattr(lay.board, "attach", []))
+    if "oled" in a.lids:
+        attach.append((display.STEP, lay.board.origin.inverse() * lay.display.place))
+        extra.extend(case.display_pins(lay))
     step = output / f"iasis-{prefix}case.step"
-    kicad.export_assembly(lay.board, extra, step, getattr(lay.board, "attach", None))
+    kicad.export_assembly(lay.board, extra, step, attach)
     return step
 
 
