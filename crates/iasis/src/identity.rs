@@ -1,6 +1,9 @@
 //! Apple identity and physical-slot selection across USB re-enumeration.
 
 pub(crate) mod models;
+mod usb;
+
+pub use usb::observe;
 
 pub use iasis_protocol::AppleMode;
 use iasis_protocol::Port;
@@ -236,11 +239,6 @@ pub(crate) fn confirmation_ecid(snapshot: &Snapshot, port: Port) -> Option<u64> 
         } => apple.target_ecid(),
         _ => None,
     }
-}
-
-/// Fill gaps in USB descriptors using KIS, BOS or macOS RemoteXPC discovery.
-pub(crate) fn query(snapshot: &mut Snapshot, mask: u8) {
-    crate::native::identify(snapshot, mask);
 }
 
 #[cfg(test)]

@@ -24,7 +24,7 @@ use nusb::transfer::TransferError;
 
 use crate::{
     Error, Events, Hub, STALLED, dfu, history,
-    identity::{AppleDevice, models::Models},
+    identity::{AppleDevice, models::Models, observe},
     inventory::Inventory,
     job::{PortSlot, PortSlots, same_target},
     logging::hub_port,
@@ -262,34 +262,6 @@ pub(crate) struct Download {
 }
 
 pub type Seen = [Option<(u32, Observed)>; PORT_COUNT];
-
-/// USB identity assigned to this connector by
-/// [`PortDevices::target`](topology::PortDevices::target).
-pub fn observe(snapshot: &Snapshot, port: Port) -> Observed {
-    let devices = &snapshot.ports[port.index()].devices;
-    let none = |usb| Observed { usb, ecid: None };
-    if devices.is_empty() {
-        return none(if snapshot.ports[port.index()].unbound.is_some() {
-            Usb::Other
-        } else {
-            Usb::Absent
-        });
-    }
-    let Some(device) = snapshot.target(port) else {
-        return none(Usb::Ambiguous);
-    };
-    let Some(apple) = &device.apple else {
-        return none(Usb::Other);
-    };
-    let ecid = apple.ecid();
-    if ecid.is_some_and(|ecid| snapshot.ecid_elsewhere(port, ecid)) {
-        return none(Usb::Ambiguous);
-    }
-    Observed {
-        usb: Usb::Apple(apple.mode),
-        ecid,
-    }
-}
 
 pub(crate) fn contradicts_target(seen: Observed, ecid: Option<u64>) -> bool {
     matches!(seen.usb, Usb::Other | Usb::Ambiguous)

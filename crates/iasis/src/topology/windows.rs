@@ -201,7 +201,7 @@ fn below_ancestor<I: Iterator<Item = OsString>>(
     let port = u8::try_from(port).ok().filter(|&port| port != 0)?;
     for id in ancestors(parent_id) {
         if let Some(found) = located.get(&key(&id)) {
-            if !reported.is_empty() && usb_ids(&id) != Some(super::DEBUG_USB) {
+            if !reported.is_empty() && usb_ids(&id) != Some(UsbDevice::DEBUG_USB_IDS) {
                 return None;
             }
             let mut topology = found.clone();
