@@ -6,7 +6,7 @@ use iasis_api::{
     Confirmed, DeviceKind, DeviceMode, EraseVerdict, HubView, Image, JobKind, JobRecord, Offer,
     OperationRun, OperationStep, Outcome, Planned, Port, PortPower, PortStatus, PortView,
     PowerAgreement, Prerequisite, Progress, Release, Request, RestoreOptions, Selection,
-    SetupChoices, SharingPort, Shortage, State, StepKind, StepState, Target, Usb, UsbLink,
+    SetupChoices, SharingPort, Shortage, State, StepKind, StepState, Target, UsbLink,
 };
 
 use crate::locales;
@@ -191,12 +191,11 @@ impl Device {
         }
     }
 
-    pub fn is_apple(&self) -> bool {
-        // Without USB, the agent only names Apple devices.
-        self.port.usb == Some(Usb::Apple)
-            || self.port.ecid.is_some()
-            || self.port.model.is_some()
-            || (self.port.usb == Some(Usb::Absent) && self.port.device.is_some())
+    pub fn has_identity(&self) -> bool {
+        self.port.mode.is_some()
+            || self.port.system.is_some()
+            || self.port.serial.is_some()
+            || self.ecid().is_some()
     }
 
     pub fn appears_in_status_menu(&self) -> bool {
@@ -854,29 +853,6 @@ pub fn kind_icon(kind: Option<DeviceKind>) -> &'static str {
     }
 }
 
-/// The kind a name describes, for catalog models, which the agent names without a kind.
-pub fn named_kind(name: &str) -> Option<DeviceKind> {
-    const KINDS: [(&str, DeviceKind); 12] = [
-        ("ipad", DeviceKind::IPad),
-        ("iphone", DeviceKind::IPhone),
-        ("ipod", DeviceKind::IPod),
-        ("macbook", DeviceKind::MacBook),
-        ("mac", DeviceKind::Mac),
-        ("imac", DeviceKind::IMac),
-        ("homepod", DeviceKind::HomePod),
-        ("audioaccessory", DeviceKind::HomePod),
-        ("apple tv", DeviceKind::AppleTv),
-        ("appletv", DeviceKind::AppleTv),
-        ("apple watch", DeviceKind::AppleWatch),
-        ("watch", DeviceKind::AppleWatch),
-    ];
-    let name = name.to_lowercase();
-    KINDS
-        .iter()
-        .find(|(prefix, _)| name.starts_with(prefix))
-        .map(|(_, kind)| *kind)
-}
-
 pub const UNKNOWN_ICON: &str = "dialog-question-symbolic";
 
 pub fn system_icon(os: &str) -> &'static str {
@@ -965,15 +941,17 @@ mod tests {
     }
 
     #[test]
-    fn a_peripheral_is_not_apple_but_a_named_device_with_no_usb_answer_is() {
+    fn a_peripheral_can_report_a_serial_without_an_apple_mode() {
         let mut state = fixtures::state();
         let port = &mut state.hubs[0].ports[0];
         port.occupied = true;
         port.device = Some("USB JTAG/serial debug unit".into());
-        assert!(!devices(&state)[0].is_apple());
-        // Without USB, the agent only names Apple devices.
-        state.hubs[0].ports[0].usb = Some(Usb::Absent);
-        assert!(devices(&state)[0].is_apple());
+        port.usb = Some(iasis_api::Usb::Absent);
+        assert!(!devices(&state)[0].has_identity());
+        state.hubs[0].ports[0].serial = Some("A123".into());
+        let device = &devices(&state)[0];
+        assert!(device.has_identity());
+        assert!(device.state().is_none());
     }
 
     #[test]

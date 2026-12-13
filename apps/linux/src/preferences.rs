@@ -1469,7 +1469,7 @@ impl ReleasePicker {
                 .build();
             row.add_prefix(
                 &gtk::Image::builder()
-                    .icon_name(model::kind_icon(model::named_kind(&entry.name)))
+                    .icon_name(model::kind_icon(entry.kind))
                     .css_classes(["dimmed"])
                     .build(),
             );

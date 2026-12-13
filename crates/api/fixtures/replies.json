@@ -6,6 +6,7 @@
   {
     "catalog": [
       {
+        "kind": "macbook",
         "identifier": "MacBookAir10,1",
         "name": "MacBook Air (M1, 2020)"
       }
