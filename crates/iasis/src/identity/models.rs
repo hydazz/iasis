@@ -45,9 +45,9 @@ impl DeviceModel {
         self.hardware
     }
 
-    pub(crate) fn name(&self, store: &Store) -> Option<String> {
+    pub(crate) fn name(&self, store: Option<&Store>) -> Option<String> {
         store
-            .device_name(self.identifier.as_deref(), self.hardware)
+            .and_then(|store| store.device_name(self.identifier.as_deref(), self.hardware))
             .or_else(|| self.identifier.clone())
     }
 
@@ -117,7 +117,7 @@ impl Models {
             .is_some_and(crate::post_restore::supports)
     }
 
-    pub(crate) fn name(&self, ecid: u64, store: &Store) -> Option<String> {
+    pub(crate) fn name(&self, ecid: u64, store: Option<&Store>) -> Option<String> {
         self.model(ecid)?.name(store)
     }
 

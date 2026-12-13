@@ -32,7 +32,7 @@ const MAC_ACTIONS: [u16; 12] = [
 
 #[derive(Clone, Copy)]
 pub(crate) struct Host<'a> {
-    pub store: &'a Store,
+    pub store: Option<&'a Store>,
     pub models: &'a Models,
 }
 
@@ -154,6 +154,7 @@ pub(crate) fn describe_devices(
         let slot = &status.ports[port.index()];
         let actions = dfu::assess(serial, port, status, snapshot, None)
             .actions(slot, crate::native::mux::missing_for);
+        row.restore &= host.store.is_some();
         row.dfu = actions.dfu.is_ok();
         row.reboot = actions.reboot.is_ok();
         if !row.occupied {
@@ -761,6 +762,29 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_unavailable_store_keeps_live_identity_and_port_controls() {
+        use crate::dfu::tests::{apple, snapshot, status};
+        let mut usb = snapshot();
+        let mut device = apple(AppleMode::Booted, 0x12a8, Some(42));
+        device.apple.as_mut().unwrap().model = Some("iPad13,18".into());
+        usb.ports[0].devices.push(device);
+        let mut status = status();
+        status.ports[0].observed = Some(observe(&usb, Port::ALL[0]));
+        status.ports[0].ecid = Some(42);
+        status.ports[0].restore_access = iasis_protocol::RestoreAccess::EnterDfu;
+        let host = Host {
+            store: None,
+            models: &Models::default(),
+        };
+        let mut overview = hub(1, &info(), &status);
+        describe_devices(&mut overview, 1, &status, &usb, &host);
+        let row = &overview.ports[0];
+        assert_eq!(row.device.as_deref(), Some("iPad13,18"));
+        assert!(row.dfu && row.reboot);
+        assert!(!row.restore && !overview.restores);
+    }
+
+    #[test]
     fn windows_driver_provisioning_keeps_ports_visible_without_admitting_a_restore() {
         use crate::dfu::tests::{apple, snapshot, status};
         use crate::identity::AppleMode;
@@ -788,7 +812,7 @@ pub(crate) mod tests {
         .unwrap();
         let models = Models::open(dir.path().join("models.json"));
         let host = Host {
-            store: &store,
+            store: Some(&store),
             models: &models,
         };
         let mut overview = hub(1, &info(), &status);
@@ -1443,7 +1467,7 @@ pub(crate) mod tests {
         .unwrap();
         let models = Models::open(dir.path().join("models.json"));
         let host = Host {
-            store: &store,
+            store: Some(&store),
             models: &models,
         };
         let mut upstream = hub(1, &info(), &status);

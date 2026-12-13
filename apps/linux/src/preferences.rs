@@ -153,9 +153,7 @@ impl Preferences {
         let hubs_page = page("Hubs", HUBS, "tools.iasis-cpu-symbolic");
 
         let images_page = page("Images", IMAGES, "drive-harddisk-symbolic");
-        let images = adw::PreferencesGroup::builder()
-            .description("Missing IPSWs download automatically during restore.")
-            .build();
+        let images = adw::PreferencesGroup::new();
         let add = gio::Menu::new();
         add.append(Some("Download…"), Some("images.download"));
         add.append(Some("From File…"), Some("images.from-file"));
@@ -539,7 +537,13 @@ impl Preferences {
         store: Option<&iasis_api::Images>,
         importing: Option<&Importing>,
     ) {
+        let available = store.is_some_and(|store| store.error.is_none());
+        self.images.header_suffix().unwrap().set_visible(available);
+        self.images.set_description(
+            available.then_some("Missing IPSWs download automatically during restore."),
+        );
         let shape = ImagesShape {
+            error: store.and_then(|store| store.error.clone()),
             images: store
                 .map(|store| {
                     store
@@ -581,11 +585,13 @@ impl Preferences {
             }
             let empty = match store {
                 None => Some("Agent Not Running"),
+                Some(store) if store.error.is_some() => store.error.as_deref(),
                 Some(store) if store.images.is_empty() && importing.is_none() => Some("No Images"),
                 Some(_) => None,
             };
             if let Some(text) = empty {
                 let label = adw::ActionRow::builder()
+                    .use_markup(false)
                     .title(text)
                     .css_classes(["dimmed"])
                     .build();
@@ -596,7 +602,9 @@ impl Preferences {
             *self.shown_images.borrow_mut() = Some(shape);
         }
         self.images.set_title(
-            &store.map_or_else(String::new, |store| model::images_summary(&store.images)),
+            &store
+                .filter(|_| available)
+                .map_or_else(String::new, |store| model::images_summary(&store.images)),
         );
         if let Some(store) = store {
             for (row, image) in self.image_rows.borrow().iter().zip(&store.images) {
@@ -853,6 +861,7 @@ fn add_action(group: &gio::SimpleActionGroup, name: &str, run: impl Fn() + 'stat
 /// What decides the Images page's rows. Other changes update them in place.
 #[derive(PartialEq)]
 struct ImagesShape {
+    error: Option<String>,
     images: Vec<(String, bool)>,
     importing: bool,
     connected: bool,

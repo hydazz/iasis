@@ -1339,7 +1339,10 @@ impl Link {
         let _ = self.shared.refresh(None, None);
     }
 
-    pub(crate) fn hub_view(&self, store: &crate::images::Store) -> Option<iasis_api::HubView> {
+    pub(crate) fn hub_view(
+        &self,
+        store: Option<&crate::images::Store>,
+    ) -> Option<iasis_api::HubView> {
         let view = self.shared.view.lock().unwrap();
         let (status, snapshot) = view.sample.as_ref()?;
         let host = crate::view::Host {
@@ -2009,7 +2012,7 @@ mod tests {
                 status,
                 usb,
                 &crate::view::Host {
-                    store: &store,
+                    store: Some(&store),
                     models,
                 },
             );
