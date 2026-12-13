@@ -18,7 +18,11 @@ For a Mac, connect its [DFU port](https://support.apple.com/en-us/120694). For a
 
 Restore identifies devices before asking for confirmation. This can restart them into DFU or recovery. Erasure follows the confirmed ECIDs across port changes and installs the release the confirmation showed. Disconnected devices are skipped and a replacement in the same port is left alone. If a cached IPSW is older than the latest signed release, choose which to prefer at confirmation.
 
-**Details** shows the current job on a port. **Activity** keeps individual results after devices disconnect, including the installation result and any erase failure the device reported. One device waiting for Trust doesn't hold up the batch.
+**Details** shows the current job on a port. **Activity** keeps recent results after devices disconnect or the agent restarts. Select a job to check the installation and erase results separately. One device waiting for Trust doesn't hold up the batch.
+
+If the hub disconnects during a restore, reconnect the host cable and leave the devices in place. Iasis can retry while the job is active. If the agent stops, check **Activity** and the device before starting another restore. An interrupted job never restarts on its own.
+
+If **Restore…** is unavailable after an interruption, use the buttons on the [iPhone](https://support.apple.com/en-us/118106) or [iPad](https://support.apple.com/en-us/108925) to enter recovery mode, then choose **Restore…** in Iasis.
 
 **Settings > Restore** sets the defaults for the app, [CLI](../crates/iasis/README.md#cli) and [hub button](../hardware/boards/iasis/README.md#controls). The button prefers local IPSWs. To power off restored Macs, enable **After Erasing a Mac > Shut Down**.
 

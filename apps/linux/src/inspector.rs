@@ -153,9 +153,8 @@ impl StepRow {
                 let failed = matches!(erase, EraseVerdict::Failed { .. });
                 set_class(&self.erase, "error", failed);
                 set_class(&self.erase, "dimmed", !failed);
-                self.erase.set_visible(
-                    failed || (show_erase_result && step.state == StepState::Complete),
-                );
+                self.erase
+                    .set_visible(failed || (show_erase_result && step.state != StepState::Active));
             }
             None => self.erase.set_visible(false),
         }

@@ -336,7 +336,7 @@ public sealed partial class StepRow : Grid
         var restoring = step.ActiveRestoreProgress();
         Make.Collapse(bar, restoring is null);
         bar.Value = restoring?.Percent ?? 0;
-        var showErase = step.Erase is { } verdict && (verdict.Status == EraseStatus.Failed || (showEraseResult && step.State == StepState.Complete));
+        var showErase = step.Erase is { } verdict && (verdict.Status == EraseStatus.Failed || (showEraseResult && step.State != StepState.Active));
         Make.Collapse(erase, !showErase);
         erase.Text = step.Erase?.Title() ?? "";
         erase.Style = Theme.Style(step.Erase?.Status == EraseStatus.Failed ? "CaptionCritical" : "CaptionSecondary");

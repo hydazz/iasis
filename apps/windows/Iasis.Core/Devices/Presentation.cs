@@ -51,7 +51,11 @@ public static class JobResults
         : job.Run.Steps.FirstOrDefault(step => step.State is StepState.Active or StepState.Pending) is { } step ? step.Prompt ?? step.Kind.Working(step.Progress?.Percent)
         : "In Progress";
 
-    public static string? FollowUp(this JobRecord job) => job.Outcome?.FollowUp(job.Run);
+    public static string? FollowUp(this JobRecord job) => job.Outcome switch
+    {
+        Outcome.Failed or Outcome.Unconfirmed => job.Run.Steps.FirstOrDefault()?.Error,
+        _ => job.Outcome?.FollowUp(job.Run),
+    };
 }
 
 public static class ImageTitles

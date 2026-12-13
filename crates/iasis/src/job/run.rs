@@ -1,20 +1,34 @@
 //! A target's requested steps and results, retained by the agent.
 
 use std::{
+    fs,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
-    time::Instant,
 };
 
+use anyhow::{Result, ensure};
 use chrono::{DateTime, Utc};
 use iasis_api::{
     EraseVerdict, JobKind, Operation, OperationRun, OperationStep, PortView, Progress,
     SetupLanguage, SetupOptions, StepKind, StepState, SystemVersion, Target,
 };
 use log::Level;
+use serde::{Deserialize, Serialize};
 
 use crate::{logging::hub_port, watch::Watch};
 
 pub(crate) type PortWork = Arc<Run>;
+
+/// Job IDs name independent files so workers never have to lock one another to save a result.
+#[derive(Serialize, Deserialize)]
+struct Saved {
+    hub: u64,
+    port: iasis_protocol::Port,
+    generation: u32,
+    started_at: DateTime<Utc>,
+    finished_at: Option<DateTime<Utc>>,
+    run: OperationRun,
+}
 
 pub(crate) struct Run {
     pub hub: u64,
@@ -22,10 +36,10 @@ pub(crate) struct Run {
     pub(crate) generation: u32,
     pub kind: JobKind,
     /// Assigned once the agent accepts the job.
-    id: OnceLock<u64>,
+    registration: OnceLock<(u64, PathBuf)>,
     pub started_at: DateTime<Utc>,
     state: Mutex<OperationRun>,
-    finished: OnceLock<(Instant, DateTime<Utc>)>,
+    finished: OnceLock<DateTime<Utc>>,
     changes: Arc<Watch>,
 }
 
@@ -78,7 +92,7 @@ impl Run {
             port: target.port,
             generation: target.generation,
             kind,
-            id: OnceLock::new(),
+            registration: OnceLock::new(),
             started_at: Utc::now(),
             changes,
             state: Mutex::new(OperationRun { ecid, steps }),
@@ -127,20 +141,82 @@ impl Run {
         self.finished_at().is_none()
     }
 
-    pub fn finished_at(&self) -> Option<Instant> {
-        self.finished.get().map(|(at, _)| *at)
-    }
-
-    pub fn ended_at(&self) -> Option<DateTime<Utc>> {
-        self.finished.get().map(|(_, at)| *at)
+    pub fn finished_at(&self) -> Option<DateTime<Utc>> {
+        self.finished.get().copied()
     }
 
     pub fn id(&self) -> Option<u64> {
-        self.id.get().copied()
+        self.registration.get().map(|(id, _)| *id)
     }
 
-    pub fn assign(&self, id: u64) {
-        self.id.set(id).expect("a job is registered once");
+    pub fn assign(&self, id: u64, path: PathBuf) -> Result<()> {
+        self.registration
+            .set((id, path))
+            .expect("a job is registered once");
+        self.save(&self.state.lock().unwrap(), self.finished_at())
+    }
+
+    fn save(&self, state: &OperationRun, finished_at: Option<DateTime<Utc>>) -> Result<()> {
+        let Some((_, path)) = self.registration.get() else {
+            return Ok(());
+        };
+        let dir = path.parent().expect("job directory");
+        let mut file = tempfile::NamedTempFile::new_in(dir)?;
+        serde_json::to_writer(
+            file.as_file_mut(),
+            &Saved {
+                hub: self.hub,
+                port: self.port,
+                generation: self.generation,
+                started_at: self.started_at,
+                finished_at,
+                run: state.clone(),
+            },
+        )?;
+        file.persist(path)?;
+        Ok(())
+    }
+
+    pub fn reopen(id: u64, path: &Path) -> Result<PortWork> {
+        let saved: Saved = serde_json::from_slice(&fs::read(path)?)?;
+        ensure!(
+            !saved.run.steps.is_empty() && saved.run.finished() == saved.finished_at.is_some(),
+            "inconsistent job result"
+        );
+        let work = Arc::new(Self {
+            hub: saved.hub,
+            port: saved.port,
+            generation: saved.generation,
+            kind: crate::view::job_kind(&saved.run),
+            started_at: saved.started_at,
+            registration: OnceLock::from((id, path.to_owned())),
+            state: Mutex::new(saved.run),
+            finished: saved.finished_at.map(OnceLock::from).unwrap_or_default(),
+            changes: Arc::default(),
+        });
+        Ok(work)
+    }
+
+    /// The worker dies with the agent. Never resume an operation from a saved record.
+    pub fn interrupt(&self) {
+        let run = self.snapshot();
+        let Some(next) = run
+            .steps
+            .iter()
+            .find(|s| matches!(s.state, StepState::Active | StepState::Pending))
+        else {
+            return;
+        };
+        let message = match next.kind {
+            StepKind::Restore => {
+                "The Iasis agent stopped during the restore. Check the device before restoring it again."
+            }
+            StepKind::Revive => {
+                "The Iasis agent stopped during the revive. Check the device before reviving it again."
+            }
+            _ => "The Iasis agent stopped during setup. Check the device before continuing setup.",
+        };
+        self.stop(StepState::Unconfirmed, message.into());
     }
 
     pub fn succeeded(&self) -> bool {
@@ -174,13 +250,15 @@ impl Run {
         if *state == before {
             return;
         }
-        if state.finished() {
-            self.finished.get_or_init(|| (Instant::now(), Utc::now()));
-        }
+        // Progress ticks are transient. Save step transitions, identity and erase evidence.
+        let mut save = state.ecid != before.ecid
+            || state.steps[0].system != before.steps[0].system
+            || state.steps[0].erase != before.steps[0].erase;
         let states = before.steps.iter().map(|step| step.state);
         let states = states.chain(std::iter::repeat(StepState::Pending));
         for (step, before) in state.steps.iter().zip(states) {
             if step.state != before {
+                save = true;
                 let level = match step.state {
                     StepState::Failed
                     | StepState::NotStarted
@@ -190,6 +268,19 @@ impl Run {
                 };
                 log::log!(level, "{}: {step}", hub_port(self.hub, self.port));
             }
+        }
+        let finished_at = self
+            .finished_at()
+            .or_else(|| state.finished().then(Utc::now));
+        if save && let Err(error) = self.save(&state, finished_at) {
+            log::error!(
+                "{}: couldn't save job result: {error:#}",
+                hub_port(self.hub, self.port)
+            );
+        }
+        // Publish completion only after writing the result. Pruning can remove it from then on.
+        if let Some(at) = finished_at {
+            self.finished.get_or_init(|| at);
         }
         self.changes.changed();
     }

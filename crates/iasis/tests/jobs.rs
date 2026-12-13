@@ -1,35 +1,45 @@
-//! Exercise the CLI against a watch that stays quiet after its final frame.
+//! Exercise the CLI against an agent that restarts or stays quiet after its final frame.
 #![cfg(unix)]
 
 use std::{
     io::{BufRead, BufReader, Write},
     os::unix::net::UnixListener,
-    process::{Command, Stdio},
-    time::Duration,
+    process::{Command, Output, Stdio},
+    thread,
+    time::{Duration, Instant},
 };
 
-use iasis_api::{Reply, Request, State};
+use iasis_api::{JobRecord, Outcome, Reply, Request, State, StepState};
 
-#[test]
-fn following_a_finished_job_exits_on_the_last_frame() {
-    let state: State = serde_json::from_str(include_str!("../../api/fixtures/state.json")).unwrap();
-    let done = state.jobs.iter().find(|job| job.run.succeeded()).unwrap();
+fn watch(id: u64, json: bool, frames: &[&State]) -> Output {
     let home = tempfile::tempdir().unwrap();
     let listener = UnixListener::bind(home.path().join("agent.sock")).unwrap();
-    for json in [false, true] {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_iasis"));
-        command
-            .env("IASIS_HOME", home.path())
-            .args(["jobs", &done.id.to_string(), "--watch"]);
-        if json {
-            command.arg("--json");
-        }
-        let child = command
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let (mut stream, _) = listener.accept().unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_iasis"));
+    command
+        .env("IASIS_HOME", home.path())
+        .args(["jobs", &id.to_string(), "--watch"]);
+    if json {
+        command.arg("--json");
+    }
+    let child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    for (index, frame) in frames.iter().enumerate() {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let (mut stream, _) = loop {
+            match listener.accept() {
+                Ok(connection) => break connection,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(Instant::now() < deadline, "missing watch for frame {index}");
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Err(error) => panic!("{error}"),
+            }
+        };
+        stream.set_nonblocking(false).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
@@ -40,21 +50,57 @@ fn following_a_finished_job_exits_on_the_last_frame() {
             serde_json::from_str(&line).unwrap(),
             Request::Watch
         ));
-        writeln!(
-            stream,
-            "{}",
-            serde_json::to_string(&Reply::State(Box::new(state.clone()))).unwrap()
-        )
-        .unwrap();
-        assert_eq!(
-            input.read_line(&mut line).unwrap(),
-            0,
-            "a watch accepts no further requests"
-        );
-        let result = child.wait_with_output().unwrap();
+        let state = Reply::State(Box::new((*frame).clone()));
+        writeln!(stream, "{}", serde_json::to_string(&state).unwrap()).unwrap();
+        if index + 1 == frames.len() {
+            assert_eq!(
+                input.read_line(&mut line).unwrap(),
+                0,
+                "a watch accepts no further requests"
+            );
+        }
+    }
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn a_watch_reconnects_to_the_same_interrupted_job_without_repeating_the_operation() {
+    let mut state: State =
+        serde_json::from_str(include_str!("../../api/fixtures/state.json")).unwrap();
+    state.jobs.retain(|job| job.outcome.is_none());
+    let id = state.jobs[0].id;
+    let active = state.clone();
+    let job = &mut state.jobs[0];
+    let reason =
+        "The Iasis agent stopped during the restore. Check the device before restoring it again.";
+    job.run.steps[0].state = StepState::Unconfirmed;
+    job.run.steps[0].error = Some(reason.into());
+    job.run.steps[0].estimated_completion_at = None;
+    job.finished_at = Some(job.started_at);
+    job.outcome = Some(Outcome::Unconfirmed);
+    for json in [false, true] {
+        let result = watch(id, json, &[&active, &state]);
+        assert_eq!(result.status.code(), Some(1), "{result:?}");
+        let output = String::from_utf8(result.stdout).unwrap();
+        if json {
+            let jobs: Vec<JobRecord> =
+                serde_json::from_str(output.lines().last().unwrap()).unwrap();
+            assert_eq!(jobs[0].id, id);
+            assert_eq!(jobs[0].outcome, Some(Outcome::Unconfirmed));
+        }
+        assert!(output.contains(reason), "{output}");
+    }
+}
+
+#[test]
+fn following_a_finished_job_exits_on_the_last_frame() {
+    let state: State = serde_json::from_str(include_str!("../../api/fixtures/state.json")).unwrap();
+    let done = state.jobs.iter().find(|job| job.run.succeeded()).unwrap();
+    for json in [false, true] {
+        let result = watch(done.id, json, &[&state]);
         assert!(result.status.success(), "{result:?}");
         if json {
-            let jobs: Vec<iasis_api::JobRecord> = serde_json::from_slice(&result.stdout).unwrap();
+            let jobs: Vec<JobRecord> = serde_json::from_slice(&result.stdout).unwrap();
             assert_eq!(jobs, std::slice::from_ref(done));
         } else {
             assert!(String::from_utf8_lossy(&result.stdout).contains(&format!("Job {}", done.id)));
