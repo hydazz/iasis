@@ -20,7 +20,7 @@ public sealed partial class DeviceInspector : UserControl
     private readonly TextBlock emptyTitle = Make.Text("No Selection", "Secondary");
     private readonly TextBlock emptyTime = Make.Text("", "Secondary");
 
-    private readonly FontIcon kind = Make.Icon(Glyphs.Unknown, 28);
+    private readonly KindIcon kind = new() { Glyph = Glyphs.Unknown, Size = 28 };
     private readonly TextBlock name = Make.Text("", "BodyStrongTextBlockStyle");
     private readonly TextBlock model = Make.Text("", "Secondary");
 

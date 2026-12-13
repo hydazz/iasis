@@ -369,7 +369,8 @@ public enum Overall
     Attention,
 }
 
-/// The kind of Apple device, from its name or what it reports to the hub.
+/// The kind of device: an Apple device, from its name or what it reports to the hub, or another
+/// Iasis hub.
 [JsonConverter(typeof(SnakeCaseEnum<DeviceKind>))]
 public enum DeviceKind
 {
@@ -388,6 +389,8 @@ public enum DeviceKind
     AppleTv,
     AppleWatch,
     AppleVision,
+    /// Another hub, wired to this port by its host port.
+    Iasis,
 }
 
 [JsonConverter(typeof(SnakeCaseEnum<Hue>))]

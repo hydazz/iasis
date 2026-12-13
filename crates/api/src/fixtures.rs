@@ -269,6 +269,7 @@ fn state() -> State {
             Some(K::AppleTv),
             "Apple TV 4K (3rd generation)",
         ),
+        (PortStatus::Idle, Some(K::Iasis), "Bench B"),
     ];
     let mode = |status| match status {
         PortStatus::Recovery => Some(DeviceMode::Recovery),
@@ -327,6 +328,24 @@ fn state() -> State {
             ..port(1)
         }
     });
+    // Bench B, wired to this hub by its host port.
+    ports[14] = PortView {
+        usb: Some(Usb::Other),
+        mode: None,
+        serial: Some("a0000000a5150010".into()),
+        link: Some(UsbLink::Usb3),
+        link_mbps: Some(10_000),
+        power: Some(PortPower {
+            agreement: PowerAgreement::TypeC,
+            millivolts: 5_000,
+            milliamps: 3_000,
+        }),
+        reboot: false,
+        restore: false,
+        advance_setup: None,
+        light: light(Hue::White, false, false),
+        ..ports[14].clone()
+    };
     let hub = |serial: &str, name: &str, title: &str, ports: &mut [PortView]| {
         for (port, number) in ports.iter_mut().zip(Port::ALL) {
             port.number = number;

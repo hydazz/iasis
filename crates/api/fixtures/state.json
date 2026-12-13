@@ -896,6 +896,46 @@
           "awaiting": null,
           "run": null,
           "needs": null
+        },
+        {
+          "number": 5,
+          "generation": 7,
+          "enabled": true,
+          "occupied": true,
+          "status": {
+            "state": "idle"
+          },
+          "device": "Bench B",
+          "kind": "iasis",
+          "model": null,
+          "serial": "a0000000a5150010",
+          "system": null,
+          "ecid": null,
+          "usb": "other",
+          "mode": null,
+          "light": {
+            "hue": "white",
+            "pulse": false,
+            "dim": false
+          },
+          "link": "usb3",
+          "link_mbps": 10000,
+          "debug_usb": false,
+          "power": {
+            "agreement": "type_c",
+            "millivolts": 5000,
+            "milliamps": 3000
+          },
+          "allocated_mw": 15000,
+          "fault": null,
+          "dfu": false,
+          "advance_setup": null,
+          "reboot": false,
+          "restore": false,
+          "job": null,
+          "awaiting": null,
+          "run": null,
+          "needs": null
         }
       ],
       "notice": null

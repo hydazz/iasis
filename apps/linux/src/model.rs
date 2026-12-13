@@ -868,6 +868,7 @@ pub fn kind_icon(kind: Option<DeviceKind>) -> &'static str {
         Some(DeviceKind::HomePod | DeviceKind::HomePodMini) => "audio-speakers-symbolic",
         Some(DeviceKind::AppleTv) => "tv-symbolic",
         Some(DeviceKind::AppleWatch) => "preferences-system-time-symbolic",
+        Some(DeviceKind::Iasis) => "tools.iasis-symbolic",
         _ => UNKNOWN_ICON,
     }
 }
@@ -1067,6 +1068,7 @@ mod tests {
                 (text("DFU"), Mark::None),
                 (None, Mark::None),
                 (None, Mark::None),
+                (None, Mark::None),
             ]
         );
         let list = devices(&state);
@@ -1082,6 +1084,11 @@ mod tests {
         assert_eq!(icons, [None, None, Some(UNKNOWN_ICON)]);
         assert_eq!(list[13].state(), None);
         assert_eq!(usb_title(&list[16].port), "USB 2 (480 Mb/s) · Debug USB");
+        // Another hub on a port shows as itself.
+        assert_eq!(
+            (list[19].name(), list[19].kind()),
+            ("Bench B".to_owned(), Some("tools.iasis-symbolic"))
+        );
 
         // A Mac that answers the hub but not USB may be asleep.
         state.hubs[0].ports[3].kind = Some(DeviceKind::MacBook);
