@@ -93,30 +93,6 @@ enum DeviceSymbol {
         case .iasis: iasis
         }
     }
-
-    /// Catalog entries name a device without its kind.
-    static func kind(named name: String) -> String {
-        let name = name.lowercased()
-        let kinds: [(String, AgentState.DeviceKind)] = [
-            ("ipad", .iPad),
-            ("iphone", .iPhone),
-            ("ipod", .iPod),
-            ("macbook", .macBook),
-            ("mac mini", .macMini),
-            ("mac studio", .macStudio),
-            ("mac pro", .macPro),
-            ("imac", .iMac),
-            ("mac", .mac),
-            ("homepod mini", .homePodMini),
-            ("homepod", .homePod),
-            ("audioaccessory", .homePod),
-            ("apple tv", .appleTV),
-            ("appletv", .appleTV),
-            ("apple watch", .appleWatch),
-            ("apple vision", .appleVision),
-        ]
-        return kinds.first { name.hasPrefix($0.0) }.map { kind($0.1) } ?? unknown
-    }
 }
 
 /// A device's symbol at the current font size. Another hub takes the app's mark, sized to the

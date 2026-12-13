@@ -12,7 +12,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail, ensure};
-use iasis_api::{CatalogModel, Fetch, Images, Offer, Release};
+use iasis_api::{Fetch, Images, Offer, Release};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tempfile::TempPath;
@@ -1155,7 +1155,7 @@ impl Store {
             .map(|device| device.name.clone())
     }
 
-    pub fn catalog(&self) -> Result<Vec<CatalogModel>> {
+    pub fn catalog(&self) -> Result<Vec<Device>> {
         let signed = self.signed_models()?;
         let mut devices = self.0.lock().saved.devices.clone();
         // A newly released model may be missing from the cached catalog.
@@ -1168,14 +1168,8 @@ impl Store {
         if unlisted {
             devices = self.0.devices()?;
         }
-        Ok(devices
-            .into_iter()
-            .filter(|device| signed.contains(&device.identifier))
-            .map(|device| CatalogModel {
-                identifier: device.identifier,
-                name: device.name,
-            })
-            .collect())
+        devices.retain(|device| signed.contains(&device.identifier));
+        Ok(devices)
     }
 
     fn signed_models(&self) -> Result<BTreeSet<String>> {

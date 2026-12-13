@@ -314,7 +314,7 @@ internal static class ReleasePicker
                 {
                     Orientation = Orientation.Horizontal,
                     Spacing = 10,
-                    Children = { Make.Icon(Glyphs.Kind(DeviceKinds.Of(entry.Name)), 16), new TextBlock { Text = entry.Name } },
+                    Children = { Make.Icon(Glyphs.Kind(entry.Kind), 16), new TextBlock { Text = entry.Name } },
                 };
                 ToolTipService.SetToolTip(row, entry.Identifier);
                 return row;

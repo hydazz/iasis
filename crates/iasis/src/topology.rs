@@ -191,6 +191,16 @@ impl UsbDevice {
         }
     }
 
+    /// A restore transport's USB serial encodes protocol data, as does a mobile device's UDID.
+    pub(crate) fn hardware_serial(&self) -> Option<&str> {
+        match &self.apple {
+            Some(apple) => apple.serial.as_deref(),
+            None => self.serial_number.as_deref(),
+        }
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    }
+
     /// Apple uses product strings for both hardware families and recovery transports.
     pub(crate) fn product_name(&self) -> Option<&str> {
         let name = self.product.as_deref()?.trim();
@@ -768,6 +778,10 @@ mod tests {
         d.vendor_id = 0x05ac;
         d.apple = AppleDevice::from_usb(d.vendor_id, 0x1281, 0, None, None);
         assert!(d.apple.is_some());
+        d.serial_number = Some("CPID:8103 ECID:001122".into());
+        assert_eq!(d.hardware_serial(), None);
+        d.apple.as_mut().unwrap().serial = Some("AB12".into());
+        assert_eq!(d.hardware_serial(), Some("AB12"));
         d.product = Some("Apple Mobile Device (Recovery Mode)".into());
         assert_eq!(d.product_name(), None);
         d.product = Some("iPad".into());

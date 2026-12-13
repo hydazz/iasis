@@ -223,6 +223,7 @@ pub struct Release {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatalogModel {
+    pub kind: Option<DeviceKind>,
     pub identifier: String,
     pub name: String,
 }
@@ -478,7 +479,7 @@ pub struct PortView {
     pub kind: Option<DeviceKind>,
     /// The model identifier, such as `Mac17,3`.
     pub model: Option<String>,
-    /// Hardware serial reported in recovery, by a booted Mac, or by a paired iPhone or iPad.
+    /// USB serial for a peripheral, hub serial for Iasis, or a decoded Apple hardware serial.
     pub serial: Option<String>,
     /// Installed OS reported by a booted iPhone or iPad that trusts this host.
     pub system: Option<SystemVersion>,
@@ -574,8 +575,7 @@ pub enum DeviceMode {
     Booted,
 }
 
-/// The kind of device: an Apple device, from its name or what it reports to the hub, or
-/// another Iasis hub.
+/// Presentation hint for the device's icon. Capabilities are reported separately.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeviceKind {
