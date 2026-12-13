@@ -21,10 +21,10 @@ public class DeviceTests
         (string, string?, string?, Mark)[] expected =
         [
             ("iPad (10th generation)", null, "Restoring 42%", Mark.Progress(0.42)),
-            ("USB Keyboard", "Revive Outcome Unknown", "Revive Outcome Unknown", Mark.Unconfirmed),
+            ("USB Keyboard", null, null, Mark.None),
             ("MacBook Air (M1, 2020)", "Overcurrent", null, Mark.None),
             ("iPhone 17 Pro", "Unlock to Identify", null, Mark.None),
-            ("Off", null, null, Mark.None),
+            ("Off", "Overcurrent", null, Mark.None),
             ("Mac mini (2024)", "Waiting for Image", "Waiting for Image", Mark.Progress(null)),
             ("Mac Studio (2025)", "Restarting", "Restarting", Mark.Progress(null)),
             ("Mac Pro (2023)", "Entering DFU", "Entering DFU", Mark.Progress(null)),
@@ -65,14 +65,16 @@ public class DeviceTests
             port.Status = new PortStatus.Finished(record.Kind, outcome);
             return state.Devices()[1];
         }
-        Assert.Equal(("Restored", "Set Region Failed", Mark.None), Shows(Shown(1, Outcome.Partial)));
+        var partial = Shown(1, Outcome.Partial);
+        Assert.Equal("Restored · Set Region Failed", partial.TraySubtitle);
+        Assert.Equal("The device does not support the requested region", partial.Run!.Steps[1].Error);
         Assert.Equal(("Restored", null, Mark.None), Shows(Shown(1, Outcome.Succeeded)));
         Assert.Equal(("Restore Failed", null, Mark.Failed), Shows(Shown(1, Outcome.Failed)));
         Assert.Equal(("Erase Failed", null, Mark.Failed), Shows(Shown(5, Outcome.Failed)));
         Assert.Equal(("Set Up", null, Mark.None), Shows(Shown(2, Outcome.Succeeded)));
         Assert.Equal(("Advance Setup Outcome Unknown", null, Mark.Unconfirmed), Shows(Shown(2, Outcome.Unconfirmed)));
         state.Jobs[1].Run.Steps[1].State = StepState.Failed;
-        Assert.Equal(("Setup Incomplete", "Activate Failed", Mark.None), Shows(Shown(2, Outcome.Partial)));
+        Assert.Equal(("Setup Incomplete · Activate Failed", null, Mark.None), Shows(Shown(2, Outcome.Partial)));
         Assert.Equal("Revive Outcome Unknown", Shown(4, Outcome.Unconfirmed).Activity);
 
         static (string?, string?, Mark) Shows(Device device) => (device.Note?.Text, device.Note?.Detail, device.Mark);
@@ -219,10 +221,9 @@ public class DeviceTests
         Assert.Null(Port(3).Note);
         Assert.Equal(new Note("Protection tripped", Alert: true), Port(5).Note);
 
-        // The row reads Off, and the inspector still shows why the port may have stopped.
         state.Hubs[0].Ports[4].Enabled = false;
         state.Hubs[0].Ports[4].Status = new PortStatus.Off();
-        Assert.Null(Port(5).Note);
+        Assert.Equal(new Note("Protection tripped", Alert: true), Port(5).Note);
         Assert.Equal(new Note("Protection tripped", Alert: true), Port(5).Attention);
 
         state.Hubs[0].Ports[1].Mode = DeviceMode.PortDfu;

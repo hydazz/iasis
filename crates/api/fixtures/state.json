@@ -105,9 +105,7 @@
           "enabled": true,
           "occupied": true,
           "status": {
-            "state": "finished",
-            "kind": "revive",
-            "outcome": "unconfirmed"
+            "state": "idle"
           },
           "device": "USB Keyboard",
           "kind": null,
@@ -118,9 +116,9 @@
           "usb": "other",
           "mode": null,
           "light": {
-            "hue": "amber",
+            "hue": "white",
             "pulse": false,
-            "dim": false
+            "dim": true
           },
           "link": "usb3",
           "link_mbps": 5000,
@@ -136,18 +134,9 @@
           "advance_setup": null,
           "reboot": false,
           "restore": false,
-          "job": 4,
+          "job": null,
           "awaiting": null,
-          "run": {
-            "ecid": "00100000a5150007",
-            "steps": [
-              {
-                "kind": "revive",
-                "state": "unconfirmed",
-                "error": "The device disconnected"
-              }
-            ]
-          },
+          "run": null,
           "needs": null
         },
         {
@@ -260,7 +249,7 @@
           "debug_usb": false,
           "power": null,
           "allocated_mw": 0,
-          "fault": null,
+          "fault": "Overcurrent",
           "dfu": false,
           "advance_setup": null,
           "reboot": false,
@@ -1202,8 +1191,8 @@
     "problem": "No route to the internet",
     "ports": [
       {
-        "hub": "80000000a515000f",
-        "port": 2,
+        "hub": "a0000000a5150010",
+        "port": 5,
         "active": true,
         "problem": "DHCP failed"
       }
