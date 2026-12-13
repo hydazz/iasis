@@ -41,6 +41,7 @@ from .artwork import icon
 from .battery import Battery
 from .battery import seat as battery_seat
 from .board import Board, load
+from .display import OLEDModule
 from .side import CARRIER_CORNERS, Pair, pair
 from .side import assemble as side_board
 
@@ -126,9 +127,8 @@ BUTTON_TRAVEL = 0.6  # swept volume for the fit check
 class Display:
     """Module dimensions relative to the PCB centre, with the flex toward the front."""
 
-    name: str
     pcb: tuple[float, float, float]  # x, y, thickness
-    glass: tuple[float, float, float, float, float]  # centre X/Y, width, height, thickness
+    glass: float  # thickness at the border
     active: tuple[float, float, float, float]  # active centre X/Y, width, height
     back: float  # tallest part under the PCB, connector included
     locators: tuple[tuple[float, float], ...]
@@ -137,9 +137,8 @@ class Display:
 
 # Dimensions from the Adafruit 938 board, fabrication drawing and STEP model.
 OLED = Display(
-    name="Adafruit 938 1.3in 128x64 OLED",
     pcb=(35.56, 33.02, 1.57),
-    glass=(0.0, 0.06, 34.5, 23.0, 1.5),
+    glass=1.5,
     active=(0.0, 2.11, 29.42, 14.70),
     back=3.0,  # the JST-SH sockets
     locators=((-15.24, -13.97), (15.24, 13.97)),
@@ -150,8 +149,6 @@ WINDOW_MARGIN = 0.5  # window beyond the active area, each side and rear
 WINDOW_FRONT_MARGIN = 0.8  # shows the whole active area from 45 degrees in front
 WINDOW_BEVEL = 1.4  # 45 degree chamfer round the window's outer edge
 GLASS_GAP = 0.4  # clearance for the folded flex
-DISPLAY_EAR_R = 2.54
-DISPLAY_HOLE_D = 2.5
 PIN_D, SOCKET_D = 2.3, 2.4
 PIN_EMBED = 2.4
 PIN_HEAD_D, PIN_HEAD_H = 4.8, 1.2
@@ -288,7 +285,7 @@ class Layout:
                 and b.max.Y > self.display_y - h / 2 - MIN_GAP
             ]
         )
-        top = max(top, local_top + MIN_GAP + OLED.back + thickness + OLED.glass[4] + GLASS_GAP)
+        top = max(top, local_top + MIN_GAP + OLED.back + thickness + OLED.glass + GLASS_GAP)
         return math.ceil(top * 2) / 2
 
     @cached_property
@@ -307,7 +304,11 @@ class Layout:
     @property
     def display_face(self) -> float:
         """Glass-side face of the OLED PCB, seated against the lid posts."""
-        return self.top_inside - GLASS_GAP - OLED.glass[4]
+        return self.top_inside - GLASS_GAP - OLED.glass
+
+    @cached_property
+    def display(self) -> OLEDModule:
+        return OLEDModule(self.display_x, self.display_y, self.display_face)
 
     @cached_property
     def fasteners(self) -> tuple[Fastener, ...]:
@@ -344,7 +345,6 @@ class Layout:
 class Lid:
     part: Part
     markings: Compound  # flush inlays for the second colour
-    module: Part | None  # the screen's envelope
 
 
 @dataclass
@@ -532,9 +532,8 @@ def lid(lay: Layout, display: Display | None) -> Lid:
     cuts += _side_intakes(lay)
     sw = lay.board.box(BUTTON).center()
     cuts.append(Pos(sw.X, sw.Y, top_in - 1) * Cylinder(CAP_BORE / 2, TOP + 2, align=BASE))
-    module = None
     if display:
-        window, module = _display(lay, display)
+        window = _window(lay, display)
         seats, sockets = _oled_seats(lay)
         shell += seats
         cuts.extend([window, *sockets])
@@ -542,7 +541,7 @@ def lid(lay: Layout, display: Display | None) -> Lid:
     markings = _markings(lay)
     shell -= Compound([*cuts, markings])
     shell.label = "oled lid" if display else "lid"
-    return Lid(cast(Part, shell), markings, module)
+    return Lid(cast(Part, shell), markings)
 
 
 def cap(lay: Layout) -> Part:
@@ -600,10 +599,8 @@ def display_pins(lay: Layout) -> list[Part]:
     return [Pos(lay.display_x + dx, lay.display_y + dy, z) * pin for dx, dy in OLED.sockets]
 
 
-def _display(lay: Layout, d: Display) -> tuple[Part, Part]:
-    """Window and module envelope, including clear mounting corners."""
+def _window(lay: Layout, d: Display) -> Part:
     top_in, top_out = lay.top_inside, lay.top_out
-    pw, pd, pt = d.pcb
     x = lay.display_x
     ax, ay, aw, ah = d.active
     w, h = aw + 2 * WINDOW_MARGIN, ah + WINDOW_MARGIN + WINDOW_FRONT_MARGIN
@@ -612,31 +609,7 @@ def _display(lay: Layout, d: Display) -> tuple[Part, Part]:
     bevel = Pos(x + ax, wy, top_out - WINDOW_BEVEL) * Rectangle(w, h)
     window += extrude(bevel, amount=WINDOW_BEVEL + 1, taper=-45)
 
-    gx, gy, gw, gh, gt = d.glass
-    face = lay.display_face
-    # The front mounting ears are semicircular, with a notch between them.
-    r = DISPLAY_EAR_R
-    outline = RectangleRounded(pw, pd, r)
-    outline -= Pos(0, -pd / 2 + r) * Rectangle(pw + 2, 2 * r)
-    for hx in (-pw / 2 + r, pw / 2 - r):
-        outline += Pos(hx, -pd / 2 + r) * Circle(r)
-        outline += Pos(hx, -pd / 2 + 1.5 * r) * Rectangle(2 * r, r)
-    module = extrude(Pos(x, 0, face) * Sketch(outline.faces()), amount=-pt)
-    for hx, hy in (*d.locators, *d.sockets):
-        module -= Pos(x + hx, hy, face - pt - 0.1) * Cylinder(
-            DISPLAY_HOLE_D / 2, pt + 0.2, align=BASE
-        )
-    # Vendor components occupy the middle strip; the mounting-ear margins are bare.
-    back = Pos(x, 0, face - pt) * Box(
-        pw, pd - 4 * r, d.back, align=(Align.CENTER, Align.CENTER, Align.MAX)
-    )
-    flex = Pos(x, -9, face - pt) * Box(
-        22.2, 11.2, 0.3, align=(Align.CENTER, Align.CENTER, Align.MAX)
-    )
-    module += back + flex
-    module += Pos(x + gx, gy, face) * Box(gw, gh, gt, align=BASE)
-    module.label = f"{d.name} envelope"
-    return Pos(0, lay.display_y) * window, Pos(0, lay.display_y) * cast(Part, module)
+    return Pos(0, lay.display_y) * cast(Part, window)
 
 
 def _usb_cut(o: Opening) -> Part:

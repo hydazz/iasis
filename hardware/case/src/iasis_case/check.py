@@ -274,7 +274,7 @@ def _lid(
         _access(r, lay, name, o, part, a.base)
     _usb_lift(r, lay, name, part)
     _top(r, lay, name, lid, floor)
-    if lid.module is not None:
+    if name == "oled":
         _oled(r, a, name, lid, parts)
 
 
@@ -357,12 +357,9 @@ def _top(r: Report, lay: case.Layout, name: str, lid: case.Lid, floor: float) ->
 def _oled(
     r: Report, a: case.Assembly, name: str, lid: case.Lid, parts: list[tuple[str, Shape]]
 ) -> None:
-    lay, module = a.lay, lid.module
-    assert module is not None
-    ax, ay, width, height = case.OLED.active
-    z = lay.top_inside - case.GLASS_GAP
-    area = Pos(lay.display_x + ax, lay.display_y + ay, z) * Rectangle(width, height)
-    sight = extrude(area, dir=(0, -1, 1), amount=(case.GLASS_GAP + case.TOP + 0.1) * 2**0.5)
+    lay, module = a.lay, a.lay.display.module
+    area = lay.display.active
+    sight = extrude(area, dir=(0, -1, 1), amount=(lay.top_out - area.center().Z + 0.1) * 2**0.5)
     r.check(
         _overlap(lid.part, sight) < 1e-5, f"{name}: whole active area visible at 45° from the front"
     )

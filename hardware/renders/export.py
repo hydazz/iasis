@@ -4,13 +4,9 @@ import math
 from pathlib import Path
 
 from build123d import (
-    Align,
     BoundBox,
-    Box,
     Compound,
     GeomType,
-    Pos,
-    Rectangle,
     Vector,
     export_stl,
 )
@@ -19,15 +15,6 @@ from build123d.topology.shape_core import Shape
 from iasis_case import case
 
 OUT = Path(__file__).resolve().parents[2] / "build" / "renders"
-
-
-def screen(lay: case.Layout) -> dict[str, Shape]:
-    x, y, width, height, thickness = case.OLED.glass
-    glass = Box(width, height, thickness, align=(Align.CENTER, Align.CENTER, Align.MIN))
-    active_x, active_y, active_width, active_height = case.OLED.active
-    picture = Pos(active_x, active_y, thickness + 0.01) * Rectangle(active_width, active_height)
-    place = Pos(lay.display_x, lay.display_y, lay.display_face)
-    return {"glass": place * Pos(x, y, 0) * glass, "picture": place * picture}
 
 
 def light(box: BoundBox) -> Vector:
@@ -59,22 +46,19 @@ def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     a = case.assemble(case.mainboard_layout())
     lay, hub, plain = a.lay, a.lids["oled"], a.lids["plain"]
-    assert hub.module is not None
-    width, depth, thickness = case.OLED.pcb
-    module_pcb = hub.module & (
-        Pos(lay.display_x, lay.display_y, lay.display_face)
-        * Box(width, depth, thickness, align=(Align.CENTER, Align.CENTER, Align.MAX))
-    )
     display_lid = Compound([hub.part, *case.display_pins(lay)])
     shapes: dict[str, Shape] = {
         "button": a.cap,
         "hub": Compound([a.base, display_lid]),
-        **screen(lay),
+        "glass": lay.display.glass,
+        "picture": lay.display.active,
+        "display-pcb": lay.display.pcb,
+        "display-components": lay.display.components,
+        "display-flex": lay.display.flex,
         "tray": a.base,
         "display-lid": display_lid,
         "hub-lettering": hub.markings,
         "lid-lettering": plain.markings,
-        "display-pcb": module_pcb,
         "mainboard": lay.board.body,
         "lid": plain.part,
     }
