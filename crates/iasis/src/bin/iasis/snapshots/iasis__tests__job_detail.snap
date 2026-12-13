@@ -4,7 +4,7 @@ expression: "jobs::detail(&state, &state.jobs[0], &screen(100))"
 ---
 Job 1  Restore
   Device    iPad (10th generation)
-  Status    Restored, setup incomplete
+  Status    Restored · Set region failed
   Port      Bench A · Port 2
   Serial    TESTDEVICE23
   ECID      00100000a5150007

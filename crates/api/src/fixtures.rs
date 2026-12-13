@@ -127,10 +127,7 @@ fn state() -> State {
             ..port(1)
         },
         PortView {
-            status: PortStatus::Finished {
-                kind: JobKind::Revive,
-                outcome: Outcome::Unconfirmed,
-            },
+            status: PortStatus::Idle,
             usb: Some(Usb::Other),
             mode: None,
             device: Some("USB Keyboard".into()),
@@ -148,12 +145,7 @@ fn state() -> State {
             allocated_mw: 7_500,
             reboot: false,
             restore: false,
-            job: Some(4),
-            run: Some(run(vec![OperationStep {
-                error: Some("The device disconnected".into()),
-                ..step(StepKind::Revive, StepState::Unconfirmed)
-            }])),
-            light: light(Hue::Amber, false, false),
+            light: light(Hue::White, false, true),
             ..port(2)
         },
         PortView {
@@ -201,6 +193,7 @@ fn state() -> State {
         },
         PortView {
             status: PortStatus::Off,
+            fault: Some("Overcurrent".into()),
             enabled: false,
             occupied: false,
             device: None,
@@ -465,8 +458,8 @@ fn state() -> State {
             ready: false,
             problem: Some("No route to the internet".into()),
             ports: vec![SharingPort {
-                hub: "80000000a515000f".into(),
-                port: Port::ALL[1],
+                hub: "a0000000a5150010".into(),
+                port: Port::ALL[4],
                 active: true,
                 problem: Some("DHCP failed".into()),
             }],
