@@ -333,12 +333,6 @@ fn device_ecid(
     port: Port,
     known: Option<u64>,
 ) -> Option<u64> {
-    if snapshot
-        .target(port)
-        .is_some_and(crate::topology::UsbDevice::is_host)
-    {
-        return None;
-    }
     crate::host::observe(snapshot, port).identity(known)
 }
 
@@ -901,12 +895,6 @@ impl Agent {
         ensure!(link.session() == group.session, "The hub reconnected");
         let (status, snapshot) = link.observe()?;
         targets(&status, &[target])?;
-        ensure!(
-            !snapshot
-                .target(target.port)
-                .is_some_and(crate::topology::UsbDevice::is_host),
-            "The computer running Iasis cannot be its own target"
-        );
         // Identification holds the port like a command. It isn't an operation of its own: a
         // failure returns to the client that asked to restore.
         let _reserved = {
