@@ -225,10 +225,10 @@ struct DeviceTests {
 
     @Test func eachJobNamesItsResultAndWhatItLeftUndone() throws {
         #expect(try Fixtures.contractState.jobs.map(\.result) == [
-            Note("Restored", detail: "Set Region Failed"),
+            Note("Restored · Set Region Failed", detail: "The device does not support the requested region"),
             Note("Set Up"),
             Note("Restoring 42%"),
-            Note("Revive Outcome Unknown"),
+            Note("Revive Outcome Unknown", detail: "The device disconnected"),
             Note("Erase Failed"),
         ])
 
@@ -246,7 +246,7 @@ struct DeviceTests {
         #expect(job.result == Note("Restored"))
         job.outcome = .partial
         job.run.steps.append(.init(kind: .requestEnrollment, state: .onDevice, error: "Sign in to continue enrollment."))
-        #expect(job.result == Note("Restored", detail: "Continue on Device"))
+        #expect(job.result == Note("Restored · Continue on Device", detail: "Sign in to continue enrollment."))
     }
 
     @Test func theEstimateCoversEveryActiveRestoreOrNone() throws {

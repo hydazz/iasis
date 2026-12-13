@@ -3,11 +3,12 @@
 use std::{
     collections::BTreeMap,
     io::{self, IsTerminal},
-    time::Duration,
+    thread,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Result, bail, ensure};
-use iasis::agent::Client;
+use iasis::{agent::Client, home::Home};
 use iasis_api::{JobRecord, Outcome, PortStatus, PortView, Reply, Request, State, StepState};
 use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressStyle};
 
@@ -31,13 +32,9 @@ pub fn run(client: &mut Client, args: cli::Jobs) -> Result<bool> {
     if args.watch {
         let mut watch = Watch::new(args.json);
         watch.start()?;
-        let mut reply = client.ask(&Request::Watch)?;
+        let mut next = watch_jobs(client, &args.ids);
         loop {
-            let state = match reply {
-                Reply::State(state) => state,
-                Reply::Error(error) => bail!(error),
-                _ => bail!("The agent sent no state"),
-            };
+            let state = next()?;
             if args.json && !args.ids.is_empty() {
                 let jobs = selected(&state, &args.ids)?;
                 output::json_line(&jobs)?;
@@ -53,7 +50,6 @@ pub fn run(client: &mut Client, args: cli::Jobs) -> Result<bool> {
                     |_| rows(&state),
                 )?;
             }
-            reply = client.receive()?;
         }
     }
     let state = client.state()?;
@@ -78,15 +74,49 @@ pub fn run(client: &mut Client, args: cli::Jobs) -> Result<bool> {
     Ok(true)
 }
 
+/// Job IDs survive a restart. Reopen only the watch, never the request that started the jobs.
+fn watch_jobs<'a>(
+    client: &'a mut Client,
+    ids: &'a [u64],
+) -> impl FnMut() -> Result<Box<State>> + 'a {
+    let mut first = Some(client.ask(&Request::Watch));
+    move || {
+        let mut reply = first.take().unwrap_or_else(|| client.receive());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while let Err(error) = reply {
+            if error.is::<serde_json::Error>() {
+                return Err(error);
+            }
+            if Instant::now() >= deadline {
+                let jobs = ids.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
+                let command = format!("iasis jobs {jobs}");
+                bail!(
+                    "Lost contact with the Iasis agent. When it's available, check the results with {}.",
+                    command.trim_end()
+                );
+            }
+            thread::sleep(Duration::from_millis(250));
+            reply = Client::connect(&Home::locate()?).and_then(|new| {
+                *client = new;
+                client.ask(&Request::Watch)
+            });
+        }
+        match reply? {
+            Reply::State(state) => Ok(state),
+            Reply::Error(error) => bail!(error),
+            _ => bail!("The agent sent no state"),
+        }
+    }
+}
+
 fn selected<'a>(state: &'a State, ids: &[u64]) -> Result<Vec<&'a JobRecord>> {
     ids.iter()
         .map(|id| {
-            state.jobs.iter().find(|job| job.id == *id).ok_or_else(|| {
-                anyhow::anyhow!(
-                    "The agent has no job {id}. It forgets jobs when it restarts, and keeps only \
-                     the most recent."
-                )
-            })
+            state
+                .jobs
+                .iter()
+                .find(|job| job.id == *id)
+                .ok_or_else(|| anyhow::anyhow!("Job {id} isn't in the agent's recent jobs."))
         })
         .collect()
 }
@@ -142,7 +172,7 @@ fn job_status(state: &State, job: &JobRecord, screen: Option<&Screen>) -> String
 
 pub fn list(state: &State, screen: &Screen) -> String {
     if state.jobs.is_empty() {
-        return "No jobs. The agent forgets jobs when it restarts.\n".into();
+        return "No recent jobs.\n".into();
     }
     let mut grid =
         Grid::new(["JOB", "STARTED", "PORT", "DEVICE", "OPERATION", "STATUS"]).flexible(3);
@@ -229,13 +259,9 @@ pub fn follow(client: &mut Client, ids: &[u64]) -> Result<bool> {
         .expect("a valid template")
         .progress_chars("━╸─");
     let mut shown: BTreeMap<u64, (ProgressBar, String)> = BTreeMap::new();
-    let mut reply = client.ask(&Request::Watch)?;
+    let mut next = watch_jobs(client, ids);
     loop {
-        let state = match reply {
-            Reply::State(state) => state,
-            Reply::Error(error) => bail!(error),
-            _ => bail!("The agent sent no state"),
-        };
+        let state = next()?;
         let screen = Screen::current();
         let jobs = selected(&state, ids)?;
         for &job in &jobs {
@@ -281,7 +307,6 @@ pub fn follow(client: &mut Client, ids: &[u64]) -> Result<bool> {
         if jobs.iter().all(|job| job.outcome.is_some()) {
             return Ok(summarize(&state, jobs));
         }
-        reply = client.receive()?;
     }
 }
 

@@ -33,7 +33,7 @@ struct OperationStepRow: View {
                         .tint(.accentColor)
                         .accessibilityHidden(true)
                 }
-                if let erase = step.erase, erase.status == .failed || (showEraseResult && step.state == .complete) {
+                if let erase = step.erase, erase.status == .failed || (showEraseResult && step.state != .active) {
                     Text(erase.title)
                         .font(.callout)
                         .foregroundStyle(erase.status == .failed ? Color.red : .secondary)

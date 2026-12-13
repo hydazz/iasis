@@ -79,9 +79,7 @@ struct Device: Identifiable, Equatable {
         case .working:
             run?.steps.compactMap(\.prompt).first.map { Note($0) }
         case .finished:
-            attention.map { result in
-                result.detail.map { Note("\(result.text) · \($0)") } ?? result
-            }
+            attention.map { Note($0.summary) }
         case .dfu, .recovery, .idle:
             // A booted device needs nothing, so it says nothing.
             port.mode == .booted ? nil : state.map { Note($0) }
@@ -147,6 +145,10 @@ struct Note: Equatable {
     let text: String
     let detail: String?
     let alert: Bool
+
+    var summary: String {
+        detail.map { "\(text) · \($0)" } ?? text
+    }
 
     init(_ text: String, detail: String? = nil, alert: Bool = false) {
         self.text = text

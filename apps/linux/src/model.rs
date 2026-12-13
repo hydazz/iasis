@@ -784,7 +784,10 @@ pub fn job_result(job: &JobRecord) -> String {
 }
 
 pub fn job_follow_up(job: &JobRecord) -> Option<String> {
-    follow_up(job.outcome?, &job.run)
+    match job.outcome? {
+        Outcome::Failed | Outcome::Unconfirmed => job.run.steps.first()?.error.clone(),
+        outcome => follow_up(outcome, &job.run),
+    }
 }
 
 pub fn image_title(os: &str, version: &str) -> String {
@@ -1106,7 +1109,7 @@ mod tests {
                 row("Restored", Some("Set Region Failed")),
                 row("Set Up", None),
                 row("Restoring 42%", None),
-                row("Revive Outcome Unknown", None),
+                row("Revive Outcome Unknown", Some("The device disconnected")),
                 row("Erase Failed", None),
             ]
         );

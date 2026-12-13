@@ -40,7 +40,9 @@ Use the [request examples](fixtures/requests.json) and [reply examples](fixtures
 
 1. When the user chooses Restore, send `plan` with each selected hub, session, port, attachment generation and known ECID. The agent can interrupt an unidentified device to enter DFU or recovery. The reply lists each device with its model name, when the catalog lists it, and its image offers.
 2. Ask the user to confirm erasure. Send each planned ECID in `restore` with the build its confirmation showed, so the agent installs what the user saw. `latest` applies only to a device sent without a build. The agent locates each available device on its current port and starts it independently. An absent device is skipped, and a confirmed build that Apple no longer signs fails that device's job. Each job keeps the restore settings in effect when the agent accepts it.
-3. `restore`, `revive` and `advance_setup` reply with job IDs. Read `state.jobs` or send `watch` on any connection to follow them. Each job names its device and `device_kind` for an icon. The running agent retains active jobs and up to 64 completed jobs, including results for devices that have left. It forgets them when it stops, but never reuses an ID. An empty list of IDs means no work started.
+3. `restore`, `revive` and `advance_setup` reply with job IDs. Read `state.jobs` or send `watch` on any connection to follow them. Each job names its device and `device_kind` for an icon. The agent retains active jobs and up to 64 finished jobs, including results for devices that have left. An empty list of IDs means no work started.
+
+Job IDs and recent results survive agent restarts. Reconnect and watch the same IDs. The agent marks an interrupted step `unconfirmed`, explains the interruption in `error` and skips later steps. It never resumes the operation automatically.
 
 Revive, DFU, reboot and standalone setup use physical port selections. A firmware update and device work on the same hub are mutually exclusive.
 

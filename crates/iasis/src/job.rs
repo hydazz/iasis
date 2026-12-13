@@ -333,9 +333,6 @@ impl Job {
         drop(awake);
         let job = self.follow(worker, &tracker, &image);
         drop(taken);
-        if let Some(erase) = &job.erase {
-            self.run.erase(erase);
-        }
         if job.state != RestoreState::RestoreReported {
             self.run.stop(
                 if job.pid.is_none() {
@@ -629,6 +626,7 @@ impl Job {
         image: &TargetImage,
     ) -> crate::restore::RestoreStatus {
         let mut relaunches = 0;
+        let mut disconnects = self.hub.disconnects();
         let mut previous_failure: Option<crate::restore::RestoreStatus> = None;
         let mut seen = self.host.changes.count();
         loop {
@@ -644,6 +642,11 @@ impl Job {
                 job.erase = retry_erase(failure.erase, job.erase);
             }
             let erase_failed = matches!(job.erase, Some(EraseVerdict::Failed { .. }));
+            if let Some(erase) = &job.erase
+                && (job.state.is_terminal() || !matches!(erase, EraseVerdict::Unconfirmed))
+            {
+                self.run.erase(erase);
+            }
             if job.pid.is_some() {
                 self.run
                     .progress(&job.progress, job.estimated_completion_at);
@@ -669,33 +672,35 @@ impl Job {
                     .as_ref()
                     .and_then(|link| link.hub().status().ok())
                     .is_none_or(|status| status.ports[self.port.index()].occupied());
-                if let Err(reason) = restart(observed.as_ref(), attached, relaunches) {
-                    log::warn!(
-                        "{}: the {} won't be retried: {reason}",
-                        self.hub_port(),
-                        job.operation
-                    );
-                    if !attached {
-                        job.message = reason;
+                let retry = restart(observed.as_ref(), attached, relaunches)
+                    .map_err(anyhow::Error::msg)
+                    .and_then(|()| {
+                        relaunches += 1;
+                        log::warn!(
+                            "{}: waiting for {:016x} in DFU or recovery to retry the {} ({relaunches} of {RELAUNCHES})",
+                            self.hub_port(), tracker.ecid, job.operation
+                        );
+                        self.run.preparing();
+                        self.preparing(tracker.ecid, None);
+                        self.launch(tracker, image, Purpose::Retry)
+                    });
+                // USB removal can reach the inventory after the worker exits. Check
+                // again after waiting for the retry, even if the hub is already back.
+                let now = self.hub.disconnects();
+                if now != disconnects {
+                    job.message = hub_disconnected(job.operation, &image.ipsw.product_types);
+                }
+                match retry {
+                    Ok(again) => {
+                        disconnects = now;
+                        previous_failure = Some(job);
+                        worker = again;
+                        continue;
                     }
-                } else {
-                    relaunches += 1;
-                    log::warn!(
-                        "{}: waiting for {:016x} in DFU or recovery to retry the {} ({relaunches} of {RELAUNCHES})",
-                        self.hub_port(),
-                        tracker.ecid,
-                        job.operation
-                    );
-                    self.run.preparing();
-                    self.preparing(tracker.ecid, None);
-                    match self.launch(tracker, image, Purpose::Retry) {
-                        Ok(again) => {
-                            previous_failure = Some(job);
-                            worker = again;
-                            continue;
-                        }
-                        Err(error) => {
-                            log::warn!("{}: retry not started: {error:#}", self.hub_port())
+                    Err(error) => {
+                        log::warn!("{}: retry not started: {error:#}", self.hub_port());
+                        if now == disconnects {
+                            job.message = format!("{error:#}");
                         }
                     }
                 }
@@ -877,6 +882,16 @@ impl ModeEntry {
         if self.purpose == Purpose::Retry && assessment.usb_mode == Some(AppleMode::Booted) {
             bail!("The device booted before the installation retry");
         }
+        // USB can return before the hub applies our report. An older hub can even
+        // display Unconfirmed while still refusing commands for the running attempt.
+        if self.purpose == Purpose::Retry
+            && self.requested.is_none()
+            && !state.restore.is_some_and(|job| {
+                job.phase == RestorePhase::Preparing && Some(job.ecid) == self.expected
+            })
+        {
+            return Ok(Next::Wait);
+        }
         let access = match assessment.actions(state, missing).restore {
             Ok(access) => access,
             Err(_) if self.requested.is_some() || assessment.signal == dfu::Signal::Settling => {
@@ -974,29 +989,49 @@ fn enter(
     }
 }
 
+fn hub_disconnected(operation: Operation, product_types: &[String]) -> String {
+    let mut message = format!(
+        "The hub disconnected from this computer. Check the host cable, then {operation} the device again."
+    );
+    // A Lightning device left in the restore OS can't take a recovery request over USB.
+    if operation == Operation::Restore
+        && product_types
+            .iter()
+            .any(|kind| matches!(crate::images::system(kind), Some("iOS" | "iPadOS")))
+    {
+        message.push_str(" If Restore is unavailable, put the device in recovery mode first.");
+    }
+    message
+}
+
 fn replaced() -> String {
-    "another device took the target's place".into()
+    "A different device is now on this port. Select the device again.".into()
 }
 
 fn moved(port: Port) -> String {
-    format!("the target moved to port {}", port.number())
+    format!(
+        "The selected device moved to port {}. Select it again.",
+        port.number()
+    )
 }
 
 /// USB can disappear during a mode change. An empty connector ends the job.
 fn restart(observed: Option<&Observation>, attached: bool, relaunches: u32) -> Result<(), String> {
     if !attached {
-        return Err("The device was disconnected".into());
+        return Err("The device disconnected. Check its cable and try again.".into());
     }
     if relaunches >= RELAUNCHES {
-        return Err(format!("all {relaunches} restore retries have been used"));
+        return Err(format!(
+            "The device lost its connection after {relaunches} retries. Check its cable and try again."
+        ));
     }
     Err(match observed {
         Some(Observation::Moved { port }) => moved(*port),
         Some(Observation::Replaced { .. }) => replaced(),
-        Some(Observation::HubChanged) => "the hub changed".into(),
+        Some(Observation::HubChanged) => "The hub changed. Select the device again.".into(),
         Some(Observation::Present {
             mode: AppleMode::Booted,
-        }) => "the target booted".into(),
+        }) => "The device restarted. Check it before trying again.".into(),
         _ => return Ok(()),
     })
 }
@@ -1033,6 +1068,20 @@ fn after(operation: Operation, shutdown_macs: bool, product_types: &[String]) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cable_failure_explains_how_to_restart_an_unavailable_mobile_restore() {
+        for product in ["iPad12,1", "iPhone14,6"] {
+            let message = hub_disconnected(Operation::Restore, &[product.into()]);
+            assert!(message.contains("host cable") && message.contains("recovery mode"));
+        }
+        let mac = ["Macmini9,1".into()];
+        for operation in [Operation::Restore, Operation::Revive] {
+            let message = hub_disconnected(operation, &mac);
+            assert!(message.contains(&format!("{operation} the device again")));
+            assert!(!message.contains("recovery mode"));
+        }
+    }
 
     #[test]
     fn a_retry_keeps_evidence_but_not_the_absence_of_evidence() {
@@ -1226,6 +1275,93 @@ mod tests {
     }
 
     #[test]
+    fn each_retry_waits_for_its_own_preparing_report_before_signalling_dfu() {
+        use crate::dfu::tests::{apple, snapshot, status};
+        use iasis_firmware::request::check_device_action;
+        use protocol::PortCommand;
+
+        let mut hub = status();
+        hub.ports[1] = hub.ports[0];
+        let mut usb = snapshot();
+        let mut entries = [0, 1].map(|i| {
+            let port = Port::ALL[i];
+            let ecid = 42 + i as u64;
+            let state = &mut hub.ports[i];
+            state.ecid = Some(ecid);
+            state.restore = Some(RestoreStatus {
+                ecid,
+                phase: RestorePhase::Running,
+                progress: 18,
+            });
+            let mut device = apple(AppleMode::Restore, 0x12ac, Some(ecid));
+            device.topology = usb.ports[i].usb2.clone();
+            usb.ports[i].devices.push(device);
+            ModeEntry {
+                generation: state.generation,
+                port,
+                expected: Some(ecid),
+                purpose: Purpose::Retry,
+                requested: None,
+            }
+        });
+        let command = |i: usize| PortCommand {
+            port: Port::ALL[i],
+            generation: 2,
+            id: 1,
+            action: PortAction::Dfu,
+        };
+        for (i, entry) in entries.iter_mut().enumerate() {
+            let state = &mut hub.ports[i];
+            assert_eq!(
+                check_device_action(state, command(i)),
+                Err(CommandError::Busy)
+            );
+            // Older hubs expose the held job as Unconfirmed after five seconds,
+            // while still checking commands against Running.
+            state.restore.as_mut().unwrap().phase = RestorePhase::Unconfirmed;
+            assert!(matches!(
+                entry.observe(8, &hub, &usb, |_| None),
+                Ok(Next::Wait)
+            ));
+            let held = hub.ports[i].restore.take().unwrap();
+            assert!(matches!(
+                entry.observe(8, &hub, &usb, |_| None),
+                Ok(Next::Wait)
+            ));
+            hub.ports[i].restore = Some(RestoreStatus {
+                ecid: 99,
+                phase: RestorePhase::Preparing,
+                progress: 0,
+            });
+            assert!(matches!(
+                entry.observe(8, &hub, &usb, |_| None),
+                Ok(Next::Wait)
+            ));
+            hub.ports[i].restore = Some(held);
+        }
+        for i in [1, 0] {
+            let state = &mut hub.ports[i];
+            let job = state.restore.as_mut().unwrap();
+            job.phase = RestorePhase::Preparing;
+            job.progress = 0;
+            assert_eq!(check_device_action(state, command(i)), Ok(()));
+            assert!(matches!(
+                entries[i].observe(8, &hub, &usb, |_| None),
+                Ok(Next::Dfu)
+            ));
+            if i == 1 {
+                assert!(matches!(
+                    entries[0].observe(8, &hub, &usb, |_| None),
+                    Ok(Next::Wait)
+                ));
+            }
+        }
+        // A replacement behind an active cable needn't change the generation.
+        usb.ports[0].devices[0] = apple(AppleMode::Restore, 0x12ac, Some(44));
+        assert!(entries[0].observe(8, &hub, &usb, |_| None).is_err());
+    }
+
+    #[test]
     fn a_retry_uses_mobile_recovery_but_returns_a_mac_to_dfu() {
         use crate::dfu::tests::{apple, snapshot, status};
         let mut status = status();
@@ -1279,10 +1415,7 @@ mod tests {
         for relaunches in 0..RELAUNCHES {
             for observed in [None, Some(&Observation::Missing), Some(&recovery)] {
                 assert_eq!(restart(observed, true, relaunches), Ok(()));
-                assert_eq!(
-                    restart(observed, false, relaunches),
-                    Err("The device was disconnected".into())
-                );
+                assert!(restart(observed, false, relaunches).is_err());
             }
         }
         assert!(restart(Some(&recovery), true, RELAUNCHES).is_err());
