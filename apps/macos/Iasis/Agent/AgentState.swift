@@ -91,6 +91,7 @@ nonisolated struct AgentState: Codable, Equatable {
         /// The agent retains the name and identifiers across a device restart.
         var device: String?
         var kind: DeviceKind?
+        var downstreamHub: String?
         var model: String?
         var serial: String?
         var system: SystemVersion?

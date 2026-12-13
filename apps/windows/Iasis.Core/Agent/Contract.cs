@@ -83,6 +83,7 @@ public sealed class Port
     /// The agent retains the name and identifiers across a device restart.
     public string? Device { get; set; }
     public DeviceKind? Kind { get; set; }
+    public string? DownstreamHub { get; set; }
     public string? Model { get; set; }
     public string? Serial { get; set; }
     public SystemVersion? System { get; set; }

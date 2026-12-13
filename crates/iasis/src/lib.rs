@@ -85,16 +85,23 @@ impl From<nusb::transfer::TransferError> for Error {
     }
 }
 
+fn is_management_device(vendor: u16, product: u16, name: Option<&str>) -> bool {
+    vendor == protocol::DEVELOPMENT_VID
+        && product == protocol::DEVELOPMENT_PID
+        && name == Some("Iasis")
+}
+
 pub fn hubs(devices: impl IntoIterator<Item = DeviceInfo>, serial: Option<u64>) -> Vec<DeviceInfo> {
     devices
         .into_iter()
         .filter(|device| {
-            device.vendor_id() == protocol::DEVELOPMENT_VID
-                && device.product_id() == protocol::DEVELOPMENT_PID
-                && device.product_string() == Some("Iasis")
-                && serial.is_none_or(|serial| {
-                    device.serial_number().and_then(|s| parse_serial(s).ok()) == Some(serial)
-                })
+            is_management_device(
+                device.vendor_id(),
+                device.product_id(),
+                device.product_string(),
+            ) && serial.is_none_or(|serial| {
+                device.serial_number().and_then(|s| parse_serial(s).ok()) == Some(serial)
+            })
         })
         .collect()
 }
