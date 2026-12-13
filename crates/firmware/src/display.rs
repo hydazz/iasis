@@ -754,8 +754,8 @@ mod tests {
             let view = view(&status, &selecting(0), 0);
             assert_eq!(view.columns[0].0, "CONN");
             assert_eq!(view.lines, pair("", ""));
-            assert_eq!(status.gesture_mask(Gesture::Dfu), 0);
-            assert_eq!(status.gesture_mask(Gesture::Restore), 0);
+            assert_eq!(status.signal_targets(iasis_protocol::PortAction::Dfu), 0);
+            assert_eq!(status.restore_mask(), 0);
         }
     }
 
