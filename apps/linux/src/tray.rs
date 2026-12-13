@@ -199,7 +199,7 @@ impl Tray {
             .filter(|device| device.appears_in_status_menu())
             .collect();
         let hub = &group.hub;
-        if let Some(notice) = &hub.notice {
+        if let Some(notice) = model::hub_message(hub) {
             items.push(self.icon_item(notice, "dialog-warning-symbolic", None));
         } else if hub.update.as_ref().is_some_and(|update| update.required) {
             let command = (!self.updating.contains(&hub.serial))

@@ -2,8 +2,8 @@
 
 use chrono::{DateTime, Utc};
 use iasis_api::{
-    DeviceKind, DeviceMode, EraseVerdict, HubView, JobKind, OperationRun, OperationStep, Outcome,
-    PortPower, PortStatus, PortView, PowerAgreement, StepKind, StepState, Supply, SystemVersion,
+    DeviceMode, EraseVerdict, HubView, JobKind, OperationRun, OperationStep, Outcome, PortPower,
+    PortStatus, PortView, PowerAgreement, Shortage, StepKind, StepState, Supply, SystemVersion,
     Usb, UsbLink,
 };
 
@@ -22,20 +22,14 @@ pub fn status(port: &PortView, now: DateTime<Utc>) -> String {
         PortStatus::Restarting => "Restarting".into(),
         PortStatus::EnteringDfu => "Entering DFU".into(),
         PortStatus::DfuUnconfirmed => "DFU not confirmed".into(),
-        PortStatus::ContinueOnDevice => "Continue on the device".into(),
+        PortStatus::ContinueOnDevice => "Continue on device".into(),
         PortStatus::Finished { kind, outcome } => self::outcome(kind, outcome, port.run.as_ref()),
         PortStatus::Empty => "Empty".into(),
         PortStatus::Idle => String::new(),
         PortStatus::WaitingForPower => "Waiting for power".into(),
-        PortStatus::NotDfuPort => "Use the Mac's DFU port".into(),
+        PortStatus::NotDfuPort => "Not the DFU port".into(),
         PortStatus::Identifying => "Identifying".into(),
-        PortStatus::WaitingForUsb => match port.kind {
-            Some(kind) if kind.is_mac() => "Wake or unlock the Mac".into(),
-            Some(DeviceKind::IPhone | DeviceKind::IPad | DeviceKind::IPod) => {
-                "Unlock to identify".into()
-            }
-            _ => "Waiting for USB".into(),
-        },
+        PortStatus::WaitingForUsb => "Unlock to identify".into(),
         PortStatus::Dfu => "DFU".into(),
         PortStatus::Recovery => "Recovery".into(),
     }
@@ -288,17 +282,23 @@ pub fn mode(mode: DeviceMode) -> &'static str {
     }
 }
 
-pub fn source(supply: Supply) -> &'static str {
-    match supply {
+/// Where the hub's port power comes from, or why it has none to give.
+pub fn source(hub: &HubView) -> String {
+    let source = match hub.supply {
         Supply::Brick => "Power supply",
         Supply::Host => "Host power",
         Supply::Off => "No power",
+    };
+    match hub.shortage {
+        Some(Shortage::NoPower) => "Needs power".into(),
+        Some(Shortage::Limit) => format!("{source}, limit reached"),
+        None => source.into(),
     }
 }
 
 /// The hub's power, such as `Power supply (68.25 of 90 W allocated)`.
 pub fn supply(hub: &HubView) -> String {
-    let mut text = source(hub.supply).to_owned();
+    let mut text = source(hub);
     if let Some(pool) = hub.pool {
         text.push_str(&format!(
             " ({} of {} W allocated)",

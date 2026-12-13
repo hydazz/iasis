@@ -11,7 +11,6 @@ struct Device: Identifiable, Equatable {
     let session: UInt32?
     let port: AgentState.Port
     let sharing: AgentState.Sharing.Port?
-    let sharingEnabled: Bool
     var needs: AgentState.Prerequisite?
 
     var id: ID {
@@ -89,27 +88,23 @@ struct Device: Identifiable, Equatable {
         case .fault:
             Note(port.fault ?? "Fault", alert: true)
         case .waitingForImage:
-            Note("Waiting for Image", detail: "Installation starts when the image finishes downloading.")
+            Note("Waiting for Image")
         case .restarting:
             Note("Restarting")
         case .enteringDfu:
             Note("Entering DFU")
         case .dfuUnconfirmed:
-            Note("DFU Not Confirmed", detail: "The host hasn't detected the device in DFU. Check the data cable and DFU port, or put the device in DFU manually.")
+            Note("DFU Not Confirmed")
         case .continueOnDevice:
             Note("Continue on Device", detail: run?.steps.first { $0.state == .onDevice }?.error)
         case let .finished(kind, outcome):
             run.map { kind.result(outcome, run: $0) }
         case .waitingForPower:
-            Note("Waiting for Power", detail: "Disconnect some devices or give the hub more power. If a supply is already connected, use one with a higher power rating.")
+            Note("Waiting for Power")
         case .notDfuPort:
-            Note("Not the DFU Port", detail: "Connect the cable to the Mac's DFU port to enter DFU or restore.")
+            Note("Not the DFU Port")
         case .waitingForUsb:
-            switch port.kind {
-            case let kind? where kind.isMac: Note("Wake or Unlock the Mac")
-            case .iPhone, .iPad, .iPod: Note("Unlock to Identify Device")
-            default: Note("Waiting for USB")
-            }
+            Note("Unlock to Identify")
         }
     }
 
@@ -209,7 +204,6 @@ extension AgentState {
                     session: hub.session,
                     port: port,
                     sharing: portSharing,
-                    sharingEnabled: sharing.enabled,
                     needs: needs
                 )
             })

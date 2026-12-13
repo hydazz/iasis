@@ -75,7 +75,7 @@ internal sealed class Tray : IDisposable
         {
             menu.Items.Add(Disabled(hub.Hub.Title));
             var devices = hub.Devices.Where(device => device.AppearsInTrayMenu).ToList();
-            if (hub.Hub.Notice is { } notice)
+            if (hub.Hub.Message() is { } notice)
             {
                 menu.Items.Add(Disabled(notice));
             }

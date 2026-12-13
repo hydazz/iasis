@@ -71,9 +71,9 @@ pub fn list(state: &State, screen: &Screen) -> String {
     let mut notices = String::new();
     for hub in &state.hubs {
         let power = if hub.ports.is_empty() {
-            ""
+            String::new()
         } else {
-            words::source(hub.supply)
+            words::source(hub)
         };
         let allocation = hub.pool.map(|pool| {
             format!(
@@ -86,7 +86,7 @@ pub fn list(state: &State, screen: &Screen) -> String {
             hub.title.clone(),
             hub.serial.clone(),
             hub.firmware.clone(),
-            power.into(),
+            power,
             allocation.unwrap_or_default(),
         ]);
         // A notice can include a command or URL that must survive a narrow terminal.

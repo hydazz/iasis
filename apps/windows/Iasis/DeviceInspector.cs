@@ -200,7 +200,8 @@ public sealed partial class DeviceInspector : UserControl
 
         port.Value = $"{device.HubTitle} · {device.Port.Number}";
         usb.Value = device.Usb;
-        power.Value = device.Port.Power?.Reading() ?? "None";
+        Make.Collapse(power, device.Port.Power is null);
+        power.Value = device.Port.Power?.Reading() ?? "";
     }
 
     public void Tick(DateTimeOffset now)

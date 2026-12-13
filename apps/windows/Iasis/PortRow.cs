@@ -108,7 +108,7 @@ public sealed partial class HubGroup(string serial) : ObservableCollection<PortR
         upstream = hub.Hub.Upstream();
         UpstreamDetail = hub.Hub.UpstreamDetail() ?? "";
         PoolText = hub.Hub.PoolText() ?? "";
-        Notice = hub.Hub.Notice ?? "";
+        Notice = hub.Hub.Message() ?? "";
         UpdateVisibility = hub.Hub.Update?.Required == true ? Visibility.Visible : Visibility.Collapsed;
         CanUpdate = !updating;
         OnPropertyChanged(All);

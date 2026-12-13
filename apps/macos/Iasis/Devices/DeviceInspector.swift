@@ -70,14 +70,17 @@ struct DeviceInspector: View {
     @ViewBuilder private var connection: some View {
         LabeledContent("Port", value: "\(device.hubTitle) · \(device.port.number)")
         LabeledContent("USB", value: device.usb)
-        LabeledContent("Power", value: device.port.power?.reading ?? "None")
-        if device.sharingEnabled {
-            if let problem = device.sharing?.problem {
+        if let power = device.port.power {
+            LabeledContent("Power", value: power.reading)
+        }
+        // The agent shares only with a booted Apple device on USB, so other devices have no row.
+        if let sharing = device.sharing {
+            if let problem = sharing.problem {
                 LabeledContent("Internet Sharing") {
                     Text(problem).foregroundStyle(.red)
                 }
             } else {
-                LabeledContent("Internet Sharing", value: device.sharesInternet ? "Active" : "Inactive")
+                LabeledContent("Internet Sharing", value: sharing.active ? "Active" : "Inactive")
             }
         }
     }

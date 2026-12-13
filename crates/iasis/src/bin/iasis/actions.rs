@@ -9,7 +9,8 @@ use anyhow::{Result, bail, ensure};
 use iasis::agent::Client;
 use iasis_api::{
     Confirmed, DeviceKind, DeviceMode, HubView, Offer, Planned, PortStatus, PortView, Release,
-    Reply, Request, RestoreOptions, RestoreSettings, Selection, SetupChoices, State, Target,
+    Reply, Request, RestoreOptions, RestoreSettings, Selection, SetupChoices, Shortage, State,
+    Target,
 };
 
 use crate::{
@@ -27,8 +28,8 @@ pub fn restore(client: &mut Client, args: cli::Restore) -> Result<bool> {
     let state = client.state()?;
     let hub = target::hub(&state, args.act.hub.hub.as_deref())?;
     let selection = target::selection(hub, &args.act.ports)?;
-    if let Some(warning) = &hub.restore_power_warning {
-        output::warning(warning);
+    if hub.shortage == Some(Shortage::Limit) {
+        output::warning(&format!("{}: power limit reached", hub.title));
     }
     let identifying = progress::waiting("Identifying devices");
     let reply = client.ask(&Request::Plan {
@@ -243,8 +244,8 @@ fn image(offer: Option<&Offer>, latest: bool) -> String {
 pub fn revive(client: &mut Client, args: cli::Revive) -> Result<bool> {
     let state = client.state()?;
     let hub = target::hub(&state, args.act.hub.hub.as_deref())?;
-    if let Some(warning) = &hub.restore_power_warning {
-        output::warning(warning);
+    if hub.shortage == Some(Shortage::Limit) {
+        output::warning(&format!("{}: power limit reached", hub.title));
     }
     let request = Request::Revive {
         hubs: vec![target::selection(hub, &args.act.ports)?],
