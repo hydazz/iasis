@@ -44,7 +44,10 @@ struct DeviceTests {
         #expect(state.devices[0].name == "USB JTAG/serial debug unit")
         #expect(state.devices[0].symbol == DeviceSymbol.unknown)
         #expect(state.devices[0].note == nil && state.devices[0].mark == .none)
-        #expect(!state.devices[0].isApple)
+        #expect(!state.devices[0].hasIdentity)
+        state.hubs[0].ports[0].serial = "A123"
+        #expect(state.devices[0].hasIdentity)
+        #expect(state.devices[0].state == nil)
     }
 
     @Test(arguments: [.macBook, .iPhone, nil] as [AgentState.DeviceKind?])
@@ -65,17 +68,14 @@ struct DeviceTests {
         #expect(DeviceActions([device]).restore != nil)
     }
 
-    @Test func aSilentAppleDeviceIsAppleWhateverItsStatus() throws {
+    @Test func aNameAloneDoesNotEstablishIdentity() throws {
         var state = try Fixtures.state
-        var port = state.hubs[0].ports[0]
-        port.occupied = true
-        port.device = "Apple Device"
-        port.usb = .absent
-        for status: AgentState.PortStatus in [.idle, .waitingForUsb, .notDfuPort, .enteringDfu] {
-            port.status = status
-            state.hubs[0].ports[0] = port
-            #expect(state.devices[0].isApple)
-        }
+        state.hubs[0].ports[0].occupied = true
+        state.hubs[0].ports[0].device = "Apple Device"
+        state.hubs[0].ports[0].usb = .absent
+        #expect(!state.devices[0].hasIdentity)
+        state.hubs[0].ports[0].mode = .recovery
+        #expect(state.devices[0].hasIdentity)
     }
 
     @Test func aRestartingDeviceKeepsItsNameAndSaysSo() throws {

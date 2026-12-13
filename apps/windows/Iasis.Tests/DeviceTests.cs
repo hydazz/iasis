@@ -112,7 +112,10 @@ public class DeviceTests
         Assert.Equal("USB JTAG/serial debug unit", device.Name);
         Assert.Null(device.Note);
         Assert.Equal(Mark.None, device.Mark);
-        Assert.False(device.IsApple);
+        Assert.False(device.HasIdentity);
+        port.Serial = "A123";
+        Assert.True(state.Devices()[0].HasIdentity);
+        Assert.Null(state.Devices()[0].State);
     }
 
     [Fact]
@@ -153,18 +156,16 @@ public class DeviceTests
     }
 
     [Fact]
-    public void ASilentAppleDeviceIsAppleWhateverItsStatus()
+    public void ANameAloneDoesNotEstablishIdentity()
     {
         var state = Fixtures.State;
         var port = state.Hubs[0].Ports[0];
         port.Occupied = true;
         port.Device = "Apple Device";
         port.Usb = Usb.Absent;
-        foreach (var status in new PortStatus[] { new PortStatus.Idle(), new PortStatus.WaitingForUsb(), new PortStatus.NotDfuPort(), new PortStatus.EnteringDfu() })
-        {
-            port.Status = status;
-            Assert.True(state.Devices()[0].IsApple);
-        }
+        Assert.False(state.Devices()[0].HasIdentity);
+        port.Mode = DeviceMode.Recovery;
+        Assert.True(state.Devices()[0].HasIdentity);
     }
 
     [Fact]

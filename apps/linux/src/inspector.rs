@@ -6,9 +6,7 @@ use std::cell::{Cell, RefCell};
 use adw::prelude::*;
 use chrono::{DateTime, Utc};
 use gtk::gio;
-use iasis_api::{
-    EraseVerdict, OperationRun, OperationStep, PortStatus, Prerequisite, StepKind, StepState,
-};
+use iasis_api::{EraseVerdict, OperationRun, OperationStep, Prerequisite, StepKind, StepState};
 
 use crate::{
     model::{self, Device, Mark, Note},
@@ -387,9 +385,8 @@ impl Inspector {
         self.show_status(device);
 
         let port = &device.port;
-        self.identity
-            .set_visible(device.is_apple() && port.status != PortStatus::Identifying);
-        self.state.set_subtitle(device.state().unwrap_or("Unknown"));
+        self.identity.set_visible(device.has_identity());
+        show_value(&self.state, device.state());
         self.system.set_visible(port.system.is_some());
         if let Some(system) = &port.system {
             self.system.set_title(&system.os);

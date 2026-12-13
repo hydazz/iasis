@@ -102,9 +102,7 @@ public sealed record Device(
 
     public Target Target => new(Port.Number, Port.Generation, Port.Ecid);
 
-    /// Without USB, the agent names only Apple devices.
-    public bool IsApple =>
-        Port.Usb == Agent.Usb.Apple || Port.Ecid is not null || Port.Model is not null || (Port.Usb == Agent.Usb.Absent && Port.Device is not null);
+    public bool HasIdentity => Port.Mode is not null || Port.System is not null || Port.Serial is not null || Ecid is not null;
 
     public bool AppearsInTrayMenu => IsPresent || Port.Status is PortStatus.Off or PortStatus.Working;
 
@@ -327,41 +325,6 @@ public static class PowerReadings
 
 public static class DeviceKinds
 {
-    /// The agent sends the kind of each device, but catalog models carry only a name. These
-    /// prefixes follow the agent's.
-    private static readonly (string Prefix, DeviceKind Kind)[] Prefixes =
-    [
-        ("macbook", DeviceKind.MacBook),
-        ("mac mini", DeviceKind.MacMini),
-        ("mac studio", DeviceKind.MacStudio),
-        ("mac pro", DeviceKind.MacPro),
-        ("imac", DeviceKind.IMac),
-        ("mac", DeviceKind.Mac),
-        ("ipad", DeviceKind.IPad),
-        ("iphone", DeviceKind.IPhone),
-        ("ipod", DeviceKind.IPod),
-        ("homepod mini", DeviceKind.HomePodMini),
-        ("homepod", DeviceKind.HomePod),
-        ("audioaccessory", DeviceKind.HomePod),
-        ("apple tv", DeviceKind.AppleTv),
-        ("appletv", DeviceKind.AppleTv),
-        ("apple watch", DeviceKind.AppleWatch),
-        ("apple vision", DeviceKind.AppleVision),
-    ];
-
-    public static DeviceKind? Of(string name)
-    {
-        var lower = name.ToLowerInvariant();
-        foreach (var (prefix, kind) in Prefixes)
-        {
-            if (lower.StartsWith(prefix, StringComparison.Ordinal))
-            {
-                return kind;
-            }
-        }
-        return null;
-    }
-
     /// Null for an archive whose system Iasis doesn't recognise.
     public static DeviceKind? OfSystem(string os) => os switch
     {

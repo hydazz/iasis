@@ -298,7 +298,7 @@ public sealed record Offer(Release? Latest = null, Release? Held = null, string?
 
 public sealed record Release(string Os, string Version, string Build, long Bytes);
 
-public sealed record CatalogModel(string Identifier, string Name);
+public sealed record CatalogModel(string Identifier, string Name, DeviceKind? Kind);
 
 public sealed class Diagnostics
 {
