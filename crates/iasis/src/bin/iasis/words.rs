@@ -212,7 +212,7 @@ pub fn step(step: &OperationStep, now: DateTime<Utc>) -> Vec<String> {
         parts.push(format!("{}, {}", language.language, language.locale));
     }
     if let Some(erase) = &step.erase
-        && (erase_failed || step.state == StepState::Complete)
+        && (erase_failed || step.state != StepState::Active)
     {
         parts.push(self::erase(erase));
     }

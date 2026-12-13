@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -63,6 +63,8 @@ pub(crate) struct Attendance {
     notice: Mutex<Option<String>>,
     outdated: Mutex<Option<iasis_protocol::Info>>,
     present: AtomicBool,
+    /// A lease timeout during sleep doesn't imply a USB disconnect.
+    disconnects: AtomicU64,
 }
 
 impl Attendance {
@@ -74,6 +76,7 @@ impl Attendance {
             notice: Mutex::default(),
             outdated: Mutex::default(),
             present: AtomicBool::new(false),
+            disconnects: AtomicU64::new(0),
         }
     }
 
@@ -83,6 +86,20 @@ impl Attendance {
             .unwrap()
             .clone()
             .filter(|link| link.alive())
+    }
+
+    pub(crate) fn disconnects(&self) -> u64 {
+        self.disconnects.load(Ordering::Relaxed)
+    }
+
+    fn set_present(&self, present: bool) -> bool {
+        if self.present.swap(present, Ordering::Relaxed) == present {
+            return false;
+        }
+        if !present {
+            self.disconnects.fetch_add(1, Ordering::Relaxed);
+        }
+        true
     }
 
     /// Log which of the hub's USB devices this computer lists. One can go while another
@@ -135,9 +152,7 @@ pub struct Agent {
 
 const RECENT_JOBS: usize = 64;
 
-/// Recent jobs, in memory only. The last ID is saved so a client can't mistake a new job for
-/// one from before the agent restarted.
-#[derive(Default)]
+/// The ID counter outlives even the oldest retained result.
 struct Jobs {
     file: PathBuf,
     last: u64,
@@ -148,8 +163,60 @@ impl Jobs {
     fn open(file: PathBuf) -> Self {
         Self {
             file,
-            ..Self::default()
+            last: 0,
+            entries: VecDeque::new(),
         }
+    }
+
+    fn path(&self, id: u64) -> PathBuf {
+        self.file.with_file_name("jobs").join(format!("{id}.json"))
+    }
+
+    fn recover(&mut self, changes: &Arc<Watch>) -> BTreeMap<u64, Arc<Attendance>> {
+        let mut hubs = BTreeMap::new();
+        let dir = self.file.with_file_name("jobs");
+        let files = match fs::read_dir(&dir) {
+            Ok(files) => files,
+            Err(error) => {
+                if error.kind() != io::ErrorKind::NotFound {
+                    log::error!("Couldn't read {}: {error}", dir.display());
+                }
+                return hubs;
+            }
+        };
+        for entry in files.flatten() {
+            let path = entry.path();
+            let Some(id) = path
+                .file_stem()
+                .and_then(|s| s.to_str()?.parse::<u64>().ok())
+            else {
+                continue;
+            };
+            if path != self.path(id) {
+                continue;
+            }
+            match Run::reopen(id, &path) {
+                Ok(run) => self.entries.push_back((id, run)),
+                Err(error) => log::error!("Couldn't read {}: {error:#}", path.display()),
+            }
+        }
+        self.entries
+            .make_contiguous()
+            .sort_unstable_by_key(|(id, _)| *id);
+        for (_, run) in &self.entries {
+            if run.busy() {
+                run.interrupt();
+                if run.ecid().is_some() {
+                    let hub = hubs
+                        .entry(run.hub)
+                        .or_insert_with(|| Arc::new(Attendance::new(run.hub, changes.clone())));
+                    hub.work.ports.lock().unwrap()[run.port.index()] =
+                        job::PortSlot::new(run.clone());
+                }
+            }
+        }
+        self.prune();
+        hubs
     }
 
     // Reserve the whole batch before launching any workers. A failed write mustn't leave a
@@ -168,15 +235,25 @@ impl Jobs {
                 Err(error) => return Err(error).with_context(|| file.display().to_string()),
             };
         }
+        if let Some((id, _)) = self.entries.back() {
+            last = last.max(*id);
+        }
         let end = last.checked_add(count as u64).context("No job IDs left")?;
         save_last(file, end).context("Couldn't save job IDs")?;
+        fs::create_dir_all(file.with_file_name("jobs"))
+            .context("Couldn't create the job directory")?;
         self.last = end;
         Ok(last + 1..=end)
     }
 
     fn register(&mut self, id: u64, run: PortWork) {
         self.prune();
-        run.assign(id);
+        if let Err(error) = run.assign(id, self.path(id)) {
+            run.stop(
+                iasis_api::StepState::NotStarted,
+                format!("Couldn't save job {id}: {error:#}"),
+            );
+        }
         self.entries.push_back((id, run));
     }
 
@@ -192,8 +269,14 @@ impl Jobs {
         if completed.len() > RECENT_JOBS {
             completed.sort_unstable();
             let keep_from = completed[completed.len() - RECENT_JOBS];
-            self.entries
-                .retain(|(id, run)| run.finished_at().is_none_or(|at| (at, *id) >= keep_from));
+            let dir = self.file.with_file_name("jobs");
+            self.entries.retain(|(id, run)| {
+                let keep = run.finished_at().is_none_or(|at| (at, *id) >= keep_from);
+                if !keep && let Err(error) = fs::remove_file(dir.join(format!("{id}.json"))) {
+                    log::warn!("Couldn't remove job {id}: {error}");
+                }
+                keep
+            });
         }
     }
 
@@ -235,7 +318,7 @@ fn job_records(
                 device,
                 serial,
                 started_at: work.started_at,
-                finished_at: work.ended_at(),
+                finished_at: work.finished_at(),
                 outcome: run.outcome(),
                 run,
             }
@@ -509,6 +592,8 @@ impl Agent {
         }
         log::info!("Started {}", update::versions());
         let changes = Arc::<Watch>::default();
+        let mut jobs = Jobs::open(home.state.join("last-job"));
+        let hubs = jobs.recover(&changes);
         let supervision = Arc::new(crate::supervision::Supervision::open(&home.supervision()));
         Ok(Arc::new(Self {
             store: Network::new()
@@ -532,9 +617,9 @@ impl Agent {
                 changes.clone(),
             ),
             supervision,
-            hubs: Mutex::default(),
+            hubs: Mutex::new(hubs),
             updating: Mutex::default(),
-            jobs: Mutex::new(Jobs::open(home.state.join("last-job"))),
+            jobs: Mutex::new(jobs),
             sharing: crate::sharing::Sharing::open(
                 home.state.join("usb-sharing.json"),
                 changes.clone(),
@@ -766,10 +851,17 @@ impl Agent {
         for (id, (serial, group, target)) in ids.zip(asked) {
             let changes = self.changes.clone();
             let run = Run::setup(serial, target, setup, changes);
-            if let Err(error) = self.start_setup(group, target, &run) {
-                run.fail(&error);
+            let busy = target
+                .ecid
+                .is_some_and(|ecid| self.jobs.lock().unwrap().owns(ecid));
+            self.jobs.lock().unwrap().register(id, run.clone());
+            if run.busy() {
+                if busy {
+                    run.fail(&anyhow::anyhow!("The device is busy"));
+                } else if let Err(error) = self.start_setup(group, target, &run) {
+                    run.fail(&error);
+                }
             }
-            self.jobs.lock().unwrap().register(id, run);
             submitted.push(id);
         }
         self.changes.changed();
@@ -784,7 +876,6 @@ impl Agent {
                 "The hub reconnected. Select the devices again."
             );
             let ecid = setup_target(&link, &target, &self.models)?;
-            ensure!(!self.jobs.lock().unwrap().owns(ecid), "The device is busy");
             let mut slots = hub.work.ports.lock().unwrap();
             let slot = &mut slots[target.port.index()];
             slot.require_idle(target.port)?;
@@ -1113,7 +1204,9 @@ impl Agent {
             *hub.notice.lock().unwrap() = None;
             self.jobs.lock().unwrap().register(id, run.clone());
             ids.push(id);
-            job::spawn(self.job_host(store), hub, target, ask.clone(), run);
+            if run.busy() {
+                job::spawn(self.job_host(store), hub, target, ask.clone(), run);
+            }
         }
         self.changes.changed();
         Ok(ids)
@@ -1577,10 +1670,8 @@ impl Agent {
                 self.changes.changed();
             }
             let mut hubs = self.hubs.lock().unwrap();
-            let was: Vec<bool> = hubs
-                .values()
-                .map(|hub| hub.present.swap(false, Ordering::Relaxed))
-                .collect();
+            let mut listed = HashSet::new();
+            let mut changed = false;
             for device in crate::hubs(self.inventory.devices(), options.serial) {
                 let Some(serial) = device.serial_number().and_then(|s| parse_serial(s).ok()) else {
                     continue;
@@ -1589,7 +1680,8 @@ impl Agent {
                     .entry(serial)
                     .or_insert_with(|| Arc::new(Attendance::new(serial, self.changes.clone())))
                     .clone();
-                hub.present.store(true, Ordering::Relaxed);
+                listed.insert(serial);
+                changed |= hub.set_present(true);
                 if attendants.contains_key(&serial) {
                     continue;
                 }
@@ -1624,15 +1716,14 @@ impl Agent {
                     },
                 );
             }
-            let now: Vec<bool> = hubs
-                .values()
-                .map(|hub| hub.present.load(Ordering::Relaxed))
-                .collect();
-            for hub in hubs.values() {
+            for (serial, hub) in hubs.iter() {
+                if !listed.contains(serial) {
+                    changed |= hub.set_present(false);
+                }
                 hub.log_usb(&self.inventory);
             }
             drop(hubs);
-            if was != now {
+            if changed {
                 self.changes.changed();
             }
             self.changes.wait(seen, wake);
@@ -2149,7 +2240,9 @@ mod socket {
     #[test]
     fn a_new_connection_can_follow_a_job_after_the_submitter_and_hub_leave() {
         let changes = Arc::new(Watch::default());
-        let jobs = Mutex::new(Jobs::default());
+        let dir = tempfile::tempdir().unwrap();
+        let jobs = Mutex::new(Jobs::open(dir.path().join("last-job")));
+        jobs.lock().unwrap().allocate(1).unwrap();
         let models = Models::default();
         let run = Run::restore(
             4,
@@ -2435,8 +2528,148 @@ mod tests {
     }
 
     #[test]
+    fn a_job_that_cannot_be_recorded_cannot_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut jobs = Jobs::open(dir.path().join("last-job"));
+        let id = jobs.allocate(1).unwrap().next().unwrap();
+        fs::create_dir(jobs.path(id)).unwrap();
+        let run = Run::restore(
+            1,
+            Target {
+                port: Port::ALL[0],
+                generation: 1,
+                ecid: Some(42),
+            },
+            Operation::Restore,
+            None,
+            Arc::default(),
+        );
+        jobs.register(id, run.clone());
+        assert!(!run.busy() && !jobs.owns(42));
+        assert_eq!(
+            run.snapshot().steps[0].state,
+            iasis_api::StepState::NotStarted
+        );
+    }
+
+    #[test]
+    fn only_usb_removal_counts_as_a_hub_disconnect() {
+        let hub = Attendance::new(1, Arc::default());
+        assert!(hub.set_present(true));
+        let connected = hub.disconnects();
+        // A missing host session while the hub is still enumerated is normal across sleep.
+        assert!(hub.link().is_none());
+        assert!(!hub.set_present(true));
+        assert_eq!(hub.disconnects(), connected);
+        assert!(hub.set_present(false));
+        assert!(!hub.set_present(false));
+        assert!(hub.set_present(true));
+        assert_eq!(hub.disconnects(), connected + 1);
+    }
+
+    #[test]
+    fn a_restart_interrupts_each_unfinished_job_without_claiming_its_port() {
+        use iasis_api::{EraseVerdict, Outcome, SetupLanguage, StepState};
+        let dir = tempfile::tempdir().unwrap();
+        let open = || Jobs::open(dir.path().join("last-job"));
+        let mut jobs = open();
+        let setup = SetupOptions {
+            region: SetupLanguage {
+                language: "en-AU".into(),
+                locale: "en_AU".into(),
+            },
+            enroll: false,
+        };
+        let erase = EraseVerdict::Confirmed {
+            evidence: "checkpoint".into(),
+        };
+        thread::scope(|threads| {
+            for id in jobs.allocate(4).unwrap() {
+                let target = Target {
+                    port: Port::ALL[id as usize - 1],
+                    generation: 12,
+                    ecid: Some(40 + id),
+                };
+                let run = Run::restore(
+                    1,
+                    target,
+                    Operation::Restore,
+                    (id != 4).then_some(&setup),
+                    Arc::default(),
+                );
+                jobs.register(id, run.clone());
+                let erase = erase.clone();
+                threads.spawn(move || {
+                    run.start();
+                    run.erase(&erase);
+                    if id >= 3 {
+                        run.complete();
+                    }
+                });
+            }
+        });
+        let finished = jobs.entries[3].1.finished_at().unwrap();
+        drop(jobs);
+        // A damaged neighbour must not discard the other results.
+        fs::write(dir.path().join("jobs/0.json"), b"{").unwrap();
+        let mut jobs = open();
+        let hubs = jobs.recover(&Arc::default());
+        let records = job_records(jobs.recent(), |_| Default::default());
+        assert_eq!(records.len(), 4);
+        for (index, record) in records.iter().take(2).enumerate() {
+            assert_eq!(record.id, index as u64 + 1);
+            assert_eq!(record.outcome, Some(Outcome::Unconfirmed));
+            let step = &record.run.steps[0];
+            assert_eq!(step.state, StepState::Unconfirmed);
+            assert!(
+                step.error
+                    .as_deref()
+                    .unwrap()
+                    .contains("agent stopped during the restore")
+            );
+            assert_eq!(step.erase.as_ref(), Some(&erase));
+            assert!(
+                record.run.steps[1..]
+                    .iter()
+                    .all(|s| s.state == StepState::Skipped)
+            );
+            assert!(!jobs.owns(record.run.device_ecid().unwrap()));
+            let slots = hubs[&1].work.ports.lock().unwrap();
+            let slot = &slots[index];
+            slot.require_idle(record.port).unwrap();
+            let mut row =
+                serde_json::from_str::<State>(include_str!("../../api/fixtures/state.json"))
+                    .unwrap()
+                    .hubs[0]
+                    .ports[index]
+                    .clone();
+            row.occupied = true;
+            row.generation = 12;
+            row.ecid = record.run.ecid.clone();
+            slot.describe(&mut row);
+            assert_eq!(row.job, Some(record.id));
+            row.ecid = Some("0000000000000099".into());
+            slot.describe(&mut row);
+            assert!(row.job.is_none() && row.run.is_none());
+        }
+        assert_eq!(records[2].run.steps[0].state, StepState::Complete);
+        assert_eq!(records[2].run.steps[1].state, StepState::Unconfirmed);
+        assert_eq!(records[2].outcome, Some(Outcome::Partial));
+        assert_eq!(records[3].finished_at, Some(finished));
+        assert_eq!(records[3].outcome, Some(Outcome::Succeeded));
+
+        // A second restart must neither change the results nor put them back on the ports.
+        let mut again = open();
+        assert!(again.recover(&Arc::default()).is_empty());
+        assert_eq!(job_records(again.recent(), |_| Default::default()), records);
+        assert_eq!(again.allocate(1).unwrap(), 5..=5);
+    }
+
+    #[test]
     fn retained_results_are_bounded_and_active_jobs_survive_eviction() {
-        let mut jobs = Jobs::default();
+        let dir = tempfile::tempdir().unwrap();
+        let mut jobs = Jobs::open(dir.path().join("last-job"));
+        jobs.allocate(RECENT_JOBS + 6).unwrap();
         let run = || {
             Run::restore(
                 1,
@@ -2475,6 +2708,13 @@ mod tests {
                 .any(|(id, run)| *id == active_id && run.snapshot().succeeded())
         );
         assert!(results.iter().all(|(id, _)| *id != 7));
+        assert_eq!(
+            fs::read_dir(dir.path().join("jobs")).unwrap().count(),
+            RECENT_JOBS
+        );
+        let mut restarted = Jobs::open(dir.path().join("last-job"));
+        assert!(restarted.recover(&Arc::default()).is_empty());
+        assert_eq!(restarted.recent().len(), RECENT_JOBS);
     }
 
     #[test]

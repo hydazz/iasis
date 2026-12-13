@@ -23,8 +23,7 @@ public sealed class AgentState
     public Overall Overall { get; set; }
 }
 
-/// One operation retained by the running agent, including after its device disconnects. IDs
-/// aren't reused, but the agent forgets its jobs when it stops.
+/// One active or recent operation. Its ID survives agent restarts.
 public sealed class JobRecord
 {
     public ulong Id { get; set; }

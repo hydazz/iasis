@@ -47,6 +47,20 @@ fn job_results_distinguish_waiting_for_trust_and_no_setup_needed() {
 }
 
 #[test]
+fn a_confirmed_erase_is_independent_of_an_interrupted_installation() {
+    let mut state = state();
+    let job = &mut state.jobs[0];
+    let step = &mut job.run.steps[0];
+    step.state = iasis_api::StepState::Unconfirmed;
+    step.error = Some("The Iasis agent stopped during the restore.".into());
+    job.run.steps.truncate(1);
+    job.outcome = job.run.outcome();
+    let details = jobs::detail(&state, &state.jobs[0], &screen(80));
+    assert!(details.contains("The Iasis agent stopped during the restore."));
+    assert!(details.contains("Erase confirmed"));
+}
+
+#[test]
 fn overview() {
     insta::assert_snapshot!(status::view(&two_hubs(), &screen(80)));
 }
