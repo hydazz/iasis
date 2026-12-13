@@ -44,39 +44,27 @@ pub enum Signal {
 impl Signal {
     pub fn description(self) -> &'static str {
         match self {
-            Self::Available => "The hub can request DFU on this port.",
-            Self::AlreadyDfu => "The device is already in DFU.",
-            Self::AlreadyRecovery => "The device is in recovery.",
-            Self::Recoverable => "The host can restart this device into recovery for a restore.",
-            Self::PortDfu => "Wait for the device to switch from Port DFU to DFU.",
-            Self::Restoring => "A restore is running or its result is still unknown.",
-            Self::Disabled => "Turn on this port before sending a command.",
-            Self::NoAttachment => "No device detected on this USB-C port.",
-            Self::NoTargetPower => {
-                "To power the target ports, connect a power supply or use a USB-C host offering 1.5 A or 3 A."
-            }
-            Self::HostPowerShort => {
-                "The hub has reached its shared USB power limit. Connect a power supply to the hub or disconnect some devices."
-            }
-            Self::WaitingPower => {
-                "The hub can't power this port yet. Check the power supply and the load on the other ports."
-            }
-            Self::Fault => "The port or its power supply has a fault.",
-            Self::Busy => "A port command is pending.",
-            Self::Settling => "Waiting for the device's power connection to settle.",
-            Self::NoPdContract => {
-                "DFU signalling needs a USB Power Delivery contract. This device has none."
-            }
-            Self::NoDebug => "DFU signalling is unavailable on this connection.",
-            Self::NotOffered => "The device doesn't support a DFU request on this connection.",
-            Self::NotDfuPort => "Connect the cable to the device's DFU port.",
-            Self::Ambiguous => {
-                "Iasis can't identify a single device on this port. Check for a USB hub or duplicate device identities."
-            }
-            Self::InterfaceUnavailable => {
-                "Windows detected the device. Its USB interface is unavailable. If this persists, check Windows Update for Apple USB drivers."
-            }
-            Self::DifferentDevice => "USB device connected. Apple DFU signalling is unavailable.",
+            Self::Available => "DFU available.",
+            Self::AlreadyDfu => "Already in DFU.",
+            Self::AlreadyRecovery => "In recovery.",
+            Self::Recoverable => "Can restart into recovery.",
+            Self::PortDfu => "Switching from Port DFU to DFU.",
+            Self::Restoring => "Restore running or unconfirmed.",
+            Self::Disabled => "Port off.",
+            Self::NoAttachment => "Empty.",
+            Self::NoTargetPower => "Hub needs power.",
+            Self::HostPowerShort => "Power limit reached.",
+            Self::WaitingPower => "Waiting for power.",
+            Self::Fault => "Port fault.",
+            Self::Busy => "Command pending.",
+            Self::Settling => "Power settling.",
+            Self::NoPdContract => "No PD contract.",
+            Self::NoDebug => "DFU signalling unavailable.",
+            Self::NotOffered => "DFU not offered.",
+            Self::NotDfuPort => "Not the DFU port.",
+            Self::Ambiguous => "Several devices on this port.",
+            Self::InterfaceUnavailable => "USB driver unavailable.",
+            Self::DifferentDevice => "Not an Apple device.",
         }
     }
 }
@@ -105,44 +93,25 @@ pub enum Outcome {
 impl Outcome {
     pub fn description(self) -> &'static str {
         match self {
-            Self::Dfu => "The host detected the device in DFU.",
-            Self::DfuAfterReattach => {
-                "A device reconnected in DFU. Iasis couldn't match it to the original device."
-            }
-            Self::DebugUsb => {
-                "Apple Debug USB detected. Check the mode in Finder or Apple Configurator."
-            }
-            Self::PortDfu => "The device is in Port DFU. Wait for it to switch to DFU.",
-            Self::Recovery => "The host detected the device in recovery.",
-            Self::StillBooted => {
-                "The device is still running. If the device or cable doesn't support a DFU request, put the device in DFU manually."
-            }
-            Self::StillEnumerated => "The USB mode hasn't changed. The host hasn't detected DFU.",
-            Self::UsbDisappeared => {
-                "The device acknowledged the request, then disconnected from USB. The port still has power. Check the data cable."
+            Self::Dfu => "In DFU.",
+            Self::DfuAfterReattach => "Reconnected in DFU, ECID unmatched.",
+            Self::DebugUsb => "Apple Debug USB detected.",
+            Self::PortDfu => "In Port DFU.",
+            Self::Recovery => "In recovery.",
+            Self::StillBooted => "Still booted.",
+            Self::StillEnumerated => "USB mode unchanged.",
+            Self::UsbDisappeared | Self::CheckMacSocket => {
+                "Acknowledged, then left USB. Port powered."
             }
             Self::CheckMacAfterReattach => {
-                "The connection changed after the Mac acknowledged the request. The port still has power but no data link. If the same Mac is connected, check its DFU port and data cable."
+                "Reconnected after acknowledging. Port powered, no data link."
             }
-            Self::CheckMacSocket => {
-                "The Mac acknowledged the request, then disconnected from USB. The port still has power. Check the Mac's DFU port and data cable."
-            }
-            Self::NoDfuObserved => "The host hasn't detected a device in DFU.",
-            Self::HubRestarted => {
-                "The hub restarted. Check which device is connected before trying again."
-            }
-            Self::AttachmentChanged => {
-                "The USB-C connection changed. Check which device is connected before trying again."
-            }
-            Self::IdentityChanged => {
-                "The device moved to another port or its ECID changed. Check which devices are connected."
-            }
-            Self::TargetUnclear => {
-                "The host can no longer identify a single Apple device on this port."
-            }
-            Self::IdentityUnverified => {
-                "The host detected the USB mode but couldn't match the device to its original ECID."
-            }
+            Self::NoDfuObserved => "No DFU device detected.",
+            Self::HubRestarted => "Hub restarted.",
+            Self::AttachmentChanged => "USB-C connection changed.",
+            Self::IdentityChanged => "Device moved or ECID changed.",
+            Self::TargetUnclear => "No single Apple device on this port.",
+            Self::IdentityUnverified => "USB mode detected, ECID unmatched.",
         }
     }
 }
@@ -201,9 +170,7 @@ impl Assessment {
             _ if port.debug_actions == DebugActions::Pending || !self.ready => {
                 refused(Signal::Settling)
             }
-            _ if !port.offers(PortAction::Reboot) => {
-                Err("The device doesn't support a restart request on this connection.".into())
-            }
+            _ if !port.offers(PortAction::Reboot) => Err("Restart not offered.".into()),
             _ => Ok(()),
         };
         let path = match self.signal {
@@ -221,7 +188,7 @@ impl Assessment {
                 Ok((RestoreAccess::EnterRecovery, AppleMode::Booted))
             }
             Signal::AlreadyDfu | Signal::AlreadyRecovery | Signal::Recoverable => {
-                Err("Iasis hasn't identified the device's ECID yet.".into())
+                Err("ECID unknown.".into())
             }
             signal => Err(self.reason(signal)),
         };
@@ -282,7 +249,7 @@ impl Assessment {
         if let Some(outcome) = self.outcome {
             if outcome == Outcome::Dfu {
                 if self.prior_ecid.is_none() {
-                    parts.push("The device's ECID was unknown before the request.".into());
+                    parts.push("ECID unknown before the request.".into());
                 }
             } else {
                 parts.push(outcome.description().into());

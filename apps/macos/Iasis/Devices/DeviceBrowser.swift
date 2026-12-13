@@ -29,7 +29,8 @@ final class DeviceBrowser {
         guard let restore, let state = model.state else { return }
         // Name each hub only when there's more than one.
         let warnings = state.hubs.compactMap { hub -> String? in
-            guard restore.contains(where: { $0.hub == hub.serial }), let warning = hub.restorePowerWarning else { return nil }
+            guard restore.contains(where: { $0.hub == hub.serial }), hub.shortage == .limit else { return nil }
+            let warning = "Power limit reached."
             return state.hubs.count > 1 ? "\(hub.title)\n\(warning)" : warning
         }
         if operation == .restore || !warnings.isEmpty {

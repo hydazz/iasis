@@ -1352,6 +1352,7 @@ impl Link {
         let jobs = self.shared.work.jobs.lock().unwrap();
         let slots = self.shared.work.ports.lock().unwrap();
         let trusted = self.shared.trusted.lock().unwrap();
+        let unpowered = hub.shortage == Some(iasis_api::Shortage::NoPower);
         for (index, row) in hub.ports.iter_mut().enumerate() {
             let port = Port::ALL[index];
             let read = trusted[index]
@@ -1408,6 +1409,7 @@ impl Link {
                 busy: slot.busy(),
                 restarting: slot.restarting() && held.is_some(),
                 job: hub_job,
+                unpowered,
             };
             crate::view::present(row, state, &context, unnamed[index]);
         }
@@ -1755,6 +1757,7 @@ mod tests {
             busy: slot.busy(),
             restarting: slot.restarting(),
             job: None,
+            unpowered: false,
         };
         crate::view::status(row, port, &context) == iasis_api::PortStatus::Restarting
     }
@@ -2018,6 +2021,7 @@ mod tests {
                 busy: false,
                 restarting: false,
                 job: None,
+                unpowered: false,
             };
             crate::view::present(&mut row, &status.ports[0], &settled, unnamed[0]);
             row
@@ -2453,6 +2457,7 @@ mod tests {
                 busy: false,
                 restarting: false,
                 job: None,
+                unpowered: false,
             };
             crate::view::status(&row, &status.ports[0], &context)
         };

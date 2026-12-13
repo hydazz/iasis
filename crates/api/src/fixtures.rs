@@ -365,10 +365,14 @@ fn state() -> State {
     let (b, rest) = ports.split_at_mut(5);
     let (c, d) = rest.split_at_mut(5);
     let bench_b = HubView {
-        restore_power_warning: Some("The hub has reached its shared USB power limit. Connect a power supply to the hub or disconnect some devices.".into()),
+        shortage: Some(Shortage::Limit),
         ..hub("a0000000a5150010", "Bench B", "Bench B", b)
     };
-    let bench_c = hub("a0000000a5150011", "Bench", "Bench · 0011", c);
+    // A port waits for power while the others share the host limit.
+    let bench_c = HubView {
+        shortage: Some(Shortage::Limit),
+        ..hub("a0000000a5150011", "Bench", "Bench · 0011", c)
+    };
     let bench_d = hub("a0000000a5150012", "Bench", "Bench · 0012", d);
     State {
         version: "0.2.0".into(),
@@ -385,7 +389,7 @@ fn state() -> State {
                 }),
                 upstream_mbps: Some(10_000),
                 supply: Supply::Brick,
-                restore_power_warning: None,
+                shortage: None,
                 pool: Some(Pool {
                     budget_mw: 90_000,
                     allocated_mw: 79_500,
