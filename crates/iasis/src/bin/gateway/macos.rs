@@ -45,10 +45,10 @@ extern "C" fn open_frames(target: u64) -> libc::c_int {
 }
 
 fn open_relay(target: u64) -> Result<UnixDatagram> {
-    let link = iasis::topology::sharing_interface(target)?;
+    let link = iasis::sharing::apple::sharing_interface(target)?;
     let capture = super::capture(&link)?;
     ensure!(
-        iasis::topology::sharing_interface(target)? == link,
+        iasis::sharing::apple::sharing_interface(target)? == link,
         "USB network attachment changed"
     );
     let fd = capture.as_fd();

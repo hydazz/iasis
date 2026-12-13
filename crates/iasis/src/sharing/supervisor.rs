@@ -26,7 +26,6 @@ use super::Sharing;
 use crate::{
     host::{Link, Medium},
     logging::hub_port,
-    topology,
     watch::Watch,
 };
 
@@ -57,9 +56,9 @@ impl Inputs {
             targets,
             read: Instant::now(),
             network,
-            interfaces: topology::ncm_interfaces()?,
+            interfaces: super::interfaces()?,
             #[cfg(target_os = "linux")]
-            configurations: super::linux::usb_configurations()?,
+            configurations: super::apple::usb_configurations()?,
         })
     }
 }

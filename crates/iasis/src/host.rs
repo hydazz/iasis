@@ -280,15 +280,6 @@ pub(crate) enum Medium {
     Tunnel(Arc<crate::tunnel::Session>),
 }
 
-#[cfg(unix)]
-fn sharing_target(status: &Status, snapshot: &Snapshot, port: Port) -> Option<u64> {
-    let state = &status.ports[port.index()];
-    if !state.occupied() || state.restoring() {
-        return None;
-    }
-    snapshot.target(port)?.sharing_id()
-}
-
 /// Debounce USB observations for [`AGREE`]. A hub can report reattachment before the OS stops
 /// listing the previous USB mode.
 #[derive(Default)]
@@ -1247,16 +1238,12 @@ impl Link {
         Port::ALL
             .into_iter()
             .filter_map(|port| {
+                let device = crate::sharing::apple::target(status, snapshot, port)?;
                 #[cfg(target_os = "linux")]
-                if let Some(session) = snapshot
-                    .target(port)
-                    .and_then(|device| self.shared.tunnels.session(device))
-                {
-                    let state = &status.ports[port.index()];
-                    return (state.occupied() && !state.restoring() && session.network())
-                        .then_some((port, Medium::Tunnel(session)));
+                if let Some(session) = self.shared.tunnels.session(device) {
+                    return session.network().then_some((port, Medium::Tunnel(session)));
                 }
-                Some((port, Medium::Usb(sharing_target(status, snapshot, port)?)))
+                Some((port, Medium::Usb(device.attachment.id()?)))
             })
             .collect()
     }
@@ -1925,16 +1912,23 @@ mod tests {
         assert!(operation.require_idle(port).is_err());
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     #[test]
     fn sharing_prepares_only_booted_candidates_directly_on_an_idle_occupied_port() {
+        let sharing_target = |status: &Status, snapshot: &Snapshot, port| {
+            crate::sharing::apple::target(status, snapshot, port)?
+                .attachment
+                .id()
+        };
         let port = Port::ALL[0];
         let mut status = attached([Some(6), None, None, None, None]);
         let mut usb = snapshot();
         usb.ports[0]
             .devices
             .push(device(port, 0x05ac, 0x12ab, None));
-        let expected = topology::linux_usb_id(1, 1, &[3, 1]).unwrap();
+        let expected = usb.ports[0].devices[0].attachment.id().unwrap();
+        #[cfg(target_os = "linux")]
+        assert_eq!(expected, topology::linux_usb_id(1, 1, &[3, 1]).unwrap());
         assert_eq!(sharing_target(&status, &usb, port), Some(expected));
         let apple = usb.ports[0].devices[0].apple.as_mut().unwrap();
         apple.mode = AppleMode::Restore;
@@ -1952,6 +1946,8 @@ mod tests {
         usb.ports[0].devices[0] = device(port, 0x05ac, 0x1905, None);
         assert_eq!(sharing_target(&Status::default(), &usb, port), None);
         assert_eq!(sharing_target(&status, &usb, port), Some(expected));
+        usb.ports[0].devices[0].vendor_id = 0x17ef;
+        assert_eq!(sharing_target(&status, &usb, port), None);
         for product in [0x1227, 0x1281, 0x1881, 0xffff] {
             usb.ports[0].devices[0] = device(port, 0x05ac, product, None);
             assert_eq!(sharing_target(&status, &usb, port), None);
