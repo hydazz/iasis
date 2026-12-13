@@ -1,5 +1,7 @@
 //! Per-port USB-C attachment, PD negotiation and fault recovery.
 
+mod apple;
+
 use core::{
     cell::{Cell, RefCell},
     fmt,
@@ -14,20 +16,20 @@ use iasis_firmware::{
     host_session::power_requirements,
     power,
     rail::{Change, HostRail, Load, OutOfRange},
-    request::{self, Tracker, Tx},
+    request::{self, Tracker},
     settle::{Settle, Settling},
     vbus::Recorder,
 };
 use iasis_pd::{
     Contract, Funding, Offers,
-    apple::{self, Discovery},
+    apple::Discovery,
     power::{ContractHold, DemandState, Grant as Share, PortDemand, SinkDemand},
     strikes::Strikes,
 };
 use iasis_protocol::{
-    AppleMode, CommandError, CommandResult, DebugActions, FaultContract, FaultSample, HostReport,
-    Link, LogLevel, Milli, Orientation, PORT_COUNT, PortAction, PortCommand, PortError, PortFaults,
-    PortReport, PortState, PortStatus, RestorePhase, Supply, Usb,
+    CommandError, CommandResult, DebugActions, FaultContract, FaultSample, HostReport, Link,
+    LogLevel, Milli, Orientation, PORT_COUNT, PortAction, PortCommand, PortError, PortFaults,
+    PortReport, PortState, PortStatus, RestorePhase, Supply,
 };
 use usbpd::{
     protocol_layer::message::data::{
@@ -77,14 +79,6 @@ const OFFER_SETTLE: Duration = Duration::from_secs(1);
 const REDUCTION_QUIET: Duration = Duration::from_millis(200);
 /// Let the shared budget settle after switching a port from presence to its converter.
 const PRESENCE_SETTLE: Duration = Duration::from_millis(400);
-/// Report no Apple debug actions without a contract by then. Keep offering in case the sink
-/// is slow.
-const PD_SILENT: Duration = Duration::from_secs(1);
-/// Apple sinks can request again about 100 ms after PS_RDY. Leave a quiet interval before
-/// Apple debug traffic.
-const DEBUG_QUIET: Duration = Duration::from_millis(300);
-const ACTION_ASK_SPACING: Duration = Duration::from_millis(250);
-
 #[derive(Clone, Copy, Default, Eq, PartialEq)]
 pub struct Grant {
     pub supply: Supply,
@@ -943,11 +937,6 @@ impl Port<'_> {
         self.update(|status| status.pd_source_pdos = offers.raw());
     }
 
-    fn reset_debug_discovery(&self) {
-        self.discovery.set(Discovery::START);
-        self.update(|status| status.debug_actions = DebugActions::Pending);
-    }
-
     fn publish(&self) {
         let mut hold = self.contract_hold.get();
         hold.update(
@@ -1478,22 +1467,8 @@ impl Port<'_> {
                 return Err(error);
             }
             self.pins()?;
-            // A reboot out of Debug USB DFU can leave the USB 2 pair mapped to
-            // the debug controller. Reattach only after the host sees DFU end.
-            if self.leave_debug_dfu.get() {
-                let port = self.shared.snapshot();
-                if port.restore.is_some()
-                    || !port.request.is_some_and(|request| {
-                        request.action == PortAction::Reboot && request.pending(now_ms())
-                    })
-                {
-                    self.leave_debug_dfu.set(false);
-                } else if port
-                    .observed
-                    .is_some_and(|seen| seen.usb == Usb::Apple(AppleMode::Kis))
-                {
-                    return Ok(End::DebugUsbHeld);
-                }
+            if self.debug_usb_held() {
+                return Ok(End::DebugUsbHeld);
             }
             if let Some(end) = self.stopping() {
                 return Ok(end);
@@ -1524,12 +1499,7 @@ impl Port<'_> {
             if self.can_rise() {
                 self.rise().await?;
             }
-            let pd_silent_at = (self.contract.get().is_none()
-                && self.status().debug_actions == DebugActions::Pending)
-                .then(|| self.quiet.get() + PD_SILENT);
-            if pd_silent_at.is_some_and(|at| Instant::now() >= at) {
-                self.update(|status| status.debug_actions = DebugActions::Silent);
-            }
+            let pd_silent_at = self.debug_silence_deadline();
             self.update(|status| {
                 status.debug_usb_mapped = self.phy.reported_mapping();
                 status.pd_write_retries = self.phy.retries();
@@ -1574,88 +1544,6 @@ impl Port<'_> {
             }
             select3(self.phy.changed(), self.shared.wake.wait(), until(next)).await;
         }
-    }
-
-    async fn discover(&self) -> Result<(), PortError> {
-        let (sent, reply) = self
-            .phy
-            .ask_debug(&apple::ACTION_LIST, apple::Reply::Actions, true)
-            .await?;
-        let listed = reply.as_deref().and_then(apple::actions);
-        let discovery = self
-            .discovery
-            .get()
-            .take(!matches!(sent, Tx::Collision | Tx::NotSent), listed);
-        self.discovery.set(discovery);
-        let result = match discovery {
-            Discovery::Asking { .. } => return Ok(()),
-            Discovery::Listed(list) => DebugActions::Listed(list),
-            Discovery::Silent => DebugActions::Silent,
-        };
-        log!(Info, port self.index, "Apple debug actions: {result}");
-        self.update(|status| status.debug_actions = result);
-        Ok(())
-    }
-
-    async fn dispatch(&self, command: PortCommand) -> Result<(), PortError> {
-        if command.action != PortAction::Reboot {
-            self.phy.send_debug(&apple::PROBE).await?;
-            Timer::after_millis(20).await;
-        }
-        if self.status().command_id == command.id && self.shared.action.take().is_some() {
-            self.send_action.signal(command);
-        }
-        Ok(())
-    }
-
-    // Ready can be interrupted by SOP traffic. Once dispatched, the port owns the action
-    // through the PHY response or deadline.
-    async fn send_actions(&self) -> PortError {
-        loop {
-            let command = self.send_action.wait().await;
-            self.transmitting.set(Some(command));
-            if let Err(error) = self.signal(command).await {
-                return error;
-            }
-            self.transmitting.set(None);
-            self.shared.reoffer.signal(());
-        }
-    }
-
-    async fn signal(&self, command: PortCommand) -> Result<(), PortError> {
-        let action = command.action;
-        let words: &[u32] = match action {
-            PortAction::Dfu => &apple::DFU,
-            PortAction::MapDebugUsb => &apple::MAP_DEBUG_USB,
-            PortAction::UnmapDebugUsb => &apple::UNMAP_DEBUG_USB,
-            _ => &apple::REBOOT,
-        };
-        let mapping = matches!(action, PortAction::MapDebugUsb | PortAction::UnmapDebugUsb);
-        let leave_debug_dfu = action == PortAction::Reboot
-            && self
-                .shared
-                .snapshot()
-                .observed
-                .is_some_and(|seen| seen.usb == Usb::Apple(AppleMode::KisDfu));
-        let tracker = self.shared.tracker.get();
-        if !mapping {
-            self.shared
-                .tracker
-                .set(Tracker::sent(action, command.generation, now_ms()));
-        }
-        let (sent, reply) = self
-            .phy
-            .ask_debug(words, apple::Reply::Performed, mapping)
-            .await?;
-        let result = sent.result(action, reply.as_deref());
-        log!(Info, port self.index, "{action} command: {result}");
-        self.update(|status| request::complete(status, command.id, result));
-        self.leave_debug_dfu
-            .set(leave_debug_dfu && sent == Tx::Sent);
-        if matches!(result, CommandResult::Failed(_)) {
-            self.shared.tracker.set(tracker);
-        }
-        Ok(())
     }
 
     fn accept(&self, request: FixedVariableSupply) -> bool {
@@ -2247,34 +2135,17 @@ impl DevicePolicyManager for Policy<'_, '_> {
                 self.candidate = Some((offers, Instant::now()));
             }
             let mut next = None;
-            if port.contract.get().is_some() {
-                let quiet = port.quiet.get() + DEBUG_QUIET;
-                let (due, ask) = match port.shared.action.get() {
-                    Some(_) => (Some(quiet), false),
-                    None if port.status().command_result != CommandResult::Pending
-                        && matches!(port.discovery.get(), Discovery::Asking { .. }) =>
-                    {
-                        (Some(quiet.max(self.ask_due)), true)
+            if port.contract.get().is_some()
+                && let Some((due, exchange)) = self.next_debug_exchange()
+            {
+                if Instant::now() < due {
+                    sooner(&mut next, due);
+                } else {
+                    if let Err(error) = self.exchange(exchange).await {
+                        port.fail(error);
+                        return pending().await;
                     }
-                    None => (None, false),
-                };
-                if let Some(due) = due {
-                    if Instant::now() < due {
-                        sooner(&mut next, due);
-                    } else {
-                        let done = match port.shared.action.get() {
-                            Some((command, _)) if !ask => port.dispatch(command).await,
-                            _ => port.discover().await,
-                        };
-                        if let Err(error) = done {
-                            port.fail(error);
-                            return pending().await;
-                        }
-                        if ask {
-                            self.ask_due = Instant::now() + ACTION_ASK_SPACING;
-                        }
-                        continue;
-                    }
+                    continue;
                 }
             }
             let settled = self.candidate.map(|(offers, since)| {
