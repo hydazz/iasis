@@ -161,8 +161,12 @@ pub(super) fn address_monitor() -> Result<OwnedFd> {
     )?)
 }
 
+/// An interface arriving reports RTM_IFINFO before it can send its first DHCP request.
 pub(super) fn addresses_changed(message: &[u8]) -> bool {
-    matches!(i32::from(message[3]), libc::RTM_NEWADDR | libc::RTM_DELADDR)
+    matches!(
+        i32::from(message[3]),
+        libc::RTM_NEWADDR | libc::RTM_DELADDR | libc::RTM_IFINFO
+    )
 }
 
 #[cfg(test)]
