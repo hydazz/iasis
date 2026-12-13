@@ -121,7 +121,7 @@ pub struct Agent {
     sharing: crate::sharing::Sharing,
     restore_settings: crate::restore_settings::Settings,
     supervision: Arc<crate::supervision::Supervision>,
-    store: Store,
+    store: Result<Store, String>,
     models: Arc<Models>,
     engine: RestoreEngine,
     hubs: Mutex<BTreeMap<u64, Arc<Attendance>>>,
@@ -511,12 +511,19 @@ impl Agent {
         let changes = Arc::<Watch>::default();
         let supervision = Arc::new(crate::supervision::Supervision::open(&home.supervision()));
         Ok(Arc::new(Self {
-            store: Store::open(
-                home.cache.join("images"),
-                &home.state,
-                Network::new()?,
-                changes.clone(),
-            )?,
+            store: Network::new()
+                .and_then(|network| {
+                    Store::open(
+                        home.cache.join("images"),
+                        &home.state,
+                        network,
+                        changes.clone(),
+                    )
+                })
+                .map_err(|error| {
+                    log::error!("Image store unavailable: {error:#}");
+                    format!("Restore images are unavailable: {error:#}")
+                }),
             models: Arc::new(Models::open(home.state.join("device-models.json"))),
             engine: RestoreEngine::for_host(
                 home.cache.join("restores"),
@@ -539,6 +546,12 @@ impl Agent {
             changes,
             home,
         }))
+    }
+
+    fn store(&self) -> Result<&Store> {
+        self.store
+            .as_ref()
+            .map_err(|message| anyhow::Error::msg(message.clone()))
     }
 
     /// Each lock is released before the next subsystem is read. Request handlers hold hub ports
@@ -566,7 +579,10 @@ impl Agent {
             .map(|(serial, hub)| {
                 let link = hub.link.lock().unwrap().clone();
                 let notice = hub.notice.lock().unwrap().clone();
-                match link.as_ref().and_then(|link| link.hub_view(&self.store)) {
+                match link
+                    .as_ref()
+                    .and_then(|link| link.hub_view(self.store.as_ref().ok()))
+                {
                     Some(mut view) => {
                         view.notice = notice.or(view.notice);
                         if !restore_settings.setup.enroll {
@@ -597,7 +613,13 @@ impl Agent {
             })
             .collect();
         view::entitle(&mut hubs);
-        let images = self.store.snapshot();
+        let images = match &self.store {
+            Ok(store) => store.snapshot(),
+            Err(error) => iasis_api::Images {
+                error: Some(error.clone()),
+                ..Default::default()
+            },
+        };
         let overall = view::overall(&hubs, &updating_hubs, &images);
         State {
             version: env!("CARGO_PKG_VERSION").into(),
@@ -605,7 +627,7 @@ impl Agent {
             hubs,
             jobs: job_records(jobs, |id| {
                 [
-                    self.models.name(id, &self.store),
+                    self.models.name(id, self.store.as_ref().ok()),
                     self.models.serial(id),
                     self.models
                         .model(id)
@@ -814,7 +836,7 @@ impl Agent {
             .context("The agent is waiting for the hub's status")?;
         let targets = targets(&status, &selection.targets)?;
         let host = view::Host {
-            store: &self.store,
+            store: self.store.as_ref().ok(),
             models: &self.models,
         };
         let serial = link.hub().serial();
@@ -863,7 +885,7 @@ impl Agent {
                 let info = link.as_ref().map(|link| *link.hub().info());
                 let latest = link.and_then(|link| {
                     let (status, snapshot) = link.sample()?;
-                    let view = link.hub_view(&self.store)?;
+                    let view = link.hub_view(self.store.as_ref().ok())?;
                     Some((
                         view,
                         view::diagnostics(link.hub().serial(), status, &snapshot),
@@ -880,17 +902,17 @@ impl Agent {
         history::report::report(&hubs)
     }
 
-    fn job_host(&self) -> job::Host {
+    fn job_host(&self, store: &Store) -> job::Host {
         job::Host {
             supervision: self.supervision.clone(),
             engine: self.engine.clone(),
-            store: self.store.clone(),
+            store: store.clone(),
             models: self.models.clone(),
             changes: self.changes.clone(),
         }
     }
 
-    fn identify(&self, group: &Selection, mut target: Target) -> Result<u64> {
+    fn identify(&self, host: &job::Host, group: &Selection, mut target: Target) -> Result<u64> {
         let (hub, link) = self.hub(&group.hub)?;
         ensure!(link.session() == group.session, "The hub reconnected");
         let (status, snapshot) = link.observe()?;
@@ -915,7 +937,7 @@ impl Agent {
             hub.work.reserve_command(target.port)?
         };
         let place = crate::logging::hub_port(hub.work.hub, target.port);
-        let result = job::identify(self.job_host(), hub, target);
+        let result = job::identify(host.clone(), hub, target);
         match &result {
             Ok(ecid) => log::info!("{place}: identified {ecid:016x} for restore"),
             Err(error) => log::warn!("{place}: couldn't identify the device: {error:#}"),
@@ -924,6 +946,7 @@ impl Agent {
     }
 
     fn identify_selection(&self, selections: &[Selection]) -> Result<Vec<(String, Port, u64)>> {
+        let host = self.job_host(self.store()?);
         let mut asked = HashSet::new();
         let mut ports = Vec::new();
         for group in selections {
@@ -941,7 +964,8 @@ impl Agent {
             let tasks: Vec<_> = ports
                 .into_iter()
                 .map(|(group, target)| {
-                    let task = scope.spawn(move || self.identify(group, target));
+                    let host = &host;
+                    let task = scope.spawn(move || self.identify(host, group, target));
                     (group, target.port, task)
                 })
                 .collect();
@@ -972,6 +996,7 @@ impl Agent {
     }
 
     fn plan(&self, selections: &[Selection]) -> Result<Vec<Planned>> {
+        let store = self.store()?;
         Ok(self
             .identify_selection(selections)?
             .into_iter()
@@ -979,10 +1004,10 @@ impl Agent {
                 let model = self.models.model(ecid);
                 let offer = model
                     .as_ref()
-                    .and_then(|model| self.store.hardware_for(model).ok())
-                    .map(|(chip, board)| self.store.offer(chip, board));
-                let device = model
-                    .and_then(|model| self.store.device_name(model.identifier(), model.hardware()));
+                    .and_then(|model| store.hardware_for(model).ok())
+                    .map(|(chip, board)| store.offer(chip, board));
+                let device =
+                    model.and_then(|model| store.device_name(model.identifier(), model.hardware()));
                 Planned {
                     hub,
                     port,
@@ -995,6 +1020,7 @@ impl Agent {
     }
 
     fn revive(&self, selections: &[Selection], latest: bool) -> Result<Vec<u64>> {
+        let store = self.store()?;
         ensure!(!selections.is_empty(), "no ports selected");
         let mut checked = Vec::new();
         for selection in selections {
@@ -1010,6 +1036,7 @@ impl Agent {
         }
         let updating = self.updating.lock().unwrap();
         self.start_jobs(
+            store,
             &updating,
             &checked,
             &job::Ask {
@@ -1022,6 +1049,7 @@ impl Agent {
 
     /// Restore each confirmed device with the release its confirmation showed.
     fn restore(&self, confirmed: &[(u64, Choice)], after: job::AfterErase) -> Result<Vec<u64>> {
+        let store = self.store()?;
         let hubs: Vec<_> = self.hubs.lock().unwrap().values().cloned().collect();
         // An identity probe can interrupt a native worker. Hold the reservation lock until
         // all the jobs have been admitted.
@@ -1049,12 +1077,13 @@ impl Agent {
                 release: release.clone(),
                 after: after.clone(),
             };
-            self.start_jobs(&updating, &[(hub, vec![target])], &ask)
+            self.start_jobs(store, &updating, &[(hub, vec![target])], &ask)
         })
     }
 
     fn start_jobs(
         &self,
+        store: &Store,
         updating: &FirmwareUpdates,
         hubs: &[(Arc<Attendance>, Vec<Target>)],
         ask: &job::Ask,
@@ -1090,7 +1119,7 @@ impl Agent {
             *hub.notice.lock().unwrap() = None;
             self.jobs.lock().unwrap().register(id, run.clone());
             ids.push(id);
-            job::spawn(self.job_host(), hub, target, ask.clone(), run);
+            job::spawn(self.job_host(store), hub, target, ask.clone(), run);
         }
         self.changes.changed();
         Ok(ids)
@@ -1158,13 +1187,13 @@ impl Agent {
                 return Reply::State(Box::new(self.state()));
             }
             Request::Catalog => {
-                return match self.store.catalog() {
+                return match self.store().and_then(Store::catalog) {
                     Ok(devices) => Reply::Catalog(devices),
                     Err(error) => Reply::Error(format!("{error:#}")),
                 };
             }
             Request::Releases { model } => {
-                return match self.store.releases(&model) {
+                return match self.store().and_then(|store| store.releases(&model)) {
                     Ok(releases) => Reply::Releases(releases),
                     Err(error) => Reply::Error(format!("{error:#}")),
                 };
@@ -1239,10 +1268,12 @@ impl Agent {
             Request::Update { hub, bytes } => self
                 .update(&hub, bytes, payload)
                 .inspect_err(|error| log::error!("Hub {hub}: IasisOS update failed: {error:#}")),
-            Request::Download { model, build } => self.store.download(&model, build.as_deref()),
+            Request::Download { model, build } => self
+                .store()
+                .and_then(|store| store.download(&model, build.as_deref())),
             Request::Import { name, bytes } => self
-                .store
-                .import(&name, payload, bytes)
+                .store()
+                .and_then(|store| store.import(&name, payload, bytes))
                 .map(|image| {
                     let (version, build) = (image.product_version, image.build_version);
                     log::info!("Imported {version} ({build})");
@@ -1254,7 +1285,7 @@ impl Agent {
                     Err(error) => Reply::Error(format!("{error:#}")),
                 };
             }
-            Request::Remove { image } => self.store.remove(&image),
+            Request::Remove { image } => self.store().and_then(|store| store.remove(&image)),
             Request::Sharing { enabled } => self.sharing.configure(enabled),
             Request::RestoreSettings(options) => self.restore_settings.change(&options),
             Request::CreateSupervision => self.supervision.create().inspect_err(|error| {
@@ -1318,7 +1349,7 @@ impl Agent {
         *hub.outdated.lock().unwrap() = None;
         self.changes.changed();
         let result = (|| -> Result<()> {
-            link.restore_ready(true)?;
+            link.restore_ready(self.store.is_ok())?;
             let mut seen = link.changes().count();
             let mut last_request = None;
             let mut last_confirmed = None;
