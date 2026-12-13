@@ -167,9 +167,11 @@ struct DeviceTests {
     @Test func restoredDeviceStillShowsFailedSetup() throws {
         var state = try Fixtures.contractState
         let job = state.jobs[0]
-        state.hubs[0].ports[1].run = job.run
-        state.hubs[0].ports[1].status = .finished(job.kind, try #require(job.outcome))
-        let device = state.devices[1]
+        state.hubs[0].ports[0].mode = .booted
+        state.hubs[0].ports[0].job = job.id
+        state.hubs[0].ports[0].run = job.run
+        state.hubs[0].ports[0].status = try .finished(job.kind, #require(job.outcome))
+        let device = state.devices[0]
         #expect(device.menuSubtitle == "Restored · Set Region Failed")
         #expect(device.run?.steps[1].error == "The device does not support the requested region")
     }

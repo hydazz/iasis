@@ -1003,7 +1003,9 @@ mod tests {
     fn a_completed_restore_keeps_its_failed_setup_step_visible() {
         let mut state = fixtures::contract();
         let job = &state.jobs[0];
-        let port = &mut state.hubs[0].ports[1];
+        let port = &mut state.hubs[0].ports[0];
+        port.mode = Some(DeviceMode::Booted);
+        port.job = Some(job.id);
         port.run = Some(job.run.clone());
         port.status = PortStatus::Finished {
             kind: job.kind,
@@ -1011,11 +1013,11 @@ mod tests {
         };
         let list = devices(&state);
         assert_eq!(
-            list[1].summary().as_deref(),
+            list[0].summary().as_deref(),
             Some("Restored · Set Region Failed")
         );
         assert_eq!(
-            list[1].run().unwrap().steps[1].error.as_deref(),
+            list[0].run().unwrap().steps[1].error.as_deref(),
             Some("The device does not support the requested region")
         );
     }

@@ -87,6 +87,8 @@ fn status_retains_the_outcome_and_the_specific_reason() {
     assert!(details(&hub.ports[4]).contains("Off · Overcurrent"));
     let job = &state.jobs[0];
     let mut restored = hub.ports[0].clone();
+    restored.mode = Some(iasis_api::DeviceMode::Booted);
+    restored.job = Some(job.id);
     restored.status = iasis_api::PortStatus::Finished {
         kind: job.kind,
         outcome: job.outcome.unwrap(),
