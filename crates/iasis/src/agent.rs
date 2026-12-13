@@ -333,7 +333,7 @@ fn device_ecid(
     port: Port,
     known: Option<u64>,
 ) -> Option<u64> {
-    crate::host::observe(snapshot, port).identity(known)
+    crate::identity::observe(snapshot, port).identity(known)
 }
 
 fn confirmed_ports<T>(
@@ -407,7 +407,7 @@ fn missing_identities(
             !slots[port.index()].busy()
                 && !status.ports[port.index()].operating()
                 && snapshot.target(port).is_some()
-                && crate::host::observe(snapshot, port)
+                && crate::identity::observe(snapshot, port)
                     .identity(None)
                     .is_none()
         })
@@ -489,7 +489,7 @@ fn setup_target(link: &Link, target: &Target, models: &Models) -> Result<u64> {
     ensure!(
         view::setup_ready(
             port,
-            crate::host::observe(&snapshot, target.port),
+            crate::identity::observe(&snapshot, target.port),
             snapshot.target(target.port),
             models,
         ),
@@ -923,7 +923,7 @@ impl Agent {
             let updating = self.updating.lock().unwrap();
             available(&updating, hub.work.hub)?;
             hub.work.ports.lock().unwrap()[target.port.index()].require_idle(target.port)?;
-            if let Some(ecid) = crate::host::observe(&snapshot, target.port).identity(None) {
+            if let Some(ecid) = crate::identity::observe(&snapshot, target.port).identity(None) {
                 ensure!(!self.jobs.lock().unwrap().owns(ecid), "The device is busy");
                 ensure!(
                     target.ecid.is_none_or(|expected| expected == ecid),

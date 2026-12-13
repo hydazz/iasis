@@ -953,7 +953,7 @@ pub struct PortUsb {
     pub superspeed: Companion,
     /// USB enumeration can be empty even with a device physically attached.
     pub devices: Vec<UsbDevice>,
-    pub assessment: String,
+    pub assessment: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]

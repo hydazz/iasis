@@ -795,7 +795,7 @@ fn diagnostics() -> Diagnostics {
         usb2: topology(&[2, number]),
         superspeed,
         devices,
-        assessment: "No CC attachment.".into(),
+        assessment: Some("No CC attachment.".into()),
     };
     Diagnostics {
         status,
@@ -804,8 +804,9 @@ fn diagnostics() -> Diagnostics {
         unmapped: None,
         ports: vec![
             PortUsb {
-                assessment: "USB DFU (05ac:1227), ECID 00100000a5150007. DFU is already present."
-                    .into(),
+                assessment: Some(
+                    "USB DFU (05ac:1227), ECID 00100000a5150007. DFU is already present.".into(),
+                ),
                 ..port(
                     1,
                     Companion::Mapped {

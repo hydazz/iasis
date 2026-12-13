@@ -190,26 +190,6 @@ impl UsbDevice {
             self.attachment.id()
         }
     }
-
-    /// A restore transport's USB serial encodes protocol data, as does a mobile device's UDID.
-    pub(crate) fn hardware_serial(&self) -> Option<&str> {
-        match &self.apple {
-            Some(apple) => apple.serial.as_deref(),
-            None => self.serial_number.as_deref(),
-        }
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    }
-
-    /// Apple uses product strings for both hardware families and recovery transports.
-    pub(crate) fn product_name(&self) -> Option<&str> {
-        let name = self.product.as_deref()?.trim();
-        if self.apple.is_none() {
-            return (!name.is_empty()).then_some(name);
-        }
-        let family = restorekit::device::kind(name);
-        (family != "device").then_some(family)
-    }
 }
 
 impl From<DeviceInfo> for UsbDevice {
@@ -254,21 +234,6 @@ pub struct PortDevices {
 }
 
 impl PortDevices {
-    /// Prefer the direct SuperSpeed path when the same serial also appears underneath Apple
-    /// Debug USB.
-    pub fn target(&self) -> Option<&UsbDevice> {
-        self.target_index().map(|index| &self.devices[index])
-    }
-
-    pub(crate) fn target_mut(&mut self) -> Option<&mut UsbDevice> {
-        self.target_index().map(|index| &mut self.devices[index])
-    }
-
-    /// Apple Debug USB on the port's USB 2 pair, whatever else the port carries.
-    pub fn debug_usb(&self) -> bool {
-        self.debug_index().is_some()
-    }
-
     /// The serial of another Iasis hub wired to this port by its host port.
     pub fn hub(&self) -> Option<u64> {
         let management = self.management();
@@ -289,54 +254,23 @@ impl PortDevices {
     }
 
     /// A device on the port's own connector rather than behind a hub on it.
-    fn direct(&self, device: &UsbDevice) -> bool {
+    pub(crate) fn direct(&self, device: &UsbDevice) -> bool {
         device.topology == self.usb2
             || matches!(&self.superspeed, Companion::Mapped { topology } if *topology == device.topology)
     }
 
-    fn debug_index(&self) -> Option<usize> {
-        self.devices.iter().position(|device| {
-            device.topology == self.usb2 && (device.vendor_id, device.product_id) == DEBUG_USB
-        })
-    }
-
-    fn target_index(&self) -> Option<usize> {
-        let direct = |device: &UsbDevice| self.direct(device);
+    /// Resolve a single direct device or the upstream link of a downstream Iasis.
+    pub(crate) fn direct_index(&self) -> Option<usize> {
         if self.hub().is_some() {
             // The other hub's USB 3 function carries its link, or its USB 2 function without one.
             return (0..self.devices.len())
-                .filter(|index| direct(&self.devices[*index]))
+                .filter(|index| self.direct(&self.devices[*index]))
                 .max_by_key(|index| is_superspeed(self.devices[*index].speed));
         }
-        if let [device] = self.devices.as_slice() {
-            return direct(device).then_some(0);
+        match self.devices.as_slice() {
+            [device] if self.direct(device) => Some(0),
+            _ => None,
         }
-        let debug = self.debug_index()?;
-        let tunnel = &self.devices[debug].topology;
-        let mut serial = None;
-        let mut target = None;
-        for (index, device) in self.devices.iter().enumerate() {
-            if index == debug {
-                continue;
-            }
-            let tunnelled = device.topology.port_chain.len() > tunnel.port_chain.len()
-                && below(&device.topology, tunnel);
-            let linked = is_superspeed(device.speed) && direct(device);
-            let name = device
-                .serial_number
-                .as_deref()
-                .filter(|name| !name.trim().is_empty())?;
-            if device.apple.is_none()
-                || !(tunnelled || linked)
-                || serial.replace(name).is_some_and(|seen| seen != name)
-            {
-                return None;
-            }
-            if linked || target.is_none() {
-                target = Some(index);
-            }
-        }
-        target
     }
 }
 
@@ -388,30 +322,6 @@ impl Snapshot {
             slot.unbound = pid.filter(|_| slot.devices.is_empty());
         }
         self
-    }
-
-    pub fn target(&self, port: Port) -> Option<&UsbDevice> {
-        self.ports[port.index()].target()
-    }
-
-    pub(crate) fn ecid_elsewhere(&self, port: Port, ecid: u64) -> bool {
-        self.ports
-            .iter()
-            .filter(|other| other.port != port)
-            .flat_map(|other| &other.devices)
-            .any(|device| device.apple.as_ref().and_then(AppleDevice::target_ecid) == Some(ecid))
-    }
-
-    pub fn query_identities(&mut self) {
-        self.query_port_identities(u8::MAX);
-    }
-
-    pub fn query_port_identity(&mut self, port: Port) {
-        self.query_port_identities(1 << port.index());
-    }
-
-    pub fn query_port_identities(&mut self, mask: u8) {
-        crate::identity::query(self, mask);
     }
 }
 
@@ -538,7 +448,6 @@ fn hub_path(management: &Topology) -> Result<&[u8], Error> {
 /// The hub's Microchip USB7206: its USB 2 and SuperSpeed hub functions.
 const USB2_HUB: (u16, u16) = (0x0424, 0x4206);
 const SUPERSPEED_HUB: (u16, u16) = (0x0424, 0x7206);
-const DEBUG_USB: (u16, u16) = (restorekit::device::APPLE_VID, restorekit::device::KIS_PID);
 const IASIS: (u16, u16) = (
     iasis_protocol::DEVELOPMENT_VID,
     iasis_protocol::DEVELOPMENT_PID,
@@ -651,7 +560,7 @@ fn superspeed_hub<'a>(
     }
 }
 
-fn below(device: &Topology, connector: &Topology) -> bool {
+pub(crate) fn below(device: &Topology, connector: &Topology) -> bool {
     device.bus == connector.bus
         && !device.port_chain.contains(&0)
         && device.port_chain.starts_with(&connector.port_chain)
@@ -822,6 +731,9 @@ mod tests {
             },
             devices,
         };
+        let paths = slot(vec![debug.clone(), tunnelled.clone(), direct.clone()]);
+        assert_eq!(paths.direct_index(), None);
+        assert_eq!(paths.target().unwrap().topology, direct.topology);
         let target = |devices| {
             slot(devices)
                 .target()
