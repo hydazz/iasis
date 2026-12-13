@@ -37,7 +37,7 @@ pub(crate) struct Host<'a> {
 }
 
 pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
-    let restore = status.gesture_mask(iasis_protocol::Gesture::Restore);
+    let restore = status.restore_mask();
     let (firmware, update) = crate::update::offer(info.firmware, &info.build, false);
     HubView {
         serial: format!("{serial:016x}"),
@@ -580,7 +580,7 @@ pub(crate) fn entitle(hubs: &mut [HubView]) {
     }
 }
 
-/// The state at a glance. A notice or a red light needs attention before anything is busy.
+/// A fault, shortage or hub notice takes precedence over activity.
 pub(crate) fn overall(hubs: &[HubView], updating: &[String], images: &api::Images) -> api::Overall {
     let ports = || hubs.iter().flat_map(|hub| &hub.ports);
     if hubs.is_empty() && updating.is_empty() {
@@ -588,13 +588,18 @@ pub(crate) fn overall(hubs: &[HubView], updating: &[String], images: &api::Image
     } else if hubs
         .iter()
         .any(|hub| hub.notice.is_some() || hub.shortage.is_some())
-        || ports().any(|port| port.light.hue == iasis_protocol::Hue::Red)
+        || ports().any(|port| port.fault.is_some())
     {
         api::Overall::Attention
     } else if !updating.is_empty()
         || images.fetch.is_some()
-        || ports()
-            .any(|port| port.light.pulse || port.run.as_ref().is_some_and(|run| !run.finished()))
+        || ports().any(|port| {
+            use api::PortStatus as S;
+            matches!(
+                port.status,
+                S::Working { .. } | S::WaitingForImage | S::Restarting | S::EnteringDfu
+            ) || port.run.as_ref().is_some_and(|run| !run.finished())
+        })
     {
         api::Overall::Busy
     } else {
@@ -1542,7 +1547,15 @@ pub(crate) mod tests {
         assert_eq!(overall(&[], &["1".into()], &images), Overall::Busy);
         assert_eq!(overall(&hubs, &[], &images), Overall::Ready);
         hubs[0].ports[0].light.pulse = true;
+        hubs[0].ports[0].light.hue = iasis_protocol::Hue::Red;
+        assert_eq!(overall(&hubs, &[], &images), Overall::Ready);
+        hubs[0].ports[0].light.pulse = false;
+        hubs[0].ports[0].light.hue = iasis_protocol::Hue::Green;
+        hubs[0].ports[0].status = S::EnteringDfu;
         assert_eq!(overall(&hubs, &[], &images), Overall::Busy);
+        hubs[0].ports[1].fault = Some("Port fault".into());
+        assert_eq!(overall(&hubs, &[], &images), Overall::Attention);
+        hubs[0].ports[1].fault = None;
         hubs[0].notice = Some("The hub declined the restore request".into());
         assert_eq!(overall(&hubs, &[], &images), Overall::Attention);
     }
