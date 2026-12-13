@@ -271,6 +271,28 @@ pub(crate) mod tests {
         }
     }
 
+    #[test]
+    fn controller_identifiers_stay_in_usb_diagnostics() {
+        for (pid, value) in [
+            (0x166f, "1234567890abcdef1234567890abcdef"),
+            (restorekit::device::BILLBOARD_PID, "ABC123"),
+            (0x8600, "000000000000"),
+        ] {
+            let mut endpoint = device(pid, None);
+            endpoint.serial_number = Some(value.into());
+            assert_eq!(endpoint.hardware_serial(), None);
+            assert_eq!(endpoint.serial_number.as_deref(), Some(value));
+        }
+
+        let mut controller = device(0x0b00, None);
+        controller.vendor_id = 0x045e;
+        controller.serial_number = Some("30394D4930303132333435363738".into());
+        assert_eq!(
+            controller.hardware_serial(),
+            controller.serial_number.as_deref()
+        );
+    }
+
     pub(super) fn device(pid: u16, ecid: Option<u64>) -> UsbDevice {
         let serial = ecid.map(|ecid| {
             format!("CPID:8103 CPRV:11 CPFM:03 SCEP:01 BDID:22 ECID:{ecid:016X} IBFL:3C")

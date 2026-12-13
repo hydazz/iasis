@@ -13,11 +13,14 @@ impl UsbDevice {
         (self.vendor_id, self.product_id) == Self::DEBUG_USB_IDS
     }
 
-    /// A restore transport's USB serial encodes protocol data, as does a mobile device's UDID.
+    /// Apple's restore transports, port controllers and T2 interface use the serial
+    /// descriptor for protocol data, a connector ID or a placeholder.
     pub(crate) fn hardware_serial(&self) -> Option<&str> {
-        match &self.apple {
-            Some(apple) => apple.serial.as_deref(),
-            None => self.serial_number.as_deref(),
+        use restorekit::device::{APPLE_VID, BILLBOARD_PID};
+        match (&self.apple, self.vendor_id, self.product_id) {
+            (Some(apple), _, _) => apple.serial.as_deref(),
+            (None, APPLE_VID, BILLBOARD_PID | 0x166f | 0x8600) => None,
+            _ => self.serial_number.as_deref(),
         }
         .map(str::trim)
         .filter(|s| !s.is_empty())

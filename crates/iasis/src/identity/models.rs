@@ -47,7 +47,16 @@ impl DeviceModel {
 
     pub(crate) fn name(&self, store: Option<&Store>) -> Option<String> {
         store
-            .and_then(|store| store.device_name(self.identifier.as_deref(), self.hardware))
+            .and_then(|store| store.device_name(self.identifier(), self.hardware))
+            .or_else(|| {
+                let model = match self.hardware {
+                    Some((chip, board)) => {
+                        restorekit::device::lookup(chip.try_into().ok()?, board.try_into().ok()?)
+                    }
+                    None => restorekit::device::lookup_identifier(self.identifier()?),
+                }?;
+                Some(model.name.to_owned())
+            })
             .or_else(|| self.identifier.clone())
     }
 

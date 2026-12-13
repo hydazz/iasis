@@ -796,9 +796,20 @@ pub(crate) mod tests {
         let mut overview = hub(1, &info(), &status);
         describe_devices(&mut overview, 1, &status, &usb, &host);
         let row = &overview.ports[0];
-        assert_eq!(row.device.as_deref(), Some("iPad13,18"));
+        assert_eq!(row.model.as_deref(), Some("iPad13,18"));
+        assert_eq!(row.device.as_deref(), Some("iPad (10th gen, WiFi)"));
         assert!(row.dfu && row.reboot);
         assert!(!row.restore && !overview.restores);
+    }
+
+    #[test]
+    fn an_apple_name_does_not_require_a_downloadable_image() {
+        let t2 = DeviceModel::of(None, Some((0x8012, 0x0c)));
+        let name = t2.name(None).unwrap();
+        assert!(name.starts_with("MacBook Pro"));
+        assert_eq!(apple_kind(Some(&name), None), Some(DeviceKind::MacBook));
+        let unknown = DeviceModel::of(Some("iPad99,99"), None);
+        assert_eq!(unknown.name(None).as_deref(), Some("iPad99,99"));
     }
 
     #[test]

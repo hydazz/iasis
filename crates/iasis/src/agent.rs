@@ -1006,8 +1006,7 @@ impl Agent {
                     .as_ref()
                     .and_then(|model| store.hardware_for(model).ok())
                     .map(|(chip, board)| store.offer(chip, board));
-                let device =
-                    model.and_then(|model| store.device_name(model.identifier(), model.hardware()));
+                let device = model.and_then(|model| model.name(Some(store)));
                 Planned {
                     hub,
                     port,

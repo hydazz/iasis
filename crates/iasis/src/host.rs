@@ -2085,7 +2085,8 @@ mod tests {
         // A cable that holds its own attachment can change devices.
         usb.ports[0].devices = vec![apple(99, "iPhone16,1")];
         let swapped = sample(&mut status, &usb, &models);
-        assert_eq!(swapped.device.as_deref(), Some("iPhone16,1"));
+        assert_eq!(swapped.model.as_deref(), Some("iPhone16,1"));
+        assert_eq!(swapped.device.as_deref(), Some("iPhone 15 Pro"));
         assert!(swapped.serial.is_none());
         assert_eq!(swapped.ecid.as_deref(), Some("0000000000000063"));
 
