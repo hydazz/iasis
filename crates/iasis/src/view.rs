@@ -796,7 +796,7 @@ pub(crate) mod tests {
         let mut overview = hub(1, &info(), &status);
         describe_devices(&mut overview, 1, &status, &usb, &host);
         let row = &overview.ports[0];
-        assert_eq!(row.device.as_deref(), Some("iPad13,18"));
+        assert_eq!(row.ecid.as_deref(), Some("000000000000002a"));
         assert!(row.dfu && row.reboot);
         assert!(!row.restore && !overview.restores);
     }
