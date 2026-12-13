@@ -450,7 +450,6 @@ async fn main(_spawner: Spawner) {
             next.upstream_error = physical.error;
             let allowance = || physical.advertisement.allowance(Instant::now().as_millis());
             next.host_allowance_ma = allowance();
-            let paths = next.ports.map(|port| port.supply);
             let qualified_mv = board.brick.voltage_mv(&next, board.bus.faulted());
             let qualified_mw = qualified_mv.map(|mv| {
                 iasis_pd::power::charging_budget_mw(
@@ -470,14 +469,13 @@ async fn main(_spawner: Spawner) {
             let sources =
                 input_attempt.sources(&next, isolated, inputs, qualified_mw, admission, blocked);
             let input_mv = qualified_mv.unwrap_or(0) as u16;
-            let demands = ports.demands();
+            let loads = ports.loads();
             let mut allocation = power::allocate(
                 sources.brick_mw,
                 input_mv,
                 sources.presence,
                 programmed.get(),
-                paths,
-                demands,
+                loads,
             );
             // On input loss open the converter switches before resetting the stages.
             let stages = allocation.supply() == Supply::Brick;
@@ -505,7 +503,7 @@ async fn main(_spawner: Spawner) {
             };
             if !latched || board.bus.faulted() {
                 board.controls.cut_stages();
-                allocation = power::allocate(0, 0, None, None, paths, demands);
+                allocation = power::allocate(0, 0, None, None, loads);
             } else if allocation
                 .tier
                 .is_some_and(|tier| !power::allows(allowance(), tier))

@@ -115,6 +115,21 @@ pub enum Grant {
     },
 }
 
+/// Return to reserving the full offer only once the grant covers both the last list the
+/// sink may have received and any replacement in flight.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ContractHold(bool);
+
+impl ContractHold {
+    pub fn update(&mut self, protect: bool, sent_mw: u32, sending_mw: u32, grant_mw: u32) {
+        self.0 = protect || (self.0 && sent_mw.max(sending_mw) > grant_mw);
+    }
+
+    pub fn active(self) -> bool {
+        self.0
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PortDemand {
     pub attached: bool,
@@ -128,9 +143,9 @@ pub struct PortDemand {
     /// An offer being sent. Fund it before it reaches the sink.
     pub offering_mw: u32,
     pub demand: DemandState,
-    /// Protect the active restore contract and reject any higher request the grant cannot
-    /// fund.
-    pub restoring: bool,
+    /// Prioritize the contract and refuse requests above the grant, even if an earlier
+    /// advertisement offered more.
+    pub protect_contract: bool,
 }
 
 impl PortDemand {
@@ -150,10 +165,10 @@ impl PortDemand {
         !matches!(self.demand, DemandState::Unknown | DemandState::Silent)
     }
 
-    /// Power that a new offer can't take back. A restore keeps its contract, and a sink
+    /// Power that a new offer can't take back. A protected contract is fixed, and a sink
     /// without one can't be told to draw less.
     fn fixed_mw(self) -> u32 {
-        if self.negotiated() && !self.restoring {
+        if self.negotiated() && !self.protect_contract {
             0
         } else {
             self.contract_mw()
@@ -161,11 +176,11 @@ impl PortDemand {
     }
 
     /// The larger of the live offer and the contract stays reserved through renegotiation.
-    /// A restore can refuse an unfunded offer and reserve only its contract.
+    /// A protected port can refuse an unfunded offer and reserve only its contract.
     /// A powered port holds at least the USB default, which its smallest offer needs.
     pub fn held_mw(self) -> u32 {
         let committed = self.committed_mw();
-        if self.restoring {
+        if self.protect_contract {
             committed
         } else {
             committed.max(self.offering_mw)
@@ -173,7 +188,7 @@ impl PortDemand {
     }
 
     fn committed_mw(self) -> u32 {
-        let advertised = if self.restoring {
+        let advertised = if self.protect_contract {
             0
         } else {
             self.advertised_mw
@@ -220,7 +235,7 @@ fn fair_shares(budget: u32, floors: [u32; 5], caps: [u32; 5]) -> [u32; 5] {
 
 /// Allocate the next PD offers and Type-C currents within the charging budget. A lower
 /// grant requests renegotiation. Its old reservation remains committed until the sink accepts
-/// less. If the budget falls, keep restore contracts first and retain smaller commitments
+/// less. If the budget falls, keep protected contracts first and retain smaller commitments
 /// within each group. A port that has left keeps its reservation until its switch opens, but
 /// takes no attached port's place.
 pub fn allocate(pool_mw: u32, input_mv: u16, ports: [PortDemand; 5]) -> [Grant; 5] {
@@ -228,7 +243,7 @@ pub fn allocate(pool_mw: u32, input_mv: u16, ports: [PortDemand; 5]) -> [Grant; 
     let port_max = crate::source::max_port_cost_mw(input_mv);
     let held = ports.map(PortDemand::held_mw);
     let mut order = [0, 1, 2, 3, 4];
-    order.sort_unstable_by_key(|&i| (!ports[i].restoring, held[i] == 0, held[i], i));
+    order.sort_unstable_by_key(|&i| (!ports[i].protect_contract, held[i] == 0, held[i], i));
 
     let mut kept = [false; 5];
     let mut holding = 0;
@@ -260,7 +275,7 @@ pub fn allocate(pool_mw: u32, input_mv: u16, ports: [PortDemand; 5]) -> [Grant; 
             _ => port_max,
         };
         let offered = port.advertised_mw.max(port.offering_mw);
-        let usable = if port.restoring && offered > 0 {
+        let usable = if port.protect_contract && offered > 0 {
             offered
         } else {
             u32::MAX
@@ -348,6 +363,21 @@ mod tests {
 
     fn advertised(grant: u32) -> u32 {
         crate::fixed_offers(grant, INPUT_MV, false).cost_mw()
+    }
+
+    #[test]
+    fn protection_ends_only_when_outstanding_offers_fit_the_grant() {
+        let mut hold = ContractHold::default();
+        hold.update(false, 60_000, 0, 30_000);
+        assert!(!hold.active());
+        hold.update(true, 60_000, 0, 60_000);
+        assert!(hold.active());
+        hold.update(false, 60_000, 30_000, 30_000);
+        assert!(hold.active());
+        hold.update(false, 30_000, 45_000, 30_000);
+        assert!(hold.active());
+        hold.update(false, 30_000, 0, 30_000);
+        assert!(!hold.active());
     }
 
     #[test]
@@ -745,11 +775,11 @@ mod tests {
         }
         assert_eq!(start(newcomer(ports)), Some(3000));
 
-        // A restore keeps its contract, so there's less to wait for.
+        // A protected port only needs its contract reserved.
         let mut ports = [PortDemand::default(); 5];
         let live = contract(20_000, 3000);
         ports[0] = PortDemand {
-            restoring: true,
+            protect_contract: true,
             ..peer(pool)
         };
         assert_eq!(ports[0].active, Some(live));
@@ -929,9 +959,9 @@ mod tests {
         let cut = shares(pool, INPUT_MV, ports);
         assert_eq!(cut, [pool / 2, initial[1], 0, 0, 0]);
 
-        ports[0].restoring = true;
+        ports[0].protect_contract = true;
         assert_eq!(shares(pool, INPUT_MV, ports), kept);
-        ports[0].restoring = false;
+        ports[0].protect_contract = false;
         ports[0].demand = DemandState::Satisfied(large);
         assert_eq!(shares(pool, INPUT_MV, ports), cut);
         ports[0].demand = DemandState::AtLimit;
@@ -952,9 +982,9 @@ mod tests {
         for milliamps in [0, 100, 900] {
             port.active = Some(contract(5000, milliamps));
             assert_eq!((port.held_mw(), port.allocated_mw(true)), (start, start));
-            port.restoring = true;
+            port.protect_contract = true;
             assert_eq!(port.held_mw(), start);
-            port.restoring = false;
+            port.protect_contract = false;
         }
         // The allowance stays reserved until the port's switch opens.
         port.attached = false;
@@ -989,14 +1019,14 @@ mod tests {
     }
 
     #[test]
-    fn a_restore_drawing_less_than_the_usb_default_keeps_power_when_the_pool_shrinks() {
+    fn a_protected_port_drawing_less_than_the_usb_default_keeps_power_when_the_pool_shrinks() {
         let start = Contract::USB_DEFAULT.cost_mw();
         let peer = contract(20_000, 1000);
         let mut ports = [PortDemand::default(); 5];
         ports[0] = PortDemand {
             active: Some(contract(5000, 500)),
             demand: DemandState::AtLimit,
-            restoring: true,
+            protect_contract: true,
             ..sink()
         };
         ports[1] = PortDemand {
@@ -1012,7 +1042,7 @@ mod tests {
                 "{pool} mW: {grants:?}"
             );
         }
-        // Too small for both, the pool keeps the restore.
+        // Too small for both, the pool keeps the protected contract.
         assert_eq!(allocate(fits - 1, INPUT_MV, ports)[1], Grant::Off);
     }
 
@@ -1331,25 +1361,25 @@ mod tests {
     }
 
     #[test]
-    fn a_new_sink_waits_instead_of_reducing_an_active_restore_contract() {
+    fn a_new_sink_waits_instead_of_reducing_a_protected_contract() {
         let mut ports = [sink(); 5];
         let live = contract(20_000, 2000);
         ports[4].active = Some(live);
         ports[4].demand = DemandState::AtLimit;
-        ports[4].restoring = true;
+        ports[4].protect_contract = true;
         let floor = Contract::USB_DEFAULT.cost_mw();
         let pool = live.cost_mw() + 3 * floor;
         assert_eq!(
             shares(pool, INPUT_MV, ports),
             [floor, floor, floor, 0, live.cost_mw()]
         );
-        ports[4].restoring = false;
+        ports[4].protect_contract = false;
         assert_eq!(
             shares(pool, INPUT_MV, ports),
             [floor, floor, floor, 0, pool / 5]
         );
 
-        ports[4].restoring = true;
+        ports[4].protect_contract = true;
         ports[0].active = Some(live);
         assert_eq!(
             shares(live.cost_mw(), INPUT_MV, ports),
@@ -1358,16 +1388,16 @@ mod tests {
     }
 
     #[test]
-    fn a_restore_keeps_power_on_a_shrink_while_its_contract_fits_under_a_larger_list() {
-        let restore = contract(20_000, 1500);
+    fn a_protected_contract_survives_a_budget_cut_below_the_advertised_power() {
+        let protected = contract(20_000, 1500);
         let peer = contract(20_000, 1000);
         let offers = crate::fixed_offers(45_000, INPUT_MV, false);
         let mut ports = [PortDemand::default(); 5];
         ports[0] = PortDemand {
-            active: Some(restore),
+            active: Some(protected),
             advertised_mw: offers.cost_mw(),
-            demand: DemandState::Satisfied(restore),
-            restoring: true,
+            demand: DemandState::Satisfied(protected),
+            protect_contract: true,
             ..sink()
         };
         ports[1] = PortDemand {
@@ -1376,14 +1406,14 @@ mod tests {
             demand: DemandState::AtLimit,
             ..sink()
         };
-        assert!(offers.cost_mw() > restore.cost_mw());
-        let pool = (restore.cost_mw() + offers.cost_mw()) / 2;
-        assert!(pool < offers.cost_mw() && pool < restore.cost_mw() + peer.cost_mw());
+        assert!(offers.cost_mw() > protected.cost_mw());
+        let pool = (protected.cost_mw() + offers.cost_mw()) / 2;
+        assert!(pool < offers.cost_mw() && pool < protected.cost_mw() + peer.cost_mw());
         let grants = allocate(pool, INPUT_MV, ports);
         let Grant::Brick { mw: granted, .. } = grants[0] else {
-            panic!("restore withdrawn: {grants:?}");
+            panic!("protected withdrawn: {grants:?}");
         };
-        assert!(granted >= restore.cost_mw() && granted < offers.cost_mw());
+        assert!(granted >= protected.cost_mw() && granted < offers.cost_mw());
         assert_eq!(grants[1], Grant::Off);
         // An unfunded request from the old offer list gets Reject. That preserves the
         // existing contract.
@@ -1400,7 +1430,7 @@ mod tests {
         let again = FixedVariableSupply((4 << 28) | (150 << 10) | 150);
         assert_eq!(
             crate::evaluate(&offers, again, funding, Some(20_000)),
-            Ok(restore)
+            Ok(protected)
         );
     }
 
@@ -1445,7 +1475,7 @@ mod tests {
     }
 
     #[test]
-    fn a_restore_on_a_small_kept_list_leaves_the_rest_to_its_peers() {
+    fn a_protected_port_with_a_small_offer_leaves_the_rest_to_its_peers() {
         let pool = charging_budget_mw(INPUT_MV, 94, false);
         let starting = Contract::USB_DEFAULT.cost_mw();
         let kept = crate::fixed_offers(starting, INPUT_MV, false);
@@ -1454,7 +1484,7 @@ mod tests {
             active: Some(contract(5000, 900)),
             advertised_mw: kept.cost_mw(),
             demand: DemandState::AtLimit,
-            restoring: true,
+            protect_contract: true,
             ..sink()
         };
         let level = (pool - starting) / 2;
@@ -1496,7 +1526,7 @@ mod tests {
                         DemandState::AtLimit,
                         DemandState::Silent,
                     ][(phase + i) % 4],
-                    restoring: i == 4,
+                    protect_contract: i == 4,
                 });
                 let held = ports.map(PortDemand::held_mw);
                 for pool in (0..=90_000).step_by(1301) {
