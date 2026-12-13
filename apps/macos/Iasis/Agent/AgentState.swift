@@ -519,6 +519,7 @@ nonisolated struct AgentState: Codable, Equatable {
     }
 
     struct CatalogModel: Codable, Equatable, Identifiable {
+        var kind: DeviceKind?
         var identifier: String
         var name: String
 

@@ -705,6 +705,7 @@ fn replies() -> Vec<Reply> {
         Reply::Ok,
         Reply::Error("The hub reconnected. Select the devices again.".into()),
         Reply::Catalog(vec![CatalogModel {
+            kind: Some(DeviceKind::MacBook),
             identifier: "MacBookAir10,1".into(),
             name: "MacBook Air (M1, 2020)".into(),
         }]),

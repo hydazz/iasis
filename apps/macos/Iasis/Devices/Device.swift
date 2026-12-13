@@ -47,6 +47,10 @@ struct Device: Identifiable, Equatable {
         isPresent ? port.kind.map(DeviceSymbol.kind) ?? DeviceSymbol.unknown : nil
     }
 
+    var hasIdentity: Bool {
+        port.mode != nil || port.system != nil || port.serial != nil || ecid != nil
+    }
+
     var state: String? {
         switch port.mode {
         case .dfu: "DFU"

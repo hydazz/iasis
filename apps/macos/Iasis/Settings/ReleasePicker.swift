@@ -21,7 +21,7 @@ struct ReleasePicker: View {
                     Label {
                         Text(entry.name)
                     } icon: {
-                        Image(systemName: DeviceSymbol.kind(named: entry.name))
+                        Image(systemName: entry.kind.map(DeviceSymbol.kind) ?? DeviceSymbol.unknown)
                             .foregroundStyle(Color(nsColor: .secondaryLabelColor))
                     }
                     .help(entry.identifier)

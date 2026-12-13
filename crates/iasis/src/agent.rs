@@ -231,7 +231,7 @@ fn job_records(
                 kind: work.kind,
                 hub: format!("{:016x}", work.hub),
                 port: work.port,
-                device_kind: crate::view::kind(device.as_deref(), model.as_deref()),
+                device_kind: crate::view::apple_kind(device.as_deref(), model.as_deref()),
                 device,
                 serial,
                 started_at: work.started_at,
@@ -1188,7 +1188,9 @@ impl Agent {
             }
             Request::Catalog => {
                 return match self.store().and_then(Store::catalog) {
-                    Ok(devices) => Reply::Catalog(devices),
+                    Ok(devices) => {
+                        Reply::Catalog(devices.into_iter().map(view::catalog_model).collect())
+                    }
                     Err(error) => Reply::Error(format!("{error:#}")),
                 };
             }
