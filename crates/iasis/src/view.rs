@@ -52,7 +52,7 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
             iasis_protocol::Supply::HostPresence => Supply::Host,
             iasis_protocol::Supply::Off => Supply::Off,
         },
-        restore_power_warning: restore_power_warning(status).map(str::to_owned),
+        shortage: shortage(status),
         pool: (status.supply == iasis_protocol::Supply::Brick).then(|| Pool {
             budget_mw: status.charging_budget_mw,
             allocated_mw: status.allocated_mw(),
@@ -105,16 +105,25 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
                 }
             })
             .into(),
-        notice: power_shortage(status).map(|signal| signal.description().to_owned()),
+        notice: None,
     }
 }
 
-fn power_shortage(status: &Status) -> Option<dfu::Signal> {
+/// Why attached devices go without power. A port still on host power keeps the limit after
+/// the hub switches to a power supply.
+pub(crate) fn shortage(status: &Status) -> Option<api::Shortage> {
+    use iasis_protocol::Supply;
+    let on_host = status
+        .ports
+        .iter()
+        .any(|p| p.supply == Supply::HostPresence && p.occupied());
     match status.supply {
-        iasis_protocol::Supply::HostPresence if status.host_power_short => {
-            Some(dfu::Signal::HostPowerShort)
+        _ if (status.host_power_short || status.host_limiter_fault)
+            && (status.supply == Supply::HostPresence || on_host) =>
+        {
+            Some(api::Shortage::Limit)
         }
-        iasis_protocol::Supply::Off
+        Supply::Off
             if status.upstream_orientation.is_some()
                 && status.host_allowance_ma == 0
                 && status.upstream_error.is_none()
@@ -124,7 +133,7 @@ fn power_shortage(status: &Status) -> Option<dfu::Signal> {
                     .iter()
                     .any(|p| p.state == PortState::WaitingPower && p.occupied()) =>
         {
-            Some(dfu::Signal::NoTargetPower)
+            Some(api::Shortage::NoPower)
         }
         _ => None,
     }
@@ -281,15 +290,6 @@ fn apple(ecid: Option<u64>, live: Option<&Device>, debug: DebugActions) -> bool 
         })
 }
 
-pub(crate) fn restore_power_warning(status: &Status) -> Option<&'static str> {
-    ((status.host_limiter_fault || status.host_power_short)
-        && status
-            .ports
-            .iter()
-            .any(|p| p.supply == iasis_protocol::Supply::HostPresence && p.occupied()))
-    .then(|| dfu::Signal::HostPowerShort.description())
-}
-
 /// The hub's restore on a port, as the hub screen shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct HubJob {
@@ -309,6 +309,8 @@ pub(crate) struct Context {
     pub busy: bool,
     pub restarting: bool,
     pub job: Option<HubJob>,
+    /// The hub reports [`api::Shortage::NoPower`], so the hub, not the port, waits for power.
+    pub unpowered: bool,
 }
 
 /// Summarize what the port is doing, or the next step it needs. Allow time for USB
@@ -353,7 +355,7 @@ pub(crate) fn status(row: &PortView, port: &PortStatus, context: &Context) -> ap
     if !row.occupied {
         return S::Empty;
     }
-    if port.state == PortState::WaitingPower {
+    if port.state == PortState::WaitingPower && !context.unpowered {
         return S::WaitingForPower;
     }
     if working {
@@ -591,7 +593,9 @@ pub(crate) fn overall(hubs: &[HubView], updating: &[String], images: &api::Image
     let ports = || hubs.iter().flat_map(|hub| &hub.ports);
     if hubs.is_empty() && updating.is_empty() {
         api::Overall::Offline
-    } else if hubs.iter().any(|hub| hub.notice.is_some())
+    } else if hubs
+        .iter()
+        .any(|hub| hub.notice.is_some() || hub.shortage.is_some())
         || ports().any(|port| port.light.hue == iasis_protocol::Hue::Red)
     {
         api::Overall::Attention
@@ -851,7 +855,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn restore_advice_follows_the_active_limiter_on_host_powered_ports() {
+    fn the_host_limit_lasts_while_any_attached_port_shares_it() {
         use iasis_protocol::Supply;
         let mut status = Status {
             supply: Supply::HostPresence,
@@ -863,41 +867,50 @@ pub(crate) mod tests {
             port.state = PortState::Ready;
             port.supply = Supply::HostPresence;
         }
-        assert!(restore_power_warning(&status).is_none());
+        assert_eq!(shortage(&status), None);
         // The flag clears once the hub switches a port off, but the limit still applies.
         status.host_power_short = true;
-        assert!(restore_power_warning(&status).is_some());
+        assert_eq!(shortage(&status), Some(api::Shortage::Limit));
         status.host_power_short = false;
         status.host_limiter_fault = true;
-        assert!(restore_power_warning(&status).is_some());
+        assert_eq!(shortage(&status), Some(api::Shortage::Limit));
 
         status.supply = Supply::Brick;
         for port in &mut status.ports[1..] {
             port.supply = Supply::Brick;
         }
-        assert!(restore_power_warning(&status).is_some());
+        assert_eq!(shortage(&status), Some(api::Shortage::Limit));
         status.ports[0].supply = Supply::Brick;
-        assert!(restore_power_warning(&status).is_none());
+        assert_eq!(shortage(&status), None);
     }
 
     #[test]
-    fn idle_default_usb_only_prompts_for_power_with_a_waiting_target() {
-        use iasis_protocol::Orientation;
+    fn without_power_for_any_port_the_hub_waits_and_its_ports_show_what_is_attached() {
+        use iasis_protocol::{Hue, Orientation};
         let mut status = Status {
             upstream_orientation: Some(Orientation::Cc2),
             ..Status::default()
         };
+        status.ports[0].enabled = true;
         status.ports[0].state = PortState::WaitingPower;
-        assert!(hub(1, &info(), &status).notice.is_none());
+        assert_eq!(hub(1, &info(), &status).shortage, None);
         status.ports[0].orientation = Some(Orientation::Cc1);
-        assert!(hub(1, &info(), &status).notice.is_some());
+        let view = hub(1, &info(), &status);
+        assert_eq!(view.shortage, Some(api::Shortage::NoPower));
+        let row = &view.ports[0];
+        assert!(row.occupied && row.fault.is_none() && row.light.hue == Hue::Amber);
+        let unpowered = Context {
+            unpowered: true,
+            ..context(IDENTIFYING_MS)
+        };
+        assert_eq!(super::status(row, &status.ports[0], &unpowered), S::Idle);
         status.supply = iasis_protocol::Supply::Brick;
-        assert!(hub(1, &info(), &status).notice.is_none());
+        assert_eq!(hub(1, &info(), &status).shortage, None);
     }
 
     #[test]
-    fn a_host_power_shortage_asks_for_a_power_supply_and_faults_no_port() {
-        use iasis_protocol::{Hue, Orientation, Supply};
+    fn a_port_short_of_host_power_waits_while_the_hub_reports_the_limit() {
+        use iasis_protocol::{Orientation, Supply};
         let mut status = Status {
             supply: Supply::HostPresence,
             host_allowance_ma: 1500,
@@ -908,21 +921,12 @@ pub(crate) mod tests {
         status.ports[0].state = PortState::WaitingPower;
         status.ports[0].orientation = Some(Orientation::Cc1);
         let view = hub(1, &info(), &status);
-        let notice = view.notice.unwrap();
-        let row = &view.ports[0];
-        assert!(row.occupied && row.fault.is_none() && row.light.hue == Hue::Amber);
-        let waiting = super::status(row, &status.ports[0], &context(IDENTIFYING_MS));
+        assert_eq!(view.shortage, Some(api::Shortage::Limit));
+        let waiting = super::status(&view.ports[0], &status.ports[0], &context(IDENTIFYING_MS));
         assert_eq!(waiting, S::WaitingForPower);
-
-        // The notice lasts while the hub tries the port again.
-        status.ports[0].state = PortState::Starting;
-        assert_eq!(hub(1, &info(), &status).notice, Some(notice));
-        status.host_power_short = false;
-        assert!(hub(1, &info(), &status).notice.is_none());
         // A supply that's already connected is too small instead.
-        status.host_power_short = true;
         status.supply = Supply::Brick;
-        assert!(hub(1, &info(), &status).notice.is_none());
+        assert_eq!(hub(1, &info(), &status).shortage, None);
     }
 
     #[test]
@@ -976,6 +980,7 @@ pub(crate) mod tests {
             busy: false,
             restarting: false,
             job: None,
+            unpowered: false,
         }
     }
 

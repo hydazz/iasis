@@ -27,13 +27,13 @@ struct DeviceBrowserTests {
     @Test func aPowerWarningPrecedesPlanningAndTheEraseConfirmation() async throws {
         var state = try Fixtures.state
         state.hubs[0].ports[1].restore = true
-        state.hubs[0].restorePowerWarning = "Connect a power supply."
+        state.hubs[0].shortage = .limit
         var cart = state.hubs[0]
         cart.serial = "80000000a515000f"
         cart.name = "Cart"
         cart.title = "Cart"
         cart.ports[3].ecid = "00020000a5150012"
-        cart.restorePowerWarning = "Use a larger power supply."
+        cart.shortage = .limit
         var spare = cart
         spare.serial = "spare"
         spare.name = "Spare"
@@ -48,7 +48,7 @@ struct DeviceBrowserTests {
             Issue.record("Expected a power warning before planning")
             return
         }
-        #expect(message == "Repair Bench\nConnect a power supply.\n\nCart\nUse a larger power supply.")
+        #expect(message == "Repair Bench\nPower limit reached.\n\nCart\nPower limit reached.")
         #expect(await agent.received.isEmpty)
         browser.restorePrompt = nil
         browser.proceed(with: operation, on: selection)
@@ -70,7 +70,7 @@ struct DeviceBrowserTests {
     func reviveOnlyNeedsConfirmationForAPowerWarning(warns: Bool) async throws {
         var state = try Fixtures.state
         state.hubs[0].ports[1].restore = true
-        state.hubs[0].restorePowerWarning = warns ? "Connect a power supply." : nil
+        state.hubs[0].shortage = warns ? .limit : nil
         let (model, agent) = try await started(state)
         let browser = DeviceBrowser(model: model)
         let hubs = try #require([state.devices[1]].selections)

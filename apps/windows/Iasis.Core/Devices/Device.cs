@@ -72,23 +72,14 @@ public sealed record Device(
     /// What the inspector calls out. It shows a fault even on a port that's off.
     public Note? Attention => Port.Fault is { } fault ? new Note(fault, Alert: true) : Port.Status switch
     {
-        PortStatus.WaitingForImage => new("Waiting for Image", "Installation starts when the image finishes downloading."),
+        PortStatus.WaitingForImage => new("Waiting for Image"),
         PortStatus.Restarting => new("Restarting"),
         PortStatus.EnteringDfu => new("Entering DFU"),
-        PortStatus.DfuUnconfirmed => new(
-            "DFU Not Confirmed",
-            "The host hasn't detected the device in DFU. Check the data cable and DFU port, or put the device in DFU manually."),
+        PortStatus.DfuUnconfirmed => new("DFU Not Confirmed"),
         PortStatus.ContinueOnDevice => new("Continue on Device", Run?.Steps.FirstOrDefault(step => step.State == StepState.OnDevice)?.Error),
-        PortStatus.WaitingForPower => new(
-            "Waiting for Power",
-            "Disconnect some devices or give the hub more power. If a supply is already connected, use one with a higher power rating."),
-        PortStatus.NotDfuPort => new("Not the DFU Port", "Connect the cable to the Mac's DFU port to enter DFU or restore."),
-        PortStatus.WaitingForUsb => new(Port.Kind switch
-        {
-            { } kind when kind.IsMac() => "Wake or Unlock the Mac",
-            DeviceKind.IPhone or DeviceKind.IPad or DeviceKind.IPod => "Unlock to Identify Device",
-            _ => "Waiting for USB",
-        }),
+        PortStatus.WaitingForPower => new("Waiting for Power"),
+        PortStatus.NotDfuPort => new("Not the DFU Port"),
+        PortStatus.WaitingForUsb => new("Unlock to Identify"),
         _ when Port.Usb == Agent.Usb.InterfaceUnavailable => Note.WaitingForDriver,
         _ => null,
     };
@@ -137,10 +128,9 @@ public sealed record Device(
 
 public sealed record Note(string Text, string? Detail = null, bool Alert = false)
 {
-    /// Windows sees the device but hasn't bound a driver to its USB interface.
-    public static Note WaitingForDriver { get; } = new(
-        "Waiting for USB Driver",
-        "Windows found this device but hasn't loaded its USB driver. If it stays unavailable, install Apple's USB drivers from Windows Update.");
+    /// Windows sees the device but hasn't bound a driver to its USB interface. The inspector
+    /// offers Windows Update, which supplies Apple's driver.
+    public static Note WaitingForDriver { get; } = new("Waiting for USB Driver");
 }
 
 /// The one mark at the end of a row.
@@ -194,13 +184,14 @@ public static class StateDevices
         return hubs;
     }
 
-    /// The hubs' power warnings for a restore or revive, each under its hub's title.
-    /// Names each hub only when there's more than one.
+    /// Which selected hubs have reached their host power limit, warned before a restore or
+    /// revive. Names each hub only when there's more than one.
     public static string? PowerWarning(this AgentState state, IEnumerable<Selection> selections)
     {
+        const string warning = "Power limit reached.";
         var warnings = state.Hubs
-            .Where(hub => hub.RestorePowerWarning is not null && selections.Any(selection => selection.Hub == hub.Serial))
-            .Select(hub => state.Hubs.Count > 1 ? $"{hub.Title}\n{hub.RestorePowerWarning}" : hub.RestorePowerWarning!)
+            .Where(hub => hub.Shortage == Shortage.Limit && selections.Any(selection => selection.Hub == hub.Serial))
+            .Select(hub => state.Hubs.Count > 1 ? $"{hub.Title}\n{warning}" : warning)
             .ToList();
         return warnings.Count == 0 ? null : string.Join("\n\n", warnings);
     }
@@ -370,9 +361,6 @@ public static class DeviceKinds
         }
         return null;
     }
-
-    public static bool IsMac(this DeviceKind kind) =>
-        kind is DeviceKind.Mac or DeviceKind.MacBook or DeviceKind.MacMini or DeviceKind.MacStudio or DeviceKind.MacPro or DeviceKind.IMac;
 
     /// Null for an archive whose system Iasis doesn't recognise.
     public static DeviceKind? OfSystem(string os) => os switch

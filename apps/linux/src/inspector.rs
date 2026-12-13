@@ -402,12 +402,11 @@ impl Inspector {
         self.port
             .set_subtitle(&format!("{} · {}", device.hub_title, port.number.number()));
         self.usb.set_subtitle(&model::usb_title(port));
-        self.power.set_subtitle(
-            &port
-                .power
-                .map_or_else(|| "None".to_owned(), |power| model::power_reading(&power)),
-        );
-        self.sharing.set_visible(device.sharing_enabled);
+        self.power.set_visible(port.power.is_some());
+        if let Some(power) = &port.power {
+            self.power.set_subtitle(&model::power_reading(power));
+        }
+        self.sharing.set_visible(device.sharing.is_some());
         let problem = device
             .sharing
             .as_ref()

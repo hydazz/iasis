@@ -23,7 +23,7 @@ public class DeviceTests
             ("iPad (10th generation)", null, "Restoring 42%", Mark.Progress(0.42)),
             ("USB Keyboard", "Revive Outcome Unknown", "Revive Outcome Unknown", Mark.Unconfirmed),
             ("MacBook Air (M1, 2020)", "Overcurrent", null, Mark.None),
-            ("iPhone 17 Pro", "Unlock to Identify Device", null, Mark.None),
+            ("iPhone 17 Pro", "Unlock to Identify", null, Mark.None),
             ("Off", null, null, Mark.None),
             ("Mac mini (2024)", "Waiting for Image", "Waiting for Image", Mark.Progress(null)),
             ("Mac Studio (2025)", "Restarting", "Restarting", Mark.Progress(null)),
@@ -50,25 +50,6 @@ public class DeviceTests
         Assert.Null(devices[13].State);
         Assert.Equal("USB 2 (480 Mb/s) · Debug USB", devices[16].Usb);
         Assert.Equal("USB 2 (480 Mb/s)", devices[17].Usb);
-    }
-
-    [Fact]
-    public void WaitingForUsbSaysWhatTheKindOfDeviceNeeds()
-    {
-        var state = Fixtures.Example;
-        var port = state.Hubs[0].Ports[3];
-        foreach (var (kind, note) in new (DeviceKind?, string)[]
-        {
-            (DeviceKind.IPhone, "Unlock to Identify Device"),
-            (DeviceKind.Mac, "Wake or Unlock the Mac"),
-            (DeviceKind.MacBook, "Wake or Unlock the Mac"),
-            (DeviceKind.AppleTv, "Waiting for USB"),
-            (null, "Waiting for USB"),
-        })
-        {
-            port.Kind = kind;
-            Assert.Equal(new Note(note), state.Devices()[3].Note);
-        }
     }
 
     [Fact]
@@ -147,7 +128,7 @@ public class DeviceTests
         port.Dfu = true;
         port.Restore = true;
         var device = state.Devices()[0];
-        Assert.Equal("Unlock to Identify Device", device.TraySubtitle);
+        Assert.Equal("Unlock to Identify", device.TraySubtitle);
         Assert.NotNull(Actions([device]).Restore);
     }
 
@@ -500,23 +481,24 @@ public class DeviceTests
     public void APowerWarningNamesItsHubOnlyAmongSeveral()
     {
         var state = Fixtures.State;
-        state.Hubs[0].RestorePowerWarning = "Connect a power supply.";
+        state.Hubs[0].Shortage = Shortage.Limit;
         var cart = Fixtures.State.Hubs[0];
         cart.Serial = "80000000a515000f";
         cart.Title = "Cart";
-        cart.RestorePowerWarning = "Use a larger power supply.";
+        cart.Shortage = Shortage.Limit;
         var spare = Fixtures.State.Hubs[0];
         spare.Serial = "50000000a515000c";
         spare.Title = "Spare";
-        spare.RestorePowerWarning = "Connect a power supply.";
+        spare.Shortage = Shortage.Limit;
         state.Hubs.AddRange([cart, spare]);
         List<Selection> chosen = [new("a0000000a5150010", 77, []), new("80000000a515000f", 77, [])];
-        Assert.Equal("Repair Bench\nConnect a power supply.\n\nCart\nUse a larger power supply.", state.PowerWarning(chosen));
+        Assert.Equal("Repair Bench\nPower limit reached.\n\nCart\nPower limit reached.", state.PowerWarning(chosen));
         var single = Fixtures.State;
-        single.Hubs[0].RestorePowerWarning = "Connect a power supply.";
-        Assert.Equal("Connect a power supply.", single.PowerWarning(chosen));
-        state.Hubs[0].RestorePowerWarning = null;
-        cart.RestorePowerWarning = null;
+        single.Hubs[0].Shortage = Shortage.Limit;
+        Assert.Equal("Power limit reached.", single.PowerWarning(chosen));
+        // A hub with no power for any port has nothing for a restore to share.
+        state.Hubs[0].Shortage = Shortage.NoPower;
+        cart.Shortage = null;
         Assert.Null(state.PowerWarning(chosen));
     }
 

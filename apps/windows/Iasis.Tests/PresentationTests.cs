@@ -25,6 +25,17 @@ public class PresentationTests
     }
 
     [Fact]
+    public void AHubCallsOutAnAccessErrorBeforeAPowerShortage()
+    {
+        var hub = Fixtures.State.Hubs[0];
+        Assert.Null(hub.Message());
+        hub.Shortage = Shortage.NoPower;
+        Assert.Equal("Needs Power", hub.Message());
+        hub.Notice = "Hub unreadable.";
+        Assert.Equal("Hub unreadable.", hub.Message());
+    }
+
+    [Fact]
     public void ALateReadingCannotMoveTheThumbBackAfterRelease()
     {
         var level = new LightLevelEdit();
