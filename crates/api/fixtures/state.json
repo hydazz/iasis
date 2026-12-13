@@ -1156,6 +1156,7 @@
     }
   ],
   "images": {
+    "error": null,
     "images": [
       {
         "id": "26B131-UniversalMac_27.2.1_26B131_Restore.ipsw",
