@@ -11,6 +11,7 @@ use embassy_rp::{clocks::RoscRng, gpio::Input};
 use embassy_sync::{blocking_mutex::raw::NoopRawMutex, signal::Signal};
 use embassy_time::{Duration, Instant, Timer, with_deadline};
 use iasis_firmware::{
+    host_session::power_requirements,
     power,
     rail::{Change, HostRail, Load, OutOfRange},
     request::{self, Tracker, Tx},
@@ -20,7 +21,7 @@ use iasis_firmware::{
 use iasis_pd::{
     Contract, Funding, Offers,
     apple::{self, Discovery},
-    power::{DemandState, Grant as Share, PortDemand, SinkDemand},
+    power::{ContractHold, DemandState, Grant as Share, PortDemand, SinkDemand},
     strikes::Strikes,
 };
 use iasis_protocol::{
@@ -259,8 +260,7 @@ impl Shared {
         if status.state != before.state {
             log!(Info, port self.index, "{}", status.state);
         }
-        if status.operating() != before.operating()
-            || status.restoring() != before.restoring()
+        if power_requirements(&status) != power_requirements(&before)
             || status.command_result != before.command_result
         {
             self.wake.signal(());
@@ -288,7 +288,7 @@ impl Shared {
     fn keep_host_feed(&self) -> bool {
         let status = self.status.get();
         self.precharge_failed.get()
-            || status.operating()
+            || power_requirements(&status).keep_host_feed
             || status.command_result == CommandResult::Pending
             || self.tracker.get().holds_feed(status.generation, now_ms())
     }
@@ -399,7 +399,7 @@ impl Ports {
                 present: status.orientation.is_some() || status.state == PortState::Discharging,
                 vbus_mv: port.vbus.get().mv,
                 limited: port.pins.get().is_some_and(|pins| pins.power),
-                restoring: status.restoring(),
+                protected: power_requirements(&status).protect_contract,
             }
         });
         let change = self.rail.borrow_mut().take(now_ms(), limiting, loads);
@@ -480,14 +480,17 @@ impl Ports {
         self.ports.each_ref().map(Shared::snapshot)
     }
 
-    pub fn demands(&self) -> [PortDemand; PORT_COUNT] {
+    pub fn loads(&self) -> [power::PortLoad; PORT_COUNT] {
         self.ports.each_ref().map(|port| {
+            let status = port.status.get();
             let mut demand = port.demand.get();
             // A host report can arrive before the port task publishes again.
-            let status = port.status.get();
-            demand.restoring |= status.restoring()
-                || (status.supply == Supply::HostPresence && port.keep_host_feed());
-            demand
+            demand.protect_contract |= power_requirements(&status).protect_contract;
+            power::PortLoad {
+                supply: status.supply,
+                keep_host_feed: port.keep_host_feed(),
+                demand,
+            }
         })
     }
 
@@ -675,7 +678,7 @@ impl Ports {
             offered: Cell::new(false),
             sent_mw: Cell::new(None),
             unanswered: Cell::new(false),
-            restore_hold: Cell::new(false),
+            contract_hold: Cell::default(),
             leave_debug_dfu: Cell::new(false),
             send_action: Signal::new(),
             transmitting: Cell::new(None),
@@ -771,9 +774,7 @@ struct Port<'a> {
     /// The previous offer stays reserved until the sink acknowledges its replacement.
     sent_mw: Cell<Option<u32>>,
     unanswered: Cell<bool>,
-    /// Continue reserving only the contract after a restore until the old offer list fits
-    /// the new grant.
-    restore_hold: Cell<bool>,
+    contract_hold: Cell<ContractHold>,
     leave_debug_dfu: Cell<bool>,
     send_action: Signal<NoopRawMutex, PortCommand>,
     transmitting: Cell<Option<PortCommand>>,
@@ -926,8 +927,11 @@ impl Port<'_> {
             Supply::Brick => {
                 let available =
                     iasis_pd::fixed_offers(grant.budget_mw(), grant.input_mv, grant.unconstrained);
-                let restoring = self.contract.get().filter(|_| self.status().restoring());
-                iasis_pd::advertisement(available, self.offers.get(), restoring, self.funding())
+                let protected = self
+                    .contract
+                    .get()
+                    .filter(|_| power_requirements(&self.status()).protect_contract);
+                iasis_pd::advertisement(available, self.offers.get(), protected, self.funding())
             }
             Supply::HostPresence => iasis_pd::host_offers(),
             Supply::Off => Offers::default(),
@@ -945,13 +949,14 @@ impl Port<'_> {
     }
 
     fn publish(&self) {
-        if self.status().restoring() {
-            self.restore_hold.set(true);
-        } else if self.sent_mw.get().unwrap_or(0).max(self.offering_mw())
-            <= self.shared.grant.get().budget_mw()
-        {
-            self.restore_hold.set(false);
-        }
+        let mut hold = self.contract_hold.get();
+        hold.update(
+            power_requirements(&self.status()).protect_contract,
+            self.sent_mw.get().unwrap_or(0),
+            self.offering_mw(),
+            self.shared.grant.get().budget_mw(),
+        );
+        self.contract_hold.set(hold);
         self.shared.demand.set(self.demand());
     }
 
@@ -979,7 +984,8 @@ impl Port<'_> {
             } else {
                 DemandState::Unknown
             },
-            restoring: status.restoring() || self.restore_hold.get(),
+            protect_contract: power_requirements(&status).protect_contract
+                || self.contract_hold.get().active(),
         }
     }
 
@@ -1661,7 +1667,9 @@ impl Port<'_> {
             log!(Info, port self.index, "rejecting Request: VBUS is off");
             return false;
         }
-        let keep_mv = self.status().restoring().then(|| self.operating_voltage());
+        let keep_mv = power_requirements(&self.status())
+            .protect_contract
+            .then(|| self.operating_voltage());
         match iasis_pd::evaluate(&self.offers.get(), request, self.funding(), keep_mv) {
             Ok(target) => {
                 self.pending.set(Some((target, request)));
@@ -1963,7 +1971,7 @@ impl Port<'_> {
         self.offered.set(false);
         self.sent_mw.set(None);
         self.unanswered.set(false);
-        self.restore_hold.set(false);
+        self.contract_hold.set(ContractHold::default());
         self.offers.set(Offers::default());
         self.lowering.set(None);
         self.sink.set(SinkDemand::default());
