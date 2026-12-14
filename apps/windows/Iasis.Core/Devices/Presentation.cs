@@ -29,6 +29,7 @@ public static class JobResults
     public static string Title(this Outcome outcome, JobKind kind, OperationRun? run) => (outcome, kind) switch
     {
         (Outcome.Failed, _) when run?.Steps.FirstOrDefault()?.Erase?.Status == EraseStatus.Failed => "Erase Failed",
+        (Outcome.Succeeded, JobKind.AdvanceSetup) when run?.Steps.All(step => step.State == StepState.Skipped) == true => "Already Complete",
         (Outcome.Succeeded, JobKind.AdvanceSetup) => "Set Up",
         (Outcome.Partial, JobKind.AdvanceSetup) => "Setup Incomplete",
         (Outcome.Succeeded or Outcome.Partial, JobKind.Restore) => "Restored",
@@ -47,7 +48,7 @@ public static class JobResults
     /// How the job ended, or the step under way.
     public static string Result(this JobRecord job) =>
         job.Outcome is { } outcome ? outcome.Title(job.Kind, job.Run)
-        : job.Run.Steps.FirstOrDefault(step => step.State is StepState.Active or StepState.Pending) is { } step ? step.Kind.Working(step.Progress?.Percent)
+        : job.Run.Steps.FirstOrDefault(step => step.State is StepState.Active or StepState.Pending) is { } step ? step.Prompt ?? step.Kind.Working(step.Progress?.Percent)
         : "In Progress";
 
     public static string? FollowUp(this JobRecord job) => job.Outcome?.FollowUp(job.Run);

@@ -23,6 +23,7 @@ fn step(kind: StepKind, state: StepState) -> OperationStep {
             locale: "en_AU".into(),
         }),
         system: None,
+        prompt: None,
         progress: None,
         estimated_completion_at: None,
         error: None,
@@ -187,7 +188,7 @@ fn state() -> State {
                 milliamps: 3_000,
             }),
             allocated_mw: 27_000,
-            advance_setup: Some(StepKind::SETUP.into()),
+            advance_setup: Some(SetupAction::Check),
             needs: Some("apple-devices".into()),
             light: light(Hue::White, false, true),
             ..port(4)
@@ -305,7 +306,7 @@ fn state() -> State {
             debug_usb: debug_usb(status),
             awaiting: (status == PortStatus::WaitingForImage)
                 .then(|| "UniversalMac_27.2.1_26B131_Restore.ipsw".into()),
-            advance_setup: (status == PortStatus::Idle).then(Vec::new),
+            advance_setup: (status == PortStatus::Idle).then_some(SetupAction::Complete),
             run: (status == PortStatus::ContinueOnDevice).then(|| {
                 run(vec![
                     OperationStep {

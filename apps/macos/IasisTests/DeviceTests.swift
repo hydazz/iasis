@@ -232,6 +232,15 @@ struct DeviceTests {
             Note("Erase Failed"),
         ])
 
+        var checking = try Fixtures.contractState.jobs[1]
+        for index in checking.run.steps.indices {
+            checking.run.steps[index].state = .skipped
+        }
+        #expect(checking.result.text == "Already Complete")
+        var waiting = try Fixtures.contractState.jobs[2]
+        waiting.run.steps[0].prompt = "Tap Trust on the device to continue."
+        #expect(waiting.result.text == waiting.run.steps[0].prompt)
+
         var job = try Fixtures.state.jobs[0]
         job.run.steps[0].erase = .init(status: .unconfirmed)
         #expect(job.result == Note("Restored"))
@@ -375,10 +384,13 @@ struct DeviceTests {
                 return hubs.flatMap(\.targets).map(\.port)
             }
         }
-        state.hubs[0].ports[1].advanceSetup = [.requestEnrollment]
-        state.hubs[0].ports[3].advanceSetup = []
+        state.hubs[0].ports[1].advanceSetup = .advance
+        state.hubs[0].ports[3].advanceSetup = .complete
         #expect(offered([2, 4]) == [2])
         #expect(offered([4]).isEmpty)
+
+        state.hubs[0].ports[2].advanceSetup = .check
+        #expect(offered([2, 3, 4]) == [2, 3])
 
         // A device that can't take Advance Setup withholds it.
         state.hubs[0].ports[3].advanceSetup = nil

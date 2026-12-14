@@ -28,7 +28,7 @@ use crate::{
     inventory::Inventory,
     job::{PortSlot, PortSlots, same_target},
     logging::hub_port,
-    post_restore::Trusted,
+    post_restore::SetupRead,
     restore::Operation,
     topology::{self, Attachment, Functions, Snapshot, UsbDevice},
     watch::Watch,
@@ -515,13 +515,17 @@ fn remember_models(snapshot: &Snapshot, models: &Models) {
     }
 }
 
-/// Take a finished step off the list, starting from every step if the device hasn't been read.
-fn finish_step(known: &mut Option<(Attachment, Trusted)>, attachment: &Attachment, step: StepKind) {
+/// A job can confirm a step before discovery has read the device.
+fn finish_step(
+    known: &mut Option<(Attachment, SetupRead)>,
+    attachment: &Attachment,
+    step: StepKind,
+) {
     let (_, read) = match known {
         Some(known) if &known.0 == attachment => known,
-        _ => known.insert((attachment.clone(), Trusted::unread())),
+        _ => known.insert((attachment.clone(), SetupRead::default())),
     };
-    read.setup.retain(|left| *left != step);
+    read.finished(step);
 }
 
 fn finished(job: &RestoreStatus) -> bool {
@@ -595,7 +599,7 @@ struct Shared {
     /// Keep lease reports independent of the view lock and slow USB reads.
     reported: Mutex<(Seen, [RestoreAccess; PORT_COUNT])>,
     identified: Mutex<Identified>,
-    trusted: Mutex<[Option<(Attachment, Trusted)>; PORT_COUNT]>,
+    trusted: Mutex<[Option<(Attachment, SetupRead)>; PORT_COUNT]>,
     identified_version: AtomicU64,
     failure: Mutex<Option<String>>,
     /// Serialise commands to preserve request ID order on each port.
@@ -1001,8 +1005,15 @@ impl Shared {
         while !self.stop.load(Ordering::Relaxed) {
             let sample = self.view.lock().unwrap().sample.clone();
             let next = sample.and_then(|(status, snapshot)| {
+                let reachable = std::cell::OnceCell::new();
                 for port in Port::ALL {
-                    self.read_trusted(port, &status, &snapshot, &mut asked[port.index()]);
+                    self.read_trusted(
+                        port,
+                        &status,
+                        &snapshot,
+                        &mut asked[port.index()],
+                        &reachable,
+                    );
                 }
                 asked.iter().flatten().map(|(_, again)| *again).min()
             });
@@ -1019,6 +1030,7 @@ impl Shared {
         status: &Status,
         snapshot: &Snapshot,
         asked: &mut Option<(Attachment, Instant)>,
+        reachable: &std::cell::OnceCell<Vec<restorekit::recovery::RunningDevice>>,
     ) {
         let i = port.index();
         let target = snapshot.target(port);
@@ -1033,9 +1045,11 @@ impl Shared {
         };
         let last = known
             .as_ref()
-            .map_or_else(Trusted::unread, |(_, read)| read.clone());
+            .map(|(_, read)| read)
+            .cloned()
+            .unwrap_or_default();
         let readable = target.filter(|device| {
-            (!last.setup.is_empty() || last.system.is_none())
+            last.needs_read()
                 && !self.work.ports.lock().unwrap()[i].busy()
                 && crate::view::setup_ready(
                     &status.ports[i],
@@ -1054,20 +1068,23 @@ impl Shared {
         }) {
             return;
         }
-        if let Some(read) = crate::post_restore::read(udid, &last) {
-            if let (Some(ecid), Some(serial)) =
-                (observe(snapshot, port).identity(None), &read.serial)
-            {
-                self.models.remember_serial(ecid, serial);
-            }
-            let read = Some((device.attachment.clone(), read));
-            let mut trusted = self.trusted.lock().unwrap();
-            // Keep any step a run finished during this read.
-            if trusted[i] == known && trusted[i] != read {
-                trusted[i] = read;
-                drop(trusted);
-                self.changes.changed();
-            }
+        let ecid = observe(snapshot, port).ecid;
+        let read = crate::post_restore::read(udid, &last, || {
+            reachable
+                .get_or_init(|| restorekit::recovery::devices().unwrap_or_default())
+                .iter()
+                .any(|d| Some(d.ecid) == ecid)
+        });
+        if let (Some(ecid), Some(serial)) = (observe(snapshot, port).identity(None), &read.serial) {
+            self.models.remember_serial(ecid, serial);
+        }
+        let read = Some((device.attachment.clone(), read));
+        let mut trusted = self.trusted.lock().unwrap();
+        // Keep any step a run finished during this read.
+        if trusted[i] == known && trusted[i] != read {
+            trusted[i] = read;
+            drop(trusted);
+            self.changes.changed();
         }
         *asked = Some((device.attachment.clone(), Instant::now() + TRUSTED_INTERVAL));
     }
@@ -1301,6 +1318,7 @@ impl Link {
     pub(crate) fn hub_view(
         &self,
         store: Option<&crate::images::Store>,
+        enroll: bool,
     ) -> Option<iasis_api::HubView> {
         let view = self.shared.view.lock().unwrap();
         let (status, snapshot) = view.sample.as_ref()?;
@@ -1325,11 +1343,11 @@ impl Link {
                         .is_some_and(|d| &d.attachment == attachment)
                 })
                 .map(|(_, read)| read);
-            if let (Some(left), Some(read)) = (&mut row.advance_setup, read) {
-                left.clone_from(&read.setup);
-            }
             let state = &status.ports[index];
             let seen = observe(snapshot, port);
+            if crate::view::setup_ready(state, seen, snapshot.target(port), host.models) {
+                row.advance_setup = read.and_then(|read| read.action(enroll));
+            }
             let ecid = seen.identity(state.ecid);
             let slot = &slots[index];
             let held = slot
@@ -1877,25 +1895,21 @@ mod tests {
     }
 
     #[test]
-    fn finished_steps_leave_the_list_without_another_read() {
+    fn finished_steps_do_not_guess_what_else_is_left() {
         use StepKind::{Activate, RequestEnrollment, SetRegion};
         let attachment = device(Port::ALL[0], 0x05ac, 0x12ab, Some(42)).attachment;
-        let left = |known: &Option<(Attachment, Trusted)>| known.as_ref().unwrap().1.setup.clone();
-
-        // Advance Setup can finish before the first read.
         let mut known = None;
         finish_step(&mut known, &attachment, SetRegion);
-        assert_eq!(left(&known), [Activate, RequestEnrollment]);
-
-        let read = Trusted {
-            setup: vec![RequestEnrollment],
-            serial: Some("C6P799KW46".into()),
-            system: None,
-        };
-        known = Some((attachment.clone(), read.clone()));
+        assert_eq!(known.as_ref().unwrap().1.action(false), None);
+        finish_step(&mut known, &attachment, Activate);
+        let read = &known.as_ref().unwrap().1;
+        assert_eq!(read.action(false), Some(iasis_api::SetupAction::Complete));
+        assert_eq!(read.action(true), None);
         finish_step(&mut known, &attachment, RequestEnrollment);
-        assert!(left(&known).is_empty());
-        assert_eq!(known.as_ref().unwrap().1.serial, read.serial);
+        assert_eq!(
+            known.unwrap().1.action(true),
+            Some(iasis_api::SetupAction::Complete)
+        );
     }
 
     #[test]

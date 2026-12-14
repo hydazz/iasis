@@ -85,6 +85,6 @@ extension AgentState.RecordedJob {
             return kind.result(outcome, run: run)
         }
         let step = run.steps.first { $0.state == .active || $0.state == .pending }
-        return Note(step.map { $0.kind.working(percent: $0.progress.map { Int($0.percent) }) } ?? "In Progress")
+        return Note(step.map { $0.prompt ?? $0.kind.working(percent: $0.progress.map { Int($0.percent) }) } ?? "In Progress")
     }
 }
