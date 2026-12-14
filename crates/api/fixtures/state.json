@@ -190,19 +190,15 @@
           "status": {
             "state": "waiting_for_usb"
           },
-          "device": "iPhone 17 Pro",
-          "kind": "iphone",
+          "device": "Apple Device",
+          "kind": null,
           "downstream_hub": null,
-          "model": "iPhone18,1",
-          "serial": "TESTDEVICE04",
-          "system": {
-            "os": "iOS",
-            "version": "26.2",
-            "build": "24C101"
-          },
-          "ecid": "00100000a5150004",
+          "model": null,
+          "serial": null,
+          "system": null,
+          "ecid": null,
           "usb": "absent",
-          "mode": "booted",
+          "mode": null,
           "light": {
             "hue": "white",
             "pulse": false,
@@ -219,7 +215,7 @@
           "allocated_mw": 27000,
           "fault": null,
           "dfu": false,
-          "advance_setup": "check",
+          "advance_setup": null,
           "reboot": true,
           "restore": true,
           "job": null,
@@ -544,7 +540,7 @@
           "serial": null,
           "system": null,
           "ecid": null,
-          "usb": "apple",
+          "usb": null,
           "mode": null,
           "light": {
             "hue": "purple",
@@ -654,9 +650,9 @@
           "enabled": true,
           "occupied": true,
           "status": {
-            "state": "identifying"
+            "state": "waiting_for_device"
           },
-          "device": null,
+          "device": "Apple Device",
           "kind": null,
           "downstream_hub": null,
           "model": null,
@@ -682,8 +678,8 @@
           "fault": null,
           "dfu": false,
           "advance_setup": null,
-          "reboot": false,
-          "restore": false,
+          "reboot": true,
+          "restore": true,
           "job": null,
           "awaiting": null,
           "run": null,

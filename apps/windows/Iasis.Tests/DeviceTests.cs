@@ -23,17 +23,17 @@ public class DeviceTests
             ("iPad (10th generation)", null, "Restoring 42%", Mark.Progress(0.42)),
             ("USB Keyboard", null, null, Mark.None),
             ("MacBook Air (M1, 2020)", "Overcurrent", null, Mark.None),
-            ("iPhone 17 Pro", "Unlock to Identify", null, Mark.None),
+            ("Apple Device", "Waiting for USB", null, Mark.None),
             ("Off", "Overcurrent", null, Mark.None),
             ("Mac mini (2024)", null, "Waiting for Image", Mark.Progress(null)),
             ("Mac Studio (2025)", null, "Restarting", Mark.Progress(null)),
             ("Mac Pro (2023)", null, "Entering DFU", Mark.Progress(null)),
-            ("iMac (24-inch, 2024)", "DFU Not Confirmed", null, Mark.None),
+            ("iMac (24-inch, 2024)", "DFU Unconfirmed", null, Mark.None),
             ("iPod touch (7th generation)", "Restored · Continue on Device", null, Mark.None),
             ("Empty", null, null, Mark.None),
             ("HomePod mini", "Waiting for Power", null, Mark.None),
             ("Mac", "Not the DFU Port", null, Mark.None),
-            ("Identifying…", null, null, Mark.None),
+            ("Apple Device", "Waiting for Device", null, Mark.None),
             ("Apple Watch Series 11", "Recovery", null, Mark.None),
             ("Apple Vision Pro", null, null, Mark.None),
             ("MacBook Air (M1, 2020)", "DFU", null, Mark.None),
@@ -47,8 +47,12 @@ public class DeviceTests
         Assert.Equal(devices[5].Serial, devices[19].Port.DownstreamHub);
         Assert.Equal("Choose a Wi-Fi network on the device", devices[9].Note!.Detail);
         Assert.Equal([false, false, true], new[] { 4, 10, 13 }.Select(index => devices[index].IsPresent));
-        // A device on Debug USB alone is unknown until the agent identifies it.
+        Assert.Null(devices[3].Usb);
         Assert.Null(devices[13].State);
+        Assert.Equal("USB 2 (480 Mb/s) · Debug USB", devices[13].Usb);
+        Assert.Equal("Waiting for Device", devices[13].TraySubtitle);
+        Assert.NotNull(devices[13].Attention!.Detail);
+        Assert.Equal(devices[13].Attention!.Detail, devices[3].Attention!.Detail);
         Assert.Equal("USB 2 (480 Mb/s) · Debug USB", devices[16].Usb);
         Assert.Equal("USB 2 (480 Mb/s)", devices[17].Usb);
     }
@@ -135,7 +139,7 @@ public class DeviceTests
         port.Dfu = true;
         port.Restore = true;
         var device = state.Devices()[0];
-        Assert.Equal("Unlock to Identify", device.TraySubtitle);
+        Assert.Equal("Waiting for USB", device.TraySubtitle);
         Assert.NotNull(Actions([device]).Restore);
     }
 
@@ -304,13 +308,22 @@ public class DeviceTests
         starting.Run.Steps[0].State = StepState.Pending;
         starting.Run.Steps[0].Progress = null;
         Assert.Equal("Preparing Restore", starting.Result());
-        starting.Run.Steps[0].Prompt = "Tap Trust on the device.";
-        Assert.Equal(starting.Run.Steps[0].Prompt, starting.Result());
         state.Hubs[0].Ports[0].Run = starting.Run;
         state.Hubs[0].Ports[0].Status = new PortStatus.Working(StepKind.Restore);
-        Assert.Equal(starting.Result(), state.Devices()[0].TraySubtitle);
-        Assert.Equal(starting.Result(), state.Devices()[0].Note?.Text);
-        Assert.Equal(0, new ActiveRestores(state.Devices()).Count);
+        foreach (var (prompt, title, instruction) in new[]
+        {
+            (PairingPrompt.Trust, "Waiting for Trust", "Tap Trust on the device."),
+            (PairingPrompt.Unlock, "Waiting for Unlock", "Unlock the device."),
+        })
+        {
+            starting.Run.Steps[0].Prompt = prompt;
+            var device = state.Devices()[0];
+            Assert.Equal(title, starting.Result());
+            Assert.Equal(title, device.TraySubtitle);
+            Assert.Equal(new Note(title, instruction), device.Note);
+            Assert.Equal(Mark.None, device.Mark);
+            Assert.Equal(0, new ActiveRestores(state.Devices()).Count);
+        }
     }
 
     [Fact]

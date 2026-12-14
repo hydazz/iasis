@@ -540,9 +540,10 @@ pub enum PortStatus {
     NotDfuPort,
     /// The host is still identifying a new attachment.
     Identifying,
-    /// An Apple device answers the hub but shows nothing on USB. A Mac may be asleep; an
-    /// iPhone or iPad may need unlocking.
+    /// An unidentified Apple device answers the hub but shows nothing on USB.
     WaitingForUsb,
+    /// Only Debug USB has appeared and the device hasn't identified itself.
+    WaitingForDevice,
     /// An idle device in DFU.
     Dfu,
     /// An idle device in recovery.
@@ -687,6 +688,23 @@ pub enum SetupAction {
     Complete,
 }
 
+/// A device action the agent is waiting for before it can open a paired session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PairingPrompt {
+    Trust,
+    Unlock,
+}
+
+impl PairingPrompt {
+    pub fn instruction(self) -> &'static str {
+        match self {
+            Self::Trust => "Tap Trust on the device.",
+            Self::Unlock => "Unlock the device.",
+        }
+    }
+}
+
 /// The steps requested together for one target, in execution order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OperationRun {
@@ -707,9 +725,9 @@ pub struct OperationStep {
     pub language: Option<SetupLanguage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub progress: Option<Progress>,
-    /// A live instruction while the job waits for the user on the device.
+    /// What the agent is waiting for on the device.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub prompt: Option<String>,
+    pub prompt: Option<PairingPrompt>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub estimated_completion_at: Option<DateTime<Utc>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -801,8 +819,8 @@ impl std::fmt::Display for OperationRun {
 }
 
 impl OperationRun {
-    pub fn prompt(&self) -> Option<&str> {
-        self.steps.iter().find_map(|step| step.prompt.as_deref())
+    pub fn prompt(&self) -> Option<PairingPrompt> {
+        self.steps.iter().find_map(|step| step.prompt)
     }
 
     pub fn device_ecid(&self) -> Option<u64> {

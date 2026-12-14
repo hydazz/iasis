@@ -354,26 +354,28 @@ pub(crate) fn status(row: &PortView, port: &PortStatus, context: &Context) -> ap
     if port.dfu_on_another_port() {
         return S::NotDfuPort;
     }
-    let ready = matches!(port.state, PortState::Ready | PortState::Contract);
-    let identifying = ready && context.identifying_ms < IDENTIFYING_MS;
-    // Debug USB alone doesn't say what the device is, however long it has been attached.
-    let unidentified = row.debug_usb
-        && row.ecid.is_none()
-        && port
-            .observed
-            .is_some_and(|seen| seen.usb == iasis_protocol::Usb::Apple(AppleMode::Kis));
-    if (identifying || unidentified) && row.device.is_none() {
+    let unnamed =
+        row.device.is_none() && matches!(port.state, PortState::Ready | PortState::Contract);
+    if unnamed && context.identifying_ms < IDENTIFYING_MS && row.mode != Some(DeviceMode::Dfu) {
         return S::Identifying;
     }
-    let powered = ready && port.supply != iasis_protocol::Supply::Off && port.error.is_none();
-    if !identifying
-        && powered
-        && row.usb == Some(Usb::Absent)
-        && row.link.is_none()
-        && row.ecid.is_none()
-        && matches!(port.debug_actions, DebugActions::Listed(_))
-    {
-        return S::WaitingForUsb;
+    if unnamed && row.ecid.is_none() {
+        // Debug USB can stay up even when a Mac is shut down.
+        if row.debug_usb
+            && row.usb == Some(Usb::Apple)
+            && port
+                .observed
+                .is_some_and(|seen| seen.usb == iasis_protocol::Usb::Apple(AppleMode::Kis))
+        {
+            return S::WaitingForDevice;
+        }
+        if port.supply != iasis_protocol::Supply::Off
+            && row.usb == Some(Usb::Absent)
+            && row.link.is_none()
+            && matches!(port.debug_actions, DebugActions::Listed(_))
+        {
+            return S::WaitingForUsb;
+        }
     }
     if let Some(run) = row.run.as_ref().filter(|run| run.finished()) {
         if run
@@ -1054,38 +1056,51 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn debug_usb_alone_stays_identifying_and_shows_no_mode() {
-        let mut status = Status::default();
-        status.ports[0].state = PortState::Ready;
-        status.ports[0].enabled = true;
-        status.ports[0].observed = Some(Observed {
-            usb: iasis_protocol::Usb::Apple(AppleMode::Kis),
-            ecid: None,
-        });
-        // Only a Mac lists these, so the port would otherwise be named a Mac.
-        let mut list = [0; iasis_protocol::MAX_ACTIONS];
-        list[..2].copy_from_slice(&[0x0803, 0x0606]);
-        status.ports[0].debug_actions = DebugActions::Listed(list);
-        let port = &status.ports[0];
-        let mut row = hub(1, &info(), &status).ports.remove(0);
-        assert_eq!(row.mode, None);
-        row.usb = Some(Usb::Apple);
-        row.debug_usb = true;
-        present(&mut row, port, &context(IDENTIFYING_MS), true);
+    fn debug_usb_alone_waits_for_the_device_after_the_identification_window() {
+        use crate::dfu::tests::{apple, snapshot, status};
+        use restorekit::device::KIS_PID;
+
+        let sample = |usb: &Snapshot, ecid, ms| {
+            let mut status = status();
+            let port = &mut status.ports[0];
+            port.observed = Some(observe(usb, Port::ALL[0]));
+            port.ecid = ecid;
+            let mut list = [0; iasis_protocol::MAX_ACTIONS];
+            list[..2].copy_from_slice(&[0x0803, 0x0606]);
+            port.debug_actions = DebugActions::Listed(list);
+            let host = Host {
+                store: None,
+                models: &Models::default(),
+            };
+            let mut overview = hub(1, &info(), &status);
+            let unnamed = describe_devices(&mut overview, 1, &status, usb, &host);
+            let mut row = overview.ports.remove(0);
+            present(&mut row, &status.ports[0], &context(ms), unnamed[0]);
+            row
+        };
+        let mut usb = snapshot();
+        usb.ports[0]
+            .devices
+            .push(apple(AppleMode::Kis, KIS_PID, None));
+        let row = sample(&usb, None, IDENTIFYING_MS - 1);
         assert_eq!(
-            (row.status, row.device.as_deref(), row.kind),
+            (row.status, row.device, row.kind),
             (S::Identifying, None, None)
         );
+        for ms in [IDENTIFYING_MS, 1_800_000] {
+            let row = sample(&usb, None, ms);
+            assert_eq!(
+                (row.status, row.device.as_deref(), row.kind),
+                (S::WaitingForDevice, Some(MAC), Some(DeviceKind::Mac))
+            );
+            assert!(row.debug_usb && row.mode.is_none());
+            assert_eq!(row.link_mbps, Some(480));
+        }
+        assert_eq!(sample(&usb, Some(42), IDENTIFYING_MS).status, S::Idle);
 
-        // Once the device answers with its ECID, it's DFU through Debug USB.
-        status.ports[0].observed = Some(Observed {
-            usb: iasis_protocol::Usb::Apple(AppleMode::KisDfu),
-            ecid: Some(42),
-        });
-        let mut row = hub(1, &info(), &status).ports.remove(0);
-        row.debug_usb = true;
-        row.ecid = Some(format!("{:016x}", 42));
-        present(&mut row, &status.ports[0], &context(IDENTIFYING_MS), true);
+        usb.ports[0].devices[0] = apple(AppleMode::KisDfu, KIS_PID, Some(42));
+        let row = sample(&usb, Some(42), 0);
+        assert!(row.debug_usb);
         assert_eq!((row.status, row.mode), (S::Dfu, Some(DeviceMode::Dfu)));
         assert_eq!(row.kind, Some(DeviceKind::Mac));
     }
@@ -1098,7 +1113,6 @@ pub(crate) mod tests {
         status.ports[0].supply = iasis_protocol::Supply::Brick;
         let mut row = hub(1, &info(), &status).ports.remove(0);
         row.usb = Some(Usb::Absent);
-        row.device = Some("Apple Device".into());
         row.dfu = true;
         row.restore = true;
         let waiting = context(IDENTIFYING_MS);
@@ -1107,7 +1121,7 @@ pub(crate) mod tests {
         let port = &status.ports[0];
         assert_eq!(
             super::status(&row, port, &context(IDENTIFYING_MS - 1)),
-            S::Idle
+            S::Identifying
         );
         assert_eq!(super::status(&row, port, &waiting), S::WaitingForUsb);
         assert!(row.dfu && row.restore);
@@ -1128,7 +1142,6 @@ pub(crate) mod tests {
         status.ports[0].enabled = true;
         status.ports[0].supply = iasis_protocol::Supply::Brick;
         let mut row = hub(1, &info(), &status).ports.remove(0);
-        row.device = Some("Apple Device".into());
         row.usb = Some(Usb::Absent);
         // An M5 Air and a MacBook Neo both list these on their other port.
         let mut list = [0; iasis_protocol::MAX_ACTIONS];
@@ -1154,7 +1167,6 @@ pub(crate) mod tests {
             S::WaitingForUsb
         );
         // Nothing names a locked Mac, but its debug actions show what it is.
-        row.device = None;
         present(&mut row, &status.ports[0], &context(IDENTIFYING_MS), true);
         assert_eq!(
             (row.device.as_deref(), row.kind),

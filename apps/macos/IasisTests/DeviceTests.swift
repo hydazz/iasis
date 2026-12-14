@@ -73,8 +73,8 @@ struct DeviceTests {
         port.restore = true
         state.hubs[0].ports[0] = port
         let device = state.devices[0]
-        #expect(device.note == Note("Unlock to Identify"))
-        #expect(device.menuSubtitle == "Unlock to Identify")
+        #expect(device.note?.text == "Waiting for USB")
+        #expect(device.menuSubtitle == "Waiting for USB")
         #expect(DeviceActions([device]).restore != nil)
     }
 
@@ -137,17 +137,17 @@ struct DeviceTests {
             ("iPad (10th generation)", nil, .progress(0.42)),
             ("USB Keyboard", nil, .none),
             ("MacBook Air (M1, 2020)", "Overcurrent", .none),
-            ("iPhone 17 Pro", "Unlock to Identify", .none),
+            ("Apple Device", "Waiting for USB", .none),
             ("Off", "Overcurrent", .none),
             ("Mac mini (2024)", nil, .progress(nil)),
             ("Mac Studio (2025)", nil, .progress(nil)),
             ("Mac Pro (2023)", nil, .progress(nil)),
-            ("iMac (24-inch, 2024)", "DFU Not Confirmed", .none),
+            ("iMac (24-inch, 2024)", "DFU Unconfirmed", .none),
             ("iPod touch (7th generation)", "Restored · Continue on Device", .none),
             ("Empty", nil, .none),
             ("HomePod mini", "Waiting for Power", .none),
             ("Mac", "Not the DFU Port", .none),
-            ("Identifying…", nil, .none),
+            ("Apple Device", "Waiting for Device", .none),
             ("Apple Watch Series 11", "Recovery", .none),
             ("Apple Vision Pro", nil, .none),
             ("MacBook Air (M1, 2020)", "DFU", .none),
@@ -168,8 +168,12 @@ struct DeviceTests {
         #expect(devices[19].symbol == DeviceSymbol.iasis)
         #expect(devices[19].port.downstreamHub == devices[5].serial)
         #expect([4, 10, 13].map { devices[$0].symbol } == [nil, nil, DeviceSymbol.unknown])
-        // A device on Debug USB alone is unknown until the agent identifies it.
+        #expect(devices[3].usb == nil)
         #expect(devices[13].state == nil)
+        #expect(devices[13].usb == "USB 2 (480 Mb/s) · Debug USB")
+        #expect(devices[13].menuSubtitle == "Waiting for Device")
+        #expect(devices[13].attention?.detail != nil)
+        #expect(devices[13].attention?.detail == devices[3].attention?.detail)
         #expect(devices[16].usb == "USB 2 (480 Mb/s) · Debug USB")
         #expect(devices[17].usb == "USB 2 (480 Mb/s)")
     }
@@ -253,13 +257,20 @@ struct DeviceTests {
         var waiting = state.jobs[2]
         waiting.run.steps[0].state = .pending
         waiting.run.steps[0].progress = nil
-        waiting.run.steps[0].prompt = "Tap Trust on the device."
-        #expect(waiting.result.text == waiting.run.steps[0].prompt)
-        state.hubs[0].ports[0].run = waiting.run
         state.hubs[0].ports[0].status = .working(step: .restore, percent: nil, finishAt: nil)
-        #expect(state.devices[0].menuSubtitle == waiting.run.steps[0].prompt)
-        #expect(state.devices[0].note?.text == waiting.run.steps[0].prompt)
-        #expect(ActiveRestores(devices: state.devices).count == 0)
+        for (prompt, title, instruction) in [
+            (AgentState.PairingPrompt.trust, "Waiting for Trust", "Tap Trust on the device."),
+            (.unlock, "Waiting for Unlock", "Unlock the device."),
+        ] {
+            waiting.run.steps[0].prompt = prompt
+            state.hubs[0].ports[0].run = waiting.run
+            let device = state.devices[0]
+            #expect(waiting.result.text == title)
+            #expect(device.menuSubtitle == title)
+            #expect(device.note == Note(title, detail: instruction))
+            #expect(device.mark == .none)
+            #expect(ActiveRestores(devices: state.devices).count == 0)
+        }
 
         var job = try Fixtures.state.jobs[0]
         job.run.steps[0].erase = .init(status: .unconfirmed)

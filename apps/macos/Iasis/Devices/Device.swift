@@ -63,8 +63,8 @@ struct Device: Identifiable, Equatable {
     }
 
     /// The USB connection, such as `USB 3 (10 Gb/s) · Debug USB`.
-    var usb: String {
-        guard let link = port.link?.title(mbps: port.linkMbps) else { return port.debugUsb ? "Debug USB" : "None" }
+    var usb: String? {
+        guard let link = port.link?.title(mbps: port.linkMbps) else { return port.debugUsb ? "Debug USB" : nil }
         return port.debugUsb ? "\(link) · Debug USB" : link
     }
 
@@ -73,11 +73,11 @@ struct Device: Identifiable, Equatable {
         port.ecid.flatMap { UInt64($0, radix: 16) }.map { "0x" + String($0, radix: 16, uppercase: true) }
     }
 
-    /// The wheel carries progress. A live instruction still belongs beside the name.
+    /// The wheel carries progress. A wait replaces it with the reason beside the name.
     var note: Note? {
         switch port.status {
         case .working:
-            run?.steps.compactMap(\.prompt).first.map { Note($0) }
+            run?.steps.lazy.compactMap(\.prompt).first.map { Note($0.title, detail: $0.instruction) }
         case .waitingForImage, .restarting, .enteringDfu:
             nil
         case .finished:
@@ -106,7 +106,7 @@ struct Device: Identifiable, Equatable {
         case .enteringDfu:
             Note("Entering DFU")
         case .dfuUnconfirmed:
-            Note("DFU Not Confirmed")
+            Note("DFU Unconfirmed")
         case .continueOnDevice:
             Note(run?.installed == true ? "Restored · Continue on Device" : "Continue on Device", detail: run?.steps.first { $0.state == .onDevice }?.error)
         case let .finished(kind, outcome):
@@ -114,15 +114,18 @@ struct Device: Identifiable, Equatable {
         case .waitingForPower:
             Note("Waiting for Power")
         case .notDfuPort:
-            Note("Not the DFU Port")
-        case .waitingForUsb:
-            Note("Unlock to Identify")
+            Note("Not the DFU Port", detail: "Move the cable to the Mac's DFU port.")
+        case .waitingForUsb, .waitingForDevice:
+            Note(
+                port.status == .waitingForUsb ? "Waiting for USB" : "Waiting for Device",
+                detail: "Turn on or unlock the device so it can be identified."
+            )
         }
     }
 
     var mark: Mark {
         switch port.status {
-        case let .working(_, percent, _): .progress(percent.map { Double($0) / 100 })
+        case let .working(_, percent, _): note == nil ? .progress(percent.map { Double($0) / 100 }) : .none
         case .waitingForImage, .restarting, .enteringDfu: .progress(nil)
         case .finished(_, .failed): .failed
         case .finished(_, .unconfirmed): .unconfirmed
@@ -134,7 +137,7 @@ struct Device: Identifiable, Equatable {
     var activity: String? {
         switch port.status {
         case let .working(step, percent, _):
-            note?.text ?? step.working(percent: percent)
+            note == nil ? step.working(percent: percent) : nil
         case .waitingForImage, .restarting, .enteringDfu:
             attention?.text
         default:

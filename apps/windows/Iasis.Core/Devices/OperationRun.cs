@@ -4,6 +4,20 @@ namespace Iasis.Devices;
 
 public static class OperationRuns
 {
+    public static string Title(this PairingPrompt prompt) => prompt switch
+    {
+        PairingPrompt.Trust => "Waiting for Trust",
+        PairingPrompt.Unlock => "Waiting for Unlock",
+        _ => throw new ArgumentOutOfRangeException(nameof(prompt)),
+    };
+
+    public static string Instruction(this PairingPrompt prompt) => prompt switch
+    {
+        PairingPrompt.Trust => "Tap Trust on the device.",
+        PairingPrompt.Unlock => "Unlock the device.",
+        _ => throw new ArgumentOutOfRangeException(nameof(prompt)),
+    };
+
     /// The step under way, such as "Restoring 43%".
     public static string Working(this StepKind kind, int? percent) =>
         percent is { } value ? $"{kind.ActiveTitle()} {value}%" :

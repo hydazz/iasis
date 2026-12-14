@@ -10,7 +10,7 @@ mod run;
 pub(crate) use run::{PortWork, Run};
 
 use anyhow::{Context, Result, bail, ensure};
-use iasis_api::{EraseVerdict, PortView, StepState, SystemVersion, Target};
+use iasis_api::{EraseVerdict, PairingPrompt, PortView, StepState, SystemVersion, Target};
 use iasis_protocol::{
     self as protocol, CommandError, OperationPhase, OperationStatus, Port, PortAction, PortStatus,
     RestoreAccess,
@@ -213,10 +213,9 @@ impl PortSlot {
             return None;
         }
         let phase = if let Some(prompt) = state.prompt() {
-            if prompt == crate::post_restore::TRUST {
-                Phase::Trust
-            } else {
-                Phase::Unlock
+            match prompt {
+                PairingPrompt::Trust => Phase::Trust,
+                PairingPrompt::Unlock => Phase::Unlock,
             }
         } else if matches!(
             state.steps.first()?.erase,

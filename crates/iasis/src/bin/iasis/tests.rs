@@ -47,12 +47,16 @@ fn job_results_distinguish_waiting_for_trust_and_no_setup_needed() {
         percent: None,
         finish_at: None,
     };
-    state.jobs[2].run.steps[0].prompt = Some("Tap Trust on the device.".into());
+    state.jobs[2].run.steps[0].prompt = Some(iasis_api::PairingPrompt::Trust);
     state.hubs[0].ports[0].run = Some(state.jobs[2].run.clone());
     let list = jobs::list(&state, &screen(148));
     assert!(list.contains("Setup steps complete"));
     assert!(jobs::detail(&state, &state.jobs[1], &screen(148)).contains("No changes were needed."));
-    assert!(list.contains("Tap Trust on the device."));
+    assert!(list.contains("Waiting for trust"));
+    assert!(!list.contains("Tap Trust"));
+    assert!(
+        jobs::detail(&state, &state.jobs[2], &screen(148)).contains("Tap Trust on the device.")
+    );
 }
 
 #[test]
@@ -110,6 +114,50 @@ fn port_detail() {
     let state = state();
     let hub = &state.hubs[0];
     insta::assert_snapshot!(port::show(&state, hub, &hub.ports[0], &screen(100)));
+}
+
+#[test]
+fn identification_instructions_only_appear_in_port_details() {
+    let state = state();
+    let screen = screen(120);
+    let overview = status::view(&state, &screen);
+    let action = "Turn on or unlock the device so it can be identified.";
+    assert!(!overview.contains(action));
+    for (hub, label, connection) in [
+        (&state.hubs[0], "Waiting for USB", None),
+        (
+            &state.hubs[2],
+            "Waiting for device",
+            Some("USB 2 (480 Mb/s) · Debug USB"),
+        ),
+    ] {
+        let port = &hub.ports[3];
+        assert!(overview.contains(label));
+        assert_eq!(status::event(port), label);
+        let detail = port::show(&state, hub, port, &screen);
+        assert!(detail.contains(action));
+        let usb = detail
+            .lines()
+            .find_map(|line| line.trim_start().strip_prefix("USB "));
+        assert_eq!(usb.map(str::trim_start), connection);
+    }
+}
+
+#[test]
+fn inactive_sharing_is_only_shown_in_details_for_a_supported_port() {
+    let mut state = state();
+    let hub = &state.hubs[3];
+    let port = &hub.ports[0];
+    let screen = screen(100);
+    let details = |state: &State| port::show(state, hub, port, &screen);
+    assert!(!details(&state).contains("Internet Sharing"));
+    let shared = &mut state.sharing.as_mut().unwrap().ports[0];
+    shared.hub.clone_from(&hub.serial);
+    shared.port = port.number;
+    shared.problem = None;
+    shared.active = false;
+    assert!(details(&state).contains("Inactive"));
+    assert!(!status::view(&state, &screen).contains("Inactive"));
 }
 
 #[test]
