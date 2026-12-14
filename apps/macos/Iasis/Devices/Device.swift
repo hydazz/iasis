@@ -281,6 +281,7 @@ struct RestoreConfirmation {
     }
 
     let planned: [AgentState.Planned]
+    var skipped: [String] = []
 
     /// Each device with the release the choice gives it, so the agent installs what was offered.
     func devices(latest: Bool) -> [ConfirmedDevice] {
@@ -301,7 +302,10 @@ struct RestoreConfirmation {
         return "Restore \(subject) to factory settings?"
     }
 
-    let message = "This erases all data and can't be undone."
+    var message: String {
+        let warning = "This erases all data and can't be undone."
+        return skipped.isEmpty ? warning : warning + "\n\n" + skipped.joined(separator: "\n")
+    }
 
     var choices: [Choice] {
         guard planned.contains(where: { $0.offer?.newer == true }) else {

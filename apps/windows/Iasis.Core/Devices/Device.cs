@@ -247,7 +247,7 @@ public sealed class DeviceActions
 
 public sealed record RestoreChoice(string Title, bool Latest);
 
-public sealed record RestoreConfirmation(List<Planned> Planned)
+public sealed record RestoreConfirmation(List<Planned> Planned, List<string> Skipped)
 {
     /// Each device with the release the choice gives it, so the agent installs what was offered.
     public List<Confirmed> Devices(bool latest) =>
@@ -261,7 +261,8 @@ public sealed record RestoreConfirmation(List<Planned> Planned)
         _ => $"{Planned.Count} devices",
     }} to factory settings?";
 
-    public string Message => "This erases all data and can't be undone.";
+    public string Message => "This erases all data and can't be undone." +
+        (Skipped.Count == 0 ? "" : "\n\n" + string.Join("\n", Skipped));
 
     public List<RestoreChoice> Choices =>
         Planned.Any(planned => planned.Offer?.Newer == true)

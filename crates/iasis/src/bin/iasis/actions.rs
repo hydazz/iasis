@@ -9,8 +9,8 @@ use anyhow::{Result, bail, ensure};
 use iasis::agent::Client;
 use iasis_api::{
     Confirmed, DeviceKind, DeviceMode, HubView, Offer, Planned, PortStatus, PortView, Release,
-    Reply, Request, RestoreOptions, RestoreSettings, Selection, SetupChoices, Shortage, State,
-    Target,
+    Reply, Request, RestoreOptions, RestorePlan, RestoreSettings, Selection, SetupChoices,
+    Shortage, State, Target,
 };
 
 use crate::{
@@ -36,18 +36,19 @@ pub fn restore(client: &mut Client, args: cli::Restore) -> Result<bool> {
         hubs: vec![selection],
     });
     identifying.finish_and_clear();
-    let planned = match reply? {
-        Reply::Plan(planned) => planned,
+    let restore_plan = match reply? {
+        Reply::Plan(plan) => plan,
         Reply::Error(error) => bail!(error),
         _ => bail!("The agent identified no devices"),
     };
+    let planned = &restore_plan.devices;
     ensure!(
         !planned.is_empty(),
         "None of those ports has a device to restore"
     );
     // Resolve every setting now, so the agent erases with exactly what was shown.
     let options = resolve(&state.restore_settings, args.options.into());
-    eprint!("{}", plan(&state, &planned, &options, args.latest));
+    eprint!("{}", plan(&state, &restore_plan, &options, args.latest));
     if !args.yes {
         let question = match planned.len() {
             1 => "Erase and restore this device?".to_owned(),
@@ -110,12 +111,18 @@ pub fn resolve(settings: &RestoreSettings, overrides: RestoreOptions) -> Restore
 }
 
 /// What a restore will erase and install, and what follows.
-pub fn plan(state: &State, planned: &[Planned], options: &RestoreOptions, latest: bool) -> String {
-    let mut text = String::from("Restore will erase:\n");
+pub fn plan(state: &State, plan: &RestorePlan, options: &RestoreOptions, latest: bool) -> String {
+    let mut text = String::new();
+    for reason in &plan.skipped {
+        text.push_str(reason);
+        text.push('\n');
+    }
+    text.push_str("Restore will erase:\n");
     let mut newer = Vec::new();
     let mut mac = false;
     let mut mobile = false;
-    let rows: Vec<_> = planned
+    let rows: Vec<_> = plan
+        .devices
         .iter()
         .map(|device| {
             let row = port(state, device);

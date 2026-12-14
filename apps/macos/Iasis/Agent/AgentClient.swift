@@ -12,7 +12,7 @@ nonisolated protocol AgentService: Sendable {
     /// Returns signed releases, newest first.
     func releases(of model: String) async throws -> [AgentState.Release]
 
-    func plan(_ hubs: [RestoreSelection]) async throws -> [AgentState.Planned]
+    func plan(_ hubs: [RestoreSelection]) async throws -> AgentState.RestorePlan
 
     /// Returns a base64-encoded, password-protected PKCS #12 archive.
     func exportSupervision(password: String) async throws -> String
@@ -90,7 +90,7 @@ nonisolated struct AgentClient: AgentService {
         return releases
     }
 
-    func plan(_ hubs: [RestoreSelection]) async throws -> [AgentState.Planned] {
+    func plan(_ hubs: [RestoreSelection]) async throws -> AgentState.RestorePlan {
         guard case let .plan(planned) = try await answer(to: .plan(hubs: hubs)) else {
             throw AgentError.unavailable
         }

@@ -257,8 +257,8 @@ impl App {
         self.prompting.set(true);
         let this = self.clone();
         glib::spawn_future_local(async move {
-            let planned = match agent::ask(Request::Plan { hubs: restore }).await {
-                Ok(Reply::Plan(planned)) => planned,
+            let plan = match agent::ask(Request::Plan { hubs: restore }).await {
+                Ok(Reply::Plan(plan)) => plan,
                 Ok(_) => {
                     this.prompting.set(false);
                     return this.alert(Failure::new("The agent sent an unexpected command reply."));
@@ -268,13 +268,16 @@ impl App {
                     return this.alert(Failure::new(message));
                 }
             };
-            if planned.is_empty() {
+            if plan.devices.is_empty() {
                 this.prompting.set(false);
                 return;
             }
-            let confirmation = RestoreConfirmation { planned };
+            let confirmation = RestoreConfirmation {
+                planned: plan.devices,
+                skipped: plan.skipped,
+            };
             let dialog =
-                adw::AlertDialog::new(Some(&confirmation.title()), Some(confirmation.message()));
+                adw::AlertDialog::new(Some(&confirmation.title()), Some(&confirmation.message()));
             let choices = confirmation.choices();
             dialog.add_response("cancel", "Cancel");
             dialog.set_close_response("cancel");

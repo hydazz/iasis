@@ -237,28 +237,34 @@ fn supervision_shows_the_fingerprint_without_dumping_the_certificate() {
 #[test]
 fn restore_plan() {
     let state = state();
-    let planned = fixture::<Vec<Reply>>("replies.json")
+    let mut plan = fixture::<Vec<Reply>>("replies.json")
         .into_iter()
         .find_map(|reply| match reply {
-            Reply::Plan(devices) => Some(devices),
+            Reply::Plan(plan) => Some(plan),
             _ => None,
         })
         .unwrap();
     let mut options = actions::resolve(&state.restore_settings, RestoreOptions::default());
-    let stored = actions::plan(&state, &planned, &options, false);
-    let latest = actions::plan(&state, &planned, &options, true);
+    let stored = actions::plan(&state, &plan, &options, false);
+    let latest = actions::plan(&state, &plan, &options, true);
+    assert!(stored.starts_with("Skipped port 5. The device disconnected.\nRestore will erase:"));
     assert!(stored.contains("26A100") && stored.contains("--latest"));
     assert!(latest.contains("26B131") && !latest.contains("26A100"));
     assert!(!stored.contains("en-AU") && !latest.contains("en-AU"));
 
     options.shutdown_macs = Some(true);
-    let mut mobile = planned[0].clone();
+    let mut mobile = plan.devices[0].clone();
     let offer = mobile.offer.as_mut().unwrap();
     offer.held.as_mut().unwrap().os = "iPadOS".into();
-    let text = actions::plan(&state, std::slice::from_ref(&mobile), &options, false);
+    let first = plan.devices.remove(0);
+    plan.devices = vec![mobile];
+    plan.skipped.clear();
+    let text = actions::plan(&state, &plan, &options, false);
+    assert!(text.starts_with("Restore will erase:"));
     assert!(text.contains("en-AU"));
     assert!(!text.contains("shut down"));
-    let text = actions::plan(&state, &[planned[0].clone(), mobile], &options, false);
+    plan.devices.push(first);
+    let text = actions::plan(&state, &plan, &options, false);
     assert!(text.contains("shut down") && text.contains("en-AU"));
 }
 
