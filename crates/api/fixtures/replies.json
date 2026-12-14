@@ -29,37 +29,42 @@
     ]
   },
   {
-    "plan": [
-      {
-        "ecid": "00020000a5150009",
-        "hub": "80000000a515000f",
-        "port": 2,
-        "device": "MacBook Air (13-inch, M5)",
-        "offer": {
-          "latest": {
-            "os": "macOS",
-            "version": "27.2.1",
-            "build": "26B131",
-            "bytes": 19000000000
-          },
-          "held": {
-            "os": "macOS",
-            "version": "27.1",
-            "build": "26A100",
-            "bytes": 19000000000
-          },
-          "problem": "The image catalog did not respond",
-          "newer": true
+    "plan": {
+      "devices": [
+        {
+          "ecid": "00020000a5150009",
+          "hub": "80000000a515000f",
+          "port": 2,
+          "device": "MacBook Air (13-inch, M5)",
+          "offer": {
+            "latest": {
+              "os": "macOS",
+              "version": "27.2.1",
+              "build": "26B131",
+              "bytes": 19000000000
+            },
+            "held": {
+              "os": "macOS",
+              "version": "27.1",
+              "build": "26A100",
+              "bytes": 19000000000
+            },
+            "problem": "The image catalog did not respond",
+            "newer": true
+          }
+        },
+        {
+          "ecid": "00100000a5150007",
+          "hub": "80000000a515000f",
+          "port": 3,
+          "device": null,
+          "offer": null
         }
-      },
-      {
-        "ecid": "00100000a5150007",
-        "hub": "80000000a515000f",
-        "port": 3,
-        "device": null,
-        "offer": null
-      }
-    ]
+      ],
+      "skipped": [
+        "Skipped port 5. The device disconnected."
+      ]
+    }
   },
   {
     "supervision": "MIIJ4QIBAzCCCZcGCSqGSIb3DQEHAaCCCYgEggmEMIIJgDCCBDcGCSqGSIb3DQEH"

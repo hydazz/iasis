@@ -16,8 +16,8 @@ use std::{
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine;
 use iasis_api::{
-    Diagnostics, HubView, JobRecord, Operation, Planned, Reply, Request, RestoreOptions, Selection,
-    SetupOptions, State, Target,
+    Diagnostics, HubView, JobRecord, Operation, Planned, Reply, Request, RestoreOptions,
+    RestorePlan, Selection, SetupOptions, State, Target,
 };
 use iasis_protocol::{CommandResult, Port, PortAction, RestoreSelection};
 use nusb::DeviceInfo;
@@ -399,16 +399,64 @@ fn send_signal(
 }
 
 /// An ECID seen on two connectors cannot identify either one as the target.
-fn unique_devices<T>(mut devices: Vec<T>, ecid: impl Fn(&T) -> u64) -> Vec<T> {
+fn duplicate_ecids(ids: impl Iterator<Item = u64>) -> HashSet<u64> {
     let mut seen = HashSet::new();
-    let mut ambiguous = HashSet::new();
-    for id in devices.iter().map(&ecid) {
-        if !seen.insert(id) {
-            ambiguous.insert(id);
-        }
+    ids.filter(|id| !seen.insert(*id)).collect()
+}
+
+#[derive(Debug, Default)]
+struct Identified {
+    devices: Vec<(String, Port, u64)>,
+    skipped: Vec<String>,
+}
+
+fn identification_results(
+    results: Vec<(&str, Port, Result<u64>)>,
+    models: &Models,
+    hub_name: impl Fn(&str) -> String,
+) -> Result<Identified> {
+    let duplicates = duplicate_ecids(
+        results
+            .iter()
+            .filter_map(|(_, _, result)| result.as_ref().ok().copied()),
+    );
+    let several_hubs = results.windows(2).any(|pair| pair[0].0 != pair[1].0);
+    let several_ports = results.len() > 1;
+    let mut found = Identified::default();
+    for (hub, port, result) in results {
+        let reason = match result {
+            Ok(id) if duplicates.contains(&id) => {
+                "The same ECID appeared on multiple ports.".into()
+            }
+            // Some USB modes provide the ECID without repeating the chip ID.
+            Ok(id)
+                if let Some(reason) = models
+                    .model(id)
+                    .and_then(|model| model.hardware())
+                    .and_then(|(chip, _)| crate::restore::restore_issue(chip)) =>
+            {
+                reason.into()
+            }
+            Ok(id) => {
+                found.devices.push((hub.to_owned(), port, id));
+                continue;
+            }
+            Err(error) if !several_ports => return Err(error),
+            Err(error) => format!("{error:#}"),
+        };
+        let place = if several_hubs {
+            format!("{} port {}", hub_name(hub), port.number())
+        } else {
+            format!("port {}", port.number())
+        };
+        found.skipped.push(format!("Skipped {place}. {reason}"));
     }
-    devices.retain(|device| !ambiguous.contains(&ecid(device)));
-    devices
+    if !found.skipped.is_empty() {
+        let message = found.skipped.join("\n");
+        ensure!(!found.devices.is_empty(), "{message}");
+        log::info!("{message}");
+    }
+    Ok(found)
 }
 
 fn device_ecid(
@@ -424,9 +472,10 @@ fn confirmed_ports<T>(
     ports: Vec<(u64, T)>,
     updating: &FirmwareUpdates,
 ) -> Result<Vec<(u64, T)>> {
-    let found: Vec<_> = unique_devices(ports, |(ecid, _)| *ecid)
+    let duplicates = duplicate_ecids(ports.iter().map(|(ecid, _)| *ecid));
+    let found: Vec<_> = ports
         .into_iter()
-        .filter(|(ecid, _)| confirmed.contains(ecid))
+        .filter(|(ecid, _)| !duplicates.contains(ecid) && confirmed.contains(ecid))
         .collect();
     if found.is_empty()
         && let Some((&serial, _)) = updating
@@ -1037,7 +1086,7 @@ impl Agent {
         result
     }
 
-    fn identify_selection(&self, selections: &[Selection]) -> Result<Vec<(String, Port, u64)>> {
+    fn identify_selection(&self, selections: &[Selection]) -> Result<Identified> {
         let host = self.job_host(self.store()?);
         let mut asked = HashSet::new();
         let mut ports = Vec::new();
@@ -1050,9 +1099,7 @@ impl Agent {
                 ports.push((group, target));
             }
         }
-        let several_ports = ports.len() > 1;
-        let several_hubs = ports.iter().any(|(group, _)| group.hub != ports[0].0.hub);
-        thread::scope(|scope| {
+        let results = thread::scope(|scope| {
             let tasks: Vec<_> = ports
                 .into_iter()
                 .map(|(group, target)| {
@@ -1061,36 +1108,25 @@ impl Agent {
                     (group, target.port, task)
                 })
                 .collect();
-            let mut found = Vec::new();
-            let mut refused = Vec::new();
-            for (group, port, task) in tasks {
-                match task.join().expect("identification worker") {
-                    Ok(ecid) => found.push((group.hub.clone(), port, ecid)),
-                    // Name the hub and port only when the selection needs them told apart.
-                    Err(error) if several_hubs => refused.push(format!(
-                        "{} port {}: {error:#}",
-                        self.hub_name(&group.hub),
-                        port.number()
-                    )),
-                    Err(error) if several_ports => {
-                        refused.push(format!("Port {}: {error:#}", port.number()))
-                    }
-                    Err(error) => refused.push(format!("{error:#}")),
-                }
-            }
-            if !refused.is_empty() {
-                let message = refused.join("\n");
-                ensure!(!found.is_empty(), "{message}");
-                log::info!("{message}");
-            }
-            Ok(unique_devices(found, |(_, _, id)| *id))
-        })
+            tasks
+                .into_iter()
+                .map(|(group, port, task)| {
+                    (
+                        group.hub.as_str(),
+                        port,
+                        task.join().expect("identification worker"),
+                    )
+                })
+                .collect()
+        });
+        identification_results(results, &self.models, |hub| self.hub_name(hub))
     }
 
-    fn plan(&self, selections: &[Selection]) -> Result<Vec<Planned>> {
+    fn plan(&self, selections: &[Selection]) -> Result<RestorePlan> {
         let store = self.store()?;
-        Ok(self
-            .identify_selection(selections)?
+        let found = self.identify_selection(selections)?;
+        let devices = found
+            .devices
             .into_iter()
             .map(|(hub, port, ecid)| {
                 let model = self.models.model(ecid);
@@ -1107,7 +1143,11 @@ impl Agent {
                     offer,
                 }
             })
-            .collect())
+            .collect();
+        Ok(RestorePlan {
+            devices,
+            skipped: found.skipped,
+        })
     }
 
     fn revive(&self, selections: &[Selection], latest: bool) -> Result<Vec<u64>> {
@@ -1503,7 +1543,10 @@ impl Agent {
                     };
                     match self.identify_selection(&[selection]) {
                         Ok(found) => {
-                            for (_, port, ecid) in found {
+                            if !found.skipped.is_empty() {
+                                *hub.notice.lock().unwrap() = Some(found.skipped.join("\n"));
+                            }
+                            for (_, port, ecid) in found.devices {
                                 identified.ecids[port.index()] = ecid;
                             }
                         }
@@ -2375,6 +2418,57 @@ mod tests {
         status.ports[0].debug_actions =
             iasis_protocol::DebugActions::Listed([0x0106, 0x0606, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         status
+    }
+
+    #[test]
+    fn planning_reports_skipped_ports_and_keeps_only_unambiguous_devices() {
+        let p = Port::ALL;
+        let models = Models::default();
+        let found = identification_results(
+            vec![
+                ("A", p[0], Ok(1)),
+                ("A", p[1], Err(anyhow::anyhow!("Disconnected."))),
+                ("A", p[2], Ok(2)),
+                ("B", p[0], Ok(2)),
+            ],
+            &models,
+            |name| format!("Bench {name}"),
+        )
+        .unwrap();
+        assert_eq!(found.devices, [("A".to_owned(), p[0], 1)]);
+        assert_eq!(
+            found.skipped,
+            [
+                "Skipped Bench A port 2. Disconnected.",
+                "Skipped Bench A port 3. The same ECID appeared on multiple ports.",
+                "Skipped Bench B port 1. The same ECID appeared on multiple ports.",
+            ]
+        );
+        let error = identification_results(
+            vec![("A", p[0], Ok(1)), ("A", p[1], Ok(1))],
+            &models,
+            |_| unreachable!(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("Skipped port 1.") && error.contains("Skipped port 2."));
+    }
+
+    #[test]
+    fn an_ecid_alone_can_rule_out_a_known_firmware_only_target() {
+        let models = Models::default();
+        let mut device = crate::dfu::tests::apple(iasis_protocol::AppleMode::Dfu, 0x1227, Some(1));
+        device.apple.as_mut().unwrap().hardware = Some((0x8012, 12));
+        models.remember(1, &device);
+        let found = identification_results(
+            vec![("A", Port::ALL[0], Ok(1)), ("A", Port::ALL[1], Ok(2))],
+            &models,
+            |_| unreachable!(),
+        )
+        .unwrap();
+        assert_eq!(found.devices, [("A".to_owned(), Port::ALL[1], 2)]);
+        assert_eq!(found.skipped.len(), 1);
+        assert!(found.skipped[0].starts_with("Skipped port 1. A T2 firmware restore"));
     }
 
     #[test]

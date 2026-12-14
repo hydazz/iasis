@@ -706,31 +706,34 @@ fn replies() -> Vec<Reply> {
         }]),
         Reply::Releases(vec![release()]),
         Reply::Jobs(vec![1, 2]),
-        Reply::Plan(vec![
-            Planned {
-                ecid: "00020000a5150009".into(),
-                hub: "80000000a515000f".into(),
-                port: Port::ALL[1],
-                device: Some("MacBook Air (13-inch, M5)".into()),
-                offer: Some(Offer {
-                    latest: Some(release()),
-                    held: Some(Release {
-                        version: "27.1".into(),
-                        build: "26A100".into(),
-                        ..release()
+        Reply::Plan(RestorePlan {
+            devices: vec![
+                Planned {
+                    ecid: "00020000a5150009".into(),
+                    hub: "80000000a515000f".into(),
+                    port: Port::ALL[1],
+                    device: Some("MacBook Air (13-inch, M5)".into()),
+                    offer: Some(Offer {
+                        latest: Some(release()),
+                        held: Some(Release {
+                            version: "27.1".into(),
+                            build: "26A100".into(),
+                            ..release()
+                        }),
+                        problem: Some("The image catalog did not respond".into()),
+                        newer: true,
                     }),
-                    problem: Some("The image catalog did not respond".into()),
-                    newer: true,
-                }),
-            },
-            Planned {
-                ecid: "00100000a5150007".into(),
-                hub: "80000000a515000f".into(),
-                port: Port::ALL[2],
-                device: None,
-                offer: None,
-            },
-        ]),
+                },
+                Planned {
+                    ecid: "00100000a5150007".into(),
+                    hub: "80000000a515000f".into(),
+                    port: Port::ALL[2],
+                    device: None,
+                    offer: None,
+                },
+            ],
+            skipped: vec!["Skipped port 5. The device disconnected.".into()],
+        }),
         Reply::Supervision(PKCS12.into()),
         Reply::Report("Iasis report, 2026-11-30T12:00:00.000Z\n".into()),
     ]

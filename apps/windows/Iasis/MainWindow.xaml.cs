@@ -147,13 +147,13 @@ public sealed partial class MainWindow : Window
             return;
         }
         planning = true;
-        var planned = await model.Plan(hubs);
+        var plan = await model.Plan(hubs);
         planning = false;
-        if (planned is not { Count: > 0 })
+        if (plan is not { Devices.Count: > 0 })
         {
             return;
         }
-        var confirmation = new RestoreConfirmation(planned);
+        var confirmation = new RestoreConfirmation(plan.Devices, plan.Skipped);
         var choices = confirmation.Choices;
         prompting = true;
         var answer = await Dialogs.Show(new ContentDialog

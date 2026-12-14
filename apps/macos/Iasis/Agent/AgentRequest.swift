@@ -152,7 +152,7 @@ nonisolated enum AgentReply: Decodable, Equatable {
     case state(AgentState)
     case catalog([AgentState.CatalogModel])
     case releases([AgentState.Release])
-    case plan([AgentState.Planned])
+    case plan(AgentState.RestorePlan)
     case jobs([UInt64])
     case supervision(String)
     case report(String)
@@ -176,7 +176,7 @@ nonisolated enum AgentReply: Decodable, Equatable {
                 self = .catalog(models)
             } else if let releases = try fields.decodeIfPresent([AgentState.Release].self, forKey: .releases) {
                 self = .releases(releases)
-            } else if let planned = try fields.decodeIfPresent([AgentState.Planned].self, forKey: .plan) {
+            } else if let planned = try fields.decodeIfPresent(AgentState.RestorePlan.self, forKey: .plan) {
                 self = .plan(planned)
             } else if let jobs = try fields.decodeIfPresent([UInt64].self, forKey: .jobs) {
                 self = .jobs(jobs)
