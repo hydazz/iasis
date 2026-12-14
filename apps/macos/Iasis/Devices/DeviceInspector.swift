@@ -35,6 +35,9 @@ struct DeviceInspector: View {
                 }
             }
         }
+        if case .finished(_, .succeeded) = device.port.status, device.run?.noChanges == true {
+            Text("No changes were needed.").foregroundStyle(.secondary)
+        }
         if let steps = device.run?.steps {
             ForEach(steps, id: \.kind) { step in
                 OperationStepRow(step: step, waitingForImage: device.port.awaiting != nil)

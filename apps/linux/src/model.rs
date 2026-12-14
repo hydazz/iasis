@@ -94,7 +94,7 @@ impl Device {
             return Some(attention);
         }
         match self.port.status {
-            PortStatus::Working { .. } => self.run()?.prompt().map(Note::new),
+            PortStatus::Working { .. } => Some(Note::new(&self.activity()?)),
             PortStatus::Finished { kind, outcome } => {
                 let run = self.run()?;
                 let title = outcome_title(kind, outcome, run);
@@ -135,7 +135,11 @@ impl Device {
                         .error
                         .clone()
                 }),
-                ..Note::new("Continue on Device")
+                ..Note::new(if self.run().is_some_and(OperationRun::installed) {
+                    "Restored · Continue on Device"
+                } else {
+                    "Continue on Device"
+                })
             },
             PortStatus::WaitingForPower => Note::new("Waiting for Power"),
             PortStatus::NotDfuPort => Note::new("Not the DFU Port"),
@@ -173,7 +177,11 @@ impl Device {
     /// The step under way, such as `Restoring 43%`.
     pub fn activity(&self) -> Option<String> {
         match self.port.status {
-            PortStatus::Working { step, percent, .. } => Some(working_title(step, percent)),
+            PortStatus::Working { step, percent, .. } => Some(
+                self.run()
+                    .and_then(OperationRun::prompt)
+                    .map_or_else(|| working_title(step, percent), str::to_owned),
+            ),
             _ => None,
         }
     }
@@ -598,14 +606,21 @@ pub fn step_detail(step: &OperationStep) -> Option<String> {
 
 pub fn state_title(step: &OperationStep) -> String {
     let kind = kind_title(step.kind);
+    let subject = match step.kind {
+        StepKind::CheckSetup => "Setup",
+        StepKind::SetRegion => "Region",
+        StepKind::Activate => "Activation",
+        StepKind::RequestEnrollment => "Enrollment Request",
+        _ => kind,
+    };
     match step.state {
         StepState::Pending => format!("{kind} Pending"),
         StepState::Active => kind_active_title(step.kind).into(),
         StepState::Complete => kind_completed_title(step.kind).into(),
         StepState::OnDevice => "Continue on Device".into(),
-        StepState::NotStarted => format!("{kind} Did Not Start"),
-        StepState::Failed => format!("{kind} Failed"),
-        StepState::Unconfirmed => format!("{kind} Unconfirmed"),
+        StepState::NotStarted => format!("{subject} Did Not Start"),
+        StepState::Failed => format!("{subject} Failed"),
+        StepState::Unconfirmed => format!("{subject} Unconfirmed"),
         StepState::Skipped => format!("{kind} Skipped"),
     }
 }
@@ -622,6 +637,7 @@ pub fn kind_title(kind: StepKind) -> &'static str {
     match kind {
         StepKind::Restore => "Restore",
         StepKind::Revive => "Revive",
+        StepKind::CheckSetup => "Check Setup",
         StepKind::SetRegion => "Set Region",
         StepKind::Activate => "Activate",
         StepKind::RequestEnrollment => "Request Enrollment",
@@ -632,6 +648,7 @@ fn kind_active_title(kind: StepKind) -> &'static str {
     match kind {
         StepKind::Restore => "Restoring",
         StepKind::Revive => "Reviving",
+        StepKind::CheckSetup => "Checking Setup",
         StepKind::SetRegion => "Setting Language and Region",
         StepKind::Activate => "Activating",
         StepKind::RequestEnrollment => "Requesting Enrollment",
@@ -642,6 +659,7 @@ fn kind_completed_title(kind: StepKind) -> &'static str {
     match kind {
         StepKind::Restore => "Restore Complete",
         StepKind::Revive => "Revive Complete",
+        StepKind::CheckSetup => "Setup Checked",
         StepKind::SetRegion => "Language and Region Set",
         StepKind::Activate => "Activated",
         StepKind::RequestEnrollment => "Enrollment Requested",
@@ -652,6 +670,9 @@ fn kind_completed_title(kind: StepKind) -> &'static str {
 pub fn working_title(step: StepKind, percent: Option<u8>) -> String {
     match percent {
         Some(percent) => format!("{} {percent}%", kind_active_title(step)),
+        None if matches!(step, StepKind::Restore | StepKind::Revive) => {
+            format!("Preparing {}", kind_title(step))
+        }
         None => kind_active_title(step).into(),
     }
 }
@@ -674,6 +695,7 @@ pub fn restore_finishes<'a>(
         .filter_map(|device| match device.port.status {
             PortStatus::Working {
                 step: StepKind::Restore | StepKind::Revive,
+                percent: Some(_),
                 finish_at,
                 ..
             } => Some(finish_at),
@@ -734,17 +756,23 @@ pub fn outcome_title(kind: JobKind, outcome: Outcome, run: &OperationRun) -> Str
     let (done, noun) = match kind {
         JobKind::Restore => ("Restored", "Restore"),
         JobKind::Revive => ("Revived", "Revive"),
-        JobKind::AdvanceSetup if run.steps.iter().all(|s| s.state == StepState::Skipped) => {
-            ("Already Complete", "Advance Setup")
-        }
-        JobKind::AdvanceSetup => ("Set Up", "Advance Setup"),
+        JobKind::AdvanceSetup => ("Setup Incomplete", "Setup"),
     };
     match (outcome, kind) {
         (Outcome::Failed, _) if erase_failed => "Erase Failed".into(),
-        (Outcome::Partial, JobKind::AdvanceSetup) => "Setup Incomplete".into(),
-        (Outcome::Succeeded | Outcome::Partial, _) => done.into(),
+        (Outcome::Succeeded, JobKind::AdvanceSetup) => "Setup Steps Complete".into(),
+        (Outcome::Succeeded, _) => format!("{noun} Complete"),
+        (Outcome::Partial, _) => done.into(),
+        (Outcome::Failed, _)
+            if run
+                .steps
+                .first()
+                .is_some_and(|step| step.state == StepState::NotStarted) =>
+        {
+            format!("{noun} Did Not Start")
+        }
         (Outcome::Failed, _) => format!("{noun} Failed"),
-        (Outcome::Unconfirmed, _) => format!("{noun} Outcome Unknown"),
+        (Outcome::Unconfirmed, _) => format!("{noun} Unconfirmed"),
     }
 }
 
@@ -785,7 +813,10 @@ pub fn job_result(job: &JobRecord) -> String {
 
 pub fn job_follow_up(job: &JobRecord) -> Option<String> {
     match job.outcome? {
-        Outcome::Failed | Outcome::Unconfirmed => job.run.steps.first()?.error.clone(),
+        Outcome::Succeeded if job.run.no_changes() => Some("No changes were needed.".into()),
+        Outcome::Failed | Outcome::Unconfirmed => {
+            job.run.steps.iter().find_map(|s| s.error.clone())
+        }
         outcome => follow_up(outcome, &job.run),
     }
 }
@@ -1019,10 +1050,10 @@ mod tests {
         let list = devices(&state);
         assert_eq!(
             list[0].summary().as_deref(),
-            Some("Restored · Set Region Failed")
+            Some("Restored · Region Failed")
         );
         assert_eq!(
-            list[0].run().unwrap().steps[1].error.as_deref(),
+            list[0].run().unwrap().steps[2].error.as_deref(),
             Some("The device does not support the requested region")
         );
     }
@@ -1047,7 +1078,7 @@ mod tests {
                 (text("Restarting"), Mark::Progress(None)),
                 (text("Entering DFU"), Mark::Progress(None)),
                 (text("DFU Not Confirmed"), Mark::None),
-                (text("Continue on Device"), Mark::None),
+                (text("Restored · Continue on Device"), Mark::None),
                 (None, Mark::None),
                 (text("Waiting for Power"), Mark::None),
                 (text("Not the DFU Port"), Mark::None),
@@ -1094,7 +1125,7 @@ mod tests {
 
     #[test]
     fn the_job_list_shows_each_result_and_what_it_left_undone() {
-        let state = fixtures::contract();
+        let mut state = fixtures::contract();
         let shown: Vec<(String, Option<String>)> = state
             .jobs
             .iter()
@@ -1106,22 +1137,33 @@ mod tests {
         assert_eq!(
             shown,
             [
-                row("Restored", Some("Set Region Failed")),
-                row("Set Up", None),
+                row("Restored", Some("Region Failed")),
+                row("Setup Steps Complete", None),
                 row("Restoring 42%", None),
-                row("Revive Outcome Unknown", Some("The device disconnected")),
+                row("Revive Unconfirmed", Some("The device disconnected")),
                 row("Erase Failed", None),
             ]
         );
 
         let mut checking = state.jobs[1].clone();
-        for step in &mut checking.run.steps {
+        for step in &mut checking.run.steps[1..] {
             step.state = StepState::Skipped;
         }
-        assert_eq!(job_result(&checking), "Already Complete");
+        assert_eq!(job_result(&checking), "Setup Steps Complete");
         let mut waiting = state.jobs[2].clone();
+        waiting.run.steps[0].state = StepState::Pending;
+        waiting.run.steps[0].progress = None;
         waiting.run.steps[0].prompt = Some("Tap Trust on the device to continue.".into());
         assert_eq!(job_result(&waiting), waiting.run.prompt().unwrap());
+        state.hubs[0].ports[0].run = Some(waiting.run.clone());
+        state.hubs[0].ports[0].status = PortStatus::Working {
+            step: StepKind::Restore,
+            percent: None,
+            finish_at: None,
+        };
+        let list = devices(&state);
+        assert_eq!(list[0].summary().as_deref(), waiting.run.prompt());
+        assert!(restore_finishes(&list).is_empty());
 
         let mut failed = state.jobs[4].clone();
         failed.run.steps[0].erase = None;
@@ -1155,7 +1197,7 @@ mod tests {
             |state: &State, now| minutes_remaining(restore_finishes(&devices(state)), now);
         let working = |step, finish_at| PortStatus::Working {
             step,
-            percent: None,
+            percent: Some(0),
             finish_at,
         };
         // The iPad's restore is due at 1000 s and a Mac's revive at 1090 s.

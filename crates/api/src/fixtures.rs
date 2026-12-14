@@ -98,6 +98,7 @@ fn restoring() -> Vec<OperationStep> {
             }),
             ..step(StepKind::Restore, StepState::Active)
         },
+        step(StepKind::CheckSetup, StepState::Pending),
         step(StepKind::SetRegion, StepState::Pending),
         step(StepKind::Activate, StepState::Pending),
         step(StepKind::RequestEnrollment, StepState::Pending),
@@ -313,6 +314,7 @@ fn state() -> State {
                         erase: Some(EraseVerdict::Unconfirmed),
                         ..step(StepKind::Restore, StepState::Complete)
                     },
+                    step(StepKind::CheckSetup, StepState::Complete),
                     OperationStep {
                         error: Some("Choose a Wi-Fi network on the device".into()),
                         ..step(StepKind::SetRegion, StepState::OnDevice)
@@ -522,6 +524,7 @@ fn jobs() -> Vec<JobRecord> {
                     }),
                     ..step(StepKind::Restore, StepState::Complete)
                 },
+                step(StepKind::CheckSetup, StepState::Complete),
                 OperationStep {
                     error: Some("The device does not support the requested region".into()),
                     ..step(StepKind::SetRegion, StepState::Failed)
@@ -535,6 +538,7 @@ fn jobs() -> Vec<JobRecord> {
             JobKind::AdvanceSetup,
             3,
             vec![
+                step(StepKind::CheckSetup, StepState::Complete),
                 step(StepKind::SetRegion, StepState::Complete),
                 step(StepKind::Activate, StepState::Complete),
                 step(StepKind::RequestEnrollment, StepState::Skipped),

@@ -12,8 +12,8 @@ pub(crate) use run::{PortWork, Run};
 use anyhow::{Context, Result, bail, ensure};
 use iasis_api::{EraseVerdict, PortView, StepState, SystemVersion, Target};
 use iasis_protocol::{
-    self as protocol, CommandError, Port, PortAction, PortStatus, RestoreAccess, RestorePhase,
-    RestoreStatus,
+    self as protocol, CommandError, OperationPhase, OperationStatus, Port, PortAction, PortStatus,
+    RestoreAccess,
 };
 
 use restorekit::PostRestoreAction;
@@ -46,16 +46,14 @@ const BOOTED_UNREACHABLE: &str =
 
 /// Devices can take 45 seconds to reappear after a successful restore.
 const RESTART: Duration = Duration::from_secs(60);
-/// Setup can finish in a fraction of a second. Leave time to read the result.
-const RESULT: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 pub(crate) struct PortSlot {
     pub command: bool,
     pub run: Option<PortWork>,
     restart: Option<Restart>,
-    /// When a successful run can leave the port. A restart can hold it longer.
-    leaves: Option<Instant>,
+    /// A restart may transfer the result to a new attachment generation.
+    generation: u32,
 }
 
 /// Keep identity across a restart until the device returns, a replacement appears or the wait
@@ -71,19 +69,21 @@ struct Restart {
 impl PortSlot {
     pub fn new(run: PortWork) -> Self {
         Self {
+            generation: run.generation,
             run: Some(run),
             ..Self::default()
         }
     }
 
     pub fn reported(&mut self, ecid: u64, generation: u32, after: PostRestoreAction, now: Instant) {
+        self.generation = generation;
         self.restart = (after == PostRestoreAction::Reboot).then_some(Restart {
             ecid,
             until: now + RESTART,
             operation: true,
             generation,
         });
-        self.run.as_ref().expect("a reserved restore").complete();
+        self.run.as_ref().expect("a reserved restore").installed();
     }
 
     pub fn signalled(&mut self, ecid: u64, generation: u32, now: Instant) {
@@ -135,11 +135,8 @@ impl PortSlot {
         now: Instant,
     ) -> bool {
         let mut changed = false;
-        if self.leaves.is_none() && self.run.as_ref().is_some_and(|run| run.succeeded()) {
-            self.leaves = Some(now + RESULT);
-        }
+        let seen = crate::identity::observe(snapshot, port);
         if let Some(Restart { ecid, until, .. }) = self.restart {
-            let seen = crate::identity::observe(snapshot, port);
             let live_ecid = seen.identity(None);
             // Only another identity ends the hold. A restarting Mac can briefly show other USB
             // functions on its connector, such as its Debug USB interface.
@@ -169,16 +166,90 @@ impl PortSlot {
                 port.number()
             );
             self.restart = None;
+            if returned && !replaced {
+                self.generation = status.generation;
+            } else if self.run.as_ref().is_some_and(|run| !run.busy()) {
+                self.run = None;
+            }
             changed = true;
         }
-        // A finished job remains in history. Its result belongs to this attachment only.
-        let detached = !status.occupied() && self.run.as_ref().is_some_and(|run| !run.busy());
-        if detached || self.leaves.is_some_and(|at| now >= at) {
-            self.run = None;
-            self.leaves = None;
-            changed = true;
+        if let Some(run) = &self.run {
+            let id = run.ecid();
+            if run.busy() {
+                if id.is_some() && id == seen.identity(None) && status.occupied() {
+                    self.generation = status.generation;
+                }
+            } else if !status.occupied()
+                || self.generation != status.generation
+                || crate::host::contradicts_target(seen, id)
+                || id.is_some_and(|id| {
+                    status.ecid.is_some_and(|known| id != known)
+                        || snapshot.ecid_elsewhere(port, id)
+                })
+            {
+                self.run = None;
+                changed = true;
+            }
         }
         changed
+    }
+
+    /// The worker supplies installation progress only. The run owns all other phases,
+    /// including the result after optional setup.
+    pub fn feedback(&self, generation: u32, seen: protocol::Observed) -> Option<OperationStatus> {
+        use OperationPhase as Phase;
+        use protocol::StepKind;
+        let run = self.run.as_ref()?;
+        let state = run.snapshot();
+        let ecid = state.device_ecid()?;
+        // An iPad can renegotiate its USB-C attachment before USB returns. Only
+        // the expected restart bridges this gap, never an old result.
+        let restarting = self.restart.is_some_and(|r| r.operation);
+        let waiting = restarting && seen.usb == protocol::Usb::Absent;
+        if !waiting && !same_target(self.generation, generation, seen, ecid) {
+            return None;
+        }
+        if generation != self.generation && !self.restarting() && state.finished() {
+            return None;
+        }
+        let phase = if let Some(prompt) = state.prompt() {
+            if prompt == crate::post_restore::TRUST {
+                Phase::Trust
+            } else {
+                Phase::Unlock
+            }
+        } else if matches!(
+            state.steps.first()?.erase,
+            Some(EraseVerdict::Failed { .. })
+        ) {
+            Phase::EraseFailed
+        } else if restarting {
+            Phase::Restarting
+        } else {
+            state
+                .steps
+                .iter()
+                .find_map(|step| {
+                    Some(match step.state {
+                        StepState::Pending | StepState::Active => match step.kind {
+                            StepKind::Restore | StepKind::Revive => Phase::Preflight,
+                            kind => Phase::Setup(kind),
+                        },
+                        StepState::NotStarted => Phase::NotStarted,
+                        StepState::Failed => Phase::Failed(step.kind),
+                        StepState::OnDevice => Phase::OnDevice(step.kind),
+                        StepState::Unconfirmed => Phase::Unconfirmed(step.kind),
+                        StepState::Skipped | StepState::Complete => return None,
+                    })
+                })
+                .unwrap_or(Phase::Complete)
+        };
+        Some(OperationStatus {
+            ecid,
+            kind: run.kind,
+            phase,
+            progress: if phase == Phase::Complete { 100 } else { 0 },
+        })
     }
 
     pub fn describe(&self, row: &mut PortView) {
@@ -275,21 +346,12 @@ pub(crate) fn spawn(host: Host, hub: Arc<Attendance>, target: Target, ask: Ask, 
         .name(format!("job-{}", port.number()))
         .spawn(move || {
             if let Err(error) = job.run() {
-                let state = crate::post_restore::error_state(&error);
-                if job.run.snapshot().active_restore().is_some() {
-                    job.hub.work.job(port, None);
+                if job.run.snapshot().steps[0].state == StepState::Pending {
                     job.run.stop(StepState::NotStarted, format!("{error:#}"));
                 } else {
-                    job.hub.work.end(
-                        port,
-                        if state == StepState::Unconfirmed {
-                            RestorePhase::Unconfirmed
-                        } else {
-                            RestorePhase::Failed
-                        },
-                    );
                     job.run.fail(&error);
                 }
+                job.hub.work.job(port, None);
             }
         });
     if let Err(error) = spawned {
@@ -318,7 +380,6 @@ struct Job {
 
 impl Job {
     fn run(&mut self) -> Result<()> {
-        self.run.start();
         ensure!(
             self.ask.operation != Operation::Restore || self.ecid.is_some(),
             "Restore requires a confirmed device ECID"
@@ -344,10 +405,12 @@ impl Job {
                 },
                 job.message,
             );
+            self.hub.work.job(self.port, None);
             return Ok(());
         }
         if matches!(job.erase, Some(EraseVerdict::Failed { .. })) {
-            self.run.complete();
+            self.run.installed();
+            self.hub.work.job(self.port, None);
             return Ok(());
         }
         self.hub.work.restore_reported(
@@ -357,6 +420,7 @@ impl Job {
             self.generation,
             self.after(&image.ipsw),
         );
+        self.hub.work.job(self.port, None);
         drop(image);
         if self.run.busy() {
             self.setup_device(&tracker)?;
@@ -596,22 +660,22 @@ impl Job {
 
     fn preparing(&self, ecid: u64, download: Option<Download>) {
         self.report(
-            RestoreStatus {
+            OperationStatus {
+                kind: self.run.kind,
                 ecid,
-                phase: RestorePhase::Preparing,
+                phase: OperationPhase::Preparing,
                 progress: 0,
             },
             download,
         );
     }
 
-    fn report(&self, status: RestoreStatus, download: Option<Download>) {
+    fn report(&self, status: OperationStatus, download: Option<Download>) {
         self.hub.work.job(
             self.port,
             Some(PortJob {
                 generation: self.generation,
                 status,
-                operation: self.ask.operation,
                 download,
             }),
         );
@@ -636,7 +700,6 @@ impl Job {
             {
                 if job.pid.is_none() {
                     log::warn!("{}: retry did not start: {}", self.hub_port(), job.message);
-                    self.hub.work.end(self.port, RestorePhase::Failed);
                     return failure;
                 }
                 job.erase = retry_erase(failure.erase, job.erase);
@@ -647,7 +710,12 @@ impl Job {
             {
                 self.run.erase(erase);
             }
-            if job.pid.is_some() {
+            if job.pid.is_some()
+                && !matches!(
+                    job.state,
+                    RestoreState::Starting | RestoreState::RestoreReported
+                )
+            {
                 self.run
                     .progress(&job.progress, job.estimated_completion_at);
             }
@@ -710,25 +778,26 @@ impl Job {
                 observed,
                 Some(Observation::Moved { .. } | Observation::Replaced { .. })
             );
-            if moved || (job.state.is_terminal() && job.pid.is_none()) {
+            if moved {
                 self.hub.work.job(self.port, None);
-            } else {
-                let phase = if job.state.is_terminal() && erase_failed {
-                    RestorePhase::Failed
-                } else {
-                    phase(job.state)
-                };
-                self.report(
-                    RestoreStatus {
-                        ecid: job.ecid,
-                        phase,
-                        progress: job.progress.percent,
-                    },
-                    None,
-                );
             }
             if job.state.is_terminal() {
                 return job;
+            }
+            if !moved {
+                self.report(
+                    OperationStatus {
+                        kind: self.run.kind,
+                        ecid: job.ecid,
+                        phase: if job.state == RestoreState::Running {
+                            OperationPhase::Running
+                        } else {
+                            OperationPhase::Preparing
+                        },
+                        progress: job.progress.percent.min(99),
+                    },
+                    None,
+                );
             }
             seen = self.host.changes.wait(seen, Some(Instant::now() + LOOK));
         }
@@ -886,8 +955,8 @@ impl ModeEntry {
         // display Unconfirmed while still refusing commands for the running attempt.
         if self.purpose == Purpose::Retry
             && self.requested.is_none()
-            && !state.restore.is_some_and(|job| {
-                job.phase == RestorePhase::Preparing && Some(job.ecid) == self.expected
+            && !state.operation.is_some_and(|job| {
+                job.phase == OperationPhase::Preparing && Some(job.ecid) == self.expected
             })
         {
             return Ok(Next::Wait);
@@ -1041,16 +1110,6 @@ fn stale(error: &anyhow::Error) -> bool {
         error.downcast_ref::<crate::Error>(),
         Some(crate::Error::Command(CommandError::StaleAttachment))
     )
-}
-
-fn phase(state: RestoreState) -> RestorePhase {
-    match state {
-        RestoreState::Starting => RestorePhase::Preparing,
-        RestoreState::Running => RestorePhase::Running,
-        RestoreState::RestoreReported => RestorePhase::Reported,
-        RestoreState::Failed | RestoreState::TransportLost => RestorePhase::Failed,
-        RestoreState::Unconfirmed => RestorePhase::Unconfirmed,
-    }
 }
 
 fn after(operation: Operation, shutdown_macs: bool, product_types: &[String]) -> PostRestoreAction {
@@ -1288,9 +1347,10 @@ mod tests {
             let ecid = 42 + i as u64;
             let state = &mut hub.ports[i];
             state.ecid = Some(ecid);
-            state.restore = Some(RestoreStatus {
+            state.operation = Some(OperationStatus {
+                kind: iasis_protocol::JobKind::Restore,
                 ecid,
-                phase: RestorePhase::Running,
+                phase: OperationPhase::Running,
                 progress: 18,
             });
             let mut device = apple(AppleMode::Restore, 0x12ac, Some(ecid));
@@ -1318,31 +1378,33 @@ mod tests {
             );
             // Older hubs expose the held job as Unconfirmed after five seconds,
             // while still checking commands against Running.
-            state.restore.as_mut().unwrap().phase = RestorePhase::Unconfirmed;
+            state.operation.as_mut().unwrap().phase =
+                OperationPhase::Unconfirmed(iasis_protocol::StepKind::Restore);
             assert!(matches!(
                 entry.observe(8, &hub, &usb, |_| None),
                 Ok(Next::Wait)
             ));
-            let held = hub.ports[i].restore.take().unwrap();
+            let held = hub.ports[i].operation.take().unwrap();
             assert!(matches!(
                 entry.observe(8, &hub, &usb, |_| None),
                 Ok(Next::Wait)
             ));
-            hub.ports[i].restore = Some(RestoreStatus {
+            hub.ports[i].operation = Some(OperationStatus {
+                kind: iasis_protocol::JobKind::Restore,
                 ecid: 99,
-                phase: RestorePhase::Preparing,
+                phase: OperationPhase::Preparing,
                 progress: 0,
             });
             assert!(matches!(
                 entry.observe(8, &hub, &usb, |_| None),
                 Ok(Next::Wait)
             ));
-            hub.ports[i].restore = Some(held);
+            hub.ports[i].operation = Some(held);
         }
         for i in [1, 0] {
             let state = &mut hub.ports[i];
-            let job = state.restore.as_mut().unwrap();
-            job.phase = RestorePhase::Preparing;
+            let job = state.operation.as_mut().unwrap();
+            job.phase = OperationPhase::Preparing;
             job.progress = 0;
             assert_eq!(check_device_action(state, command(i)), Ok(()));
             assert!(matches!(
@@ -1376,16 +1438,17 @@ mod tests {
             requested: None,
         };
         // On reconnect the hub can still be protecting the previous attempt.
-        status.ports[0].restore = Some(RestoreStatus {
+        status.ports[0].operation = Some(OperationStatus {
+            kind: iasis_protocol::JobKind::Restore,
             ecid: 42,
-            phase: RestorePhase::Running,
+            phase: OperationPhase::Running,
             progress: 18,
         });
         assert!(matches!(
             entry.observe(8, &status, &usb, |_| None),
             Ok(Next::Wait)
         ));
-        status.ports[0].restore.as_mut().unwrap().phase = RestorePhase::Preparing;
+        status.ports[0].operation.as_mut().unwrap().phase = OperationPhase::Preparing;
         assert!(matches!(
             entry.observe(8, &status, &usb, |_| None),
             Ok(Next::Ready(_))

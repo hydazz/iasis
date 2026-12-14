@@ -4,7 +4,7 @@ Host tools read hub status and control the target ports through the RP2354's USB
 
 ## Open a Hub
 
-The management device uses the development IDs `1209:0001`. Its USB serial number is the RP2354 chip ID. Send vendor control transfers on endpoint 0 with recipient `Interface`, `wIndex = 0` and `wValue = VERSION`. Requests with a payload use a single postcard message of up to 1472 bytes, except for the log format below.
+The management device uses the development IDs `1209:0001`. Its USB serial number is the RP2354 chip ID. Send vendor control transfers on endpoint 0 with recipient `Interface`, `wIndex = 0` and `wValue = VERSION`. Requests with a payload use a single postcard message of up to 1536 bytes, except for the log format below.
 
 | Request                                         | Direction | Payload       |
 | ----------------------------------------------- | --------- | ------------- |
@@ -83,16 +83,11 @@ The port retains its last known target ECID across USB mode changes and host dis
 
 After DFU or reboot, `request` records what the hub sent and when. Confirmed DFU clears it. A reboot clears after 15 seconds. After 15 seconds a DFU request clears when the host sees another mode or the settled attachment changes. A sustained unplug, port fault, disable or running restore also clears the request.
 
-Report the target ECID, restore phase and overall percentage. Reserve 100 for completion. Include `fetch` only while a `Preparing` job waits for its image.
+Report `operation` with the target ECID, job kind and phase. Report installation progress below 100, and include `fetch` only while a `Preparing` job waits for its image. Reserve 100 and `Complete` for the whole job, including requested setup.
 
-| Phase       | Port Behaviour                                                                                                                   |
-| ----------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `Preparing` | The host gets the image and puts the target into DFU or recovery. The port accepts DFU and reboot commands. The button skips it. |
-| `Running`   | The restore worker has started. The port keeps its supply path and returns `Busy` for DFU and reboot.                            |
+Only two phases require power protection. `Preparing` keeps the host feed while the agent gets the image and enters DFU or recovery. `Running` also protects the contract and blocks DFU and reboot. Preflight, Trust, unlock, restart, setup and results impose no power reservation. The button skips active jobs.
 
-Report the job across target restarts, success until the target returns, and failure until it leaves. The hub keeps a reported success after the host omits the job while the same target remains on the port. A new DFU, reboot or restore operation clears it.
-
-A matching port entry with an empty `restore` clears a preparing or running job. If the entry is missing or the session ends, the hub keeps the last phase and protects the port's supply while power is available. In that case `observed` is `None` and progress is stale. Continue reporting the job with `Usb::Absent` while the target restarts.
+Keep reporting across expected restarts, using `Usb::Absent` while the target is off USB. Keep the result on the same attachment until a new job replaces it or the device leaves. A matching entry with an empty `operation` clears the hub's copy. If the entry is missing or the session ends, the hub keeps the last phase and its power requirements. An absent `observed` means progress is stale.
 
 ## Confirm a Button Restore
 

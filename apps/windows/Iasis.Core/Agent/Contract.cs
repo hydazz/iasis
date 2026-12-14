@@ -426,7 +426,7 @@ public enum JobKind { Restore, Revive, AdvanceSetup }
 public enum Outcome { Succeeded, Partial, Failed, Unconfirmed }
 
 [JsonConverter(typeof(SnakeCaseEnum<StepKind>))]
-public enum StepKind { Restore, Revive, SetRegion, Activate, RequestEnrollment }
+public enum StepKind { Restore, Revive, CheckSetup, SetRegion, Activate, RequestEnrollment }
 
 [JsonConverter(typeof(SnakeCaseEnum<StepState>))]
 public enum StepState { Pending, NotStarted, Active, Complete, Failed, Unconfirmed, OnDevice, Skipped }

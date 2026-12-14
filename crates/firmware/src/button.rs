@@ -220,7 +220,7 @@ impl Button {
         {
             self.restore = RestorePrompt::Closed;
             self.press = Press::Consumed;
-            self.tell("Erase confirmed", now);
+            self.tell("Restore requested", now);
             return Some(Event::Confirmed(selection));
         }
         if !matches!(self.restore, RestorePrompt::Closed) || fault {
@@ -334,7 +334,7 @@ impl Button {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iasis_protocol::{DebugActions, HostSession, PortState, RestorePhase, RestoreStatus};
+    use iasis_protocol::{DebugActions, HostSession, OperationPhase, OperationStatus, PortState};
 
     const DFU_PORT: DebugActions =
         DebugActions::Listed([0x4606, 0x0606, 0x0106, 0x0105, 0, 0, 0, 0, 0, 0, 0, 0]);
@@ -575,14 +575,15 @@ mod tests {
     fn the_first_hold_opens_actions_taps_advance_and_a_fresh_hold_runs_one() {
         let mut r = Rig::new(0b11111);
         for (i, phase) in [
-            RestorePhase::Preparing,
-            RestorePhase::Running,
-            RestorePhase::Preparing,
+            OperationPhase::Preparing,
+            OperationPhase::Running,
+            OperationPhase::Preparing,
         ]
         .into_iter()
         .enumerate()
         {
-            r.status.ports[i].restore = Some(RestoreStatus {
+            r.status.ports[i].operation = Some(OperationStatus {
+                kind: iasis_protocol::JobKind::Restore,
                 ecid: 1,
                 phase,
                 progress: 1,
