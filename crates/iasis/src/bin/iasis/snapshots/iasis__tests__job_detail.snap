@@ -4,7 +4,7 @@ expression: "jobs::detail(&state, &state.jobs[0], &screen(100))"
 ---
 Job 1  Restore
   Device    iPad (10th generation)
-  Status    Restored · Set region failed
+  Status    Restored · Region failed
   Port      Bench A · Port 2
   Serial    TESTDEVICE23
   ECID      00100000a5150007
@@ -13,6 +13,7 @@ Job 1  Restore
   Steps
     Restore             Done
                         Erase confirmed
+    Check setup         Done
     Set region          Failed
                         The device does not support the requested region
                         en-AU, en_AU

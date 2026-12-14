@@ -77,7 +77,7 @@ impl Port<'_> {
             return false;
         }
         let port = self.shared.snapshot();
-        if port.restore.is_some()
+        if port.operating()
             || !port.request.is_some_and(|request| {
                 request.action == PortAction::Reboot && request.pending(now_ms())
             })

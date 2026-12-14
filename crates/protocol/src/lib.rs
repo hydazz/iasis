@@ -25,7 +25,7 @@ pub const VERSION: u16 = {
     ])
 };
 type Messages = (Status, HostReport, HostControl, PortCommand, Setting);
-pub const MAX_PACKET: usize = 1472;
+pub const MAX_PACKET: usize = 1536;
 pub const INTERFACE: u8 = 0;
 pub const GET_INFO: u8 = 1;
 pub const GET_STATUS: u8 = 2;
@@ -250,7 +250,7 @@ pub struct PortStatus {
     pub command_generation: u32,
     pub command_result: CommandResult,
     pub supply: Supply,
-    pub restore: Option<RestoreStatus>,
+    pub operation: Option<OperationStatus>,
     pub pd_source_pdos: [u32; 4],
     pub pd_request: Option<u32>,
     /// Brick capacity committed to this port, including the stage and output path loss.
@@ -437,7 +437,7 @@ impl PortStatus {
             return light(Hue::Off, false);
         }
         if self.operating() {
-            return light(Hue::Purple, self.live_restore());
+            return light(Hue::Purple, self.live_operation());
         }
         if self.state == PortState::WaitingPower {
             return Light {
@@ -516,20 +516,19 @@ impl PortStatus {
 
     /// The last reported job still owns the port, including while the host is away.
     pub fn operating(&self) -> bool {
-        self.restore
-            .is_some_and(|job| matches!(job.phase, RestorePhase::Preparing | RestorePhase::Running))
+        self.operation.is_some_and(|job| job.phase.active())
     }
 
     /// A current report includes an observation even while USB is absent during a reboot.
     /// The target's USB mode alone cannot tell us whether a restore is running.
-    pub fn live_restore(&self) -> bool {
+    pub fn live_operation(&self) -> bool {
         self.observed.is_some() && self.operating()
     }
 
     /// During a restore, the port keeps its supply path and refuses DFU and reboot.
     pub fn restoring(&self) -> bool {
-        self.restore
-            .is_some_and(|job| job.phase == RestorePhase::Running)
+        self.operation
+            .is_some_and(|job| job.phase == OperationPhase::Running)
     }
 
     pub fn latch_fault(&mut self, error: PortError, sample: FaultSample) {
@@ -594,7 +593,7 @@ pub struct PortReport {
     pub generation: u32,
     pub observed: Observed,
     pub restore_access: RestoreAccess,
-    pub restore: Option<RestoreStatus>,
+    pub operation: Option<OperationStatus>,
     /// Percent of this target's restore image fetched so far.
     pub fetch: Option<u8>,
 }
@@ -612,23 +611,69 @@ pub enum HostControl {
     End(u32),
 }
 
+/// What a job was asked to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Schema)]
+#[serde(rename_all = "snake_case")]
+pub enum JobKind {
+    Restore,
+    Revive,
+    AdvanceSetup,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Schema)]
+#[serde(rename_all = "snake_case")]
+pub enum StepKind {
+    Restore,
+    Revive,
+    CheckSetup,
+    SetRegion,
+    Activate,
+    RequestEnrollment,
+}
+
+impl StepKind {
+    /// The steps of Advance Setup. Enrollment is optional.
+    pub const SETUP: [Self; 3] = [Self::SetRegion, Self::Activate, Self::RequestEnrollment];
+}
+
+/// Only installation preparation and execution need power protection.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub enum RestorePhase {
-    /// The host can still send DFU and reboot while it prepares the target and image.
+pub enum OperationPhase {
+    Preflight,
     Preparing,
-    /// A restore worker owns the target.
     Running,
-    Reported,
-    /// Job updates stopped before a terminal result.
-    Unconfirmed,
-    Failed,
+    Restarting,
+    Setup(StepKind),
+    Trust,
+    Unlock,
+    Complete,
+    EraseFailed,
+    NotStarted,
+    Failed(StepKind),
+    Unconfirmed(StepKind),
+    OnDevice(StepKind),
+}
+
+impl OperationPhase {
+    pub fn active(self) -> bool {
+        !matches!(
+            self,
+            Self::Complete
+                | Self::NotStarted
+                | Self::EraseFailed
+                | Self::Failed(_)
+                | Self::Unconfirmed(_)
+                | Self::OnDevice(_)
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct RestoreStatus {
+pub struct OperationStatus {
     pub ecid: u64,
-    pub phase: RestorePhase,
-    /// Overall job progress. Only a reported completion reaches 100.
+    pub kind: JobKind,
+    pub phase: OperationPhase,
+    /// Installation percentage. Only a completed operation reports 100.
     pub progress: u8,
 }
 
@@ -1179,9 +1224,10 @@ mod tests {
                 debug_actions: DebugActions::Listed([u16::MAX; MAX_ACTIONS]),
                 debug_usb_mapped: Some(true),
                 link: Some(Link::Usb3),
-                restore: Some(RestoreStatus {
+                operation: Some(OperationStatus {
+                    kind: JobKind::Restore,
                     ecid: u64::MAX,
-                    phase: RestorePhase::Failed,
+                    phase: OperationPhase::Failed(StepKind::Restore),
                     progress: 100,
                 }),
                 restore_access: RestoreAccess::InDfu,
@@ -1263,9 +1309,10 @@ mod tests {
                     usb: Usb::Apple(AppleMode::KisDfu),
                     ecid: Some(u64::MAX),
                 },
-                restore: Some(RestoreStatus {
+                operation: Some(OperationStatus {
+                    kind: JobKind::Restore,
                     ecid: u64::MAX,
-                    phase: RestorePhase::Running,
+                    phase: OperationPhase::Running,
                     progress: 100,
                 }),
                 fetch: Some(100),
@@ -1335,18 +1382,19 @@ mod tests {
         assert!(status.ports[2].offers(PortAction::UnmapDebugUsb));
         assert!(!status.ports[1].offers(PortAction::MapDebugUsb));
         let job = |phase| {
-            Some(RestoreStatus {
+            Some(OperationStatus {
+                kind: JobKind::Restore,
                 ecid: 42,
                 phase,
                 progress: 0,
             })
         };
-        status.ports[4].restore = job(RestorePhase::Preparing);
+        status.ports[4].operation = job(OperationPhase::Preparing);
         assert_eq!(status.ready_mask(), 0b11111);
         assert_eq!(status.restore_mask(), 0b00001);
-        status.ports[4].restore = job(RestorePhase::Running);
+        status.ports[4].operation = job(OperationPhase::Running);
         assert_eq!(status.ready_mask(), 0b01111);
-        status.ports[4].restore = None;
+        status.ports[4].operation = None;
         status.ports[0].pd_transition = true;
         assert_eq!(status.restore_targets(), 0b10001);
         assert_eq!(status.restore_mask(), 0b10000);

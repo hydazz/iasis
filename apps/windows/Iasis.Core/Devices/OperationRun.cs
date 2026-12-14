@@ -6,7 +6,21 @@ public static class OperationRuns
 {
     /// The step under way, such as "Restoring 43%".
     public static string Working(this StepKind kind, int? percent) =>
-        percent is { } value ? $"{kind.ActiveTitle()} {value}%" : kind.ActiveTitle();
+        percent is { } value ? $"{kind.ActiveTitle()} {value}%" :
+        kind is StepKind.Restore or StepKind.Revive ? $"Preparing {kind.Title()}" : kind.ActiveTitle();
+
+    public static bool NoChanges(this OperationRun run) =>
+        run.Steps.Any(step => step.Kind == StepKind.SetRegion)
+        && run.Steps.All(step => step.Kind == StepKind.CheckSetup || step.State == StepState.Skipped);
+
+    private static string Subject(this StepKind kind) => kind switch
+    {
+        StepKind.CheckSetup => "Setup",
+        StepKind.SetRegion => "Region",
+        StepKind.Activate => "Activation",
+        StepKind.RequestEnrollment => "Enrollment Request",
+        _ => kind.Title(),
+    };
 
     public static string? Detail(this OperationStep step)
     {
@@ -27,9 +41,9 @@ public static class OperationRuns
         StepState.Active => step.Kind.ActiveTitle(),
         StepState.Complete => step.Kind.CompletedTitle(),
         StepState.OnDevice => "Continue on Device",
-        StepState.NotStarted => $"{step.Kind.Title()} Did Not Start",
-        StepState.Failed => $"{step.Kind.Title()} Failed",
-        StepState.Unconfirmed => $"{step.Kind.Title()} Unconfirmed",
+        StepState.NotStarted => $"{step.Kind.Subject()} Did Not Start",
+        StepState.Failed => $"{step.Kind.Subject()} Failed",
+        StepState.Unconfirmed => $"{step.Kind.Subject()} Unconfirmed",
         _ => $"{step.Kind.Title()} Skipped",
     };
 
@@ -42,6 +56,7 @@ public static class OperationRuns
     {
         StepKind.Restore => "Restore",
         StepKind.Revive => "Revive",
+        StepKind.CheckSetup => "Check Setup",
         StepKind.SetRegion => "Set Region",
         StepKind.Activate => "Activate",
         _ => "Request Enrollment",
@@ -51,6 +66,7 @@ public static class OperationRuns
     {
         StepKind.Restore => "Restoring",
         StepKind.Revive => "Reviving",
+        StepKind.CheckSetup => "Checking Setup",
         StepKind.SetRegion => "Setting Language and Region",
         StepKind.Activate => "Activating",
         _ => "Requesting Enrollment",
@@ -60,6 +76,7 @@ public static class OperationRuns
     {
         StepKind.Restore => "Restore Complete",
         StepKind.Revive => "Revive Complete",
+        StepKind.CheckSetup => "Setup Checked",
         StepKind.SetRegion => "Language and Region Set",
         StepKind.Activate => "Activated",
         _ => "Enrollment Requested",
@@ -108,7 +125,7 @@ public sealed class ActiveRestores
         var finishes = devices
             .Select(device => device.Port.Status)
             .OfType<PortStatus.Working>()
-            .Where(working => working.Step is StepKind.Restore or StepKind.Revive)
+            .Where(working => working.Percent is not null && working.Step is StepKind.Restore or StepKind.Revive)
             .Select(working => working.FinishAt)
             .ToList();
         Count = finishes.Count;

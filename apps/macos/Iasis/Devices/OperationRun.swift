@@ -1,6 +1,14 @@
 import Foundation
 
 extension AgentState.OperationRun {
+    var installed: Bool {
+        steps.first?.kind == .restore && steps.first?.state == .complete
+    }
+
+    var noChanges: Bool {
+        steps.contains { $0.kind == .setRegion } && steps.allSatisfy { $0.kind == .checkSetup || $0.state == .skipped }
+    }
+
     /// The step a partial run left undone.
     var followUp: String? {
         steps.lazy.compactMap(\.problem).first
@@ -19,13 +27,13 @@ extension AgentState.OperationStep {
         return nil
     }
 
-    /// Such as "Set Region Failed", for a step that stopped short.
+    /// A step that stopped short.
     var problem: String? {
         switch state {
         case .onDevice: "Continue on Device"
-        case .notStarted: "\(kind.title) Did Not Start"
-        case .failed: "\(kind.title) Failed"
-        case .unconfirmed: "\(kind.title) Unconfirmed"
+        case .notStarted: "\(kind.subject) Did Not Start"
+        case .failed: "\(kind.subject) Failed"
+        case .unconfirmed: "\(kind.subject) Unconfirmed"
         case .pending, .active, .complete, .skipped: nil
         }
     }
@@ -47,7 +55,7 @@ struct ActiveRestores {
     init(devices: [Device]) {
         var finishes: [Date?] = []
         for device in devices {
-            if case let .working(step, _, finishAt) = device.port.status, step == .restore || step == .revive {
+            if case let .working(step, .some, finishAt) = device.port.status, step == .restore || step == .revive {
                 finishes.append(finishAt)
             }
         }
@@ -104,21 +112,34 @@ extension AgentState.StepKind {
         switch self {
         case .restore: "Restore"
         case .revive: "Revive"
+        case .checkSetup: "Check Setup"
         case .setRegion: "Set Region"
         case .activate: "Activate"
         case .requestEnrollment: "Request Enrollment"
         }
     }
 
+    var subject: String {
+        switch self {
+        case .checkSetup: "Setup"
+        case .setRegion: "Region"
+        case .activate: "Activation"
+        case .requestEnrollment: "Enrollment Request"
+        default: title
+        }
+    }
+
     /// A step under way, such as `Restoring 43%`.
     func working(percent: Int?) -> String {
-        percent.map { "\(activeTitle) \($0)%" } ?? activeTitle
+        if let percent { return "\(activeTitle) \(percent)%" }
+        return self == .restore || self == .revive ? "Preparing \(title)" : activeTitle
     }
 
     var activeTitle: String {
         switch self {
         case .restore: "Restoring"
         case .revive: "Reviving"
+        case .checkSetup: "Checking Setup"
         case .setRegion: "Setting Language and Region"
         case .activate: "Activating"
         case .requestEnrollment: "Requesting Enrollment"

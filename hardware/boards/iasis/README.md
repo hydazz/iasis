@@ -22,16 +22,18 @@ Restore may restart a device into DFU or recovery during identification. When th
 
 At rest, the status light is green when the host agent is connected and white when the hub is on its own. Red means a charging input or controller bus fault. It can flash red briefly as the power supply disconnects.
 
-| Port Light     | Meaning                                                      |
-| -------------- | ------------------------------------------------------------ |
-| Off            | Empty or switched off                                        |
-| White          | Device connected                                             |
-| Green          | Device supports a hub action                                 |
-| Pulsing White  | DFU or reboot requested                                      |
-| Amber          | Waiting for power                                            |
-| Purple         | Waiting for a restore update from the host. Leave connected. |
-| Pulsing Purple | Restore in progress, including preparation. Leave connected. |
-| Red            | Port fault                                                   |
+| Port Light     | Meaning                                            |
+| -------------- | -------------------------------------------------- |
+| Off            | Empty or switched off                              |
+| White          | Device connected                                   |
+| Green          | Device supports a hub action                       |
+| Pulsing White  | DFU or reboot requested                            |
+| Amber          | Waiting for power                                  |
+| Purple         | Waiting for the host to report. Leave connected.   |
+| Pulsing Purple | Job in progress, including setup. Leave connected. |
+| Red            | Port fault                                         |
+
+A port can flash green or red at the end of a job, then returns to showing readiness. Check the app or `iasis status` for the result on a hub without a screen.
 
 Some cables keep the light white after you unplug the device. Check `iasis port show` for what the host sees. Set all 6 lights with `iasis hub brightness 35` (10–100%, default 50%). The hub remembers the setting.
 
@@ -39,17 +41,20 @@ Some cables keep the light white after you unplug the device. Check `iasis port 
 
 <img src="../../../crates/firmware/screen.svg" alt="Annotated hub screen" width="560">
 
-Tap to select a port and read its restore progress, or the voltage, current and watts agreed with the device on a charging supply. With **All** selected, a time estimate appears when the host can predict when the last device will finish.
+Tap to select a port and read its current step, instruction or result. When there is no job, a charging port shows the agreed voltage, current and power. With **All** selected, the time estimate covers active installations.
 
-| Port Label     | Meaning                                             |
-| -------------- | --------------------------------------------------- |
-| `--`, `OFF`    | Empty or switched off                               |
-| `CONN`, `RDY`  | Connected or ready for a hub action                 |
-| `BUSY`, `WAIT` | Action requested or waiting for power               |
-| `DFU`, `REC`   | DFU or recovery confirmed by the host               |
-| `REST`, `DONE` | Preparing or running a restore, or restore complete |
-| `HOLD`         | Waiting for a restore update from the host          |
-| `FAIL`         | Port fault or restore issue. Check the host.        |
+| Port Label     | Meaning                                                        |
+| -------------- | -------------------------------------------------------------- |
+| `--`, `OFF`    | Empty or switched off                                          |
+| `CONN`, `RDY`  | Connected or ready for a hub action                            |
+| `BUSY`, `WAIT` | Action requested or waiting for power                          |
+| `DFU`, `REC`   | DFU or recovery confirmed by the host                          |
+| `REST`, `SET`  | Restore or revive in progress, or checking and advancing setup |
+| `USER`         | Unlock, tap Trust or continue on the device                    |
+| `HOLD`         | Waiting for an update from the host                            |
+| `DONE`         | Job complete, including requested setup                        |
+| `UNKN`         | Job ended without confirmation                                 |
+| `FAIL`         | Port fault or failed job. Select the port for details.         |
 
 ## Power
 
