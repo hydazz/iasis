@@ -90,11 +90,9 @@ impl Device {
     /// The one note after the device's name: what needs attention, a finished job's result or
     /// the Apple mode.
     pub fn note(&self) -> Option<Note> {
-        if let Some(attention) = self.attention() {
-            return Some(attention);
-        }
         match self.port.status {
-            PortStatus::Working { .. } => Some(Note::new(&self.activity()?)),
+            PortStatus::Working { .. } => self.run()?.prompt().map(Note::new),
+            PortStatus::WaitingForImage | PortStatus::Restarting | PortStatus::EnteringDfu => None,
             PortStatus::Finished { kind, outcome } => {
                 let run = self.run()?;
                 let title = outcome_title(kind, outcome, run);
@@ -108,7 +106,7 @@ impl Device {
             {
                 self.state().map(Note::new)
             }
-            _ => None,
+            _ => self.attention(),
         }
     }
 
@@ -188,9 +186,13 @@ impl Device {
 
     /// The status in a few words, as the tray menu and the row's mark say it.
     pub fn summary(&self) -> Option<String> {
-        self.note()
-            .map(|note| note.text)
-            .or_else(|| self.activity())
+        match self.port.status {
+            PortStatus::Working { .. } => self.activity(),
+            PortStatus::WaitingForImage | PortStatus::Restarting | PortStatus::EnteringDfu => {
+                self.attention().map(|note| note.text)
+            }
+            _ => self.note().map(|note| note.text),
+        }
     }
 
     pub fn restore_target(&self) -> Target {
@@ -1095,6 +1097,12 @@ mod tests {
             ]
         );
         let list = devices(&state);
+        for device in list
+            .iter()
+            .filter(|d| matches!(d.mark(), Mark::Progress(_)))
+        {
+            assert!(device.note().is_none());
+        }
         assert!(list[2].note().is_some_and(|fault| fault.alert));
         assert_eq!(
             list[19].port.downstream_hub.as_ref(),
@@ -1165,6 +1173,7 @@ mod tests {
         };
         let list = devices(&state);
         assert_eq!(list[0].summary().as_deref(), waiting.run.prompt());
+        assert_eq!(list[0].note().unwrap().text, waiting.run.prompt().unwrap());
         assert!(restore_finishes(&list).is_empty());
 
         let mut failed = state.jobs[4].clone();
