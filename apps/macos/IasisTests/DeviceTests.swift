@@ -382,7 +382,9 @@ struct DeviceTests {
         ])
         #expect(confirmation.title == "Restore 2 devices to factory settings?")
         planned[0].device = "MacBook Air (13-inch, M5)"
-        let one = RestoreConfirmation(planned: [planned[0]])
+        let one = RestoreConfirmation(planned: [planned[0]], skipped: ["Skipped port 5. The device disconnected."])
+        #expect(one.message.contains("Skipped port 5."))
+        #expect(!confirmation.message.contains("Skipped"))
         #expect(one.title == "Restore “MacBook Air” to factory settings?")
         #expect(one.devices(latest: true) == [ConfirmedDevice(ecid: "00100000a5150007", build: nil)])
         #expect(RestoreConfirmation(planned: [planned[1]]).title == "Restore this device to factory settings?")

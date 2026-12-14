@@ -475,6 +475,7 @@ pub struct Choice {
 
 pub struct RestoreConfirmation {
     pub planned: Vec<Planned>,
+    pub skipped: Vec<String>,
 }
 
 impl RestoreConfirmation {
@@ -511,8 +512,13 @@ impl RestoreConfirmation {
         format!("Restore {subject} to factory settings?")
     }
 
-    pub fn message(&self) -> &'static str {
-        "This erases all data and can't be undone."
+    pub fn message(&self) -> String {
+        let mut message = String::from("This erases all data and can't be undone.");
+        if !self.skipped.is_empty() {
+            message.push_str("\n\n");
+            message.push_str(&self.skipped.join("\n"));
+        }
+        message
     }
 
     pub fn choices(&self) -> Vec<Choice> {
@@ -1354,7 +1360,14 @@ mod tests {
         ];
         let confirm = |planned: &[Planned]| RestoreConfirmation {
             planned: planned.to_vec(),
+            skipped: vec![],
         };
+        let mut partial = confirm(&plan);
+        partial
+            .skipped
+            .push("Skipped port 5. The device disconnected.".into());
+        assert!(partial.message().contains("Skipped port 5."));
+        assert_eq!(partial.request(false), confirm(&plan).request(false));
         let latest_flags = |planned: &[Planned]| -> Vec<bool> {
             confirm(planned)
                 .choices()

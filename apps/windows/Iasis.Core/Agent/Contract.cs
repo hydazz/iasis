@@ -289,6 +289,8 @@ public sealed class RestoreSettings
 
 public sealed record SetupOptions(string Language, string Locale, bool Enroll);
 
+public sealed record RestorePlan(List<Planned> Devices, List<string> Skipped);
+
 /// Device is the model's catalog name, absent when the catalog doesn't list the model.
 public sealed record Planned(string Ecid, string Hub, int Port, string? Device = null, Offer? Offer = null);
 
@@ -577,7 +579,7 @@ public sealed record CatalogReply(List<CatalogModel> Models) : Reply;
 
 public sealed record ReleasesReply(List<Release> Releases) : Reply;
 
-public sealed record PlanReply(List<Planned> Planned) : Reply;
+public sealed record PlanReply(RestorePlan Plan) : Reply;
 
 public sealed record JobsReply(List<ulong> Ids) : Reply;
 
@@ -609,7 +611,7 @@ public sealed class ReplyConverter : JsonConverter<Reply>
             "state" => new StateReply(Read(ref reader, AgentJson.Default.AgentState)),
             "catalog" => new CatalogReply(Read(ref reader, AgentJson.Default.ListCatalogModel)),
             "releases" => new ReleasesReply(Read(ref reader, AgentJson.Default.ListRelease)),
-            "plan" => new PlanReply(Read(ref reader, AgentJson.Default.ListPlanned)),
+            "plan" => new PlanReply(Read(ref reader, AgentJson.Default.RestorePlan)),
             "jobs" => new JobsReply(Read(ref reader, AgentJson.Default.ListUInt64)),
             "supervision" => new SupervisionReply(reader.GetString() ?? ""),
             "diagnostics" => new DiagnosticsReply(Read(ref reader, AgentJson.Default.Diagnostics)),
@@ -652,7 +654,7 @@ public sealed class ReplyConverter : JsonConverter<Reply>
             case PlanReply plan:
                 writer.WriteStartObject();
                 writer.WritePropertyName("plan");
-                JsonSerializer.Serialize(writer, plan.Planned, AgentJson.Default.ListPlanned);
+                JsonSerializer.Serialize(writer, plan.Plan, AgentJson.Default.RestorePlan);
                 break;
             case JobsReply jobs:
                 writer.WriteStartObject();
@@ -691,7 +693,7 @@ public sealed class ReplyConverter : JsonConverter<Reply>
 [JsonSerializable(typeof(List<Reply>))]
 [JsonSerializable(typeof(List<CatalogModel>))]
 [JsonSerializable(typeof(List<Release>))]
-[JsonSerializable(typeof(List<Planned>))]
+[JsonSerializable(typeof(RestorePlan))]
 [JsonSerializable(typeof(List<ulong>))]
 [JsonSerializable(typeof(Diagnostics))]
 public sealed partial class AgentJson : JsonSerializerContext;

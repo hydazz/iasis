@@ -427,20 +427,22 @@ public class DeviceTests
             new("00100000a5150007", hub, 2, Offer: new Offer(newest, newest)),
             new("00020000a5150009", hub, 4, Offer: new Offer(newest)),
         ];
-        var confirmation = new RestoreConfirmation(planned);
+        var confirmation = new RestoreConfirmation(planned, []);
         Assert.Equal([false], confirmation.Choices.Select(choice => choice.Latest));
 
         planned[0] = planned[0] with { Offer = new Offer(newest, older, Newer: true) };
-        confirmation = new RestoreConfirmation(planned);
+        confirmation = new RestoreConfirmation(planned, []);
         Assert.Equal([true, false], confirmation.Choices.Select(choice => choice.Latest));
 
         planned[0] = planned[0] with { Offer = new Offer(Problem: "no route") };
-        confirmation = new RestoreConfirmation(planned);
+        confirmation = new RestoreConfirmation(planned, []);
         Assert.Equal([false], confirmation.Choices.Select(choice => choice.Latest));
         Assert.Equal([new Confirmed("00100000a5150007"), new Confirmed("00020000a5150009", "26B131")], confirmation.Devices(false));
         Assert.Equal("Restore 2 devices to factory settings?", confirmation.Title);
-        Assert.Equal("Restore this device to factory settings?", new RestoreConfirmation([planned[1]]).Title);
-        var one = new RestoreConfirmation([planned[0] with { Device = "MacBook Air (13-inch, M5)" }]);
+        Assert.Equal("Restore this device to factory settings?", new RestoreConfirmation([planned[1]], []).Title);
+        var one = new RestoreConfirmation([planned[0] with { Device = "MacBook Air (13-inch, M5)" }], ["Skipped port 5. The device disconnected."]);
+        Assert.Contains("Skipped port 5.", one.Message);
+        Assert.DoesNotContain("Skipped", confirmation.Message);
         Assert.Equal("Restore “MacBook Air” to factory settings?", one.Title);
         Assert.Equal([new Confirmed("00100000a5150007")], one.Devices(true));
     }
