@@ -28,7 +28,7 @@ use crate::{
     Hub,
     history::{self, report::HubNow},
     home::Home,
-    host::{CommandPort, Link, Presented, Work},
+    host::{CommandPort, Link, Work},
     identity::models::Models,
     images::{Choice, Network, Store},
     inventory::Inventory,
@@ -817,14 +817,6 @@ impl Agent {
         let (hub, link) = self.hub(serial)?;
         let _command = self.reserve_command(&hub, port)?;
         let mapping = matches!(action, PortAction::MapDebugUsb | PortAction::UnmapDebugUsb);
-        // A manual Debug USB setting takes precedence for the rest of this attachment.
-        if mapping && let Some(status) = link.status() {
-            link.presenting(
-                port,
-                status.ports[port.index()].generation,
-                Presented::Settled,
-            );
-        }
         let result = link.command(port, action)?;
         ensure!(
             result != CommandResult::Unconfirmed,
@@ -1567,8 +1559,8 @@ impl Agent {
         result
     }
 
-    /// Try Debug USB once per attachment on devices that may rely on it for identification, and
-    /// turn it off again where nothing answers through it.
+    /// Map Debug USB once per eligible attachment. A sleeping Neo and a locked M3 can both
+    /// show only Debug USB. The Neo needs the mapping to identify itself when it wakes.
     fn present(&self) {
         loop {
             let seen = self.changes.count();
@@ -1590,25 +1582,16 @@ impl Agent {
                     let Ok(_command) = self.reserve_command(&hub, port) else {
                         continue;
                     };
-                    link.presenting(port, generation, Presented::Looking);
+                    // A manual command may have run since we checked the port.
+                    if !link.presenting(port, generation) {
+                        continue;
+                    }
                     log::info!(
                         "{}: mapping Debug USB because the target isn't on USB",
                         hub_port(serial, port)
                     );
                     // The command logs its own result.
                     let _ = link.command_for_generation(port, generation, PortAction::MapDebugUsb);
-                }
-                for (port, generation) in link.unanswered() {
-                    let Ok(_command) = self.reserve_command(&hub, port) else {
-                        continue;
-                    };
-                    link.withdrawing(port, generation);
-                    log::info!(
-                        "{}: unmapping Debug USB because nothing answered through it",
-                        hub_port(serial, port)
-                    );
-                    let _ =
-                        link.command_for_generation(port, generation, PortAction::UnmapDebugUsb);
                 }
             }
             self.changes.wait(seen, None);

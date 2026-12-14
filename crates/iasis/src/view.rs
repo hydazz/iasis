@@ -1040,6 +1040,7 @@ pub(crate) mod tests {
     #[test]
     fn debug_usb_alone_waits_for_the_device_after_the_identification_window() {
         use crate::dfu::tests::{apple, snapshot, status};
+        use crate::topology::{Companion, Speed};
         use restorekit::device::KIS_PID;
 
         let sample = |usb: &Snapshot, ecid, ms| {
@@ -1047,9 +1048,11 @@ pub(crate) mod tests {
             let port = &mut status.ports[0];
             port.observed = Some(observe(usb, Port::ALL[0]));
             port.ecid = ecid;
-            let mut list = [0; iasis_protocol::MAX_ACTIONS];
-            list[..2].copy_from_slice(&[0x0803, 0x0606]);
-            port.debug_actions = DebugActions::Listed(list);
+            // A locked M3 and a sleeping Neo report the same actions.
+            port.debug_actions = DebugActions::Listed([
+                0x4606, 0x0606, 0x0206, 0x0306, 0x0106, 0x0105, 0x0303, 0x0803, 0x0809, 0x0103, 0,
+                0,
+            ]);
             let host = Host {
                 store: None,
                 models: &Models::default(),
@@ -1079,6 +1082,29 @@ pub(crate) mod tests {
             assert_eq!(row.link_mbps, Some(480));
         }
         assert_eq!(sample(&usb, Some(42), IDENTIFYING_MS).status, S::Idle);
+
+        // The running Mac can arrive through the tunnel or directly on SuperSpeed.
+        for (model, link) in [("Mac17,5", UsbLink::Usb2), ("Mac15,12", UsbLink::Usb3)] {
+            let mut mac = apple(AppleMode::Booted, 0x1905, Some(42));
+            mac.apple.as_mut().unwrap().model = Some(model.into());
+            mac.serial_number = Some("MAC".into());
+            if link == UsbLink::Usb2 {
+                mac.topology.port_chain.push(1);
+            } else {
+                let Companion::Mapped { topology } = &usb.ports[0].superspeed else {
+                    unreachable!()
+                };
+                mac.topology = topology.clone();
+                mac.speed = Speed::Super;
+            }
+            usb.ports[0].devices.push(mac);
+            let row = sample(&usb, Some(42), 0);
+            assert!(row.debug_usb);
+            assert_eq!((row.status, row.link), (S::Idle, Some(link)));
+            assert_eq!(row.model.as_deref(), Some(model));
+            assert_eq!(row.ecid.as_deref(), Some("000000000000002a"));
+            usb.ports[0].devices.pop();
+        }
 
         usb.ports[0].devices[0] = apple(AppleMode::KisDfu, KIS_PID, Some(42));
         let row = sample(&usb, Some(42), 0);
