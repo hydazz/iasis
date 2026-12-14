@@ -74,6 +74,8 @@ pub enum Request {
     RestoreSettings(RestoreOptions),
     /// Generate an identity when the agent has none.
     CreateSupervision,
+    /// Check permission to import or export before asking for the archive password.
+    CheckSupervisionAccess,
     /// Replace the identity with a password-protected, base64-encoded PKCS #12 archive.
     ImportSupervision {
         pkcs12: String,

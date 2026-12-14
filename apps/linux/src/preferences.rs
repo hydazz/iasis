@@ -128,7 +128,8 @@ impl Preferences {
         let menu = gio::Menu::new();
         let section = gio::Menu::new();
         section.append(Some("Create Identity"), Some("identity.create"));
-        section.append(Some("Export…"), Some("identity.export"));
+        section.append(Some("Export Certificate…"), Some("identity.certificate"));
+        section.append(Some("Back Up Identity…"), Some("identity.backup"));
         section.append(Some("Import…"), Some("identity.import"));
         menu.append_section(None, &section);
         let section = gio::Menu::new();
@@ -274,12 +275,17 @@ impl Preferences {
         });
 
         let identity = &self.identity_actions;
-        let weak = Rc::downgrade(self);
-        add_action(identity, "export", move || {
-            if let Some(this) = weak.upgrade() {
-                glib::spawn_future_local(this.export_identity());
-            }
-        });
+        for (name, export) in [
+            ("certificate", Export::Certificate),
+            ("backup", Export::Identity),
+        ] {
+            let weak = Rc::downgrade(self);
+            add_action(identity, name, move || {
+                if let Some(this) = weak.upgrade() {
+                    glib::spawn_future_local(this.export_identity(export));
+                }
+            });
+        }
         let weak = Rc::downgrade(self);
         add_action(identity, "create", move || {
             if let Some(app) = weak.upgrade().and_then(|this| this.app()) {
@@ -399,7 +405,8 @@ impl Preferences {
                     && supervision.certificate.is_none()
                     && supervision.problem.is_none(),
             ),
-            ("export", supervision.certificate.is_some()),
+            ("certificate", supervision.certificate.is_some()),
+            ("backup", supervision.certificate.is_some()),
             ("import", state.is_some()),
             ("copy-fingerprint", supervision.fingerprint.is_some()),
         ] {
@@ -736,12 +743,14 @@ impl Preferences {
         }
     }
 
-    async fn export_identity(self: Rc<Self>) {
+    async fn supervision_access(&self) -> bool {
+        let Some(app) = self.app() else { return false };
+        app.send(Request::CheckSupervisionAccess).await
+    }
+
+    async fn export_identity(self: Rc<Self>, choice: Export) {
         let supervision = self.supervision.borrow().clone();
         let name = supervision.name.clone().unwrap_or_else(|| "Unnamed".into());
-        let Some(choice) = ask_export(&self.dialog).await else {
-            return;
-        };
         let (file_name, data) = match choice {
             Export::Certificate => {
                 let Some(certificate) = &supervision.certificate else {
@@ -749,7 +758,13 @@ impl Preferences {
                 };
                 (format!("{name}.cer"), glib::base64_decode(certificate))
             }
-            Export::Identity(password) => {
+            Export::Identity => {
+                if !self.supervision_access().await {
+                    return;
+                }
+                let Some(password) = ask_backup_password(&self.dialog).await else {
+                    return;
+                };
                 match agent::ask(Request::ExportSupervision { password }).await {
                     Ok(Reply::Supervision(archive)) => {
                         (format!("{name}.p12"), glib::base64_decode(&archive))
@@ -794,6 +809,9 @@ impl Preferences {
             Some(Err(error)) => return self.alert(&format!("Iasis can't read the file. {error}")),
             None => return,
         };
+        if !self.supervision_access().await {
+            return;
+        }
         let Some(password) = ask_import(&self.dialog).await else {
             return;
         };
@@ -1596,21 +1614,24 @@ fn loading() -> gtk::Widget {
         .upcast()
 }
 
+#[derive(Clone, Copy)]
 enum Export {
     Certificate,
-    Identity(String),
+    Identity,
 }
 
-async fn ask_export(parent: &impl IsA<gtk::Widget>) -> Option<Export> {
-    let dialog = adw::AlertDialog::new(Some("Export Supervision Identity"), None);
-    dialog.add_responses(&[("cancel", "Cancel"), ("export", "Export…")]);
-    dialog.set_response_appearance("export", adw::ResponseAppearance::Suggested);
-    dialog.set_default_response(Some("export"));
+async fn ask_backup_password(parent: &impl IsA<gtk::Widget>) -> Option<String> {
+    let dialog = adw::AlertDialog::new(
+        Some("Back Up Supervision Identity"),
+        Some(
+            "Anyone with this file and its password can pair with devices that trust the certificate.",
+        ),
+    );
+    dialog.add_responses(&[("cancel", "Cancel"), ("backup", "Back Up…")]);
+    dialog.set_response_appearance("backup", adw::ResponseAppearance::Suggested);
+    dialog.set_default_response(Some("backup"));
     dialog.set_close_response("cancel");
-    let certificate = gtk::CheckButton::with_label("Certificate for an enrollment profile (.cer)");
-    let identity = gtk::CheckButton::with_label("Identity backup with private key (.p12)");
-    identity.set_group(Some(&certificate));
-    certificate.set_active(true);
+    dialog.set_response_enabled("backup", false);
     let password = gtk::PasswordEntry::builder()
         .placeholder_text("Password")
         .show_peek_icon(true)
@@ -1620,58 +1641,25 @@ async fn ask_export(parent: &impl IsA<gtk::Widget>) -> Option<Export> {
         .placeholder_text("Confirm Password")
         .activates_default(true)
         .build();
-    let secret = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    secret.append(
-        &gtk::Label::builder()
-            .label("Anyone with this file and its password can pair with devices that trust the certificate.")
-            .wrap(true)
-            .xalign(0.0)
-            .css_classes(["dimmed"])
-            .build(),
-    );
-    secret.append(&password);
-    secret.append(&again);
     let fields = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    fields.append(&certificate);
-    fields.append(&identity);
-    fields.append(&secret);
+    fields.append(&password);
+    fields.append(&again);
     dialog.set_extra_child(Some(&fields));
-    let check = {
-        let (dialog, identity, password, again, secret) = (
-            dialog.clone(),
-            identity.clone(),
-            password.clone(),
-            again.clone(),
-            secret.clone(),
-        );
-        move || {
-            let keyed = identity.is_active();
-            secret.set_visible(keyed);
-            let text = password.text();
-            dialog.set_response_enabled(
-                "export",
-                !keyed || (!text.is_empty() && text == again.text()),
-            );
-        }
-    };
-    check();
-    identity.connect_toggled({
-        let check = check.clone();
-        move |_| check()
-    });
-    password.connect_changed({
-        let check = check.clone();
-        move |_| check()
-    });
-    again.connect_changed(move |_| check());
-    if dialog.choose_future(Some(parent)).await != "export" {
-        return None;
+    for field in [&password, &again] {
+        field.connect_changed(glib::clone!(
+            #[weak]
+            dialog,
+            #[weak]
+            password,
+            #[weak]
+            again,
+            move |_| {
+                let text = password.text();
+                dialog.set_response_enabled("backup", !text.is_empty() && text == again.text());
+            }
+        ));
     }
-    Some(if identity.is_active() {
-        Export::Identity(password.text().to_string())
-    } else {
-        Export::Certificate
-    })
+    (dialog.choose_future(Some(parent)).await == "backup").then(|| password.text().to_string())
 }
 
 async fn ask_import(parent: &impl IsA<gtk::Widget>) -> Option<String> {
