@@ -778,7 +778,7 @@
       },
       {
         "netclass": "MCU_IO",
-        "pattern": "CONFIRM_N"
+        "pattern": "BUTTON_N"
       },
       {
         "netclass": "MCU_IO",
@@ -1294,7 +1294,7 @@
     ],
     [
       "5e902199-627b-4b2e-b6c5-af3bb2ca51e8",
-      "Indicators and confirmation"
+      "Indicators and button"
     ],
     [
       "0ac3c4af-eb8f-4e1d-a467-a9cb8c0e7942",

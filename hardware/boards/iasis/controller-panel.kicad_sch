@@ -3477,7 +3477,7 @@
 			)
 		)
 	)
-	(global_label "CONFIRM_N"
+	(global_label "BUTTON_N"
 		(shape output)
 		(at 302.26 76.2 0)
 		(effects
