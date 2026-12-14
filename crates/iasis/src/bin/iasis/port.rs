@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use iasis::agent::Client;
-use iasis_api::{HubView, PortView, Request, SetupAction, State, Usb};
+use iasis_api::{HubView, PortStatus, PortView, Request, SetupAction, State, Usb};
 
 use crate::{
     cli::{self, PortCommand},
@@ -103,19 +103,32 @@ pub fn show(state: &State, hub: &HubView, port: &PortView, screen: &Screen) -> S
     if !summary.is_empty() && port.mode.map(words::mode) != Some(summary.as_str()) {
         details.add("Status", summary);
     }
+    let instruction = match port.status {
+        PortStatus::WaitingForUsb | PortStatus::WaitingForDevice => {
+            Some("Turn on or unlock the device so it can be identified.")
+        }
+        PortStatus::NotDfuPort => Some("Move the cable to the Mac's DFU port."),
+        PortStatus::Working { .. } => port
+            .run
+            .as_ref()
+            .and_then(|run| run.prompt())
+            .map(|prompt| prompt.instruction()),
+        _ => None,
+    };
+    details.add_some("Action", instruction);
     if let Some(run) = &port.run
         && let Some(reason) = words::reason(run)
     {
         details.add("Reason", reason);
     }
     details.add_some("Job", port.job.map(|id| format!("{id} (iasis jobs {id})")));
-    details.add_some(
-        "Sharing",
-        status::sharing(state, hub, port).map(|sharing| match sharing {
-            Ok(()) => "Sharing this computer's internet connection".to_owned(),
-            Err(problem) => problem.to_owned(),
-        }),
-    );
+    if let Some(shared) = status::sharing(state, hub, port) {
+        let activity = if shared.active { "Active" } else { "Inactive" };
+        details.add(
+            "Internet Sharing",
+            shared.problem.as_deref().unwrap_or(activity),
+        );
+    }
     if let Some(needs) = &port.needs {
         let missing = state.missing.iter().find(|missing| &missing.id == needs);
         details.add(

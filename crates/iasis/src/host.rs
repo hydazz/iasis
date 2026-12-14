@@ -1784,7 +1784,9 @@ mod tests {
     #[test]
     fn one_report_covers_trust_installation_setup_and_a_separate_retry() {
         use OperationPhase as Phase;
-        use iasis_api::{JobKind, Outcome, SetupLanguage, SetupOptions, StepState, Target};
+        use iasis_api::{
+            JobKind, Outcome, PairingPrompt, SetupLanguage, SetupOptions, StepState, Target,
+        };
         let target = Target {
             port: Port::ALL[0],
             generation: 7,
@@ -1825,8 +1827,8 @@ mod tests {
         };
         assert_eq!(feedback(&slots).phase, Phase::Preflight);
         for (message, phase) in [
-            (crate::post_restore::UNLOCK, Phase::Unlock),
-            (crate::post_restore::TRUST, Phase::Trust),
+            (PairingPrompt::Unlock, Phase::Unlock),
+            (PairingPrompt::Trust, Phase::Trust),
         ] {
             run.prompt(Some(message));
             assert_eq!(feedback(&slots).phase, phase);

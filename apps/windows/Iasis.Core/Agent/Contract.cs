@@ -131,6 +131,7 @@ public sealed record Light(Hue Hue, bool Pulse, bool Dim);
 [JsonDerivedType(typeof(PortStatus.NotDfuPort), "not_dfu_port")]
 [JsonDerivedType(typeof(PortStatus.Identifying), "identifying")]
 [JsonDerivedType(typeof(PortStatus.WaitingForUsb), "waiting_for_usb")]
+[JsonDerivedType(typeof(PortStatus.WaitingForDevice), "waiting_for_device")]
 [JsonDerivedType(typeof(PortStatus.Dfu), "dfu")]
 [JsonDerivedType(typeof(PortStatus.Recovery), "recovery")]
 [JsonDerivedType(typeof(PortStatus.Idle), "idle")]
@@ -172,9 +173,11 @@ public abstract record PortStatus
     /// The host is still identifying a new attachment.
     public sealed record Identifying : PortStatus;
 
-    /// An Apple device answers the hub but shows nothing on USB. A Mac may be asleep; an
-    /// iPhone or iPad may need unlocking.
+    /// An unidentified Apple device answers the hub but shows nothing on USB.
     public sealed record WaitingForUsb : PortStatus;
+
+    /// Only Debug USB has appeared and the device hasn't identified itself.
+    public sealed record WaitingForDevice : PortStatus;
 
     /// An idle device in DFU.
     public sealed record Dfu : PortStatus;
@@ -209,7 +212,7 @@ public sealed class OperationStep
     public SystemVersion? System { get; set; }
     public SetupLanguage? Language { get; set; }
     public Progress? Progress { get; set; }
-    public string? Prompt { get; set; }
+    public PairingPrompt? Prompt { get; set; }
     public DateTimeOffset? EstimatedCompletionAt { get; set; }
     public string? Error { get; set; }
 }
@@ -427,6 +430,9 @@ public enum Outcome { Succeeded, Partial, Failed, Unconfirmed }
 
 [JsonConverter(typeof(SnakeCaseEnum<StepKind>))]
 public enum StepKind { Restore, Revive, CheckSetup, SetRegion, Activate, RequestEnrollment }
+
+[JsonConverter(typeof(SnakeCaseEnum<PairingPrompt>))]
+public enum PairingPrompt { Trust, Unlock }
 
 [JsonConverter(typeof(SnakeCaseEnum<StepState>))]
 public enum StepState { Pending, NotStarted, Active, Complete, Failed, Unconfirmed, OnDevice, Skipped }

@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use anyhow::{Result, bail};
 use iasis::agent::Client;
-use iasis_api::{HubView, PortStatus, PortView, Reply, Request, State};
+use iasis_api::{HubView, PortStatus, PortView, Reply, Request, SharingPort, State};
 
 use crate::{
     cli,
@@ -158,11 +158,18 @@ pub fn notices(state: &State, hub: &HubView) -> Vec<String> {
 fn grid(state: &State, hub: &HubView, screen: &Screen) -> Grid {
     let mut grid = Grid::new(["PORT", "DEVICE", "LINK", "POWER", "STATUS"]).flexible(1);
     for port in &hub.ports {
+        let measurement = |value: Option<String>| {
+            if port.enabled && port.occupied {
+                value.unwrap_or_else(|| "—".into())
+            } else {
+                String::new()
+            }
+        };
         grid.row([
             port.number.number().to_string(),
             port.device.clone().unwrap_or_default(),
-            words::link(port),
-            port.power.map(words::power).unwrap_or_default(),
+            measurement(words::link(port)),
+            measurement(port.power.map(words::power)),
             overview_status(state, hub, port, screen),
         ]);
     }
@@ -179,10 +186,11 @@ fn overview_status(state: &State, hub: &HubView, port: &PortView, screen: &Scree
 }
 
 fn sharing_status(state: &State, hub: &HubView, port: &PortView) -> Option<String> {
-    sharing(state, hub, port).map(|result| match result {
-        Ok(()) => "Sharing internet".into(),
-        Err(problem) => format!("Internet sharing: {problem}"),
-    })
+    let shared = sharing(state, hub, port)?;
+    match &shared.problem {
+        Some(problem) => Some(format!("Internet sharing: {problem}")),
+        None => shared.active.then(|| "Sharing internet".into()),
+    }
 }
 
 pub fn status(state: &State, port: &PortView, screen: &Screen) -> String {
@@ -203,22 +211,13 @@ pub fn status(state: &State, port: &PortView, screen: &Screen) -> String {
     words::status(port, screen.now)
 }
 
-/// Whether the port is sharing this computer's internet connection, and what stops it.
-pub fn sharing<'a>(
-    state: &'a State,
-    hub: &HubView,
-    port: &PortView,
-) -> Option<Result<(), &'a str>> {
-    let shared = state
+pub fn sharing<'a>(state: &'a State, hub: &HubView, port: &PortView) -> Option<&'a SharingPort> {
+    state
         .sharing
         .as_ref()?
         .ports
         .iter()
-        .find(|shared| shared.hub == hub.serial && shared.port == port.number)?;
-    match &shared.problem {
-        Some(problem) => Some(Err(problem)),
-        None => shared.active.then_some(Ok(())),
-    }
+        .find(|shared| shared.hub == hub.serial && shared.port == port.number)
 }
 
 /// Pipes report meaningful changes, without an event for every tick of an estimate.

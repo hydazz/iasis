@@ -4,8 +4,8 @@
 use chrono::{DateTime, Utc};
 use iasis_api::{
     Confirmed, DeviceKind, DeviceMode, EraseVerdict, HubView, Image, JobKind, JobRecord, Offer,
-    OperationRun, OperationStep, Outcome, Planned, Port, PortPower, PortStatus, PortView,
-    PowerAgreement, Prerequisite, Progress, Release, Request, RestoreOptions, Selection,
+    OperationRun, OperationStep, Outcome, PairingPrompt, Planned, Port, PortPower, PortStatus,
+    PortView, PowerAgreement, Prerequisite, Progress, Release, Request, RestoreOptions, Selection,
     SetupAction, SetupChoices, SharingPort, Shortage, State, StepKind, StepState, Target, UsbLink,
 };
 
@@ -91,7 +91,13 @@ impl Device {
     /// the Apple mode.
     pub fn note(&self) -> Option<Note> {
         match self.port.status {
-            PortStatus::Working { .. } => self.run()?.prompt().map(Note::new),
+            PortStatus::Working { .. } => {
+                let prompt = self.run()?.prompt()?;
+                Some(Note {
+                    detail: Some(prompt.instruction().into()),
+                    ..Note::new(waiting_title(prompt))
+                })
+            }
             PortStatus::WaitingForImage | PortStatus::Restarting | PortStatus::EnteringDfu => None,
             PortStatus::Finished { kind, outcome } => {
                 let run = self.run()?;
@@ -124,7 +130,7 @@ impl Device {
             PortStatus::WaitingForImage => Note::new("Waiting for Image"),
             PortStatus::Restarting => Note::new("Restarting"),
             PortStatus::EnteringDfu => Note::new("Entering DFU"),
-            PortStatus::DfuUnconfirmed => Note::new("DFU Not Confirmed"),
+            PortStatus::DfuUnconfirmed => Note::new("DFU Unconfirmed"),
             PortStatus::ContinueOnDevice => Note {
                 detail: self.run().and_then(|run| {
                     run.steps
@@ -140,8 +146,18 @@ impl Device {
                 })
             },
             PortStatus::WaitingForPower => Note::new("Waiting for Power"),
-            PortStatus::NotDfuPort => Note::new("Not the DFU Port"),
-            PortStatus::WaitingForUsb => Note::new("Unlock to Identify"),
+            PortStatus::NotDfuPort => Note {
+                detail: Some("Move the cable to the Mac's DFU port.".into()),
+                ..Note::new("Not the DFU Port")
+            },
+            PortStatus::WaitingForUsb | PortStatus::WaitingForDevice => Note {
+                detail: Some("Turn on or unlock the device so it can be identified.".into()),
+                ..Note::new(if self.port.status == PortStatus::WaitingForUsb {
+                    "Waiting for USB"
+                } else {
+                    "Waiting for Device"
+                })
+            },
             PortStatus::Empty
             | PortStatus::Identifying
             | PortStatus::Working { .. }
@@ -154,6 +170,9 @@ impl Device {
 
     pub fn mark(&self) -> Mark {
         match self.port.status {
+            PortStatus::Working { .. } if self.run().and_then(OperationRun::prompt).is_some() => {
+                Mark::None
+            }
             PortStatus::Working { percent, .. } => {
                 Mark::Progress(percent.map(|percent| f64::from(percent) / 100.0))
             }
@@ -175,11 +194,9 @@ impl Device {
     /// The step under way, such as `Restoring 43%`.
     pub fn activity(&self) -> Option<String> {
         match self.port.status {
-            PortStatus::Working { step, percent, .. } => Some(
-                self.run()
-                    .and_then(OperationRun::prompt)
-                    .map_or_else(|| working_title(step, percent), str::to_owned),
-            ),
+            PortStatus::Working { step, percent, .. } if self.mark() != Mark::None => {
+                Some(working_title(step, percent))
+            }
             _ => None,
         }
     }
@@ -187,7 +204,9 @@ impl Device {
     /// The status in a few words, as the tray menu and the row's mark say it.
     pub fn summary(&self) -> Option<String> {
         match self.port.status {
-            PortStatus::Working { .. } => self.activity(),
+            PortStatus::Working { .. } => self
+                .activity()
+                .or_else(|| self.note().map(|note| note.text)),
             PortStatus::WaitingForImage | PortStatus::Restarting | PortStatus::EnteringDfu => {
                 self.attention().map(|note| note.text)
             }
@@ -569,15 +588,15 @@ pub fn whole_watts(milliwatts: u32) -> u32 {
 }
 
 /// The port's USB connection, such as `USB 3 (10 Gb/s) · Debug USB`.
-pub fn usb_title(port: &PortView) -> String {
+pub fn usb_title(port: &PortView) -> Option<String> {
     let Some(link) = port.link else {
-        return if port.debug_usb { "Debug USB" } else { "None" }.into();
+        return port.debug_usb.then(|| "Debug USB".into());
     };
     let mut title = link_title(link, port.link_mbps);
     if port.debug_usb {
         title.push_str(" · Debug USB");
     }
-    title
+    Some(title)
 }
 
 /// Such as "USB 3 (10 Gb/s)".
@@ -792,13 +811,20 @@ pub fn follow_up(outcome: Outcome, run: &OperationRun) -> Option<String> {
     }
 }
 
+fn waiting_title(prompt: PairingPrompt) -> &'static str {
+    match prompt {
+        PairingPrompt::Trust => "Waiting for Trust",
+        PairingPrompt::Unlock => "Waiting for Unlock",
+    }
+}
+
 /// A job's result, or its step under way.
 pub fn job_result(job: &JobRecord) -> String {
     if let Some(outcome) = job.outcome {
         return outcome_title(job.kind, outcome, &job.run);
     }
     if let Some(prompt) = job.run.prompt() {
-        return prompt.to_owned();
+        return waiting_title(prompt).to_owned();
     }
     job.run
         .steps
@@ -1076,17 +1102,17 @@ mod tests {
                 (text("Restoring 42%"), Mark::Progress(Some(0.42))),
                 (None, Mark::None),
                 (text("Overcurrent"), Mark::None),
-                (text("Unlock to Identify"), Mark::None),
+                (text("Waiting for USB"), Mark::None),
                 (text("Overcurrent"), Mark::None),
                 (text("Waiting for Image"), Mark::Progress(None)),
                 (text("Restarting"), Mark::Progress(None)),
                 (text("Entering DFU"), Mark::Progress(None)),
-                (text("DFU Not Confirmed"), Mark::None),
+                (text("DFU Unconfirmed"), Mark::None),
                 (text("Restored · Continue on Device"), Mark::None),
                 (None, Mark::None),
                 (text("Waiting for Power"), Mark::None),
                 (text("Not the DFU Port"), Mark::None),
-                (None, Mark::None),
+                (text("Waiting for Device"), Mark::None),
                 (text("Recovery"), Mark::None),
                 // A booted device has nothing to say.
                 (None, Mark::None),
@@ -1114,12 +1140,22 @@ mod tests {
             Some("Choose a Wi-Fi network on the device")
         );
         let names: Vec<String> = [4, 10, 13].map(|index| list[index].name()).into();
-        assert_eq!(names, ["Off", "Empty", "Identifying…"]);
-        // A device on Debug USB alone is unknown until the agent identifies it.
+        assert_eq!(names, ["Off", "Empty", "Apple Device"]);
+        assert_eq!(usb_title(&list[3].port), None);
+        assert_eq!(
+            usb_title(&list[13].port).as_deref(),
+            Some("USB 2 (480 Mb/s) · Debug USB")
+        );
+        let instruction = list[13].attention().unwrap().detail;
+        assert!(instruction.is_some());
+        assert_eq!(instruction, list[3].attention().unwrap().detail);
         let icons = [4, 10, 13].map(|index| list[index].kind());
         assert_eq!(icons, [None, None, Some(UNKNOWN_ICON)]);
         assert_eq!(list[13].state(), None);
-        assert_eq!(usb_title(&list[16].port), "USB 2 (480 Mb/s) · Debug USB");
+        assert_eq!(
+            usb_title(&list[16].port).as_deref(),
+            Some("USB 2 (480 Mb/s) · Debug USB")
+        );
         // Another hub on a port shows as itself.
         assert_eq!(
             (list[19].name(), list[19].kind()),
@@ -1128,7 +1164,7 @@ mod tests {
 
         // Any device that answers the hub but not USB needs attention, whatever its kind.
         state.hubs[0].ports[3].kind = Some(DeviceKind::MacBook);
-        assert_eq!(devices(&state)[3].summary(), text("Unlock to Identify"));
+        assert_eq!(devices(&state)[3].summary(), text("Waiting for USB"));
         state.hubs[3].ports[1].mode = Some(DeviceMode::PortDfu);
         assert_eq!(devices(&state)[16].summary(), text("Port DFU"));
     }
@@ -1163,18 +1199,34 @@ mod tests {
         let mut waiting = state.jobs[2].clone();
         waiting.run.steps[0].state = StepState::Pending;
         waiting.run.steps[0].progress = None;
-        waiting.run.steps[0].prompt = Some("Tap Trust on the device.".into());
-        assert_eq!(job_result(&waiting), waiting.run.prompt().unwrap());
-        state.hubs[0].ports[0].run = Some(waiting.run.clone());
         state.hubs[0].ports[0].status = PortStatus::Working {
             step: StepKind::Restore,
             percent: None,
             finish_at: None,
         };
-        let list = devices(&state);
-        assert_eq!(list[0].summary().as_deref(), waiting.run.prompt());
-        assert_eq!(list[0].note().unwrap().text, waiting.run.prompt().unwrap());
-        assert!(restore_finishes(&list).is_empty());
+        for (prompt, title, instruction) in [
+            (
+                PairingPrompt::Trust,
+                "Waiting for Trust",
+                "Tap Trust on the device.",
+            ),
+            (
+                PairingPrompt::Unlock,
+                "Waiting for Unlock",
+                "Unlock the device.",
+            ),
+        ] {
+            waiting.run.steps[0].prompt = Some(prompt);
+            state.hubs[0].ports[0].run = Some(waiting.run.clone());
+            let list = devices(&state);
+            assert_eq!(job_result(&waiting), title);
+            assert_eq!(list[0].summary().as_deref(), Some(title));
+            let note = list[0].note().unwrap();
+            assert_eq!(note.text, title);
+            assert_eq!(note.detail.as_deref(), Some(instruction));
+            assert_eq!(list[0].mark(), Mark::None);
+            assert!(restore_finishes(&list).is_empty());
+        }
 
         let mut failed = state.jobs[4].clone();
         failed.run.steps[0].erase = None;

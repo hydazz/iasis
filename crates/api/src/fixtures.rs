@@ -170,17 +170,12 @@ fn state() -> State {
         PortView {
             status: PortStatus::WaitingForUsb,
             usb: Some(Usb::Absent),
-            mode: Some(DeviceMode::Booted),
-            device: Some("iPhone 17 Pro".into()),
-            kind: Some(DeviceKind::IPhone),
-            model: Some("iPhone18,1".into()),
-            serial: Some("TESTDEVICE04".into()),
-            ecid: Some("00100000a5150004".into()),
-            system: Some(SystemVersion {
-                os: "iOS".into(),
-                version: "26.2".into(),
-                build: "24C101".into(),
-            }),
+            mode: None,
+            device: Some("Apple Device".into()),
+            kind: None,
+            model: None,
+            serial: None,
+            ecid: None,
             link: None,
             link_mbps: None,
             power: Some(PortPower {
@@ -189,7 +184,6 @@ fn state() -> State {
                 milliamps: 3_000,
             }),
             allocated_mw: 27_000,
-            advance_setup: Some(SetupAction::Check),
             needs: Some("apple-devices".into()),
             light: light(Hue::White, false, true),
             ..port(4)
@@ -246,8 +240,8 @@ fn state() -> State {
             "HomePod mini",
         ),
         (PortStatus::NotDfuPort, Some(K::Mac), "Mac"),
-        // Debug USB alone, before anything names the device.
-        (PortStatus::Identifying, None, ""),
+        // Only Debug USB has appeared after the identification window.
+        (PortStatus::WaitingForDevice, None, "Apple Device"),
         (
             PortStatus::Recovery,
             Some(K::AppleWatch),
@@ -272,14 +266,14 @@ fn state() -> State {
         PortStatus::Idle | PortStatus::ContinueOnDevice => Some(DeviceMode::Booted),
         PortStatus::Dfu => Some(DeviceMode::Dfu),
         PortStatus::Restarting => Some(DeviceMode::Restore),
-        PortStatus::NotDfuPort | PortStatus::Identifying | PortStatus::Empty => None,
+        PortStatus::NotDfuPort | PortStatus::WaitingForDevice | PortStatus::Empty => None,
         _ => Some(DeviceMode::PortDfu),
     };
     // The Mac answers only through Debug USB, in DFU or not.
     let debug_usb = |status| {
         matches!(
             status,
-            PortStatus::Dfu | PortStatus::NotDfuPort | PortStatus::Identifying
+            PortStatus::Dfu | PortStatus::NotDfuPort | PortStatus::WaitingForDevice
         )
     };
     let mut ports = one_each.map(|(status, kind, device)| {
@@ -294,6 +288,7 @@ fn state() -> State {
             ecid: None,
             restore: named,
             reboot: named,
+            usb: (!empty).then_some(Usb::Apple),
             link: (!empty).then_some(UsbLink::Usb2),
             link_mbps: (!empty).then_some(480),
             power: (!empty).then_some(PortPower {
