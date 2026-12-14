@@ -76,6 +76,8 @@ struct Device: Identifiable, Equatable {
     /// The words after the device's name: what the port is doing or needs, else the Apple mode.
     var note: Note? {
         switch port.status {
+        case .working:
+            run?.steps.compactMap(\.prompt).first.map { Note($0) }
         case .finished:
             attention.map { result in
                 result.detail.map { Note("\(result.text) · \($0)") } ?? result
@@ -131,7 +133,7 @@ struct Device: Identifiable, Equatable {
     /// What the mark stands for: the step under way, or a result to look at.
     var activity: String? {
         if case let .working(step, percent, _) = port.status {
-            return step.working(percent: percent)
+            return note?.text ?? step.working(percent: percent)
         }
         return mark == .none ? nil : note?.text
     }
@@ -166,7 +168,7 @@ extension AgentState.JobKind {
         let (done, title) = switch self {
         case .restore: ("Restored", "Restore")
         case .revive: ("Revived", "Revive")
-        case .advanceSetup: ("Set Up", "Advance Setup")
+        case .advanceSetup: (run.steps.allSatisfy { $0.state == .skipped } ? "Already Complete" : "Set Up", "Advance Setup")
         }
         return switch outcome {
         case .succeeded: Note(done)
@@ -250,7 +252,7 @@ struct DeviceActions: Equatable {
         }
         // Leave out devices that already have everything the restore settings ask for.
         if devices.allSatisfy({ $0.port.advanceSetup != nil }),
-           let hubs = devices.filter({ $0.port.advanceSetup?.isEmpty == false }).selections, !hubs.isEmpty
+           let hubs = devices.filter({ $0.port.advanceSetup != .complete }).selections, !hubs.isEmpty
         {
             advanceSetup = [.advanceSetup(hubs: hubs)]
         }

@@ -17,7 +17,7 @@ use anyhow::{Context, Result, bail, ensure};
 use base64::Engine;
 use iasis_api::{
     Diagnostics, HubView, JobRecord, Operation, Planned, Reply, Request, RestoreOptions, Selection,
-    SetupOptions, State, StepKind, Target,
+    SetupOptions, State, Target,
 };
 use iasis_protocol::{CommandResult, Port, PortAction, RestoreSelection};
 use nusb::DeviceInfo;
@@ -579,19 +579,11 @@ impl Agent {
             .map(|(serial, hub)| {
                 let link = hub.link.lock().unwrap().clone();
                 let notice = hub.notice.lock().unwrap().clone();
-                match link
-                    .as_ref()
-                    .and_then(|link| link.hub_view(self.store.as_ref().ok()))
-                {
+                match link.as_ref().and_then(|link| {
+                    link.hub_view(self.store.as_ref().ok(), restore_settings.setup.enroll)
+                }) {
                     Some(mut view) => {
                         view.notice = notice.or(view.notice);
-                        if !restore_settings.setup.enroll {
-                            for port in &mut view.ports {
-                                if let Some(left) = &mut port.advance_setup {
-                                    left.retain(|step| *step != StepKind::RequestEnrollment);
-                                }
-                            }
-                        }
                         view
                     }
                     None => {
@@ -885,7 +877,10 @@ impl Agent {
                 let info = link.as_ref().map(|link| *link.hub().info());
                 let latest = link.and_then(|link| {
                     let (status, snapshot) = link.sample()?;
-                    let view = link.hub_view(self.store.as_ref().ok())?;
+                    let view = link.hub_view(
+                        self.store.as_ref().ok(),
+                        self.restore_settings.get().setup.enroll,
+                    )?;
                     Some((
                         view,
                         view::diagnostics(link.hub().serial(), status, &snapshot),

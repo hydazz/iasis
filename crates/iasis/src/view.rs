@@ -215,8 +215,6 @@ pub(crate) fn describe_devices(
         {
             row.link_mbps = crate::topology::mbps(device.speed);
         }
-        row.advance_setup =
-            setup_ready(slot, seen, live, host.models).then(|| StepKind::SETUP.into());
         if let Some(child) = connector.hub().filter(|&id| id != serial) {
             row.downstream_hub = Some(format!("{child:016x}"));
             row.serial.clone_from(&row.downstream_hub);
@@ -1329,6 +1327,7 @@ pub(crate) mod tests {
             erase: None,
             system: None,
             language: None,
+            prompt: None,
             progress: None,
             estimated_completion_at: None,
             error: None,
