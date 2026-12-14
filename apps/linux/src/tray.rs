@@ -199,7 +199,16 @@ impl Tray {
             .filter(|device| device.appears_in_status_menu())
             .collect();
         let hub = &group.hub;
-        if let Some(notice) = model::hub_message(hub) {
+        let message = if hub.notice.is_some() {
+            Some(if hub.ports.is_empty() {
+                "Hub Unavailable"
+            } else {
+                "Hub Needs Attention"
+            })
+        } else {
+            model::hub_message(hub)
+        };
+        if let Some(notice) = message {
             items.push(self.icon_item(notice, "dialog-warning-symbolic", None));
         } else if hub.update.as_ref().is_some_and(|update| update.required) {
             let command = (!self.updating.contains(&hub.serial))
@@ -344,6 +353,19 @@ mod tests {
         assert!(devices[0].contains("MacBook Air") && !devices[0].contains("13-inch"));
         assert!(devices[1].contains("43%"));
         assert!(labels(&items).iter().any(|label| label.contains("42%")));
+    }
+
+    #[test]
+    fn the_tray_leaves_hub_diagnostics_in_the_devices_window() {
+        let mut state = fixtures::state();
+        let hub = &mut state.hubs[0];
+        hub.shortage = None;
+        hub.notice = Some("USB access denied".into());
+        hub.ports.clear();
+        assert_eq!(model::hub_message(hub), Some("USB access denied"));
+        let menu = labels(&tray(Some(state)).0.menu());
+        assert!(menu.iter().any(|s| s == "Hub Unavailable"));
+        assert!(!menu.iter().any(|s| s.contains("USB access denied")));
     }
 
     #[test]
