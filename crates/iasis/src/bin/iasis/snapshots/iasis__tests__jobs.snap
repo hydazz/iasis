@@ -3,8 +3,8 @@ source: crates/iasis/src/bin/iasis/tests.rs
 expression: "jobs::list(&state, &screen(120))"
 ---
 JOB  STARTED  PORT       DEVICE                  OPERATION      STATUS
-1    05:14    Bench A 2  iPad (10th generation)  Restore        Restored · Set region failed: The device does no…
-2    05:15    Bench A 3  iPad (10th generation)  Advance Setup  Set up
+1    05:14    Bench A 2  iPad (10th generation)  Restore        Restored · Region failed: The device does not suppor…
+2    05:15    Bench A 3  iPad (10th generation)  Advance Setup  Setup steps complete
 3    05:16    Bench A 1  iPad (10th generation)  Restore        Restoring 42% — ~7 min
 4    05:17    Bench A 2  iPad (10th generation)  Revive         Revive unconfirmed: The device disconnected
 5    05:18    Bench A 4                          Restore        Erase failed

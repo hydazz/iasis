@@ -4,7 +4,7 @@ use core::fmt;
 
 use crate::{
     CommandError, CommandResult, DebugActions, Gesture, I2cFailure, I2cOperation, Link, LogLevel,
-    Orientation, PortAction, PortError, PortFaults, PortState, Supply,
+    Orientation, PortAction, PortError, PortFaults, PortState, StepKind, Supply,
 };
 
 /// Thousandths as a decimal, such as 20010 mV as `20.01`.
@@ -58,6 +58,14 @@ macro_rules! named {
 }
 
 named! {
+    StepKind {
+        Restore => "Restore",
+        Revive => "Revive",
+        CheckSetup => "Check setup",
+        SetRegion => "Set region",
+        Activate => "Activate",
+        RequestEnrollment => "Request enrollment",
+    }
     PortState {
         Disabled => "disabled",
         WaitingPower => "waiting for power",

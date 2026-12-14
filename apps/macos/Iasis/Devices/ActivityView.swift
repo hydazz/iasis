@@ -2,7 +2,7 @@ import SwiftUI
 
 struct ActivityView: View {
     let model: AgentModel
-    @State private var allJobs = false
+    @State private var allJobs = true
     @State private var selection: UInt64?
 
     var body: some View {
@@ -80,7 +80,7 @@ extension AgentState.RecordedJob {
     var result: Note {
         if let outcome {
             let result = kind.result(outcome, run: run)
-            return Note(result.summary, detail: run.steps.lazy.compactMap(\.error).first)
+            return Note(result.summary, detail: outcome == .succeeded && run.noChanges ? "No changes were needed." : run.steps.lazy.compactMap(\.error).first)
         }
         let step = run.steps.first { $0.state == .active || $0.state == .pending }
         return Note(step.map { $0.prompt ?? $0.kind.working(percent: $0.progress.map { Int($0.percent) }) } ?? "In Progress")

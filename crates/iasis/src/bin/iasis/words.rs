@@ -10,9 +10,6 @@ use iasis_api::{
 /// The port's status in a few words. An idle device says nothing, so what needs attention
 /// stands out.
 pub fn status(port: &PortView, now: DateTime<Utc>) -> String {
-    if let Some(prompt) = port.run.as_ref().and_then(OperationRun::prompt) {
-        return prompt.to_owned();
-    }
     match port.status {
         PortStatus::Off => port
             .fault
@@ -24,10 +21,17 @@ pub fn status(port: &PortView, now: DateTime<Utc>) -> String {
             step,
             percent,
             finish_at,
-        } => working(step, percent, finish_at, now),
+        } => port
+            .run
+            .as_ref()
+            .and_then(OperationRun::prompt)
+            .map_or_else(|| working(step, percent, finish_at, now), str::to_owned),
         PortStatus::Restarting => "Restarting".into(),
         PortStatus::EnteringDfu => "Entering DFU".into(),
         PortStatus::DfuUnconfirmed => "DFU not confirmed".into(),
+        PortStatus::ContinueOnDevice if port.run.as_ref().is_some_and(|run| run.installed()) => {
+            "Restored · Continue on device".into()
+        }
         PortStatus::ContinueOnDevice => "Continue on device".into(),
         PortStatus::Finished { kind, outcome } => self::outcome(kind, outcome, port.run.as_ref()),
         PortStatus::Empty => "Empty".into(),
@@ -53,7 +57,12 @@ pub fn working(
     finish_at: Option<DateTime<Utc>>,
     now: DateTime<Utc>,
 ) -> String {
-    let mut text = doing(step).to_owned();
+    let mut text = match (step, percent) {
+        (StepKind::Restore, None) => "Preparing restore",
+        (StepKind::Revive, None) => "Preparing revive",
+        _ => doing(step),
+    }
+    .to_owned();
     if let Some(percent) = percent {
         text.push_str(&format!(" {percent}%"));
     }
@@ -81,7 +90,8 @@ fn doing(step: StepKind) -> &'static str {
     match step {
         StepKind::Restore => "Restoring",
         StepKind::Revive => "Reviving",
-        StepKind::SetRegion => "Setting region",
+        StepKind::CheckSetup => "Checking setup",
+        StepKind::SetRegion => "Setting language and region",
         StepKind::Activate => "Activating",
         StepKind::RequestEnrollment => "Requesting enrollment",
     }
@@ -105,14 +115,9 @@ pub fn outcome(kind: JobKind, outcome: Outcome, run: Option<&OperationRun>) -> S
         return "Erase failed".into();
     }
     let (done, noun) = match kind {
-        JobKind::Restore => ("Restored", "Restore"),
-        JobKind::Revive => ("Revived", "Revive"),
-        JobKind::AdvanceSetup
-            if run.is_some_and(|run| run.steps.iter().all(|s| s.state == StepState::Skipped)) =>
-        {
-            ("Already complete", "Setup")
-        }
-        JobKind::AdvanceSetup => ("Set up", "Setup"),
+        JobKind::Restore => ("Restore complete", "Restore"),
+        JobKind::Revive => ("Revive complete", "Revive"),
+        JobKind::AdvanceSetup => ("Setup steps complete", "Setup"),
     };
     match (outcome, kind) {
         (Outcome::Succeeded, _) => done.into(),
@@ -120,7 +125,13 @@ pub fn outcome(kind: JobKind, outcome: Outcome, run: Option<&OperationRun>) -> S
             let follow_up = run
                 .and_then(|run| {
                     run.steps.iter().find_map(|step| {
-                        let title = step_title(step.kind);
+                        let title = match step.kind {
+                            StepKind::Activate => "Activation",
+                            StepKind::RequestEnrollment => "Enrollment request",
+                            StepKind::CheckSetup => "Setup",
+                            StepKind::SetRegion => "Region",
+                            other => step_title(other),
+                        };
                         Some(match step.state {
                             StepState::Failed => format!("{title} failed"),
                             StepState::NotStarted => format!("{title} did not start"),
@@ -134,8 +145,15 @@ pub fn outcome(kind: JobKind, outcome: Outcome, run: Option<&OperationRun>) -> S
             if kind == JobKind::AdvanceSetup {
                 follow_up
             } else {
-                format!("{done} · {follow_up}")
+                format!("Restored · {follow_up}")
             }
+        }
+        (Outcome::Failed, _)
+            if run
+                .and_then(|r| r.steps.first())
+                .is_some_and(|s| s.state == StepState::NotStarted) =>
+        {
+            format!("{noun} did not start")
         }
         (Outcome::Failed, _) => format!("{noun} failed"),
         (Outcome::Unconfirmed, _) => format!("{noun} unconfirmed"),
@@ -162,6 +180,7 @@ pub fn step_title(kind: StepKind) -> &'static str {
     match kind {
         StepKind::Restore => "Restore",
         StepKind::Revive => "Revive",
+        StepKind::CheckSetup => "Check setup",
         StepKind::SetRegion => "Set region",
         StepKind::Activate => "Activate",
         StepKind::RequestEnrollment => "Request enrollment",

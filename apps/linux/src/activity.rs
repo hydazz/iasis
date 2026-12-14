@@ -61,7 +61,7 @@ impl Activity {
                 .build(),
         );
         filter.add(adw::Toggle::builder().name("all").label("All Jobs").build());
-        filter.set_active_name(Some("restores"));
+        filter.set_active_name(Some("all"));
         let header = adw::HeaderBar::builder().title_widget(&filter).build();
 
         let columns = [

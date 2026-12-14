@@ -156,7 +156,8 @@ impl Tracker {
 mod tests {
     use super::*;
     use iasis_protocol::{
-        AppleMode, DEBUG_USB, DFU_USB, Observed, PortError, REQUEST_MS, RestorePhase, RestoreStatus,
+        AppleMode, DEBUG_USB, DFU_USB, Observed, OperationPhase, OperationStatus, PortError,
+        REQUEST_MS,
     };
 
     #[test]
@@ -223,9 +224,10 @@ mod tests {
             assert_eq!(check_device_action(&port, command), Err(CommandError::Busy));
         }
         command.action = PortAction::MapDebugUsb;
-        port.restore = Some(RestoreStatus {
+        port.operation = Some(OperationStatus {
+            kind: iasis_protocol::JobKind::Restore,
             ecid: 1,
-            phase: RestorePhase::Running,
+            phase: OperationPhase::Running,
             progress: 0,
         });
         assert_eq!(check_device_action(&port, command), Err(CommandError::Busy));
@@ -365,9 +367,10 @@ mod tests {
             |port| port.error = Some(PortError::Voltage),
             |port| port.enabled = false,
             |port| {
-                port.restore = Some(RestoreStatus {
+                port.operation = Some(OperationStatus {
+                    kind: iasis_protocol::JobKind::Restore,
                     ecid: 1,
-                    phase: RestorePhase::Running,
+                    phase: OperationPhase::Running,
                     progress: 0,
                 })
             },
@@ -385,9 +388,10 @@ mod tests {
     fn a_restore_being_prepared_keeps_the_request_it_sent() {
         let mut tracker = dfu();
         let mut port = attached(3);
-        port.restore = Some(RestoreStatus {
+        port.operation = Some(OperationStatus {
+            kind: iasis_protocol::JobKind::Restore,
             ecid: 1,
-            phase: RestorePhase::Preparing,
+            phase: OperationPhase::Preparing,
             progress: 0,
         });
         tracker.update(&port, 1001);

@@ -139,9 +139,6 @@ fn job_status(state: &State, job: &JobRecord, screen: Option<&Screen>) -> String
         }
         return text;
     }
-    if let Some(prompt) = job.run.prompt() {
-        return prompt.to_owned();
-    }
     // The port knows more while it shows this job, such as a download it waits for.
     if let Some(port) = current_port(state, job)
         && port.status != PortStatus::Idle
@@ -151,11 +148,14 @@ fn job_status(state: &State, job: &JobRecord, screen: Option<&Screen>) -> String
             None => status::event(port),
         };
     }
+    if let Some(prompt) = job.run.prompt() {
+        return prompt.to_owned();
+    }
     match job
         .run
         .steps
         .iter()
-        .find(|step| step.state == StepState::Active)
+        .find(|step| matches!(step.state, StepState::Pending | StepState::Active))
     {
         Some(step) => {
             let percent = step.progress.as_ref().map(|progress| progress.percent);
@@ -216,6 +216,9 @@ pub fn detail(state: &State, job: &JobRecord, screen: &Screen) -> String {
         None => job_status(state, job, Some(screen)),
     };
     details.add("Status", summary);
+    if job.run.no_changes() {
+        details.add("Setup", "No changes were needed.");
+    }
     let hub = state.hubs.iter().find(|hub| hub.serial == job.hub);
     let hub = hub.map_or(job.hub.as_str(), |hub| hub.title.as_str());
     details.add("Port", format!("{hub} · Port {}", job.port.number()));
@@ -258,6 +261,7 @@ pub fn follow(client: &mut Client, ids: &[u64]) -> Result<bool> {
     let style = ProgressStyle::with_template("{prefix}  {bar:24}  {msg}")
         .expect("a valid template")
         .progress_chars("━╸─");
+    let plain = ProgressStyle::with_template("{prefix}  {msg}").expect("a valid template");
     let mut shown: BTreeMap<u64, (ProgressBar, String)> = BTreeMap::new();
     let mut next = watch_jobs(client, ids);
     loop {
@@ -284,7 +288,10 @@ pub fn follow(client: &mut Client, ids: &[u64]) -> Result<bool> {
                     ..
                 }) = current_port(&state, job).map(|port| port.status)
                 {
+                    bar.set_style(style.clone());
                     bar.set_position(percent.into());
+                } else {
+                    bar.set_style(plain.clone());
                 }
                 bar.set_message(job_status(&state, job, Some(&screen)));
             } else {
@@ -300,11 +307,12 @@ pub fn follow(client: &mut Client, ids: &[u64]) -> Result<bool> {
                 }
             }
             if job.outcome.is_some() {
-                bar.finish_and_clear();
+                bar.finish();
             }
         }
         // A watch is a one-way stream. The final frame already has everything we need.
         if jobs.iter().all(|job| job.outcome.is_some()) {
+            bars.clear()?;
             return Ok(summarize(&state, jobs));
         }
     }
@@ -329,6 +337,9 @@ fn summarize<'a>(state: &State, jobs: impl IntoIterator<Item = &'a JobRecord>) -
             job_status(state, job, Some(&screen))
         );
         println!("{line}");
+        if job.run.no_changes() {
+            println!("  No changes were needed.");
+        }
         let outcome = job.outcome.unwrap_or(Outcome::Unconfirmed);
         *counts
             .entry(match outcome {
