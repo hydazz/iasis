@@ -3526,7 +3526,7 @@
 		)
 		(property ki_fp_filters "R_*")
 		(path "/5e902199-627b-4b2e-b6c5-af3bb2ca51e8/18e3cc39-f6e7-47ac-9d61-7dd2972f0113")
-		(sheetname "/Indicators and confirmation/")
+		(sheetname "/Indicators and button/")
 		(sheetfile "controller-panel.kicad_sch")
 		(units
 			(unit
@@ -3603,7 +3603,7 @@
 			(size 0.54 0.64)
 			(layers "F.Cu" "F.Mask" "F.Paste")
 			(roundrect_rratio 0.25)
-			(net "CONFIRM_N")
+			(net "BUTTON_N")
 			(pintype "passive")
 			(uuid "1d7b5f2b-91a6-42d2-bfdf-1a8bec504891")
 		)
@@ -5009,7 +5009,7 @@
 			)
 		)
 		(path "/5e902199-627b-4b2e-b6c5-af3bb2ca51e8/b4daa48b-fde1-461d-bf31-bfe993204eb2")
-		(sheetname "/Indicators and confirmation/")
+		(sheetname "/Indicators and button/")
 		(sheetfile "controller-panel.kicad_sch")
 		(units
 			(unit
@@ -5079,7 +5079,7 @@
 			(at -2.075 -0.075)
 			(size 0.45 0.55)
 			(layers "F.Cu" "F.Mask" "F.Paste")
-			(net "/Indicators and confirmation/LED_DIN2")
+			(net "/Indicators and button/LED_DIN2")
 			(pinfunction "DIN_1")
 			(pintype "input")
 			(uuid "1f48719a-46e9-4b34-9bdd-21f63c9cace2")
@@ -5088,7 +5088,7 @@
 			(at -1.575 0)
 			(size 0.55 1.2)
 			(layers "F.Cu" "F.Mask" "F.Paste")
-			(net "/Indicators and confirmation/LED_DIN2")
+			(net "/Indicators and button/LED_DIN2")
 			(pinfunction "DIN_1")
 			(pintype "input")
 			(uuid "87749621-9b3f-4692-bca8-60d069df7273")
@@ -5106,7 +5106,7 @@
 			(at 0.575 0)
 			(size 0.45 1.2)
 			(layers "F.Cu" "F.Mask" "F.Paste")
-			(net "/Indicators and confirmation/LED_DIN3")
+			(net "/Indicators and button/LED_DIN3")
 			(pinfunction "DOUT_3")
 			(pintype "output")
 			(uuid "16f44e0b-2058-4396-9865-e097dce3eae5")
@@ -12901,7 +12901,7 @@
 		)
 		(property ki_fp_filters "*VQFN*3x3mm?P0.5mm?EP1.45x1.45mm*")
 		(path "/5e902199-627b-4b2e-b6c5-af3bb2ca51e8/18247b4e-8cce-47fe-b836-1b1518bcf320")
-		(sheetname "/Indicators and confirmation/")
+		(sheetname "/Indicators and button/")
 		(sheetfile "controller-panel.kicad_sch")
 		(units
 			(unit
@@ -14138,7 +14138,7 @@
 		)
 		(property ki_fp_filters "R_*")
 		(path "/5e902199-627b-4b2e-b6c5-af3bb2ca51e8/09f250ba-fe90-4226-bc40-8f20568efd6d")
-		(sheetname "/Indicators and confirmation/")
+		(sheetname "/Indicators and button/")
 		(sheetfile "controller-panel.kicad_sch")
 		(units
 			(unit
@@ -17375,7 +17375,7 @@
 		)
 		(property ki_fp_filters "C_*")
 		(path "/5e902199-627b-4b2e-b6c5-af3bb2ca51e8/03b14734-6646-4143-8ed3-f7a38dd84f0f")
-		(sheetname "/Indicators and confirmation/")
+		(sheetname "/Indicators and button/")
 		(sheetfile "controller-panel.kicad_sch")
 		(units
 			(unit
@@ -27424,7 +27424,7 @@
 		)
 		(property ki_fp_filters "R_*")
 		(path "/5e902199-627b-4b2e-b6c5-af3bb2ca51e8/b50a2771-587e-443d-9ca3-69722ed277cd")
-		(sheetname "/Indicators and confirmation/")
+		(sheetname "/Indicators and button/")
 		(sheetfile "controller-panel.kicad_sch")
 		(units
 			(unit
@@ -29346,7 +29346,7 @@
 			)
 		)
 		(path "/5e902199-627b-4b2e-b6c5-af3bb2ca51e8/a0204a84-879b-43d3-a7a9-b9cbdaadecf2")
-		(sheetname "/Indicators and confirmation/")
+		(sheetname "/Indicators and button/")
 		(sheetfile "controller-panel.kicad_sch")
 		(units
 			(unit
@@ -29416,7 +29416,7 @@
 			(at -2.075 -0.075)
 			(size 0.45 0.55)
 			(layers "F.Cu" "F.Mask" "F.Paste")
-			(net "/Indicators and confirmation/LED_DIN4")
+			(net "/Indicators and button/LED_DIN4")
 			(pinfunction "DIN_1")
 			(pintype "input")
 			(uuid "b769f685-7a41-490e-88c1-16d4bef04433")
@@ -29425,7 +29425,7 @@
 			(at -1.575 0)
 			(size 0.55 1.2)
 			(layers "F.Cu" "F.Mask" "F.Paste")
-			(net "/Indicators and confirmation/LED_DIN4")
+			(net "/Indicators and button/LED_DIN4")
 			(pinfunction "DIN_1")
 			(pintype "input")
 			(uuid "02728e52-1201-46c8-9b34-500d8b3a2d91")
@@ -29443,7 +29443,7 @@
 			(at 0.575 0)
 			(size 0.45 1.2)
 			(layers "F.Cu" "F.Mask" "F.Paste")
-			(net "/Indicators and confirmation/LED_DIN5")
+			(net "/Indicators and button/LED_DIN5")
 			(pinfunction "DOUT_3")
 			(pintype "output")
 			(uuid "bafeb2a9-ff1e-4386-93a4-3e00b4f936b5")
@@ -38733,7 +38733,7 @@
 		)
 		(property ki_fp_filters "C_*")
 		(path "/5e902199-627b-4b2e-b6c5-af3bb2ca51e8/8094eba0-f413-4833-8a43-3fd3ea30e424")
-		(sheetname "/Indicators and confirmation/")
+		(sheetname "/Indicators and button/")
 		(sheetfile "controller-panel.kicad_sch")
 		(units
 			(unit
@@ -51573,7 +51573,7 @@
 		)
 		(property ki_fp_filters "R_*")
 		(path "/5e902199-627b-4b2e-b6c5-af3bb2ca51e8/2e6b41e1-bc29-442f-87b3-58ba64ca9536")
-		(sheetname "/Indicators and confirmation/")
+		(sheetname "/Indicators and button/")
 		(sheetfile "controller-panel.kicad_sch")
 		(units
 			(unit
@@ -51641,7 +51641,7 @@
 			(size 0.54 0.64)
 			(layers "F.Cu" "F.Mask" "F.Paste")
 			(roundrect_rratio 0.25)
-			(net "/Indicators and confirmation/LED_DRIVE")
+			(net "/Indicators and button/LED_DRIVE")
 			(pintype "passive")
 			(uuid "78a05973-0d15-429d-a433-2dd39e3bb9fb")
 		)
@@ -51650,7 +51650,7 @@
 			(size 0.54 0.64)
 			(layers "F.Cu" "F.Mask" "F.Paste")
 			(roundrect_rratio 0.25)
-			(net "/Indicators and confirmation/LED_DIN0")
+			(net "/Indicators and button/LED_DIN0")
 			(pintype "passive")
 			(uuid "50bed1f8-d3ea-4e0a-9775-88d4b88fd04b")
 		)
@@ -66288,7 +66288,7 @@
 			)
 		)
 		(path "/5e902199-627b-4b2e-b6c5-af3bb2ca51e8/a3e7d218-1ef8-4955-8e86-1511d01c6e58")
-		(sheetname "/Indicators and confirmation/")
+		(sheetname "/Indicators and button/")
 		(sheetfile "controller-panel.kicad_sch")
 		(units
 			(unit
@@ -66485,7 +66485,7 @@
 			(size 1.55 1.3)
 			(layers "F.Cu" "F.Mask" "F.Paste")
 			(roundrect_rratio 0.1923076923)
-			(net "CONFIRM_N")
+			(net "BUTTON_N")
 			(pinfunction "1_1")
 			(pintype "passive")
 			(uuid "25bceb1f-ba5b-4048-9d7e-11af51d38903")
@@ -66495,7 +66495,7 @@
 			(size 1.55 1.3)
 			(layers "F.Cu" "F.Mask" "F.Paste")
 			(roundrect_rratio 0.1923076923)
-			(net "CONFIRM_N")
+			(net "BUTTON_N")
 			(pinfunction "1_1")
 			(pintype "passive")
 			(uuid "3d5732ba-656c-4671-bfe1-704e2e3c32d5")
@@ -74685,7 +74685,7 @@
 		)
 		(property ki_fp_filters "C_*")
 		(path "/5e902199-627b-4b2e-b6c5-af3bb2ca51e8/0eb8ee1c-085d-4dac-8eaa-9ca9d5ee5a06")
-		(sheetname "/Indicators and confirmation/")
+		(sheetname "/Indicators and button/")
 		(sheetfile "controller-panel.kicad_sch")
 		(units
 			(unit
@@ -79377,7 +79377,7 @@
 			)
 		)
 		(path "/5e902199-627b-4b2e-b6c5-af3bb2ca51e8/bab2c58e-be96-4b7a-8ca6-edb4a4a0fc24")
-		(sheetname "/Indicators and confirmation/")
+		(sheetname "/Indicators and button/")
 		(sheetfile "controller-panel.kicad_sch")
 		(units
 			(unit
@@ -79447,7 +79447,7 @@
 			(at -2.075 -0.075)
 			(size 0.45 0.55)
 			(layers "F.Cu" "F.Mask" "F.Paste")
-			(net "/Indicators and confirmation/LED_DIN0")
+			(net "/Indicators and button/LED_DIN0")
 			(pinfunction "DIN_1")
 			(pintype "input")
 			(uuid "a05977d8-8f9f-4094-bf04-6bc718f39678")
@@ -79456,7 +79456,7 @@
 			(at -1.575 0)
 			(size 0.55 1.2)
 			(layers "F.Cu" "F.Mask" "F.Paste")
-			(net "/Indicators and confirmation/LED_DIN0")
+			(net "/Indicators and button/LED_DIN0")
 			(pinfunction "DIN_1")
 			(pintype "input")
 			(uuid "2f1d8a1f-6814-40e7-aaee-4925b8396e90")
@@ -79474,7 +79474,7 @@
 			(at 0.575 0)
 			(size 0.45 1.2)
 			(layers "F.Cu" "F.Mask" "F.Paste")
-			(net "/Indicators and confirmation/LED_DIN1")
+			(net "/Indicators and button/LED_DIN1")
 			(pinfunction "DOUT_3")
 			(pintype "output")
 			(uuid "5264d71a-657f-4d7f-b928-f2036fe5e6cb")
@@ -116865,7 +116865,7 @@
 		)
 		(property ki_fp_filters "C_*")
 		(path "/5e902199-627b-4b2e-b6c5-af3bb2ca51e8/51b777fe-098b-452f-963f-6795a94d26be")
-		(sheetname "/Indicators and confirmation/")
+		(sheetname "/Indicators and button/")
 		(sheetfile "controller-panel.kicad_sch")
 		(units
 			(unit
@@ -119300,7 +119300,7 @@
 		)
 		(property ki_fp_filters "C_*")
 		(path "/5e902199-627b-4b2e-b6c5-af3bb2ca51e8/6d6fee75-a530-4dc5-955e-72f323ac5251")
-		(sheetname "/Indicators and confirmation/")
+		(sheetname "/Indicators and button/")
 		(sheetfile "controller-panel.kicad_sch")
 		(units
 			(unit
@@ -131183,7 +131183,7 @@
 		)
 		(property ki_fp_filters "SOT* SG-*")
 		(path "/5e902199-627b-4b2e-b6c5-af3bb2ca51e8/985191a6-2983-4fa7-96c3-71b3cc1d5b05")
-		(sheetname "/Indicators and confirmation/")
+		(sheetname "/Indicators and button/")
 		(sheetfile "controller-panel.kicad_sch")
 		(units
 			(unit
@@ -131491,7 +131491,7 @@
 			(size 1.325 0.6)
 			(layers "F.Cu" "F.Mask" "F.Paste")
 			(roundrect_rratio 0.25)
-			(net "/Indicators and confirmation/LED_DRIVE")
+			(net "/Indicators and button/LED_DRIVE")
 			(pintype "tri_state")
 			(uuid "46b61334-756a-43f0-ab7a-5eeef7085c16")
 		)
@@ -132452,7 +132452,7 @@
 		)
 		(property ki_fp_filters "C_*")
 		(path "/5e902199-627b-4b2e-b6c5-af3bb2ca51e8/d625fc9b-f409-460c-afbe-1a4926e760be")
-		(sheetname "/Indicators and confirmation/")
+		(sheetname "/Indicators and button/")
 		(sheetfile "controller-panel.kicad_sch")
 		(units
 			(unit
@@ -133627,7 +133627,7 @@
 			)
 		)
 		(path "/5e902199-627b-4b2e-b6c5-af3bb2ca51e8/87cbeb66-6848-4c95-a90d-4e2cc3a6934f")
-		(sheetname "/Indicators and confirmation/")
+		(sheetname "/Indicators and button/")
 		(sheetfile "controller-panel.kicad_sch")
 		(units
 			(unit
@@ -133697,7 +133697,7 @@
 			(at -2.075 -0.075)
 			(size 0.45 0.55)
 			(layers "F.Cu" "F.Mask" "F.Paste")
-			(net "/Indicators and confirmation/LED_DIN1")
+			(net "/Indicators and button/LED_DIN1")
 			(pinfunction "DIN_1")
 			(pintype "input")
 			(uuid "2982bfa7-c761-43b2-97a8-f4a1bb310c18")
@@ -133706,7 +133706,7 @@
 			(at -1.575 0)
 			(size 0.55 1.2)
 			(layers "F.Cu" "F.Mask" "F.Paste")
-			(net "/Indicators and confirmation/LED_DIN1")
+			(net "/Indicators and button/LED_DIN1")
 			(pinfunction "DIN_1")
 			(pintype "input")
 			(uuid "0fb66c97-e80c-469d-b8e5-8a990f867cdd")
@@ -133724,7 +133724,7 @@
 			(at 0.575 0)
 			(size 0.45 1.2)
 			(layers "F.Cu" "F.Mask" "F.Paste")
-			(net "/Indicators and confirmation/LED_DIN2")
+			(net "/Indicators and button/LED_DIN2")
 			(pinfunction "DOUT_3")
 			(pintype "output")
 			(uuid "1742d39f-5318-4d7a-9df4-652ecccfcd60")
@@ -151866,7 +151866,7 @@
 		)
 		(property ki_fp_filters "R_*")
 		(path "/5e902199-627b-4b2e-b6c5-af3bb2ca51e8/79f574e2-750a-4471-bfa5-952dbe9e60af")
-		(sheetname "/Indicators and confirmation/")
+		(sheetname "/Indicators and button/")
 		(sheetfile "controller-panel.kicad_sch")
 		(units
 			(unit
@@ -155767,7 +155767,7 @@
 		)
 		(property ki_fp_filters "C_*")
 		(path "/5e902199-627b-4b2e-b6c5-af3bb2ca51e8/1a3e3003-99d7-4062-9cb4-f54f7f4b1f18")
-		(sheetname "/Indicators and confirmation/")
+		(sheetname "/Indicators and button/")
 		(sheetfile "controller-panel.kicad_sch")
 		(units
 			(unit
@@ -161170,7 +161170,7 @@
 		)
 		(property ki_fp_filters "C_*")
 		(path "/5e902199-627b-4b2e-b6c5-af3bb2ca51e8/6187e932-5c85-44d5-a1eb-398c0678c1c5")
-		(sheetname "/Indicators and confirmation/")
+		(sheetname "/Indicators and button/")
 		(sheetfile "controller-panel.kicad_sch")
 		(units
 			(unit
@@ -170512,7 +170512,7 @@
 			(size 0.2 0.8)
 			(layers "F.Cu" "F.Mask" "F.Paste")
 			(roundrect_rratio 0.25)
-			(net "CONFIRM_N")
+			(net "BUTTON_N")
 			(pinfunction "GPIO21_21")
 			(pintype "bidirectional")
 			(uuid "3aef8011-2969-4517-805c-06d73a5766a9")
@@ -174329,7 +174329,7 @@
 			)
 		)
 		(path "/5e902199-627b-4b2e-b6c5-af3bb2ca51e8/2fd7e9a4-514b-40d0-906d-258546cbd727")
-		(sheetname "/Indicators and confirmation/")
+		(sheetname "/Indicators and button/")
 		(sheetfile "controller-panel.kicad_sch")
 		(units
 			(unit
@@ -174399,7 +174399,7 @@
 			(at -2.075 -0.075)
 			(size 0.45 0.55)
 			(layers "F.Cu" "F.Mask" "F.Paste")
-			(net "/Indicators and confirmation/LED_DIN3")
+			(net "/Indicators and button/LED_DIN3")
 			(pinfunction "DIN_1")
 			(pintype "input")
 			(uuid "98f71ecf-e630-454f-b4db-f964211220c9")
@@ -174408,7 +174408,7 @@
 			(at -1.575 0)
 			(size 0.55 1.2)
 			(layers "F.Cu" "F.Mask" "F.Paste")
-			(net "/Indicators and confirmation/LED_DIN3")
+			(net "/Indicators and button/LED_DIN3")
 			(pinfunction "DIN_1")
 			(pintype "input")
 			(uuid "720dc60e-ea8c-4721-9edf-2403a02744e4")
@@ -174426,7 +174426,7 @@
 			(at 0.575 0)
 			(size 0.45 1.2)
 			(layers "F.Cu" "F.Mask" "F.Paste")
-			(net "/Indicators and confirmation/LED_DIN4")
+			(net "/Indicators and button/LED_DIN4")
 			(pinfunction "DOUT_3")
 			(pintype "output")
 			(uuid "e5167af9-50f3-483d-be61-0abc4ae012a7")
@@ -175357,7 +175357,7 @@
 		)
 		(property ki_fp_filters "C_*")
 		(path "/5e902199-627b-4b2e-b6c5-af3bb2ca51e8/dd6cc2ad-8ead-4ce0-9559-91e31fb2336a")
-		(sheetname "/Indicators and confirmation/")
+		(sheetname "/Indicators and button/")
 		(sheetfile "controller-panel.kicad_sch")
 		(units
 			(unit
@@ -175425,7 +175425,7 @@
 			(size 0.56 0.62)
 			(layers "F.Cu" "F.Mask" "F.Paste")
 			(roundrect_rratio 0.25)
-			(net "CONFIRM_N")
+			(net "BUTTON_N")
 			(pintype "passive")
 			(uuid "9e405a9b-a816-492f-a2a9-88581f221787")
 		)
@@ -175541,7 +175541,7 @@
 			)
 		)
 		(path "/5e902199-627b-4b2e-b6c5-af3bb2ca51e8/0a95e3b8-3b5d-4c95-88c6-1a1a81917eb8")
-		(sheetname "/Indicators and confirmation/")
+		(sheetname "/Indicators and button/")
 		(sheetfile "controller-panel.kicad_sch")
 		(units
 			(unit
@@ -175611,7 +175611,7 @@
 			(at -2.075 -0.075)
 			(size 0.45 0.55)
 			(layers "F.Cu" "F.Mask" "F.Paste")
-			(net "/Indicators and confirmation/LED_DIN5")
+			(net "/Indicators and button/LED_DIN5")
 			(pinfunction "DIN_1")
 			(pintype "input")
 			(uuid "737d3bc3-e941-48b0-b26f-23f326d50d83")
@@ -175620,7 +175620,7 @@
 			(at -1.575 0)
 			(size 0.55 1.2)
 			(layers "F.Cu" "F.Mask" "F.Paste")
-			(net "/Indicators and confirmation/LED_DIN5")
+			(net "/Indicators and button/LED_DIN5")
 			(pinfunction "DIN_1")
 			(pintype "input")
 			(uuid "bca1333f-02fe-4f62-aab5-4902db3f0e31")
@@ -181146,6 +181146,17 @@
 		(at 165.2294 111.8467 0)
 		(layer "F.SilkS")
 		(uuid "80445021-acc2-4168-b171-e044b5bdcc95")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.18)
+			)
+		)
+	)
+	(gr_text "BUTTON"
+		(at 197.5 118.6 0)
+		(layer "F.SilkS")
+		(uuid "26524d44-77fc-4c78-ad6a-809e73ffc44a")
 		(effects
 			(font
 				(size 1 1)
@@ -192575,7 +192586,7 @@
 		(end 156.3 106.4)
 		(width 0.1)
 		(layer "F.Cu")
-		(net "CONFIRM_N")
+		(net "BUTTON_N")
 		(uuid "00cd07d4-50b1-4eba-a7d4-ea54cc057063")
 	)
 	(segment
@@ -192583,7 +192594,7 @@
 		(end 191.9 111.8)
 		(width 0.15)
 		(layer "F.Cu")
-		(net "CONFIRM_N")
+		(net "BUTTON_N")
 		(uuid "29b8c3bb-5d96-4fe5-9f52-5df9ff5bb3e0")
 	)
 	(segment
@@ -192591,7 +192602,7 @@
 		(end 189.2 109.3)
 		(width 0.1)
 		(layer "F.Cu")
-		(net "CONFIRM_N")
+		(net "BUTTON_N")
 		(uuid "2c468377-3a8e-41b0-aa2e-1a622c62f44c")
 	)
 	(segment
@@ -192599,7 +192610,7 @@
 		(end 187.625 109.3)
 		(width 0.1)
 		(layer "F.Cu")
-		(net "CONFIRM_N")
+		(net "BUTTON_N")
 		(uuid "347d467d-9918-4f48-a1d7-318f50d75fc0")
 	)
 	(segment
@@ -192607,7 +192618,7 @@
 		(end 172.225 111.175)
 		(width 0.1)
 		(layer "F.Cu")
-		(net "CONFIRM_N")
+		(net "BUTTON_N")
 		(uuid "6e37b1b8-4d3f-49cf-8e54-b58b771a7370")
 	)
 	(segment
@@ -192615,7 +192626,7 @@
 		(end 155.9 106.85)
 		(width 0.1)
 		(layer "F.Cu")
-		(net "CONFIRM_N")
+		(net "BUTTON_N")
 		(uuid "73b5d2a8-35d0-469a-b925-c267e89b22dd")
 	)
 	(segment
@@ -192623,7 +192634,7 @@
 		(end 189.775 109.875)
 		(width 0.1)
 		(layer "F.Cu")
-		(net "CONFIRM_N")
+		(net "BUTTON_N")
 		(uuid "78458c19-a912-4c67-959c-9104aff3e74e")
 	)
 	(segment
@@ -192631,7 +192642,7 @@
 		(end 156.35 106.4)
 		(width 0.1)
 		(layer "F.Cu")
-		(net "CONFIRM_N")
+		(net "BUTTON_N")
 		(uuid "7c739805-11e7-43f1-841f-31a3051be525")
 	)
 	(segment
@@ -192639,7 +192650,7 @@
 		(end 189.785 109.874)
 		(width 0.15)
 		(layer "F.Cu")
-		(net "CONFIRM_N")
+		(net "BUTTON_N")
 		(uuid "8b9fc698-8ae5-4e22-b5e9-2a0559fc87a2")
 	)
 	(segment
@@ -192647,7 +192658,7 @@
 		(end 193.52 111.75)
 		(width 0.15)
 		(layer "F.Cu")
-		(net "CONFIRM_N")
+		(net "BUTTON_N")
 		(uuid "a417ab12-46c4-4c60-aff0-d0d81a361730")
 	)
 	(segment
@@ -192655,7 +192666,7 @@
 		(end 191.88 111.75)
 		(width 0.15)
 		(layer "F.Cu")
-		(net "CONFIRM_N")
+		(net "BUTTON_N")
 		(uuid "b37e33be-9196-457f-ac85-e50071ec503f")
 	)
 	(segment
@@ -192663,7 +192674,7 @@
 		(end 159.075 111.025)
 		(width 0.1)
 		(layer "F.Cu")
-		(net "CONFIRM_N")
+		(net "BUTTON_N")
 		(uuid "bb5320de-feb0-4bf5-ad1a-a9b2fff79b5e")
 	)
 	(via
@@ -192671,7 +192682,7 @@
 		(size 0.45)
 		(drill 0.3)
 		(layers "F.Cu" "B.Cu")
-		(net "CONFIRM_N")
+		(net "BUTTON_N")
 		(uuid "371c6ded-007b-4435-987a-41b4f3368106")
 	)
 	(via
@@ -192679,7 +192690,7 @@
 		(size 0.45)
 		(drill 0.3)
 		(layers "F.Cu" "B.Cu")
-		(net "CONFIRM_N")
+		(net "BUTTON_N")
 		(uuid "60257c7a-d443-417c-a68e-108991bc538b")
 	)
 	(via
@@ -192687,7 +192698,7 @@
 		(size 0.45)
 		(drill 0.3)
 		(layers "F.Cu" "B.Cu")
-		(net "CONFIRM_N")
+		(net "BUTTON_N")
 		(uuid "609a3c8d-7a86-4d50-bb04-3c7ec49c7196")
 	)
 	(via
@@ -192695,7 +192706,7 @@
 		(size 0.45)
 		(drill 0.3)
 		(layers "F.Cu" "B.Cu")
-		(net "CONFIRM_N")
+		(net "BUTTON_N")
 		(uuid "9813cfc3-d67a-4506-b781-b92d9ac91961")
 	)
 	(via
@@ -192703,7 +192714,7 @@
 		(size 0.45)
 		(drill 0.3)
 		(layers "F.Cu" "B.Cu")
-		(net "CONFIRM_N")
+		(net "BUTTON_N")
 		(uuid "e50b16cd-ee30-4bf3-8ce4-7109cd79016a")
 	)
 	(segment
@@ -192711,7 +192722,7 @@
 		(end 172.925 110.475)
 		(width 0.1)
 		(layer "B.Cu")
-		(net "CONFIRM_N")
+		(net "BUTTON_N")
 		(uuid "c413021a-e0a6-4dcc-a81b-0786af7c676a")
 	)
 	(segment
@@ -192719,7 +192730,7 @@
 		(end 172.225 111.175)
 		(width 0.1)
 		(layer "B.Cu")
-		(net "CONFIRM_N")
+		(net "BUTTON_N")
 		(uuid "cb826d3e-0e25-4754-9e4b-3ed6131f5fca")
 	)
 	(segment
@@ -192727,7 +192738,7 @@
 		(end 184.575 110.475)
 		(width 0.1)
 		(layer "B.Cu")
-		(net "CONFIRM_N")
+		(net "BUTTON_N")
 		(uuid "e0302d2a-7d97-4986-9774-49446dffd141")
 	)
 	(segment
@@ -192735,7 +192746,7 @@
 		(end 155.9 107.85)
 		(width 0.1)
 		(layer "In2.Cu")
-		(net "CONFIRM_N")
+		(net "BUTTON_N")
 		(uuid "136dc15f-5e8a-468b-9f02-38435e490760")
 	)
 	(segment
@@ -192743,7 +192754,7 @@
 		(end 155.9 107.85)
 		(width 0.1)
 		(layer "In2.Cu")
-		(net "CONFIRM_N")
+		(net "BUTTON_N")
 		(uuid "20364000-c0b7-434e-8f92-bec15d6e93eb")
 	)
 	(segment
@@ -192751,7 +192762,7 @@
 		(end 187.225 109.7)
 		(width 0.1)
 		(layer "In3.Cu")
-		(net "CONFIRM_N")
+		(net "BUTTON_N")
 		(uuid "a7329ff9-8186-4910-8e8b-2cfcea540343")
 	)
 	(segment
@@ -193679,7 +193690,7 @@
 		(size 0.45)
 		(drill 0.3)
 		(layers "F.Cu" "B.Cu")
-		(net "/Indicators and confirmation/LED_DIN2")
+		(net "/Indicators and button/LED_DIN2")
 		(uuid "1d5cb31c-7bd9-4f0d-a144-7ba7182a87e4")
 	)
 	(via
@@ -193687,7 +193698,7 @@
 		(size 0.45)
 		(drill 0.3)
 		(layers "F.Cu" "B.Cu")
-		(net "/Indicators and confirmation/LED_DIN2")
+		(net "/Indicators and button/LED_DIN2")
 		(uuid "39258ea8-b978-48d3-84e6-06fe058ebbf9")
 	)
 	(segment
@@ -193695,7 +193706,7 @@
 		(end 161.325 152.65)
 		(width 0.15)
 		(layer "B.Cu")
-		(net "/Indicators and confirmation/LED_DIN2")
+		(net "/Indicators and button/LED_DIN2")
 		(uuid "1e23dd9f-2dfe-4baf-8bab-2e953ecd7588")
 	)
 	(segment
@@ -193703,7 +193714,7 @@
 		(end 159.425 154.55)
 		(width 0.15)
 		(layer "B.Cu")
-		(net "/Indicators and confirmation/LED_DIN2")
+		(net "/Indicators and button/LED_DIN2")
 		(uuid "3dd884a6-6f47-48c3-aa13-1f574adfae1f")
 	)
 	(segment
@@ -193711,7 +193722,7 @@
 		(end 158.225 154.55)
 		(width 0.15)
 		(layer "B.Cu")
-		(net "/Indicators and confirmation/LED_DIN2")
+		(net "/Indicators and button/LED_DIN2")
 		(uuid "aeb8f85c-9427-4983-bfe7-d7723c3816ed")
 	)
 	(segment
@@ -193719,7 +193730,7 @@
 		(end 175.725 154.45)
 		(width 0.15)
 		(layer "B.Cu")
-		(net "/Indicators and confirmation/LED_DIN2")
+		(net "/Indicators and button/LED_DIN2")
 		(uuid "b6e85a0c-00cf-4d04-b5f3-a341849f9535")
 	)
 	(segment
@@ -193727,7 +193738,7 @@
 		(end 173.925 152.65)
 		(width 0.15)
 		(layer "B.Cu")
-		(net "/Indicators and confirmation/LED_DIN2")
+		(net "/Indicators and button/LED_DIN2")
 		(uuid "bcdf053b-cf37-424f-b759-b250eb3a12c9")
 	)
 	(segment
@@ -193735,7 +193746,7 @@
 		(end 159.925 153.15)
 		(width 0.15)
 		(layer "F.Cu")
-		(net "/Indicators and confirmation/LED_DIN3")
+		(net "/Indicators and button/LED_DIN3")
 		(uuid "9d8ca20b-e9c5-47d2-b3a8-37b9f3bc25f7")
 	)
 	(segment
@@ -193743,7 +193754,7 @@
 		(end 159.925 154.05)
 		(width 0.15)
 		(layer "F.Cu")
-		(net "/Indicators and confirmation/LED_DIN3")
+		(net "/Indicators and button/LED_DIN3")
 		(uuid "da77115e-ea74-4593-af2d-bbb85f5a312e")
 	)
 	(via
@@ -193751,7 +193762,7 @@
 		(size 0.45)
 		(drill 0.3)
 		(layers "F.Cu" "B.Cu")
-		(net "/Indicators and confirmation/LED_DIN3")
+		(net "/Indicators and button/LED_DIN3")
 		(uuid "6e01dac2-45e6-4439-8c39-77fadfc28238")
 	)
 	(via
@@ -193759,7 +193770,7 @@
 		(size 0.45)
 		(drill 0.3)
 		(layers "F.Cu" "B.Cu")
-		(net "/Indicators and confirmation/LED_DIN3")
+		(net "/Indicators and button/LED_DIN3")
 		(uuid "8c69ba67-6357-4aa7-8915-a8e4a6cb14e6")
 	)
 	(segment
@@ -193767,7 +193778,7 @@
 		(end 133.8464 153.6464)
 		(width 0.15)
 		(layer "B.Cu")
-		(net "/Indicators and confirmation/LED_DIN3")
+		(net "/Indicators and button/LED_DIN3")
 		(uuid "2648097c-2ca9-4511-9c1c-020579604810")
 	)
 	(segment
@@ -193775,7 +193786,7 @@
 		(end 135.325 152.55)
 		(width 0.15)
 		(layer "B.Cu")
-		(net "/Indicators and confirmation/LED_DIN3")
+		(net "/Indicators and button/LED_DIN3")
 		(uuid "5eb6eb02-3be1-4429-9b53-296c0e0f1ac2")
 	)
 	(segment
@@ -193783,7 +193794,7 @@
 		(end 159.325 152.55)
 		(width 0.15)
 		(layer "B.Cu")
-		(net "/Indicators and confirmation/LED_DIN3")
+		(net "/Indicators and button/LED_DIN3")
 		(uuid "816d3d18-c410-41fd-80b0-9001fff44a61")
 	)
 	(segment
@@ -193791,7 +193802,7 @@
 		(end 134.2286 153.6464)
 		(width 0.15)
 		(layer "B.Cu")
-		(net "/Indicators and confirmation/LED_DIN3")
+		(net "/Indicators and button/LED_DIN3")
 		(uuid "86cf4222-ecfc-47be-b087-29a8eeb825f4")
 	)
 	(segment
@@ -216735,7 +216746,7 @@
 		(size 0.45)
 		(drill 0.3)
 		(layers "F.Cu" "B.Cu")
-		(net "/Indicators and confirmation/LED_DIN4")
+		(net "/Indicators and button/LED_DIN4")
 		(uuid "3258d711-56e4-4403-b18a-b230b272b2f9")
 	)
 	(via
@@ -216743,7 +216754,7 @@
 		(size 0.45)
 		(drill 0.3)
 		(layers "F.Cu" "B.Cu")
-		(net "/Indicators and confirmation/LED_DIN4")
+		(net "/Indicators and button/LED_DIN4")
 		(uuid "dd5bd4db-0c1f-45c5-b763-54620ec830d5")
 	)
 	(segment
@@ -216751,7 +216762,7 @@
 		(end 110.025 153.95)
 		(width 0.15)
 		(layer "B.Cu")
-		(net "/Indicators and confirmation/LED_DIN4")
+		(net "/Indicators and button/LED_DIN4")
 		(uuid "10dc18c9-6390-4dd1-b5da-a76e3b07c5b5")
 	)
 	(segment
@@ -216759,7 +216770,7 @@
 		(end 127.725 154.45)
 		(width 0.15)
 		(layer "B.Cu")
-		(net "/Indicators and confirmation/LED_DIN4")
+		(net "/Indicators and button/LED_DIN4")
 		(uuid "598a68c1-42f3-4e4e-8b99-0b73437740cb")
 	)
 	(segment
@@ -216767,7 +216778,7 @@
 		(end 111.325 152.65)
 		(width 0.15)
 		(layer "B.Cu")
-		(net "/Indicators and confirmation/LED_DIN4")
+		(net "/Indicators and button/LED_DIN4")
 		(uuid "8255c173-046c-4c92-8506-a1b6cb4c5adb")
 	)
 	(segment
@@ -216775,7 +216786,7 @@
 		(end 125.925 152.65)
 		(width 0.15)
 		(layer "B.Cu")
-		(net "/Indicators and confirmation/LED_DIN4")
+		(net "/Indicators and button/LED_DIN4")
 		(uuid "90dc86c8-70af-454d-82de-e84f6127154a")
 	)
 	(via
@@ -216783,7 +216794,7 @@
 		(size 0.45)
 		(drill 0.3)
 		(layers "F.Cu" "B.Cu")
-		(net "/Indicators and confirmation/LED_DIN5")
+		(net "/Indicators and button/LED_DIN5")
 		(uuid "6e937c39-99c4-403d-9ad1-1c0a34691215")
 	)
 	(via
@@ -216791,7 +216802,7 @@
 		(size 0.45)
 		(drill 0.3)
 		(layers "F.Cu" "B.Cu")
-		(net "/Indicators and confirmation/LED_DIN5")
+		(net "/Indicators and button/LED_DIN5")
 		(uuid "e1550883-ec4e-490f-b6ac-59d7ebacd93d")
 	)
 	(segment
@@ -216799,7 +216810,7 @@
 		(end 101.925 152.65)
 		(width 0.15)
 		(layer "B.Cu")
-		(net "/Indicators and confirmation/LED_DIN5")
+		(net "/Indicators and button/LED_DIN5")
 		(uuid "092d8223-8b81-4888-a140-3d2eb91210e5")
 	)
 	(segment
@@ -216807,7 +216818,7 @@
 		(end 103.725 154.45)
 		(width 0.15)
 		(layer "B.Cu")
-		(net "/Indicators and confirmation/LED_DIN5")
+		(net "/Indicators and button/LED_DIN5")
 		(uuid "1c49472c-312b-4c21-aab8-142471c50254")
 	)
 	(segment
@@ -216815,7 +216826,7 @@
 		(end 87.575 152.65)
 		(width 0.15)
 		(layer "B.Cu")
-		(net "/Indicators and confirmation/LED_DIN5")
+		(net "/Indicators and button/LED_DIN5")
 		(uuid "be9a0a0f-29f2-4544-925b-1f04b0fca427")
 	)
 	(segment
@@ -216823,7 +216834,7 @@
 		(end 86.175 154.05)
 		(width 0.15)
 		(layer "B.Cu")
-		(net "/Indicators and confirmation/LED_DIN5")
+		(net "/Indicators and button/LED_DIN5")
 		(uuid "d37635c5-e825-4044-b7b1-9b5d77370a67")
 	)
 	(segment
@@ -224584,7 +224595,7 @@
 		(end 205.6375 152.29)
 		(width 0.15)
 		(layer "F.Cu")
-		(net "/Indicators and confirmation/LED_DRIVE")
+		(net "/Indicators and button/LED_DRIVE")
 		(uuid "a65fd9d8-59b7-4fc6-b631-5bcedb871c2a")
 	)
 	(segment
@@ -224592,7 +224603,7 @@
 		(end 205.6375 153.31)
 		(width 0.15)
 		(layer "F.Cu")
-		(net "/Indicators and confirmation/LED_DIN0")
+		(net "/Indicators and button/LED_DIN0")
 		(uuid "1a3ddd2f-0350-42ef-98ce-a9e994889554")
 	)
 	(segment
@@ -231504,7 +231515,7 @@
 		(end 182.175 154.275)
 		(width 0.15)
 		(layer "F.Cu")
-		(net "/Indicators and confirmation/LED_DIN1")
+		(net "/Indicators and button/LED_DIN1")
 		(uuid "30d02cd5-c52a-40e5-84e3-a8aa5704e8e1")
 	)
 	(segment
@@ -231512,7 +231523,7 @@
 		(end 182.175 154.45)
 		(width 0.15)
 		(layer "F.Cu")
-		(net "/Indicators and confirmation/LED_DIN1")
+		(net "/Indicators and button/LED_DIN1")
 		(uuid "33ebc050-f739-4b0a-abbe-0d04aec36a15")
 	)
 	(via
@@ -231520,7 +231531,7 @@
 		(size 0.45)
 		(drill 0.3)
 		(layers "F.Cu" "B.Cu")
-		(net "/Indicators and confirmation/LED_DIN1")
+		(net "/Indicators and button/LED_DIN1")
 		(uuid "20ea3183-ed37-4e2f-b815-4246ce55a225")
 	)
 	(via
@@ -231528,7 +231539,7 @@
 		(size 0.45)
 		(drill 0.3)
 		(layers "F.Cu" "B.Cu")
-		(net "/Indicators and confirmation/LED_DIN1")
+		(net "/Indicators and button/LED_DIN1")
 		(uuid "497779c5-8af3-4bfe-9f04-72c1738ba4cc")
 	)
 	(segment
@@ -231536,7 +231547,7 @@
 		(end 197.325 152.525)
 		(width 0.15)
 		(layer "B.Cu")
-		(net "/Indicators and confirmation/LED_DIN1")
+		(net "/Indicators and button/LED_DIN1")
 		(uuid "08d60a96-49c4-4603-b9a7-1ef7bd7789ad")
 	)
 	(segment
@@ -231544,7 +231555,7 @@
 		(end 183.625 154.025)
 		(width 0.15)
 		(layer "B.Cu")
-		(net "/Indicators and confirmation/LED_DIN1")
+		(net "/Indicators and button/LED_DIN1")
 		(uuid "10f44795-490f-429d-9cdd-0e91b341f1dc")
 	)
 	(segment
@@ -231552,7 +231563,7 @@
 		(end 182.525 153.925)
 		(width 0.15)
 		(layer "B.Cu")
-		(net "/Indicators and confirmation/LED_DIN1")
+		(net "/Indicators and button/LED_DIN1")
 		(uuid "5db30c45-5ee9-4c57-8bbf-449f6338fd95")
 	)
 	(segment
@@ -231560,7 +231571,7 @@
 		(end 182.625 154.025)
 		(width 0.15)
 		(layer "B.Cu")
-		(net "/Indicators and confirmation/LED_DIN1")
+		(net "/Indicators and button/LED_DIN1")
 		(uuid "d5783b14-7ae3-47a8-a491-40840403d36a")
 	)
 	(segment
@@ -231568,7 +231579,7 @@
 		(end 199.2225 154.4225)
 		(width 0.15)
 		(layer "B.Cu")
-		(net "/Indicators and confirmation/LED_DIN1")
+		(net "/Indicators and button/LED_DIN1")
 		(uuid "e09e8135-0e24-4c5f-8574-1d83ff577f11")
 	)
 	(segment
@@ -231576,7 +231587,7 @@
 		(end 185.125 152.525)
 		(width 0.15)
 		(layer "B.Cu")
-		(net "/Indicators and confirmation/LED_DIN1")
+		(net "/Indicators and button/LED_DIN1")
 		(uuid "f7af3760-cd20-4624-bc87-42e0d43fce58")
 	)
 	(segment
