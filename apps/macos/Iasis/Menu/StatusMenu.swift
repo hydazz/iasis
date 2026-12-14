@@ -122,9 +122,9 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             let devices = live?.devices.filter(\.appearsInStatusMenu) ?? []
             if canChangeRows {
                 header.isHidden = live == nil
-                message.isHidden = live == nil || (live?.hub.notice == nil && live?.hub.shortage == nil && live?.hub.update?.required != true && !devices.isEmpty)
+                message.isHidden = live == nil || (live?.hub.menuNotice == nil && live?.hub.update?.required != true && !devices.isEmpty)
             }
-            if let notice = live?.hub.notice ?? live?.hub.shortage?.title {
+            if let notice = live?.hub.menuNotice {
                 message.isEnabled = false
                 message.title = notice
                 message.image = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: nil)
@@ -264,6 +264,14 @@ private extension NSMenuItem {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         return item
+    }
+}
+
+extension AgentState.Hub {
+    /// The Devices window shows the full diagnostic.
+    var menuNotice: String? {
+        guard notice != nil else { return shortage?.title }
+        return ports.isEmpty ? "Hub Unavailable" : "Hub Needs Attention"
     }
 }
 
