@@ -144,7 +144,7 @@ async fn main(_spawner: Spawner) {
         Input::new(p.PIN_19, Pull::None),
     ];
     let host_limiter_fault = Input::new(p.PIN_4, Pull::None);
-    let mut confirm = Input::new(p.PIN_21, Pull::None);
+    let mut button_pin = Input::new(p.PIN_21, Pull::None);
     let pio::Pio {
         mut common, sm0, ..
     } = pio::Pio::new(p.PIO0, Irqs);
@@ -365,9 +365,9 @@ async fn main(_spawner: Spawner) {
         let mut down = false;
         loop {
             if down {
-                confirm.wait_for_high().await;
+                button_pin.wait_for_high().await;
             } else {
-                confirm.wait_for_low().await;
+                button_pin.wait_for_low().await;
             }
             down = !down;
             edges.borrow_mut().record(down, Instant::now().as_millis());

@@ -6226,7 +6226,7 @@
 			)
 		)
 	)
-	(global_label "CONFIRM_N"
+	(global_label "BUTTON_N"
 		(shape bidirectional)
 		(at 231.14 157.48 0)
 		(effects

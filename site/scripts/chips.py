@@ -27,7 +27,7 @@ CHIPS = {
             "power": r"P\d_(HOST_EN_REQ|CHARGE_EN_REQ|POWER_FAULT_N)|HOST_BUDGET_FAULT_N",
             "sensing": r"P\d_VBUS_ADC|VSYS_SENSE",
             # The screen and PD controllers share I²C.
-            "controls": r"LED_DATA|CONFIRM_N|MCU_I2C_(SDA|SCL)",
+            "controls": r"LED_DATA|BUTTON_N|MCU_I2C_(SDA|SCL)",
         },
     },
     "usb7206c": {
