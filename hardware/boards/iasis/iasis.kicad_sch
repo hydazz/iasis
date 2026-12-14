@@ -33,7 +33,7 @@
 		)
 		(uuid "0bc931f3-8834-4778-88ce-5657891ee9c9")
 	)
-	(text "Port lights and confirmation button"
+	(text "Port lights and button"
 		(exclude_from_sim no)
 		(at 284.48 118.11 0)
 		(effects
@@ -551,7 +551,7 @@
 			(color 0 0 0 0)
 		)
 		(uuid "5e902199-627b-4b2e-b6c5-af3bb2ca51e8")
-		(property "Sheetname" "Indicators and confirmation"
+		(property "Sheetname" "Indicators and button"
 			(at 279.4 105.9684 0)
 			(show_name no)
 			(do_not_autoplace no)
