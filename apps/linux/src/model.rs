@@ -1163,7 +1163,7 @@ mod tests {
         let mut waiting = state.jobs[2].clone();
         waiting.run.steps[0].state = StepState::Pending;
         waiting.run.steps[0].progress = None;
-        waiting.run.steps[0].prompt = Some("Tap Trust on the device to continue.".into());
+        waiting.run.steps[0].prompt = Some("Tap Trust on the device.".into());
         assert_eq!(job_result(&waiting), waiting.run.prompt().unwrap());
         state.hubs[0].ports[0].run = Some(waiting.run.clone());
         state.hubs[0].ports[0].status = PortStatus::Working {
