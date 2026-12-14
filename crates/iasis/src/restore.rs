@@ -34,6 +34,12 @@ mod progress;
 pub(crate) use estimate::Timing;
 pub use iasis_api::{Operation, Progress};
 
+/// A successful firmware erase on a T2 leaves the Mac without an operating system.
+pub(crate) fn restore_issue(chip: u32) -> Option<&'static str> {
+    (chip == u32::from(restorekit::device::T2_CPID))
+        .then_some("A T2 firmware restore erases the Mac without installing macOS.")
+}
+
 fn completion_at(seconds: f64) -> DateTime<Utc> {
     (Utc::now() + TimeDelta::seconds(seconds.max(1.0).round() as i64)).trunc_subsecs(0)
 }
@@ -203,15 +209,26 @@ impl PreparedIpsw {
         self.bytes
     }
 
+    pub(crate) fn system(&self) -> Option<&'static str> {
+        self.product_types
+            .iter()
+            .find_map(|kind| crate::images::system(kind))
+    }
+
     pub fn erases(&self, chip: u32, board: u32) -> bool {
         self.erase_hardware.contains(&(chip, board))
+            && restore_issue(chip).is_none()
+            && self.system().is_some()
     }
 
     /// Match chip and board when available, falling back to the product type.
     pub(crate) fn restores(&self, model: &DeviceModel) -> bool {
         match (model.hardware(), model.identifier()) {
             (Some((chip, board)), _) => self.erases(chip, board),
-            (None, Some(identifier)) => self.product_types.iter().any(|kind| kind == identifier),
+            (None, Some(identifier)) => {
+                crate::images::system(identifier).is_some()
+                    && self.product_types.iter().any(|kind| kind == identifier)
+            }
             (None, None) => false,
         }
     }

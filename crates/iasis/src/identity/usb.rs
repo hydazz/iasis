@@ -93,6 +93,11 @@ impl PortDevices {
 }
 
 impl Snapshot {
+    pub(crate) fn restore_issue(&self, port: Port) -> Option<&'static str> {
+        let (chip, _) = self.target(port)?.apple.as_ref()?.hardware?;
+        crate::restore::restore_issue(chip.into())
+    }
+
     pub fn target(&self, port: Port) -> Option<&UsbDevice> {
         self.ports[port.index()].target()
     }

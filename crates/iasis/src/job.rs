@@ -589,12 +589,7 @@ impl Job {
         let os = model
             .identifier()
             .and_then(crate::images::system)
-            .or_else(|| {
-                image
-                    .product_types
-                    .iter()
-                    .find_map(|kind| crate::images::system(kind))
-            })
+            .or_else(|| image.system())
             .unwrap_or("OS");
         let setup = self
             .ask
@@ -924,6 +919,9 @@ impl ModeEntry {
             self.expected = Some(tracker.ecid);
         }
         let assessment = dfu::assess(serial, port, status, snapshot, None);
+        if let Some(reason) = assessment.restore_issue {
+            bail!(reason);
+        }
         let located = |tracker| {
             let device = device.expect("a pinned USB device");
             Next::Ready(Located {
@@ -1172,6 +1170,26 @@ mod tests {
                 expected,
                 "{operation:?} {shutdown_macs} {models:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_t2_discovered_after_dfu_entry_cannot_be_confirmed_or_installed() {
+        use crate::dfu::tests::{apple, snapshot, status};
+        let mut usb = snapshot();
+        let mut device = apple(AppleMode::Dfu, 0x1227, Some(42));
+        device.apple.as_mut().unwrap().hardware = Some((0x8012, 0x0c));
+        usb.ports[0].devices.push(device);
+        for purpose in [Purpose::Identify, Purpose::Install, Purpose::Retry] {
+            let mut entry = ModeEntry {
+                port: Port::ALL[0],
+                generation: 2,
+                expected: Some(42),
+                purpose,
+                requested: Some(RestoreAccess::EnterDfu),
+            };
+            let err = entry.observe(8, &status(), &usb, |_| None).err().unwrap();
+            assert!(err.to_string().contains("without installing macOS"));
         }
     }
 
