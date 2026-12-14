@@ -125,6 +125,8 @@ pub struct Assessment {
     pub ecid: Option<u64>,
     pub signal: Signal,
     #[serde(skip)]
+    pub(crate) restore_issue: Option<&'static str>,
+    #[serde(skip)]
     ready: bool,
     pub port_state: PortState,
     pub port_error: Option<PortError>,
@@ -175,6 +177,7 @@ impl Assessment {
             _ => Ok(()),
         };
         let path = match self.signal {
+            _ if let Some(reason) = self.restore_issue => Err(reason.into()),
             Signal::AlreadyDfu if self.ecid.is_some() => Ok((
                 RestoreAccess::InDfu,
                 self.usb_mode.unwrap_or(AppleMode::Dfu),
@@ -478,6 +481,7 @@ pub fn assess(
         usb_mode,
         ecid,
         signal,
+        restore_issue: snapshot.restore_issue(port),
         ready: status.ready_mask() & (1 << port.index()) != 0,
         port_state: p.state,
         port_error: p.error,
