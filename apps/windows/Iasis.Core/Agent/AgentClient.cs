@@ -37,8 +37,8 @@ public static class AgentRequests
     public static async Task<List<Release>> Releases(this IAgent agent, string model, CancellationToken token = default) =>
         await agent.Ask(new ReleasesRequest(model), token) is ReleasesReply reply ? reply.Releases : throw Unexpected();
 
-    public static async Task<List<Planned>> Plan(this IAgent agent, List<Selection> hubs, CancellationToken token = default) =>
-        await agent.Ask(new PlanRequest(hubs), token) is PlanReply reply ? reply.Planned : throw Unexpected();
+    public static async Task<RestorePlan> Plan(this IAgent agent, List<Selection> hubs, CancellationToken token = default) =>
+        await agent.Ask(new PlanRequest(hubs), token) is PlanReply reply ? reply.Plan : throw Unexpected();
 
     public static async Task<string> Report(this IAgent agent, CancellationToken token = default) =>
         await agent.Ask(new ReportRequest(), token) is ReportReply reply ? reply.Text : throw Unexpected();

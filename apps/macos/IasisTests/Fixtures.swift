@@ -107,13 +107,14 @@ actor FakeAgent: AgentService {
         ""
     }
 
-    func plan(_ hubs: [RestoreSelection]) async throws -> [AgentState.Planned] {
+    func plan(_ hubs: [RestoreSelection]) async throws -> AgentState.RestorePlan {
         requests.append(.plan(hubs: hubs))
-        return hubs.flatMap { hub in
+        let devices = hubs.flatMap { hub in
             hub.targets.compactMap { target in
                 target.ecid.map { AgentState.Planned(hub: hub.hub, port: target.port, ecid: $0) }
             }
         }
+        return AgentState.RestorePlan(devices: devices, skipped: [])
     }
 
     func importImage(_: URL, progress _: @escaping @Sendable (Int64) -> Void) async throws {}

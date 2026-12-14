@@ -51,8 +51,8 @@ final class DeviceBrowser {
         }
         planning = Task {
             defer { planning = nil }
-            guard let planned = await model.plan(restore), !planned.isEmpty else { return }
-            restorePrompt = .restore(RestoreConfirmation(planned: planned))
+            guard let plan = await model.plan(restore), !plan.devices.isEmpty else { return }
+            restorePrompt = .restore(RestoreConfirmation(planned: plan.devices, skipped: plan.skipped))
         }
     }
 
