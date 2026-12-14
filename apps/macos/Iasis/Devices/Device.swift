@@ -73,11 +73,13 @@ struct Device: Identifiable, Equatable {
         port.ecid.flatMap { UInt64($0, radix: 16) }.map { "0x" + String($0, radix: 16, uppercase: true) }
     }
 
-    /// The words after the device's name: what the port is doing or needs, else the Apple mode.
+    /// The wheel carries progress. A live instruction still belongs beside the name.
     var note: Note? {
         switch port.status {
-        case let .working(step, percent, _):
-            Note(run?.steps.compactMap(\.prompt).first ?? step.working(percent: percent))
+        case .working:
+            run?.steps.compactMap(\.prompt).first.map { Note($0) }
+        case .waitingForImage, .restarting, .enteringDfu:
+            nil
         case .finished:
             attention.map { Note($0.summary) }
         case .dfu, .recovery, .idle:
@@ -130,7 +132,14 @@ struct Device: Identifiable, Equatable {
 
     /// What the mark stands for: the step under way, or a result to look at.
     var activity: String? {
-        mark == .none ? nil : note?.text
+        switch port.status {
+        case let .working(step, percent, _):
+            note?.text ?? step.working(percent: percent)
+        case .waitingForImage, .restarting, .enteringDfu:
+            attention?.text
+        default:
+            mark == .none ? nil : note?.text
+        }
     }
 
     var restoreTarget: RestoreTarget {

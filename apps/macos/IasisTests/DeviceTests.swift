@@ -103,7 +103,7 @@ struct DeviceTests {
             let device = state.devices[3]
             #expect(device.name == "MacBook Neo")
             #expect(device.symbol == "laptopcomputer")
-            #expect(device.note == Note("Restarting"))
+            #expect(device.activity == "Restarting")
             #expect(device.mark == .progress(nil))
             #expect(device.isPresent && device.appearsInStatusMenu)
             #expect(DeviceActions([device]).restore == nil)
@@ -134,14 +134,14 @@ struct DeviceTests {
     @Test func eachStatusReadsAsItsMeaning() throws {
         let devices = try Fixtures.contractState.devices
         let expected: [(String, String?, Mark)] = [
-            ("iPad (10th generation)", "Restoring 42%", .progress(0.42)),
+            ("iPad (10th generation)", nil, .progress(0.42)),
             ("USB Keyboard", nil, .none),
             ("MacBook Air (M1, 2020)", "Overcurrent", .none),
             ("iPhone 17 Pro", "Unlock to Identify", .none),
             ("Off", "Overcurrent", .none),
-            ("Mac mini (2024)", "Waiting for Image", .progress(nil)),
-            ("Mac Studio (2025)", "Restarting", .progress(nil)),
-            ("Mac Pro (2023)", "Entering DFU", .progress(nil)),
+            ("Mac mini (2024)", nil, .progress(nil)),
+            ("Mac Studio (2025)", nil, .progress(nil)),
+            ("Mac Pro (2023)", nil, .progress(nil)),
             ("iMac (24-inch, 2024)", "DFU Not Confirmed", .none),
             ("iPod touch (7th generation)", "Restored · Continue on Device", .none),
             ("Empty", nil, .none),
@@ -190,12 +190,13 @@ struct DeviceTests {
         var state = try Fixtures.state
         let device = { (state: AgentState) in state.devices[2] }
         #expect(device(state).mark == .progress(0.43))
+        #expect(device(state).note == nil)
         #expect(device(state).activity == "Restoring 43%")
         #expect(device(state).menuSubtitle == "Restoring 43%")
         state.hubs[0].ports[2].status = .working(step: .setRegion, percent: nil, finishAt: nil)
         #expect(device(state).mark == .progress(nil))
         #expect(device(state).activity == "Setting Language and Region")
-        #expect(device(state).note?.text == "Setting Language and Region")
+        #expect(device(state).note == nil)
     }
 
     @Test(arguments: [
@@ -257,6 +258,7 @@ struct DeviceTests {
         state.hubs[0].ports[0].run = waiting.run
         state.hubs[0].ports[0].status = .working(step: .restore, percent: nil, finishAt: nil)
         #expect(state.devices[0].menuSubtitle == waiting.run.steps[0].prompt)
+        #expect(state.devices[0].note?.text == waiting.run.steps[0].prompt)
         #expect(ActiveRestores(devices: state.devices).count == 0)
 
         var job = try Fixtures.state.jobs[0]
@@ -277,7 +279,7 @@ struct DeviceTests {
 
         state.hubs[0].ports[3].status = .working(step: .revive, percent: nil, finishAt: nil)
         #expect(restores().count == 1)
-        #expect(state.devices[3].note?.text == "Preparing Revive")
+        #expect(state.devices[3].activity == "Preparing Revive")
         state.hubs[0].ports[3].status = .working(step: .revive, percent: 0, finishAt: nil)
         #expect(restores().count == 2)
         #expect(restores().estimate == nil)

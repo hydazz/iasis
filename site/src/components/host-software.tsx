@@ -119,7 +119,7 @@ export function HostMock() {
                   <Device className={styles.deviceIcon} aria-hidden="true" />
                   <span className={styles.deviceName}>
                     {name}
-                    <span className={styles.note}>{doing}</span>
+                    {step === "done" && <span className={styles.note}>{doing}</span>}
                   </span>
                   {step === "done" ? (
                     <span className={styles.ringPlace} />

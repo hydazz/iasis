@@ -59,7 +59,7 @@ public sealed partial class PortRow(Device device) : INotifyPropertyChanged
 
     /// Names the list item for screen readers.
     public override string ToString() =>
-        Device.Note is { } note ? $"Port {Number}, {Name}, {note.Text}" : $"Port {Number}, {Name}";
+        Device.TraySubtitle is { } status ? $"Port {Number}, {Name}, {status}" : $"Port {Number}, {Name}";
 
     private static Visibility Visible(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
 }
