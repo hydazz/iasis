@@ -14,7 +14,9 @@ The app manages restores across connected hubs. Jobs run in the host agent and c
 
 Select devices by hub and port, then choose **Restore…** or **Revive** from **Actions** in the toolbar or from the selection's context menu.
 
-For a Mac, connect its [DFU port](https://support.apple.com/en-us/120694). For an iPhone or iPad that can't enter DFU through the hub, Iasis requests recovery over USB. If Iasis asks, unlock the device and tap **Trust**. The job waits up to two minutes and continues automatically when the device trusts this computer. If Iasis warns about host power, connect a PD supply or choose **Continue**.
+Mac restores and revives require Apple silicon. Connect the Mac's [DFU port](https://support.apple.com/en-us/120694). For an Intel Mac with the T2 chip, follow [Apple's firmware recovery procedure](https://support.apple.com/en-us/108900). Restoring its firmware erases the Mac and requires a separate macOS installation.
+
+For an iPhone or iPad that can't enter DFU through the hub, Iasis requests recovery over USB. If Iasis asks, unlock the device and tap **Trust**. The job waits up to two minutes and continues automatically when the device trusts this computer. If Iasis warns about host power, connect a PD supply or choose **Continue**.
 
 Restore identifies devices before asking for confirmation. This can restart them into DFU or recovery. Erasure follows the confirmed ECIDs across port changes and installs the release the confirmation showed. Disconnected devices are skipped and a replacement in the same port is left alone. If a cached IPSW is older than the latest signed release, choose which to prefer at confirmation.
 
