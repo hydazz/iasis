@@ -32,7 +32,10 @@ Each reply occupies a single line and contains `"ok"`, an object with an `error`
 | `catalog`, `releases`, `download`, `import`, `remove` | Find, fetch, import or remove an IPSW                                         |
 | `sharing`, `restore_settings`                         | Turn USB internet sharing on or off, or change the restore settings           |
 | `create_supervision`                                  | Generate a supervision identity when the agent has none                       |
+| `check_supervision_access`                            | Check import or export access before asking for the archive password          |
 | `import_supervision`, `export_supervision`            | Replace or export the supervision identity                                    |
+
+Wait for `"ok"` from `check_supervision_access` before prompting. Linux may ask for administrator approval at this point. The agent checks access again on each import or export. Both operations require a nonempty backup password.
 
 Use the [request examples](fixtures/requests.json) and [reply examples](fixtures/replies.json) for field names and encodings. For `import` or `update` with a byte count, write exactly that many raw file bytes immediately after the newline. Read the reply before sending another request. The agent closes the connection if an upload is refused with bytes outstanding.
 

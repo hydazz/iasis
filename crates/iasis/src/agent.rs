@@ -1426,6 +1426,7 @@ impl Agent {
             Request::CreateSupervision => self.supervision.create().inspect_err(|error| {
                 log::warn!("Supervision identity creation failed: {error:#}");
             }),
+            Request::CheckSupervisionAccess => return Reply::Ok,
             Request::ImportSupervision { pkcs12, password } => {
                 let password = SecretString::from(password);
                 base64::engine::general_purpose::STANDARD
@@ -2000,7 +2001,8 @@ mod socket {
                         let handle = |request: Request, payload: &mut dyn Read| {
                             if matches!(
                                 request,
-                                Request::ImportSupervision { .. }
+                                Request::CheckSupervisionAccess
+                                    | Request::ImportSupervision { .. }
                                     | Request::ExportSupervision { .. }
                             ) {
                                 #[cfg(target_os = "linux")]
@@ -2225,8 +2227,9 @@ mod socket {
 
         pub fn request(&mut self, request: &Request) -> Result<()> {
             match self.ask(request)? {
+                Reply::Ok => Ok(()),
                 Reply::Error(error) => bail!(error),
-                _ => Ok(()),
+                _ => bail!("Unexpected reply from the agent"),
             }
         }
 

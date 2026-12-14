@@ -21,6 +21,7 @@ nonisolated enum AgentRequest: Encodable, Equatable {
     case restoreSettings(RestoreOptions)
     /// Generates an identity when the agent has none.
     case createSupervision
+    case checkSupervisionAccess
     /// Replaces the current identity with a base64-encoded PKCS #12 archive.
     case importSupervision(pkcs12: String, password: String)
     case exportSupervision(password: String)
@@ -114,6 +115,8 @@ nonisolated enum AgentRequest: Encodable, Equatable {
             }
         case .createSupervision:
             try fields.encode("create_supervision", forKey: .op)
+        case .checkSupervisionAccess:
+            try fields.encode("check_supervision_access", forKey: .op)
         case let .importSupervision(pkcs12, password):
             try fields.encode("import_supervision", forKey: .op)
             try fields.encode(pkcs12, forKey: .pkcs12)
