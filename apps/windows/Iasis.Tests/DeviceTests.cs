@@ -304,7 +304,7 @@ public class DeviceTests
         starting.Run.Steps[0].State = StepState.Pending;
         starting.Run.Steps[0].Progress = null;
         Assert.Equal("Preparing Restore", starting.Result());
-        starting.Run.Steps[0].Prompt = "Tap Trust on the device to continue.";
+        starting.Run.Steps[0].Prompt = "Tap Trust on the device.";
         Assert.Equal(starting.Run.Steps[0].Prompt, starting.Result());
         state.Hubs[0].Ports[0].Run = starting.Run;
         state.Hubs[0].Ports[0].Status = new PortStatus.Working(StepKind.Restore);

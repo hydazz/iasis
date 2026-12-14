@@ -47,12 +47,12 @@ fn job_results_distinguish_waiting_for_trust_and_no_setup_needed() {
         percent: None,
         finish_at: None,
     };
-    state.jobs[2].run.steps[0].prompt = Some("Tap Trust on the device to continue.".into());
+    state.jobs[2].run.steps[0].prompt = Some("Tap Trust on the device.".into());
     state.hubs[0].ports[0].run = Some(state.jobs[2].run.clone());
     let list = jobs::list(&state, &screen(148));
     assert!(list.contains("Setup steps complete"));
     assert!(jobs::detail(&state, &state.jobs[1], &screen(148)).contains("No changes were needed."));
-    assert!(list.contains("Tap Trust on the device to continue."));
+    assert!(list.contains("Tap Trust on the device."));
 }
 
 #[test]
