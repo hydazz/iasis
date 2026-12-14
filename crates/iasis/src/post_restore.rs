@@ -510,8 +510,8 @@ pub(crate) fn with_session(
     }
 }
 
-pub(crate) const UNLOCK: &str = "Unlock the device to continue.";
-pub(crate) const TRUST: &str = "Tap Trust on the device to continue.";
+pub(crate) const UNLOCK: &str = "Unlock the device.";
+pub(crate) const TRUST: &str = "Tap Trust on the device.";
 
 fn pairing_prompt(error: restorekit::Error) -> Result<&'static str> {
     match error {
@@ -628,11 +628,11 @@ mod tests {
         use restorekit::Error;
         assert_eq!(
             pairing_prompt(Error::DeviceLocked).unwrap(),
-            "Unlock the device to continue."
+            "Unlock the device."
         );
         assert_eq!(
             pairing_prompt(Error::TrustPending).unwrap(),
-            "Tap Trust on the device to continue."
+            "Tap Trust on the device."
         );
         let denied = pairing_prompt(Error::TrustDenied).unwrap_err();
         assert_eq!(error_state(&denied), StepState::OnDevice);

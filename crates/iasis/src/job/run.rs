@@ -466,19 +466,16 @@ mod tests {
             ecid: Some(ECID),
         };
         let run = Run::restore(HUB, target, Operation::Restore, None, Default::default());
-        run.prompt(Some("Unlock the device to continue."));
-        run.prompt(Some("Tap Trust on the device to continue."));
+        run.prompt(Some("Unlock the device."));
+        run.prompt(Some("Tap Trust on the device."));
         assert!(run.busy());
         assert!(run.snapshot().active_restore().is_none());
-        assert_eq!(
-            run.snapshot().prompt(),
-            Some("Tap Trust on the device to continue.")
-        );
+        assert_eq!(run.snapshot().prompt(), Some("Tap Trust on the device."));
         assert_eq!(run.snapshot().outcome(), None);
         run.prompt(None);
         assert!(run.snapshot().prompt().is_none());
         assert!(run.busy());
-        run.prompt(Some("Tap Trust on the device to continue."));
+        run.prompt(Some("Tap Trust on the device."));
         run.stop(
             StepState::NotStarted,
             "The device declined to trust this computer.".into(),

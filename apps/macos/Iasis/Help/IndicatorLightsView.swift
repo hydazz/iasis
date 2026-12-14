@@ -10,8 +10,8 @@ struct IndicatorLightsView: View {
                 light(.green, "Green", "Device ready for hub actions")
                 light(.white, "Pulsing White", "DFU or reboot requested", .pulse)
                 light(.amber, "Amber", "Waiting for power")
-                light(.purple, "Purple", "Waiting for a restore update from the host")
-                light(.purple, "Pulsing Purple", "Preparing or restoring", .pulse)
+                light(.purple, "Purple", "Waiting for the host to report")
+                light(.purple, "Pulsing Purple", "Restore, revive or setup in progress", .pulse)
                 light(.red, "Red", "Port fault")
             } header: {
                 Text("Port Lights")
