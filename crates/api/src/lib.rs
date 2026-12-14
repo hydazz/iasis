@@ -502,10 +502,8 @@ pub struct PortView {
     /// Fault text shared with the hub screen.
     pub fault: Option<String>,
     pub dfu: bool,
-    /// Steps Advance Setup would run on an idle, booted iPhone or iPad with the restore
-    /// settings, including any the agent couldn't check. Empty when none are left. `None` when
-    /// the device can't take Advance Setup.
-    pub advance_setup: Option<Vec<StepKind>>,
+    /// Standalone setup with the current defaults. Absent while checking or unavailable.
+    pub advance_setup: Option<SetupAction>,
     pub reboot: bool,
     /// Enables both restore and revive.
     pub restore: bool,
@@ -688,6 +686,18 @@ pub fn restore_remaining_secs(
     (latest? - now).num_seconds().try_into().ok()
 }
 
+/// How a supported device participates in an Advance Setup selection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SetupAction {
+    /// Open a paired session to find out whether work remains.
+    Check,
+    /// The next requested step is known to be outstanding.
+    Advance,
+    /// Leave this device out of the request.
+    Complete,
+}
+
 /// The steps requested together for one target, in execution order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OperationRun {
@@ -708,6 +718,9 @@ pub struct OperationStep {
     pub language: Option<SetupLanguage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub progress: Option<Progress>,
+    /// A live instruction while the active step waits for the user on the device.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub estimated_completion_at: Option<DateTime<Utc>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -826,6 +839,10 @@ impl std::fmt::Display for OperationRun {
 }
 
 impl OperationRun {
+    pub fn prompt(&self) -> Option<&str> {
+        self.steps.iter().find_map(|step| step.prompt.as_deref())
+    }
+
     pub fn device_ecid(&self) -> Option<u64> {
         u64::from_str_radix(self.ecid.as_deref()?, 16).ok()
     }

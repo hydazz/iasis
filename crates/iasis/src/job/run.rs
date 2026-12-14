@@ -36,6 +36,7 @@ fn step(kind: StepKind) -> OperationStep {
         erase: None,
         system: None,
         language: None,
+        prompt: None,
         progress: None,
         estimated_completion_at: None,
         error: None,
@@ -242,6 +243,18 @@ impl Run {
         });
     }
 
+    pub fn prompt(&self, message: Option<&str>) {
+        self.update(|run| {
+            if let Some(step) = run
+                .steps
+                .iter_mut()
+                .find(|step| step.state == StepState::Active)
+            {
+                step.prompt = message.map(str::to_owned);
+            }
+        });
+    }
+
     pub fn start(&self) {
         self.update(|run| {
             if let Some(next) = run
@@ -301,6 +314,7 @@ impl Run {
             if let Some(current) = remaining.next() {
                 current.estimated_completion_at = None;
                 current.state = state;
+                current.prompt = None;
                 current.error = Some(message);
             }
             for step in remaining {
@@ -340,6 +354,35 @@ mod tests {
         let ended = logged();
         assert_eq!(ended.len(), first.len() + 1);
         assert!(ended.last().unwrap().contains("the hub restarted"));
+    }
+
+    #[test]
+    fn a_trust_prompt_keeps_the_job_active_until_it_continues_or_stops() {
+        let target = Target {
+            port: Port::ALL[0],
+            generation: 1,
+            ecid: Some(ECID),
+        };
+        let run = Run::restore(HUB, target, Operation::Restore, None, Default::default());
+        run.start();
+        run.prompt(Some("Unlock the device to continue."));
+        run.prompt(Some("Tap Trust on the device to continue."));
+        assert!(run.busy());
+        assert_eq!(
+            run.snapshot().prompt(),
+            Some("Tap Trust on the device to continue.")
+        );
+        assert_eq!(run.snapshot().outcome(), None);
+        run.prompt(None);
+        assert!(run.snapshot().prompt().is_none());
+        assert!(run.busy());
+        run.prompt(Some("Tap Trust on the device to continue."));
+        run.stop(
+            StepState::NotStarted,
+            "The device declined to trust this computer.".into(),
+        );
+        assert!(run.snapshot().prompt().is_none());
+        assert!(!run.busy());
     }
 
     #[test]

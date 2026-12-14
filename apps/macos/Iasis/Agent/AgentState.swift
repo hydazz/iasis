@@ -111,8 +111,7 @@ nonisolated struct AgentState: Codable, Equatable {
         var dfu: Bool
         var reboot: Bool
         var restore: Bool
-        /// Setup steps left, or nil when the device can't take Advance Setup.
-        var advanceSetup: [StepKind]?
+        var advanceSetup: SetupAction?
         /// The job whose steps `run` shows.
         var job: UInt64?
         /// Image ID for a download blocking this port.
@@ -419,6 +418,7 @@ nonisolated struct AgentState: Codable, Equatable {
         var system: SystemVersion?
         var language: SetupLanguage?
         var progress: Progress?
+        var prompt: String?
         var estimatedCompletionAt: Date?
         var error: String?
         var erase: EraseVerdict?
@@ -428,6 +428,10 @@ nonisolated struct AgentState: Codable, Equatable {
         enum Status: String, Codable { case confirmed, failed, unconfirmed }
         var status: Status
         var evidence: String?
+    }
+
+    enum SetupAction: String, Codable {
+        case check, advance, complete
     }
 
     enum StepKind: String, Codable {

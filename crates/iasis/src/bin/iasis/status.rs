@@ -224,7 +224,11 @@ pub fn sharing<'a>(
 /// Pipes report meaningful changes, without an event for every tick of an estimate.
 pub fn event(port: &PortView) -> String {
     match port.status {
-        PortStatus::Working { step, percent, .. } => words::progress_event(step, percent),
+        PortStatus::Working { step, percent, .. }
+            if port.run.as_ref().and_then(|run| run.prompt()).is_none() =>
+        {
+            words::progress_event(step, percent)
+        }
         _ => words::status(port, chrono::Utc::now()),
     }
 }

@@ -10,6 +10,9 @@ use iasis_api::{
 /// The port's status in a few words. An idle device says nothing, so what needs attention
 /// stands out.
 pub fn status(port: &PortView, now: DateTime<Utc>) -> String {
+    if let Some(prompt) = port.run.as_ref().and_then(OperationRun::prompt) {
+        return prompt.to_owned();
+    }
     match port.status {
         PortStatus::Off => port
             .fault
@@ -104,6 +107,11 @@ pub fn outcome(kind: JobKind, outcome: Outcome, run: Option<&OperationRun>) -> S
     let (done, noun) = match kind {
         JobKind::Restore => ("Restored", "Restore"),
         JobKind::Revive => ("Revived", "Revive"),
+        JobKind::AdvanceSetup
+            if run.is_some_and(|run| run.steps.iter().all(|s| s.state == StepState::Skipped)) =>
+        {
+            ("Already complete", "Setup")
+        }
         JobKind::AdvanceSetup => ("Set up", "Setup"),
     };
     match (outcome, kind) {
@@ -194,7 +202,7 @@ pub fn step(step: &OperationStep, now: DateTime<Utc>) -> Vec<String> {
             StepState::Skipped => "Skipped".into(),
         });
     }
-    if let Some(error) = &step.error {
+    if let Some(error) = step.error.as_ref().or(step.prompt.as_ref()) {
         parts.push(error.clone());
     }
     if let Some(system) = &step.system {

@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use iasis::agent::Client;
-use iasis_api::{HubView, PortView, Request, State, Usb};
+use iasis_api::{HubView, PortView, Request, SetupAction, State, Usb};
 
 use crate::{
     cli::{self, PortCommand},
@@ -133,11 +133,10 @@ pub fn show(state: &State, hub: &HubView, port: &PortView, screen: &Screen) -> S
     if port.reboot {
         actions.push("reboot".into());
     }
-    if port
-        .advance_setup
-        .as_ref()
-        .is_some_and(|steps| !steps.is_empty())
-    {
+    if matches!(
+        port.advance_setup,
+        Some(SetupAction::Check | SetupAction::Advance)
+    ) {
         actions.push("advance-setup".into());
     }
     details.add("Commands", actions.join(", "));
