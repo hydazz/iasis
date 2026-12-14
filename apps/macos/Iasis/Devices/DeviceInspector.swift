@@ -74,7 +74,9 @@ struct DeviceInspector: View {
 
     @ViewBuilder private var connection: some View {
         LabeledContent("Port", value: "\(device.hubTitle) · \(device.port.number)")
-        LabeledContent("USB", value: device.usb)
+        if let usb = device.usb {
+            LabeledContent("USB", value: usb)
+        }
         if let power = device.port.power {
             LabeledContent("Power", value: power.reading)
         }

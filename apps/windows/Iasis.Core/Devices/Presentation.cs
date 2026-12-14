@@ -51,7 +51,7 @@ public static class JobResults
     /// How the job ended, or the step under way.
     public static string Result(this JobRecord job) =>
         job.Outcome is { } outcome ? outcome.Title(job.Kind, job.Run)
-        : job.Run.Steps.FirstOrDefault(step => step.State is StepState.Active or StepState.Pending) is { } step ? step.Prompt ?? step.Kind.Working(step.Progress?.Percent)
+        : job.Run.Steps.FirstOrDefault(step => step.State is StepState.Active or StepState.Pending) is { } step ? step.Prompt?.Title() ?? step.Kind.Working(step.Progress?.Percent)
         : "In Progress";
 
     public static string? FollowUp(this JobRecord job) => job.Outcome switch

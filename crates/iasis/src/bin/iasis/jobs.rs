@@ -149,7 +149,7 @@ fn job_status(state: &State, job: &JobRecord, screen: Option<&Screen>) -> String
         };
     }
     if let Some(prompt) = job.run.prompt() {
-        return prompt.to_owned();
+        return words::waiting(prompt).into();
     }
     match job
         .run

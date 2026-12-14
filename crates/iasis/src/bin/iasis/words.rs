@@ -2,10 +2,17 @@
 
 use chrono::{DateTime, Utc};
 use iasis_api::{
-    DeviceMode, EraseVerdict, HubView, JobKind, OperationRun, OperationStep, Outcome, PortPower,
-    PortStatus, PortView, PowerAgreement, Shortage, StepKind, StepState, Supply, SystemVersion,
-    Usb, UsbLink,
+    DeviceMode, EraseVerdict, HubView, JobKind, OperationRun, OperationStep, Outcome,
+    PairingPrompt, PortPower, PortStatus, PortView, PowerAgreement, Shortage, StepKind, StepState,
+    Supply, SystemVersion, UsbLink,
 };
+
+pub fn waiting(prompt: PairingPrompt) -> &'static str {
+    match prompt {
+        PairingPrompt::Trust => "Waiting for trust",
+        PairingPrompt::Unlock => "Waiting for unlock",
+    }
+}
 
 /// The port's status in a few words. An idle device says nothing, so what needs attention
 /// stands out.
@@ -25,10 +32,13 @@ pub fn status(port: &PortView, now: DateTime<Utc>) -> String {
             .run
             .as_ref()
             .and_then(OperationRun::prompt)
-            .map_or_else(|| working(step, percent, finish_at, now), str::to_owned),
+            .map_or_else(
+                || working(step, percent, finish_at, now),
+                |prompt| waiting(prompt).into(),
+            ),
         PortStatus::Restarting => "Restarting".into(),
         PortStatus::EnteringDfu => "Entering DFU".into(),
-        PortStatus::DfuUnconfirmed => "DFU not confirmed".into(),
+        PortStatus::DfuUnconfirmed => "DFU unconfirmed".into(),
         PortStatus::ContinueOnDevice if port.run.as_ref().is_some_and(|run| run.installed()) => {
             "Restored · Continue on device".into()
         }
@@ -39,7 +49,8 @@ pub fn status(port: &PortView, now: DateTime<Utc>) -> String {
         PortStatus::WaitingForPower => "Waiting for power".into(),
         PortStatus::NotDfuPort => "Not the DFU port".into(),
         PortStatus::Identifying => "Identifying".into(),
-        PortStatus::WaitingForUsb => "Unlock to identify".into(),
+        PortStatus::WaitingForUsb => "Waiting for USB".into(),
+        PortStatus::WaitingForDevice => "Waiting for device".into(),
         PortStatus::Dfu => "DFU".into(),
         PortStatus::Recovery => "Recovery".into(),
     }
@@ -221,8 +232,12 @@ pub fn step(step: &OperationStep, now: DateTime<Utc>) -> Vec<String> {
             StepState::Skipped => "Skipped".into(),
         });
     }
-    if let Some(error) = step.error.as_ref().or(step.prompt.as_ref()) {
-        parts.push(error.clone());
+    if let Some(message) = step
+        .prompt
+        .map(PairingPrompt::instruction)
+        .or(step.error.as_deref())
+    {
+        parts.push(message.to_owned());
     }
     if let Some(system) = &step.system {
         parts.push(self::system(system));
@@ -277,20 +292,19 @@ pub fn milli(value: u32) -> String {
     text.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
 
-/// What the host sees of the device on USB: its rate, the generation when the rate isn't
-/// known, or that it isn't on USB at all.
-pub fn link(port: &PortView) -> String {
-    if !port.occupied {
-        return String::new();
+fn generation(link: UsbLink) -> &'static str {
+    match link {
+        UsbLink::Usb => "USB",
+        UsbLink::Usb2 => "USB 2",
+        UsbLink::Usb3 => "USB 3",
     }
-    match (port.link_mbps, port.link, port.usb) {
-        (Some(mbps), ..) => rate(mbps),
-        (None, Some(UsbLink::Usb3), _) => "USB 3".into(),
-        (None, Some(UsbLink::Usb2), _) => "USB 2".into(),
-        (None, Some(UsbLink::Usb), _) => "USB".into(),
-        (None, None, Some(Usb::Absent)) => "No USB".into(),
-        (None, None, _) => String::new(),
-    }
+}
+
+/// Prefer the negotiated rate to the USB generation in the overview.
+pub fn link(port: &PortView) -> Option<String> {
+    port.link_mbps
+        .map(rate)
+        .or_else(|| port.link.map(|link| generation(link).to_owned()))
 }
 
 pub fn rate(mbps: u16) -> String {
@@ -303,17 +317,17 @@ pub fn rate(mbps: u16) -> String {
 
 /// The device's USB presence for the port detail, with Debug USB as part of the connection.
 pub fn usb(port: &PortView) -> Option<String> {
-    let link = match port.link {
-        Some(UsbLink::Usb3) => "USB 3",
-        Some(UsbLink::Usb2) => "USB 2",
-        _ => "USB",
-    };
-    let mut connection = match (port.usb, port.link, port.link_mbps) {
-        (_, None, None) if port.debug_usb => return Some("Debug USB".into()),
-        (Some(Usb::Absent), None, _) if !port.debug_usb => return Some("Not on USB".into()),
-        (None, None, _) if !port.debug_usb => return None,
-        (_, _, Some(mbps)) => format!("{link} ({})", rate(mbps)),
-        _ => link.to_owned(),
+    if !port.enabled || !port.occupied {
+        return None;
+    }
+    let mut connection = match (port.link, port.link_mbps) {
+        (None, None) => return port.debug_usb.then(|| "Debug USB".into()),
+        (Some(link), None) => generation(link).to_owned(),
+        (link, Some(mbps)) => format!(
+            "{} ({})",
+            generation(link.unwrap_or(UsbLink::Usb)),
+            rate(mbps)
+        ),
     };
     if port.debug_usb {
         connection.push_str(" · Debug USB");

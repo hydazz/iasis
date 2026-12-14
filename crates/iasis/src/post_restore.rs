@@ -10,7 +10,9 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use iasis_api::{SetupAction, SetupLanguage, SetupOptions, StepKind, StepState, SystemVersion};
+use iasis_api::{
+    PairingPrompt, SetupAction, SetupLanguage, SetupOptions, StepKind, StepState, SystemVersion,
+};
 use restorekit_sys as sys;
 
 #[derive(Debug, thiserror::Error)]
@@ -497,10 +499,11 @@ pub(crate) fn with_session(
         }
         if Instant::now() >= deadline {
             if let Some(prompt) = run.snapshot().prompt() {
-                return Err(OnDevice(if prompt == UNLOCK {
-                    "Timed out waiting for the device to be unlocked."
-                } else {
-                    "Timed out waiting for the device to trust this computer."
+                return Err(OnDevice(match prompt {
+                    PairingPrompt::Unlock => "Timed out waiting for the device to be unlocked.",
+                    PairingPrompt::Trust => {
+                        "Timed out waiting for the device to trust this computer."
+                    }
                 })
                 .into());
             }
@@ -510,13 +513,10 @@ pub(crate) fn with_session(
     }
 }
 
-pub(crate) const UNLOCK: &str = "Unlock the device.";
-pub(crate) const TRUST: &str = "Tap Trust on the device.";
-
-fn pairing_prompt(error: restorekit::Error) -> Result<&'static str> {
+fn pairing_prompt(error: restorekit::Error) -> Result<PairingPrompt> {
     match error {
-        restorekit::Error::DeviceLocked => Ok(UNLOCK),
-        restorekit::Error::TrustPending => Ok(TRUST),
+        restorekit::Error::DeviceLocked => Ok(PairingPrompt::Unlock),
+        restorekit::Error::TrustPending => Ok(PairingPrompt::Trust),
         restorekit::Error::TrustDenied => {
             Err(OnDevice("The device declined to trust this computer.").into())
         }
@@ -628,11 +628,11 @@ mod tests {
         use restorekit::Error;
         assert_eq!(
             pairing_prompt(Error::DeviceLocked).unwrap(),
-            "Unlock the device."
+            PairingPrompt::Unlock
         );
         assert_eq!(
             pairing_prompt(Error::TrustPending).unwrap(),
-            "Tap Trust on the device."
+            PairingPrompt::Trust
         );
         let denied = pairing_prompt(Error::TrustDenied).unwrap_err();
         assert_eq!(error_state(&denied), StepState::OnDevice);
