@@ -341,8 +341,9 @@ public sealed partial class StepRow : Grid
         erase.Text = step.Erase?.Title() ?? "";
         erase.Style = Theme.Style(step.Erase?.Status == EraseStatus.Failed ? "CaptionCritical" : "CaptionSecondary");
         ToolTipService.SetToolTip(erase, step.Erase?.Evidence);
-        Make.Collapse(error, step.Error is null);
-        error.Text = step.Error ?? "";
+        var message = step.Prompt ?? step.Error;
+        Make.Collapse(error, message is null);
+        error.Text = message ?? "";
         ShowMark();
         Tick(DateTimeOffset.Now);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(this, $"{title.Text}, {step.State.Title()}");

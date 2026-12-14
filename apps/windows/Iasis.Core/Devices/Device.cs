@@ -62,7 +62,8 @@ public sealed record Device(
     /// What the row says after the name. An idle device names its Apple mode, unless it's booted.
     public Note? Note => Port.Status switch
     {
-        PortStatus.Empty or PortStatus.Identifying or PortStatus.Working => null,
+        PortStatus.Empty or PortStatus.Identifying => null,
+        PortStatus.Working => Run?.Steps.FirstOrDefault(step => step.Prompt is not null)?.Prompt is { } prompt ? new Note(prompt) : null,
         PortStatus.Finished(var kind, var outcome) => new Note(outcome.FollowUp(Run) is { } step
             ? $"{outcome.Title(kind, Run)} · {step}"
             : outcome.Title(kind, Run)),
@@ -98,7 +99,7 @@ public sealed record Device(
     /// What the mark stands for: the step under way, such as "Restoring 43%", or the result it flags.
     public string? Activity => Port.Status switch
     {
-        PortStatus.Working(var step, var percent, _) => step.Working(percent),
+        PortStatus.Working(var step, var percent, _) => Note?.Text ?? step.Working(percent),
         _ => Mark == Mark.None ? null : Note?.Text,
     };
 
@@ -233,7 +234,7 @@ public sealed class DeviceActions
         }
         // Leave out devices that already have everything the restore settings ask for.
         if (devices.All(device => device.Port.AdvanceSetup is not null)
-            && devices.Where(device => device.Port.AdvanceSetup!.Count > 0).Selections() is { Count: > 0 } setup)
+            && devices.Where(device => device.Port.AdvanceSetup != SetupAction.Complete).Selections() is { Count: > 0 } setup)
         {
             AdvanceSetup = new AdvanceSetupRequest(setup);
         }

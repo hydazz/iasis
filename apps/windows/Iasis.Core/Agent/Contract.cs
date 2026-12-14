@@ -101,8 +101,7 @@ public sealed class Port
     public uint AllocatedMw { get; set; }
     public string? Fault { get; set; }
     public bool Dfu { get; set; }
-    /// Setup steps left, or null when the device can't take Advance Setup.
-    public List<StepKind>? AdvanceSetup { get; set; }
+    public SetupAction? AdvanceSetup { get; set; }
     public bool Reboot { get; set; }
     /// Enables both restore and revive.
     public bool Restore { get; set; }
@@ -211,6 +210,7 @@ public sealed class OperationStep
     public SystemVersion? System { get; set; }
     public SetupLanguage? Language { get; set; }
     public Progress? Progress { get; set; }
+    public string? Prompt { get; set; }
     public DateTimeOffset? EstimatedCompletionAt { get; set; }
     public string? Error { get; set; }
 }
@@ -413,6 +413,9 @@ public enum PowerAgreement { Pd, TypeC }
 
 [JsonConverter(typeof(SnakeCaseEnum<Operation>))]
 public enum Operation { Restore, Revive }
+
+[JsonConverter(typeof(SnakeCaseEnum<SetupAction>))]
+public enum SetupAction { Check, Advance, Complete }
 
 /// What a job was asked to do.
 [JsonConverter(typeof(SnakeCaseEnum<JobKind>))]

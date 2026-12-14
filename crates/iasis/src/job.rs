@@ -325,6 +325,7 @@ impl Job {
         );
         let taken = self.hub.work.take(self.port);
         if let Some(ecid) = self.ecid {
+            self.preflight(ecid)?;
             self.preparing(ecid, None);
         }
         let awake = crate::awake::hold("Preparing a restore");
@@ -364,6 +365,43 @@ impl Job {
             self.setup_device(&tracker)?;
         }
         Ok(())
+    }
+
+    /// Check trust after confirmation, before fetching an image. A booted device
+    /// that can enter DFU directly doesn't need a lockdown session.
+    fn preflight(&self, ecid: u64) -> Result<()> {
+        let Some(link) = self.hub.link() else {
+            return Ok(());
+        };
+        let Some((status, snapshot)) = link.sample() else {
+            return Ok(());
+        };
+        let serial = self.hub.work.hub;
+        let port = self.port;
+        let assessment = dfu::assess(serial, port, &status, &snapshot, None);
+        if !matches!(
+            assessment
+                .actions(&status.ports[port.index()], crate::native::mux::missing_for)
+                .restore,
+            Ok(RestoreAccess::EnterRecovery)
+        ) {
+            return Ok(());
+        }
+        crate::post_restore::with_session(
+            || {
+                let (status, snapshot) = link.sample().context("The hub disconnected")?;
+                ensure!(
+                    link.alive()
+                        && status.ports[port.index()].generation == self.generation
+                        && locate(serial, port, Some(ecid), &snapshot)?.is_some(),
+                    "The selected device or port changed"
+                );
+                Ok(Some(ecid))
+            },
+            &self.host.supervision,
+            &self.run,
+            |_| Ok(()),
+        )
     }
 
     fn after(&self, image: &PreparedIpsw) -> PostRestoreAction {

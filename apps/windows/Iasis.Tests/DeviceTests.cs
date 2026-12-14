@@ -287,6 +287,9 @@ public class DeviceTests
             jobs.Select(job => job.Result()));
         Assert.Equal(["Set Region Failed", null, null, null, null], jobs.Select(job => job.FollowUp()));
 
+        jobs[1].Run.Steps.ForEach(step => step.State = StepState.Skipped);
+        Assert.Equal("Already Complete", jobs[1].Result());
+
         var restored = jobs[0];
         restored.Outcome = Outcome.Succeeded;
         restored.Run.Steps = [restored.Run.Steps[0]];
@@ -297,6 +300,9 @@ public class DeviceTests
         starting.Run.Steps[0].State = StepState.Pending;
         starting.Run.Steps[0].Progress = null;
         Assert.Equal("Restoring", starting.Result());
+        starting.Run.Steps[0].State = StepState.Active;
+        starting.Run.Steps[0].Prompt = "Tap Trust on the device to continue.";
+        Assert.Equal(starting.Run.Steps[0].Prompt, starting.Result());
     }
 
     [Fact]
@@ -459,10 +465,13 @@ public class DeviceTests
         IEnumerable<int> Offered(int[] ports) =>
             Actions(state.Devices().Where(device => ports.Contains(device.Port.Number))).AdvanceSetup?.Hubs
                 .SelectMany(hub => hub.Targets).Select(target => target.Port) ?? [];
-        state.Hubs[0].Ports[1].AdvanceSetup = [StepKind.RequestEnrollment];
-        state.Hubs[0].Ports[3].AdvanceSetup = [];
+        state.Hubs[0].Ports[1].AdvanceSetup = SetupAction.Advance;
+        state.Hubs[0].Ports[3].AdvanceSetup = SetupAction.Complete;
         Assert.Equal([2], Offered([2, 4]));
         Assert.Empty(Offered([4]));
+
+        state.Hubs[0].Ports[2].AdvanceSetup = SetupAction.Check;
+        Assert.Equal([2, 3], Offered([2, 3, 4]));
 
         // A device that can't take Advance Setup withholds it.
         state.Hubs[0].Ports[3].AdvanceSetup = null;

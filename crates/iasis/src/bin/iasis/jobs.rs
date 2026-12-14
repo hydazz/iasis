@@ -109,6 +109,9 @@ fn job_status(state: &State, job: &JobRecord, screen: Option<&Screen>) -> String
         }
         return text;
     }
+    if let Some(prompt) = job.run.prompt() {
+        return prompt.to_owned();
+    }
     // The port knows more while it shows this job, such as a download it waits for.
     if let Some(port) = current_port(state, job)
         && port.status != PortStatus::Idle
