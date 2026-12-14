@@ -4,47 +4,74 @@ struct IndicatorLightsView: View {
     static let windowID = "lights"
 
     var body: some View {
-        Form {
-            Section {
-                light(.white, "White", "Device connected")
-                light(.green, "Green", "Device ready for hub actions")
-                light(.white, "Pulsing White", "DFU or reboot requested", .pulse)
-                light(.amber, "Amber", "Waiting for power")
-                light(.purple, "Purple", "Waiting for the host to report")
-                light(.purple, "Pulsing Purple", "Restore, revive or setup in progress", .pulse)
-                light(.red, "Red", "Port fault")
-            } header: {
-                Text("Port Lights")
-            } footer: {
-                Text("Unselected ports dim. Faults stay bright.")
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                section("Port Lights", footer: "Unselected ports dim. Faults stay bright.") {
+                    light(.white, "White", "Device connected")
+                    light(.green, "Green", "Ready for hub actions")
+                    light(.amber, "Amber", "Waiting for power")
+                    light(.purple, "Purple", "Awaiting host report")
+                    light(.white, "Pulsing White", "DFU or reboot requested", .pulse)
+                    light(.purple, "Pulsing Purple", "Operation in progress", .pulse)
+                    light(.red, "Red", "Port fault")
+                }
+                section("Hub Status") {
+                    light(.white, "White", "Host agent disconnected")
+                    light(.green, "Green", "Host agent connected")
+                    light(.red, "Red", "Power or I²C fault")
+                }
+                section("Action Selection") {
+                    light(.blue, "Blue", "DFU")
+                    light(.amber, "Amber", "Reboot")
+                    light(.purple, "Purple", "Restore")
+                    light(.purple, "Blinking Purple", "Erase confirmation", .blink)
+                }
             }
-            Section {
-                light(.white, "White", "Hub running without the host agent")
-                light(.green, "Green", "Host agent connected")
-                light(.blue, "Blue", "DFU selected")
-                light(.amber, "Amber", "Reboot selected")
-                light(.purple, "Purple", "Restore selected")
-                light(.purple, "Blinking Purple", "Waiting for erase confirmation", .blink)
-                light(.red, "Red", "Port power off after an input or I²C fault")
-            } header: {
-                Text("Status Light")
-            }
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
+            .padding(.bottom, 18)
         }
-        .formStyle(.grouped)
         .frame(minWidth: 380, minHeight: 320)
     }
 
-    private func light(_ hue: AgentState.Hue, _ label: LocalizedStringKey, _ meaning: LocalizedStringKey, _ pattern: LightSample.Pattern = .steady) -> some View {
-        HStack(spacing: 12) {
-            LightSample(hue: hue, pattern: pattern)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(label)
-                Text(meaning)
+    private func section(_ title: LocalizedStringKey, footer: LocalizedStringKey? = nil, @ViewBuilder rows: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(title)
+                .font(.headline)
+                .padding(.leading, 10)
+                .accessibilityAddTraits(.isHeader)
+            Group(subviews: rows()) { lights in
+                VStack(spacing: 0) {
+                    ForEach(lights) { light in
+                        if light.id != lights.first?.id {
+                            Divider().padding(.leading, 31)
+                        }
+                        light
+                    }
+                }
+            }
+            .padding(.horizontal, 10)
+            .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 12))
+            if let footer {
+                Text(footer)
                     .font(.callout)
+                    .padding(.leading, 10)
                     .foregroundStyle(.secondary)
             }
         }
+    }
+
+    private func light(_ hue: AgentState.Hue, _ label: LocalizedStringKey, _ meaning: LocalizedStringKey, _ pattern: LightSample.Pattern = .steady) -> some View {
+        HStack(spacing: 11) {
+            LightSample(hue: hue, pattern: pattern)
+                .frame(width: 20)
+                .accessibilityHidden(true)
+            Text(label)
+                .frame(width: 110, alignment: .leading)
+            Text(meaning)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, minHeight: 31, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
 }
