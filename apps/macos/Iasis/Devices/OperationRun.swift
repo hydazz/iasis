@@ -1,5 +1,21 @@
 import Foundation
 
+extension AgentState.PairingPrompt {
+    var title: String {
+        switch self {
+        case .trust: "Waiting for Trust"
+        case .unlock: "Waiting for Unlock"
+        }
+    }
+
+    var instruction: String {
+        switch self {
+        case .trust: "Tap Trust on the device."
+        case .unlock: "Unlock the device."
+        }
+    }
+}
+
 extension AgentState.OperationRun {
     var installed: Bool {
         steps.first?.kind == .restore && steps.first?.state == .complete

@@ -157,6 +157,8 @@ nonisolated struct AgentState: Codable, Equatable {
         case identifying
         /// An Apple device answers the hub but shows nothing on USB.
         case waitingForUsb
+        /// Only Debug USB has appeared and the device hasn't identified itself.
+        case waitingForDevice
         /// An idle device in DFU.
         case dfu
         /// An idle device in recovery.
@@ -173,6 +175,7 @@ nonisolated struct AgentState: Codable, Equatable {
             case waitingForPower = "waiting_for_power"
             case notDfuPort = "not_dfu_port"
             case waitingForUsb = "waiting_for_usb"
+            case waitingForDevice = "waiting_for_device"
         }
 
         private enum CodingKeys: String, CodingKey {
@@ -203,6 +206,7 @@ nonisolated struct AgentState: Codable, Equatable {
             case .notDfuPort: .notDfuPort
             case .identifying: .identifying
             case .waitingForUsb: .waitingForUsb
+            case .waitingForDevice: .waitingForDevice
             case .dfu: .dfu
             case .recovery: .recovery
             case .idle: .idle
@@ -226,6 +230,7 @@ nonisolated struct AgentState: Codable, Equatable {
             case .notDfuPort: .notDfuPort
             case .identifying: .identifying
             case .waitingForUsb: .waitingForUsb
+            case .waitingForDevice: .waitingForDevice
             case .dfu: .dfu
             case .recovery: .recovery
             case .idle: .idle
@@ -417,7 +422,7 @@ nonisolated struct AgentState: Codable, Equatable {
         var system: SystemVersion?
         var language: SetupLanguage?
         var progress: Progress?
-        var prompt: String?
+        var prompt: PairingPrompt?
         var estimatedCompletionAt: Date?
         var error: String?
         var erase: EraseVerdict?
@@ -431,6 +436,10 @@ nonisolated struct AgentState: Codable, Equatable {
 
     enum SetupAction: String, Codable {
         case check, advance, complete
+    }
+
+    enum PairingPrompt: String, Codable {
+        case trust, unlock
     }
 
     enum StepKind: String, Codable {

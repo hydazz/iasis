@@ -40,7 +40,7 @@ Set the language and region in **Settings > Restore**. Enable **Request Enrollme
 
 Choose **Advance Setup** from the selection's context menu, or enable **Advance Setup After Erase** to run it after each restore. Iasis applies any outstanding language and region choices, activates the device and requests enrollment if enabled.
 
-If Iasis asks you to unlock a device or tap **Trust**, the job waits and resumes automatically. Other devices can continue. **Continue on Device** means the job has stopped and Setup Assistant needs your input.
+**Waiting for Unlock** and **Waiting for Trust** mean the job will resume when you unlock the device or tap **Trust**. Other devices can continue. **Continue on Device** means the job has stopped. Open **Details** to see what to do next.
 
 **Restore Complete** includes any automatic setup you requested. **Setup Steps Complete** means the requested steps have been satisfied, even if nothing needed changing. You may still need to finish Setup Assistant on the device.
 
