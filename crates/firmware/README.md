@@ -51,7 +51,9 @@ An empty port reserves no charging power. A new target starts as soon as the poo
 
 A powered target without a PD contract keeps its Type-C allowance. The hub can raise Rp while VBUS stays on if more power becomes available. A later arrival waits if existing reservations leave too little power to start. The first PD offer must cover the advertised Type-C current. The hub keeps sending offers so a slow PD target can negotiate without a power cycle.
 
-The allocator divides spare power equally among ports that can use it. Each port sends reduced PD offers when its link is ready and raises offers once the extra capacity holds. If a new port still needs power after the connector check, it shows amber unless other targets have already agreed to free enough power for it. In that case it shows normal startup while their limits change.
+The allocator divides spare power equally among ports that can use it. Several targets dropping voltage together can drive the charging input above its limit. The hub waits 200 ms between updates to existing PD offers. Accepting a new or changed contract on any port restarts that wait. Initial offers and replies to target requests don't wait. A port raises its offer only after the extra capacity holds.
+
+If a new port still needs power after the connector check, it shows amber unless other targets have already agreed to free enough power for it. In that case it shows normal startup while their limits change.
 
 A port running a restore keeps its supply path. On charging power it keeps its contract and advertised profiles while the input covers the contract. The hub rejects a request that would change the restore voltage or exceed the current budget. If the supply shrinks, the allocator keeps the smallest restore contracts first, then the smallest remaining loads. Other targets start again when their 5 V allowance fits.
 

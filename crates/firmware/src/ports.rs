@@ -75,8 +75,8 @@ const SINK_SETTLE: Duration = Duration::from_millis(500);
 const STAGE_REST: Duration = Duration::from_millis(250);
 /// Wait for sustained headroom before raising an offer.
 const OFFER_SETTLE: Duration = Duration::from_secs(1);
-/// Allow a follow-up sink Request before initiating a reduction.
-const REDUCTION_QUIET: Duration = Duration::from_millis(200);
+/// Allow a sink to follow its first contract with another Request.
+const REQUEST_QUIET: Duration = Duration::from_millis(200);
 /// Let the shared budget settle after switching a port from presence to its converter.
 const PRESENCE_SETTLE: Duration = Duration::from_millis(400);
 #[derive(Clone, Copy, Default, Eq, PartialEq)]
@@ -319,6 +319,7 @@ impl Shared {
 pub struct Ports {
     ports: [Shared; PORT_COUNT],
     supply: Cell<Supply>,
+    next_reoffer: Cell<Instant>,
     rail: RefCell<HostRail>,
     input: RefCell<Recorder>,
     captured: Signal<NoopRawMutex, ()>,
@@ -339,6 +340,7 @@ impl Ports {
         Self {
             ports,
             supply: Cell::default(),
+            next_reoffer: Cell::new(Instant::MIN),
             rail: RefCell::default(),
             input: RefCell::default(),
             captured: Signal::new(),
@@ -653,6 +655,7 @@ impl Ports {
     pub async fn run(&self, io: &SharedIo, index: usize, mut int: Input<'static>) -> ! {
         let port = Port {
             shared: &self.ports[index],
+            next_reoffer: &self.next_reoffer,
             rail: &self.rail,
             io,
             index,
@@ -743,6 +746,7 @@ impl usbpd::timers::Timer for Clock {
 
 struct Port<'a> {
     shared: &'a Shared,
+    next_reoffer: &'a Cell<Instant>,
     rail: &'a RefCell<HostRail>,
     io: &'a SharedIo,
     index: usize,
@@ -922,6 +926,12 @@ impl Port<'_> {
             Supply::HostPresence => iasis_pd::host_offers(),
             Supply::Off => Offers::default(),
         }
+    }
+
+    // Even a larger offer can make sinks drop to 5 V and return charge to the
+    // shared input. Keep peer updates out of the follow-up negotiation too.
+    fn defer_reoffers(&self) {
+        self.next_reoffer.set(Instant::now() + REQUEST_QUIET);
     }
 
     fn advertise(&self, offers: Offers) {
@@ -1566,6 +1576,9 @@ impl Port<'_> {
             .then(|| self.operating_voltage());
         match iasis_pd::evaluate(&self.offers.get(), request, self.funding(), keep_mv) {
             Ok(target) => {
+                if self.contract.get() != Some(target) {
+                    self.defer_reoffers();
+                }
                 self.pending.set(Some((target, request)));
                 self.publish();
                 true
@@ -2153,7 +2166,7 @@ impl DevicePolicyManager for Policy<'_, '_> {
             }
             let settled = self.candidate.map(|(offers, since)| {
                 if offers.cost_mw() < port.offers.get().cost_mw() {
-                    return port.quiet.get() + REDUCTION_QUIET;
+                    return port.quiet.get() + REQUEST_QUIET;
                 }
                 let stable = if port.offers.get() == iasis_pd::host_offers() {
                     PRESENCE_SETTLE
@@ -2163,12 +2176,15 @@ impl DevicePolicyManager for Policy<'_, '_> {
                 (since + stable).max(port.quiet.get() + OFFER_SETTLE)
             });
             if let Some(settled) = settled {
-                if Instant::now() >= settled {
+                // Only unsolicited changes to an existing contract can wait.
+                let ready = settled.max(port.next_reoffer.get());
+                if Instant::now() >= ready {
                     self.candidate = None;
+                    port.defer_reoffers();
                     port.advertise(offers);
                     return Event::UpdatedSourceCapabilities;
                 }
-                sooner(&mut next, settled);
+                sooner(&mut next, ready);
             }
             select(port.shared.reoffer.wait(), until(next)).await;
         }
