@@ -380,13 +380,8 @@ impl Image {
     }
 
     fn describe(&self) -> Release {
-        let kinds = &self.ipsw.product_types;
         Release {
-            os: kinds
-                .first()
-                .and_then(|kind| system(kind))
-                .unwrap_or_default()
-                .into(),
+            os: self.ipsw.system().unwrap_or_default().into(),
             version: self.ipsw.product_version.clone(),
             build: self.ipsw.build_version.clone(),
             bytes: self.ipsw.bytes(),
@@ -1338,6 +1333,12 @@ impl Store {
     }
 
     pub fn offer(&self, chip: u32, board: u32) -> Offer {
+        if let Some(reason) = crate::restore::restore_issue(chip) {
+            return Offer {
+                problem: Some(reason.into()),
+                ..Offer::default()
+            };
+        }
         let listed = self.listed(chip, board);
         let signed = listed
             .as_ref()
@@ -1368,6 +1369,9 @@ impl Store {
     /// unless `latest` requests a newer signed release. Fall back to a matching local image
     /// when the catalog is unreachable.
     fn pick(&self, chip: u32, board: u32, choice: &Choice) -> Result<Pick> {
+        if let Some(reason) = crate::restore::restore_issue(chip) {
+            bail!(reason);
+        }
         let listed = self.listed(chip, board);
         let mut state = self.0.lock();
         if self.0.forget_cleared(&mut state) {
@@ -1542,6 +1546,10 @@ impl Store {
         );
         part.as_file().sync_all()?;
         let ipsw = PreparedIpsw::open(part.path())?;
+        ensure!(
+            ipsw.system().is_some(),
+            "This IPSW doesn't install an operating system that Iasis supports."
+        );
         let staged = Staged {
             part: part.into_temp_path(),
             id: format!("{:x}.ipsw", digest.finalize()),
@@ -1608,6 +1616,43 @@ mod tests {
     }
 
     #[test]
+    fn bridge_firmware_cannot_be_imported_or_selected_from_an_old_cache() {
+        let temp = tempfile::tempdir().unwrap();
+        let local = temp.path().join("Firmware.ipsw");
+        archive(&local, "11.0", "24P6005", &["iBridge2,4"]);
+        let cache = temp.path().join("cache");
+        fs::create_dir_all(&cache).unwrap();
+        fs::copy(&local, cache.join("Previous.ipsw")).unwrap();
+        let store = open(temp.path(), Shelf::new()).unwrap();
+        until("the store to index the old firmware", || {
+            !store.snapshot().images.is_empty()
+        });
+        let offer = store.offer(0x8012, 12);
+        assert!(offer.held.is_none() && offer.latest.is_none());
+        assert!(format!("{:#}", import(&store, &local).unwrap_err()).contains("operating system"));
+        for choice in [
+            Choice::Newest { latest: false },
+            Choice::Build("24P6005".into()),
+        ] {
+            let err = store.pick(0x8012, 0x0c, &choice).err().unwrap();
+            assert_eq!(err.to_string(), offer.problem.as_deref().unwrap());
+        }
+        assert!(cache.join("Previous.ipsw").exists());
+    }
+
+    #[test]
+    fn a_supported_image_can_also_contain_firmware() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = open(temp.path(), Shelf::new()).unwrap();
+        let local = temp.path().join("Mac.ipsw");
+        archive(&local, "15.7", "24H241", &["iBridge2,4", "Macmini9,1"]);
+        let ipsw = import(&store, &local).unwrap();
+        assert!(ipsw.erases(0x8103, 34));
+        assert!(!ipsw.erases(0x8012, 12));
+        assert_eq!(store.snapshot().images[0].os, "macOS");
+    }
+
+    #[test]
     fn an_import_is_published_whole_or_not_at_all() {
         let temp = tempfile::tempdir().unwrap();
         let local = temp.path().join("Mini.ipsw");
@@ -1652,6 +1697,7 @@ mod tests {
             "Macmini9,1" => 34,
             "iPad13,18" => 20,
             "iBridge2,1" => 40,
+            "iBridge2,4" => 12,
             _ => 21,
         }
     }
@@ -1668,9 +1714,14 @@ mod tests {
         let identities: String = models
             .iter()
             .map(|model| {
+                let chip = if model.starts_with("iBridge2,") {
+                    "0x8012"
+                } else {
+                    "0x8103"
+                };
                 format!(
                     r#"<dict>
-                    <key>ApChipID</key><string>0x8103</string>
+                    <key>ApChipID</key><string>{chip}</string>
                     <key>ApBoardID</key><integer>{}</integer>
                     <key>Info</key><dict>
                         <key>DeviceClass</key><string>j274ap</string>

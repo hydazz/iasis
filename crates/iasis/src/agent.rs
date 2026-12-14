@@ -459,13 +459,17 @@ fn submit_confirmed(
                     generation: status.ports[port.index()].generation,
                     ecid: Some(ecid),
                 };
-                ports.push((ecid, (hub.clone(), target)));
+                ports.push((ecid, (hub.clone(), target, snapshot.restore_issue(port))));
             }
         }
     }
     let mut submitted = Vec::new();
     let mut refused = Vec::new();
-    for (_, (hub, target)) in confirmed_ports(ecids, ports, updating)? {
+    for (_, (hub, target, issue)) in confirmed_ports(ecids, ports, updating)? {
+        if let Some(reason) = issue {
+            refused.push(format!("Port {}: {reason}", target.port.number()));
+            continue;
+        }
         match start(hub, target) {
             Ok(ids) => submitted.extend(ids),
             Err(error) => refused.push(format!("Port {}: {error:#}", target.port.number())),
@@ -1002,6 +1006,9 @@ impl Agent {
         ensure!(link.session() == group.session, "The hub reconnected");
         let (status, snapshot) = link.observe()?;
         targets(&status, &[target])?;
+        if let Some(reason) = snapshot.restore_issue(target.port) {
+            bail!(reason);
+        }
         // Identification holds the port like a command. It isn't an operation of its own: a
         // failure returns to the client that asked to restore.
         let _reserved = {
@@ -2368,6 +2375,31 @@ mod tests {
         status.ports[0].debug_actions =
             iasis_protocol::DebugActions::Listed([0x0106, 0x0606, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         status
+    }
+
+    #[test]
+    fn explicit_confirmation_skips_the_t2_and_submits_the_ipad() {
+        use crate::dfu::tests::{apple, snapshot, status};
+        use iasis_protocol::AppleMode;
+        let sample = || {
+            let mut usb = snapshot();
+            for (index, chip, board) in [(0, 0x8012, 12), (1, 0x8103, 20)] {
+                let slot = &mut usb.ports[index];
+                let mut device = apple(AppleMode::Dfu, 0x1227, Some(index as u64 + 1));
+                device.topology = slot.usb2.clone();
+                device.apple.as_mut().unwrap().hardware = Some((chip, board));
+                slot.devices.push(device);
+            }
+            std::iter::once((Arc::new(Attendance::new(8, Arc::default())), status(), usb))
+        };
+        let submit = |ids: &[u64]| {
+            submit_confirmed(ids, sample(), &FirmwareUpdates::default(), |_, target| {
+                assert_eq!(target.port, Port::ALL[1]);
+                Ok(vec![target.ecid.unwrap()])
+            })
+        };
+        assert_eq!(submit(&[1, 2]).unwrap(), [2]);
+        assert!(submit(&[1]).unwrap_err().to_string().contains("T2"));
     }
 
     #[test]
