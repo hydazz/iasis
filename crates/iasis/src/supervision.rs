@@ -7,13 +7,18 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::Engine;
 use restorekit::recovery::Supervisor;
 use secrecy::{ExposeSecret, SecretString};
 use zeroize::Zeroizing;
 
 use crate::permissions;
+
+pub fn check_password(password: &str) -> Result<()> {
+    ensure!(!password.is_empty(), "A backup password is required");
+    Ok(())
+}
 
 /// The private key in supervision.pem is unencrypted. Restrict access to the agent.
 pub struct Supervision {
@@ -83,7 +88,9 @@ impl Supervision {
     }
 
     pub fn import(&self, pkcs12: &[u8], password: &SecretString) -> Result<()> {
-        let identity = Supervisor::from_pkcs12(pkcs12, password.expose_secret())?;
+        let password = password.expose_secret();
+        check_password(password)?;
+        let identity = Supervisor::from_pkcs12(pkcs12, password)?;
         save(&self.file, &identity)?;
         *self.identity.lock().unwrap() = Ok(Some(Arc::new(identity)));
         log::info!("Supervision identity imported");
@@ -91,10 +98,12 @@ impl Supervision {
     }
 
     pub fn export(&self, password: &SecretString) -> Result<Vec<u8>> {
+        let password = password.expose_secret();
+        check_password(password)?;
         let identity = self
             .supervisor()?
             .context("The agent has no supervision identity")?;
-        let archive = identity.to_pkcs12(password.expose_secret())?;
+        let archive = identity.to_pkcs12(password)?;
         log::info!("Supervision identity exported");
         Ok(archive)
     }
@@ -212,6 +221,25 @@ mod tests {
         assert_eq!(Supervision::open(&file).state(), elsewhere.state());
         assert!(held.import(&archive, &SecretString::from("wrong")).is_err());
         assert_eq!(held.state(), elsewhere.state());
+    }
+
+    #[test]
+    fn an_empty_password_cannot_export_or_replace_the_identity() {
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join("state/supervision.pem");
+        let held = Supervision::open(&file);
+        held.create().unwrap();
+        let original = held.state();
+        let empty = SecretString::from("");
+        let archive = Supervisor::generate("Other")
+            .unwrap()
+            .to_pkcs12("")
+            .unwrap();
+
+        assert!(held.export(&empty).is_err());
+        assert!(held.import(&archive, &empty).is_err());
+        assert_eq!(held.state(), original);
+        assert_eq!(Supervision::open(&file).state(), original);
     }
 
     #[test]
