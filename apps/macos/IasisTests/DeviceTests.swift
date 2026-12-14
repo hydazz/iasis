@@ -253,7 +253,7 @@ struct DeviceTests {
         var waiting = state.jobs[2]
         waiting.run.steps[0].state = .pending
         waiting.run.steps[0].progress = nil
-        waiting.run.steps[0].prompt = "Tap Trust on the device to continue."
+        waiting.run.steps[0].prompt = "Tap Trust on the device."
         #expect(waiting.result.text == waiting.run.steps[0].prompt)
         state.hubs[0].ports[0].run = waiting.run
         state.hubs[0].ports[0].status = .working(step: .restore, percent: nil, finishAt: nil)

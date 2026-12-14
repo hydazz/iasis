@@ -19,13 +19,13 @@ const PORTS: &[(Hue, Option<&str>, &str, &str)] = &[
         Hue::Purple,
         None,
         "Purple",
-        "Waiting for a restore update from the host",
+        "Waiting for the host to report",
     ),
     (
         Hue::Purple,
         Some("pulse"),
         "Pulsing Purple",
-        "Preparing or restoring",
+        "Restore, revive or setup in progress",
     ),
     (Hue::Red, None, "Red", "Port fault"),
 ];
