@@ -68,8 +68,8 @@ const SETTLE: Duration = Duration::from_millis(250);
 const STABLE: Duration = Duration::from_millis(10);
 /// tSrcRecover.
 const RECOVER: Duration = Duration::from_millis(700);
-/// Retain the old current limit and its reservation while the sink reduces draw after
-/// PS_RDY.
+/// Some iPads still draw above the new converter limit for over 200 ms after
+/// PS_RDY. Keep the old limit and its reservation while the load settles.
 const SINK_SETTLE: Duration = Duration::from_millis(500);
 /// The TPS55288 output discharges before it restarts.
 const STAGE_REST: Duration = Duration::from_millis(250);
@@ -515,7 +515,7 @@ impl Ports {
             };
             let before = port.grant.replace(grant);
             if before != grant {
-                if share == Share::Waiting && before.share != Share::Waiting {
+                if share.waiting() && !before.share.waiting() {
                     log!(Info, port port.index, "waiting for its share of charging power");
                 }
                 let path = port.status.get().supply;
@@ -956,10 +956,20 @@ impl Port<'_> {
             && !matches!(status.state, PortState::Fault | PortState::Discharging);
         // Keep budgeting for a withdrawn port until its switch opens.
         let on_brick = self.booked.get() && self.supply.get() == Supply::Brick;
+        // Reserve increases immediately. A reduction can fund a future start only
+        // once Accept is acknowledged and the transition has begun.
+        let pending = match self.pending.get() {
+            Some((target, _))
+                if status.pd_transition || target.cost_mw() > self.enforced.get().cost_mw() =>
+            {
+                Some(target)
+            }
+            _ => self.lowering.get().map(|(_, target)| target),
+        };
         PortDemand {
             attached,
             active: on_brick.then(|| self.enforced.get()),
-            pending: self.pending.get().filter(|_| on_brick).map(|(c, _)| c),
+            pending: pending.filter(|_| on_brick),
             advertised_mw: if on_brick {
                 self.sent_mw.get().unwrap_or(0)
             } else {
@@ -1237,7 +1247,11 @@ impl Port<'_> {
                     sooner(&mut next, bleed_until);
                 } else {
                     self.update(|status| {
-                        status.state = PortState::WaitingPower;
+                        status.state = if grant.share == Share::Settling {
+                            PortState::Starting
+                        } else {
+                            PortState::WaitingPower
+                        };
                         status.error = None;
                         status.fault_sample = None;
                     });
@@ -1247,7 +1261,7 @@ impl Port<'_> {
             if let Some(end) = self.stopping() {
                 return Ok(end);
             }
-            if self.status().state == PortState::WaitingPower {
+            if self.supply.get() == Supply::Off && Instant::now() >= bleed_until {
                 // Flash erasure must wait while the connector can discharge again.
                 self.update(|status| status.state = PortState::Starting);
                 bleed_until = Instant::now() + BLEED;

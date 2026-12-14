@@ -103,8 +103,10 @@ impl SinkDemand {
 pub enum Grant {
     #[default]
     Off,
-    /// A charging port can start after its peers negotiate down.
+    /// A charging port needs its peers to negotiate down.
     Waiting,
+    /// Reductions already accepted by peers will fund this start once enforced.
+    Settling,
     /// Host-powered attachment with a 0 mA PD offer.
     Presence,
     Brick {
@@ -113,6 +115,12 @@ pub enum Grant {
         /// What the sink can draw without PD if the port starts or its current rises now.
         start: Contract,
     },
+}
+
+impl Grant {
+    pub fn waiting(self) -> bool {
+        matches!(self, Self::Waiting | Self::Settling)
+    }
 }
 
 /// Return to reserving the full offer only once the grant covers both the last list the
@@ -136,7 +144,7 @@ pub struct PortDemand {
     /// What the sink can draw. Before its first RDO, this is its Type-C current. None while
     /// the port is off.
     pub active: Option<Contract>,
-    /// Reserved from Request acceptance until PS_RDY completes.
+    /// Accepted request until the new limit takes effect. Reserve the larger contract.
     pub pending: Option<Contract>,
     /// The most expensive profile the sink may have received.
     pub advertised_mw: u32,
@@ -234,8 +242,8 @@ fn fair_shares(budget: u32, floors: [u32; 5], caps: [u32; 5]) -> [u32; 5] {
 }
 
 /// Allocate the next PD offers and Type-C currents within the charging budget. A lower
-/// grant requests renegotiation. Its old reservation remains committed until the sink accepts
-/// less. If the budget falls, keep protected contracts first and retain smaller commitments
+/// grant requests renegotiation. Keep the old reservation until the lower limit takes
+/// effect. If the budget falls, keep protected contracts first and retain smaller commitments
 /// within each group. A port that has left keeps its reservation until its switch opens, but
 /// takes no attached port's place.
 pub fn allocate(pool_mw: u32, input_mv: u16, ports: [PortDemand; 5]) -> [Grant; 5] {
@@ -311,19 +319,34 @@ pub fn allocate(pool_mw: u32, input_mv: u16, ports: [PortDemand; 5]) -> [Grant; 
     });
     let extra = fair_shares(spare, [0; 5], unanswered);
 
+    // Count additional starts that accepted reductions will fund. Outstanding offers
+    // and starts already granted still have first claim on the pool.
+    let mut after = held;
+    for (mw, mut port) in after.iter_mut().zip(ports) {
+        if port.attached
+            && let Some(target) = port.pending.take()
+        {
+            port.active = Some(target);
+            *mw = port.held_mw();
+        }
+    }
+    let mut settling = capacity(pool_mw.saturating_sub(started + after.iter().sum::<u32>()));
     let mut grants = [Grant::Off; 5];
     for i in order {
         if floors[i] == 0 {
             continue;
         }
         let mw = targets[i].min(reserved[i] + shares[i]) + extra[i];
-        grants[i] = if mw < start {
-            Grant::Waiting
-        } else {
+        grants[i] = if mw >= start {
             Grant::Brick {
                 mw,
                 start: Contract::type_c(mw),
             }
+        } else if settling > 0 {
+            settling -= 1;
+            Grant::Settling
+        } else {
+            Grant::Waiting
         };
     }
     grants
@@ -1303,6 +1326,46 @@ mod tests {
     }
 
     #[test]
+    fn accepted_reductions_cover_only_the_starts_they_can_fund() {
+        let old = contract(5000, 1970);
+        let reduced = contract(5000, 1500);
+        let peer = PortDemand {
+            active: Some(old),
+            advertised_mw: reduced.cost_mw(),
+            demand: DemandState::AtLimit,
+            ..sink()
+        };
+        let mut ports = [peer, peer, peer, sink(), sink()];
+        let budget = 3 * old.cost_mw();
+        let waiting = |ports| {
+            let grants = allocate(budget, INPUT_MV, ports);
+            [grants[3], grants[4]]
+        };
+
+        // A lower advertisement alone can't release a contract. One reduction
+        // saves 2.66 W, short of the 4.72 W needed to start a port.
+        assert_eq!(waiting(ports), [Grant::Waiting; 2]);
+        ports[0].pending = Some(reduced);
+        assert_eq!(waiting(ports), [Grant::Waiting; 2]);
+        ports[1].pending = Some(reduced);
+        assert_eq!(waiting(ports), [Grant::Settling, Grant::Waiting]);
+        assert_eq!(ports[0].held_mw(), old.cost_mw());
+
+        ports[1].offering_mw = old.cost_mw();
+        assert_eq!(waiting(ports), [Grant::Waiting; 2]);
+        ports[1].offering_mw = 0;
+        ports[1].pending = None;
+        assert_eq!(waiting(ports), [Grant::Waiting; 2]);
+
+        ports[0].active = ports[0].pending.take();
+        ports[1].active = Some(reduced);
+        ports[2].pending = Some(reduced);
+        let [first, second] = waiting(ports);
+        assert!(matches!(first, Grant::Brick { .. }));
+        assert_eq!(second, Grant::Waiting);
+    }
+
+    #[test]
     fn a_joining_sink_waits_until_a_peer_at_its_limit_has_moved_to_the_level() {
         let old = contract(20_000, 2500);
         let reduced = contract(20_000, 2400);
@@ -1322,8 +1385,10 @@ mod tests {
         let level = (pool - kept) / 2;
         let asked = [level, kept, 0, 0, 0];
         assert_eq!(shares(pool, INPUT_MV, ports), asked);
+        assert_eq!(allocate(pool, INPUT_MV, ports)[2], Grant::Waiting);
         ports[0].pending = Some(reduced);
         assert_eq!(shares(pool, INPUT_MV, ports), asked);
+        assert_eq!(allocate(pool, INPUT_MV, ports)[2], Grant::Settling);
         ports[0].active = Some(reduced);
         ports[0].pending = Some(old);
         assert_eq!(shares(pool, INPUT_MV, ports), asked);
