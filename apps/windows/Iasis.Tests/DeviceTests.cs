@@ -20,7 +20,7 @@ public class DeviceTests
         var rows = Fixtures.Example.Devices().Select(Row).ToList();
         (string, string?, string?, Mark)[] expected =
         [
-            ("iPad (10th generation)", null, "Restoring 42%", Mark.Progress(0.42)),
+            ("iPad (10th generation)", "Restoring 42%", "Restoring 42%", Mark.Progress(0.42)),
             ("USB Keyboard", null, null, Mark.None),
             ("MacBook Air (M1, 2020)", "Overcurrent", null, Mark.None),
             ("iPhone 17 Pro", "Unlock to Identify", null, Mark.None),
@@ -29,7 +29,7 @@ public class DeviceTests
             ("Mac Studio (2025)", "Restarting", "Restarting", Mark.Progress(null)),
             ("Mac Pro (2023)", "Entering DFU", "Entering DFU", Mark.Progress(null)),
             ("iMac (24-inch, 2024)", "DFU Not Confirmed", null, Mark.None),
-            ("iPod touch (7th generation)", "Continue on Device", null, Mark.None),
+            ("iPod touch (7th generation)", "Restored · Continue on Device", null, Mark.None),
             ("Empty", null, null, Mark.None),
             ("HomePod mini", "Waiting for Power", null, Mark.None),
             ("Mac", "Not the DFU Port", null, Mark.None),
@@ -68,16 +68,16 @@ public class DeviceTests
             return state.Devices()[0];
         }
         var partial = Shown(1, Outcome.Partial);
-        Assert.Equal("Restored · Set Region Failed", partial.TraySubtitle);
-        Assert.Equal("The device does not support the requested region", partial.Run!.Steps[1].Error);
-        Assert.Equal(("Restored", null, Mark.None), Shows(Shown(1, Outcome.Succeeded)));
+        Assert.Equal("Restored · Region Failed", partial.TraySubtitle);
+        Assert.Equal("The device does not support the requested region", partial.Run!.Steps[2].Error);
+        Assert.Equal(("Restore Complete", null, Mark.None), Shows(Shown(1, Outcome.Succeeded)));
         Assert.Equal(("Restore Failed", null, Mark.Failed), Shows(Shown(1, Outcome.Failed)));
         Assert.Equal(("Erase Failed", null, Mark.Failed), Shows(Shown(5, Outcome.Failed)));
-        Assert.Equal(("Set Up", null, Mark.None), Shows(Shown(2, Outcome.Succeeded)));
-        Assert.Equal(("Advance Setup Outcome Unknown", null, Mark.Unconfirmed), Shows(Shown(2, Outcome.Unconfirmed)));
-        state.Jobs[1].Run.Steps[1].State = StepState.Failed;
-        Assert.Equal(("Setup Incomplete · Activate Failed", null, Mark.None), Shows(Shown(2, Outcome.Partial)));
-        Assert.Equal("Revive Outcome Unknown", Shown(4, Outcome.Unconfirmed).Activity);
+        Assert.Equal(("Setup Steps Complete", null, Mark.None), Shows(Shown(2, Outcome.Succeeded)));
+        Assert.Equal(("Setup Unconfirmed", null, Mark.Unconfirmed), Shows(Shown(2, Outcome.Unconfirmed)));
+        state.Jobs[1].Run.Steps[2].State = StepState.Failed;
+        Assert.Equal(("Setup Incomplete · Activation Failed", null, Mark.None), Shows(Shown(2, Outcome.Partial)));
+        Assert.Equal("Revive Unconfirmed", Shown(4, Outcome.Unconfirmed).Activity);
 
         static (string?, string?, Mark) Shows(Device device) => (device.Note?.Text, device.Note?.Detail, device.Mark);
     }
@@ -220,7 +220,7 @@ public class DeviceTests
         Device Port(int number) => state.Devices()[number - 1];
         Assert.Null(Port(1).Note);
         Assert.Equal(new Note("DFU"), Port(2).Note);
-        Assert.Null(Port(3).Note);
+        Assert.Equal(new Note("Restoring 43%"), Port(3).Note);
         Assert.Equal(new Note("Protection tripped", Alert: true), Port(5).Note);
 
         state.Hubs[0].Ports[4].Enabled = false;
@@ -246,7 +246,8 @@ public class DeviceTests
         var port = state.Hubs[0].Ports[3];
         foreach (var (step, activity) in new[]
         {
-            (StepKind.Revive, "Reviving"),
+            (StepKind.Revive, "Preparing Revive"),
+            (StepKind.CheckSetup, "Checking Setup"),
             (StepKind.SetRegion, "Setting Language and Region"),
             (StepKind.RequestEnrollment, "Requesting Enrollment"),
         })
@@ -281,15 +282,17 @@ public class DeviceTests
     [Fact]
     public void AJobNamesItsResultAndWhatFollowedIt()
     {
-        var jobs = Fixtures.Example.Jobs;
+        var state = Fixtures.Example;
+        var jobs = state.Jobs;
         Assert.Equal(
-            ["Restored", "Set Up", "Restoring 42%", "Revive Outcome Unknown", "Erase Failed"],
+            ["Restored", "Setup Steps Complete", "Restoring 42%", "Revive Unconfirmed", "Erase Failed"],
             jobs.Select(job => job.Result()));
-        Assert.Equal(["Set Region Failed", null, null, "The device disconnected", null], jobs.Select(job => job.FollowUp()));
+        Assert.Equal(["Region Failed", null, null, "The device disconnected", null], jobs.Select(job => job.FollowUp()));
 
-        jobs[1].Run.Steps.ForEach(step => step.State = StepState.Skipped);
-        Assert.Equal("Already Complete", jobs[1].Result());
+        jobs[1].Run.Steps.ForEach(step => step.State = step.Kind == StepKind.CheckSetup ? StepState.Complete : StepState.Skipped);
+        Assert.Equal("Setup Steps Complete", jobs[1].Result());
 
+        Assert.Equal("No changes were needed.", jobs[1].FollowUp());
         var restored = jobs[0];
         restored.Outcome = Outcome.Succeeded;
         restored.Run.Steps = [restored.Run.Steps[0]];
@@ -299,10 +302,13 @@ public class DeviceTests
         var starting = jobs[2];
         starting.Run.Steps[0].State = StepState.Pending;
         starting.Run.Steps[0].Progress = null;
-        Assert.Equal("Restoring", starting.Result());
-        starting.Run.Steps[0].State = StepState.Active;
+        Assert.Equal("Preparing Restore", starting.Result());
         starting.Run.Steps[0].Prompt = "Tap Trust on the device to continue.";
         Assert.Equal(starting.Run.Steps[0].Prompt, starting.Result());
+        state.Hubs[0].Ports[0].Run = starting.Run;
+        state.Hubs[0].Ports[0].Status = new PortStatus.Working(StepKind.Restore);
+        Assert.Equal(starting.Result(), state.Devices()[0].TraySubtitle);
+        Assert.Equal(0, new ActiveRestores(state.Devices()).Count);
     }
 
     [Fact]
@@ -327,9 +333,11 @@ public class DeviceTests
         Assert.Equal(2, Restores().Estimate?.MinutesRemaining(Epoch.AddSeconds(900)));
 
         mac.Status = new PortStatus.Working(StepKind.Revive);
+        Assert.Equal(1, Restores().Count);
+        mac.Status = new PortStatus.Working(StepKind.Revive, 0);
         Assert.Equal(2, Restores().Count);
         Assert.Null(Restores().Estimate);
-        mac.Status = new PortStatus.Working(StepKind.Revive, FinishAt: Epoch.AddSeconds(1090));
+        mac.Status = new PortStatus.Working(StepKind.Revive, 1, FinishAt: Epoch.AddSeconds(1090));
         var estimate = Restores().Estimate!;
         Assert.Equal(3, estimate.MinutesRemaining(Epoch.AddSeconds(935)));
         Assert.Equal(2, estimate.MinutesRemaining(Epoch.AddSeconds(999)));

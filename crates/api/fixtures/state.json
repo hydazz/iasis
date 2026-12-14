@@ -81,6 +81,10 @@
                 "estimated_completion_at": "2027-01-15T08:00:00Z"
               },
               {
+                "kind": "check_setup",
+                "state": "pending"
+              },
+              {
                 "kind": "set_region",
                 "state": "pending",
                 "language": {
@@ -489,6 +493,10 @@
                 "erase": {
                   "status": "unconfirmed"
                 }
+              },
+              {
+                "kind": "check_setup",
+                "state": "complete"
               },
               {
                 "kind": "set_region",
@@ -1013,6 +1021,10 @@
             }
           },
           {
+            "kind": "check_setup",
+            "state": "complete"
+          },
+          {
             "kind": "set_region",
             "state": "failed",
             "language": {
@@ -1046,6 +1058,10 @@
       "run": {
         "ecid": "00100000a5150007",
         "steps": [
+          {
+            "kind": "check_setup",
+            "state": "complete"
+          },
           {
             "kind": "set_region",
             "state": "complete",
@@ -1092,6 +1108,10 @@
               "percent": 42
             },
             "estimated_completion_at": "2027-01-15T08:00:00Z"
+          },
+          {
+            "kind": "check_setup",
+            "state": "pending"
           },
           {
             "kind": "set_region",

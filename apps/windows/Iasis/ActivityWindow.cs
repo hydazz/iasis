@@ -46,7 +46,7 @@ public sealed partial class ActivityWindow : Window
         this.model = model;
         filter.Items.Add(new SegmentedItem { Content = "Restores" });
         filter.Items.Add(new SegmentedItem { Content = "All Jobs" });
-        filter.SelectedIndex = 0;
+        filter.SelectedIndex = 1;
         filter.SelectionChanged += (_, _) => Render();
 
         var header = Row(Make.Text("Device", "CaptionSecondary"), Make.Text("Serial Number", "CaptionSecondary"),

@@ -155,6 +155,10 @@ public sealed partial class DeviceInspector : UserControl
         Make.Collapse(model, device.Port.Model is null);
 
         var note = device.Attention;
+        if (device.Port.Status is PortStatus.Finished(_, Outcome.Succeeded) && device.Run?.NoChanges() == true)
+        {
+            note = new Note("No changes were needed.");
+        }
         Make.Collapse(attention, note is null);
         attention.Text = note?.Text ?? "";
         attention.Style = note?.Alert == true ? Theme.Style("Critical") : null;

@@ -963,23 +963,24 @@ pub(crate) mod tests {
     #[test]
     fn one_answer_says_what_each_target_takes_and_why_not() {
         let mut st = status();
-        st.ports[0].restore = None;
+        st.ports[0].operation = None;
         let mut usb = snapshot();
         let none = |_| None;
         usb.ports[0].devices = vec![apple(AppleMode::Restore, 0x12ac, Some(42))];
         let left = report(&st, &usb, None).actions(&st.ports[0], none);
         assert_eq!(left.dfu, Ok(()));
         assert_eq!(left.restore, Ok(RestoreAccess::EnterDfu));
-        st.ports[0].restore = Some(iasis_protocol::RestoreStatus {
+        st.ports[0].operation = Some(iasis_protocol::OperationStatus {
+            kind: iasis_protocol::JobKind::Restore,
             ecid: 42,
-            phase: iasis_protocol::RestorePhase::Running,
+            phase: iasis_protocol::OperationPhase::Running,
             progress: 10,
         });
         let running = report(&st, &usb, None);
         assert_eq!(running.signal, Signal::Restoring);
         let running = running.actions(&st.ports[0], none);
         assert!(running.dfu.is_err() && running.reboot.is_err() && running.restore.is_err());
-        st.ports[0].restore = None;
+        st.ports[0].operation = None;
 
         // Lightning uses host-initiated recovery and needs a working usbmux service.
         st.ports[0].debug_actions = DebugActions::Silent;

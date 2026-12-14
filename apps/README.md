@@ -18,7 +18,7 @@ For a Mac, connect its [DFU port](https://support.apple.com/en-us/120694). For a
 
 Restore identifies devices before asking for confirmation. This can restart them into DFU or recovery. Erasure follows the confirmed ECIDs across port changes and installs the release the confirmation showed. Disconnected devices are skipped and a replacement in the same port is left alone. If a cached IPSW is older than the latest signed release, choose which to prefer at confirmation.
 
-**Details** shows the current job on a port. **Activity** keeps recent results after devices disconnect or the agent restarts. Select a job to check the installation and erase results separately. One device waiting for Trust doesn't hold up the batch.
+Each port shows the latest job's result until the device leaves or another job starts. **Details** shows the steps. **Activity** opens on **All Jobs** and keeps recent results after devices disconnect or the agent restarts. Choose **Restores** to see only erase and reinstall jobs.
 
 If the hub disconnects during a restore, reconnect the host cable and leave the devices in place. Iasis can retry while the job is active. If the agent stops, check **Activity** and the device before starting another restore. An interrupted job never restarts on its own.
 
@@ -40,9 +40,11 @@ Set the language and region in **Settings > Restore**. Enable **Request Enrollme
 
 Choose **Advance Setup** from the selection's context menu, or enable **Advance Setup After Erase** to run it after each restore. Iasis applies any outstanding language and region choices, activates the device and requests enrollment if enabled.
 
-If the device hasn't trusted this computer, **Advance Setup** can ask you to tap **Trust** before checking what remains. Iasis skips devices that have already completed the requested steps.
+If Iasis asks you to unlock a device or tap **Trust**, the job waits and resumes automatically. Other devices can continue. **Continue on Device** means the job has stopped and Setup Assistant needs your input.
 
-Activation uses the host's internet connection. Enrollment needs connectivity on the device over Wi-Fi or [USB internet sharing](#usb-internet-sharing). **Continue on Device** means Setup Assistant still needs input, such as a sign-in.
+**Restore Complete** includes any automatic setup you requested. **Setup Steps Complete** means the requested steps have been satisfied, even if nothing needed changing. You may still need to finish Setup Assistant on the device.
+
+Activation uses the host's internet connection. Enrollment needs connectivity on the device over Wi-Fi or [USB internet sharing](#usb-internet-sharing).
 
 ## Supervision
 

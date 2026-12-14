@@ -2,8 +2,8 @@
 
 use core::cell::Cell;
 use iasis_protocol::{
-    Gesture, HOST_SESSION_MS, HostControl, HostReport, HostSession, PortReport, PortStatus,
-    RestorePhase, RestoreSelection, RestoreStatus, Status,
+    Gesture, HOST_SESSION_MS, HostControl, HostReport, HostSession, OperationPhase,
+    OperationStatus, PortReport, PortStatus, RestoreSelection, Status,
 };
 
 pub fn entry(report: &HostReport, index: usize, port: &PortStatus) -> Option<PortReport> {
@@ -21,24 +21,20 @@ pub struct PowerRequirements {
 
 pub fn power_requirements(port: &PortStatus) -> PowerRequirements {
     PowerRequirements {
-        keep_host_feed: port.operating(),
+        keep_host_feed: port.operation.is_some_and(|job| {
+            matches!(
+                job.phase,
+                OperationPhase::Preparing | OperationPhase::Running
+            )
+        }),
         protect_contract: port.restoring(),
     }
 }
 
-pub fn restore_feedback(
-    previous: Option<RestoreStatus>,
-    target: Option<u64>,
-    entry: PortReport,
-) -> Option<RestoreStatus> {
-    entry
-        .restore
-        .filter(|job| {
-            job.ecid != 0 && job.progress <= 100 && target.is_none_or(|id| id == job.ecid)
-        })
-        .or_else(|| {
-            previous.filter(|job| job.phase == RestorePhase::Reported && target == Some(job.ecid))
-        })
+pub fn feedback(target: Option<u64>, entry: PortReport) -> Option<OperationStatus> {
+    entry.operation.filter(|job| {
+        job.ecid != 0 && job.progress <= 100 && target.is_none_or(|id| id == job.ecid)
+    })
 }
 
 #[derive(Default)]
@@ -111,7 +107,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iasis_protocol::{ButtonEvent, RestorePhase, RestoreStatus};
+    use iasis_protocol::{ButtonEvent, OperationPhase, OperationStatus};
 
     fn report(id: u32, restore_ready: bool) -> HostReport {
         HostReport {
@@ -129,12 +125,25 @@ mod tests {
     fn power_protection_follows_the_job_even_without_usb() {
         let mut port = PortStatus::default();
         for (phase, keep_host_feed, protect_contract) in [
-            (RestorePhase::Preparing, true, false),
-            (RestorePhase::Running, true, true),
-            (RestorePhase::Reported, false, false),
-            (RestorePhase::Failed, false, false),
+            (OperationPhase::Preparing, true, false),
+            (OperationPhase::Running, true, true),
+            (OperationPhase::Unlock, false, false),
+            (OperationPhase::Trust, false, false),
+            (
+                OperationPhase::Setup(iasis_protocol::StepKind::Activate),
+                false,
+                false,
+            ),
+            (OperationPhase::Restarting, false, false),
+            (OperationPhase::Complete, false, false),
+            (
+                OperationPhase::Failed(iasis_protocol::StepKind::Restore),
+                false,
+                false,
+            ),
         ] {
-            port.restore = Some(RestoreStatus {
+            port.operation = Some(OperationStatus {
+                kind: iasis_protocol::JobKind::Restore,
                 ecid: 42,
                 phase,
                 progress: 0,
@@ -182,7 +191,7 @@ mod tests {
                 usb: Usb::Apple(AppleMode::Dfu),
                 ecid: Some(1),
             },
-            restore: None,
+            operation: None,
             fetch: None,
         });
         let mut port = PortStatus {
@@ -200,11 +209,12 @@ mod tests {
     }
 
     #[test]
-    fn a_completed_restore_survives_the_host_dropping_its_job() {
+    fn the_matching_host_report_replaces_the_entire_operation() {
         use iasis_protocol::{AppleMode, Observed, Usb};
-        let done = RestoreStatus {
+        let done = OperationStatus {
+            kind: iasis_protocol::JobKind::Restore,
             ecid: 1,
-            phase: RestorePhase::Reported,
+            phase: OperationPhase::Complete,
             progress: 100,
         };
         let mut entry = PortReport {
@@ -214,28 +224,27 @@ mod tests {
                 ecid: Some(1),
             },
             restore_access: iasis_protocol::RestoreAccess::Unavailable,
-            restore: None,
+            operation: None,
             fetch: None,
         };
-        assert_eq!(restore_feedback(Some(done), Some(1), entry), Some(done));
+        assert_eq!(feedback(Some(1), entry), None);
         entry.fetch = Some(10);
-        assert_eq!(restore_feedback(Some(done), Some(1), entry), Some(done));
-        let preparing = RestoreStatus {
-            phase: RestorePhase::Preparing,
+        assert_eq!(feedback(Some(1), entry), None);
+        let preparing = OperationStatus {
+            kind: iasis_protocol::JobKind::Restore,
+            phase: OperationPhase::Preparing,
             progress: 0,
             ..done
         };
-        entry.restore = Some(preparing);
-        assert_eq!(
-            restore_feedback(Some(done), Some(1), entry),
-            Some(preparing)
-        );
-        entry.restore = None;
+        entry.operation = Some(preparing);
+        assert_eq!(feedback(Some(1), entry), Some(preparing));
+        entry.operation = None;
         entry.fetch = None;
-        assert_eq!(restore_feedback(Some(done), Some(2), entry), None);
-        assert_eq!(restore_feedback(Some(done), None, entry), None);
-        entry.restore = Some(done);
-        assert_eq!(restore_feedback(None, Some(2), entry), None);
+        assert_eq!(feedback(Some(2), entry), None);
+        assert_eq!(feedback(None, entry), None);
+        entry.operation = Some(done);
+        assert_eq!(feedback(Some(1), entry), Some(done));
+        assert_eq!(feedback(Some(2), entry), None);
     }
 
     #[test]

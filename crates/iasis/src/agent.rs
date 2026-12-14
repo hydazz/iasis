@@ -888,7 +888,6 @@ impl Agent {
         thread::Builder::new()
             .name(format!("setup-{}", target.port.number()))
             .spawn(move || {
-                work.start();
                 let result = crate::post_restore::advance(
                     || setup_target(&link, &target, &models).map(Some),
                     &supervision,
@@ -2441,7 +2440,7 @@ mod tests {
     #[test]
     fn submission_only_probes_unidentified_idle_devices() {
         use crate::dfu::tests::{apple, snapshot};
-        use iasis_protocol::{AppleMode, RestorePhase, RestoreStatus};
+        use iasis_protocol::{AppleMode, OperationPhase, OperationStatus};
         let mut usb = snapshot();
         let mut status = Status::default();
         for slot in &mut usb.ports[..4] {
@@ -2452,9 +2451,10 @@ mod tests {
         }
         let mut slots = Port::ALL.map(|_| job::PortSlot::default());
         slots[0].command = true;
-        status.ports[1].restore = Some(RestoreStatus {
+        status.ports[1].operation = Some(OperationStatus {
+            kind: iasis_protocol::JobKind::Restore,
             ecid: 2,
-            phase: RestorePhase::Running,
+            phase: OperationPhase::Running,
             progress: 10,
         });
         assert_eq!(missing_identities(&usb, &status, &slots), 1 << 3);
@@ -2801,9 +2801,7 @@ mod tests {
             &previous
         ));
         manual.start();
-        manual.complete();
-        manual.start();
-        manual.complete();
+        manual.checked_setup(&iasis_api::StepKind::SETUP);
         let reserved = reserve(&group, new).unwrap();
         assert_eq!(reserved.len(), 2);
         assert!(reserved.iter().all(|(_, _, work)| work.busy()));

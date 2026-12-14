@@ -448,6 +448,14 @@ impl Inspector {
             rows.push(row.upcast());
         }
         if let Some(run) = &status.run {
+            if run.no_changes() {
+                rows.push(
+                    adw::ActionRow::builder()
+                        .title("No changes were needed.")
+                        .build()
+                        .upcast(),
+                );
+            }
             let mut steps = self.steps.borrow_mut();
             for step in &run.steps {
                 let view = StepRow::new();

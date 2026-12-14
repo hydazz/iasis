@@ -2,7 +2,7 @@
 //! line.
 
 use chrono::{DateTime, Utc};
-pub use iasis_protocol::{AppleMode, Hue, Light, Port, Status};
+pub use iasis_protocol::{AppleMode, Hue, JobKind, Light, Port, Status, StepKind};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -277,21 +277,12 @@ pub struct JobRecord {
     pub run: OperationRun,
 }
 
-/// What a job was asked to do.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum JobKind {
-    Restore,
-    Revive,
-    AdvanceSetup,
-}
-
 /// A finished job's result.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Outcome {
     Succeeded,
-    /// The first step succeeded, and a later one failed or was handed over to the device.
+    /// Some work succeeded but a later step did not finish, or the device needs input.
     Partial,
     Failed,
     /// The agent couldn't confirm the result before the device disconnected or the agent stopped.
@@ -510,8 +501,7 @@ pub struct PortView {
     pub job: Option<u64>,
     /// Image ID for a restore waiting on a download. Match it to [`Images::fetch`].
     pub awaiting: Option<String>,
-    /// Steps for the current device, retained until it returns from restart or its failure
-    /// can be inspected.
+    /// Latest operation on this attachment, including its result.
     pub run: Option<OperationRun>,
     /// ID of the host prerequisite blocking this restore.
     pub needs: Option<String>,
@@ -717,7 +707,7 @@ pub struct OperationStep {
     pub language: Option<SetupLanguage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub progress: Option<Progress>,
-    /// A live instruction while the active step waits for the user on the device.
+    /// A live instruction while the job waits for the user on the device.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -746,21 +736,6 @@ impl std::fmt::Display for EraseVerdict {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum StepKind {
-    Restore,
-    Revive,
-    SetRegion,
-    Activate,
-    RequestEnrollment,
-}
-
-impl StepKind {
-    /// The steps of Advance Setup. Enrollment is optional.
-    pub const SETUP: [Self; 3] = [Self::SetRegion, Self::Activate, Self::RequestEnrollment];
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum StepState {
     Pending,
     NotStarted,
@@ -777,18 +752,6 @@ pub struct SystemVersion {
     pub os: String,
     pub version: String,
     pub build: String,
-}
-
-impl std::fmt::Display for StepKind {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::Restore => "Restore",
-            Self::Revive => "Revive",
-            Self::SetRegion => "Set region",
-            Self::Activate => "Activate",
-            Self::RequestEnrollment => "Request enrollment",
-        })
-    }
 }
 
 impl std::fmt::Display for StepState {
@@ -863,28 +826,45 @@ impl OperationRun {
         self.outcome() == Some(Outcome::Succeeded)
     }
 
-    /// The run's result once every step has finished. The first step decides whether the run
-    /// failed; later steps can only make a success partial.
+    pub fn installed(&self) -> bool {
+        self.steps
+            .first()
+            .is_some_and(|step| step.kind == StepKind::Restore && step.state == StepState::Complete)
+    }
+
+    pub fn no_changes(&self) -> bool {
+        self.succeeded()
+            && self
+                .steps
+                .iter()
+                .any(|step| step.kind == StepKind::SetRegion)
+            && self
+                .steps
+                .iter()
+                .all(|step| step.kind == StepKind::CheckSetup || step.state == StepState::Skipped)
+    }
+
+    /// Checking setup doesn't count as changing the device.
     pub fn outcome(&self) -> Option<Outcome> {
-        let (first, later) = self.steps.split_first()?;
+        let first = self.steps.first()?;
         if !self.finished() {
             return None;
         }
         if matches!(first.erase, Some(EraseVerdict::Failed { .. })) {
             return Some(Outcome::Failed);
         }
-        let done =
-            |step: &OperationStep| matches!(step.state, StepState::Complete | StepState::Skipped);
-        Some(match first.state {
-            StepState::Unconfirmed => Outcome::Unconfirmed,
-            StepState::Complete | StepState::Skipped if later.iter().all(done) => {
-                Outcome::Succeeded
+        let mut changed = false;
+        for step in &self.steps {
+            match step.state {
+                StepState::Skipped => (),
+                StepState::Complete => changed |= step.kind != StepKind::CheckSetup,
+                StepState::OnDevice => return Some(Outcome::Partial),
+                _ if changed => return Some(Outcome::Partial),
+                StepState::Unconfirmed => return Some(Outcome::Unconfirmed),
+                _ => return Some(Outcome::Failed),
             }
-            StepState::Complete | StepState::Skipped | StepState::OnDevice => Outcome::Partial,
-            StepState::Failed | StepState::NotStarted | StepState::Pending | StepState::Active => {
-                Outcome::Failed
-            }
-        })
+        }
+        Some(Outcome::Succeeded)
     }
 }
 
