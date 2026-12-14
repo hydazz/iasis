@@ -14,7 +14,7 @@ The app manages restores across connected hubs. Jobs run in the host agent and c
 
 Select devices by hub and port, then choose **Restore…** or **Revive** from **Actions** in the toolbar or from the selection's context menu.
 
-For a Mac, connect its [DFU port](https://support.apple.com/en-us/120694). For an iPhone or iPad that can't enter DFU through the hub, Iasis requests recovery over USB. Unlock the device and tap **Trust** if prompted. If Iasis warns about host power, connect a PD supply or choose **Continue**.
+For a Mac, connect its [DFU port](https://support.apple.com/en-us/120694). For an iPhone or iPad that can't enter DFU through the hub, Iasis requests recovery over USB. If Iasis asks, unlock the device and tap **Trust**. The job waits up to two minutes and continues automatically when the device trusts this computer. If Iasis warns about host power, connect a PD supply or choose **Continue**.
 
 Restore identifies devices before asking for confirmation. This can restart them into DFU or recovery. Erasure follows the confirmed ECIDs across port changes and installs the release the confirmation showed. Disconnected devices are skipped and a replacement in the same port is left alone. If a cached IPSW is older than the latest signed release, choose which to prefer at confirmation.
 
@@ -35,6 +35,8 @@ If the catalog is offline, Iasis tries the newest matching local IPSW. Apple's s
 Set the language and region in **Settings > Restore**. Enable **Request Enrollment** for devices assigned an Automated Device Enrollment profile.
 
 Choose **Advance Setup** from the selection's context menu, or enable **Advance Setup After Erase** to run it after each restore. Iasis applies any outstanding language and region choices, activates the device and requests enrollment if enabled.
+
+If the device hasn't trusted this computer, **Advance Setup** can ask you to tap **Trust** before checking what remains. Iasis skips devices that have already completed the requested steps.
 
 Activation uses the host's internet connection. Enrollment needs connectivity on the device over Wi-Fi or [USB internet sharing](#usb-internet-sharing). **Continue on Device** means Setup Assistant still needs input, such as a sign-in.
 

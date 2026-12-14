@@ -10,7 +10,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use iasis_api::{SetupLanguage, SetupOptions, StepKind, StepState, SystemVersion};
+use iasis_api::{SetupAction, SetupLanguage, SetupOptions, StepKind, StepState, SystemVersion};
 use restorekit_sys as sys;
 
 #[derive(Debug, thiserror::Error)]
@@ -75,7 +75,7 @@ unsafe extern "C" {
     fn plist_array_get_item(array: sys::plist_t, index: u32) -> sys::plist_t;
 }
 
-struct Session {
+pub(crate) struct Session {
     device: sys::idevice_t,
     client: sys::lockdownd_client_t,
 }
@@ -334,75 +334,115 @@ impl Session {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Trusted {
-    /// Setup steps left, including any that couldn't be checked.
-    pub setup: Vec<StepKind>,
+/// Each answer is independent. A missing key in a readable Setup Assistant dictionary
+/// means iOS hasn't accepted that choice. A missing dictionary tells us nothing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SetupRead {
     pub serial: Option<String>,
     pub system: Option<SystemVersion>,
+    region: Option<bool>,
+    activated: Option<bool>,
+    enrollment: Option<bool>,
+    check: bool,
 }
 
-impl Trusted {
-    pub fn unread() -> Self {
-        Self {
-            setup: StepKind::SETUP.into(),
-            serial: None,
-            system: None,
+impl SetupRead {
+    pub fn action(&self, enroll: bool) -> Option<SetupAction> {
+        if self.check {
+            return Some(SetupAction::Check);
         }
+        // The worker needs Setup Assistant preferences before it can attempt activation,
+        // and activation before it can request enrollment.
+        if !self.region? || !self.activated? || (enroll && !self.enrollment?) {
+            Some(SetupAction::Advance)
+        } else {
+            Some(SetupAction::Complete)
+        }
+    }
+
+    pub fn needs_read(&self) -> bool {
+        self.system.is_none() || self.action(true) != Some(SetupAction::Complete)
+    }
+
+    pub fn finished(&mut self, step: StepKind) {
+        self.check = false;
+        match step {
+            StepKind::SetRegion => self.region = Some(true),
+            StepKind::Activate => self.activated = Some(true),
+            StepKind::RequestEnrollment => self.enrollment = Some(true),
+            _ => unreachable!("not a setup step"),
+        }
+    }
+
+    fn observe(
+        &mut self,
+        buddy: Option<&Plist>,
+        activated: Option<bool>,
+        enrollment_left: impl FnOnce() -> Option<bool>,
+    ) {
+        self.check = false;
+        if buddy.is_some_and(Plist::setup_finished) {
+            for step in StepKind::SETUP {
+                self.finished(step);
+            }
+            return;
+        }
+        self.region = buddy.map(|state| !state.needs(LANGUAGE) && !state.needs(LOCALE));
+        self.activated = activated;
+        self.enrollment = match activated {
+            Some(true) => enrollment_left().map(|left| !left),
+            _ => None,
+        };
     }
 }
 
-/// Use the existing pairing so a background read never prompts the user to trust the host. Keep
-/// what's `known` of this attachment when the device doesn't answer.
-pub(crate) fn read(udid: &str, known: &Trusted) -> Option<Trusted> {
-    restorekit::recovery::with_existing_session(udid, |paired| {
-        let session = Session::from(paired);
-        let text = |key: &CStr| session.get(None, Some(key)).ok()?.string();
-        let system = text(c"ProductType")
-            .and_then(|kind| crate::images::system(&kind))
-            .zip(text(c"ProductVersion"))
-            .zip(text(c"BuildVersion"))
-            .map(|((os, version), build)| SystemVersion {
-                os: os.to_owned(),
-                version,
-                build,
-            });
-        Trusted {
-            setup: steps_left(
-                &known.setup,
+/// Discovery never initiates pairing. USB enumeration can precede lockdown. Only let an
+/// explicit command check trust once the same device answers over that service.
+pub(crate) fn read(udid: &str, known: &SetupRead, reachable: impl FnOnce() -> bool) -> SetupRead {
+    let existing = || {
+        restorekit::recovery::with_existing_session(udid, |paired| {
+            let session = Session::from(paired);
+            let text = |key: &CStr| session.get(None, Some(key)).ok()?.string();
+            let system = text(c"ProductType")
+                .and_then(|kind| crate::images::system(&kind))
+                .zip(text(c"ProductVersion"))
+                .zip(text(c"BuildVersion"))
+                .map(|((os, version), build)| SystemVersion {
+                    os: os.to_owned(),
+                    version,
+                    build,
+                });
+            let mut read = SetupRead {
+                serial: text(c"SerialNumber").or_else(|| known.serial.clone()),
+                system: system.or_else(|| known.system.clone()),
+                ..Default::default()
+            };
+            read.observe(
                 session.buddy().ok().as_ref(),
                 session.activation_state().ok(),
                 || enrollment::left(&session),
-            ),
-            serial: text(c"SerialNumber").or_else(|| known.serial.clone()),
-            system: system.or_else(|| known.system.clone()),
-        }
-    })
-}
-
-/// `None` means the device didn't answer.
-fn steps_left(
-    known: &[StepKind],
-    buddy: Option<&Plist>,
-    activated: Option<bool>,
-    enrollment: impl FnOnce() -> Option<bool>,
-) -> Vec<StepKind> {
-    if buddy.is_some_and(Plist::setup_finished) {
-        return Vec::new();
-    }
-    let region = buddy.map(|buddy| buddy.needs(LANGUAGE) || buddy.needs(LOCALE));
-    // Enrollment needs an activated device. Device management can take a minute to answer on a
-    // first boot.
-    let enrollment = match activated {
-        Some(false) => Some(true),
-        _ => enrollment(),
+            );
+            read
+        })
     };
-    StepKind::SETUP
-        .into_iter()
-        .zip([region, activated.map(|done| !done), enrollment])
-        .filter(|(step, left)| left.unwrap_or_else(|| known.contains(step)))
-        .map(|(step, _)| step)
-        .collect()
+    if let Some(read) = existing() {
+        return read;
+    }
+    // Once lockdown has answered for this attachment, don't enumerate every USB
+    // device again on each retry. Some may now be in the middle of restoring.
+    if known.check {
+        return known.clone();
+    }
+    let check = reachable();
+    if check && let Some(read) = existing() {
+        return read;
+    }
+    SetupRead {
+        check,
+        serial: known.serial.clone(),
+        system: known.system.clone(),
+        ..Default::default()
+    }
 }
 
 pub(crate) fn supports(product_type: &str) -> bool {
@@ -415,49 +455,71 @@ pub(crate) fn advance(
     run: &crate::job::Run,
     done: impl Fn(StepKind),
 ) -> Result<()> {
+    with_session(target, supervision, run, |session| {
+        advance_session(session, run, &done)
+    })
+}
+
+/// Only a confirmed restore or an explicit setup request may initiate pairing. Recheck
+/// the selected device on each attempt and never retry an operation inside the session.
+pub(crate) fn with_session(
+    target: impl Fn() -> Result<Option<u64>>,
+    supervision: &crate::supervision::Supervision,
+    run: &crate::job::Run,
+    operation: impl Fn(&Session) -> Result<()>,
+) -> Result<()> {
+    let supervisor = supervision.supervisor()?;
     // Normal USB enumeration can precede lockdown during the first boot after an erase.
     let deadline = Instant::now() + Duration::from_secs(120);
-    let device = loop {
+    loop {
         if let Some(ecid) = target()?
             && let Some(device) = restorekit::recovery::devices()?
                 .into_iter()
                 .find(|d| d.ecid == ecid)
             && target()? == Some(ecid)
         {
-            break device;
+            run.start();
+            ensure!(
+                device.product_type.as_deref().is_some_and(supports),
+                "Expected an iPhone or iPad"
+            );
+            match device.with_paired_session(supervisor.as_deref(), |paired| {
+                run.prompt(None);
+                ensure!(
+                    target()? == Some(ecid),
+                    "The selected device or port changed"
+                );
+                operation(&Session::from(paired))
+            }) {
+                Ok(result) => return result,
+                Err(error) => run.prompt(Some(pairing_prompt(error)?)),
+            }
         }
-        ensure!(
-            Instant::now() < deadline,
-            "Timed out waiting for the device to connect over USB for setup"
-        );
+        if Instant::now() >= deadline {
+            if run.snapshot().prompt().is_some() {
+                return Err(
+                    OnDevice("Timed out waiting for the device to trust this computer.").into(),
+                );
+            }
+            anyhow::bail!("Timed out waiting for the device to connect over USB");
+        }
         thread::sleep(Duration::from_secs(1));
-    };
-    run.start();
-    ensure!(
-        device.product_type.as_deref().is_some_and(supports),
-        "Advance Setup requires an iPhone or iPad"
-    );
-    let supervisor = supervision.supervisor()?;
-    device
-        .with_paired_session(supervisor.as_deref(), |paired| {
-            advance_session(&Session::from(paired), run, done)
-        })
-        .map_err(|error| match error {
-            restorekit::Error::DeviceLocked => {
-                OnDevice("Unlock the device to pair with this host.").into()
-            }
-            restorekit::Error::TrustPending => {
-                OnDevice("Tap Trust on the device to pair with this host.").into()
-            }
-            restorekit::Error::TrustDenied => {
-                OnDevice("The device declined to trust this host.").into()
-            }
-            restorekit::Error::Lockdown {
-                code: -36 | -38 | sys::LOCKDOWN_E_MC_CHALLENGE_REQUIRED,
-                ..
-            } => anyhow::anyhow!("The device refused to pair with this host over USB."),
-            other => anyhow::Error::new(other).context("opening a paired session"),
-        })?
+    }
+}
+
+fn pairing_prompt(error: restorekit::Error) -> Result<&'static str> {
+    match error {
+        restorekit::Error::DeviceLocked => Ok("Unlock the device to continue."),
+        restorekit::Error::TrustPending => Ok("Tap Trust on the device to continue."),
+        restorekit::Error::TrustDenied => {
+            Err(OnDevice("The device declined to trust this computer.").into())
+        }
+        restorekit::Error::Lockdown {
+            code: -36 | -38 | sys::LOCKDOWN_E_MC_CHALLENGE_REQUIRED,
+            ..
+        } => anyhow::bail!("The device refused to pair with this computer over USB."),
+        other => Err(anyhow::Error::new(other).context("opening a paired session")),
+    }
 }
 
 /// Call `done` before marking each step complete, so the port never offers a finished step.
@@ -466,7 +528,9 @@ fn advance_session(
     run: &crate::job::Run,
     done: impl Fn(StepKind),
 ) -> Result<()> {
-    let buddy = session.buddy()?;
+    let buddy = session
+        .buddy()
+        .context("Couldn't check whether Setup Assistant is complete")?;
     if buddy.setup_finished() {
         StepKind::SETUP.into_iter().for_each(done);
         run.stop(
@@ -476,6 +540,19 @@ fn advance_session(
         return Ok(());
     }
     let plan = run.snapshot();
+    let enroll = plan
+        .steps
+        .iter()
+        .any(|s| s.kind == StepKind::RequestEnrollment);
+    if !enroll && !buddy.needs(LANGUAGE) && !buddy.needs(LOCALE) && session.activation_state()? {
+        done(StepKind::SetRegion);
+        done(StepKind::Activate);
+        run.stop(
+            StepState::Skipped,
+            "The requested setup steps are already complete.".into(),
+        );
+        return Ok(());
+    }
     let language = plan
         .steps
         .iter()
@@ -491,11 +568,7 @@ fn advance_session(
     session.ensure_activated()?;
     done(StepKind::Activate);
     run.complete();
-    if plan
-        .steps
-        .iter()
-        .any(|s| s.kind == StepKind::RequestEnrollment)
-    {
+    if enroll {
         run.start();
         enrollment::enroll(session)?;
         done(StepKind::RequestEnrollment);
@@ -535,42 +608,81 @@ mod tests {
     }
 
     #[test]
-    fn only_steps_the_device_has_left_are_offered() {
-        use StepKind::{Activate, RequestEnrollment, SetRegion};
+    fn waiting_for_trust_ends_on_a_refusal() {
+        use restorekit::Error;
+        assert_eq!(
+            pairing_prompt(Error::DeviceLocked).unwrap(),
+            "Unlock the device to continue."
+        );
+        assert_eq!(
+            pairing_prompt(Error::TrustPending).unwrap(),
+            "Tap Trust on the device to continue."
+        );
+        let denied = pairing_prompt(Error::TrustDenied).unwrap_err();
+        assert_eq!(error_state(&denied), StepState::OnDevice);
+        assert!(denied.to_string().contains("declined"));
+    }
+
+    #[test]
+    fn a_pairing_check_never_implies_that_work_remains() {
+        let mut read = SetupRead {
+            check: true,
+            ..Default::default()
+        };
+        assert_eq!(read.action(false), Some(SetupAction::Check));
+        assert!(read.needs_read());
+        read.observe(None, None, || unreachable!());
+        assert_eq!(read.action(false), None);
+        assert!(read.needs_read());
+
         let buddy = Plist(unsafe { sys::plist_new_dict() });
-        let set = |key: &CStr, value: bool| unsafe {
-            sys::plist_dict_set_item(buddy.0, key.as_ptr(), sys::plist_new_bool(value.into()));
-        };
-        let unasked = || unreachable!("an unactivated device can't be enrolled");
-        let read = |activated, enrollment: Option<bool>| {
-            steps_left(&StepKind::SETUP, Some(&buddy), Some(activated), || {
-                enrollment
-            })
-        };
-        assert_eq!(
-            steps_left(&[], Some(&buddy), Some(false), unasked),
-            StepKind::SETUP
-        );
-        set(LANGUAGE, true);
-        assert_eq!(read(true, Some(false)), [SetRegion]);
-        set(LOCALE, true);
-        assert_eq!(
-            steps_left(&[], Some(&buddy), Some(false), unasked),
-            [Activate, RequestEnrollment]
-        );
-        assert_eq!(read(true, Some(true)), [RequestEnrollment]);
-        assert!(read(true, Some(false)).is_empty());
-
-        // Without an answer, each step keeps what was known.
-        for known in [&StepKind::SETUP[..], &[Activate], &[]] {
-            assert_eq!(steps_left(known, None, None, || None), known);
+        unsafe {
+            sys::plist_dict_set_item(
+                buddy.0,
+                c"SetupFinishedAllSteps".as_ptr(),
+                sys::plist_new_bool(1),
+            );
         }
-        assert_eq!(read(true, None), [RequestEnrollment]);
-        let enrolled = steps_left(&[], Some(&buddy), Some(true), || None);
-        assert!(enrolled.is_empty());
+        read.observe(Some(&buddy), None, || unreachable!());
+        assert_eq!(read.action(true), Some(SetupAction::Complete));
+    }
 
-        set(LANGUAGE, false);
-        set(c"SetupDone", true);
-        assert!(steps_left(&StepKind::SETUP, Some(&buddy), Some(false), unasked).is_empty());
+    #[test]
+    fn setup_requires_the_next_answer_and_retries_unknowns() {
+        use SetupAction::{Advance, Complete};
+        let buddy = Plist(unsafe { sys::plist_new_dict() });
+        let set = |key: &CStr| unsafe {
+            sys::plist_dict_set_item(buddy.0, key.as_ptr(), sys::plist_new_bool(1));
+        };
+        let mut read = SetupRead {
+            system: Some(SystemVersion {
+                os: "iPadOS".into(),
+                version: "26.5".into(),
+                build: "test".into(),
+            }),
+            ..Default::default()
+        };
+        assert_eq!(read.action(false), None);
+        assert!(read.needs_read());
+        read.observe(None, Some(false), || unreachable!());
+        assert_eq!(read.action(true), None);
+        read.observe(Some(&buddy), None, || unreachable!());
+        assert_eq!(read.action(true), Some(Advance));
+        set(LANGUAGE);
+        set(LOCALE);
+        read.observe(Some(&buddy), Some(false), || unreachable!());
+        assert_eq!(read.action(true), Some(Advance));
+        read.observe(Some(&buddy), Some(true), || None);
+        assert_eq!(read.action(false), Some(Complete));
+        assert_eq!(read.action(true), None);
+        assert!(read.needs_read());
+        read.observe(Some(&buddy), Some(true), || Some(true));
+        assert_eq!(read.action(true), Some(Advance));
+        read.observe(Some(&buddy), Some(true), || Some(false));
+        assert_eq!(read.action(true), Some(Complete));
+        assert!(!read.needs_read());
+        set(c"SetupDone");
+        read.observe(Some(&buddy), Some(false), || unreachable!());
+        assert_eq!(read.action(true), Some(Complete));
     }
 }

@@ -6,7 +6,7 @@ use iasis_api::{
     Confirmed, DeviceKind, DeviceMode, EraseVerdict, HubView, Image, JobKind, JobRecord, Offer,
     OperationRun, OperationStep, Outcome, Planned, Port, PortPower, PortStatus, PortView,
     PowerAgreement, Prerequisite, Progress, Release, Request, RestoreOptions, Selection,
-    SetupChoices, SharingPort, Shortage, State, StepKind, StepState, Target, UsbLink,
+    SetupAction, SetupChoices, SharingPort, Shortage, State, StepKind, StepState, Target, UsbLink,
 };
 
 use crate::locales;
@@ -94,6 +94,7 @@ impl Device {
             return Some(attention);
         }
         match self.port.status {
+            PortStatus::Working { .. } => self.run()?.prompt().map(Note::new),
             PortStatus::Finished { kind, outcome } => {
                 let run = self.run()?;
                 let title = outcome_title(kind, outcome, run);
@@ -179,8 +180,9 @@ impl Device {
 
     /// The status in a few words, as the tray menu and the row's mark say it.
     pub fn summary(&self) -> Option<String> {
-        self.activity()
-            .or_else(|| self.note().map(|note| note.text))
+        self.note()
+            .map(|note| note.text)
+            .or_else(|| self.activity())
     }
 
     pub fn restore_target(&self) -> Target {
@@ -398,13 +400,7 @@ impl DeviceActions {
             let needing: Vec<&Device> = devices
                 .iter()
                 .copied()
-                .filter(|device| {
-                    device
-                        .port
-                        .advance_setup
-                        .as_ref()
-                        .is_some_and(|left| !left.is_empty())
-                })
+                .filter(|device| device.port.advance_setup != Some(SetupAction::Complete))
                 .collect();
             if let Some(hubs) = selections(&needing).filter(|hubs| !hubs.is_empty()) {
                 actions.advance_setup = Some(Request::AdvanceSetup {
@@ -738,6 +734,9 @@ pub fn outcome_title(kind: JobKind, outcome: Outcome, run: &OperationRun) -> Str
     let (done, noun) = match kind {
         JobKind::Restore => ("Restored", "Restore"),
         JobKind::Revive => ("Revived", "Revive"),
+        JobKind::AdvanceSetup if run.steps.iter().all(|s| s.state == StepState::Skipped) => {
+            ("Already Complete", "Advance Setup")
+        }
         JobKind::AdvanceSetup => ("Set Up", "Advance Setup"),
     };
     match (outcome, kind) {
@@ -765,6 +764,9 @@ pub fn follow_up(outcome: Outcome, run: &OperationRun) -> Option<String> {
 pub fn job_result(job: &JobRecord) -> String {
     if let Some(outcome) = job.outcome {
         return outcome_title(job.kind, outcome, &job.run);
+    }
+    if let Some(prompt) = job.run.prompt() {
+        return prompt.to_owned();
     }
     job.run
         .steps
@@ -1109,6 +1111,15 @@ mod tests {
             ]
         );
 
+        let mut checking = state.jobs[1].clone();
+        for step in &mut checking.run.steps {
+            step.state = StepState::Skipped;
+        }
+        assert_eq!(job_result(&checking), "Already Complete");
+        let mut waiting = state.jobs[2].clone();
+        waiting.run.steps[0].prompt = Some("Tap Trust on the device to continue.".into());
+        assert_eq!(job_result(&waiting), waiting.run.prompt().unwrap());
+
         let mut failed = state.jobs[4].clone();
         failed.run.steps[0].erase = None;
         assert_eq!(job_result(&failed), "Restore Failed");
@@ -1389,10 +1400,13 @@ mod tests {
                 Some(request) => panic!("{request:?} is not Advance Setup"),
             }
         };
-        state.hubs[0].ports[1].advance_setup = Some(vec![StepKind::RequestEnrollment]);
-        state.hubs[0].ports[3].advance_setup = Some(Vec::new());
+        state.hubs[0].ports[1].advance_setup = Some(SetupAction::Advance);
+        state.hubs[0].ports[3].advance_setup = Some(SetupAction::Complete);
         assert_eq!(offered(&state, &[2, 4]), [2]);
         assert!(offered(&state, &[4]).is_empty());
+
+        state.hubs[0].ports[2].advance_setup = Some(SetupAction::Check);
+        assert_eq!(offered(&state, &[2, 3, 4]), [2, 3]);
 
         // A device that can't take Advance Setup withholds it.
         state.hubs[0].ports[3].advance_setup = None;

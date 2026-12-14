@@ -35,6 +35,18 @@ fn two_hubs() -> State {
 }
 
 #[test]
+fn job_results_distinguish_waiting_for_trust_and_no_setup_needed() {
+    let mut state = state();
+    for step in &mut state.jobs[1].run.steps {
+        step.state = iasis_api::StepState::Skipped;
+    }
+    state.jobs[2].run.steps[0].prompt = Some("Tap Trust on the device to continue.".into());
+    let list = jobs::list(&state, &screen(148));
+    assert!(list.contains("Already complete"));
+    assert!(list.contains("Tap Trust on the device to continue."));
+}
+
+#[test]
 fn overview() {
     insta::assert_snapshot!(status::view(&two_hubs(), &screen(80)));
 }

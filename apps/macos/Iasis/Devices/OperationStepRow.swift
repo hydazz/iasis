@@ -39,8 +39,8 @@ struct OperationStepRow: View {
                         .foregroundStyle(erase.status == .failed ? Color.red : .secondary)
                         .help(erase.evidence ?? erase.title)
                 }
-                if let error = step.error {
-                    Text(error).font(.callout).textSelection(.enabled)
+                if let message = step.prompt ?? step.error {
+                    Text(message).font(.callout).textSelection(.enabled)
                 } else if !waitingForImage, caption != nil || finish != nil {
                     ProgressDetail(caption: caption, finish: finish)
                 }

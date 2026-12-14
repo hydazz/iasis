@@ -159,9 +159,9 @@ impl StepRow {
             }
             None => self.erase.set_visible(false),
         }
-        self.error
-            .set_label(step.error.as_deref().unwrap_or_default());
-        self.error.set_visible(step.error.is_some());
+        let message = step.prompt.as_deref().or(step.error.as_deref());
+        self.error.set_label(message.unwrap_or_default());
+        self.error.set_visible(message.is_some());
         let caption = progress
             .map(|progress| progress.name.as_str())
             .filter(|name| !name.is_empty());

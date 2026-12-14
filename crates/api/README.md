@@ -66,7 +66,7 @@ A port's `status` summarises its current activity. Its `state` tag names the cas
 | `serial`              | The USB serial of a peripheral, the serial of a downstream hub or the hardware serial of an Apple device, when known.                                                              |
 | `usb`, `mode`, `link` | What the host sees, the Apple device's mode and the link speed. A powered device can be absent from USB.                                                                           |
 | `debug_usb`           | The host sees Apple Debug USB on the port. It's connection information, not a mode, and can sit beside a direct link, so it doesn't say how `link` is carried.                     |
-| `advance_setup`       | Setup steps left, including any the agent couldn't check. Enable Advance Setup if it lists a requested step. Empty means none are left. Null means setup is unavailable.           |
+| `advance_setup`       | With the host defaults, include `check` (pair and assess) and `advance` (work confirmed). Skip `complete`. Null disables the action for the whole selection.                       |
 | `job`, `run`          | The ID of the port's job in `state.jobs`, and its steps and their outcomes. The agent keeps a successful run for 5 seconds or until the restart wait ends, whichever is later.     |
 | `awaiting`            | ID of an IPSW being fetched for this port. Match it to `images.fetch` for download progress. Use the image ID for removal too. Several archives can share a build number.          |
 | `light`, `fault`      | The physical light's colour, pulse and dimming, and any fault shown on the hub. See the [mainboard controls](../../hardware/boards/iasis/README.md#controls).                      |
@@ -75,7 +75,7 @@ In a `diagnostics` reply, a port's `assessment` can be null. Read the USB descri
 
 The restore step reports installation and the media-key erase verdict separately. An explicit erase failure skips automatic setup. A job's `outcome` is `partial` when the first step succeeded and a later one didn't finish.
 
-For an `on_device` step, show the instructions in `error`. Earlier steps keep their outcomes.
+While a step is active, show its optional `prompt` on the port and in the job. The agent waits for the device and continues automatically. An `on_device` step has stopped. Show the instructions in `error`. Earlier steps keep their outcomes.
 
 An enrollment acknowledgement means the device accepted the request. `advance_setup` can offer enrollment before the agent knows whether a configuration is assigned. If none is assigned, the enrollment step fails.
 
