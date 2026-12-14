@@ -130,7 +130,7 @@ final class AgentModel {
     }
 
     /// Returns nil after presenting the error to the user.
-    func plan(_ hubs: [RestoreSelection]) async -> [AgentState.Planned]? {
+    func plan(_ hubs: [RestoreSelection]) async -> AgentState.RestorePlan? {
         do {
             return try await agent.plan(hubs)
         } catch {

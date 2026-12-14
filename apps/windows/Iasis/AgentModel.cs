@@ -110,7 +110,7 @@ public sealed class AgentModel(IAgent agent)
     public Task<List<Release>> Releases(string model) => agent.Releases(model);
 
     /// Returns null after showing the error.
-    public async Task<List<Planned>?> Plan(List<Selection> hubs)
+    public async Task<RestorePlan?> Plan(List<Selection> hubs)
     {
         try
         {

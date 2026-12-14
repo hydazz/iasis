@@ -129,7 +129,7 @@ pub enum Reply {
     State(Box<State>),
     Catalog(Vec<CatalogModel>),
     Releases(Vec<Release>),
-    Plan(Vec<Planned>),
+    Plan(RestorePlan),
     Jobs(Vec<u64>),
     /// The supervision identity as a PKCS #12 archive, in base64.
     Supervision(String),
@@ -187,6 +187,14 @@ pub struct Confirmed {
     /// the plan had no offer for the device.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RestorePlan {
+    /// Only these devices can be confirmed for erasure.
+    pub devices: Vec<Planned>,
+    /// One explanation per skipped port, in selection order.
+    pub skipped: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
