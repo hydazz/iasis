@@ -14,8 +14,8 @@ use embedded_graphics::{
 };
 use heapless::{String, Vec};
 use iasis_protocol::{
-    AppleMode, CommandResult, Gesture, Link, Port, PortState, PortStatus, RestorePhase, Status,
-    Supply, Usb,
+    AppleMode, CommandResult, Gesture, JobKind, Link, OperationPhase, Port, PortState, PortStatus,
+    Status, StepKind, Supply, Usb,
 };
 
 use crate::{button::Button, egg};
@@ -129,13 +129,13 @@ pub fn view(status: &Status, button: &Button, now: u64) -> View {
     let columns = status.ports.each_ref().map(|port| {
         let indicator = if attention(port) {
             Indicator::Attention
-        } else if !port.live_restore() {
+        } else if !port.live_operation() {
             Indicator::None
         } else if let Some(percent) = fetching(port) {
             Indicator::Progress((u32::from(percent) * 23).div_ceil(100))
         } else if let Some(job) = port
-            .restore
-            .filter(|job| job.phase == RestorePhase::Running && job.progress > 0)
+            .operation
+            .filter(|job| job.phase == OperationPhase::Running && job.progress > 0)
         {
             Indicator::Progress((u32::from(job.progress) * 23).div_ceil(100).min(22))
         } else {
@@ -146,7 +146,7 @@ pub fn view(status: &Status, button: &Button, now: u64) -> View {
             indicator,
         )
     });
-    let restoring = status.ports.iter().any(PortStatus::live_restore);
+    let restoring = status.ports.iter().any(PortStatus::live_operation);
     let face = if status.i2c_root_fault
         || status.brick_input_fault
         || columns.iter().any(|(_, i)| *i == Indicator::Attention)
@@ -206,6 +206,18 @@ pub fn view(status: &Status, button: &Button, now: u64) -> View {
     } else if let Some(notice) = button.notice(now) {
         view.lines = pair(notice, "");
     } else {
+        if let Some(port) = selected
+            && let Some(job) = port.operation
+            && port.state != PortState::WaitingPower
+            && job.kind == JobKind::Restore
+            && let OperationPhase::Failed(step)
+            | OperationPhase::Unconfirmed(step)
+            | OperationPhase::OnDevice(step) = job.phase
+            && !matches!(step, StepKind::Restore | StepKind::Revive)
+        {
+            view.lines = pair("Restored", operation_line(port, job));
+            return view;
+        }
         // Selecting a port changes what the summary row describes, not the layout.
         for (cell, port) in view.cells.iter_mut().zip(&status.ports) {
             if let Some(mv) = port.vbus_mv.map(u32::from)
@@ -235,15 +247,24 @@ fn pair(first: &str, second: &str) -> [String<32>; 2] {
 fn attention(port: &PortStatus) -> bool {
     port.error.is_some()
         || port.state == PortState::Fault
-        || port
-            .restore
-            .is_some_and(|r| matches!(r.phase, RestorePhase::Failed | RestorePhase::Unconfirmed))
+        || port.operation.is_some_and(|r| {
+            matches!(
+                r.phase,
+                OperationPhase::Failed(_)
+                    | OperationPhase::EraseFailed
+                    | OperationPhase::NotStarted
+                    | OperationPhase::Unconfirmed(_)
+                    | OperationPhase::OnDevice(_)
+                    | OperationPhase::Trust
+                    | OperationPhase::Unlock
+            )
+        })
 }
 
 fn fetching(port: &PortStatus) -> Option<u8> {
     port.fetch.filter(|_| {
-        port.restore
-            .is_some_and(|job| job.phase == RestorePhase::Preparing)
+        port.operation
+            .is_some_and(|job| job.phase == OperationPhase::Preparing)
     })
 }
 
@@ -258,14 +279,26 @@ fn label(port: &PortStatus, now: u64, restore_ready: bool) -> &'static str {
             "--"
         };
     }
-    if port.live_restore() {
-        return "REST";
+    if port.state == PortState::WaitingPower {
+        return "WAIT";
     }
-    if let Some(job) = port.restore {
+    if port
+        .mode_request()
+        .is_some_and(|request| request.pending(now))
+        && !port.operating()
+    {
+        return "BUSY";
+    }
+    if let Some(job) = port.operation {
+        use OperationPhase::*;
         return match job.phase {
-            RestorePhase::Preparing | RestorePhase::Running => "HOLD",
-            RestorePhase::Reported => "DONE",
-            RestorePhase::Unconfirmed | RestorePhase::Failed => "FAIL",
+            phase if phase.active() && !port.live_operation() => "HOLD",
+            Preflight | Preparing | Running | Restarting => "REST",
+            Setup(_) => "SET",
+            Trust | Unlock | OnDevice(_) => "USER",
+            Complete => "DONE",
+            Unconfirmed(_) => "UNKN",
+            EraseFailed | NotStarted | Failed(_) => "FAIL",
         };
     }
     if matches!(port.state, PortState::Ready | PortState::Contract) {
@@ -309,19 +342,60 @@ fn watts(milliwatts: u32) -> u32 {
     (milliwatts + 500) / 1000
 }
 
-/// Restore progress, or the power the hub supplies from its charging input.
+/// The selected port has room for 21 characters.
+fn operation_line(port: &PortStatus, job: iasis_protocol::OperationStatus) -> &'static str {
+    use OperationPhase::*;
+    let revive = job.kind == JobKind::Revive;
+
+    match job.phase {
+        phase if phase.active() && !port.live_operation() => "Awaiting host report",
+        Preflight | Preparing if revive => "Preparing revive",
+        Preflight | Preparing => "Preparing restore",
+        Running if revive => "Reviving",
+        Running => "Restoring",
+        Restarting => "Restarting",
+        Trust => "Tap Trust on device",
+        Unlock => "Unlock device",
+        Setup(StepKind::SetRegion) => "Setting region",
+        Setup(StepKind::Activate) => "Activating",
+        Setup(StepKind::RequestEnrollment) => "Requesting enrollment",
+        Setup(_) => "Checking setup",
+        Complete => match job.kind {
+            JobKind::Restore => "Restore complete",
+            JobKind::Revive => "Revive complete",
+            JobKind::AdvanceSetup => "Setup steps complete",
+        },
+        EraseFailed => "Erase failed",
+        NotStarted if revive => "Revive did not start",
+        NotStarted => "Restore did not start",
+        Failed(StepKind::Restore) => "Restore failed",
+        Failed(StepKind::Revive) => "Revive failed",
+        Failed(StepKind::SetRegion) => "Region failed",
+        Failed(StepKind::Activate) => "Activation failed",
+        Failed(StepKind::RequestEnrollment) => "Enrollment failed",
+        Failed(_) => "Setup failed",
+        Unconfirmed(StepKind::Restore) => "Restore unconfirmed",
+        Unconfirmed(StepKind::Revive) => "Revive unconfirmed",
+        Unconfirmed(_) => "Setup unconfirmed",
+        OnDevice(_) => "Continue on device",
+    }
+}
+
+/// Current operation or power supplied from the charging input.
 fn port_line(status: &Status, port: &PortStatus) -> String<32> {
     let mut line = String::new();
-    if port.live_restore() {
-        if let Some(percent) = fetching(port) {
+    if let Some(job) = port
+        .operation
+        .filter(|_| port.state != PortState::WaitingPower)
+    {
+        if port.live_operation()
+            && let Some(percent) = fetching(port)
+        {
             write!(line, "Fetching image {percent}%").unwrap();
-        } else if let Some(job) = port.restore {
-            match job.phase {
-                RestorePhase::Preparing => line.push_str("Preparing").unwrap(),
-                _ if job.progress > 0 => {
-                    write!(line, "Installing {}%", job.progress.min(99)).unwrap()
-                }
-                _ => line.push_str("Installing").unwrap(),
+        } else {
+            line.push_str(operation_line(port, job)).unwrap();
+            if port.live_operation() && job.phase == OperationPhase::Running && job.progress > 0 {
+                write!(line, " {}%", job.progress.min(99)).unwrap();
             }
         }
     } else if port.state == PortState::WaitingPower && status.supply != Supply::Brick {
@@ -621,7 +695,7 @@ mod tests {
         pixelcolor::raw::{BigEndian, RawU1},
     };
     use iasis_protocol::{
-        DebugActions, Observed, Orientation, PortAction, PortError, RestoreStatus,
+        DebugActions, Observed, OperationStatus, Orientation, PortAction, PortError,
     };
 
     fn frame(view: &View) -> Framebuffer<BinaryColor, RawU1, BigEndian, 128, 64, 1024> {
@@ -832,9 +906,10 @@ mod tests {
         status.ports[0].fetch = Some(43);
         assert_eq!(label(&status.ports[0], 0, false), "DFU");
         assert_eq!(view(&status, &button, 0).lines, power);
-        status.ports[0].restore = Some(RestoreStatus {
+        status.ports[0].operation = Some(OperationStatus {
+            kind: iasis_protocol::JobKind::Restore,
             ecid: 1,
-            phase: RestorePhase::Preparing,
+            phase: OperationPhase::Preparing,
             progress: 0,
         });
         assert_eq!(label(&status.ports[0], 0, false), "REST");
@@ -844,8 +919,11 @@ mod tests {
         );
         status.ports[0].fetch = None;
         assert_eq!(label(&status.ports[0], 0, false), "REST");
-        assert_eq!(view(&status, &button, 0).lines, pair("", "Preparing"));
-        status.ports[0].restore = None;
+        assert_eq!(
+            view(&status, &button, 0).lines,
+            pair("", "Preparing restore")
+        );
+        status.ports[0].operation = None;
         status.ports[0].observed = seen(AppleMode::Recovery);
         assert_eq!(label(&status.ports[0], 0, false), "REC");
         status.ports[0].observed = seen(AppleMode::Booted);
@@ -1075,9 +1153,10 @@ mod tests {
                 usb: Usb::Absent,
                 ecid: None,
             }),
-            restore: Some(RestoreStatus {
+            operation: Some(OperationStatus {
+                kind: iasis_protocol::JobKind::Restore,
                 ecid: 1,
-                phase: RestorePhase::Running,
+                phase: OperationPhase::Running,
                 progress: 42,
             }),
             ..contract(5000, 900)
@@ -1115,7 +1194,7 @@ mod tests {
         assert_eq!(view(&status, &all, 0).columns[0].0, "REST");
         assert_eq!(
             view(&status, &selecting(0), 0).lines,
-            pair("", "Installing 42%")
+            pair("", "Restoring 42%")
         );
         // A live session can omit a port while its attachment settles.
         status.ports[0].observed = None;
@@ -1128,7 +1207,7 @@ mod tests {
         assert_eq!(held.columns[0].0, "HOLD");
         assert!(held.columns[0].1 == Indicator::None);
         assert!(held.face == Face::Idle);
-        assert_eq!(held.lines, pair("", "5V 900mA 5W"));
+        assert_eq!(held.lines, pair("", "Awaiting host report"));
         assert!(status.ports[0].restoring());
     }
 
@@ -1146,23 +1225,67 @@ mod tests {
         let button = selecting(1);
         let power = pair("", "5V 900mA 5W");
         assert_eq!(view(&status, &button, 0).lines, power);
-        status.ports[1].restore = Some(RestoreStatus {
+        status.ports[1].operation = Some(OperationStatus {
+            kind: iasis_protocol::JobKind::Restore,
             ecid: 1,
-            phase: RestorePhase::Running,
+            phase: OperationPhase::Running,
             progress: 255,
         });
-        assert_eq!(view(&status, &button, 0).lines, pair("", "Installing 99%"));
+        assert_eq!(view(&status, &button, 0).lines, pair("", "Restoring 99%"));
         assert_eq!(view(&status, &Button::default(), 0).lines[0], "");
-        status.ports[1].restore.as_mut().unwrap().progress = 0;
-        assert_eq!(view(&status, &button, 0).lines, pair("", "Installing"));
-        for (phase, shown) in [
-            (RestorePhase::Reported, "DONE"),
-            (RestorePhase::Failed, "FAIL"),
-            (RestorePhase::Unconfirmed, "FAIL"),
+        status.ports[1].operation.as_mut().unwrap().progress = 0;
+        assert_eq!(view(&status, &button, 0).lines, pair("", "Restoring"));
+        use OperationPhase::*;
+        for (phase, shown, title, detail) in [
+            (Preflight, "REST", "", "Preparing restore"),
+            (Unlock, "USER", "", "Unlock device"),
+            (Trust, "USER", "", "Tap Trust on device"),
+            (Restarting, "REST", "", "Restarting"),
+            (Setup(StepKind::CheckSetup), "SET", "", "Checking setup"),
+            (Setup(StepKind::Activate), "SET", "", "Activating"),
+            (
+                Setup(StepKind::RequestEnrollment),
+                "SET",
+                "",
+                "Requesting enrollment",
+            ),
+            (Complete, "DONE", "", "Restore complete"),
+            (Failed(StepKind::Restore), "FAIL", "", "Restore failed"),
+            (
+                Failed(StepKind::Activate),
+                "FAIL",
+                "Restored",
+                "Activation failed",
+            ),
+            (
+                OnDevice(StepKind::Activate),
+                "USER",
+                "Restored",
+                "Continue on device",
+            ),
+            (
+                Unconfirmed(StepKind::Restore),
+                "UNKN",
+                "",
+                "Restore unconfirmed",
+            ),
+            (
+                Unconfirmed(StepKind::Activate),
+                "UNKN",
+                "Restored",
+                "Setup unconfirmed",
+            ),
         ] {
-            status.ports[1].restore.as_mut().unwrap().phase = phase;
+            status.ports[1].operation.as_mut().unwrap().phase = phase;
             let view = view(&status, &button, 0);
-            assert_eq!((view.columns[1].0, &view.lines), (shown, &power));
+            assert_eq!(
+                (view.columns[1].0, view.lines),
+                (shown, pair(title, detail))
+            );
+            assert!(detail.len() <= 21);
+            if !title.is_empty() {
+                assert!(view.cells.iter().all(|cell| cell.is_empty()));
+            }
         }
         status.ports[1].error = Some(PortError::DischargeTimeout);
         assert_eq!(
@@ -1186,9 +1309,10 @@ mod tests {
         status.ports[0] = contract(5000, 900);
         status.ports[0].restore_access = iasis_protocol::RestoreAccess::EnterDfu;
         status.ports[2] = contract(5000, 900);
-        status.ports[2].restore = Some(RestoreStatus {
+        status.ports[2].operation = Some(OperationStatus {
+            kind: iasis_protocol::JobKind::Restore,
             ecid: 1,
-            phase: RestorePhase::Running,
+            phase: OperationPhase::Running,
             progress: 1,
         });
         let mut button = Button::default();
@@ -1290,9 +1414,10 @@ mod tests {
             converter_status: None,
         };
         port.error = Some(error);
-        port.restore = Some(RestoreStatus {
+        port.operation = Some(OperationStatus {
+            kind: iasis_protocol::JobKind::Restore,
             ecid: 1,
-            phase: RestorePhase::Reported,
+            phase: OperationPhase::Complete,
             progress: 100,
         });
         assert_eq!(label(&port, 0, false), "FAIL");
@@ -1392,9 +1517,10 @@ mod tests {
                 }),
                 ..contract(0, 0)
             };
-            port.restore = Some(RestoreStatus {
+            port.operation = Some(OperationStatus {
+                kind: iasis_protocol::JobKind::Restore,
                 ecid: index as u64 + 1,
-                phase: RestorePhase::Running,
+                phase: OperationPhase::Running,
                 progress: 37,
             });
         }
@@ -1406,7 +1532,7 @@ mod tests {
             0, 200, 400, 600, 800, 15_000, 17_600, 17_800, 18_000, 18_200,
         ] {
             if now == 400 {
-                status.ports[4].restore.as_mut().unwrap().progress = 0;
+                status.ports[4].operation.as_mut().unwrap().progress = 0;
             }
             if now == 600 {
                 status.ports[1].observed = None;
@@ -1416,7 +1542,7 @@ mod tests {
             }
             match now {
                 15_000 => {
-                    status.ports[1].restore = None;
+                    status.ports[1].operation = None;
                     for at in [14_000, 14_100, 15_000] {
                         button.sample(&status, None, true, at);
                     }

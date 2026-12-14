@@ -2,12 +2,11 @@
 
 use iasis_api::{
     self as api, AppleMode, AppleUsb, DeviceKind, DeviceMode, Diagnostics, HubView, JobKind,
-    Operation, OperationRun, Pool, PortPower, PortUsb, PortView, PowerAgreement, StepKind,
-    StepState, Supply, Usb, UsbDevice, UsbLink,
+    OperationRun, Pool, PortPower, PortUsb, PortView, PowerAgreement, StepKind, StepState, Supply,
+    Usb, UsbDevice, UsbLink,
 };
 use iasis_protocol::{
-    DebugActions, Info, Link, Observed, PORT_COUNT, Port, PortAction, PortState, PortStatus,
-    RestorePhase, Status,
+    DebugActions, Info, Link, Observed, PORT_COUNT, Port, PortAction, PortState, PortStatus, Status,
 };
 
 use crate::{
@@ -308,25 +307,12 @@ fn apple(ecid: Option<u64>, live: Option<&Device>, debug: DebugActions) -> bool 
         })
 }
 
-/// The hub's restore on a port, as the hub screen shows it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct HubJob {
-    pub operation: Operation,
-    pub phase: RestorePhase,
-}
-
-impl HubJob {
-    fn working(self) -> bool {
-        matches!(self.phase, RestorePhase::Preparing | RestorePhase::Running)
-    }
-}
-
 pub(crate) struct Context {
     pub identifying_ms: u64,
     pub uptime_ms: u64,
     pub busy: bool,
     pub restarting: bool,
-    pub job: Option<HubJob>,
+    pub job: Option<JobKind>,
     /// The hub reports [`api::Shortage::NoPower`], so the hub, not the port, waits for power.
     pub unpowered: bool,
 }
@@ -344,7 +330,7 @@ pub(crate) fn status(row: &PortView, port: &PortStatus, context: &Context) -> ap
     if row.awaiting.is_some() {
         return S::WaitingForImage;
     }
-    let working = context.busy || context.job.is_some_and(HubJob::working);
+    let working = context.busy || context.job.is_some();
     if !working && let Some(request) = port.request {
         return match request.action {
             PortAction::Reboot => S::Restarting,
@@ -355,28 +341,13 @@ pub(crate) fn status(row: &PortView, port: &PortStatus, context: &Context) -> ap
     if context.restarting {
         return S::Restarting;
     }
-    if let Some(run) = row.run.as_ref().filter(|run| run.finished()) {
-        if run
-            .steps
-            .iter()
-            .any(|step| step.state == StepState::OnDevice)
-        {
-            return S::ContinueOnDevice;
-        }
-        if let Some(outcome) = run.outcome() {
-            return S::Finished {
-                kind: job_kind(run),
-                outcome,
-            };
-        }
-    }
     if !row.occupied {
         return S::Empty;
     }
     if port.state == PortState::WaitingPower && !context.unpowered {
         return S::WaitingForPower;
     }
-    if working {
+    if working && row.run.as_ref().is_none_or(|run| !run.finished()) {
         return working_on(row, context.job);
     }
     // Moving the cable starts a new attachment, so it comes before unlocking on this one.
@@ -403,6 +374,21 @@ pub(crate) fn status(row: &PortView, port: &PortStatus, context: &Context) -> ap
         && matches!(port.debug_actions, DebugActions::Listed(_))
     {
         return S::WaitingForUsb;
+    }
+    if let Some(run) = row.run.as_ref().filter(|run| run.finished()) {
+        if run
+            .steps
+            .iter()
+            .any(|step| step.state == StepState::OnDevice)
+        {
+            return S::ContinueOnDevice;
+        }
+        if let Some(outcome) = run.outcome() {
+            return S::Finished {
+                kind: job_kind(run),
+                outcome,
+            };
+        }
     }
     match row.mode {
         Some(DeviceMode::Dfu | DeviceMode::PortDfu) => S::Dfu,
@@ -434,7 +420,7 @@ pub(crate) fn job_kind(run: &OperationRun) -> JobKind {
 }
 
 /// The step under way, from the run when the port shows one.
-fn working_on(row: &PortView, job: Option<HubJob>) -> api::PortStatus {
+fn working_on(row: &PortView, job: Option<JobKind>) -> api::PortStatus {
     let step = row.run.as_ref().and_then(|run| {
         run.steps
             .iter()
@@ -442,8 +428,9 @@ fn working_on(row: &PortView, job: Option<HubJob>) -> api::PortStatus {
     });
     api::PortStatus::Working {
         step: step.map_or(
-            match job.map(|job| job.operation) {
-                Some(Operation::Revive) => StepKind::Revive,
+            match job {
+                Some(JobKind::Revive) => StepKind::Revive,
+                Some(JobKind::AdvanceSetup) => StepKind::CheckSetup,
                 _ => StepKind::Restore,
             },
             |step| step.kind,
@@ -524,7 +511,7 @@ pub(crate) fn describe_job(
     job: &PortJob,
     generation: u32,
     seen: Observed,
-) -> Option<HubJob> {
+) -> Option<JobKind> {
     if !crate::job::same_target(job.generation, generation, seen, job.status.ecid)
         || !row.occupied
         || row.fault.is_some()
@@ -532,17 +519,11 @@ pub(crate) fn describe_job(
         return None;
     }
     row.awaiting = job.download.as_ref().map(|download| download.image.clone());
-    let job = HubJob {
-        phase: job.status.phase,
-        operation: job.operation,
-    };
-    if job.working() {
-        row.dfu = false;
-        row.advance_setup = None;
-        row.reboot = false;
-        row.restore = false;
-    }
-    Some(job)
+    row.dfu = false;
+    row.advance_setup = None;
+    row.reboot = false;
+    row.restore = false;
+    Some(job.status.kind)
 }
 
 /// Title each hub as clients show it, and name each port another hub is wired to after it.
@@ -763,8 +744,8 @@ pub fn die_temperature(mc: Option<i32>) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use api::PortStatus as S;
-    use iasis_protocol::{Observed, RestoreStatus};
+    use api::{Operation, PortStatus as S};
+    use iasis_protocol::{Observed, OperationPhase, OperationStatus};
 
     pub(crate) fn info() -> Info {
         Info {
@@ -1290,13 +1271,13 @@ pub(crate) mod tests {
         status.ports[0].generation = 8;
         let job = PortJob {
             generation: 8,
-            operation: Operation::Revive,
             download: Some(crate::host::Download {
                 image: "iPad.ipsw".into(),
                 percent: 10,
             }),
-            status: RestoreStatus {
-                phase: RestorePhase::Preparing,
+            status: OperationStatus {
+                kind: JobKind::Revive,
+                phase: OperationPhase::Preparing,
                 ecid: 42,
                 progress: 0,
             },
@@ -1310,7 +1291,7 @@ pub(crate) mod tests {
         assert!(describe_job(&mut view.ports[0], &job, 8, seen(Some(77))).is_none());
         assert!(view.ports[0].awaiting.is_none());
         let described = describe_job(&mut view.ports[0], &job, 8, seen(None));
-        assert_eq!(described.unwrap().operation, Operation::Revive);
+        assert_eq!(described, Some(JobKind::Revive));
         let row = &mut view.ports[0];
         assert_eq!(row.awaiting.as_deref(), Some("iPad.ipsw"));
         let working = Context {

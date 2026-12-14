@@ -29,7 +29,7 @@ use iasis_pd::{
 use iasis_protocol::{
     CommandError, CommandResult, DebugActions, FaultContract, FaultSample, HostReport, Link,
     LogLevel, Milli, Orientation, PORT_COUNT, PortAction, PortCommand, PortError, PortFaults,
-    PortReport, PortState, PortStatus, RestorePhase, Supply,
+    PortReport, PortState, PortStatus, Supply,
 };
 use usbpd::{
     protocol_layer::message::data::{
@@ -577,13 +577,12 @@ impl Ports {
                 if let Some(entry) = entry
                     && status.state != PortState::Fault
                 {
-                    let job = iasis_firmware::host_session::restore_feedback(
-                        status.restore,
+                    let job = iasis_firmware::host_session::feedback(
                         port.identity(status.generation),
                         entry,
                     );
-                    if status.restore != job {
-                        port.update(|status| status.restore = job);
+                    if status.operation != job {
+                        port.update(|status| status.operation = job);
                         port.wake.signal(());
                     }
                 }
@@ -636,16 +635,9 @@ impl Ports {
                     CommandResult::Pending
                 }
             }
-            action => match request::check_device_action(&status, command) {
+            _ => match request::check_device_action(&status, command) {
                 Err(error) => CommandResult::Failed(error),
                 Ok(()) => {
-                    if matches!(action, PortAction::Dfu | PortAction::Reboot)
-                        && status
-                            .restore
-                            .is_some_and(|job| job.phase == RestorePhase::Reported)
-                    {
-                        status.restore = None;
-                    }
                     port.action
                         .set(Some((command, Instant::now() + Duration::from_secs(2))));
                     port.reoffer.signal(());
@@ -1916,10 +1908,7 @@ impl Port<'_> {
         let error = error.or(released.err()).filter(|_| !wanted);
         self.update(|status| {
             status.supply = Supply::Off;
-            status.restore = status.restore.filter(|_| error.is_some()).map(|mut job| {
-                job.phase = RestorePhase::Failed;
-                job
-            });
+            status.operation = None;
             if let Some(error) = error {
                 status.latch_fault(error, sample);
                 status.recoveries = status.recoveries.saturating_add(1);
@@ -2057,7 +2046,7 @@ impl Port<'_> {
         self.update(|status| {
             status.error = None;
             status.fault_sample = None;
-            status.restore = None;
+            status.operation = None;
         });
     }
 }

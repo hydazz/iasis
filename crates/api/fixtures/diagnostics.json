@@ -28,7 +28,7 @@
           "command_generation": 7,
           "command_result": "Acknowledged",
           "supply": "Off",
-          "restore": null,
+          "operation": null,
           "pd_source_pdos": [
             0,
             0,
@@ -86,7 +86,7 @@
           "command_generation": 0,
           "command_result": "Idle",
           "supply": "Off",
-          "restore": null,
+          "operation": null,
           "pd_source_pdos": [
             0,
             0,
@@ -129,7 +129,7 @@
           "command_generation": 0,
           "command_result": "Idle",
           "supply": "Off",
-          "restore": null,
+          "operation": null,
           "pd_source_pdos": [
             0,
             0,
@@ -172,7 +172,7 @@
           "command_generation": 0,
           "command_result": "Idle",
           "supply": "Off",
-          "restore": null,
+          "operation": null,
           "pd_source_pdos": [
             0,
             0,
@@ -215,7 +215,7 @@
           "command_generation": 0,
           "command_result": "Idle",
           "supply": "Off",
-          "restore": null,
+          "operation": null,
           "pd_source_pdos": [
             0,
             0,

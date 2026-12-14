@@ -29,13 +29,16 @@ public static class JobResults
     public static string Title(this Outcome outcome, JobKind kind, OperationRun? run) => (outcome, kind) switch
     {
         (Outcome.Failed, _) when run?.Steps.FirstOrDefault()?.Erase?.Status == EraseStatus.Failed => "Erase Failed",
-        (Outcome.Succeeded, JobKind.AdvanceSetup) when run?.Steps.All(step => step.State == StepState.Skipped) == true => "Already Complete",
-        (Outcome.Succeeded, JobKind.AdvanceSetup) => "Set Up",
+        (Outcome.Succeeded, JobKind.AdvanceSetup) => "Setup Steps Complete",
+        (Outcome.Succeeded, _) => $"{kind.Title()} Complete",
         (Outcome.Partial, JobKind.AdvanceSetup) => "Setup Incomplete",
-        (Outcome.Succeeded or Outcome.Partial, JobKind.Restore) => "Restored",
-        (Outcome.Succeeded or Outcome.Partial, _) => "Revived",
+        (Outcome.Partial, JobKind.Restore) => "Restored",
+        (Outcome.Partial, _) => "Revived",
+        (Outcome.Failed, _) when run?.Steps.FirstOrDefault()?.State == StepState.NotStarted => $"{kind.Title()} Did Not Start",
+        (Outcome.Failed, JobKind.AdvanceSetup) => "Setup Failed",
         (Outcome.Failed, _) => $"{kind.Title()} Failed",
-        _ => $"{kind.Title()} Outcome Unknown",
+        (Outcome.Unconfirmed, JobKind.AdvanceSetup) => "Setup Unconfirmed",
+        _ => $"{kind.Title()} Unconfirmed",
     };
 
     /// The step that didn't finish after a partial job.
@@ -53,7 +56,8 @@ public static class JobResults
 
     public static string? FollowUp(this JobRecord job) => job.Outcome switch
     {
-        Outcome.Failed or Outcome.Unconfirmed => job.Run.Steps.FirstOrDefault()?.Error,
+        Outcome.Succeeded when job.Run.NoChanges() => "No changes were needed.",
+        Outcome.Failed or Outcome.Unconfirmed => job.Run.Steps.FirstOrDefault(step => step.Error is not null)?.Error,
         _ => job.Outcome?.FollowUp(job.Run),
     };
 }

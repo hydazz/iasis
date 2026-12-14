@@ -48,13 +48,6 @@ impl Drop for ActivationClient {
 }
 
 impl Session {
-    pub(super) fn ensure_activated(&self) -> Result<()> {
-        if !self.activation_state()? {
-            self.activate().context("activating the device")?;
-        }
-        Ok(())
-    }
-
     pub(super) fn activation_state(&self) -> Result<bool> {
         let state = self.get(None, Some(c"ActivationState"))?;
         if matches_string(state.0, c"Unactivated") {
@@ -105,7 +98,7 @@ impl Session {
         Ok(info)
     }
 
-    fn activate(&self) -> Result<()> {
+    pub(super) fn activate(&self) -> Result<()> {
         let http = Client::builder()
             .timeout(Duration::from_secs(45))
             .user_agent("iOS Device Activator (MobileActivation-20)")

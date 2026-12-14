@@ -435,6 +435,7 @@ nonisolated struct AgentState: Codable, Equatable {
 
     enum StepKind: String, Codable {
         case restore, revive
+        case checkSetup = "check_setup"
         case setRegion = "set_region"
         case activate
         case requestEnrollment = "request_enrollment"

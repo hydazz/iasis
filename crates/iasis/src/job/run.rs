@@ -59,6 +59,7 @@ fn step(kind: StepKind) -> OperationStep {
 
 fn setup_steps(settings: &SetupOptions) -> Vec<OperationStep> {
     let mut steps = vec![
+        step(StepKind::CheckSetup),
         OperationStep {
             language: Some(settings.region.clone()),
             ..step(StepKind::SetRegion)
@@ -219,10 +220,6 @@ impl Run {
         self.stop(StepState::Unconfirmed, message.into());
     }
 
-    pub fn succeeded(&self) -> bool {
-        self.state.lock().unwrap().succeeded()
-    }
-
     pub fn ecid(&self) -> Option<u64> {
         self.state.lock().unwrap().device_ecid()
     }
@@ -309,6 +306,7 @@ impl Run {
     pub fn progress(&self, progress: &Progress, estimated_completion_at: Option<DateTime<Utc>>) {
         self.update(|run| {
             let step = &mut run.steps[0];
+            step.state = StepState::Active;
             step.progress = Some(progress.clone());
             step.estimated_completion_at = estimated_completion_at;
         });
@@ -326,9 +324,23 @@ impl Run {
         });
     }
 
+    /// A fast worker can finish before we see its first progress report.
+    pub fn installed(&self) {
+        self.update(|run| {
+            let install = &mut run.steps[0];
+            install.state = StepState::Complete;
+            install.estimated_completion_at = None;
+            install.progress = Some(Progress {
+                percent: 100,
+                name: "Complete".into(),
+            });
+        });
+    }
+
     pub fn preparing(&self) {
         self.update(|run| {
             let step = &mut run.steps[0];
+            step.state = StepState::Pending;
             step.progress = None;
             step.estimated_completion_at = None;
         });
@@ -339,7 +351,7 @@ impl Run {
             if let Some(step) = run
                 .steps
                 .iter_mut()
-                .find(|step| step.state == StepState::Active)
+                .find(|step| matches!(step.state, StepState::Active | StepState::Pending))
             {
                 step.prompt = message.map(str::to_owned);
             }
@@ -367,6 +379,31 @@ impl Run {
                 .expect("an active step");
             current.estimated_completion_at = None;
             current.state = StepState::Complete;
+        });
+    }
+
+    /// Publish discovery and the steps it ruled out together. A skipped step
+    /// should never appear as the next operation, even to a live subscriber.
+    pub fn checked_setup(&self, skipped: &[StepKind]) {
+        self.update(|run| {
+            for step in &mut run.steps {
+                if step.kind == StepKind::CheckSetup {
+                    step.state = StepState::Complete;
+                } else if skipped.contains(&step.kind) {
+                    step.state = StepState::Skipped;
+                }
+            }
+        });
+    }
+
+    pub fn skip(&self) {
+        self.update(|run| {
+            let next = run
+                .steps
+                .iter_mut()
+                .find(|step| matches!(step.state, StepState::Pending | StepState::Active))
+                .expect("a remaining setup step");
+            next.state = StepState::Skipped;
         });
     }
 
@@ -455,10 +492,10 @@ mod tests {
             ecid: Some(ECID),
         };
         let run = Run::restore(HUB, target, Operation::Restore, None, Default::default());
-        run.start();
         run.prompt(Some("Unlock the device to continue."));
         run.prompt(Some("Tap Trust on the device to continue."));
         assert!(run.busy());
+        assert!(run.snapshot().active_restore().is_none());
         assert_eq!(
             run.snapshot().prompt(),
             Some("Tap Trust on the device to continue.")
@@ -496,7 +533,11 @@ mod tests {
                 &options,
                 Default::default(),
             );
-            let mut expected = vec![StepKind::SetRegion, StepKind::Activate];
+            let mut expected = vec![
+                StepKind::CheckSetup,
+                StepKind::SetRegion,
+                StepKind::Activate,
+            ];
             if enroll {
                 expected.push(StepKind::RequestEnrollment);
             }
@@ -508,14 +549,12 @@ mod tests {
                     .collect::<Vec<_>>(),
                 expected
             );
-            run.stop(
-                StepState::Skipped,
-                "Setup Assistant is already complete.".into(),
-            );
+            run.start();
+            run.checked_setup(&StepKind::SETUP);
+            assert!(run.snapshot().no_changes());
             assert!(run.snapshot().succeeded());
             assert!(
-                run.snapshot()
-                    .steps
+                run.snapshot().steps[1..]
                     .iter()
                     .all(|s| s.state == StepState::Skipped)
             );
@@ -603,7 +642,7 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         use StepState::*;
-        assert_eq!(states(), [Pending, Pending, Pending, Pending]);
+        assert_eq!(states(), [Pending, Pending, Pending, Pending, Pending]);
         let estimate = DateTime::from_timestamp_secs(1_800_000_000).unwrap();
         work.start();
         let waiting = &work.snapshot().steps[0];
@@ -631,14 +670,16 @@ mod tests {
         work.progress(&progress, Some(retry));
         work.complete();
         work.start();
-        assert_eq!(states(), [Complete, Active, Pending, Pending]);
+        assert_eq!(states(), [Complete, Active, Pending, Pending, Pending]);
+        work.complete();
+        work.start();
         work.stop(Failed, "Unsupported locale".into());
-        assert_eq!(states(), [Complete, Failed, Skipped, Skipped]);
+        assert_eq!(states(), [Complete, Complete, Failed, Skipped, Skipped]);
         let snapshot = work.snapshot();
         assert_eq!(snapshot.steps[0].system, Some(image));
         assert_eq!(snapshot.steps[0].progress, Some(progress));
         assert_eq!(snapshot.steps[0].estimated_completion_at, None);
-        assert_eq!(snapshot.steps[1].language, Some(settings.region));
+        assert_eq!(snapshot.steps[2].language, Some(settings.region));
         assert!(snapshot.finished() && !snapshot.succeeded());
     }
 }

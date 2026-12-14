@@ -30,6 +30,8 @@ The CLI follows the jobs it starts until they finish. Press Control-C to stop fo
 
 If the agent restarts, use the same job IDs to check the results. The agent marks the interrupted step as unconfirmed and skips any remaining steps. Check the device and the erase result before starting another restore.
 
+`iasis status` keeps the latest job result beside the device until it leaves the port or a new job starts. A restore includes any automatic setup you requested. If setup fails, check the failed step with `iasis jobs <id>` before deciding whether to retry setup alone.
+
 Installation and erase results are independent. A reported erase failure skips automatic setup.
 
 Use `--latest` to download the newest signed release even if an older signed image is on hand. To see what you can download ahead of time:

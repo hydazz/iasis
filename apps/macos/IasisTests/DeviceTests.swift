@@ -124,7 +124,7 @@ struct DeviceTests {
     @Test func eachStatusReadsAsItsMeaning() throws {
         let devices = try Fixtures.contractState.devices
         let expected: [(String, String?, Mark)] = [
-            ("iPad (10th generation)", nil, .progress(0.42)),
+            ("iPad (10th generation)", "Restoring 42%", .progress(0.42)),
             ("USB Keyboard", nil, .none),
             ("MacBook Air (M1, 2020)", "Overcurrent", .none),
             ("iPhone 17 Pro", "Unlock to Identify", .none),
@@ -133,7 +133,7 @@ struct DeviceTests {
             ("Mac Studio (2025)", "Restarting", .progress(nil)),
             ("Mac Pro (2023)", "Entering DFU", .progress(nil)),
             ("iMac (24-inch, 2024)", "DFU Not Confirmed", .none),
-            ("iPod touch (7th generation)", "Continue on Device", .none),
+            ("iPod touch (7th generation)", "Restored · Continue on Device", .none),
             ("Empty", nil, .none),
             ("HomePod mini", "Waiting for Power", .none),
             ("Mac", "Not the DFU Port", .none),
@@ -172,8 +172,8 @@ struct DeviceTests {
         state.hubs[0].ports[0].run = job.run
         state.hubs[0].ports[0].status = try .finished(job.kind, #require(job.outcome))
         let device = state.devices[0]
-        #expect(device.menuSubtitle == "Restored · Set Region Failed")
-        #expect(device.run?.steps[1].error == "The device does not support the requested region")
+        #expect(device.menuSubtitle == "Restored · Region Failed")
+        #expect(device.run?.steps[2].error == "The device does not support the requested region")
     }
 
     @Test func aPortShowsItsOperationInOneMark() throws {
@@ -185,19 +185,19 @@ struct DeviceTests {
         state.hubs[0].ports[2].status = .working(step: .setRegion, percent: nil, finishAt: nil)
         #expect(device(state).mark == .progress(nil))
         #expect(device(state).activity == "Setting Language and Region")
-        #expect(device(state).note == nil)
+        #expect(device(state).note?.text == "Setting Language and Region")
     }
 
     @Test(arguments: [
-        (.restore, .succeeded, "Restored", .none),
-        (.revive, .succeeded, "Revived", .none),
-        (.advanceSetup, .succeeded, "Set Up", .none),
+        (.restore, .succeeded, "Restore Complete", .none),
+        (.revive, .succeeded, "Revive Complete", .none),
+        (.advanceSetup, .succeeded, "Setup Steps Complete", .none),
         (.revive, .partial, "Revived", .none),
         (.advanceSetup, .partial, "Setup Incomplete", .none),
         (.restore, .failed, "Restore Failed", .failed),
-        (.advanceSetup, .failed, "Advance Setup Failed", .failed),
-        (.revive, .unconfirmed, "Revive Outcome Unknown", .unconfirmed),
-        (.advanceSetup, .unconfirmed, "Advance Setup Outcome Unknown", .unconfirmed),
+        (.advanceSetup, .failed, "Setup Failed", .failed),
+        (.revive, .unconfirmed, "Revive Unconfirmed", .unconfirmed),
+        (.advanceSetup, .unconfirmed, "Setup Unconfirmed", .unconfirmed),
     ] as [(AgentState.JobKind, AgentState.Outcome, String, Mark)])
     func aFinishedPortNamesItsResultByJob(kind: AgentState.JobKind, outcome: AgentState.Outcome, result: String, mark: Mark) throws {
         var state = try Fixtures.state
@@ -225,25 +225,33 @@ struct DeviceTests {
 
     @Test func eachJobNamesItsResultAndWhatItLeftUndone() throws {
         #expect(try Fixtures.contractState.jobs.map(\.result) == [
-            Note("Restored · Set Region Failed", detail: "The device does not support the requested region"),
-            Note("Set Up"),
+            Note("Restored · Region Failed", detail: "The device does not support the requested region"),
+            Note("Setup Steps Complete"),
             Note("Restoring 42%"),
-            Note("Revive Outcome Unknown", detail: "The device disconnected"),
+            Note("Revive Unconfirmed", detail: "The device disconnected"),
             Note("Erase Failed"),
         ])
 
         var checking = try Fixtures.contractState.jobs[1]
-        for index in checking.run.steps.indices {
+        for index in checking.run.steps.indices where checking.run.steps[index].kind != .checkSetup {
             checking.run.steps[index].state = .skipped
         }
-        #expect(checking.result.text == "Already Complete")
-        var waiting = try Fixtures.contractState.jobs[2]
+        #expect(checking.result.text == "Setup Steps Complete")
+        #expect(checking.result.detail == "No changes were needed.")
+        var state = try Fixtures.contractState
+        var waiting = state.jobs[2]
+        waiting.run.steps[0].state = .pending
+        waiting.run.steps[0].progress = nil
         waiting.run.steps[0].prompt = "Tap Trust on the device to continue."
         #expect(waiting.result.text == waiting.run.steps[0].prompt)
+        state.hubs[0].ports[0].run = waiting.run
+        state.hubs[0].ports[0].status = .working(step: .restore, percent: nil, finishAt: nil)
+        #expect(state.devices[0].menuSubtitle == waiting.run.steps[0].prompt)
+        #expect(ActiveRestores(devices: state.devices).count == 0)
 
         var job = try Fixtures.state.jobs[0]
         job.run.steps[0].erase = .init(status: .unconfirmed)
-        #expect(job.result == Note("Restored"))
+        #expect(job.result == Note("Restore Complete"))
         job.outcome = .partial
         job.run.steps.append(.init(kind: .requestEnrollment, state: .onDevice, error: "Sign in to continue enrollment."))
         #expect(job.result == Note("Restored · Continue on Device", detail: "Sign in to continue enrollment."))
@@ -258,9 +266,12 @@ struct DeviceTests {
         #expect(restores().estimate?.secondsRemaining(at: at(900)) == 100)
 
         state.hubs[0].ports[3].status = .working(step: .revive, percent: nil, finishAt: nil)
+        #expect(restores().count == 1)
+        #expect(state.devices[3].note?.text == "Preparing Revive")
+        state.hubs[0].ports[3].status = .working(step: .revive, percent: 0, finishAt: nil)
         #expect(restores().count == 2)
         #expect(restores().estimate == nil)
-        state.hubs[0].ports[3].status = .working(step: .revive, percent: nil, finishAt: at(1090))
+        state.hubs[0].ports[3].status = .working(step: .revive, percent: 1, finishAt: at(1090))
         let estimate = try #require(restores().estimate)
         #expect(estimate.secondsRemaining(at: at(935)) == 155)
         #expect(estimate.secondsRemaining(at: at(999)) == 91)

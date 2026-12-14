@@ -76,8 +76,8 @@ struct Device: Identifiable, Equatable {
     /// The words after the device's name: what the port is doing or needs, else the Apple mode.
     var note: Note? {
         switch port.status {
-        case .working:
-            run?.steps.compactMap(\.prompt).first.map { Note($0) }
+        case let .working(step, percent, _):
+            Note(run?.steps.compactMap(\.prompt).first ?? step.working(percent: percent))
         case .finished:
             attention.map { Note($0.summary) }
         case .dfu, .recovery, .idle:
@@ -106,7 +106,7 @@ struct Device: Identifiable, Equatable {
         case .dfuUnconfirmed:
             Note("DFU Not Confirmed")
         case .continueOnDevice:
-            Note("Continue on Device", detail: run?.steps.first { $0.state == .onDevice }?.error)
+            Note(run?.installed == true ? "Restored · Continue on Device" : "Continue on Device", detail: run?.steps.first { $0.state == .onDevice }?.error)
         case let .finished(kind, outcome):
             run.map { kind.result(outcome, run: $0) }
         case .waitingForPower:
@@ -130,10 +130,7 @@ struct Device: Identifiable, Equatable {
 
     /// What the mark stands for: the step under way, or a result to look at.
     var activity: String? {
-        if case let .working(step, percent, _) = port.status {
-            return note?.text ?? step.working(percent: percent)
-        }
-        return mark == .none ? nil : note?.text
+        mark == .none ? nil : note?.text
     }
 
     var restoreTarget: RestoreTarget {
@@ -170,13 +167,14 @@ extension AgentState.JobKind {
         let (done, title) = switch self {
         case .restore: ("Restored", "Restore")
         case .revive: ("Revived", "Revive")
-        case .advanceSetup: (run.steps.allSatisfy { $0.state == .skipped } ? "Already Complete" : "Set Up", "Advance Setup")
+        case .advanceSetup: ("Setup Incomplete", "Setup")
         }
         return switch outcome {
-        case .succeeded: Note(done)
-        case .partial: Note(self == .advanceSetup ? "Setup Incomplete" : done, detail: run.followUp)
+        case .succeeded: Note(self == .advanceSetup ? "Setup Steps Complete" : "\(title) Complete")
+        case .partial: Note(done, detail: run.followUp)
+        case .failed where run.steps.first?.state == .notStarted: Note("\(title) Did Not Start")
         case .failed: Note(run.steps.first?.erase?.status == .failed ? "Erase Failed" : "\(title) Failed")
-        case .unconfirmed: Note("\(title) Outcome Unknown")
+        case .unconfirmed: Note("\(title) Unconfirmed")
         }
     }
 }

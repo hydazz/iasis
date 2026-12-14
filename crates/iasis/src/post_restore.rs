@@ -455,6 +455,7 @@ pub(crate) fn advance(
     run: &crate::job::Run,
     done: impl Fn(StepKind),
 ) -> Result<()> {
+    run.start();
     with_session(target, supervision, run, |session| {
         advance_session(session, run, &done)
     })
@@ -478,7 +479,6 @@ pub(crate) fn with_session(
                 .find(|d| d.ecid == ecid)
             && target()? == Some(ecid)
         {
-            run.start();
             ensure!(
                 device.product_type.as_deref().is_some_and(supports),
                 "Expected an iPhone or iPad"
@@ -496,10 +496,13 @@ pub(crate) fn with_session(
             }
         }
         if Instant::now() >= deadline {
-            if run.snapshot().prompt().is_some() {
-                return Err(
-                    OnDevice("Timed out waiting for the device to trust this computer.").into(),
-                );
+            if let Some(prompt) = run.snapshot().prompt() {
+                return Err(OnDevice(if prompt == UNLOCK {
+                    "Timed out waiting for the device to be unlocked."
+                } else {
+                    "Timed out waiting for the device to trust this computer."
+                })
+                .into());
             }
             anyhow::bail!("Timed out waiting for the device to connect over USB");
         }
@@ -507,10 +510,13 @@ pub(crate) fn with_session(
     }
 }
 
+pub(crate) const UNLOCK: &str = "Unlock the device to continue.";
+pub(crate) const TRUST: &str = "Tap Trust on the device to continue.";
+
 fn pairing_prompt(error: restorekit::Error) -> Result<&'static str> {
     match error {
-        restorekit::Error::DeviceLocked => Ok("Unlock the device to continue."),
-        restorekit::Error::TrustPending => Ok("Tap Trust on the device to continue."),
+        restorekit::Error::DeviceLocked => Ok(UNLOCK),
+        restorekit::Error::TrustPending => Ok(TRUST),
         restorekit::Error::TrustDenied => {
             Err(OnDevice("The device declined to trust this computer.").into())
         }
@@ -531,48 +537,58 @@ fn advance_session(
     let buddy = session
         .buddy()
         .context("Couldn't check whether Setup Assistant is complete")?;
-    if buddy.setup_finished() {
-        StepKind::SETUP.into_iter().for_each(done);
-        run.stop(
-            StepState::Skipped,
-            "Setup Assistant is already complete.".into(),
-        );
-        return Ok(());
-    }
     let plan = run.snapshot();
     let enroll = plan
         .steps
         .iter()
         .any(|s| s.kind == StepKind::RequestEnrollment);
-    if !enroll && !buddy.needs(LANGUAGE) && !buddy.needs(LOCALE) && session.activation_state()? {
-        done(StepKind::SetRegion);
-        done(StepKind::Activate);
-        run.stop(
-            StepState::Skipped,
-            "The requested setup steps are already complete.".into(),
-        );
-        return Ok(());
+    let finished = buddy.setup_finished();
+    let activated = finished || session.activation_state()?;
+    let set_region = buddy.needs(LANGUAGE) || buddy.needs(LOCALE);
+    let mut skipped = Vec::new();
+    if !set_region {
+        skipped.push(StepKind::SetRegion);
     }
-    let language = plan
-        .steps
-        .iter()
-        .find(|s| s.kind == StepKind::SetRegion)
-        .and_then(|s| s.language.as_ref())
-        .context("the setup plan is missing its language and region")?;
-    let accepted = session
-        .set_region(language, &buddy)
-        .context("setting language and region")?;
-    done(StepKind::SetRegion);
-    run.applied_language(accepted);
-    run.start();
-    session.ensure_activated()?;
-    done(StepKind::Activate);
-    run.complete();
-    if enroll {
+    if activated {
+        skipped.push(StepKind::Activate);
+    }
+    if finished {
+        skipped.push(StepKind::RequestEnrollment);
+    }
+    for &step in &skipped {
+        done(step);
+    }
+    run.checked_setup(&skipped);
+
+    if set_region {
+        let language = plan
+            .steps
+            .iter()
+            .find(|s| s.kind == StepKind::SetRegion)
+            .and_then(|s| s.language.as_ref())
+            .context("the setup plan is missing its language and region")?;
         run.start();
-        enrollment::enroll(session)?;
-        done(StepKind::RequestEnrollment);
+        let accepted = session
+            .set_region(language, &buddy)
+            .context("setting language and region")?;
+        done(StepKind::SetRegion);
+        run.applied_language(accepted);
+    }
+    if !activated {
+        run.start();
+        session.activate().context("activating the device")?;
+        done(StepKind::Activate);
         run.complete();
+    }
+    if enroll && !finished {
+        run.start();
+        let requested = enrollment::enroll(session)?;
+        done(StepKind::RequestEnrollment);
+        if requested {
+            run.complete();
+        } else {
+            run.skip();
+        }
     }
     Ok(())
 }

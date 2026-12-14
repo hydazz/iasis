@@ -161,11 +161,11 @@ pub(super) fn left(session: &Session) -> Option<bool> {
     Some(matches!(configuration_applied(&state, false), Ok(false)))
 }
 
-pub(super) fn enroll(session: &Session) -> Result<()> {
+pub(super) fn enroll(session: &Session) -> Result<bool> {
     let config = MobileConfig::open(session)?;
     let state = config.request("GetCloudConfiguration", MANAGEMENT_TIMEOUT_MS)?;
     if configuration_applied(&state, session.buddy()?.setup_finished())? {
-        return Ok(());
+        return Ok(false);
     }
     let acknowledged = config.request(APPLY, MANAGEMENT_TIMEOUT_MS)?;
     configuration_applied(&acknowledged, false)?;
@@ -173,7 +173,7 @@ pub(super) fn enroll(session: &Session) -> Result<()> {
     if let Ok(state) = config.request("GetCloudConfiguration", 5000) {
         configuration_applied(&state, false)?;
     }
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]

@@ -2,8 +2,8 @@
 
 use crate::{button::Button, egg};
 use iasis_protocol::{
-    BRIGHTNESS_MAX, BRIGHTNESS_MIN, CommandResult, Gesture, Hue, PORT_COUNT, Port, PortState,
-    RestorePhase, RestoreStatus, Status,
+    BRIGHTNESS_MAX, BRIGHTNESS_MIN, CommandResult, Gesture, Hue, OperationPhase, OperationStatus,
+    PORT_COUNT, Port, PortState, Status,
 };
 
 const OFF: [u8; 3] = [0; 3];
@@ -129,7 +129,7 @@ struct Outcome {
     active: Option<u64>,
     failed_command: u32,
     /// Start time and restore result. A failed command has no restore result.
-    flicker: Option<(u64, Option<RestoreStatus>)>,
+    flicker: Option<(u64, Option<OperationStatus>)>,
 }
 
 #[derive(Default)]
@@ -156,7 +156,7 @@ impl Lights {
                 last.failed_command = port.command_id;
             }
             let active = port
-                .restore
+                .operation
                 .filter(|_| port.operating())
                 .map(|job| job.ecid);
             let previous = core::mem::replace(&mut last.active, active);
@@ -167,19 +167,19 @@ impl Lights {
                 last.flicker = None;
                 continue;
             }
-            let result = port.restore.filter(|job| previous == Some(job.ecid));
+            let result = port.operation.filter(|job| previous == Some(job.ecid));
             if result.is_some() || failed {
                 last.flicker = Some((now, result));
             }
             if let Some((start, result)) = last.flicker {
                 let step = now.saturating_sub(start) / FLICKER_MS;
-                if step >= 2 * FLICKERS || (result.is_some() && result != port.restore) {
+                if step >= 2 * FLICKERS || (result.is_some() && result != port.operation) {
                     last.flicker = None;
                     continue;
                 }
                 let color = if !step.is_multiple_of(2) {
                     OFF
-                } else if result.is_some_and(|job| job.phase == RestorePhase::Reported) {
+                } else if result.is_some_and(|job| job.phase == OperationPhase::Complete) {
                     GREEN
                 } else {
                     RED
@@ -195,9 +195,9 @@ impl Lights {
 mod tests {
     use super::*;
     use iasis_protocol::{
-        AppleMode, BRIGHTNESS_DEFAULT, DebugActions, HostSession, Link, Observed, PortAction,
-        PortError, PortState, PortStatus, REQUEST_MS, Request, RestoreAccess, RestorePhase,
-        RestoreSelection, RestoreStatus, Usb,
+        AppleMode, BRIGHTNESS_DEFAULT, DebugActions, HostSession, Link, Observed, OperationPhase,
+        OperationStatus, PortAction, PortError, PortState, PortStatus, REQUEST_MS, Request,
+        RestoreAccess, RestoreSelection, Usb,
     };
 
     fn indicators(status: &Status, button: &Button, now: u64) -> [[u8; 3]; 6] {
@@ -246,9 +246,10 @@ mod tests {
         ]) {
             port.state = state;
         }
-        status.ports[4].restore = Some(RestoreStatus {
+        status.ports[4].operation = Some(OperationStatus {
+            kind: iasis_protocol::JobKind::Restore,
             ecid: 1,
-            phase: RestorePhase::Reported,
+            phase: OperationPhase::Complete,
             progress: 100,
         });
         status.ports[0].request = Some(Request {
@@ -442,17 +443,18 @@ mod tests {
     fn a_restore_pulses_purple_and_completion_returns_to_the_attachment_light() {
         let mut status = ready();
         status.ports[0].observed = seen(AppleMode::Restore);
-        let mut job = RestoreStatus {
+        let mut job = OperationStatus {
+            kind: iasis_protocol::JobKind::Restore,
             ecid: 1,
-            phase: RestorePhase::Preparing,
+            phase: OperationPhase::Preparing,
             progress: 0,
         };
         let button = Button::default();
-        let mut look = |job: RestoreStatus, now| {
-            status.ports[0].restore = Some(job);
+        let mut look = |job: OperationStatus, now| {
+            status.ports[0].operation = Some(job);
             indicators(&status, &button, now)[5]
         };
-        for phase in [RestorePhase::Preparing, RestorePhase::Running] {
+        for phase in [OperationPhase::Preparing, OperationPhase::Running] {
             job.phase = phase;
             for progress in [0, 100] {
                 job.progress = progress;
@@ -460,15 +462,16 @@ mod tests {
                 assert_eq!(look(job, 0), [6, 0, 6]);
             }
         }
-        job.phase = RestorePhase::Unconfirmed;
+        job.phase = OperationPhase::Unconfirmed(iasis_protocol::StepKind::Restore);
         assert_eq!(look(job, 0), GREEN);
-        job.phase = RestorePhase::Failed;
+        job.phase = OperationPhase::Failed(iasis_protocol::StepKind::Restore);
         assert_eq!(look(job, 0), GREEN);
         status.ports[2].observed = seen(AppleMode::Dfu);
         status.ports[2].fetch = Some(40);
         assert_eq!(steady(&status)[3], GREEN);
-        status.ports[2].restore = Some(RestoreStatus {
-            phase: RestorePhase::Preparing,
+        status.ports[2].operation = Some(OperationStatus {
+            kind: iasis_protocol::JobKind::Restore,
+            phase: OperationPhase::Preparing,
             ..job
         });
         assert_eq!(steady(&status)[3], [6, 0, 6]);
@@ -476,8 +479,8 @@ mod tests {
         status.ports[1].observed = seen(AppleMode::Restore);
         assert_eq!(steady(&status)[4], GREEN);
 
-        job.phase = RestorePhase::Reported;
-        status.ports[0].restore = Some(job);
+        job.phase = OperationPhase::Complete;
+        status.ports[0].operation = Some(job);
         assert_eq!(steady(&status)[5], GREEN);
         status.ports[0].debug_actions = DebugActions::Pending;
         assert_eq!(steady(&status)[5], WHITE);
@@ -487,8 +490,9 @@ mod tests {
     fn a_missing_report_holds_purple_but_a_usb_restart_keeps_pulsing() {
         let mut status = ready();
         let mut lights = Lights::default();
-        for phase in [RestorePhase::Preparing, RestorePhase::Running] {
-            status.ports[0].restore = Some(RestoreStatus {
+        for phase in [OperationPhase::Preparing, OperationPhase::Running] {
+            status.ports[0].operation = Some(OperationStatus {
+                kind: iasis_protocol::JobKind::Restore,
                 ecid: 1,
                 phase,
                 progress: 42,
@@ -520,23 +524,24 @@ mod tests {
     fn an_outcome_cannot_cover_a_fault_or_follow_a_device_to_its_replacement() {
         let mut status = ready();
         for port in &mut status.ports {
-            port.restore = Some(RestoreStatus {
+            port.operation = Some(OperationStatus {
+                kind: iasis_protocol::JobKind::Restore,
                 ecid: 1,
-                phase: RestorePhase::Running,
+                phase: OperationPhase::Running,
                 progress: 42,
             });
         }
         let mut lights = Lights::default();
         lights.show(&status, &Button::default(), 0);
         for port in &mut status.ports {
-            port.restore.as_mut().unwrap().phase = RestorePhase::Reported;
+            port.operation.as_mut().unwrap().phase = OperationPhase::Complete;
         }
         lights.show(&status, &Button::default(), 100);
         status.ports[0].state = PortState::Fault;
         status.ports[1].generation += 1;
-        status.ports[1].restore = None;
+        status.ports[1].operation = None;
         status.ports[2] = PortStatus::default();
-        status.ports[3].restore.as_mut().unwrap().phase = RestorePhase::Preparing;
+        status.ports[3].operation.as_mut().unwrap().phase = OperationPhase::Preparing;
         let pixels = lights.show(&status, &Button::default(), 300);
         assert_eq!(pixels[5], RED);
         assert_eq!(pixels[4], GREEN);
@@ -544,7 +549,7 @@ mod tests {
         assert_eq!(pixels[2], PURPLE);
         assert_eq!(pixels[1], OFF);
         // An active cable can stay attached when a different target arrives.
-        status.ports[4].restore = None;
+        status.ports[4].operation = None;
         status.ports[4].debug_actions = DebugActions::Silent;
         let next = lights.show(&status, &Button::default(), 500);
         assert_eq!(next[3], OFF);
@@ -558,34 +563,39 @@ mod tests {
         let mut lights = Lights::default();
         let mut frame = |status: &Status, now| lights.show(status, &button, now)[5];
         let job = |phase| {
-            Some(RestoreStatus {
+            Some(OperationStatus {
+                kind: iasis_protocol::JobKind::Restore,
                 ecid: 1,
                 phase,
                 progress: 100,
             })
         };
 
-        status.ports[0].restore = job(RestorePhase::Running);
+        status.ports[0].operation = job(OperationPhase::Running);
         assert_eq!(frame(&status, 600), PURPLE);
-        status.ports[0].restore = job(RestorePhase::Reported);
+        status.ports[0].operation = job(OperationPhase::Setup(iasis_protocol::StepKind::Activate));
+        assert_eq!(frame(&status, 600), PURPLE);
+        status.ports[0].operation = job(OperationPhase::Complete);
         let seen: [_; 7] = core::array::from_fn(|step| frame(&status, 1000 + step as u64 * 200));
         assert_eq!(seen, [GREEN, OFF, GREEN, OFF, GREEN, OFF, GREEN]);
 
-        status.ports[0].restore = job(RestorePhase::Running);
+        status.ports[0].operation = job(OperationPhase::Running);
         frame(&status, 3000);
-        status.ports[0].restore = job(RestorePhase::Failed);
+        status.ports[0].operation = job(OperationPhase::Failed(iasis_protocol::StepKind::Restore));
         assert_eq!(frame(&status, 3000), RED);
         assert_eq!(frame(&status, 3200), OFF);
         assert_eq!(frame(&status, 4200), GREEN);
 
-        status.ports[0].restore = job(RestorePhase::Running);
+        status.ports[0].operation = job(OperationPhase::Running);
         frame(&status, 5000);
-        status.ports[0].restore = job(RestorePhase::Unconfirmed);
+        status.ports[0].operation = job(OperationPhase::Unconfirmed(
+            iasis_protocol::StepKind::Restore,
+        ));
         assert_eq!(frame(&status, 5000), RED);
 
         // A pulled device leaves an empty port.
         let attached = status.ports[0];
-        status.ports[0].restore = job(RestorePhase::Running);
+        status.ports[0].operation = job(OperationPhase::Running);
         frame(&status, 7000);
         status.ports[0] = PortStatus {
             generation: attached.generation + 1,
@@ -596,7 +606,7 @@ mod tests {
         // A restore that had already ended before the panel saw it doesn't flicker.
         let mut lights = Lights::default();
         status.ports[0] = PortStatus {
-            restore: job(RestorePhase::Failed),
+            operation: job(OperationPhase::Failed(iasis_protocol::StepKind::Restore)),
             ..attached
         };
         assert_eq!(lights.show(&status, &Button::default(), 0)[5], GREEN);
@@ -737,13 +747,14 @@ mod tests {
             *port = PortStatus::default();
         }
         for phase in [
-            RestorePhase::Preparing,
-            RestorePhase::Running,
-            RestorePhase::Reported,
-            RestorePhase::Unconfirmed,
-            RestorePhase::Failed,
+            OperationPhase::Preparing,
+            OperationPhase::Running,
+            OperationPhase::Complete,
+            OperationPhase::Unconfirmed(iasis_protocol::StepKind::Restore),
+            OperationPhase::Failed(iasis_protocol::StepKind::Restore),
         ] {
-            status.ports[4].restore = Some(RestoreStatus {
+            status.ports[4].operation = Some(OperationStatus {
+                kind: iasis_protocol::JobKind::Restore,
                 ecid: 1,
                 phase,
                 progress: 50,

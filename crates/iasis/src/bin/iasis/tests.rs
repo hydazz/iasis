@@ -37,12 +37,21 @@ fn two_hubs() -> State {
 #[test]
 fn job_results_distinguish_waiting_for_trust_and_no_setup_needed() {
     let mut state = state();
-    for step in &mut state.jobs[1].run.steps {
+    for step in &mut state.jobs[1].run.steps[1..] {
         step.state = iasis_api::StepState::Skipped;
     }
+    state.jobs[2].run.steps[0].state = iasis_api::StepState::Pending;
+    state.jobs[2].run.steps[0].progress = None;
+    state.hubs[0].ports[0].status = iasis_api::PortStatus::Working {
+        step: iasis_api::StepKind::Restore,
+        percent: None,
+        finish_at: None,
+    };
     state.jobs[2].run.steps[0].prompt = Some("Tap Trust on the device to continue.".into());
+    state.hubs[0].ports[0].run = Some(state.jobs[2].run.clone());
     let list = jobs::list(&state, &screen(148));
-    assert!(list.contains("Already complete"));
+    assert!(list.contains("Setup steps complete"));
+    assert!(jobs::detail(&state, &state.jobs[1], &screen(148)).contains("No changes were needed."));
     assert!(list.contains("Tap Trust on the device to continue."));
 }
 
@@ -121,7 +130,7 @@ fn status_retains_the_outcome_and_the_specific_reason() {
     };
     restored.run = Some(job.run.clone());
     let text = details(&restored);
-    assert!(text.contains("Restored · Set region failed"));
+    assert!(text.contains("Restored · Region failed"));
     assert!(text.contains("The device does not support the requested region"));
     let hub = &state.hubs[1];
     let prompt = port::show(&state, hub, &hub.ports[4], &screen(100));

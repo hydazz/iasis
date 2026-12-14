@@ -98,7 +98,9 @@ function Software() {
             title="Restore and Shut Down"
             command="iasis restore 3,5 --latest --shutdown-macs on"
             prompt
-            output={"Iasis 3  Job 12  Restored\nIasis 5  Job 13  Restored\n2 succeeded"}
+            output={
+              "Iasis 3  Job 12  Restore complete\nIasis 5  Job 13  Restore complete\n2 succeeded"
+            }
             className="max-w-none"
           />
         }
