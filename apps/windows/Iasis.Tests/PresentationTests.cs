@@ -33,6 +33,9 @@ public class PresentationTests
         Assert.Equal("Needs Power", hub.Message());
         hub.Notice = "Hub unreadable.";
         Assert.Equal("Hub unreadable.", hub.Message());
+        Assert.Equal("Hub Needs Attention", hub.TrayMessage());
+        hub.Ports.Clear();
+        Assert.Equal("Hub Unavailable", hub.TrayMessage());
     }
 
     [Fact]

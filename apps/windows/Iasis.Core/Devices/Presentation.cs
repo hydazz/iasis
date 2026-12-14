@@ -160,6 +160,9 @@ public static class HubFacts
 
     public static string Detail(this Hub hub) => $"IasisOS {hub.Firmware}, serial {hub.Serial}";
 
+    public static string? TrayMessage(this Hub hub) =>
+        hub.Notice is null ? hub.Message() : hub.Ports.Count == 0 ? "Hub Unavailable" : "Hub Needs Attention";
+
     /// What the hub's header calls out: an access error, else a power shortage.
     public static string? Message(this Hub hub) => hub.Notice ?? hub.Shortage switch
     {

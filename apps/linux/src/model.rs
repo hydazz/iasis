@@ -423,10 +423,12 @@ impl DeviceActions {
 
 /// What a hub's header calls out: an access error, else a power shortage.
 pub fn hub_message(hub: &HubView) -> Option<&str> {
-    hub.notice.as_deref().or(match hub.shortage? {
-        Shortage::NoPower => Some("Needs Power"),
-        Shortage::Limit => Some("Power Limit Reached"),
-    })
+    hub.notice
+        .as_deref()
+        .or(hub.shortage.map(|reason| match reason {
+            Shortage::NoPower => "Needs Power",
+            Shortage::Limit => "Power Limit Reached",
+        }))
 }
 
 /// The selected hubs that have reached their host power limit, warned before a restore or
