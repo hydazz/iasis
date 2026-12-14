@@ -75,7 +75,7 @@ function remaining(minutes: number, percent: number) {
 
 function activity(step: Step) {
   if (step === "dfu") return "Entering DFU";
-  if (step === "done") return "Restore complete";
+  if (step === "done") return "Restore Complete";
   return `Restoring ${step}%`;
 }
 
@@ -119,7 +119,7 @@ export function HostMock() {
                   <Device className={styles.deviceIcon} aria-hidden="true" />
                   <span className={styles.deviceName}>
                     {name}
-                    {step === "dfu" && <span className={styles.note}> {doing}</span>}
+                    <span className={styles.note}>{doing}</span>
                   </span>
                   {step === "done" ? (
                     <span className={styles.ringPlace} />
@@ -166,7 +166,7 @@ export function HostMock() {
                   <RotateCcw aria-hidden="true" />
                 )}
                 <div>
-                  <strong>Restore</strong>
+                  <strong>{step === "done" ? activity(step) : "Restore"}</strong>
                   {typeof step === "number" && (
                     <>
                       <Progress value={step} aria-label={`${name} restore progress`} />
@@ -175,7 +175,6 @@ export function HostMock() {
                       </span>
                     </>
                   )}
-                  {step === "done" && <span>Erase Confirmed</span>}
                 </div>
               </div>
               <dl className={styles.details}>
