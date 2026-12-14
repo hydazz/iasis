@@ -158,7 +158,10 @@ impl StepRow {
             }
             None => self.erase.set_visible(false),
         }
-        let message = step.prompt.as_deref().or(step.error.as_deref());
+        let message = step
+            .prompt
+            .map(|prompt| prompt.instruction())
+            .or(step.error.as_deref());
         self.error.set_label(message.unwrap_or_default());
         self.error.set_visible(message.is_some());
         let caption = progress
@@ -397,7 +400,7 @@ impl Inspector {
 
         self.port
             .set_subtitle(&format!("{} · {}", device.hub_title, port.number.number()));
-        self.usb.set_subtitle(&model::usb_title(port));
+        show_value(&self.usb, model::usb_title(port).as_deref());
         self.power.set_visible(port.power.is_some());
         if let Some(power) = &port.power {
             self.power.set_subtitle(&model::power_reading(power));

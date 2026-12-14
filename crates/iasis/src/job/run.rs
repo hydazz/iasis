@@ -9,8 +9,8 @@ use std::{
 use anyhow::{Result, ensure};
 use chrono::{DateTime, Utc};
 use iasis_api::{
-    EraseVerdict, JobKind, Operation, OperationRun, OperationStep, PortView, Progress,
-    SetupLanguage, SetupOptions, StepKind, StepState, SystemVersion, Target,
+    EraseVerdict, JobKind, Operation, OperationRun, OperationStep, PairingPrompt, PortView,
+    Progress, SetupLanguage, SetupOptions, StepKind, StepState, SystemVersion, Target,
 };
 use log::Level;
 use serde::{Deserialize, Serialize};
@@ -346,14 +346,14 @@ impl Run {
         });
     }
 
-    pub fn prompt(&self, message: Option<&str>) {
+    pub fn prompt(&self, prompt: Option<PairingPrompt>) {
         self.update(|run| {
             if let Some(step) = run
                 .steps
                 .iter_mut()
                 .find(|step| matches!(step.state, StepState::Active | StepState::Pending))
             {
-                step.prompt = message.map(str::to_owned);
+                step.prompt = prompt;
             }
         });
     }
@@ -466,16 +466,16 @@ mod tests {
             ecid: Some(ECID),
         };
         let run = Run::restore(HUB, target, Operation::Restore, None, Default::default());
-        run.prompt(Some("Unlock the device."));
-        run.prompt(Some("Tap Trust on the device."));
+        run.prompt(Some(PairingPrompt::Unlock));
+        run.prompt(Some(PairingPrompt::Trust));
         assert!(run.busy());
         assert!(run.snapshot().active_restore().is_none());
-        assert_eq!(run.snapshot().prompt(), Some("Tap Trust on the device."));
+        assert_eq!(run.snapshot().prompt(), Some(PairingPrompt::Trust));
         assert_eq!(run.snapshot().outcome(), None);
         run.prompt(None);
         assert!(run.snapshot().prompt().is_none());
         assert!(run.busy());
-        run.prompt(Some("Tap Trust on the device."));
+        run.prompt(Some(PairingPrompt::Trust));
         run.stop(
             StepState::NotStarted,
             "The device declined to trust this computer.".into(),

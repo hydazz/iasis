@@ -77,7 +77,7 @@ In a `diagnostics` reply, a port's `assessment` can be null. Read the USB descri
 
 The restore step reports installation and the media-key erase verdict separately. An explicit erase failure skips automatic setup. Automatic setup continues the same job. A job is `partial` when work succeeded before a later step stopped or the device needs input. A successful `check_setup` alone doesn't count as changing the device.
 
-Show a step's `prompt` on the port and in the job, including while installation is pending. The agent waits for the device and continues automatically. A restore or revive without a percentage is preparing. Only count it as installing once progress arrives. An `on_device` step has stopped. Show the instructions in `error`. Earlier steps keep their outcomes.
+A step's `prompt` is `trust` or `unlock` while the agent waits for the device. Show the waiting state on the port and the instruction in the step details. The job continues automatically. A restore or revive without a percentage is preparing. Only count it as installing once progress arrives. An `on_device` step has stopped. Show the instructions in `error`. Earlier steps keep their outcomes.
 
 An enrollment acknowledgement means the device accepted the request. `advance_setup` can offer enrollment before the agent knows whether a configuration is assigned. If none is assigned, the enrollment step fails.
 

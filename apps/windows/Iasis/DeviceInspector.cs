@@ -204,7 +204,9 @@ public sealed partial class DeviceInspector : UserControl
         ecid.Value = device.Ecid ?? "";
 
         port.Value = $"{device.HubTitle} · {device.Port.Number}";
-        usb.Value = device.Usb;
+        var connection = device.Usb;
+        Make.Collapse(usb, connection is null);
+        usb.Value = connection ?? "";
         Make.Collapse(power, device.Port.Power is null);
         power.Value = device.Port.Power?.Reading() ?? "";
     }

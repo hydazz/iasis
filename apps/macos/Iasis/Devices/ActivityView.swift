@@ -83,6 +83,6 @@ extension AgentState.RecordedJob {
             return Note(result.summary, detail: outcome == .succeeded && run.noChanges ? "No changes were needed." : run.steps.lazy.compactMap(\.error).first)
         }
         let step = run.steps.first { $0.state == .active || $0.state == .pending }
-        return Note(step.map { $0.prompt ?? $0.kind.working(percent: $0.progress.map { Int($0.percent) }) } ?? "In Progress")
+        return Note(step.map { $0.prompt?.title ?? $0.kind.working(percent: $0.progress.map { Int($0.percent) }) } ?? "In Progress")
     }
 }

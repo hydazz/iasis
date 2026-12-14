@@ -42,13 +42,13 @@ public sealed record Device(
     };
 
     /// The link, such as "USB 2 (480 Mb/s)", and Apple Debug USB when the host sees it too.
-    public string Usb
+    public string? Usb
     {
         get
         {
             if (Port.Link?.Title(Port.LinkMbps) is not { } link)
             {
-                return Port.DebugUsb ? "Debug USB" : "None";
+                return Port.DebugUsb ? "Debug USB" : null;
             }
             return Port.DebugUsb ? $"{link} · Debug USB" : link;
         }
@@ -63,7 +63,7 @@ public sealed record Device(
     public Note? Note => Port.Status switch
     {
         PortStatus.Empty or PortStatus.Identifying => null,
-        PortStatus.Working => Run?.Steps.FirstOrDefault(step => step.Prompt is not null)?.Prompt is { } prompt ? new Note(prompt) : null,
+        PortStatus.Working => Run?.Steps.FirstOrDefault(step => step.Prompt is not null)?.Prompt is { } prompt ? new Note(prompt.Title(), prompt.Instruction()) : null,
         PortStatus.WaitingForImage or PortStatus.Restarting or PortStatus.EnteringDfu => null,
         PortStatus.Finished(var kind, var outcome) => new Note(outcome.FollowUp(Run) is { } step
             ? $"{outcome.Title(kind, Run)} · {step}"
@@ -79,18 +79,20 @@ public sealed record Device(
         PortStatus.WaitingForImage => new("Waiting for Image"),
         PortStatus.Restarting => new("Restarting"),
         PortStatus.EnteringDfu => new("Entering DFU"),
-        PortStatus.DfuUnconfirmed => new("DFU Not Confirmed"),
+        PortStatus.DfuUnconfirmed => new("DFU Unconfirmed"),
         PortStatus.ContinueOnDevice => new(Run?.Steps.FirstOrDefault() is { Kind: StepKind.Restore, State: StepState.Complete } ? "Restored · Continue on Device" : "Continue on Device", Run?.Steps.FirstOrDefault(step => step.State == StepState.OnDevice)?.Error),
         PortStatus.WaitingForPower => new("Waiting for Power"),
-        PortStatus.NotDfuPort => new("Not the DFU Port"),
-        PortStatus.WaitingForUsb => new("Unlock to Identify"),
+        PortStatus.NotDfuPort => new("Not the DFU Port", "Move the cable to the Mac's DFU port."),
+        PortStatus.WaitingForUsb or PortStatus.WaitingForDevice => new(
+            Port.Status is PortStatus.WaitingForUsb ? "Waiting for USB" : "Waiting for Device",
+            "Turn on or unlock the device so it can be identified."),
         _ when Port.Usb == Agent.Usb.InterfaceUnavailable => Note.WaitingForDriver,
         _ => null,
     };
 
     public Mark Mark => Port.Status switch
     {
-        PortStatus.Working(_, var percent, _) => Mark.Progress(percent / 100.0),
+        PortStatus.Working(_, var percent, _) => Note is null ? Mark.Progress(percent / 100.0) : Mark.None,
         PortStatus.WaitingForImage or PortStatus.Restarting or PortStatus.EnteringDfu => Mark.Progress(null),
         PortStatus.Finished(_, Outcome.Failed) => Mark.Failed,
         PortStatus.Finished(_, Outcome.Unconfirmed) => Mark.Unconfirmed,
@@ -100,7 +102,7 @@ public sealed record Device(
     /// What the mark stands for: the step under way, such as "Restoring 43%", or the result it flags.
     public string? Activity => Port.Status switch
     {
-        PortStatus.Working(var step, var percent, _) => Note?.Text ?? step.Working(percent),
+        PortStatus.Working(var step, var percent, _) => Note is null ? step.Working(percent) : null,
         PortStatus.WaitingForImage or PortStatus.Restarting or PortStatus.EnteringDfu => Attention?.Text,
         _ => Mark == Mark.None ? null : Note?.Text,
     };
