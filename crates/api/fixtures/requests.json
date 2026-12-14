@@ -142,6 +142,9 @@
     "op": "create_supervision"
   },
   {
+    "op": "check_supervision_access"
+  },
+  {
     "op": "import_supervision",
     "pkcs12": "MIIJ4QIBAzCCCZcGCSqGSIb3DQEHAaCCCYgEggmEMIIJgDCCBDcGCSqGSIb3DQEH",
     "password": "correct horse"

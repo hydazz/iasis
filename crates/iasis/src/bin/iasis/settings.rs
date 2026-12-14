@@ -1,11 +1,14 @@
 //! This computer's settings, and its supervision identity.
 
-use std::{io::Write, path::Path};
+use std::{
+    io::{self, IsTerminal, Write},
+    path::Path,
+};
 
 use anyhow::{Context, Result, bail};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use console::Term;
-use iasis::agent::Client;
+use iasis::{agent::Client, supervision};
 use iasis_api::{Reply, Request, RestoreOptions, State, Supervision};
 use serde::Serialize;
 use zeroize::{Zeroize, Zeroizing};
@@ -70,9 +73,10 @@ pub fn supervision(client: &mut Client, command: Option<SupervisionCommand>) -> 
         Some(SupervisionCommand::Create) => client.request(&Request::CreateSupervision)?,
         Some(SupervisionCommand::Import { file }) => {
             let archive = std::fs::read(file).with_context(|| file.display().to_string())?;
+            client.request(&Request::CheckSupervisionAccess)?;
             let mut request = Request::ImportSupervision {
                 pkcs12: STANDARD.encode(archive),
-                password: password("Password: ")?.to_string(),
+                password: read_password("Backup password: ")?.to_string(),
             };
             let imported = client.request(&request);
             if let Request::ImportSupervision { password, .. } = &mut request {
@@ -81,8 +85,9 @@ pub fn supervision(client: &mut Client, command: Option<SupervisionCommand>) -> 
             imported?;
         }
         Some(SupervisionCommand::Export { file }) => {
-            let password = password("Password: ")?;
-            if *password != *self::password("Confirm password: ")? {
+            client.request(&Request::CheckSupervisionAccess)?;
+            let password = read_password("New backup password: ")?;
+            if *password != *read_password("Confirm backup password: ")? {
                 bail!("The passwords don't match");
             }
             let mut request = Request::ExportSupervision {
@@ -124,10 +129,15 @@ pub fn view_supervision(supervision: &Supervision) -> String {
     details.render(0)
 }
 
-fn password(prompt: &str) -> Result<Zeroizing<String>> {
+fn read_password(prompt: &str) -> Result<Zeroizing<String>> {
     let term = Term::stderr();
+    if !term.is_term() || !io::stdin().is_terminal() {
+        bail!("Run this command in an interactive terminal");
+    }
     term.write_str(prompt)?;
-    Ok(Zeroizing::new(term.read_secure_line()?))
+    let password = Zeroizing::new(term.read_secure_line()?);
+    supervision::check_password(&password)?;
+    Ok(password)
 }
 
 /// A new temporary file is readable only by its owner, so the key never sits in a file others

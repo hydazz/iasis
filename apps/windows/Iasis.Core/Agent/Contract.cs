@@ -487,6 +487,7 @@ public sealed class UtcTimestamp : JsonConverter<DateTimeOffset>
 [JsonDerivedType(typeof(SharingRequest), "sharing")]
 [JsonDerivedType(typeof(RestoreSettingsRequest), "restore_settings")]
 [JsonDerivedType(typeof(CreateSupervisionRequest), "create_supervision")]
+[JsonDerivedType(typeof(CheckSupervisionAccessRequest), "check_supervision_access")]
 [JsonDerivedType(typeof(ImportSupervisionRequest), "import_supervision")]
 [JsonDerivedType(typeof(ExportSupervisionRequest), "export_supervision")]
 [JsonDerivedType(typeof(DownloadRequest), "download")]
@@ -542,6 +543,8 @@ public sealed record SetupChange(string? Language = null, string? Locale = null,
 
 /// Generate an identity when the agent has none.
 public sealed record CreateSupervisionRequest : Request;
+
+public sealed record CheckSupervisionAccessRequest : Request;
 
 /// Replace the identity with a password-protected, base64-encoded PKCS #12 archive.
 public sealed record ImportSupervisionRequest(string Pkcs12, string Password) : Request;
