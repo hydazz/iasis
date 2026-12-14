@@ -20,14 +20,14 @@ public class DeviceTests
         var rows = Fixtures.Example.Devices().Select(Row).ToList();
         (string, string?, string?, Mark)[] expected =
         [
-            ("iPad (10th generation)", "Restoring 42%", "Restoring 42%", Mark.Progress(0.42)),
+            ("iPad (10th generation)", null, "Restoring 42%", Mark.Progress(0.42)),
             ("USB Keyboard", null, null, Mark.None),
             ("MacBook Air (M1, 2020)", "Overcurrent", null, Mark.None),
             ("iPhone 17 Pro", "Unlock to Identify", null, Mark.None),
             ("Off", "Overcurrent", null, Mark.None),
-            ("Mac mini (2024)", "Waiting for Image", "Waiting for Image", Mark.Progress(null)),
-            ("Mac Studio (2025)", "Restarting", "Restarting", Mark.Progress(null)),
-            ("Mac Pro (2023)", "Entering DFU", "Entering DFU", Mark.Progress(null)),
+            ("Mac mini (2024)", null, "Waiting for Image", Mark.Progress(null)),
+            ("Mac Studio (2025)", null, "Restarting", Mark.Progress(null)),
+            ("Mac Pro (2023)", null, "Entering DFU", Mark.Progress(null)),
             ("iMac (24-inch, 2024)", "DFU Not Confirmed", null, Mark.None),
             ("iPod touch (7th generation)", "Restored · Continue on Device", null, Mark.None),
             ("Empty", null, null, Mark.None),
@@ -153,7 +153,7 @@ public class DeviceTests
         Assert.Equal("Apple DFU", device.Name);
         Assert.Equal(Note.WaitingForDriver, device.Note);
         port.Status = new PortStatus.EnteringDfu();
-        Assert.Equal("Entering DFU", state.Devices()[0].Note?.Text);
+        Assert.Equal("Entering DFU", state.Devices()[0].Activity);
         port.Fault = "Overcurrent";
         port.Status = new PortStatus.Fault();
         Assert.Equal(new Note("Overcurrent", Alert: true), state.Devices()[0].Note);
@@ -187,7 +187,7 @@ public class DeviceTests
             port.Occupied = occupied;
             var device = state.Devices()[3];
             Assert.Equal("MacBook Neo", device.Name);
-            Assert.Equal(new Note("Restarting"), device.Note);
+            Assert.Equal("Restarting", device.Activity);
             Assert.Equal(Mark.Progress(null), device.Mark);
             Assert.True(device.IsPresent && device.AppearsInTrayMenu);
             Assert.Null(Actions([device]).Restore);
@@ -220,7 +220,7 @@ public class DeviceTests
         Device Port(int number) => state.Devices()[number - 1];
         Assert.Null(Port(1).Note);
         Assert.Equal(new Note("DFU"), Port(2).Note);
-        Assert.Equal(new Note("Restoring 43%"), Port(3).Note);
+        Assert.Null(Port(3).Note);
         Assert.Equal(new Note("Protection tripped", Alert: true), Port(5).Note);
 
         state.Hubs[0].Ports[4].Enabled = false;
@@ -234,7 +234,7 @@ public class DeviceTests
         state.Hubs[0].Ports[1].Status = new PortStatus.Idle();
         Assert.Null(Port(2).Note);
         state.Hubs[0].Ports[1].Status = new PortStatus.Restarting();
-        Assert.Equal(new Note("Restarting"), Port(2).Note);
+        Assert.Equal("Restarting", Port(2).Activity);
         state.Hubs[0].Ports[1].Status = new PortStatus.NotDfuPort();
         Assert.Equal("Not the DFU Port", Port(2).Note?.Text);
     }
@@ -255,6 +255,7 @@ public class DeviceTests
             port.Status = new PortStatus.Working(step);
             var device = state.Devices()[3];
             Assert.Equal(Mark.Progress(null), device.Mark);
+            Assert.Null(device.Note);
             Assert.Equal(activity, device.Activity);
             Assert.Equal(activity, device.TraySubtitle);
         }
@@ -308,6 +309,7 @@ public class DeviceTests
         state.Hubs[0].Ports[0].Run = starting.Run;
         state.Hubs[0].Ports[0].Status = new PortStatus.Working(StepKind.Restore);
         Assert.Equal(starting.Result(), state.Devices()[0].TraySubtitle);
+        Assert.Equal(starting.Result(), state.Devices()[0].Note?.Text);
         Assert.Equal(0, new ActiveRestores(state.Devices()).Count);
     }
 

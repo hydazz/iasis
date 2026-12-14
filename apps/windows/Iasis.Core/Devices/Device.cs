@@ -63,7 +63,8 @@ public sealed record Device(
     public Note? Note => Port.Status switch
     {
         PortStatus.Empty or PortStatus.Identifying => null,
-        PortStatus.Working(var kind, var percent, _) => new Note(Run?.Steps.FirstOrDefault(step => step.Prompt is not null)?.Prompt ?? kind.Working(percent)),
+        PortStatus.Working => Run?.Steps.FirstOrDefault(step => step.Prompt is not null)?.Prompt is { } prompt ? new Note(prompt) : null,
+        PortStatus.WaitingForImage or PortStatus.Restarting or PortStatus.EnteringDfu => null,
         PortStatus.Finished(var kind, var outcome) => new Note(outcome.FollowUp(Run) is { } step
             ? $"{outcome.Title(kind, Run)} · {step}"
             : outcome.Title(kind, Run)),
@@ -97,7 +98,12 @@ public sealed record Device(
     };
 
     /// What the mark stands for: the step under way, such as "Restoring 43%", or the result it flags.
-    public string? Activity => Mark == Mark.None ? null : Note?.Text;
+    public string? Activity => Port.Status switch
+    {
+        PortStatus.Working(var step, var percent, _) => Note?.Text ?? step.Working(percent),
+        PortStatus.WaitingForImage or PortStatus.Restarting or PortStatus.EnteringDfu => Attention?.Text,
+        _ => Mark == Mark.None ? null : Note?.Text,
+    };
 
     public Target Target => new(Port.Number, Port.Generation, Port.Ecid);
 
