@@ -1,4 +1,10 @@
-use std::{collections::HashSet, io, net::Ipv4Addr, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    io,
+    net::Ipv4Addr,
+    sync::Arc,
+    time::Duration,
+};
 
 use pktkit::{
     EtherType, Frame, IpPrefix, L2Adapter, L2AdapterConfig, L2Device, L2Handler, L3Device, MacAddr,
@@ -6,6 +12,10 @@ use pktkit::{
     dhcp::{Server, ServerConfig},
     slirp::Stack,
 };
+
+/// Limit renewal wakes on sleeping Macs while bounding how long stale routes survive a
+/// change of network or the end of sharing.
+const LEASE: Duration = Duration::from_secs(20 * 60);
 
 pub(super) fn unicast(ip: Ipv4Addr) -> bool {
     let first = ip.octets()[0];
@@ -21,7 +31,10 @@ pub(super) struct Local {
 }
 
 pub(super) struct Gateway {
-    dhcp: Server,
+    /// Started for the first peer, which keeps the client address across sleep.
+    dhcp: Option<Server>,
+    dns: Ipv4Addr,
+    output: L2Handler,
     router: Arc<L2Adapter>,
     gateway: Ipv4Addr,
     client: Ipv4Addr,
@@ -37,17 +50,11 @@ impl Gateway {
         let stack = Stack::new();
         stack.set_addr(IpPrefix::new(gateway.into(), 24))?;
         let router = L2Adapter::new_arc(stack, L2AdapterConfig::default().mac(mac));
-        let dhcp = Server::new(
-            ServerConfig::new(gateway, client, client)
-                .router(gateway)
-                .dns(vec![dns])
-                .mac(mac)
-                .lease_time(Duration::from_secs(60)),
-        );
-        dhcp.set_handler(output.clone());
-        router.set_handler(output);
+        router.set_handler(output.clone());
         Ok(Self {
-            dhcp,
+            dhcp: None,
+            dns,
+            output,
             router,
             gateway,
             client,
@@ -91,7 +98,20 @@ impl Gateway {
                         .udp()
                         .is_some_and(|udp| udp.src_port() == 68 && udp.dst_port() == 67)
                 {
-                    &self.dhcp
+                    // A Mac back from sleep asks for its address again. A server with no
+                    // record of it would grant only a minute unless it is reserved.
+                    &*self.dhcp.get_or_insert_with(|| {
+                        let server = Server::new(
+                            ServerConfig::new(self.gateway, self.client, self.client)
+                                .router(self.gateway)
+                                .dns(vec![self.dns])
+                                .mac(self.router.hw_addr())
+                                .lease_time(LEASE)
+                                .static_leases(HashMap::from([(from, self.client)])),
+                        );
+                        server.set_handler(self.output.clone());
+                        server
+                    })
                 } else if self.forward(ip, dst, local) {
                     &*self.router
                 } else {
@@ -123,6 +143,10 @@ mod tests {
     const PEER: MacAddr = MacAddr([2, 0, 0, 0, 0, 2]);
 
     fn discover(from: MacAddr) -> Vec<u8> {
+        client_message(from, &[53, 1, 1])
+    }
+
+    fn client_message(from: MacAddr, options: &[u8]) -> Vec<u8> {
         let src = Ipv4Addr::UNSPECIFIED;
         let dst = Ipv4Addr::BROADCAST;
         let mut bootp = vec![0; 240];
@@ -130,7 +154,8 @@ mod tests {
         bootp[4..8].copy_from_slice(&1u32.to_be_bytes());
         bootp[28..34].copy_from_slice(from.as_slice());
         bootp[236..240].copy_from_slice(&[99, 130, 83, 99]);
-        bootp.extend_from_slice(&[53, 1, 1, 255]);
+        bootp.extend_from_slice(options);
+        bootp.push(255);
         let udp = build_udp(src.into(), dst.into(), 68, 67, &bootp);
         build_frame(
             MacAddr::broadcast(),
@@ -140,8 +165,25 @@ mod tests {
         )
     }
 
+    /// The lease options of the gateway's one reply.
+    fn reply_options(captured: &Mutex<Vec<Vec<u8>>>) -> std::collections::BTreeMap<u8, Vec<u8>> {
+        let replies = captured.lock().unwrap();
+        assert_eq!(replies.len(), 1);
+        let frame = Frame::from_slice(&replies[0]);
+        let ip = Packet::from_slice(frame.payload());
+        let payload = ip.udp().unwrap().payload();
+        let mut remaining = &payload[240..];
+        let mut options = std::collections::BTreeMap::new();
+        while remaining[0] != 255 {
+            let len = remaining[1] as usize;
+            options.insert(remaining[0], remaining[2..2 + len].to_vec());
+            remaining = &remaining[2 + len..];
+        }
+        options
+    }
+
     #[test]
-    fn dhcp_serves_one_usb_peer_with_a_short_lease_and_host_dns() {
+    fn dhcp_serves_one_usb_peer_with_host_dns() {
         let captured = Arc::new(Mutex::new(Vec::new()));
         let output = captured.clone();
         let mut gateway = Gateway::new(
@@ -170,17 +212,40 @@ mod tests {
         let payload = ip.udp().unwrap().payload();
         assert_eq!(&payload[16..20], &gateway.client.octets());
         assert_eq!(&payload[28..34], PEER.as_slice());
-        let mut remaining = &payload[240..];
-        let mut options = std::collections::BTreeMap::new();
-        while remaining[0] != 255 {
-            let len = remaining[1] as usize;
-            options.insert(remaining[0], &remaining[2..2 + len]);
-            remaining = &remaining[2 + len..];
-        }
-        assert_eq!(options[&53], &[2]); // OFFER
+        drop(replies);
+        let options = reply_options(&captured);
+        assert_eq!(options[&53], [2]); // OFFER
         assert_eq!(options[&3], gateway.gateway.octets());
         assert_eq!(options[&6], DNS.octets());
-        assert_eq!(options[&51], 60u32.to_be_bytes());
+        assert_eq!(options[&51], (LEASE.as_secs() as u32).to_be_bytes());
+    }
+
+    /// A Mac that slept through a gateway restart asks for its old address without an offer.
+    /// A minute's lease would wake it again a minute into its next sleep.
+    #[test]
+    fn a_peer_back_from_sleep_keeps_the_full_lease() {
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let output = captured.clone();
+        let mut gateway = Gateway::new(
+            NETWORK,
+            DNS,
+            Arc::new(move |f| {
+                output.lock().unwrap().push(f.as_bytes().to_vec());
+                Ok(())
+            }),
+        )
+        .unwrap();
+        let mut request = vec![53, 1, 3, 50, 4];
+        request.extend_from_slice(&gateway.client.octets());
+        gateway
+            .receive(
+                Frame::from_slice(&client_message(PEER, &request)),
+                &Local::default(),
+            )
+            .unwrap();
+        let options = reply_options(&captured);
+        assert_eq!(options[&53], [5]); // ACK
+        assert_eq!(options[&51], (LEASE.as_secs() as u32).to_be_bytes());
     }
 
     #[test]
