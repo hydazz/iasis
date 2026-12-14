@@ -7,80 +7,112 @@ use crate::row::light_sample;
 
 const PORTS: &[(Hue, Option<&str>, &str, &str)] = &[
     (Hue::White, None, "White", "Device connected"),
-    (Hue::Green, None, "Green", "Device ready for hub actions"),
+    (Hue::Green, None, "Green", "Ready for hub actions"),
+    (Hue::Amber, None, "Amber", "Waiting for power"),
+    (Hue::Purple, None, "Purple", "Awaiting host report"),
     (
         Hue::White,
         Some("pulse"),
         "Pulsing White",
         "DFU or reboot requested",
     ),
-    (Hue::Amber, None, "Amber", "Waiting for power"),
-    (
-        Hue::Purple,
-        None,
-        "Purple",
-        "Waiting for the host to report",
-    ),
     (
         Hue::Purple,
         Some("pulse"),
         "Pulsing Purple",
-        "Restore, revive or setup in progress",
+        "Operation in progress",
     ),
     (Hue::Red, None, "Red", "Port fault"),
 ];
 
-const STATUS: &[(Hue, Option<&str>, &str, &str)] = &[
-    (
-        Hue::White,
-        None,
-        "White",
-        "Hub running without the host agent",
-    ),
+const HUB: &[(Hue, Option<&str>, &str, &str)] = &[
+    (Hue::White, None, "White", "Host agent disconnected"),
     (Hue::Green, None, "Green", "Host agent connected"),
-    (Hue::Blue, None, "Blue", "DFU selected"),
-    (Hue::Amber, None, "Amber", "Reboot selected"),
-    (Hue::Purple, None, "Purple", "Restore selected"),
+    (Hue::Red, None, "Red", "Power or I²C fault"),
+];
+
+const ACTIONS: &[(Hue, Option<&str>, &str, &str)] = &[
+    (Hue::Blue, None, "Blue", "DFU"),
+    (Hue::Amber, None, "Amber", "Reboot"),
+    (Hue::Purple, None, "Purple", "Restore"),
     (
         Hue::Purple,
         Some("blink"),
         "Blinking Purple",
-        "Waiting for erase confirmation",
-    ),
-    (
-        Hue::Red,
-        None,
-        "Red",
-        "Port power off after an input or I²C fault",
+        "Erase confirmation",
     ),
 ];
 
 pub fn window(application: &adw::Application) -> adw::Window {
-    let page = adw::PreferencesPage::new();
-    for (title, description, lights) in [
+    let page = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(16)
+        .margin_top(12)
+        .margin_bottom(12)
+        .margin_start(16)
+        .margin_end(16)
+        .build();
+    let names = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
+    for (title, footer, lights) in [
         (
             "Port Lights",
             Some("Unselected ports dim. Faults stay bright."),
             PORTS,
         ),
-        ("Status Light", None, STATUS),
+        ("Hub Status", None, HUB),
+        ("Action Selection", None, ACTIONS),
     ] {
         let group = adw::PreferencesGroup::builder().title(title).build();
-        group.set_description(description);
         for &(hue, pattern, name, meaning) in lights {
-            let row = adw::ActionRow::builder()
-                .title(name)
-                .subtitle(meaning)
-                .use_markup(false)
+            let content = gtk::Box::builder()
+                .spacing(12)
+                .margin_start(12)
+                .margin_end(12)
+                .margin_top(3)
+                .margin_bottom(3)
                 .build();
-            row.add_prefix(&light_sample(hue, pattern));
-            group.add(&row);
+            content.append(&light_sample(hue, pattern));
+            let label = gtk::Label::builder().label(name).xalign(0.0).build();
+            names.add_widget(&label);
+            content.append(&label);
+            content.append(
+                &gtk::Label::builder()
+                    .label(meaning)
+                    .css_classes(["dimmed"])
+                    .wrap(true)
+                    .xalign(0.0)
+                    .hexpand(true)
+                    .build(),
+            );
+            group.add(
+                &adw::PreferencesRow::builder()
+                    .activatable(false)
+                    .selectable(false)
+                    .child(&content)
+                    .build(),
+            );
         }
-        page.add(&group);
+        if let Some(footer) = footer {
+            group.add(
+                &gtk::Label::builder()
+                    .label(footer)
+                    .margin_top(6)
+                    .css_classes(["caption", "dimmed"])
+                    .wrap(true)
+                    .xalign(0.0)
+                    .build(),
+            );
+        }
+        page.append(&group);
     }
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&adw::HeaderBar::new());
-    toolbar.set_content(Some(&page));
+    toolbar.set_content(Some(
+        &gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .child(&adw::Clamp::builder().child(&page).build())
+            .build(),
+    ));
     adw::Window::builder()
         .application(application)
         .title("Indicator Lights")
