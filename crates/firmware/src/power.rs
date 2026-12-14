@@ -295,7 +295,7 @@ pub fn allocate(
             let mut spare = brick_mw;
             for ((port, grant), load) in stages.iter().zip(shares).zip(loads) {
                 let floor = if grant == Grant::Off
-                    || (grant == Grant::Waiting && load.supply == Supply::HostPresence)
+                    || (grant.waiting() && load.supply == Supply::HostPresence)
                 {
                     0
                 } else {
@@ -321,7 +321,7 @@ pub fn allocate(
         if tier.is_some()
             && loads[i].demand.attached
             && (shares[i] == Grant::Off
-                || (loads[i].supply == Supply::HostPresence && shares[i] == Grant::Waiting))
+                || (loads[i].supply == Supply::HostPresence && shares[i].waiting()))
             && loads[i].supply != Supply::Brick
         {
             shares[i] = Grant::Presence;

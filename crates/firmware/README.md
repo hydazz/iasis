@@ -45,13 +45,13 @@ After 1 second on a stable rail, the hub retries 1 waiting port. It pauses retri
 
 When a charger is connected, an idle port on the 5 V presence feed starts its isolated converter at 5 V, switches feeds, then advertises its charging profiles. A target that loses USB during the switch can reconnect. A port preparing or running a restore keeps its presence feed until the operation ends, provided the host allowance holds.
 
-On charging power, each port reserves enough for the largest offer a target could accept. During renegotiation it keeps the larger of that reservation and the existing contract until the target moves down.
+On charging power, each port reserves the greater of its largest outstanding offer and the contract still in force. Some targets take time to reduce their draw. For a current reduction at the same voltage, the hub keeps the old limit for 500 ms and releases the difference only after verifying the new limit.
 
 An empty port reserves no charging power. A new target starts as soon as the pool can fund at least 900 mA at 5 V. Before turning on VBUS, the port advertises the highest funded current through Rp (900 mA, 1.5 A or 3 A) and sets the converter limit to match.
 
 A powered target without a PD contract keeps its Type-C allowance. The hub can raise Rp while VBUS stays on if more power becomes available. A later arrival waits if existing reservations leave too little power to start. The first PD offer must cover the advertised Type-C current. The hub keeps sending offers so a slow PD target can negotiate without a power cycle.
 
-The allocator divides spare power equally among ports that can use it. Each port sends reduced PD offers when its link is ready and raises offers once the extra capacity holds. A port that still has no funded feed after checking the connector shows as waiting for power.
+The allocator divides spare power equally among ports that can use it. Each port sends reduced PD offers when its link is ready and raises offers once the extra capacity holds. If a new port still needs power after the connector check, it shows amber unless other targets have already agreed to free enough power for it. In that case it shows normal startup while their limits change.
 
 A port running a restore keeps its supply path. On charging power it keeps its contract and advertised profiles while the input covers the contract. The hub rejects a request that would change the restore voltage or exceed the current budget. If the supply shrinks, the allocator keeps the smallest restore contracts first, then the smallest remaining loads. Other targets start again when their 5 V allowance fits.
 
