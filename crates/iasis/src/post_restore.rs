@@ -4,6 +4,7 @@ mod activation;
 mod enrollment;
 
 use std::{
+    collections::BTreeSet,
     ffi::{CStr, CString, c_char, c_int, c_void},
     ptr, thread,
     time::{Duration, Instant},
@@ -474,6 +475,7 @@ pub(crate) fn with_session(
     let supervisor = supervision.supervisor()?;
     // Normal USB enumeration can precede lockdown during the first boot after an erase.
     let deadline = Instant::now() + Duration::from_secs(120);
+    let mut retries = pairing_retries(run.snapshot().installed());
     loop {
         if let Some(ecid) = target()?
             && let Some(device) = restorekit::recovery::devices()?
@@ -494,7 +496,7 @@ pub(crate) fn with_session(
                 operation(&Session::from(paired))
             }) {
                 Ok(result) => return result,
-                Err(error) => run.prompt(Some(pairing_prompt(error)?)),
+                Err(error) => run.prompt(pairing_prompt(ecid, error, &mut retries)?),
             }
         }
         if Instant::now() >= deadline {
@@ -513,12 +515,32 @@ pub(crate) fn with_session(
     }
 }
 
-fn pairing_prompt(error: restorekit::Error) -> Result<PairingPrompt> {
+// A freshly erased device can time out, then fail SSL as it establishes trust.
+// Allow each failure once, only while opening the session before setup.
+fn pairing_retries(installed: bool) -> BTreeSet<c_int> {
+    const LOCKDOWN_E_SSL_ERROR: c_int = -5;
+    const LOCKDOWN_E_RECEIVE_TIMEOUT: c_int = -7;
+    if installed {
+        BTreeSet::from([LOCKDOWN_E_SSL_ERROR, LOCKDOWN_E_RECEIVE_TIMEOUT])
+    } else {
+        BTreeSet::new()
+    }
+}
+
+fn pairing_prompt(
+    ecid: u64,
+    error: restorekit::Error,
+    retries: &mut BTreeSet<c_int>,
+) -> Result<Option<PairingPrompt>> {
     match error {
-        restorekit::Error::DeviceLocked => Ok(PairingPrompt::Unlock),
-        restorekit::Error::TrustPending => Ok(PairingPrompt::Trust),
+        restorekit::Error::DeviceLocked => Ok(Some(PairingPrompt::Unlock)),
+        restorekit::Error::TrustPending => Ok(Some(PairingPrompt::Trust)),
         restorekit::Error::TrustDenied => {
             Err(OnDevice("The device declined to trust this computer.").into())
+        }
+        restorekit::Error::Lockdown { code, .. } if retries.remove(&code) => {
+            log::info!("{ecid:016x}: retrying the secure connection after restore: {error}");
+            Ok(None)
         }
         restorekit::Error::Lockdown {
             code: -36 | -38 | sys::LOCKDOWN_E_MC_CHALLENGE_REQUIRED,
@@ -626,17 +648,40 @@ mod tests {
     #[test]
     fn waiting_for_trust_ends_on_a_refusal() {
         use restorekit::Error;
+        let mut retries = pairing_retries(true);
         assert_eq!(
-            pairing_prompt(Error::DeviceLocked).unwrap(),
-            PairingPrompt::Unlock
+            pairing_prompt(1, Error::DeviceLocked, &mut retries).unwrap(),
+            Some(PairingPrompt::Unlock)
         );
         assert_eq!(
-            pairing_prompt(Error::TrustPending).unwrap(),
-            PairingPrompt::Trust
+            pairing_prompt(1, Error::TrustPending, &mut retries).unwrap(),
+            Some(PairingPrompt::Trust)
         );
-        let denied = pairing_prompt(Error::TrustDenied).unwrap_err();
+        let denied = pairing_prompt(1, Error::TrustDenied, &mut retries).unwrap_err();
         assert_eq!(error_state(&denied), StepState::OnDevice);
         assert!(denied.to_string().contains("declined"));
+    }
+
+    #[test]
+    fn a_fresh_install_can_retry_each_transient_pairing_error_once() {
+        let error = |code| restorekit::Error::Lockdown {
+            code,
+            message: "handshake failed".into(),
+        };
+        for codes in [[-7, -5], [-5, -7]] {
+            let mut retries = pairing_retries(true);
+            for code in codes {
+                assert_eq!(pairing_prompt(1, error(code), &mut retries).unwrap(), None);
+            }
+            for code in codes {
+                let repeated = pairing_prompt(1, error(code), &mut retries).unwrap_err();
+                assert_eq!(error_state(&repeated), StepState::Failed);
+                assert!(format!("{repeated:#}").contains(&format!("lockdown error {code}")));
+            }
+        }
+        for code in [-5, -7] {
+            assert!(pairing_prompt(1, error(code), &mut pairing_retries(false)).is_err());
+        }
     }
 
     #[test]
