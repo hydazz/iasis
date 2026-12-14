@@ -2,6 +2,16 @@ import Foundation
 import Testing
 
 struct DeviceTests {
+    @Test func theMenuLeavesHubDiagnosticsInTheDevicesWindow() throws {
+        var hub = try Fixtures.state.hubs[0]
+        hub.shortage = .noPower
+        #expect(hub.menuNotice == "Needs Power")
+        hub.notice = "Couldn't open the management interface. USB access denied."
+        #expect(hub.menuNotice == "Hub Needs Attention")
+        hub.ports = []
+        #expect(hub.menuNotice == "Hub Unavailable")
+    }
+
     @Test func internetSharingFollowsTheActivePortOnItsHub() throws {
         var state = try Fixtures.state
         var other = state.hubs[0]
