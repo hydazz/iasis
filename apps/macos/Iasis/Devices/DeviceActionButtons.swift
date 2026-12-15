@@ -21,10 +21,12 @@ struct DeviceActionButtons: View {
                 }
                 .keyboardShortcut(registers ? KeyboardShortcut("r") : nil)
                 .disabled(actions.restore == nil)
+            }
+            if fullMenu || actions.revive != nil {
                 Button("Revive", systemImage: DeviceSymbol.revive) {
-                    browser?.begin(.revive, on: actions.restore)
+                    browser?.begin(.revive, on: actions.revive)
                 }
-                .disabled(actions.restore == nil)
+                .disabled(actions.revive == nil)
             }
         }
         Section {

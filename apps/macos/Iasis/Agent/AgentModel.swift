@@ -183,8 +183,8 @@ final class AgentModel {
     private func report(_ error: any Error) {
         Log.agent.error("Action failed. \(error.localizedDescription)")
         let alert = NSAlert()
-        if case AgentError.nothingToRestore = error {
-            alert.messageText = "Nothing to Restore"
+        if case let AgentError.skipped(result) = error {
+            alert.messageText = result.jobs.isEmpty ? "Nothing to Restore" : "Some Devices Skipped"
         } else {
             alert.messageText = "Action Failed"
         }

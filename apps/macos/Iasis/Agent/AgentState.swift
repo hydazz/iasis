@@ -491,6 +491,17 @@ nonisolated struct AgentState: Codable, Equatable {
         }
     }
 
+    struct Submission: Codable, Equatable {
+        var jobs: [String: UInt64]
+        var skipped: [String: String]
+
+        var warnings: String {
+            skipped.sorted { $0.key < $1.key }
+                .map { "Skipped \($0.key). \($0.value)" }
+                .joined(separator: "\n")
+        }
+    }
+
     struct RestorePlan: Codable, Equatable {
         var devices: [Planned]
         var skipped: [String]

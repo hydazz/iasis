@@ -156,12 +156,13 @@ nonisolated enum AgentReply: Decodable, Equatable {
     case catalog([AgentState.CatalogModel])
     case releases([AgentState.Release])
     case plan(AgentState.RestorePlan)
+    case submission(AgentState.Submission)
     case jobs([UInt64])
     case supervision(String)
     case report(String)
 
     private enum CodingKeys: String, CodingKey {
-        case error, state, catalog, releases, plan, jobs, supervision, report
+        case error, state, catalog, releases, plan, submission, jobs, supervision, report
     }
 
     init(line: Data) throws {
@@ -181,6 +182,8 @@ nonisolated enum AgentReply: Decodable, Equatable {
                 self = .releases(releases)
             } else if let planned = try fields.decodeIfPresent(AgentState.RestorePlan.self, forKey: .plan) {
                 self = .plan(planned)
+            } else if let submission = try fields.decodeIfPresent(AgentState.Submission.self, forKey: .submission) {
+                self = .submission(submission)
             } else if let jobs = try fields.decodeIfPresent([UInt64].self, forKey: .jobs) {
                 self = .jobs(jobs)
             } else if let identity = try fields.decodeIfPresent(String.self, forKey: .supervision) {
@@ -207,8 +210,7 @@ nonisolated struct RestoreSelection: Encodable, Equatable {
     var targets: [RestoreTarget]
 }
 
-/// A device the operator confirmed, with the build its confirmation offered. A nil build lets
-/// `latest` decide.
+/// The build selected from the device's offer. A nil build lets `latest` decide.
 nonisolated struct ConfirmedDevice: Encodable, Equatable {
     let ecid: String
     let build: String?

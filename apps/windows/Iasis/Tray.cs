@@ -119,7 +119,7 @@ internal sealed class Tray : IDisposable
         item.Items.Add(new MenuFlyoutItem { Text = "Open Device", Command = new Command(() => main.OpenDevice(device.Id)) });
         item.Items.Add(new MenuFlyoutSeparator());
         item.Items.Add(Action("Restore…", actions.Restore is not null, device, live => main.Begin(Operation.Restore, live.Restore)));
-        item.Items.Add(Action("Revive", actions.Restore is not null, device, live => main.Begin(Operation.Revive, live.Restore)));
+        item.Items.Add(Action("Revive", actions.Revive is not null, device, live => main.Begin(Operation.Revive, live.Revive)));
         item.Items.Add(new MenuFlyoutSeparator());
         item.Items.Add(Action("Enter DFU", actions.Dfu is not null, device, live => model.Perform(live.Dfu)));
         item.Items.Add(Action("Restart", actions.Restart is not null, device, live => model.Perform(live.Restart)));

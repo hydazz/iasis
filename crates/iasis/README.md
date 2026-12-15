@@ -24,7 +24,7 @@ Restore ports 1 and 2 and shut down any restored Macs:
 iasis restore 1,2 --hub "Bench A" --shutdown-macs on
 ```
 
-`restore` identifies devices by ECID before asking to erase them, and shows the image and settings each will get. Identification can restart a device into DFU or recovery. Each confirmed ECID gets a job if it's still connected, even on a different port. Use `--yes` to skip the question.
+`restore` identifies devices by ECID before asking to erase them, and shows the image and settings each will get. Identification can restart a device into DFU or recovery. The agent looks for each confirmed device even if it moved to another port. If any confirmed device can't start, the CLI reports why and exits with a nonzero status, including with `--detach`. Other devices continue independently. Use `--yes` to skip the question.
 
 The CLI follows the jobs it starts until they finish. Press Control-C to stop following and leave the jobs running. `--detach` prints the job IDs and returns at once. Use `iasis jobs` to list active and recent jobs, including those started by an app or the hub button, and `iasis jobs 12 13 --watch` to follow them from another terminal.
 

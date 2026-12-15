@@ -237,7 +237,7 @@ private final class DeviceMenu: NSObject {
         openDevice.isEnabled = shown != nil
         dfu.isEnabled = !actions.dfu.isEmpty
         restart.isEnabled = !actions.restart.isEmpty
-        revive.isEnabled = actions.restore != nil
+        revive.isEnabled = actions.revive != nil
         restore.isEnabled = actions.restore != nil
         advanceSetup.isEnabled = !actions.advanceSetup.isEmpty
     }
@@ -252,7 +252,7 @@ private final class DeviceMenu: NSObject {
         case advanceSetup: browser.model.perform(actions.advanceSetup)
         case dfu: browser.model.perform(actions.dfu)
         case restart: browser.model.perform(actions.restart)
-        case revive: browser.begin(.revive, on: actions.restore, showDevices: showDevices)
+        case revive: browser.begin(.revive, on: actions.revive, showDevices: showDevices)
         case restore: browser.begin(.restore, on: actions.restore, showDevices: showDevices)
         default: break
         }
