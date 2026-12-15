@@ -76,8 +76,7 @@ pub struct Window {
     downloads: gtk::MenuButton,
     download_fraction: Rc<Cell<f64>>,
     download_icon: gtk::DrawingArea,
-    download_models: gtk::Label,
-    download_version: gtk::Label,
+    download_heading: gtk::Label,
     download_bar: gtk::ProgressBar,
     download_cancel: gtk::Button,
     download_detail: gtk::Label,
@@ -155,14 +154,10 @@ impl Window {
                 draw_progress(area, cairo, width, height, fraction.get())
             }
         });
-        let download_models = gtk::Label::builder()
+        let download_heading = gtk::Label::builder()
             .xalign(0.0)
             .wrap(true)
             .css_classes(["heading"])
-            .build();
-        let download_version = gtk::Label::builder()
-            .xalign(0.0)
-            .css_classes(["dimmed"])
             .build();
         let download_bar = gtk::ProgressBar::builder()
             .hexpand(true)
@@ -189,8 +184,7 @@ impl Window {
             .margin_end(6)
             .width_request(300)
             .build();
-        download_box.append(&download_models);
-        download_box.append(&download_version);
+        download_box.append(&download_heading);
         download_box.append(&download_progress);
         download_box.append(&download_detail);
         let downloads = gtk::MenuButton::builder()
@@ -277,8 +271,7 @@ impl Window {
             downloads,
             download_fraction,
             download_icon,
-            download_models,
-            download_version,
+            download_heading,
             download_bar,
             download_cancel,
             download_detail,
@@ -657,8 +650,7 @@ impl Window {
         if let Some(download) = &download {
             self.download_fraction.set(download.fraction);
             self.download_icon.queue_draw();
-            self.download_models.set_label(&download.models);
-            self.download_version
+            self.download_heading
                 .set_label(&format!("{} ({})", download.title, download.build));
             self.download_bar.set_fraction(download.fraction);
         }

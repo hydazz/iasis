@@ -64,17 +64,12 @@ public class PresentationTests
     }
 
     [Fact]
-    public void ImageTitlesDistinguishDeviceModels()
+    public void OnlyTheDownloadingImageShowsProgress()
     {
-        var images = Fixtures.State.Images.Images;
-        Assert.Equal("Mac", images[0].DeviceTitle());
-        var ipad = images[1];
-        Assert.Equal("iPad (Wi-Fi, 10th generation)", ipad.DeviceTitle());
-        ipad.Models.Add("iPad (Cellular, 10th generation)");
-        Assert.Equal("iPad (10th generation)", ipad.DeviceTitle());
-        ipad.Models = ["iPad (WiFi, 9th generation)", "iPad (Cellular, 10th generation)"];
-        Assert.Contains("9th generation", ipad.DeviceTitle());
-        Assert.Contains("10th generation", ipad.DeviceTitle());
+        var store = Fixtures.State.Images;
+        var ipad = store.Images[1];
+        Assert.Equal(store.Images[0].Subtitle(null), store.Images[0].Subtitle(store.Fetch));
+        Assert.Contains(" of ", ipad.Subtitle(store.Fetch));
     }
 
     [Fact]

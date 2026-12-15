@@ -36,11 +36,13 @@ After a confirmed erase, the hub stops charging the Mac as it shuts down. Leave 
 
 ## Images
 
-Iasis downloads signed IPSWs from Apple as needed and verifies their SHA-256. To stage a batch in **Settings > Images**, choose **Add Image > Download…** or import an IPSW with **From File…**. **Get Info** lists supported models.
+Iasis downloads signed IPSWs from Apple as needed and verifies their SHA-256. To stage a batch in **Settings > Images**, choose **Add Image > Download…** or import an IPSW with **From File…**.
+
+Connected models appear first. Search by name or model identifier, then choose a signed release. **Downloaded** applies to the exact file. Several models can share an image, and different images can have the same build number. **Get Info** lists the models a stored image supports.
 
 Allow about 26 GB for a Mac IPSW or 11 GB for an iPad IPSW, plus extraction space per concurrent restore. Images live in the [host cache](../crates/iasis/README.md#files). **Remove Image** is available once all jobs using an image finish.
 
-If the catalog is offline, Iasis tries the newest matching local IPSW. Apple's signing service must still be reachable. An unlisted build drops out of the cache when a restore finds the same OS version or newer in the catalog.
+If the catalog is offline, Iasis tries the newest matching local IPSW. Apple's signing service must still be reachable. Iasis keeps shared images when one model loses signing support.
 
 ## iPhone and iPad Setup
 

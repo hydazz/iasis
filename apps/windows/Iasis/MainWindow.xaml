@@ -28,10 +28,7 @@
                     <AppBarButton.Flyout>
                         <Flyout Placement="BottomEdgeAlignedRight">
                             <StackPanel Width="300" Spacing="6">
-                                <StackPanel Spacing="2">
-                                    <TextBlock x:Name="DownloadModels" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" MaxLines="2" />
-                                    <TextBlock x:Name="DownloadVersion" Style="{StaticResource Secondary}" />
-                                </StackPanel>
+                                <TextBlock x:Name="DownloadHeading" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" MaxLines="2" />
                                 <Grid ColumnSpacing="4">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />

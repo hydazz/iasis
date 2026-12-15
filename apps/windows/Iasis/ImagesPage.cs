@@ -147,7 +147,23 @@ public sealed partial class ImagesPage : SettingsPage
         {
             content.Children.Add(Make.Text("You can remove this image when the restore finishes.", "CaptionSecondary", wrap: true));
         }
-        content.Children.Add(new TextBlock { Text = "Models", Style = Theme.Style("BodyStrongTextBlockStyle"), Margin = new Thickness(0, 8, 0, 0) });
+        if (image.Path is { } path)
+        {
+            content.Children.Add(Make.Text(path, "CaptionSecondary", wrap: true));
+            var reveal = new Button { Content = "Show in File Explorer" };
+            reveal.Click += (_, _) => Process.Start("explorer.exe", $"/select,\"{path}\"");
+            content.Children.Add(reveal);
+        }
+        var search = new TextBox { PlaceholderText = "Search by name or model identifier" };
+        search.TextChanged += (_, _) =>
+        {
+            foreach (var label in models.Children.OfType<TextBlock>())
+            {
+                Make.Collapse(label, !label.Text.Contains(search.Text, StringComparison.OrdinalIgnoreCase));
+            }
+        };
+        content.Children.Add(new TextBlock { Text = "Supported Models", Style = Theme.Style("BodyStrongTextBlockStyle"), Margin = new Thickness(0, 8, 0, 0) });
+        content.Children.Add(search);
         content.Children.Add(models);
         var title = new StackPanel
         {
@@ -179,6 +195,8 @@ internal sealed class ImageCard
     private readonly Button info = Subtle(Glyphs.Info);
     private readonly MarkView mark = new();
     private readonly Button cancel = Subtle(Glyphs.Cancel);
+    private readonly TextBlock title = new();
+    private readonly TextBlock build = new() { Style = Theme.Style("Secondary") };
     private readonly TextBlock description = new() { TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock error = new() { Style = Theme.Style("CaptionSecondary"), TextWrapping = TextWrapping.Wrap, MaxLines = 2 };
     private Image image = new();
@@ -186,12 +204,19 @@ internal sealed class ImageCard
     public ImageCard(ImagesPage page)
     {
         this.page = page;
-        Card = new SettingsCard { HeaderIcon = icon, Description = new StackPanel { Children = { description, error } } };
+        var heading = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { title, build } };
+        Card = new SettingsCard { HeaderIcon = icon, Header = heading, Description = new StackPanel { Children = { description, error } } };
         ToolTipService.SetToolTip(info, "Show image details and supported models");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(info, "Get Info");
         ToolTipService.SetToolTip(cancel, "Cancel this download");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(cancel, "Cancel Download");
-        Card.Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { mark, info, cancel } };
+        var stop = cancel.Content;
+        cancel.Content = mark;
+        void ShowAction(DependencyObject sender, DependencyProperty property) =>
+            cancel.Content = cancel.IsPointerOver || cancel.FocusState == FocusState.Keyboard ? stop : mark;
+        cancel.RegisterPropertyChangedCallback(ButtonBase.IsPointerOverProperty, ShowAction);
+        cancel.RegisterPropertyChangedCallback(UIElement.FocusStateProperty, ShowAction);
+        Card.Content = new Grid { Children = { info, cancel } };
         info.Click += (_, _) => page.Inspect(image);
         cancel.Click += (_, _) => page.Remove(image);
         Card.ContextRequested += (_, args) =>
@@ -216,14 +241,13 @@ internal sealed class ImageCard
     {
         this.image = image;
         icon.Glyph = Glyphs.System(image.Os);
-        Card.Header = image.DeviceTitle();
-        ToolTipService.SetToolTip(Card, string.Join("\n", image.Models));
-        description.Text = $"{image.Title()} ({image.Build}) · {Bytes.Format(image.Bytes)}";
+        title.Text = image.Title();
+        build.Text = $"({image.Build})";
+        description.Text = image.Subtitle(fetch);
         var failure = image.Ready ? null : image.Error;
         error.Text = failure ?? "";
         Make.Collapse(error, failure is null);
         Make.Collapse(info, !image.Ready);
-        Make.Collapse(mark, image.Ready);
         Make.Collapse(cancel, image.Ready);
         if (!image.Ready)
         {
@@ -232,6 +256,7 @@ internal sealed class ImageCard
                 : fetch?.Id == image.Id
                     ? (Mark.Progress(fetch.Fraction()), $"Downloading {fetch.Percent()}%")
                     : (Mark.Progress(0), "Waiting to Download");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(cancel, mark.Activity);
         }
     }
 
@@ -325,6 +350,12 @@ internal static class ReleasePicker
             }
         }
 
+        string? StatusOf(Release release)
+        {
+            var file = model.State?.Images.Images.Find(image => image.Id == release.Image && image.Error is null);
+            return file is null ? null : file.Ready ? "Downloaded" : "Downloading…";
+        }
+
         async void ShowReleases()
         {
             var ask = ++asking;
@@ -352,8 +383,8 @@ internal static class ReleasePicker
                     Padding = new Thickness(0, 4, 0, 4),
                     Children =
                     {
-                        new TextBlock { Text = release.Version },
-                        Make.Text($"{release.Build} · {Bytes.Format(release.Bytes)}", "CaptionSecondary"),
+                        new TextBlock { Text = release.Title() },
+                        Make.Text($"{release.Build} · {StatusOf(release) ?? Bytes.Format(release.Bytes)}", "CaptionSecondary"),
                     },
                 }).ToList();
                 releasesState.Show(found.Count == 0 ? ("No Signed Releases", "") : null);
@@ -373,14 +404,17 @@ internal static class ReleasePicker
 
         search.TextChanged += (_, _) => ShowModels();
         models.SelectionChanged += (_, _) => ShowReleases();
-        releases.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = releases.SelectedIndex >= 0;
+        releases.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled =
+            releases.SelectedIndex >= 0 && releases.SelectedIndex < signed.Count && StatusOf(signed[releases.SelectedIndex]) is null;
         dialog.Opened += async (_, _) =>
         {
             modelsState.Busy();
             releasesState.Show(("Select a Model", ""));
             try
             {
-                catalog = (await model.Catalog()).OrderBy(entry => entry.Name, Comparer<string>.Create(Numeric.Compare)).ToList();
+                var connected = model.State?.Hubs.SelectMany(hub => hub.Ports).Select(port => port.Model).ToHashSet();
+                catalog = (await model.Catalog()).OrderByDescending(entry => connected?.Contains(entry.Identifier) == true)
+                    .ThenBy(entry => entry.Name, Comparer<string>.Create(Numeric.Compare)).ToList();
                 ShowModels();
             }
             catch (Exception error)

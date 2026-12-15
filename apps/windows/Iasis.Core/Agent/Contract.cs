@@ -234,12 +234,13 @@ public sealed class ImageStore
 
 public sealed class Image
 {
-    /// Archive name used in agent requests.
+    /// Content digest used in agent requests.
     public string Id { get; set; } = "";
     public string Os { get; set; } = "";
     public string Version { get; set; } = "";
     public string Build { get; set; } = "";
     public long Bytes { get; set; }
+    public string? Summary { get; set; }
     public List<string> Models { get; set; } = [];
     public bool Ready { get; set; }
     public string? Error { get; set; }
@@ -305,7 +306,7 @@ public sealed record Offer(Release? Latest = null, Release? Held = null, string?
     public Release? Chosen(bool latest) => Held is not null && !(latest && Newer) ? Held : Latest;
 }
 
-public sealed record Release(string Os, string Version, string Build, long Bytes);
+public sealed record Release(string Os, string Version, string Build, long Bytes, string? Image = null);
 
 public sealed record CatalogModel(string Identifier, string Name, DeviceKind? Kind);
 

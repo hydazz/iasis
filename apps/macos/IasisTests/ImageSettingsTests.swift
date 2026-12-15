@@ -1,17 +1,12 @@
 import Testing
 
 struct ImageSettingsTests {
-    @Test func imageTitlesDistinguishDeviceModels() throws {
-        let images = try Fixtures.state.images.images
-        #expect(images[0].deviceTitle == "Mac")
-        var ipad = images[1]
-        #expect(ipad.deviceTitle == "iPad (Wi-Fi, 10th generation)")
-
-        ipad.models.append("iPad (Cellular, 10th generation)")
-        #expect(ipad.deviceTitle == "iPad (10th generation)")
-
-        ipad.models = ["iPad (WiFi, 9th generation)", "iPad (Cellular, 10th generation)"]
-        #expect(ipad.deviceTitle.contains("9th generation"))
-        #expect(ipad.deviceTitle.contains("10th generation"))
+    @Test func onlyTheDownloadingImageShowsProgress() throws {
+        let store = try Fixtures.state.images
+        let mac = store.images[0]
+        let ipad = store.images[1]
+        #expect(mac.subtitle(fetch: store.fetch) == mac.subtitle(fetch: nil))
+        #expect(!mac.subtitle(fetch: nil).contains(" · "))
+        #expect(ipad.subtitle(fetch: store.fetch).contains(" of "))
     }
 }
