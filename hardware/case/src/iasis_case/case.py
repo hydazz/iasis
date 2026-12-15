@@ -703,10 +703,10 @@ def _artwork(lay: Layout) -> list[Sketch]:
     status = lay.board.box("D1170").center()
     sw = lay.board.box(BUTTON).center()
     marks = [
-        Pos(host.X, lay.y_rear - 7) * icon("laptop-minimal", stroke=0.9),
-        Pos(power.X, lay.y_rear - 7) * icon("plug", stroke=0.9),
+        Pos(host.X, lay.y_rear - 7) * icon("laptop-minimal"),
+        Pos(power.X, lay.y_rear - 7) * icon("plug"),
         Pos(first.X, lay.y_front + 7) * Circle(1),
-        Pos(status.X, lay.y_front + 7) * icon("activity", size=5.5, stroke=0.85),
+        Pos(status.X, lay.y_front + 7) * icon("activity", size=5.5),
         Pos(lay.control_left + 15, sw.Y)
         * Text(WORDMARK, font_size=WORDMARK_SIZE, font_style=FontStyle.BOLD),
     ]
