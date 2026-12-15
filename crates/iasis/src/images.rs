@@ -379,9 +379,9 @@ impl Image {
         self.ipsw.build_version == firmware.build && self.covers(identifier)
     }
 
-    fn describe(&self) -> Release {
+    fn describe(&self, os: &str) -> Release {
         Release {
-            os: self.ipsw.system().unwrap_or_default().into(),
+            os: os.into(),
             version: self.ipsw.product_version.clone(),
             build: self.ipsw.build_version.clone(),
             bytes: self.ipsw.bytes(),
@@ -502,6 +502,23 @@ struct Survey<'a> {
 }
 
 impl State {
+    /// One archive can serve several product families. Only use its family as a fallback
+    /// when all supported products agree.
+    fn target_system(&self, chip: u32, board: u32, image: &PreparedIpsw) -> &'static str {
+        self.saved
+            .devices
+            .iter()
+            .find(|device| device.hardware.contains(&(chip, board)))
+            .and_then(|device| system(&device.identifier))
+            .or_else(|| {
+                let model =
+                    restorekit::device::lookup(chip.try_into().ok()?, board.try_into().ok()?)?;
+                system(model.identifier)
+            })
+            .or_else(|| image.system())
+            .unwrap_or("OS")
+    }
+
     fn index(&mut self, image: Image) {
         self.removing.remove(&image.name);
         if !self.saved.images.iter().any(|held| held.name == image.name) {
@@ -891,6 +908,7 @@ struct Staged {
 
 /// Keep the IPSW available until the restore drops its lease.
 pub struct Lease {
+    pub(crate) os: &'static str,
     inner: Arc<Inner>,
     image: PreparedIpsw,
 }
@@ -1095,7 +1113,7 @@ impl Store {
                 version,
                 build,
                 bytes,
-            } = image.describe();
+            } = image.describe(image.ipsw.system().unwrap_or("OS"));
             iasis_api::Image {
                 id: image.id().into(),
                 os,
@@ -1334,7 +1352,9 @@ impl Store {
                 bytes: newest.bytes,
             })
         });
-        let held = held.first().map(|image| image.describe());
+        let held = held
+            .first()
+            .map(|image| image.describe(state.target_system(chip, board, &image.ipsw)));
         Offer {
             // Preferring the latest takes Apple's newest signed release, as `pick` does.
             newer: matches!((&latest, &held), (Some(latest), Some(held)) if latest.build != held.build),
@@ -1389,10 +1409,12 @@ impl Store {
         let (device, releases) = match (listed, held) {
             (Ok(listed), None) => listed,
             (Ok(listed), Some(_)) if latest => listed,
-            (Ok(_), Some(held)) => return Ok(Pick::Held(self.lease(&mut state, held))),
+            (Ok(_), Some(held)) => {
+                return Ok(Pick::Held(self.lease(&mut state, held, chip, board)));
+            }
             (Err(error), Some(held)) => {
                 log::warn!("Using the image in the store: {error:#}");
-                return Ok(Pick::Held(self.lease(&mut state, held)));
+                return Ok(Pick::Held(self.lease(&mut state, held, chip, board)));
             }
             (Err(error), None) => return Err(error),
         };
@@ -1442,7 +1464,7 @@ impl Store {
                 device.name
             );
             let image = image.ipsw.clone();
-            return Ok(Poll::Ready(self.lease(&mut state, image)));
+            return Ok(Poll::Ready(self.lease(&mut state, image, *chip, *board)));
         }
         let download = state
             .downloads
@@ -1487,12 +1509,13 @@ impl Store {
         }
     }
 
-    fn lease(&self, state: &mut State, image: PreparedIpsw) -> Lease {
+    fn lease(&self, state: &mut State, image: PreparedIpsw, chip: u32, board: u32) -> Lease {
         *state
             .leased
             .entry(file_id(image.path()).to_owned())
             .or_default() += 1;
         Lease {
+            os: state.target_system(chip, board, &image),
             inner: self.0.inner.clone(),
             image,
         }
@@ -1526,7 +1549,7 @@ impl Store {
         part.as_file().sync_all()?;
         let ipsw = PreparedIpsw::open(part.path())?;
         ensure!(
-            ipsw.system().is_some(),
+            ipsw.systems().next().is_some(),
             "This IPSW doesn't install an operating system that Iasis supports."
         );
         let staged = Staged {
@@ -1629,6 +1652,32 @@ mod tests {
         assert!(ipsw.erases(0x8103, 34));
         assert!(!ipsw.erases(0x8012, 12));
         assert_eq!(store.snapshot().images[0].os, "macOS");
+    }
+
+    #[test]
+    fn a_mixed_archive_uses_the_same_board_family_for_the_offer_and_the_worker() {
+        for models in [["Macmini9,1", "iPad13,18"], ["iPad13,18", "Macmini9,1"]] {
+            let temp = tempfile::tempdir().unwrap();
+            let shelf = Shelf::new();
+            for model in models {
+                shelf.sign(model, &[("26.0", "25A354")]);
+            }
+            let store = open(temp.path(), shelf).unwrap();
+            let local = temp.path().join("Mixed.ipsw");
+            archive(&local, "26.0", "25A354", &models);
+            let archive = import(&store, &local).unwrap();
+            assert_eq!(archive.system(), None);
+            for (board, os) in [(34, "macOS"), (20, "iPadOS")] {
+                let offered = store.offer(0x8103, board).held.unwrap();
+                assert_eq!(offered.os, os);
+                let image = store
+                    .obtain(0x8103, board, &Choice::Build(offered.build), |_, _| {
+                        bail!("unexpected download")
+                    })
+                    .unwrap();
+                assert_eq!(image.os, os);
+            }
+        }
     }
 
     #[test]

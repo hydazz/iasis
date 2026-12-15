@@ -28,7 +28,7 @@ use crate::{
     },
     images::{Lease, Store},
     logging::hub_port,
-    restore::{Operation, PreparedIpsw, RestoreEngine, RestoreState, Timing, Worker},
+    restore::{Operation, RestoreEngine, RestoreState, Timing, Worker},
     topology::Snapshot,
     watch::Watch,
 };
@@ -364,6 +364,7 @@ pub(crate) fn spawn(host: Host, hub: Arc<Attendance>, target: Target, ask: Ask, 
 struct TargetImage {
     ipsw: Lease,
     timing: Timing,
+    after: PostRestoreAction,
 }
 
 struct Job {
@@ -417,7 +418,7 @@ impl Job {
             self.port,
             tracker.ecid,
             self.generation,
-            self.after(&image.ipsw),
+            image.after,
         );
         self.hub.work.job(self.port, None);
         drop(image);
@@ -461,14 +462,6 @@ impl Job {
             &self.host.supervision,
             &self.run,
             |_| Ok(()),
-        )
-    }
-
-    fn after(&self, image: &PreparedIpsw) -> PostRestoreAction {
-        after(
-            self.ask.operation,
-            self.ask.after.shutdown_macs,
-            &image.product_types,
         )
     }
 
@@ -592,11 +585,7 @@ impl Job {
         });
         let image = image?;
         self.preparing(tracker.ecid, None);
-        let os = model
-            .identifier()
-            .and_then(crate::images::system)
-            .or_else(|| image.system())
-            .unwrap_or("OS");
+        let os = image.os;
         let setup = self
             .ask
             .after
@@ -626,6 +615,7 @@ impl Job {
         );
         Ok(TargetImage {
             ipsw: image,
+            after: after(self.ask.operation, self.ask.after.shutdown_macs, os),
             timing,
         })
     }
@@ -654,7 +644,7 @@ impl Job {
             image.timing,
             tracker.ecid,
             seen.mode,
-            self.after(&image.ipsw),
+            image.after,
         )
     }
 
@@ -756,7 +746,7 @@ impl Job {
                 // again after waiting for the retry, even if the hub is already back.
                 let now = self.hub.disconnects();
                 if now != disconnects {
-                    job.message = hub_disconnected(job.operation, &image.ipsw.product_types);
+                    job.message = hub_disconnected(job.operation, image.ipsw.os);
                 }
                 match retry {
                     Ok(again) => {
@@ -1060,16 +1050,12 @@ fn enter(
     }
 }
 
-fn hub_disconnected(operation: Operation, product_types: &[String]) -> String {
+fn hub_disconnected(operation: Operation, os: &str) -> String {
     let mut message = format!(
         "The hub disconnected from this computer. Check the host cable, then {operation} the device again."
     );
     // A Lightning device left in the restore OS can't take a recovery request over USB.
-    if operation == Operation::Restore
-        && product_types
-            .iter()
-            .any(|kind| matches!(crate::images::system(kind), Some("iOS" | "iPadOS")))
-    {
+    if operation == Operation::Restore && matches!(os, "iOS" | "iPadOS") {
         message.push_str(" If Restore is unavailable, put the device in recovery mode first.");
     }
     message
@@ -1114,12 +1100,8 @@ fn stale(error: &anyhow::Error) -> bool {
     )
 }
 
-fn after(operation: Operation, shutdown_macs: bool, product_types: &[String]) -> PostRestoreAction {
-    let mac = !product_types.is_empty()
-        && product_types
-            .iter()
-            .all(|kind| crate::images::system(kind) == Some("macOS"));
-    if operation == Operation::Restore && shutdown_macs && mac {
+fn after(operation: Operation, shutdown_macs: bool, os: &str) -> PostRestoreAction {
+    if operation == Operation::Restore && shutdown_macs && os == "macOS" {
         PostRestoreAction::Shutdown
     } else {
         PostRestoreAction::Reboot
@@ -1132,13 +1114,12 @@ mod tests {
 
     #[test]
     fn a_cable_failure_explains_how_to_restart_an_unavailable_mobile_restore() {
-        for product in ["iPad12,1", "iPhone14,6"] {
-            let message = hub_disconnected(Operation::Restore, &[product.into()]);
+        for os in ["iPadOS", "iOS"] {
+            let message = hub_disconnected(Operation::Restore, os);
             assert!(message.contains("host cable") && message.contains("recovery mode"));
         }
-        let mac = ["Macmini9,1".into()];
         for operation in [Operation::Restore, Operation::Revive] {
-            let message = hub_disconnected(operation, &mac);
+            let message = hub_disconnected(operation, "macOS");
             assert!(message.contains(&format!("{operation} the device again")));
             assert!(!message.contains("recovery mode"));
         }
@@ -1162,19 +1143,13 @@ mod tests {
     #[test]
     fn only_an_erased_mac_powers_off_after_its_restore() {
         use PostRestoreAction::{Reboot, Shutdown};
-        let mac = ["Mac16,1".to_owned(), "MacBookAir10,1".to_owned()];
-        let ipad = ["iPad13,18".to_owned()];
-        for (operation, shutdown_macs, models, expected) in [
-            (Operation::Restore, false, &mac[..], Reboot),
-            (Operation::Restore, true, &mac[..], Shutdown),
-            (Operation::Revive, true, &mac[..], Reboot),
-            (Operation::Restore, true, &ipad[..], Reboot),
+        for (operation, shutdown_macs, os, expected) in [
+            (Operation::Restore, false, "macOS", Reboot),
+            (Operation::Restore, true, "macOS", Shutdown),
+            (Operation::Revive, true, "macOS", Reboot),
+            (Operation::Restore, true, "iPadOS", Reboot),
         ] {
-            assert_eq!(
-                after(operation, shutdown_macs, models),
-                expected,
-                "{operation:?} {shutdown_macs} {models:?}"
-            );
+            assert_eq!(after(operation, shutdown_macs, os), expected);
         }
     }
 

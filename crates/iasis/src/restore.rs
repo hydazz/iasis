@@ -209,16 +209,22 @@ impl PreparedIpsw {
         self.bytes
     }
 
-    pub(crate) fn system(&self) -> Option<&'static str> {
+    pub(crate) fn systems(&self) -> impl Iterator<Item = &'static str> {
         self.product_types
             .iter()
-            .find_map(|kind| crate::images::system(kind))
+            .filter_map(|kind| crate::images::system(kind))
+    }
+
+    pub(crate) fn system(&self) -> Option<&'static str> {
+        let mut systems = self.systems();
+        let first = systems.next()?;
+        systems.all(|os| os == first).then_some(first)
     }
 
     pub fn erases(&self, chip: u32, board: u32) -> bool {
         self.erase_hardware.contains(&(chip, board))
             && restore_issue(chip).is_none()
-            && self.system().is_some()
+            && self.systems().next().is_some()
     }
 
     /// Match chip and board when available, falling back to the product type.
