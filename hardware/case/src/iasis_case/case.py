@@ -538,7 +538,8 @@ def lid(lay: Layout, display: Display | None) -> Lid:
         if o.kind == "rj45"
     ]  # fmt: skip
     cuts += _top_slots(lay, top_in - 1, TOP + 2, display)
-    cuts += _side_intakes(lay)
+    if lay.divider_x is not None:
+        cuts += _side_intakes(lay)
     sw = lay.board.box(BUTTON).center()
     cuts.append(Pos(sw.X, sw.Y, top_in - 1) * Cylinder(CAP_BORE / 2, TOP + 2, align=BASE))
     if display:
