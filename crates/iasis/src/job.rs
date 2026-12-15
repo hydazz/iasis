@@ -368,7 +368,7 @@ pub(crate) fn spawn(host: Host, hub: Arc<Attendance>, target: Target, ask: Ask, 
 
 struct TargetImage {
     ipsw: Lease,
-    timing: Timing,
+    chip: u32,
     after: PostRestoreAction,
 }
 
@@ -598,12 +598,6 @@ impl Job {
             .setup
             .as_ref()
             .filter(|_| matches!(os, "iOS" | "iPadOS"));
-        let timing = self.host.engine.timing(
-            Some((chip, board)),
-            self.ask.operation,
-            os == "macOS",
-            Instant::now(),
-        );
         log::info!(
             "{}: using {os} {} ({}) for model {}, chip {chip:#x}, board {board:#x}",
             self.hub_port(),
@@ -622,7 +616,7 @@ impl Job {
         Ok(TargetImage {
             ipsw: image,
             after: after(self.ask.operation, self.ask.after.shutdown_macs, os),
-            timing,
+            chip,
         })
     }
 
@@ -653,13 +647,16 @@ impl Job {
             image.ipsw.restores(&seen.model),
             "This restore image doesn't support the selected device"
         );
-        self.host.engine.start(
-            &image.ipsw,
-            image.timing,
-            tracker.ecid,
-            seen.mode,
-            image.after,
-        )
+        let sample = self.hub.link().and_then(|link| link.sample());
+        let timing = Timing::new(
+            self.ask.operation,
+            image.ipsw.os == "macOS",
+            image.chip,
+            sample.as_ref().map(|(_, snapshot)| snapshot),
+        );
+        self.host
+            .engine
+            .start(&image.ipsw, timing, tracker.ecid, seen.mode, image.after)
     }
 
     fn preparing(&self, ecid: u64, download: Option<Download>) {
