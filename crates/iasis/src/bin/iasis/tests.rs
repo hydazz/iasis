@@ -74,6 +74,15 @@ fn a_confirmed_erase_is_independent_of_an_interrupted_installation() {
 }
 
 #[test]
+fn an_installation_can_succeed_even_when_erasure_fails() {
+    let state = state();
+    let job = state.jobs.iter().find(|job| job.id == 5).unwrap();
+    let details = jobs::detail(&state, job, &screen(100));
+    assert!(details.contains("Installation complete"));
+    assert!(details.contains("Erase failed"));
+}
+
+#[test]
 fn overview() {
     insta::assert_snapshot!(status::view(&two_hubs(), &screen(80)));
 }
