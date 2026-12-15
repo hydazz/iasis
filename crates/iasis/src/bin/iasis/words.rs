@@ -201,37 +201,34 @@ pub fn step_title(kind: StepKind) -> &'static str {
 /// A step's state with its details, as a job's detail view lists it.
 pub fn step(step: &OperationStep, now: DateTime<Utc>) -> Vec<String> {
     let erase_failed = matches!(step.erase, Some(EraseVerdict::Failed { .. }));
-    let mut parts = vec![];
-    // A failed erase is the result, whatever the restore itself reported.
-    if !erase_failed {
-        parts.push(match step.state {
-            StepState::Pending => "Pending".into(),
-            StepState::NotStarted => "Not started".into(),
-            StepState::Active => match &step.progress {
-                Some(progress) if !progress.name.is_empty() => {
-                    let mut caption = format!("{} {}%", progress.name, progress.percent);
-                    if let Some(left) = step
-                        .estimated_completion_at
-                        .and_then(|at| remaining(at, now))
-                    {
-                        caption.push_str(&format!(" — {left}"));
-                    }
-                    caption
+    let mut parts = vec![match step.state {
+        StepState::Pending => "Pending".into(),
+        StepState::NotStarted => "Not started".into(),
+        StepState::Active => match &step.progress {
+            Some(progress) if !progress.name.is_empty() => {
+                let mut caption = format!("{} {}%", progress.name, progress.percent);
+                if let Some(left) = step
+                    .estimated_completion_at
+                    .and_then(|at| remaining(at, now))
+                {
+                    caption.push_str(&format!(" — {left}"));
                 }
-                _ => working(
-                    step.kind,
-                    step.progress.as_ref().map(|progress| progress.percent),
-                    step.estimated_completion_at,
-                    now,
-                ),
-            },
-            StepState::Complete => "Done".into(),
-            StepState::Failed => "Failed".into(),
-            StepState::Unconfirmed => "Unconfirmed".into(),
-            StepState::OnDevice => "Continue on the device".into(),
-            StepState::Skipped => "Skipped".into(),
-        });
-    }
+                caption
+            }
+            _ => working(
+                step.kind,
+                step.progress.as_ref().map(|progress| progress.percent),
+                step.estimated_completion_at,
+                now,
+            ),
+        },
+        StepState::Complete if erase_failed => "Installation complete".into(),
+        StepState::Complete => "Done".into(),
+        StepState::Failed => "Failed".into(),
+        StepState::Unconfirmed => "Unconfirmed".into(),
+        StepState::OnDevice => "Continue on the device".into(),
+        StepState::Skipped => "Skipped".into(),
+    }];
     if let Some(message) = step
         .prompt
         .map(PairingPrompt::instruction)
