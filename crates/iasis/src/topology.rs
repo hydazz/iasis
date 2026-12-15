@@ -192,7 +192,6 @@ impl From<DeviceInfo> for UsbDevice {
                 device.vendor_id(),
                 device.product_id(),
                 device.device_version(),
-                product.as_deref(),
                 serial_number.as_deref(),
             ),
             serial_number,
@@ -675,7 +674,7 @@ mod tests {
     fn product_names_distinguish_apple_targets_from_their_usb_modes() {
         let mut d = device("02", &[1, 4], Speed::High);
         d.vendor_id = 0x05ac;
-        d.apple = AppleDevice::from_usb(d.vendor_id, 0x1281, 0, None, None);
+        d.apple = AppleDevice::from_usb(d.vendor_id, 0x1281, 0, None);
         assert!(d.apple.is_some());
         d.serial_number = Some("CPID:8103 ECID:001122".into());
         assert_eq!(d.hardware_serial(), None);
@@ -699,7 +698,7 @@ mod tests {
             vendor_id: 0x05ac,
             product_id: pid,
             serial_number: serial.map(str::to_owned),
-            apple: AppleDevice::from_usb(0x05ac, pid, 0x1705, Some("Mac"), serial),
+            apple: AppleDevice::from_usb(0x05ac, pid, 0x1705, serial),
             ..device("1", chain, speed)
         };
         let restore = "00008140-000E0000A5150015";
@@ -958,7 +957,7 @@ mod tests {
             vendor_id: 0x05ac,
             product_id: pid,
             serial_number: Some("target".into()),
-            apple: AppleDevice::from_usb(0x05ac, pid, 0, None, Some("target")),
+            apple: AppleDevice::from_usb(0x05ac, pid, 0, Some("target")),
             attachment: Attachment { registry },
             ..device("00", path, speed)
         };

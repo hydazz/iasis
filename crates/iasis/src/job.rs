@@ -505,7 +505,11 @@ impl Job {
     /// Fetch the image before interrupting a known device. An unidentified device must enter
     /// recovery or DFU first.
     fn prepare(&mut self) -> Result<(Worker, TargetTracker, TargetImage)> {
-        let model = match self.ecid.and_then(|ecid| self.host.models.model(ecid)) {
+        let model = match self
+            .ecid
+            .and_then(|ecid| self.host.models.model(ecid))
+            .filter(|model| model.hardware().is_some())
+        {
             Some(model) => model,
             None => {
                 let seen = enter(
@@ -540,7 +544,9 @@ impl Job {
     /// Lease the image for the duration of the job. Stop waiting if the device leaves.
     fn obtain(&mut self, model: &DeviceModel, tracker: &TargetTracker) -> Result<TargetImage> {
         let store = self.host.store.clone();
-        let (chip, board) = store.hardware_for(model)?;
+        let (chip, board) = model
+            .hardware()
+            .context("The device did not report its chip and board")?;
         let mut absent = None;
         let image = store.obtain(chip, board, &self.ask.release.clone(), |image, fetch| {
             let here = if let Some(link) = self.hub.link()
@@ -948,8 +954,7 @@ impl ModeEntry {
         if self.purpose == Purpose::Retry && assessment.usb_mode == Some(AppleMode::Booted) {
             bail!("The device booted before the installation retry");
         }
-        // USB can return before the hub applies our report. An older hub can even
-        // display Unconfirmed while still refusing commands for the running attempt.
+        // Wait for this port to acknowledge preparation before signalling DFU again.
         if self.purpose == Purpose::Retry
             && self.requested.is_none()
             && !state.operation.is_some_and(|job| {
