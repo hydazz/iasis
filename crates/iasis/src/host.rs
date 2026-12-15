@@ -536,6 +536,11 @@ impl Shared {
         snapshot
     }
 
+    fn identity_changed(&self) {
+        self.identified_version.fetch_add(1, Ordering::Relaxed);
+        self.changes.changed();
+    }
+
     fn usb_version(&self) -> u64 {
         #[cfg(target_os = "linux")]
         let tunnels = self.tunnels.version();
@@ -757,6 +762,8 @@ impl Shared {
         let mut read = Instant::now();
         let mut logged = read;
         let mut attached = None;
+        #[cfg(windows)]
+        let mut serials = 0;
         while !self.stop.load(Ordering::Relaxed) {
             if let Some(early) = COALESCE.checked_sub(read.elapsed()) {
                 thread::sleep(early);
@@ -774,6 +781,15 @@ impl Shared {
             }
             if self.stop.load(Ordering::Relaxed) {
                 return;
+            }
+            // The mux can learn or lose a serial between USB arrivals.
+            #[cfg(windows)]
+            {
+                let version = restorekit::device::usb_serial_version();
+                if version != serials {
+                    serials = version;
+                    self.identity_changed();
+                }
             }
             read = Instant::now();
             if logged.elapsed() >= LOG_GAP {
@@ -888,8 +904,7 @@ impl Shared {
         }
         if *identified != before {
             drop(identified);
-            self.identified_version.fetch_add(1, Ordering::Relaxed);
-            self.changes.changed();
+            self.identity_changed();
         }
         Ok(unnamed)
     }
