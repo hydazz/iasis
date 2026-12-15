@@ -129,26 +129,32 @@ impl Work {
 
     /// Wait for the tunnel to close before the restore worker takes the device. The lease
     /// covers worker retries.
-    pub(crate) fn take(self: &Arc<Self>, port: Port) -> Taken {
+    pub(crate) fn take(self: &Arc<Self>, port: Port) -> Result<Taken> {
         self.taken[port.index()].store(true, Ordering::SeqCst);
+        let held = Taken {
+            work: self.clone(),
+            port,
+        };
         #[cfg(target_os = "linux")]
         {
             let deadline = Instant::now() + Duration::from_secs(3);
-            while self.tunnelled[port.index()].load(Ordering::SeqCst) {
+            while !self.job_has_device(port) {
                 if Instant::now() >= deadline {
-                    log::warn!(
+                    bail!(
                         "{}: the Debug USB tunnel still has the device",
                         hub_port(self.hub, port)
                     );
-                    break;
                 }
                 thread::sleep(Duration::from_millis(20));
             }
         }
-        Taken {
-            work: self.clone(),
-            port,
-        }
+        Ok(held)
+    }
+
+    /// A request stops the tunnel. Identification must also wait for its last read.
+    #[cfg(target_os = "linux")]
+    fn job_has_device(&self, port: Port) -> bool {
+        self.taken(port) && !self.tunnelled[port.index()].load(Ordering::SeqCst)
     }
 
     #[cfg(target_os = "linux")]
@@ -160,7 +166,10 @@ impl Work {
     /// at least one side observes the other.
     #[cfg(target_os = "linux")]
     pub(crate) fn tunnel(self: &Arc<Self>, port: Port) -> Option<Tunnelled> {
-        self.tunnelled[port.index()].store(true, Ordering::SeqCst);
+        // A new attachment's thread can start before its predecessor has stopped.
+        if self.tunnelled[port.index()].swap(true, Ordering::SeqCst) {
+            return None;
+        }
         let held = Tunnelled {
             work: self.clone(),
             port,
@@ -887,7 +896,8 @@ impl Shared {
             #[cfg(target_os = "linux")]
             let settled = settled
                 || target.is_some_and(|device| {
-                    (device.product_id == restorekit::device::KIS_PID && !self.work.taken(port))
+                    (device.product_id == restorekit::device::KIS_PID
+                        && !self.work.job_has_device(port))
                         || self.tunnels.session(device).is_some()
                 });
             // Probing a target during a restore can interrupt its worker.
@@ -1497,6 +1507,55 @@ mod tests {
         topology::{Companion, PortDevices, Speed},
     };
     use iasis_protocol::Orientation;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_replacement_tunnel_waits_for_the_previous_read_and_yields_to_a_job() {
+        let work = Arc::new(Work::new(1, Arc::default()));
+        let port = Port::ALL[1];
+        let old = work.tunnel(port).unwrap();
+        assert!(work.tunnel(port).is_none());
+        drop(old);
+        let replacement = work.tunnel(port).unwrap();
+
+        let job = {
+            let work = work.clone();
+            thread::spawn(move || work.take(port))
+        };
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !work.taken(port) {
+            assert!(Instant::now() < deadline);
+            thread::yield_now();
+        }
+        assert!(!work.job_has_device(port));
+        assert!(work.tunnel(port).is_none());
+        drop(replacement);
+        let held = job.join().unwrap().unwrap();
+        assert!(work.job_has_device(port));
+        assert!(work.tunnel(port).is_none());
+        drop(held);
+        assert!(work.tunnel(port).is_some());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_tunnel_read_past_the_deadline_blocks_the_job_and_allows_a_retry() {
+        let work = Arc::new(Work::new(1, Arc::default()));
+        let port = Port::ALL[1];
+        let peer = Port::ALL[0];
+        let read = work.tunnel(port).unwrap();
+        let peer_job = work.take(peer).unwrap();
+        assert!(work.take(port).is_err());
+        assert!(!work.taken(port));
+        assert!(work.tunnel(port).is_none());
+        assert!(work.job_has_device(peer));
+        drop(read);
+        let retry = work.take(port).unwrap();
+        assert!(work.job_has_device(port));
+        assert!(work.job_has_device(peer));
+        drop((retry, peer_job));
+        assert!(work.tunnel(port).is_some());
+    }
 
     fn snapshot() -> Snapshot {
         Snapshot {

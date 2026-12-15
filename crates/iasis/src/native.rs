@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use restorekit::PostRestoreAction;
 
 use crate::{
-    identity::{AppleMode, Identity, IdentitySource},
+    identity::{AppleDevice, AppleMode, Identity, IdentitySource},
     restore::Operation,
     topology::Snapshot,
 };
@@ -94,7 +94,7 @@ pub(crate) fn worker_command(
 /// Read missing identity from KIS, BOS or macOS RemoteXPC. A running Neo stalls the BOS
 /// request. Linux reserves the KIS device for its tunnel outside active jobs.
 pub(crate) fn identify(snapshot: &mut Snapshot, mask: u8) {
-    use restorekit::{UsbMode, device};
+    use restorekit::device;
 
     #[cfg(target_os = "macos")]
     let remote = std::cell::LazyCell::new(device::remote_ecids);
@@ -120,6 +120,7 @@ pub(crate) fn identify(snapshot: &mut Snapshot, mask: u8) {
                 apple.identity = Identity::Missing;
                 apple.model = None;
                 apple.hardware = None;
+                apple.serial = None;
             }
         } else if !target
             .apple
@@ -148,20 +149,8 @@ pub(crate) fn identify(snapshot: &mut Snapshot, mask: u8) {
             }
             continue;
         }
-        let read = device::from_usb(&info);
-        let Some(ecid) = read.ecid.filter(|&ecid| ecid != 0) else {
-            continue;
-        };
-        if read.mode == UsbMode::Kis
-            && let Some(identity) = &read.identity
-        {
-            apple.identity = Identity::Known {
-                ecid,
-                source: IdentitySource::Kis,
-            };
-            apple.hardware = Some((identity.cpid, identity.bdid));
-            apple.model = read.identifier().map(str::to_owned);
-            apple.mode = AppleMode::KisDfu;
+        if let Some(identified) = AppleDevice::from_kis(device::from_usb(&info)) {
+            *apple = identified;
         }
     }
 }
