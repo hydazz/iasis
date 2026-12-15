@@ -40,6 +40,22 @@ pub fn hub<'a>(state: &'a State, named: Option<&str>) -> Result<&'a HubView> {
     }
 }
 
+/// A hub in the boot ROM has no live session or name. The agent checks the chip ID and
+/// management port before writing, even when the hub isn't in the current list.
+pub fn update(state: &State, named: Option<&str>) -> Result<(String, Option<u32>)> {
+    if let Some(serial) = named.and_then(|name| iasis::parse_serial(name).ok()) {
+        let serial = format!("{serial:016x}");
+        let session = state
+            .hubs
+            .iter()
+            .find(|hub| hub.serial == serial)
+            .and_then(|hub| hub.session);
+        return Ok((serial, session));
+    }
+    let hub = hub(state, named)?;
+    Ok((hub.serial.clone(), hub.session))
+}
+
 /// Prefer a readable target in commands people can paste. Fall back to the serial if the
 /// name isn't unique or can't be quoted the same way in common shells.
 pub fn argument(view: &HubView) -> String {
@@ -182,6 +198,36 @@ mod tests {
             "{several}"
         );
         assert!(hub(&State::default(), None).is_err());
+    }
+
+    #[test]
+    fn only_updates_can_target_a_boot_rom_by_serial() {
+        let serial = "a0000000a5150010";
+        let empty = State::default();
+        assert_eq!(
+            update(&empty, Some("A0000000A5150010")).unwrap(),
+            (serial.into(), None)
+        );
+        assert!(hub(&empty, Some(serial)).is_err());
+        assert!(update(&empty, None).is_err());
+        assert!(update(&empty, Some("Bench")).is_err());
+        assert!(update(&empty, Some("a0000000a515001g")).is_err());
+        assert!(update(&empty, Some("+0000000a5150010")).is_err());
+
+        let mut state = state();
+        state.hubs[1].session = Some(42);
+        assert_eq!(
+            update(&state, Some(serial)).unwrap(),
+            (serial.into(), Some(42))
+        );
+        assert!(update(&state, Some("Bench")).is_err());
+        state.hubs.remove(1);
+        state.hubs[0].name = serial.into();
+        assert_eq!(update(&state, Some(serial)).unwrap(), (serial.into(), None));
+        assert_eq!(
+            update(&state, Some("cart")).unwrap().0,
+            state.hubs[1].serial
+        );
     }
 
     #[test]

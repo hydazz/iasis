@@ -196,13 +196,18 @@ impl Image {
         Ok(image)
     }
 
-    fn sectors(&self) -> impl Iterator<Item = (u32, &[u8])> {
-        self.runs.iter().flat_map(|(start, bytes)| {
-            bytes
-                .chunks(SECTOR as usize)
-                .enumerate()
-                .map(move |(i, sector)| (*start + i as u32 * SECTOR, sector))
-        })
+    // Keep the ROM's image definition erased until the rest of IasisOS is in place.
+    // program_name requires a full first sector at FLASH.start.
+    fn writes(&self) -> impl Iterator<Item = (u32, &[u8])> {
+        let (boot, body) = self.runs[0].1.split_at(SECTOR as usize);
+        let rest = self.runs[1..]
+            .iter()
+            .map(|(start, bytes)| (*start, bytes.as_slice()));
+        (!body.is_empty())
+            .then_some((FLASH.start + SECTOR, body))
+            .into_iter()
+            .chain(rest)
+            .chain([(FLASH.start, boot)])
     }
 
     /// Resolve a flash address referenced by Pico binary information.
@@ -263,21 +268,31 @@ pub fn write(serial: u64, image: &Image, inventory: &Inventory) -> Result<()> {
     Ok(())
 }
 
+fn sectors(start: u32, bytes: &[u8]) -> impl Iterator<Item = (u32, &[u8])> {
+    bytes
+        .chunks(SECTOR as usize)
+        .enumerate()
+        .map(move |(i, sector)| (start + i as u32 * SECTOR, sector))
+}
+
 async fn flash(rom: DeviceInfo, image: &Image) -> Result<()> {
     let mut device = Picoboot::new(UsbDevice::new(rom).await?)?;
     for (address, bytes) in &image.runs {
-        device.flash_erase_and_write(*address, bytes).await?;
+        device.flash_erase(*address, bytes.len() as u32).await?;
     }
-    // A contiguous image can exceed the WinUSB bulk IN transfer limit.
-    for (address, sector) in image.sectors() {
-        let written = device
-            .flash_read(address, sector.len() as u32)
-            .await
-            .with_context(|| format!("reading flash at {address:#010x}"))?;
-        ensure!(
-            written == sector,
-            "flash at {address:#010x} does not hold what was written"
-        );
+    for (address, bytes) in image.writes() {
+        device.flash_write(address, bytes).await?;
+        // Verify each run before writing the boot sector. WinUSB limits bulk IN transfers.
+        for (address, sector) in sectors(address, bytes) {
+            let written = device
+                .flash_read(address, sector.len() as u32)
+                .await
+                .with_context(|| format!("reading flash at {address:#010x}"))?;
+            ensure!(
+                written == sector,
+                "flash at {address:#010x} does not hold what was written"
+            );
+        }
     }
     device
         .reboot(RebootType::Normal, Duration::from_millis(100))
@@ -413,6 +428,22 @@ mod tests {
     }
 
     #[test]
+    fn the_boot_sector_is_written_last_even_with_gaps() {
+        let start = FLASH.start;
+        let size = SECTOR as usize;
+        let mut image = Image::parse(&application(1)).unwrap();
+        assert!(image.writes().eq([(start, image.runs[0].1.as_slice())]));
+
+        image.runs[0].1.extend(vec![2; 2 * size]);
+        image.runs.push((start + 4 * SECTOR, vec![3; size]));
+        assert!(image.writes().eq([
+            (start + SECTOR, &image.runs[0].1[size..]),
+            (start + 4 * SECTOR, image.runs[1].1.as_slice()),
+            (start, &image.runs[0].1[..size]),
+        ]));
+    }
+
+    #[test]
     fn verification_reads_each_sector_at_its_flash_address() {
         let start = FLASH.start;
         let sectors = 68;
@@ -423,7 +454,10 @@ mod tests {
         let image = Image {
             runs: vec![(start, bytes), (next, vec![0xff; SECTOR as usize])],
         };
-        let mut reads = image.sectors();
+        let mut reads = image
+            .runs
+            .iter()
+            .flat_map(|(start, bytes)| super::sectors(*start, bytes));
         for i in 0..sectors {
             let (address, sector) = reads.next().unwrap();
             assert_eq!(address, start + i * SECTOR);

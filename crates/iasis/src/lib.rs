@@ -310,7 +310,7 @@ fn decode<T: DeserializeOwned>(data: &[u8]) -> Result<T, Error> {
 }
 
 pub fn parse_serial(value: &str) -> Result<u64, String> {
-    if value.len() != 16 {
+    if value.len() != 16 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err("The serial number must contain 16 hexadecimal digits".into());
     }
     u64::from_str_radix(value, 16).map_err(|error| error.to_string())
