@@ -11,6 +11,25 @@ use std::{
 
 use iasis_api::{JobRecord, Outcome, Reply, Request, State, StepState};
 
+fn accept(listener: &UnixListener) -> std::os::unix::net::UnixStream {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let (stream, _) = loop {
+        match listener.accept() {
+            Ok(connection) => break connection,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                assert!(Instant::now() < deadline, "the CLI did not connect");
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => panic!("{error}"),
+        }
+    };
+    stream.set_nonblocking(false).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    stream
+}
+
 fn watch(id: u64, json: bool, frames: &[&[u8]]) -> Output {
     let home = tempfile::tempdir().unwrap();
     let listener = UnixListener::bind(home.path().join("agent.sock")).unwrap();
@@ -28,21 +47,7 @@ fn watch(id: u64, json: bool, frames: &[&[u8]]) -> Output {
         .spawn()
         .unwrap();
     for (index, frame) in frames.iter().enumerate() {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let (mut stream, _) = loop {
-            match listener.accept() {
-                Ok(connection) => break connection,
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    assert!(Instant::now() < deadline, "missing watch for frame {index}");
-                    thread::sleep(Duration::from_millis(10));
-                }
-                Err(error) => panic!("{error}"),
-            }
-        };
-        stream.set_nonblocking(false).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .unwrap();
+        let mut stream = accept(&listener);
         let mut input = BufReader::new(stream.try_clone().unwrap());
         let mut line = String::new();
         input.read_line(&mut line).unwrap();
@@ -127,6 +132,73 @@ fn following_a_finished_job_exits_on_the_last_frame() {
             assert_eq!(jobs, std::slice::from_ref(done));
         } else {
             assert!(String::from_utf8_lossy(&result.stdout).contains(&format!("Job {}", done.id)));
+        }
+    }
+}
+
+#[test]
+fn a_partial_restore_reports_the_refusal_even_if_every_admitted_job_succeeds() {
+    let state: State = serde_json::from_str(include_str!("../../api/fixtures/state.json")).unwrap();
+    let done = state.jobs.iter().find(|job| job.run.succeeded()).unwrap();
+    let replies: Vec<Reply> =
+        serde_json::from_str(include_str!("../../api/fixtures/replies.json")).unwrap();
+    let plan = replies
+        .iter()
+        .find(|r| matches!(r, Reply::Plan(_)))
+        .unwrap();
+    let submission = Reply::Submission(iasis_api::Submission {
+        jobs: [("00020000a5150009".into(), done.id)].into(),
+        skipped: [("00100000a5150007".into(), "The device is busy.".into())].into(),
+    });
+    for detach in [false, true] {
+        let home = tempfile::tempdir().unwrap();
+        let listener = UnixListener::bind(home.path().join("agent.sock")).unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_iasis"));
+        command.env("IASIS_HOME", home.path()).args([
+            "restore",
+            "2,3",
+            "--hub",
+            "80000000a515000f",
+            "--yes",
+        ]);
+        if detach {
+            command.args(["--detach", "--json"]);
+        }
+        let child = command
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let mut input = BufReader::new(accept(&listener));
+        let state = Reply::State(Box::new(state.clone()));
+        for (index, reply) in [&state, plan, &submission, &state].into_iter().enumerate() {
+            let mut line = String::new();
+            input.read_line(&mut line).unwrap();
+            let request: Request = serde_json::from_str(&line).unwrap();
+            assert!(matches!(
+                (index, request),
+                (0, Request::State)
+                    | (1, Request::Plan { .. })
+                    | (2, Request::Restore { .. })
+                    | (3, Request::Watch)
+            ));
+            writeln!(input.get_mut(), "{}", serde_json::to_string(reply).unwrap()).unwrap();
+            if detach && index == 2 {
+                break;
+            }
+        }
+        let result = child.wait_with_output().unwrap();
+        assert!(!result.status.success(), "{result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr)
+                .contains("00100000a5150007. The device is busy.")
+        );
+        if detach {
+            assert_eq!(
+                serde_json::from_slice::<Vec<u64>>(&result.stdout).unwrap(),
+                [done.id]
+            );
         }
     }
 }

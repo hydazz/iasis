@@ -488,7 +488,7 @@ impl App {
                         None
                     }
                     DeviceCommand::Revive => {
-                        self.begin(Operation::Revive, actions.restore, true);
+                        self.begin(Operation::Revive, actions.revive, true);
                         None
                     }
                     DeviceCommand::Restore => {

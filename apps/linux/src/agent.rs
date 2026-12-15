@@ -146,15 +146,23 @@ pub async fn ask(mut request: Request) -> Result<Reply, String> {
     .unwrap_or_else(|_| Err("The request failed.".into()))
 }
 
-/// Ask the agent to act. A restore that starts no work has nothing to restore.
 pub async fn perform(request: Request) -> Result<(), Failure> {
     let restore = matches!(request, Request::Restore { .. });
     match ask(request).await.map_err(Failure::new)? {
-        Reply::Jobs(jobs) if restore && jobs.is_empty() => Err(Failure {
-            title: "Nothing to Restore",
-            message: "None of the selected devices is available.".into(),
-        }),
-        Reply::Ok | Reply::Jobs(_) => Ok(()),
+        Reply::Submission(result) if restore => {
+            if result.skipped.is_empty() {
+                return Ok(());
+            }
+            Err(Failure {
+                title: if result.jobs.is_empty() {
+                    "Nothing to Restore"
+                } else {
+                    "Some Devices Skipped"
+                },
+                message: result.warnings(),
+            })
+        }
+        Reply::Ok | Reply::Jobs(_) if !restore => Ok(()),
         _ => Err(Failure::new("The agent sent an unexpected command reply.")),
     }
 }

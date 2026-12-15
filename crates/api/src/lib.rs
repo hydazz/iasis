@@ -1,6 +1,8 @@
 //! JSON messages for the local agent socket. File uploads append raw bytes after the request
 //! line.
 
+use std::collections::BTreeMap;
+
 use chrono::{DateTime, Utc};
 pub use iasis_protocol::{AppleMode, Hue, JobKind, Light, Port, Status, StepKind};
 use serde::{Deserialize, Serialize};
@@ -15,8 +17,8 @@ pub enum Request {
     Plan {
         hubs: Vec<Selection>,
     },
-    /// Erase the planned devices. The client must confirm them first, with the release each
-    /// will get. `options` overrides the restore settings for this request only.
+    /// The client must confirm erasure of the planned devices before sending this request.
+    /// `options` overrides the restore settings for this request only.
     Restore {
         devices: Vec<Confirmed>,
         /// For a device without a confirmed build, prefer a new download over an older signed
@@ -132,6 +134,7 @@ pub enum Reply {
     Catalog(Vec<CatalogModel>),
     Releases(Vec<Release>),
     Plan(RestorePlan),
+    Submission(Submission),
     Jobs(Vec<u64>),
     /// The supervision identity as a PKCS #12 archive, in base64.
     Supervision(String),
@@ -185,10 +188,26 @@ mod ecid {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Confirmed {
     pub ecid: String,
-    /// The build its confirmation showed, installed from the store or downloaded. Absent when
-    /// the plan had no offer for the device.
+    /// The build selected from the device's offer. Absent when no release was known at confirmation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Submission {
+    /// Each confirmed ECID appears exactly once, with its job ID or a reason it couldn't start.
+    pub jobs: BTreeMap<String, u64>,
+    pub skipped: BTreeMap<String, String>,
+}
+
+impl Submission {
+    pub fn warnings(&self) -> String {
+        self.skipped
+            .iter()
+            .map(|(ecid, reason)| format!("Skipped {ecid}. {reason}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -221,6 +240,15 @@ pub struct Offer {
     pub problem: Option<String>,
     /// `latest` isn't `held`, so preferring the latest downloads it.
     pub newer: bool,
+}
+
+impl Offer {
+    pub fn chosen(&self, latest: bool) -> Option<&Release> {
+        match &self.held {
+            Some(held) if !(latest && self.newer) => Some(held),
+            _ => self.latest.as_ref(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

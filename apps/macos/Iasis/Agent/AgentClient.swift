@@ -26,13 +26,13 @@ nonisolated protocol AgentService: Sendable {
 nonisolated enum AgentError: LocalizedError {
     case unavailable
     case obsolete
-    case nothingToRestore
+    case skipped(AgentState.Submission)
     case refused(String)
 
     var errorDescription: String? {
         switch self {
         case .unavailable: "The Iasis agent closed the connection."
-        case .nothingToRestore: "None of the selected devices is available."
+        case let .skipped(result): result.warnings
         case .obsolete: "The running agent differs from the one included in this copy of Iasis."
         case let .refused(reason): reason
         }
@@ -67,11 +67,12 @@ nonisolated struct AgentClient: AgentService {
 
     func send(_ request: AgentRequest) async throws {
         let reply = try await answer(to: request)
-        if case .restore = request, case .jobs([]) = reply {
-            throw AgentError.nothingToRestore
-        }
-        switch reply {
-        case .ok, .jobs: break
+        switch (request, reply) {
+        case let (.restore, .submission(result)):
+            if !result.skipped.isEmpty {
+                throw AgentError.skipped(result)
+            }
+        case (.revive, .jobs), (.advanceSetup, .jobs), (_, .ok): break
         default: throw AgentError.refused("The agent sent an unexpected command reply.")
         }
     }

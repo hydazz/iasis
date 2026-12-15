@@ -244,6 +244,7 @@ struct DeviceActions: Equatable {
     var restart: [AgentRequest] = []
     var advanceSetup: [AgentRequest] = []
     var restore: [RestoreSelection]?
+    var revive: [RestoreSelection]?
 
     init() {}
 
@@ -251,8 +252,11 @@ struct DeviceActions: Equatable {
         let devices = rows.filter(\.isPresent)
         guard !devices.isEmpty, devices.allSatisfy(\.port.occupied) else { return }
         if let hubs = devices.selections {
-            if devices.allSatisfy(\.port.restore) {
+            if devices.contains(where: \.port.restore) {
                 restore = hubs
+            }
+            if devices.allSatisfy(\.port.restore) {
+                revive = hubs
             }
             if devices.allSatisfy(\.port.reboot) {
                 restart = [.reboot(hubs: hubs)]
@@ -283,7 +287,7 @@ struct RestoreConfirmation {
     let planned: [AgentState.Planned]
     var skipped: [String] = []
 
-    /// Each device with the release the choice gives it, so the agent installs what was offered.
+    /// Pin each known build so a catalog refresh cannot change the selection.
     func devices(latest: Bool) -> [ConfirmedDevice] {
         planned.map { device in
             ConfirmedDevice(ecid: device.ecid, build: device.offer?.chosen(latest: latest)?.build)

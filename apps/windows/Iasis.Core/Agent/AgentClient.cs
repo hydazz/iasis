@@ -22,9 +22,14 @@ public static class AgentRequests
     {
         switch (await agent.Ask(request, token))
         {
-            case JobsReply { Ids.Count: 0 } when request is RestoreRequest:
-                throw new NothingToRestoreException();
-            case OkReply or JobsReply:
+            case SubmissionReply(var result) when request is RestoreRequest:
+                if (result.Skipped.Count != 0)
+                {
+                    throw new SkippedDevicesException(result);
+                }
+                return;
+            case JobsReply when request is ReviveRequest or AdvanceSetupRequest:
+            case OkReply:
                 return;
             default:
                 throw new AgentRefusedException("The agent sent an unexpected command reply.");
@@ -199,4 +204,8 @@ public sealed class AgentUnavailableException(string message = "The Iasis agent 
 
 public sealed class AgentRefusedException(string message) : Exception(message);
 
-public sealed class NothingToRestoreException() : Exception("None of the selected devices is available.");
+public sealed class SkippedDevicesException(Submission result)
+    : Exception(string.Join("\n", result.Skipped.Select(pair => $"Skipped {pair.Key}. {pair.Value}")))
+{
+    public string Title { get; } = result.Jobs.Count == 0 ? "Nothing to Restore" : "Some Devices Skipped";
+}

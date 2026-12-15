@@ -67,6 +67,16 @@
     }
   },
   {
+    "submission": {
+      "jobs": {
+        "00020000a5150009": 1
+      },
+      "skipped": {
+        "00100000a5150007": "The device is no longer available."
+      }
+    }
+  },
+  {
     "supervision": "MIIJ4QIBAzCCCZcGCSqGSIb3DQEHAaCCCYgEggmEMIIJgDCCBDcGCSqGSIb3DQEH"
   },
   {

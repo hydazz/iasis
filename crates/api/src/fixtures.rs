@@ -735,6 +735,14 @@ fn replies() -> Vec<Reply> {
             ],
             skipped: vec!["Skipped port 5. The device disconnected.".into()],
         }),
+        Reply::Submission(Submission {
+            jobs: [("00020000a5150009".into(), 1)].into(),
+            skipped: [(
+                "00100000a5150007".into(),
+                "The device is no longer available.".into(),
+            )]
+            .into(),
+        }),
         Reply::Supervision(PKCS12.into()),
         Reply::Report("Iasis report, 2026-11-30T12:00:00.000Z\n".into()),
     ]

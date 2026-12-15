@@ -209,6 +209,24 @@ impl Assessment {
         }
     }
 
+    /// A serial can identify a device before the port has settled or the host can restore it.
+    pub(crate) fn ready_to_confirm(
+        &self,
+        state: &PortStatus,
+        missing: impl Fn(AppleMode) -> Option<Prerequisite>,
+    ) -> Result<bool, String> {
+        match self.actions(state, missing).restore {
+            Ok(_) => Ok(true),
+            Err(_)
+                if self.restore_issue.is_none()
+                    && matches!(self.signal, Signal::Settling | Signal::Busy) =>
+            {
+                Ok(false)
+            }
+            Err(reason) => Err(reason),
+        }
+    }
+
     fn reason(&self, signal: Signal) -> String {
         match (signal, self.port_error) {
             (Signal::Fault, Some(error)) => format!("Port fault: {error}."),
@@ -596,8 +614,7 @@ pub(crate) mod tests {
             .unwrap_or_default()
     }
 
-    #[test]
-    fn debug_usb_carries_a_restore_os_left_on_the_port() {
+    pub(crate) fn dual_path_restore() -> Snapshot {
         let mut s = snapshot();
         let mut direct = apple(AppleMode::Restore, 0x12ac, Some(0x1234));
         direct.topology = topology(P, "01");
@@ -609,6 +626,12 @@ pub(crate) mod tests {
         tunnelled.speed = Speed::High;
         let debug = apple(AppleMode::Kis, 0x1881, None);
         s.ports[0].devices = vec![tunnelled, debug, direct];
+        s
+    }
+
+    #[test]
+    fn debug_usb_carries_a_restore_os_left_on_the_port() {
+        let s = dual_path_restore();
         let st = status();
         let seen = report(&st, &s, None);
         assert_eq!(seen.signal, Signal::Available);
