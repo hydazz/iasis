@@ -29,7 +29,7 @@ use crate::{
     images::{Lease, Store},
     logging::hub_port,
     restore::{Operation, RestoreEngine, RestoreState, Timing, Worker},
-    topology::Snapshot,
+    topology::{Attachment, Snapshot},
     watch::Watch,
 };
 
@@ -866,13 +866,19 @@ struct ModeEntry {
     generation: u32,
     expected: Option<u64>,
     purpose: Purpose,
-    requested: Option<RestoreAccess>,
+    requested: Option<Requested>,
+}
+
+enum Requested {
+    Dfu,
+    DfuAfterUnmap(Attachment),
+    Recovery,
 }
 
 enum Next {
     Wait,
     Ready(Located),
-    Dfu,
+    Dfu { unmap: Option<Attachment> },
     Recovery(u64),
 }
 
@@ -898,17 +904,18 @@ impl ModeEntry {
             );
         }
         let device = snapshot.target(port);
-        if let Some(requested) = self.requested {
+        if let Some(requested) = &self.requested {
             let mode = device
                 .and_then(|d| d.apple.as_ref())
                 .map(|apple| apple.mode);
-            let arrived = matches!(
-                (requested, mode),
-                (
-                    RestoreAccess::EnterDfu,
-                    Some(AppleMode::Dfu | AppleMode::KisDfu)
-                ) | (RestoreAccess::EnterRecovery, Some(AppleMode::Recovery))
-            );
+            let dfu = matches!(mode, Some(AppleMode::Dfu | AppleMode::KisDfu));
+            let arrived = match requested {
+                Requested::Dfu => dfu,
+                Requested::DfuAfterUnmap(old) => {
+                    dfu && device.is_some_and(|d| d.attachment != *old)
+                }
+                Requested::Recovery => mode == Some(AppleMode::Recovery),
+            };
             if !arrived {
                 return Ok(Next::Wait);
             }
@@ -969,13 +976,34 @@ impl ModeEntry {
         if matches!(access, RestoreAccess::InDfu | RestoreAccess::InRecovery)
             && let Some(tracker) = tracker
         {
+            // On the M3 Air an explicit mapping keeps the Debug USB device on the
+            // bus after iBSS. Releasing it drops DFU too, so require a fresh USB
+            // enumeration with the selected ECID before starting the worker.
+            if self.purpose != Purpose::Identify
+                && state.debug_usb_mapped == Some(true)
+                && assessment.usb_mode == Some(AppleMode::KisDfu)
+                && let Some(device) = device
+                && device.apple.as_ref().and_then(|a| a.model.as_deref()) == Some("Mac15,12")
+            {
+                ensure!(
+                    !matches!(self.requested, Some(Requested::DfuAfterUnmap(_))),
+                    "Debug USB is still mapped after entering DFU"
+                );
+                ensure!(
+                    state.offers(PortAction::Dfu) && state.offers(PortAction::UnmapDebugUsb),
+                    "The device can't re-enter DFU without Debug USB mapped"
+                );
+                return Ok(Next::Dfu {
+                    unmap: Some(device.attachment.clone()),
+                });
+            }
             return Ok(located(tracker));
         }
         if self.requested.is_some() {
             return Ok(Next::Wait);
         }
         Ok(match access {
-            RestoreAccess::EnterDfu => Next::Dfu,
+            RestoreAccess::EnterDfu => Next::Dfu { unmap: None },
             RestoreAccess::EnterRecovery => Next::Recovery(
                 self.expected
                     .context("Recovery requires the device's ECID")?,
@@ -1020,26 +1048,39 @@ fn enter(
                 crate::native::mux::missing_for,
             )? {
                 Next::Ready(located) => return Ok(located),
-                Next::Dfu => match link.command_for_generation(
-                    port,
-                    status.ports[port.index()].generation,
-                    PortAction::Dfu,
-                ) {
-                    Ok(_) => {
-                        entry.requested = Some(RestoreAccess::EnterDfu);
-                        deadline = Instant::now() + DFU_ENTRY;
-                        last = "The device did not enter DFU";
+                Next::Dfu { unmap } => {
+                    let generation = status.ports[port.index()].generation;
+                    if unmap.is_some() {
+                        let result = link.command_for_generation(
+                            port,
+                            generation,
+                            PortAction::UnmapDebugUsb,
+                        )?;
+                        ensure!(
+                            result == protocol::CommandResult::Complete,
+                            "The device didn't confirm that Debug USB was unmapped"
+                        );
                     }
-                    Err(error) if stale(&error) => {}
-                    Err(error) => return Err(error),
-                },
+                    match link.command_for_generation(port, generation, PortAction::Dfu) {
+                        Ok(_) => {
+                            entry.requested = Some(match unmap {
+                                Some(old) => Requested::DfuAfterUnmap(old),
+                                None => Requested::Dfu,
+                            });
+                            deadline = Instant::now() + DFU_ENTRY;
+                            last = "The device did not enter DFU";
+                        }
+                        Err(error) if unmap.is_none() && stale(&error) => {}
+                        Err(error) => return Err(error),
+                    }
+                }
                 Next::Recovery(ecid) => {
                     if host.engine.request_recovery(ecid)? {
                         log::info!(
                             "{}: asked {ecid:016x} to enter recovery",
                             hub_port(hub.work.hub, port)
                         );
-                        entry.requested = Some(RestoreAccess::EnterRecovery);
+                        entry.requested = Some(Requested::Recovery);
                         deadline = Instant::now() + RECOVERY_ENTRY;
                         last = "The device did not enter recovery";
                     } else {
@@ -1172,10 +1213,81 @@ mod tests {
                 generation: 2,
                 expected: Some(42),
                 purpose,
-                requested: Some(RestoreAccess::EnterDfu),
+                requested: Some(Requested::Dfu),
             };
             let err = entry.observe(8, &status(), &usb, |_| None).err().unwrap();
             assert!(err.to_string().contains("without installing macOS"));
+        }
+    }
+
+    #[test]
+    fn a_mapped_m3_air_needs_a_new_dfu_device_only_for_installation() {
+        use crate::dfu::tests::{apple, snapshot, status};
+        use protocol::{DEBUG_USB, DebugActions};
+        let mut status = status();
+        status.ports[0].debug_actions =
+            DebugActions::Listed([DEBUG_USB, 0x0606, 0x0106, 0x0105, 0, 0, 0, 0, 0, 0, 0, 0]);
+        status.ports[0].debug_usb_mapped = Some(true);
+        let mut usb = snapshot();
+        let mut mac = apple(AppleMode::KisDfu, 0x1881, Some(42));
+        mac.apple.as_mut().unwrap().model = Some("Mac15,12".into());
+        usb.ports[0].devices.push(mac);
+        let mut entry = ModeEntry {
+            generation: 2,
+            port: Port::ALL[0],
+            expected: Some(42),
+            purpose: Purpose::Identify,
+            requested: None,
+        };
+        let observe = |entry: &mut ModeEntry, status: &protocol::Status, usb: &Snapshot| {
+            entry.observe(8, status, usb, |_| None)
+        };
+        assert!(matches!(
+            observe(&mut entry, &status, &usb),
+            Ok(Next::Ready(_))
+        ));
+        entry.purpose = Purpose::Install;
+        let Next::Dfu { unmap: Some(old) } = observe(&mut entry, &status, &usb).unwrap() else {
+            panic!("expected an unmap and fresh DFU request");
+        };
+        entry.requested = Some(Requested::DfuAfterUnmap(old));
+        status.ports[0].debug_usb_mapped = Some(false);
+        assert!(matches!(observe(&mut entry, &status, &usb), Ok(Next::Wait)));
+        usb.ports[0].devices.clear();
+        assert!(matches!(observe(&mut entry, &status, &usb), Ok(Next::Wait)));
+    }
+
+    #[test]
+    fn ordinary_dfu_and_a_mapped_neo_can_start_without_another_dfu_request() {
+        use crate::dfu::tests::{apple, snapshot, status};
+        for (model, mapped, mode) in [
+            ("Mac15,12", None, AppleMode::KisDfu),
+            ("Mac15,12", Some(false), AppleMode::KisDfu),
+            ("Mac15,12", Some(true), AppleMode::Dfu),
+            ("Mac17,5", Some(true), AppleMode::KisDfu),
+        ] {
+            let mut status = status();
+            status.ports[0].debug_usb_mapped = mapped;
+            let mut usb = snapshot();
+            let pid = if mode == AppleMode::Dfu {
+                0x1227
+            } else {
+                0x1881
+            };
+            let mut mac = apple(mode, pid, Some(42));
+            mac.apple.as_mut().unwrap().model = Some(model.into());
+            usb.ports[0].devices.push(mac);
+            let mut entry = ModeEntry {
+                generation: 2,
+                port: Port::ALL[0],
+                expected: Some(42),
+                purpose: Purpose::Install,
+                requested: Some(Requested::Dfu),
+            };
+            assert!(matches!(
+                entry.observe(8, &status, &usb, |_| None),
+                Ok(Next::Ready(_))
+            ));
         }
     }
 
@@ -1220,8 +1332,11 @@ mod tests {
         };
         // Identification can finish after the USB connection and port generation change.
         usb.ports[0].devices = vec![apple(AppleMode::Kis, 0x1881, None)];
-        assert!(matches!(observed(&mut entry, &status, &usb), Ok(Next::Dfu)));
-        entry.requested = Some(RestoreAccess::EnterDfu);
+        assert!(matches!(
+            observed(&mut entry, &status, &usb),
+            Ok(Next::Dfu { unmap: None })
+        ));
+        entry.requested = Some(Requested::Dfu);
         status.ports[0].generation += 1;
         usb.ports[0].devices.clear();
         assert!(matches!(
@@ -1288,10 +1403,10 @@ mod tests {
         usb.ports[0].devices = vec![mac];
         assert!(matches!(
             entry.observe(8, &status, &usb, |_| None),
-            Ok(Next::Dfu)
+            Ok(Next::Dfu { unmap: None })
         ));
         assert_eq!(entry.expected, Some(42));
-        entry.requested = Some(RestoreAccess::EnterDfu);
+        entry.requested = Some(Requested::Dfu);
         usb.ports[0].devices = vec![apple(AppleMode::Recovery, 0x1281, Some(42))];
         assert!(matches!(
             entry.observe(8, &status, &usb, |_| None),
@@ -1324,7 +1439,7 @@ mod tests {
             entry.observe(8, &status, &usb, |_| None),
             Ok(Next::Ready(_))
         ));
-        entry.requested = Some(RestoreAccess::EnterRecovery);
+        entry.requested = Some(Requested::Recovery);
         assert!(matches!(
             entry.observe(8, &status, &usb, |_| None),
             Ok(Next::Wait)
@@ -1412,7 +1527,7 @@ mod tests {
             assert_eq!(check_device_action(state, command(i)), Ok(()));
             assert!(matches!(
                 entries[i].observe(8, &hub, &usb, |_| None),
-                Ok(Next::Dfu)
+                Ok(Next::Dfu { unmap: None })
             ));
             if i == 1 {
                 assert!(matches!(
@@ -1459,9 +1574,9 @@ mod tests {
         usb.ports[0].devices[0].apple.as_mut().unwrap().hardware = Some((0x8103, 0x26));
         assert!(matches!(
             entry.observe(8, &status, &usb, |_| None),
-            Ok(Next::Dfu)
+            Ok(Next::Dfu { unmap: None })
         ));
-        entry.requested = Some(RestoreAccess::EnterDfu);
+        entry.requested = Some(Requested::Dfu);
         assert!(matches!(
             entry.observe(8, &status, &usb, |_| None),
             Ok(Next::Wait)
