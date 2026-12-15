@@ -641,6 +641,14 @@ impl Job {
             purpose,
         )?;
         self.generation = seen.generation;
+        // A Mac can still be running the iBoot that lost a command reply.
+        // Even if USB identification was incomplete, never retry in that session.
+        if purpose == Purpose::Retry && image.ipsw.os == "macOS" {
+            ensure!(
+                matches!(seen.mode, AppleMode::Dfu | AppleMode::KisDfu),
+                "The Mac must return to DFU before trying again."
+            );
+        }
         ensure!(
             image.ipsw.restores(&seen.model),
             "This restore image doesn't support the selected device"
