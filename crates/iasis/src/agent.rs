@@ -2191,12 +2191,10 @@ mod socket {
         }
 
         pub fn receive(&mut self) -> Result<Reply> {
-            let mut line = String::new();
-            ensure!(
-                self.reader.read_line(&mut line)? != 0,
-                "the agent closed the connection"
-            );
-            serde_json::from_str(&line).context("reading the agent's reply")
+            let mut line = Vec::new();
+            self.reader.read_until(b'\n', &mut line)?;
+            ensure!(line.ends_with(b"\n"), "the agent closed the connection");
+            serde_json::from_slice(&line).context("reading the agent's reply")
         }
 
         pub fn state(&mut self) -> Result<State> {
