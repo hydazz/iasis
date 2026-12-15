@@ -574,7 +574,7 @@ impl Window {
         let actions = self.actions();
         for (name, enabled) in [
             ("restore", actions.restore.is_some()),
-            ("revive", actions.restore.is_some()),
+            ("revive", actions.revive.is_some()),
             ("dfu", actions.dfu.is_some()),
             ("restart", actions.restart.is_some()),
             ("advance-setup", actions.advance_setup.is_some()),
@@ -594,7 +594,7 @@ impl Window {
         let actions = self.actions();
         let request = match name {
             "restore" => return app.begin(Operation::Restore, actions.restore, false),
-            "revive" => return app.begin(Operation::Revive, actions.restore, false),
+            "revive" => return app.begin(Operation::Revive, actions.revive, false),
             "dfu" => actions.dfu,
             "restart" => actions.restart,
             "advance-setup" => actions.advance_setup,
@@ -724,12 +724,11 @@ fn draw_progress(
 /// only the ones it supports.
 fn action_menu(supported: Option<&DeviceActions>) -> gio::Menu {
     let listed = |available: fn(&DeviceActions) -> bool| supported.is_none_or(available);
-    let restore = listed(|a| a.restore.is_some());
     let menu = gio::Menu::new();
     for section in [
         vec![
-            ("Restore…", "win.restore", restore),
-            ("Revive", "win.revive", restore),
+            ("Restore…", "win.restore", listed(|a| a.restore.is_some())),
+            ("Revive", "win.revive", listed(|a| a.revive.is_some())),
         ],
         vec![
             ("Enter DFU", "win.dfu", listed(|a| a.dfu.is_some())),

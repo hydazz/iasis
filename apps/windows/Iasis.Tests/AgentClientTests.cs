@@ -52,10 +52,12 @@ public sealed class AgentClientTests : IDisposable
         var serving = Serve(async (reader, writer) =>
         {
             await reader.ReadLineAsync(token);
-            await writer.WriteLineAsync("""{"jobs":[]}""");
+            await writer.WriteLineAsync("""{"submission":{"jobs":{},"skipped":{"00100000a5150007":"The device is busy."}}}""");
         });
-        await Assert.ThrowsAsync<NothingToRestoreException>(() =>
+        var error = await Assert.ThrowsAsync<SkippedDevicesException>(() =>
             new AgentClient(path).Send(new RestoreRequest([new("00100000a5150007", "26B131")], false), token));
+        Assert.Equal("Nothing to Restore", error.Title);
+        Assert.Contains("The device is busy.", error.Message);
         await serving;
     }
 

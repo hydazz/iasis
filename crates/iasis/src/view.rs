@@ -155,7 +155,7 @@ pub(crate) fn describe_devices(
         let slot = &status.ports[port.index()];
         let actions = dfu::assess(serial, port, status, snapshot, None)
             .actions(slot, crate::native::mux::missing_for);
-        row.restore &= host.store.is_some();
+        row.restore &= host.store.is_some() && actions.restore.is_ok();
         row.dfu = actions.dfu.is_ok();
         row.reboot = actions.reboot.is_ok();
         if !row.occupied {
@@ -189,6 +189,9 @@ pub(crate) fn describe_devices(
         // A different USB target can arrive before the hub echoes the report.
         let previous = if seen.dfu() { None } else { slot.ecid };
         let ecid = seen.identity(previous).filter(|id| Some(*id) == slot.ecid);
+        if ecid.and_then(|id| host.models.restore_issue(id)).is_some() {
+            row.restore = false;
+        }
         if agreed {
             row.needs = actions.needs.map(|prerequisite| prerequisite.id);
         }

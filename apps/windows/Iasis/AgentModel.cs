@@ -150,7 +150,7 @@ public sealed class AgentModel(IAgent agent)
     }
 
     public void Report(Exception error) =>
-        _ = Alert(error is NothingToRestoreException ? "Nothing to Restore" : "Action Failed", error.Message);
+        _ = Alert(error is SkippedDevicesException skipped ? skipped.Title : "Action Failed", error.Message);
 }
 
 public sealed class Importing(string name, long bytes)

@@ -280,7 +280,7 @@ public sealed partial class MainWindow : Window
         var selected = Selected;
         var actions = new DeviceActions(selected);
         RestoreItem.IsEnabled = actions.Restore is not null;
-        ReviveItem.IsEnabled = actions.Restore is not null;
+        ReviveItem.IsEnabled = actions.Revive is not null;
         DfuItem.IsEnabled = actions.Dfu is not null;
         RestartItem.IsEnabled = actions.Restart is not null;
         AdvanceSetupItem.IsEnabled = actions.AdvanceSetup is not null;
@@ -422,7 +422,10 @@ public sealed partial class MainWindow : Window
         if (actions.Restore is { } hubs)
         {
             restores.Add(Item("Restore…", Glyphs.Restore, () => Begin(Operation.Restore, hubs)));
-            restores.Add(Item("Revive", Glyphs.Revive, () => Begin(Operation.Revive, hubs)));
+        }
+        if (actions.Revive is { } revive)
+        {
+            restores.Add(Item("Revive", Glyphs.Revive, () => Begin(Operation.Revive, revive)));
         }
         var devices = new List<MenuFlyoutItemBase>();
         if (actions.Dfu is { } dfu)
@@ -476,7 +479,7 @@ public sealed partial class MainWindow : Window
 
     private void Restore_Click(object sender, RoutedEventArgs args) => Begin(Operation.Restore, Actions.Restore);
 
-    private void Revive_Click(object sender, RoutedEventArgs args) => Begin(Operation.Revive, Actions.Restore);
+    private void Revive_Click(object sender, RoutedEventArgs args) => Begin(Operation.Revive, Actions.Revive);
 
     private void Dfu_Click(object sender, RoutedEventArgs args) => model.Perform(Actions.Dfu);
 

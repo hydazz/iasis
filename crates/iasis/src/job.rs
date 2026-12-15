@@ -944,7 +944,14 @@ impl ModeEntry {
             if crate::identity::confirmation_ecid(snapshot, port).is_some()
                 && let Some(tracker) = tracker
             {
-                return Ok(located(tracker));
+                return if assessment
+                    .ready_to_confirm(state, &missing)
+                    .map_err(anyhow::Error::msg)?
+                {
+                    Ok(located(tracker))
+                } else {
+                    Ok(Next::Wait)
+                };
             }
         } else if self.expected.is_some()
             && (tracker.is_none() || state.ecid.is_some_and(|id| Some(id) != self.expected))
@@ -1218,6 +1225,28 @@ mod tests {
             let err = entry.observe(8, &status(), &usb, |_| None).err().unwrap();
             assert!(err.to_string().contains("without installing macOS"));
         }
+    }
+
+    #[test]
+    fn a_restore_os_serial_needs_a_dfu_path_before_confirmation() {
+        use crate::dfu::tests::{dual_path_restore, status};
+        let usb = dual_path_restore();
+        let mut state = status();
+        let mut entry = ModeEntry {
+            generation: 2,
+            port: Port::ALL[0],
+            expected: None,
+            purpose: Purpose::Identify,
+            requested: None,
+        };
+        state.ports[0].debug_actions = protocol::DebugActions::Pending;
+        assert!(matches!(
+            entry.observe(8, &state, &usb, |_| None),
+            Ok(Next::Wait)
+        ));
+        state.ports[0].state = protocol::PortState::Ready;
+        let error = entry.observe(8, &state, &usb, |_| None).err().unwrap();
+        assert!(error.to_string().contains("No PD contract"));
     }
 
     #[test]
