@@ -25,11 +25,15 @@ After changing the display, run `mise run firmware:screen` to redraw [its diagra
 
 ## Recover a Hub
 
-Connect a computer to the external host port. A blank RP2354 starts in its boot ROM. To enter the ROM after a failed update or when IasisOS cannot start:
+Keep the hub powered and connect its external host port to the computer. Run `iasis hub list`. If the hub appears, check its IasisOS version and repeat the update if needed.
+
+A blank RP2354 starts in its boot ROM. An interrupted update can also leave it there. The app and `iasis hub list` won't show it. If you see USB device `2e8a:000f` on the hub's internal port 6, leave the lid closed and run `iasis hub update <hub-serial>` with that device's 16-digit hexadecimal serial number.
+
+If the hub appears in neither mode, check the power and host cable, then enter the boot ROM manually.
 
 1. Open the lid and hold BOOTSEL.
 2. Press and release RESET. Hold BOOTSEL for another 2 seconds, then release it.
-3. Run the update command above with the RP2354's 16-digit hexadecimal serial number. In ROM mode, look for USB device `2e8a:000f` on the hub's internal port 6.
+3. Run `iasis hub update <hub-serial>` and check the running version with `iasis hub list`.
 
 RESET restarts the USB hub and cuts CM5 power. The CM5 service port cannot power the hub. For RP2354 recovery over SWD, use the connection listed for your [mainboard version](../../hardware/boards/iasis/versions.md).
 
