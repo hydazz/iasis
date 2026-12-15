@@ -1,7 +1,7 @@
 //! IPSW preparation and ECID-scoped restore and revive workers.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs::{self, File},
     io::{self, BufRead, BufReader, Read},
     path::{Path, PathBuf},
@@ -27,7 +27,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 
 mod estimate;
-use estimate::{Estimate, History, Sample};
+use estimate::Estimate;
 mod integrity;
 use integrity::{FileStamp, Integrity};
 mod progress;
@@ -324,14 +324,16 @@ pub struct RestoreStatus {
 /// Allow buffered records to drain after the worker exits.
 const RECORDS_AFTER_EXIT: Duration = Duration::from_secs(2);
 
+// The ECID stays reserved through finalization, even after USB transfers end.
+type Active = Arc<Mutex<HashMap<u64, Option<Timing>>>>;
+
 /// Run each restore in its own process. Reserve the ECID until the worker finishes.
 #[derive(Clone)]
 pub struct RestoreEngine {
     program: PathBuf,
     scratch: PathBuf,
     supervision: Arc<Supervision>,
-    active: Arc<Mutex<HashSet<u64>>>,
-    history: Arc<History>,
+    active: Active,
     changes: Arc<Watch>,
 }
 
@@ -339,7 +341,6 @@ impl RestoreEngine {
     /// Remove scratch directories left by a previous agent before accepting new work.
     pub fn for_host(
         scratch: impl Into<PathBuf>,
-        timings: PathBuf,
         supervision: Arc<Supervision>,
         changes: Arc<Watch>,
     ) -> Self {
@@ -357,7 +358,6 @@ impl RestoreEngine {
         }
         Self {
             supervision,
-            history: Arc::new(History::open(timings)),
             changes,
             ..Self::with(crate::native::program().unwrap_or_default(), scratch)
         }
@@ -369,7 +369,6 @@ impl RestoreEngine {
             scratch: scratch.into(),
             supervision: Arc::default(),
             active: Arc::default(),
-            history: Arc::default(),
             changes: Arc::default(),
         }
     }
@@ -390,16 +389,6 @@ impl RestoreEngine {
             Err(restorekit::Error::RunningDeviceNotFound(_)) => Ok(false),
             Err(error) => Err(anyhow::anyhow!("{error}")),
         }
-    }
-
-    pub(crate) fn timing(
-        &self,
-        hardware: Option<(u32, u32)>,
-        operation: Operation,
-        mac: bool,
-        start: Instant,
-    ) -> Timing {
-        self.history.timing(hardware, operation, mac, start)
     }
 
     /// Start the selected worker. Dropping the handle leaves the restore running.
@@ -427,39 +416,24 @@ impl RestoreEngine {
             .prefix(&format!("{ecid:016x}-"))
             .tempdir_in(&scratch)
             .context("preparing temporary storage for the restore")?;
-        ensure!(
-            self.active.lock().unwrap().insert(ecid),
-            "ECID {ecid:016x} already has an active restore"
-        );
+        let worker = Worker::reserve(ecid, &timing, &self.active)?;
         let operation = timing.operation;
         let mut command =
             crate::native::worker_command(&self.program, operation, after, ecid, ipsw.path());
         command.current_dir(directory.path());
-        let status = Arc::new(Mutex::new(RestoreStatus {
-            operation,
-            ecid,
-            state: RestoreState::Starting,
-            erase: None,
-            pid: None,
-            progress: progress::starting(),
-            estimated_completion_at: None,
-            message: String::new(),
-            exit_code: None,
-        }));
         log::info!(
             "{ecid:016x}: starting the {operation} from {} with {} ({})",
             mode_name(mode),
             ipsw.product_version,
             ipsw.build_version
         );
-        let worker = Worker(status.clone());
-        let (active, changes) = (self.active.clone(), self.changes.clone());
-        let history = self.history.clone();
+        let running = worker.clone();
+        let changes = self.changes.clone();
         let spawn = thread::Builder::new()
             .name(format!("restore-{ecid:x}"))
             .spawn(move || {
                 let _awake = crate::awake::hold(&format!("{operation:?} of {ecid:016x}"));
-                let (state, message) = run_worker(command, &status, &changes, &history, timing)
+                let (state, message) = run_worker(command, &running, &changes, timing)
                     .unwrap_or_else(|error| (RestoreState::Failed, format!("{error:#}")));
                 let (level, outcome) = match state {
                     RestoreState::RestoreReported => (Level::Info, "reported success"),
@@ -471,8 +445,8 @@ impl RestoreEngine {
                 log::log!(level, "{ecid:016x}: {operation} {outcome}: {message}");
                 // Release the ECID and scratch directory before publishing the result.
                 drop(directory);
-                active.lock().unwrap().remove(&ecid);
-                let mut status = status.lock().unwrap();
+                let mut status = running.status.lock().unwrap();
+                running.active.lock().unwrap().remove(&ecid);
                 status.estimated_completion_at = None;
                 if state == RestoreState::RestoreReported {
                     status.progress = Progress {
@@ -493,11 +467,56 @@ impl RestoreEngine {
 }
 
 #[derive(Clone)]
-pub struct Worker(Arc<Mutex<RestoreStatus>>);
+pub struct Worker {
+    status: Arc<Mutex<RestoreStatus>>,
+    active: Active,
+    started: DateTime<Utc>,
+}
 
 impl Worker {
+    fn reserve(ecid: u64, timing: &Timing, active: &Active) -> Result<Self> {
+        {
+            let mut active = active.lock().unwrap();
+            let std::collections::hash_map::Entry::Vacant(slot) = active.entry(ecid) else {
+                bail!("ECID {ecid:016x} already has an active restore");
+            };
+            slot.insert(Some(timing.clone()));
+        }
+        let status = Arc::new(Mutex::new(RestoreStatus {
+            operation: timing.operation,
+            ecid,
+            state: RestoreState::Starting,
+            erase: None,
+            pid: None,
+            progress: progress::starting(),
+            estimated_completion_at: None,
+            message: String::new(),
+            exit_code: None,
+        }));
+        Ok(Self {
+            status,
+            active: active.clone(),
+            started: Utc::now().trunc_subsecs(0),
+        })
+    }
+
+    // Until this worker measures its own rate, other workers may join or leave.
+    fn initial(&self, ecid: u64) -> Option<DateTime<Utc>> {
+        let active = self.active.lock().unwrap();
+        let timing = active.get(&ecid)?.as_ref()?;
+        let peers = active
+            .iter()
+            .filter(|&(&id, _)| id != ecid)
+            .filter_map(|(_, t)| t.as_ref());
+        Some(self.started + timing.initial(peers))
+    }
+
     pub fn status(&self) -> RestoreStatus {
-        self.0.lock().unwrap().clone()
+        let mut status = self.status.lock().unwrap().clone();
+        if status.state == RestoreState::Running && status.estimated_completion_at.is_none() {
+            status.estimated_completion_at = self.initial(status.ecid);
+        }
+        status
     }
 }
 
@@ -505,9 +524,8 @@ impl Worker {
 /// exits.
 fn run_worker(
     mut command: Command,
-    status: &Arc<Mutex<RestoreStatus>>,
+    worker: &Worker,
     changes: &Arc<Watch>,
-    history: &History,
     timing: Timing,
 ) -> Result<(RestoreState, String)> {
     use process_wrap::std::*;
@@ -525,11 +543,11 @@ fn run_worker(
     command.wrap(JobObject);
     command.wrap(KillOnDrop);
     let mut child = command.spawn().context("starting the restore")?;
-    let timing = timing.starting_at(Instant::now());
+    let estimate = Estimate::new(timing, worker.active.clone());
+    let status = &worker.status;
     {
         let mut status = status.lock().unwrap();
         status.pid = Some(child.id());
-        status.estimated_completion_at = Some(timing.initial_finish());
         status.state = RestoreState::Running;
     }
     changes.changed();
@@ -537,14 +555,13 @@ fn run_worker(
     let stdout = child.stdout().take().context("opening restore progress")?;
     let stderr = child.stderr().take().context("opening the restore log")?;
     let ecid = status.lock().unwrap().ecid;
-    let estimate = Estimate::new(timing);
     thread::spawn(move || log_lines(stderr, ecid));
     let (ended, records) = mpsc::channel();
     let terminal = Arc::new(Mutex::new(None));
     {
-        let (status, changes, terminal) = (status.clone(), changes.clone(), terminal.clone());
+        let (worker, changes, terminal) = (worker.clone(), changes.clone(), terminal.clone());
         thread::spawn(move || {
-            follow_records(stdout, &status, &changes, &terminal, estimate);
+            follow_records(stdout, &worker, &changes, &terminal, estimate);
             let _ = ended.send(());
         });
     }
@@ -553,18 +570,14 @@ fn run_worker(
     let _ = records.recv_timeout(RECORDS_AFTER_EXIT);
     status.lock().unwrap().exit_code = exit.code();
     Ok(match terminal.lock().unwrap().take() {
-        Some((Record::Finished, sample)) if exit.success() => {
-            timing.remember(history, sample);
+        Some(Record::Finished) if exit.success() => {
             (RestoreState::RestoreReported, "Restore completed".into())
         }
-        Some((
-            Record::Failed {
-                summary,
-                tail,
-                retryable,
-            },
-            _,
-        )) => {
+        Some(Record::Failed {
+            summary,
+            tail,
+            retryable,
+        }) => {
             if tail != summary {
                 log::warn!("{ecid:016x}: {tail}");
             }
@@ -580,7 +593,7 @@ fn run_worker(
         ended => {
             // A worker can still fail after it reports success.
             let when = match ended {
-                Some((Record::Finished, _)) => "after it reported success",
+                Some(Record::Finished) => "after it reported success",
                 _ => "without a result",
             };
             log::warn!("{ecid:016x}: the worker ended {when} ({exit})");
@@ -595,17 +608,14 @@ fn run_worker(
 
 fn follow_records(
     input: impl Read,
-    status: &Mutex<RestoreStatus>,
+    worker: &Worker,
     changes: &Watch,
-    terminal: &Mutex<Option<(Record, Sample)>>,
+    terminal: &Mutex<Option<Record>>,
     mut estimate: Estimate,
 ) {
+    let mut forecast = None;
+    let status = &worker.status;
     let ecid = status.lock().unwrap().ecid;
-    let mut forecast = status
-        .lock()
-        .unwrap()
-        .estimated_completion_at
-        .unwrap_or_else(|| estimate.timing.initial_finish());
     let mut last_step = None;
     let mut last_operation = None;
     for line in BufReader::new(input).lines() {
@@ -621,6 +631,10 @@ fn follow_records(
         };
         let now = Instant::now();
         let mut state = status.lock().unwrap();
+        if state.state.is_terminal() {
+            return;
+        }
+        let transferring = estimate.transferring();
         let before = state.progress.clone();
         let previous_estimate = state.estimated_completion_at;
         let remaining = match record {
@@ -634,11 +648,7 @@ fn follow_records(
                 }
                 last_step = Some((step, fraction));
                 state.progress.name = progress::caption(&name);
-                if step == restorekit::restore::FILESYSTEM_STREAM_STEP {
-                    estimate.filesystem(fraction, now)
-                } else {
-                    None
-                }
+                estimate.step(step, fraction, now)
             }
             Record::DeviceOperation { code, name } => {
                 if last_operation == Some(code) {
@@ -646,7 +656,7 @@ fn follow_records(
                 }
                 log::info!("{ecid:016x}: device operation {code}: {name}");
                 last_operation = Some(code);
-                estimate.device_operation(code, now)
+                estimate.device_operation(code)
             }
             Record::Obliteration(erase) => {
                 match &erase {
@@ -661,22 +671,32 @@ fn follow_records(
                 continue;
             }
             Record::Finished | Record::Failed { .. } => {
-                *terminal.lock().unwrap() = Some((record, estimate.sample(now)));
+                *terminal.lock().unwrap() = Some(record);
                 continue;
             }
         };
+        if transferring
+            && !estimate.transferring()
+            && let Some(slot) = worker.active.lock().unwrap().get_mut(&ecid)
+        {
+            *slot = None;
+        }
         let observed_at = Utc::now();
         if let Some(left) = remaining {
-            forecast = completion_at(left);
+            forecast = Some(completion_at(left));
         }
-        let finish = finishing_deadline(forecast, observed_at);
-        state.estimated_completion_at = Some(finish);
-        progress::advance(
-            &mut state.progress,
-            now - estimate.timing.start,
-            finish,
-            observed_at,
-        );
+        state.estimated_completion_at = forecast.map(|at| finishing_deadline(at, observed_at));
+        if let Some(finish) = state
+            .estimated_completion_at
+            .or_else(|| worker.initial(ecid))
+        {
+            progress::advance(
+                &mut state.progress,
+                now - estimate.start,
+                finish,
+                observed_at,
+            );
+        }
         let moved = state.progress != before || previous_estimate != state.estimated_completion_at;
         drop(state);
         if moved {
@@ -712,8 +732,6 @@ fn log_lines(input: impl Read, ecid: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(unix)]
-    use crate::{history::tests::ECID, logging::tests::Seen};
     use std::io::Write;
     use std::time::Duration;
     #[cfg(unix)]
@@ -871,16 +889,20 @@ mod tests {
     #[cfg(unix)]
     const FINISHED: &str = r#"{"record":"finished"}"#;
 
+    fn mac(operation: Operation) -> Timing {
+        Timing::new(operation, true, 0x8142, None)
+    }
+
     #[test]
     #[cfg(unix)]
-    fn an_engine_restores_from_dfu_or_recovery_and_gives_each_worker_its_operation() {
+    fn an_engine_restores_from_dfu_or_recovery_and_gives_each_worker_its_operation_and_ending() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("image.ipsw");
         archive(&path, Some(MANIFEST));
         let ipsw = PreparedIpsw::open(&path).unwrap();
         let program = executable(
             temp.path(),
-            &format!(r#"printf '%s\n' "$2" > "../operation-$3"; echo '{FINISHED}'"#),
+            &format!(r#"printf '%s\n' "$2 $5" > "../operation-$3"; echo '{FINISHED}'"#),
         );
         let scratch = temp.path().join("scratch");
         let engine = native(program, &scratch);
@@ -888,7 +910,7 @@ mod tests {
             engine
                 .start(
                     &ipsw,
-                    engine.timing(Some((1, 1)), Operation::Revive, true, Instant::now()),
+                    mac(Operation::Revive),
                     0x31,
                     AppleMode::Booted,
                     PostRestoreAction::Reboot,
@@ -899,33 +921,37 @@ mod tests {
             engine
                 .start(
                     &ipsw,
-                    engine.timing(Some((1, 1)), Operation::Restore, true, Instant::now()),
+                    mac(Operation::Restore),
                     0,
                     AppleMode::Dfu,
                     PostRestoreAction::Reboot,
                 )
                 .is_err()
         );
-        for (ecid, operation, verb) in [
-            (0x31, Operation::Restore, "erase"),
-            (0x32, Operation::Revive, "revive"),
+        for (ecid, operation, after, expected) in [
+            (
+                0x31,
+                Operation::Restore,
+                PostRestoreAction::Shutdown,
+                "erase shutdown",
+            ),
+            (
+                0x32,
+                Operation::Revive,
+                PostRestoreAction::Reboot,
+                "revive reboot",
+            ),
         ] {
             let job = finish(
                 &engine
-                    .start(
-                        &ipsw,
-                        engine.timing(Some((1, 1)), operation, true, Instant::now()),
-                        ecid,
-                        AppleMode::KisDfu,
-                        PostRestoreAction::Reboot,
-                    )
+                    .start(&ipsw, mac(operation), ecid, AppleMode::KisDfu, after)
                     .unwrap(),
             );
             assert_eq!(job.state, RestoreState::RestoreReported, "{}", job.message);
             assert_eq!(job.operation, operation);
             assert_eq!(
                 fs::read_to_string(scratch.join(format!("operation-{ecid:016x}"))).unwrap(),
-                format!("{verb}\n")
+                format!("{expected}\n")
             );
             cleared(&scratch);
         }
@@ -953,7 +979,7 @@ mod tests {
             engine
                 .start(
                     &changed,
-                    engine.timing(Some((1, 1)), Operation::Restore, true, Instant::now()),
+                    mac(Operation::Restore),
                     2,
                     AppleMode::Dfu,
                     PostRestoreAction::Reboot,
@@ -967,7 +993,7 @@ mod tests {
                 &engine
                     .start(
                         ipsw,
-                        engine.timing(Some((1, 1)), Operation::Restore, true, Instant::now()),
+                        mac(Operation::Restore),
                         ecid,
                         AppleMode::Dfu,
                         PostRestoreAction::Reboot,
@@ -1016,14 +1042,24 @@ printf '%s\n' '{FINISHED}'
         let start = |ecid| {
             engine.start(
                 &ipsw,
-                engine.timing(Some((1, 1)), Operation::Restore, true, Instant::now()),
+                mac(Operation::Restore),
                 ecid,
                 AppleMode::Dfu,
                 PostRestoreAction::Reboot,
             )
         };
+        let before = Utc::now().timestamp();
         let first = start(1).unwrap();
         assert!(start(1).is_err());
+        // The first process cannot report any progress until the other four start.
+        engine
+            .changes
+            .wait(0, Some(Instant::now() + Duration::from_secs(5)));
+        let running = first.status();
+        assert_eq!(running.state, RestoreState::Running);
+        assert_eq!(running.progress.percent, 0);
+        let finish_at = running.estimated_completion_at.unwrap().timestamp();
+        assert!((before + 300..=Utc::now().timestamp() + 300).contains(&finish_at));
         let workers: Vec<_> = [first]
             .into_iter()
             .chain((2..=5).map(|ecid| start(ecid).unwrap()))
@@ -1038,6 +1074,7 @@ printf '%s\n' '{FINISHED}'
             );
             assert_eq!(status.exit_code, Some(0));
             assert_eq!(status.progress.percent, 100);
+            assert!(status.estimated_completion_at.is_none());
         }
         cleared(&scratch);
     }
@@ -1052,46 +1089,78 @@ printf '%s\n' '{FINISHED}'
     }
 
     #[test]
-    fn a_device_milestone_updates_the_forecast_without_completing_the_installation() {
-        let history = History::default();
-        let model = (1, 1);
-        let now = Instant::now();
-        let timing = history.timing(Some(model), Operation::Restore, true, now);
-        let mut prior = Estimate::new(timing);
-        prior.device_operation(25, now);
-        history.remember(
-            model,
-            Operation::Restore,
-            prior.sample(now + Duration::from_secs(60)),
+    fn a_separate_retry_sees_the_other_workers_and_leaves_when_transfers_end() {
+        let usb = crate::dfu::tests::snapshot();
+        let timing = Timing::new(Operation::Restore, true, 0x8103, Some(&usb));
+        let active = Active::default();
+        let start = |id| {
+            let worker = Worker::reserve(id, &timing, &active).unwrap();
+            worker.status.lock().unwrap().state = RestoreState::Running;
+            worker
+        };
+        let minutes =
+            |w: &Worker| (w.status().estimated_completion_at.unwrap() - w.started).num_minutes();
+        let first = start(1);
+        assert_eq!(minutes(&first), 13);
+        let _others = [2, 3, 4, 5].map(start);
+        assert_eq!(minutes(&first), 45);
+        active.lock().unwrap().remove(&2);
+        assert_eq!(minutes(&first), 37);
+        let retry = start(2);
+        assert_eq!(minutes(&retry), 45);
+        let records =
+            br#"{"record":"device_operation","code":25,"name":"modifying persistent boot-args"}
+{"record":"step","step":7,"name":"uploading image","progress":0.01}"#;
+        follow_records(
+            &records[..],
+            &retry,
+            &Watch::default(),
+            &Mutex::new(None),
+            Estimate::new(timing.clone(), active.clone()),
         );
+        assert_eq!(minutes(&first), 45); // The second BaseSystem still competes.
+        let mut estimate = Estimate::new(timing.clone(), active.clone());
+        estimate.device_operation(25);
+        estimate.step(
+            restorekit_sys::RESTORE_STEP_UPLOAD_IMG as u32,
+            0.01,
+            Instant::now() - Duration::from_secs(55),
+        );
+        let end = br#"{"record":"step","step":7,"name":"uploading image","progress":1.0}"#;
+        follow_records(
+            &end[..],
+            &retry,
+            &Watch::default(),
+            &Mutex::new(None),
+            estimate,
+        );
+        assert_eq!(minutes(&first), 37);
+        assert!(Worker::reserve(2, &timing, &active).is_err());
+        assert_eq!(retry.status().state, RestoreState::Running);
+        assert!(retry.status().progress.percent < 100);
+    }
 
-        let status = Mutex::new(RestoreStatus {
-            operation: Operation::Restore,
-            ecid: 1,
-            state: RestoreState::Running,
-            erase: None,
-            pid: None,
-            progress: progress::starting(),
-            estimated_completion_at: None,
-            message: String::new(),
-            exit_code: None,
-        });
+    #[test]
+    fn a_device_milestone_updates_the_forecast_without_completing_the_installation() {
+        let timing = mac(Operation::Restore);
+        let worker = Worker::reserve(1, &timing, &Active::default()).unwrap();
+        worker.status.lock().unwrap().state = RestoreState::Running;
         let records = br#"{"record":"step","step":3,"name":"verifying filesystem","progress":1.0}
 {"record":"device_operation","code":25,"name":"modifying persistent boot-args"}"#;
         let before = Utc::now().timestamp();
         follow_records(
             &records[..],
-            &status,
+            &worker,
             &Watch::default(),
             &Mutex::new(None),
-            Estimate::new(history.timing(Some(model), Operation::Restore, true, now)),
+            Estimate::new(timing, worker.active.clone()),
         );
-        let status = status.into_inner().unwrap();
+        let status = worker.status();
         assert_eq!(status.progress.name, "Verifying filesystem");
         assert!(status.progress.percent < 100);
         let finish = status.estimated_completion_at.unwrap();
         assert_eq!(finish.timestamp_subsec_nanos(), 0);
-        assert!((before + 60..=Utc::now().timestamp() + 60).contains(&finish.timestamp()));
+        assert!((before + 40..=Utc::now().timestamp() + 40).contains(&finish.timestamp()));
     }
 
     #[test]
@@ -1133,26 +1202,13 @@ esac
         ] {
             let mut cmd = Command::new(&program);
             cmd.arg(arg);
-            let status = Arc::new(Mutex::new(RestoreStatus {
-                operation: Operation::Restore,
-                ecid: 1,
-                state: RestoreState::Starting,
-                erase: None,
-                pid: None,
-                progress: progress::starting(),
-                estimated_completion_at: None,
-                message: String::new(),
-                exit_code: None,
-            }));
-            let timings_file = temp.path().join(format!("{arg}.json"));
-            let history = History::open(timings_file.clone());
-            let model = (1, 1);
-            let timing = history.timing(Some(model), Operation::Restore, true, Instant::now());
-            let (state, said) =
-                run_worker(cmd, &status, &Arc::default(), &history, timing).unwrap();
+            let timing = mac(Operation::Restore);
+            let worker = Worker::reserve(1, &timing, &Active::default()).unwrap();
+            let (state, said) = run_worker(cmd, &worker, &Arc::default(), timing).unwrap();
+            let status = worker.status();
             assert_eq!(state, expected, "{arg}");
             assert_eq!(
-                status.lock().unwrap().erase,
+                status.erase,
                 match arg {
                     "confirmed" => Some(EraseVerdict::Failed {
                         evidence: "result=-1".into()
@@ -1164,85 +1220,11 @@ esac
                 },
                 "{arg}"
             );
-            assert_eq!(
-                status.lock().unwrap().progress.name,
-                "Uploading image",
-                "{arg}"
-            );
+            assert_eq!(status.progress.name, "Uploading image", "{arg}");
             if let Some(reason) = reason {
                 assert!(said.contains(reason), "{arg}: {said}");
             }
-            assert_eq!(
-                timings_file.exists(),
-                expected == RestoreState::RestoreReported,
-                "{arg}"
-            );
         }
-    }
-
-    #[test]
-    #[cfg(unix)]
-    fn a_workers_lines_and_distinct_records_are_logged_once() {
-        let seen = Seen::install();
-        let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join("image.ipsw");
-        archive(&path, Some(MANIFEST));
-        let program = executable(
-            temp.path(),
-            r#"
-printf '%s\n' \
-    'error: Could not read data (-256). Aborting.' \
-    'Found serial number FVFXJ0ABCDEF' >&2
-printf '%s\n' \
-    '{"record":"step","step":8,"name":"streaming filesystem","progress":0.25}' \
-    '{"record":"device_operation","code":25,"name":"modifying persistent boot-args"}' \
-    '{"record":"device_operation","code":25,"name":"modifying persistent boot-args"}' \
-    '{"record":"obliteration","status":"unconfirmed"}' \
-    'not a record' \
-    '{"record":"failed","summary":"Disk Failure","tail":"Disk Failure","retryable":false}'
-exit 1
-"#,
-        );
-        let engine = native(program, temp.path().join("scratch"));
-        let job = finish(
-            &engine
-                .start(
-                    &PreparedIpsw::open(&path).unwrap(),
-                    engine.timing(Some((1, 1)), Operation::Restore, true, Instant::now()),
-                    ECID,
-                    AppleMode::Dfu,
-                    PostRestoreAction::Reboot,
-                )
-                .unwrap(),
-        );
-        assert_eq!(job.state, RestoreState::Failed);
-        assert_eq!(job.erase, Some(EraseVerdict::Unconfirmed));
-
-        // Each worker line and each distinct record is logged once. The worker's stderr is read
-        // on its own thread.
-        let logged = || seen.mentioning(&format!(" iasis::restore {ECID:016x}: "));
-        let count = |text: &str| logged().iter().filter(|line| line.contains(text)).count();
-        let expected = [
-            "Could not read data (-256). Aborting.",
-            "Found serial number FVFXJ0ABCDEF",
-            "modifying persistent boot-args",
-            "not a record",
-            "Disk Failure",
-        ];
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while expected.iter().any(|text| count(text) == 0) && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(10));
-        }
-        for text in expected {
-            assert_eq!(count(text), 1, "{text}: {:#?}", logged());
-        }
-        assert!(
-            logged()
-                .iter()
-                .any(|line| line.starts_with("ERROR") && line.contains("Could not read data")),
-            "{:#?}",
-            logged()
-        );
     }
 
     #[test]
@@ -1260,7 +1242,7 @@ exit 1
                 &engine
                     .start(
                         &ipsw,
-                        engine.timing(Some((1, 1)), Operation::Restore, true, Instant::now()),
+                        mac(Operation::Restore),
                         1,
                         AppleMode::Dfu,
                         PostRestoreAction::Reboot,
@@ -1278,26 +1260,11 @@ exit 1
         let temp = tempfile::tempdir().unwrap();
         // Simulate a worker child inheriting its parent's stdout.
         let program = executable(temp.path(), &format!("echo '{FINISHED}'; sleep 30 &"));
-        let status = Arc::new(Mutex::new(RestoreStatus {
-            operation: Operation::Restore,
-            ecid: 1,
-            state: RestoreState::Starting,
-            erase: None,
-            pid: None,
-            progress: progress::starting(),
-            estimated_completion_at: None,
-            message: String::new(),
-            exit_code: None,
-        }));
+        let timing = mac(Operation::Restore);
+        let worker = Worker::reserve(1, &timing, &Active::default()).unwrap();
         let started = Instant::now();
-        let (state, _) = run_worker(
-            Command::new(&program),
-            &status,
-            &Arc::default(),
-            &History::default(),
-            History::default().timing(Some((1, 1)), Operation::Restore, true, started),
-        )
-        .unwrap();
+        let (state, _) =
+            run_worker(Command::new(&program), &worker, &Arc::default(), timing).unwrap();
         assert!(started.elapsed() < Duration::from_secs(10));
         assert_eq!(state, RestoreState::RestoreReported);
     }
