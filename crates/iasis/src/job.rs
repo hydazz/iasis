@@ -51,6 +51,7 @@ const RESTART: Duration = Duration::from_secs(60);
 pub(crate) struct PortSlot {
     pub command: bool,
     pub run: Option<PortWork>,
+    pub worker: Option<PortJob>,
     restart: Option<Restart>,
     /// A restart may transfer the result to a new attachment generation.
     generation: u32,
@@ -83,7 +84,6 @@ impl PortSlot {
             operation: true,
             generation,
         });
-        self.run.as_ref().expect("a reserved restore").installed();
     }
 
     pub fn signalled(&mut self, ecid: u64, generation: u32, now: Instant) {
@@ -169,7 +169,7 @@ impl PortSlot {
             if returned && !replaced {
                 self.generation = status.generation;
             } else if self.run.as_ref().is_some_and(|run| !run.busy()) {
-                self.run = None;
+                self.clear_run();
             }
             changed = true;
         }
@@ -187,11 +187,16 @@ impl PortSlot {
                         || snapshot.ecid_elsewhere(port, id)
                 })
             {
-                self.run = None;
+                self.clear_run();
                 changed = true;
             }
         }
         changed
+    }
+
+    fn clear_run(&mut self) {
+        self.run = None;
+        self.worker = None;
     }
 
     /// The worker supplies installation progress only. The run owns all other phases,
@@ -350,7 +355,7 @@ pub(crate) fn spawn(host: Host, hub: Arc<Attendance>, target: Target, ask: Ask, 
                 } else {
                     job.run.fail(&error);
                 }
-                job.hub.work.job(port, None);
+                job.hub.work.job(&job.run, None);
             }
         });
     if let Err(error) = spawned {
@@ -405,12 +410,12 @@ impl Job {
                 },
                 job.message,
             );
-            self.hub.work.job(self.port, None);
+            self.hub.work.job(&self.run, None);
             return Ok(());
         }
         if matches!(job.erase, Some(EraseVerdict::Failed { .. })) {
             self.run.installed();
-            self.hub.work.job(self.port, None);
+            self.hub.work.job(&self.run, None);
             return Ok(());
         }
         self.hub.work.restore_reported(
@@ -420,7 +425,8 @@ impl Job {
             self.generation,
             image.after,
         );
-        self.hub.work.job(self.port, None);
+        self.run.installed();
+        self.hub.work.job(&self.run, None);
         drop(image);
         if self.run.busy() {
             self.setup_device(&tracker)?;
@@ -662,7 +668,7 @@ impl Job {
 
     fn report(&self, status: OperationStatus, download: Option<Download>) {
         self.hub.work.job(
-            self.port,
+            &self.run,
             Some(PortJob {
                 generation: self.generation,
                 status,
@@ -769,7 +775,7 @@ impl Job {
                 Some(Observation::Moved { .. } | Observation::Replaced { .. })
             );
             if moved {
-                self.hub.work.job(self.port, None);
+                self.hub.work.job(&self.run, None);
             }
             if job.state.is_terminal() {
                 return job;
