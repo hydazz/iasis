@@ -16,6 +16,7 @@ def write(prefix: str, a: case.Assembly, output: Path) -> Path:
     lay = a.lay
     printing.export(f"{prefix}base", a.base, output)
     printing.export(f"{prefix}button", a.cap, output, rotation=Rot(X=180))
+    printing.export(f"{prefix}led-bracket", a.bracket, output, rotation=Rot(X=90))
     for name, lid in a.lids.items():
         # Keep the rear ports facing the back of the bed with the lid face down.
         printing.export(
@@ -25,7 +26,7 @@ def write(prefix: str, a: case.Assembly, output: Path) -> Path:
             lid.markings,
             rotation=Rot(Y=180),
         )
-    extra: list[Shape] = [a.base, a.cap, *case.feet(lay), *lay.hardware]
+    extra: list[Shape] = [a.base, a.cap, a.bracket, *case.feet(lay), *lay.hardware]
     extra += getattr(lay.board, "fitted", [])
     if lay.battery is not None:
         extra += [lay.battery.pack, lay.battery.lead, lay.battery.plug]

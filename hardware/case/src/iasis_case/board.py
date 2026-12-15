@@ -20,7 +20,7 @@ from OCP.OCP.TDocStd import TDocStd_Document
 from OCP.OCP.TopAbs import TopAbs_SHELL, TopAbs_SOLID
 from OCP.OCP.TopExp import TopExp_Explorer
 from OCP.OCP.TopLoc import TopLoc_Location
-from OCP.OCP.XCAFDoc import XCAFDoc_DocumentTool, XCAFDoc_ShapeTool
+from OCP.OCP.XCAFDoc import XCAFDoc_ColorType, XCAFDoc_DocumentTool, XCAFDoc_ShapeTool
 
 
 @dataclass
@@ -101,10 +101,15 @@ def export_assembly(
         for label in _roots(tool):
             if not any(label.IsEqual(k) for k in known):
                 tool.AddComponent(root, label, location.wrapped)
+    colors = XCAFDoc_DocumentTool.ColorTool_s(doc.Main())
     for shape in extra:
-        label = tool.AddShape(shape.moved(board.origin.inverse()).wrapped, False)
+        # STEP styles belong to the part definition. Place its instance in the assembly.
+        part = shape.moved(board.origin.inverse()).wrapped
+        label = tool.AddShape(part.Located(TopLoc_Location()), False)
         TDataStd_Name.Set_s(label, TCollection_ExtendedString(shape.label))
-        tool.AddComponent(root, label, TopLoc_Location())
+        if shape.color is not None:
+            colors.SetColor(label, shape.color.wrapped, XCAFDoc_ColorType.XCAFDoc_ColorGen)
+        tool.AddComponent(root, label, part.Location())
     tool.UpdateAssemblies()
     Interface_Static.SetIVal_s("write.surfacecurve.mode", 0)  # omit pcurves to halve file size
     writer = STEPCAFControl_Writer()
