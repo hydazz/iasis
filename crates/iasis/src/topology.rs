@@ -179,7 +179,10 @@ impl From<DeviceInfo> for UsbDevice {
     fn from(device: DeviceInfo) -> Self {
         // Windows reports string descriptors with their trailing NULs.
         let text = |text: Option<&str>| text.map(|text| text.trim_end_matches('\0').to_owned());
-        let serial_number = text(device.serial_number());
+        let serial_number = restorekit::device::usb_serial_number(&device).map(|mut serial| {
+            serial.truncate(serial.trim_end_matches('\0').len());
+            serial
+        });
         let product = text(device.product_string());
         Self {
             topology: Topology {
