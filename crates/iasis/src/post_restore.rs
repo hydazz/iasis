@@ -518,10 +518,8 @@ pub(crate) fn with_session(
 // A freshly erased device can time out, then fail SSL as it establishes trust.
 // Allow each failure once, only while opening the session before setup.
 fn pairing_retries(installed: bool) -> BTreeSet<c_int> {
-    const LOCKDOWN_E_SSL_ERROR: c_int = -5;
-    const LOCKDOWN_E_RECEIVE_TIMEOUT: c_int = -7;
     if installed {
-        BTreeSet::from([LOCKDOWN_E_SSL_ERROR, LOCKDOWN_E_RECEIVE_TIMEOUT])
+        BTreeSet::from([sys::LOCKDOWN_E_SSL_ERROR, sys::LOCKDOWN_E_RECEIVE_TIMEOUT])
     } else {
         BTreeSet::new()
     }
@@ -543,7 +541,10 @@ fn pairing_prompt(
             Ok(None)
         }
         restorekit::Error::Lockdown {
-            code: -36 | -38 | sys::LOCKDOWN_E_MC_CHALLENGE_REQUIRED,
+            code:
+                sys::LOCKDOWN_E_PAIRING_PROHIBITED_OVER_THIS_CONNECTION
+                | sys::LOCKDOWN_E_MC_PROTECTED
+                | sys::LOCKDOWN_E_MC_CHALLENGE_REQUIRED,
             ..
         } => anyhow::bail!("The device refused to pair with this computer over USB."),
         other => Err(anyhow::Error::new(other).context("opening a paired session")),
