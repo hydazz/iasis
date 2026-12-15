@@ -56,8 +56,8 @@ pub fn run(client: &mut Client, command: HubCommand) -> Result<()> {
             println!("{}: brightness {percent}%", hub.title);
         }
         HubCommand::Update { file, hub } => {
-            let hub = target::hub(&state, hub.as_deref())?;
-            install(client, hub, file.as_deref())?;
+            let (serial, session) = target::update(&state, hub.as_deref())?;
+            install(client, serial, session, file.as_deref())?;
         }
     }
     Ok(())
@@ -137,7 +137,12 @@ pub fn show(state: &State, hub: &HubView) -> String {
 }
 
 /// Write IasisOS, then wait for the agent to reach the hub's new session.
-fn install(client: &mut Client, hub: &HubView, file: Option<&Path>) -> Result<()> {
+fn install(
+    client: &mut Client,
+    serial: String,
+    session: Option<u32>,
+    file: Option<&Path>,
+) -> Result<()> {
     match file {
         Some(file) => {
             let bytes = std::fs::read(file).with_context(|| file.display().to_string())?;
@@ -155,14 +160,14 @@ fn install(client: &mut Client, hub: &HubView, file: Option<&Path>) -> Result<()
             let bytes = image.metadata()?.len();
             client.upload(
                 &Request::Update {
-                    hub: hub.serial.clone(),
+                    hub: serial.clone(),
                     bytes: Some(bytes),
                 },
                 &mut image,
             )
         }
         None => client.request(&Request::Update {
-            hub: hub.serial.clone(),
+            hub: serial.clone(),
             bytes: None,
         }),
     };
@@ -171,17 +176,16 @@ fn install(client: &mut Client, hub: &HubView, file: Option<&Path>) -> Result<()
     let deadline = Instant::now() + Duration::from_secs(15);
     let mut reply = Some(client.ask(&Request::Watch)?);
     while let Some(Reply::State(state)) = reply {
-        if let Some(view) = state.hubs.iter().find(|view| {
-            view.serial == hub.serial && !view.ports.is_empty() && view.session != hub.session
-        }) {
+        if let Some(view) = state
+            .hubs
+            .iter()
+            .find(|view| view.serial == serial && !view.ports.is_empty() && view.session != session)
+        {
             println!("{}: IasisOS {} is running", view.title, view.firmware);
             return Ok(());
         }
         reply = client.receive_by(deadline)?;
     }
-    println!(
-        "IasisOS is written. The agent hasn't reconnected to {} yet.",
-        hub.title
-    );
+    println!("IasisOS is written. The agent hasn't reconnected to {serial} yet.");
     Ok(())
 }

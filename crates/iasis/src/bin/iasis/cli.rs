@@ -269,7 +269,7 @@ pub enum HubCommand {
     },
     /// Install the bundled IasisOS or a UF2 file. The ports lose power briefly
     Update {
-        /// Hub name or serial number (optional with one hub)
+        /// Name or serial (optional for one running hub, serial required in boot ROM)
         hub: Option<String>,
         /// A UF2 file (default: the IasisOS bundled with this version)
         #[arg(long, value_name = "PATH")]
