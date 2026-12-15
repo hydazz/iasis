@@ -3,9 +3,9 @@
 
 use chrono::{DateTime, Utc};
 use iasis_api::{
-    Confirmed, DeviceKind, DeviceMode, EraseVerdict, HubView, Image, JobKind, JobRecord, Offer,
+    Confirmed, DeviceKind, DeviceMode, EraseVerdict, HubView, Image, JobKind, JobRecord,
     OperationRun, OperationStep, Outcome, PairingPrompt, Planned, Port, PortPower, PortStatus,
-    PortView, PowerAgreement, Prerequisite, Progress, Release, Request, RestoreOptions, Selection,
+    PortView, PowerAgreement, Prerequisite, Progress, Request, RestoreOptions, Selection,
     SetupAction, SetupChoices, SharingPort, Shortage, State, StepKind, StepState, Target, UsbLink,
 };
 
@@ -385,13 +385,13 @@ impl Download {
     }
 }
 
-/// What a selection allows. Every selected device must allow an action.
+/// What a selection allows. Restore can plan a subset and explain the rest.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DeviceActions {
     pub dfu: Option<Request>,
     pub restart: Option<Request>,
     pub advance_setup: Option<Request>,
-    /// Also covers revive.
+    pub revive: Option<Vec<Selection>>,
     pub restore: Option<Vec<Selection>>,
 }
 
@@ -403,8 +403,11 @@ impl DeviceActions {
             return actions;
         }
         if let Some(hubs) = selections(&devices) {
-            if devices.iter().all(|device| device.port.restore) {
+            if devices.iter().any(|device| device.port.restore) {
                 actions.restore = Some(hubs.clone());
+            }
+            if devices.iter().all(|device| device.port.restore) {
+                actions.revive = Some(hubs.clone());
             }
             if devices.iter().all(|device| device.port.reboot) {
                 actions.restart = Some(Request::Reboot { hubs });
@@ -479,8 +482,7 @@ pub struct RestoreConfirmation {
 }
 
 impl RestoreConfirmation {
-    /// Names the release each device was offered, so the agent installs what the choice
-    /// described.
+    /// Pin each known build so a catalog refresh cannot change the selection.
     pub fn request(&self, latest: bool) -> Request {
         Request::Restore {
             devices: self
@@ -491,7 +493,7 @@ impl RestoreConfirmation {
                     build: planned
                         .offer
                         .as_ref()
-                        .and_then(|offer| chosen(offer, latest))
+                        .and_then(|offer| offer.chosen(latest))
                         .map(|release| release.build.clone()),
                 })
                 .collect(),
@@ -542,15 +544,6 @@ impl RestoreConfirmation {
                 latest: false,
             },
         ]
-    }
-}
-
-/// The release a device gets: the stored one, unless `latest` asks for a newer one or none
-/// is stored.
-fn chosen(offer: &Offer, latest: bool) -> Option<&Release> {
-    match &offer.held {
-        Some(held) if !(latest && offer.newer) => Some(held),
-        _ => offer.latest.as_ref(),
     }
 }
 
@@ -948,6 +941,7 @@ mod tests {
 
     use super::*;
     use crate::fixtures;
+    use iasis_api::{Offer, Release};
 
     fn actions(devices: &[Device]) -> DeviceActions {
         DeviceActions::new(devices)
@@ -1320,7 +1314,10 @@ mod tests {
                 },
             ])
         );
-        assert!(actions(&on(&state, &[3, 4])).restore.is_none());
+        let mixed = actions(&on(&state, &[3, 4]));
+        assert!(mixed.restore.is_some() && mixed.revive.is_none());
+        let ready = actions(&on(&state, &[2, 4]));
+        assert_eq!(ready.restore, ready.revive);
         state.hubs[1].session = None;
         assert!(actions(&on(&state, &[2, 4])).restore.is_none());
     }
@@ -1366,7 +1363,10 @@ mod tests {
         partial
             .skipped
             .push("Skipped port 5. The device disconnected.".into());
-        assert!(partial.message().contains("Skipped port 5."));
+        assert_eq!(
+            partial.message(),
+            "This erases all data and can't be undone.\n\nSkipped port 5. The device disconnected."
+        );
         assert_eq!(partial.request(false), confirm(&plan).request(false));
         let latest_flags = |planned: &[Planned]| -> Vec<bool> {
             confirm(planned)
@@ -1379,6 +1379,10 @@ mod tests {
 
         plan[0].offer = Some(offer(&older));
         assert_eq!(latest_flags(&plan), [true, false]);
+        assert_eq!(
+            confirm(&plan).message(),
+            "This erases all data and can't be undone."
+        );
         let builds = |latest| -> Vec<Option<String>> {
             let Request::Restore { devices, .. } = confirm(&plan).request(latest) else {
                 panic!("expected a restore");
@@ -1429,6 +1433,7 @@ mod tests {
             }
         );
         assert_eq!(one.title(), "Restore “MacBook Air” to factory settings?");
+        assert_eq!(one.message(), "This erases all data and can't be undone.");
         assert_eq!(
             confirm(&plan).title(),
             "Restore 2 devices to factory settings?"
@@ -1444,7 +1449,7 @@ mod tests {
             target(2, 2, 0x0010_0000_a515_0007),
             target(4, 4, 0x0002_0000_a515_0009),
         );
-        assert!(all.dfu.is_none() && all.restart.is_none() && all.restore.is_none());
+        assert!(all.dfu.is_none() && all.restart.is_none() && all.revive.is_none());
         let selection = |targets: Vec<Target>| {
             vec![Selection {
                 hub: hub.into(),
@@ -1488,7 +1493,8 @@ mod tests {
         };
         let offered = actions(&chosen(&state));
         assert!(offered.restart.is_some());
-        assert!(offered.restore.is_none() && offered.advance_setup.is_none());
+        assert_eq!(offered.restore.unwrap()[0].targets.len(), 2);
+        assert!(offered.revive.is_none() && offered.advance_setup.is_none());
         assert_eq!(
             offered.dfu,
             Some(Request::Dfu {

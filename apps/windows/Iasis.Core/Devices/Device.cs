@@ -202,13 +202,13 @@ public static class StateDevices
     }
 }
 
-/// The requests a selection supports. Each needs every selected device.
+/// The requests a selection supports. Restore can plan a subset and explain the rest.
 public sealed class DeviceActions
 {
     public DfuRequest? Dfu { get; }
     public RebootRequest? Restart { get; }
     public AdvanceSetupRequest? AdvanceSetup { get; }
-    /// Covers both restore and revive.
+    public List<Selection>? Revive { get; }
     public List<Selection>? Restore { get; }
 
     public DeviceActions() { }
@@ -222,9 +222,13 @@ public sealed class DeviceActions
         }
         if (devices.Selections() is { } hubs)
         {
-            if (devices.All(device => device.Port.Restore))
+            if (devices.Any(device => device.Port.Restore))
             {
                 Restore = hubs;
+            }
+            if (devices.All(device => device.Port.Restore))
+            {
+                Revive = hubs;
             }
             if (devices.All(device => device.Port.Reboot))
             {
@@ -249,7 +253,7 @@ public sealed record RestoreChoice(string Title, bool Latest);
 
 public sealed record RestoreConfirmation(List<Planned> Planned, List<string> Skipped)
 {
-    /// Each device with the release the choice gives it, so the agent installs what was offered.
+    /// Pin each known build so a catalog refresh cannot change the selection.
     public List<Confirmed> Devices(bool latest) =>
         Planned.Select(planned => new Confirmed(planned.Ecid, planned.Offer?.Chosen(latest)?.Build)).ToList();
 

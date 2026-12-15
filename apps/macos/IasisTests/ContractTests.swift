@@ -83,6 +83,7 @@ struct ContractTests {
         case let .state(state): try written(["state": state])
         case let .catalog(models): try written(["catalog": models])
         case let .releases(releases): try written(["releases": releases])
+        case let .submission(result): try written(["submission": result])
         case let .jobs(ids): try written(["jobs": ids])
         case let .plan(planned): try written(["plan": planned])
         case let .supervision(identity): try written(["supervision": identity])

@@ -17,7 +17,7 @@ use anyhow::{Context, Result, bail, ensure};
 use base64::Engine;
 use iasis_api::{
     Diagnostics, HubView, JobRecord, Operation, Planned, Reply, Request, RestoreOptions,
-    RestorePlan, Selection, SetupOptions, State, Target,
+    RestorePlan, Selection, SetupOptions, State, Submission, Target,
 };
 use iasis_protocol::{CommandResult, Port, PortAction, RestoreSelection};
 use nusb::DeviceInfo;
@@ -442,7 +442,7 @@ fn identification_results(
             Err(error) => format!("{error:#}"),
         };
         let place = if several_hubs {
-            format!("{} port {}", hub_name(hub), port.number())
+            format!("{} ({hub}) port {}", hub_name(hub), port.number())
         } else {
             format!("port {}", port.number())
         };
@@ -464,24 +464,12 @@ fn device_ecid(
     crate::identity::observe(snapshot, port).identity(known)
 }
 
-fn confirmed_ports<T>(
-    confirmed: &[u64],
-    ports: Vec<(u64, T)>,
-    updating: &FirmwareUpdates,
-) -> Result<Vec<(u64, T)>> {
-    let duplicates = duplicate_ecids(ports.iter().map(|(ecid, _)| *ecid));
-    let found: Vec<_> = ports
-        .into_iter()
-        .filter(|(ecid, _)| !duplicates.contains(ecid) && confirmed.contains(ecid))
-        .collect();
-    if found.is_empty()
-        && let Some((&serial, _)) = updating
-            .iter()
-            .find(|(_, ecids)| ecids.iter().any(|ecid| confirmed.contains(ecid)))
-    {
-        available(updating, serial)?;
+fn unavailable_device(ecid: u64, updating: &FirmwareUpdates) -> &'static str {
+    if updating.values().any(|devices| devices.contains(&ecid)) {
+        "The hub is updating IasisOS."
+    } else {
+        "The device is no longer available."
     }
-    Ok(found)
 }
 
 fn submit_confirmed(
@@ -494,39 +482,77 @@ fn submit_confirmed(
         ),
     >,
     updating: &FirmwareUpdates,
-    mut start: impl FnMut(Arc<Attendance>, Target) -> Result<Vec<u64>>,
-) -> Result<Vec<u64>> {
+    mut start: impl FnMut(Arc<Attendance>, Target) -> Result<u64>,
+) -> Result<Submission> {
+    ensure!(!ecids.is_empty(), "No devices selected");
+    ensure!(
+        duplicate_ecids(ecids.iter().copied()).is_empty(),
+        "The same ECID was confirmed twice"
+    );
     let mut ports = Vec::new();
     for (hub, status, snapshot) in samples {
-        for port in Port::ALL {
-            if let Some(ecid) = device_ecid(&snapshot, port, None) {
+        // Count each connector once, even when a Mac is visible both directly and
+        // through Debug USB. The settled identity alone hides ambiguous ECIDs.
+        for slot in &snapshot.ports {
+            let port = slot.port;
+            for &ecid in ecids {
+                if !slot.devices.iter().any(|device| {
+                    device.apple.as_ref().and_then(|apple| apple.target_ecid()) == Some(ecid)
+                }) {
+                    continue;
+                }
                 let target = Target {
                     port,
                     generation: status.ports[port.index()].generation,
                     ecid: Some(ecid),
                 };
-                ports.push((ecid, (hub.clone(), target, snapshot.restore_issue(port))));
+                let issue = if device_ecid(&snapshot, port, None) == Some(ecid) {
+                    crate::dfu::assess(hub.work.hub, port, &status, &snapshot, None)
+                        .ready_to_confirm(
+                            &status.ports[port.index()],
+                            crate::native::mux::missing_for,
+                        )
+                        .err()
+                } else {
+                    Some("The device can't be identified on this port.".to_owned())
+                };
+                ports.push((ecid, hub.clone(), target, issue));
             }
         }
     }
-    let mut submitted = Vec::new();
-    let mut refused = Vec::new();
-    for (_, (hub, target, issue)) in confirmed_ports(ecids, ports, updating)? {
+    let duplicates = duplicate_ecids(ports.iter().map(|(id, ..)| *id));
+    let mut jobs = BTreeMap::new();
+    let mut skipped = BTreeMap::new();
+    for (ecid, hub, target, issue) in ports {
+        let key = format!("{ecid:016x}");
+        if duplicates.contains(&ecid) {
+            skipped.insert(key, "The same ECID appeared on multiple ports.".into());
+            continue;
+        }
         if let Some(reason) = issue {
-            refused.push(format!("Port {}: {reason}", target.port.number()));
+            skipped.insert(key, reason);
             continue;
         }
         match start(hub, target) {
-            Ok(ids) => submitted.extend(ids),
-            Err(error) => refused.push(format!("Port {}: {error:#}", target.port.number())),
+            Ok(id) => {
+                jobs.insert(key, id);
+            }
+            Err(error) => {
+                skipped.insert(key, format!("{error:#}"));
+            }
         }
     }
-    if !refused.is_empty() {
-        let message = refused.join("\n");
-        ensure!(!submitted.is_empty(), "{message}");
-        log::info!("{message}");
+    for &ecid in ecids {
+        let key = format!("{ecid:016x}");
+        if !jobs.contains_key(&key) && !skipped.contains_key(&key) {
+            skipped.insert(key, unavailable_device(ecid, updating).into());
+        }
     }
-    Ok(submitted)
+    let submission = Submission { jobs, skipped };
+    if !submission.skipped.is_empty() {
+        log::info!("{}", submission.warnings());
+    }
+    Ok(submission)
 }
 
 fn missing_identities(
@@ -1070,7 +1096,14 @@ impl Agent {
                     target.ecid.is_none_or(|expected| expected == ecid),
                     "The selected device moved"
                 );
-                if crate::identity::confirmation_ecid(&snapshot, target.port) == Some(ecid) {
+                if crate::identity::confirmation_ecid(&snapshot, target.port) == Some(ecid)
+                    && crate::dfu::assess(hub.work.hub, target.port, &status, &snapshot, None)
+                        .ready_to_confirm(
+                            &status.ports[target.port.index()],
+                            crate::native::mux::missing_for,
+                        )
+                        .map_err(anyhow::Error::msg)?
+                {
                     return Ok(ecid);
                 }
                 target.ecid = Some(ecid);
@@ -1178,8 +1211,8 @@ impl Agent {
         )
     }
 
-    /// Restore each confirmed device with the release its confirmation showed.
-    fn restore(&self, confirmed: &[(u64, Choice)], after: job::AfterErase) -> Result<Vec<u64>> {
+    /// Restore each confirmed device with its selected build when known.
+    fn restore(&self, confirmed: &[(u64, Choice)], after: job::AfterErase) -> Result<Submission> {
         let store = self.store()?;
         let hubs: Vec<_> = self.hubs.lock().unwrap().values().cloned().collect();
         // An identity probe can interrupt a native worker. Hold the reservation lock until
@@ -1208,7 +1241,10 @@ impl Agent {
                 release: release.clone(),
                 after: after.clone(),
             };
-            self.start_jobs(store, &updating, &[(hub, vec![target])], &ask)
+            self.start_jobs(store, &updating, &[(hub, vec![target])], &ask)?
+                .into_iter()
+                .next()
+                .context("No job was admitted")
         })
     }
 
@@ -1365,7 +1401,10 @@ impl Agent {
                     })
                     .collect::<Result<Vec<_>>>();
                 let after = self.restore_settings.after_erase(&options);
-                return job_reply(confirmed.and_then(|confirmed| self.restore(&confirmed, after?)));
+                return match confirmed.and_then(|confirmed| self.restore(&confirmed, after?)) {
+                    Ok(submission) => Reply::Submission(submission),
+                    Err(error) => Reply::Error(format!("{error:#}")),
+                };
             }
             Request::Revive { hubs, latest } => return job_reply(self.revive(&hubs, latest)),
             Request::Dfu { hubs } => self.signal(&hubs, PortAction::Dfu),
@@ -1492,6 +1531,7 @@ impl Agent {
             let mut seen = link.changes().count();
             let mut last_request = None;
             let mut last_confirmed = None;
+            let mut skipped = Vec::new();
             loop {
                 ensure!(link.alive(), link.failure());
                 let status = link.status().context("Waiting for the hub's status")?;
@@ -1507,16 +1547,25 @@ impl Agent {
                             let confirmed: Vec<_> = selection
                                 .ecids
                                 .iter()
+                                .filter(|&&ecid| ecid != 0)
                                 .map(|ecid| (*ecid, HOLD_RELEASE))
                                 .collect();
                             self.restore(&confirmed, after)
                         });
+                    let mut notices = if last_request == Some(selection.request) {
+                        std::mem::take(&mut skipped)
+                    } else {
+                        Vec::new()
+                    };
                     match result {
-                        Ok(ids) if ids.is_empty() => {
-                            *hub.notice.lock().unwrap() = Some("Nothing to restore".into())
+                        Ok(submission) if !submission.skipped.is_empty() => {
+                            notices.push(submission.warnings());
                         }
-                        Err(error) => *hub.notice.lock().unwrap() = Some(format!("{error:#}")),
+                        Err(error) => notices.push(format!("{error:#}")),
                         _ => {}
+                    }
+                    if !notices.is_empty() {
+                        *hub.notice.lock().unwrap() = Some(notices.join("\n"));
                     }
                     self.changes.changed();
                 }
@@ -1526,6 +1575,7 @@ impl Agent {
                     && Some(event.id) != last_request
                 {
                     last_request = Some(event.id);
+                    skipped.clear();
                     let targets = Port::ALL
                         .into_iter()
                         .filter(|p| event.ports & (1 << p.index()) != 0)
@@ -1547,9 +1597,9 @@ impl Agent {
                     };
                     match self.identify_selection(&[selection]) {
                         Ok(found) => {
-                            if !found.skipped.is_empty() {
-                                *hub.notice.lock().unwrap() = Some(found.skipped.join("\n"));
-                            }
+                            skipped = found.skipped;
+                            *hub.notice.lock().unwrap() =
+                                (!skipped.is_empty()).then(|| skipped.join("\n"));
                             for (_, port, ecid) in found.devices {
                                 identified.ecids[port.index()] = ecid;
                             }
@@ -2429,9 +2479,9 @@ mod tests {
         assert_eq!(
             found.skipped,
             [
-                "Skipped Bench A port 2. Disconnected.",
-                "Skipped Bench A port 3. The same ECID appeared on multiple ports.",
-                "Skipped Bench B port 1. The same ECID appeared on multiple ports.",
+                "Skipped Bench A (A) port 2. Disconnected.",
+                "Skipped Bench A (A) port 3. The same ECID appeared on multiple ports.",
+                "Skipped Bench B (B) port 1. The same ECID appeared on multiple ports.",
             ]
         );
         let error = identification_results(
@@ -2442,6 +2492,52 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(error.contains("Skipped port 1.") && error.contains("Skipped port 2."));
+    }
+
+    #[test]
+    fn a_known_serial_does_not_override_a_missing_restore_prerequisite() {
+        use crate::dfu::tests::{apple, snapshot, status};
+        use iasis_protocol::{AppleMode, PortState};
+        let mut status = status();
+        status.ports[1] = status.ports[0];
+        status.ports[1].state = PortState::Ready;
+        let mut usb = snapshot();
+        let devices = [
+            apple(AppleMode::Dfu, 0x1227, Some(1)),
+            apple(AppleMode::Booted, 0x12ab, Some(2)),
+        ];
+        let mut results = Vec::new();
+        for (slot, mut device) in usb.ports.iter_mut().zip(devices) {
+            device.topology = slot.usb2.clone();
+            slot.devices.push(device);
+        }
+        for port in &Port::ALL[..2] {
+            let ecid = crate::identity::confirmation_ecid(&usb, *port).unwrap();
+            let ready = crate::dfu::assess(8, *port, &status, &usb, None).ready_to_confirm(
+                &status.ports[port.index()],
+                |mode| {
+                    (mode == AppleMode::Booted).then(|| iasis_api::Prerequisite {
+                        id: "apple_devices".into(),
+                        name: "Apple Devices".into(),
+                        reason: "Install Apple Devices.".into(),
+                        url: None,
+                    })
+                },
+            );
+            results.push((
+                "A",
+                *port,
+                ready
+                    .map(|ready| {
+                        assert!(ready);
+                        ecid
+                    })
+                    .map_err(anyhow::Error::msg),
+            ));
+        }
+        let plan = identification_results(results, &Models::default(), |_| unreachable!()).unwrap();
+        assert_eq!(plan.devices, [("A".to_owned(), Port::ALL[0], 1)]);
+        assert_eq!(plan.skipped, ["Skipped port 2. Install Apple Devices."]);
     }
 
     #[test]
@@ -2479,11 +2575,38 @@ mod tests {
         let submit = |ids: &[u64]| {
             submit_confirmed(ids, sample(), &FirmwareUpdates::default(), |_, target| {
                 assert_eq!(target.port, Port::ALL[1]);
-                Ok(vec![target.ecid.unwrap()])
+                Ok(target.ecid.unwrap())
             })
         };
-        assert_eq!(submit(&[1, 2]).unwrap(), [2]);
-        assert!(submit(&[1]).unwrap_err().to_string().contains("T2"));
+        let result = submit(&[1, 2]).unwrap();
+        assert_eq!(result.jobs, [("0000000000000002".into(), 2)].into());
+        assert!(result.skipped["0000000000000001"].contains("T2"));
+        assert!(submit(&[1]).unwrap().jobs.is_empty());
+        assert!(submit(&[2, 2]).is_err());
+    }
+
+    #[test]
+    fn direct_and_debug_usb_paths_on_one_connector_start_one_job() {
+        let hub = Arc::new(Attendance::new(1, Arc::default()));
+        let sample = (
+            hub,
+            crate::dfu::tests::status(),
+            crate::dfu::tests::dual_path_restore(),
+        );
+        let mut started = Vec::new();
+        let result = submit_confirmed(
+            &[0x1234],
+            std::iter::once(sample),
+            &FirmwareUpdates::default(),
+            |_, target| {
+                started.push(target.port);
+                Ok(7)
+            },
+        )
+        .unwrap();
+        assert_eq!(started, [Port::ALL[0]]);
+        assert_eq!(result.jobs, [("0000000000001234".into(), 7)].into());
+        assert!(result.skipped.is_empty());
     }
 
     #[test]
@@ -2525,14 +2648,26 @@ mod tests {
                     ensure!(Some(ecid) != busy, "device busy");
                     assert_eq!(target.generation, 10 + u32::from(target.port.number()));
                     started.push((ecid, hub.work.hub * 5 + u64::from(target.port.number())));
-                    Ok(vec![ecid])
+                    Ok(ecid)
                 },
             )
             .unwrap();
-            assert_eq!(
-                jobs,
-                started.iter().map(|(ecid, _)| *ecid).collect::<Vec<_>>()
-            );
+            assert_eq!(jobs.jobs.len() + jobs.skipped.len(), confirmed.len());
+            for id in confirmed {
+                let key = format!("{id:016x}");
+                if started.iter().any(|(ecid, _)| *ecid == id) {
+                    assert_eq!(jobs.jobs[&key], id);
+                } else {
+                    let reason = &jobs.skipped[&key];
+                    if busy == Some(id) {
+                        assert!(reason.contains("busy"));
+                    } else if ids.contains(&id) {
+                        assert!(reason.contains("multiple ports"));
+                    } else {
+                        assert!(reason.contains("no longer available"));
+                    }
+                }
+            }
             started
         };
         assert_eq!(
@@ -2550,6 +2685,7 @@ mod tests {
             [(2, 1), (1, 2), (3, 3), (4, 4), (5, 5)]
         );
         assert_eq!(present(&[1, 1, 3, 4, 5]), [(3, 3), (4, 4), (5, 5)]);
+        assert_eq!(present(&[1, 1, 3, 4, 5, 1]), [(3, 3), (4, 4), (5, 5)]);
         assert!(present(&[]).is_empty());
     }
 
@@ -2610,14 +2746,12 @@ mod tests {
         let sample = (status, snapshot);
         begin_update(&mut updating, 3, Some(&hub), Some(sample)).unwrap();
         assert!(available(&updating, 3).is_err());
-        let confirm =
-            |ecids: &[u64], present: Vec<(u64, u64)>| confirmed_ports(ecids, present, &updating);
-        assert!(confirm(&[42], vec![]).is_err());
-        assert!(confirm(&[43], vec![]).unwrap().is_empty());
-        assert!(confirm(&[44], vec![]).is_err());
-        assert!(confirm(&[45], vec![]).unwrap().is_empty());
-        assert_eq!(confirm(&[42, 43], vec![(43, 4)]).unwrap(), [(43, 4)]);
-        assert_eq!(confirm(&[42], vec![(42, 4)]).unwrap(), [(42, 4)]);
+        for id in [42, 44] {
+            assert!(unavailable_device(id, &updating).contains("updating"));
+        }
+        for id in [43, 45] {
+            assert!(unavailable_device(id, &updating).contains("no longer available"));
+        }
         assert!(begin_update(&mut updating, 3, Some(&hub), None).is_err());
         assert!(available(&updating, 4).is_ok());
         updating.remove(&3);
