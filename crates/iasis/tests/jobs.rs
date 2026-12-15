@@ -11,7 +11,7 @@ use std::{
 
 use iasis_api::{JobRecord, Outcome, Reply, Request, State, StepState};
 
-fn watch(id: u64, json: bool, frames: &[&State]) -> Output {
+fn watch(id: u64, json: bool, frames: &[&[u8]]) -> Output {
     let home = tempfile::tempdir().unwrap();
     let listener = UnixListener::bind(home.path().join("agent.sock")).unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -50,8 +50,7 @@ fn watch(id: u64, json: bool, frames: &[&State]) -> Output {
             serde_json::from_str(&line).unwrap(),
             Request::Watch
         ));
-        let state = Reply::State(Box::new((*frame).clone()));
-        writeln!(stream, "{}", serde_json::to_string(&state).unwrap()).unwrap();
+        stream.write_all(frame).unwrap();
         if index + 1 == frames.len() {
             assert_eq!(
                 input.read_line(&mut line).unwrap(),
@@ -61,6 +60,30 @@ fn watch(id: u64, json: bool, frames: &[&State]) -> Output {
         }
     }
     child.wait_with_output().unwrap()
+}
+
+fn frame(state: &State) -> Vec<u8> {
+    let mut bytes = serde_json::to_vec(&Reply::State(Box::new(state.clone()))).unwrap();
+    bytes.push(b'\n');
+    bytes
+}
+
+#[test]
+fn only_an_incomplete_reply_is_retried() {
+    let state: State = serde_json::from_str(include_str!("../../api/fixtures/state.json")).unwrap();
+    let id = state
+        .jobs
+        .iter()
+        .find(|job| job.run.succeeded())
+        .unwrap()
+        .id;
+    for json in [false, true] {
+        let reply = frame(&state);
+        assert!(watch(id, json, &[&reply[..180], &reply]).status.success());
+        let malformed = watch(id, json, &[b"{\n"]);
+        assert!(!malformed.status.success());
+        assert!(String::from_utf8_lossy(&malformed.stderr).contains("reading the agent's reply"));
+    }
 }
 
 #[test]
@@ -79,7 +102,7 @@ fn a_watch_reconnects_to_the_same_interrupted_job_without_repeating_the_operatio
     job.finished_at = Some(job.started_at);
     job.outcome = Some(Outcome::Unconfirmed);
     for json in [false, true] {
-        let result = watch(id, json, &[&active, &state]);
+        let result = watch(id, json, &[&frame(&active), &frame(&state)]);
         assert_eq!(result.status.code(), Some(1), "{result:?}");
         let output = String::from_utf8(result.stdout).unwrap();
         if json {
@@ -97,7 +120,7 @@ fn following_a_finished_job_exits_on_the_last_frame() {
     let state: State = serde_json::from_str(include_str!("../../api/fixtures/state.json")).unwrap();
     let done = state.jobs.iter().find(|job| job.run.succeeded()).unwrap();
     for json in [false, true] {
-        let result = watch(done.id, json, &[&state]);
+        let result = watch(done.id, json, &[&frame(&state)]);
         assert!(result.status.success(), "{result:?}");
         if json {
             let jobs: Vec<JobRecord> = serde_json::from_slice(&result.stdout).unwrap();
