@@ -49,6 +49,7 @@ def main() -> None:
     display_lid = Compound([hub.part, *case.display_pins(lay)])
     shapes: dict[str, Shape] = {
         "button": a.cap,
+        "led-bracket": a.bracket,
         "hub": Compound([a.base, display_lid]),
         "glass": lay.display.glass,
         "picture": lay.display.active,
@@ -67,7 +68,7 @@ def main() -> None:
     status, *ports = (light(lay.board.box(ref)) for ref in case.LIGHTS)
     write_ply("status-light", [status])
     write_ply("port-lights", ports)
-    write_ply("edges", *edges(a.base, plain.part, a.cap))
+    write_ply("edges", *edges(a.base, plain.part, a.cap, a.bracket))
 
 
 if __name__ == "__main__":

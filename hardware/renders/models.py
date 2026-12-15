@@ -159,6 +159,7 @@ def refresh_meshes():
         "Web enclosure": enclosure(),
         "Web lettering": stl("hub-lettering"),
         "Web button": stl("button"),
+        "Web LED bracket": stl("led-bracket"),
         "Web glass": glass(width, height),
         "Web connectors": connectors(),
         "Web mainboard": board,
