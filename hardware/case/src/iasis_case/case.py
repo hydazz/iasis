@@ -1,4 +1,4 @@
-"""Build the base, lids and button from the KiCad board outline and component positions.
+"""Build the enclosure from the KiCad board outline and component positions.
 
 The lid forms the outer walls. Screws pass through the base and board into brass inserts in
 the lid's posts. Dimensions are in mm in the board coordinate system."""
@@ -15,6 +15,7 @@ from build123d import (
     BoundBox,
     Box,
     Circle,
+    Color,
     Compound,
     Cone,
     Cylinder,
@@ -23,6 +24,7 @@ from build123d import (
     GeomType,
     Part,
     Plane,
+    Polygon,
     Pos,
     Rectangle,
     RectangleRounded,
@@ -114,6 +116,8 @@ MATED_SHOULDER = {
 
 LIGHTS = ("D1170", "D1171", "D1172", "D1173", "D1174", "D1175")  # status, targets
 LIGHT_PACKAGE = (4.1, 1.7, 2.1)  # OPSCO SK6812SIDE-A-012 B/2, maximum
+BRACKET_GAP = 0.05  # captive between wall and posts, and between PCB and roof
+TAB_GAP = 0.15  # each side between the front posts
 BUTTON = "SW1171"
 CAP_D, CAP_FLANGE_D = 10.0, 15.0
 CAP_LIFT, CAP_PROUD = 0.2, 0.2  # the flange meets the lid after CAP_LIFT
@@ -268,6 +272,10 @@ class Layout:
     def top_out(self) -> float:
         return self.top_inside + TOP
 
+    @property
+    def post_height(self) -> float:
+        return self.top_inside - self.seat + 0.1  # overlap the roof
+
     @cached_property
     def top_inside(self) -> float:
         """Both lids clear the screen and the tallest component."""
@@ -353,6 +361,7 @@ class Assembly:
     base: Part
     lids: dict[str, Lid]
     cap: Part
+    bracket: Part
 
 
 def layout(board: Board, ports: dict[str, tuple[str, str]] = PORTS) -> Layout:
@@ -511,7 +520,7 @@ def _shell(lay: Layout) -> Part:
 def _posts(lay: Layout) -> Part:
     top_in = lay.top_inside
     outside = extrude(Pos(0, 0, lay.seat) * _outline(lay), amount=top_in - lay.seat + 1)
-    post = Cone(POST_TIP_D / 2, POST_D / 2, top_in - lay.seat + 0.1, align=BASE)
+    post = Cone(POST_TIP_D / 2, POST_D / 2, lay.post_height, align=BASE)
     post -= Cylinder(INSERT_HOLE_D / 2, INSERT_HOLE_DEPTH, align=BASE)
     return cast(Part, Compound([Pos(f.x, f.y, lay.seat) * post for f in lay.fasteners]) & outside)
 
@@ -563,6 +572,62 @@ def cap(lay: Layout) -> Part:
     )
     body.label = "button"
     return cast(Part, body)
+
+
+def led_bracket(lay: Layout) -> Part:
+    """Six open-bottom cups joined above the USB sockets. Print front face down."""
+    # Y from the inside front wall, Z from the populated face of the board.
+    wall = lay.cavity.bounding_box().min.Y
+    front = BRACKET_GAP
+    top = lay.top_inside - lay.seat - BRACKET_GAP
+    xs = {ref: lay.board.box(ref).center().X for ref in LIGHTS}
+
+    def block(x0: float, x1: float, y0: float, y1: float, z0: float, z1: float) -> Part:
+        return Pos((x0 + x1) / 2, (y0 + y1) / 2, z0) * Box(x1 - x0, y1 - y0, z1 - z0, align=BASE)
+
+    rail = block(min(xs.values()), max(xs.values()), front, 2.85, 3.65, 5.65)
+    # Bridge above the capacitor, then close the relief at 45 degrees.
+    relief = extrude(
+        Polygon(
+            (-2.7, 2.65),
+            (2.7, 2.65),
+            (2.7, 2.85),
+            (1.6, 3.95),
+            (-1.6, 3.95),
+            (-2.7, 2.85),
+            align=None,
+        ),
+        amount=0.85,
+    )
+    for ref, x in xs.items():
+        # The five port LEDs have a socket on the right. The status LED sits beside R1171.
+        right = 4.1 if ref == "D1170" else 4.05
+        cup = block(-4.1, right, front, 3.85, front, 5.65)
+        cup -= block(-2.7, 2.7, 0, 2.65, 0, 2.8)
+        cup -= relief
+        if ref == "D1170":
+            cup -= block(-5, -2.4, 2.85, 4, 0, 0.85)
+        rail += Pos(x) * cup
+
+    # Size the shoulders and tabs at the widest point of the tapered posts they reach.
+    radius = (POST_TIP_D + (POST_D - POST_TIP_D) * top / lay.post_height) / 2
+    tab = radius + TAB_GAP
+    posts = [f for f in lay.fasteners if f.y < 0 and (lay.divider_x is None or f.x > lay.divider_x)]
+    for post, side in zip(sorted(posts, key=lambda f: f.x), (-1, 1), strict=True):
+        y = post.y - wall
+        end = block(-tab - 2.75, 0.6, front, y - radius - BRACKET_GAP, 4, top)
+        end += block(-tab - 2.75, -tab, front, y + 1.05, 4, top)
+        rail += Pos(post.x) * (end if side == 1 else end.mirror(Plane.YZ))
+
+    # Trim the end cups to the corner radii throughout the bracket's lateral travel.
+    rail = Pos(0, wall, lay.seat) * rail
+    inside = Face(lay.cavity.outer_wire().offset_2d(-BRACKET_GAP))
+    clearance = extrude(inside, amount=lay.top_inside, dir=Z_UP)
+    for dx in (-TAB_GAP, TAB_GAP):
+        rail &= Pos(dx) * clearance
+    rail.label = "LED bracket"
+    rail.color = Color("black")
+    return cast(Part, rail)
 
 
 def _pin_stem(length: float) -> Part:
@@ -754,4 +819,5 @@ def assemble(lay: Layout, lid_names: tuple[str, ...] = tuple(LIDS)) -> Assembly:
         base(lay),
         {name: lid(lay, LIDS[name]) for name in lid_names},
         cap(lay),
+        led_bracket(lay),
     )
