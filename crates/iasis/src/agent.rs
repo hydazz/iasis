@@ -1643,8 +1643,7 @@ impl Agent {
                     let Ok(_command) = self.reserve_command(&hub, port) else {
                         continue;
                     };
-                    // A manual command may have run since we checked the port.
-                    if !link.presenting(port, generation) {
+                    if !link.begin_presentation(port, generation) {
                         continue;
                     }
                     log::info!(
