@@ -62,7 +62,7 @@ def review(a: case.Assembly) -> Report:
     parts: list[tuple[str, Shape]] = list(lay.board.parts.items())
     lids = list(a.lids.items())
 
-    for body in [a.base, a.cap, *(lid.part for _, lid in lids)]:
+    for body in [a.base, a.cap, a.bracket, *(lid.part for _, lid in lids)]:
         r.check(
             body.is_valid and len(body.solids()) == 1,
             f"{body.label}: one valid solid, {body.volume / 1000:.2f} cm3",
@@ -92,7 +92,7 @@ def review(a: case.Assembly) -> Report:
         all(_overlap(Pos(0, 0, dz) * lay.board.body, a.base) < 0.001 for dz in (0.2, 1, 3, 6)),
         "PCB lowers vertically onto the base",
     )
-    _lights(r, lay, a)
+    _lights(r, a, parts)
     _fasteners(r, a)
     _cap(r, a, parts)
     if lay.battery is not None:
@@ -108,12 +108,22 @@ def _names(hits: list[str]) -> str:
     return ": " + ", ".join(hits) if hits else ""
 
 
-def _lights(r: Report, lay: case.Layout, a: case.Assembly) -> None:
-    """The loose board can sit anywhere in the cavity as the lid comes down past the LEDs."""
-    w, d, _ = case.LIGHT_PACKAGE
+def _lights(r: Report, a: case.Assembly, parts: list[tuple[str, Shape]]) -> None:
+    lay, bracket = a.lay, a.bracket
+    hits = nearby(bracket, parts, case.MIN_GAP)
+    r.check(not hits, "LED bracket clears the populated board" + _names(hits))
+    bounds = bracket.bounding_box()
+    r.check(
+        abs(bounds.min.Z - lay.seat - case.BRACKET_GAP) < 1e-5
+        and abs(lay.top_inside - bounds.max.Z - case.BRACKET_GAP) < 1e-5,
+        "LED bracket is captive between the PCB and roof",
+    )
+    w, d, h = case.LIGHT_PACKAGE
     blocked = []
+    shaded = []
     for ref in case.LIGHTS:
         b = lay.board.box(ref)
+        # The loose board can move in the cavity as the lid comes down.
         sweep = Pos(b.center().X, b.center().Y, lay.z_bottom) * Box(
             w + 2 * case.CLEARANCE,
             d + 2 * case.END_CLEARANCE,
@@ -122,7 +132,15 @@ def _lights(r: Report, lay: case.Layout, a: case.Assembly) -> None:
         )
         if any(_overlap(sweep, lid.part) > 0.001 for lid in a.lids.values()):
             blocked.append(ref)
+        # The maximum package enters from below and its whole face must see the wall.
+        depth = b.center().Y + d / 2 - lay.y_front
+        path = Pos(b.center().X, lay.y_front + depth / 2, lay.seat) * Box(
+            w, depth, h, align=case.BASE
+        )
+        if bracket.distance_to(path) < case.MIN_GAP - 1e-6:
+            shaded.append(ref)
     r.check(not blocked, "the shell passes all six LEDs during assembly" + _names(blocked))
+    r.check(not shaded, "all six LED cups open toward the front wall" + _names(shaded))
 
 
 def _fasteners(r: Report, a: case.Assembly) -> None:
@@ -258,6 +276,21 @@ def _lid(
         abs(part.distance_to(a.base) - case.BASE_GAP) < 1e-5,
         f"{name} leaves the base {case.BASE_GAP:g} mm each side",
     )
+    # Measure travel along each axis, since the posts taper toward the board.
+    stops = (
+        Pos(-case.TAB_GAP, 0),
+        Pos(case.TAB_GAP, 0),
+        Pos(0, -case.BRACKET_GAP),
+        Pos(0, case.BRACKET_GAP),
+    )
+    r.check(
+        part.distance_to(a.bracket) > 0
+        and all(
+            part.distance_to(moved) < 1e-5 and _overlap(part, moved) < 0.001
+            for moved in (offset * a.bracket for offset in stops)
+        ),
+        f"{name}: the front wall and posts retain the LED bracket",
+    )
     free = case.CAP_GAP - 0.05
     r.check(
         all(
@@ -271,21 +304,20 @@ def _lid(
         f"{name} retains the button and clears its offset stroke",
     )
     for o in lay.openings:
-        _access(r, lay, name, o, part, a.base)
+        _access(r, a, name, o, part)
     _usb_lift(r, lay, name, part)
     _top(r, lay, name, lid, floor)
     if name == "oled":
         _oled(r, a, name, lid, parts)
 
 
-def _access(
-    r: Report, lay: case.Layout, name: str, o: case.Opening, lid: Shape, base: Shape
-) -> None:
+def _access(r: Report, a: case.Assembly, name: str, o: case.Opening, lid: Shape) -> None:
+    obstacles = (lid, a.base, a.bracket)
     if o.kind == "rj45":
         face = Rectangle(o.width - 2 * case.PORT_FIT, o.height - 2 * case.PORT_FIT)
         path = extrude(o.plane(o.y_face) * face, amount=10)
         r.check(
-            all(_overlap(path, s) < 0.001 for s in (lid, base)),
+            all(_overlap(path, s) < 0.001 for s in obstacles),
             f"{name} {o.label} reachable from outside",
         )
         return
@@ -299,11 +331,11 @@ def _access(
     ]
     r.check(
         gap >= case.SHOULDER_GAP
-        and all(_overlap(path, s) < 0.001 for path in paths for s in (lid, base)),
+        and all(_overlap(path, s) < 0.001 for path in paths for s in obstacles),
         f"{name} {o.label} reachable from outside; {gap:.3f} mm shoulder clearance",
     )
     # Beside and below the opening, the exterior stays on one plane.
-    for z in (o.z, lay.z_bottom + 0.6):
+    for z in (o.z, a.lay.z_bottom + 0.6):
         for side in (-1, 1):
             gauge = Pos(o.x + side * 6.1, o.y_wall + o.inward * 0.05, z) * Box(0.2, 0.1, 0.2)
             if abs(_overlap(lid, gauge) - gauge.volume) > 1e-5:

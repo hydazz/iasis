@@ -38,12 +38,13 @@ mise run //hardware/case:build
 
 STLs are in `build/case/iasis/`. Use the `cm5-` files for the CM5 case. Both sizes use the same OLED pins.
 
-| Print    | Qty | File                                       |
-| -------- | --: | ------------------------------------------ |
-| Base     |   1 | `base.stl`                                 |
-| Button   |   1 | `button.stl`                               |
-| Lid      |   1 | `lid.stl` (plain) or `lid-oled.stl` (OLED) |
-| OLED pin |   2 | `display-pin.stl` (OLED only)              |
+| Print       | Qty | File                                       |
+| ----------- | --: | ------------------------------------------ |
+| Base        |   1 | `base.stl`                                 |
+| Button      |   1 | `button.stl`                               |
+| LED bracket |   1 | `led-bracket.stl`                          |
+| Lid         |   1 | `lid.stl` (plain) or `lid-oled.stl` (OLED) |
+| OLED pin    |   2 | `display-pin.stl` (OLED only)              |
 
 These settings work well with PLA.
 
@@ -55,15 +56,16 @@ These settings work well with PLA.
 | Auxiliary fan                     | Off     |
 | Seam position                     | Back    |
 
-A light-coloured lid lets the port lights show through. For a dual-colour lid, import the lid and matching `-markings.stl` as one object and assign the inlays a second colour.
+A light-coloured lid lets the port lights show through. Print the LED bracket in black to reduce light bleed. For a dual-colour lid, import the lid and matching `-markings.stl` as one object and assign the inlays a second colour.
 
 ## Assemble
 
 1. Heat-set the brass inserts flush with the post faces.
 2. For an OLED lid, seat the screen glass-down over the two locating pegs, flex toward the USB-C ports. Press the two printed pins through the remaining holes until their heads sit against the screen PCB.
 3. Seat the mainboard on the standard case standoffs. For the CM5 case, follow [CM5 Assembly](#cm5-assembly).
-4. Fit the button skirt-down on the switch. If fitted, connect either OLED STEMMA QT socket to the mainboard's display connector.
-5. Fit the lid and hold it against the base while turning the case over. Fasten through the base and board into the inserts, then fit the feet.
+4. Place the bracket over the six LEDs with the openings facing the front and the tabs pointing back.
+5. Fit the button skirt-down on the switch. If fitted, connect either OLED STEMMA QT socket to the mainboard's display connector.
+6. Fit the lid and hold it against the base while turning the case over. Fasten through the base and board into the inserts, then fit the feet.
 
 Open the case lid-down to keep the button in place. BOOTSEL, RESET and the CM5 carrier's RPIBOOT button are under the lid.
 
