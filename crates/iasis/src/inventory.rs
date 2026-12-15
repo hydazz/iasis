@@ -148,7 +148,8 @@ fn follow(mut events: HotplugWatch, inventory: &Weak<Inventory>) {
                 devices.available.remove(&device.id()).is_some()
             }
             Some(HotplugEvent::Connected(device)) => {
-                devices.available.insert(device.id(), device).is_none()
+                // Windows can reuse the device instance on the next arrival.
+                devices.available.insert(device.id(), device).is_none() || cfg!(windows)
             }
             Some(HotplugEvent::Disconnected(id)) => devices.available.remove(&id).is_some(),
             None => {
