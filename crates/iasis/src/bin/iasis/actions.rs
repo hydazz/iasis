@@ -8,9 +8,9 @@ use std::{
 use anyhow::{Result, bail, ensure};
 use iasis::agent::Client;
 use iasis_api::{
-    Confirmed, DeviceKind, DeviceMode, HubView, Offer, Planned, PortStatus, PortView, Release,
-    Reply, Request, RestoreOptions, RestorePlan, RestoreSettings, Selection, SetupChoices,
-    Shortage, State, Target,
+    Confirmed, DeviceKind, DeviceMode, HubView, Offer, Planned, PortStatus, PortView, Reply,
+    Request, RestoreOptions, RestorePlan, RestoreSettings, Selection, SetupChoices, Shortage,
+    State, Target,
 };
 
 use crate::{
@@ -69,7 +69,7 @@ pub fn restore(client: &mut Client, args: cli::Restore) -> Result<bool> {
                     build: device
                         .offer
                         .as_ref()
-                        .and_then(|offer| chosen(offer, args.latest))
+                        .and_then(|offer| offer.chosen(args.latest))
                         .map(|release| release.build.clone()),
                 })
                 .collect(),
@@ -127,11 +127,7 @@ pub fn plan(state: &State, plan: &RestorePlan, options: &RestoreOptions, latest:
         .map(|device| {
             let row = port(state, device);
             // Identification can finish after the initial snapshot. Prefer the planned image.
-            match device
-                .offer
-                .as_ref()
-                .and_then(|offer| chosen(offer, latest))
-            {
+            match device.offer.as_ref().and_then(|offer| offer.chosen(latest)) {
                 Some(release) => {
                     mac |= release.os == "macOS";
                     mobile |= matches!(release.os.as_str(), "iOS" | "iPadOS");
@@ -220,21 +216,12 @@ fn port<'a>(state: &'a State, device: &Planned) -> Option<&'a PortView> {
     hub.ports.get(device.port.index())
 }
 
-/// The release a device will get: the stored one, unless `latest` asks for a newer one or
-/// none is stored. The restore request names it, so the agent installs what was shown.
-fn chosen(offer: &Offer, latest: bool) -> Option<&Release> {
-    match &offer.held {
-        Some(held) if !(latest && offer.newer) => Some(held),
-        _ => offer.latest.as_ref(),
-    }
-}
-
 /// The image a device will get, as the confirmation shows it.
 fn image(offer: Option<&Offer>, latest: bool) -> String {
     let Some(offer) = offer else {
         return "image chosen once the model is known".into();
     };
-    let Some(release) = chosen(offer, latest) else {
+    let Some(release) = offer.chosen(latest) else {
         return offer
             .problem
             .clone()
@@ -272,10 +259,23 @@ pub fn advance_setup(client: &mut Client, args: cli::AdvanceSetup) -> Result<boo
 }
 
 fn submit(client: &mut Client, request: &Request, follow: &cli::Follow) -> Result<bool> {
-    let ids = match client.ask(request)? {
-        Reply::Jobs(ids) => ids,
-        Reply::Error(error) => bail!(error),
-        _ => bail!("The agent started no jobs"),
+    let (ids, complete) = match (request, client.ask(request)?) {
+        (Request::Restore { devices, .. }, Reply::Submission(result)) => {
+            let complete = result.skipped.is_empty()
+                && result.jobs.len() == devices.len()
+                && devices
+                    .iter()
+                    .all(|device| result.jobs.contains_key(&device.ecid));
+            if !result.skipped.is_empty() {
+                output::warning(&result.warnings());
+            } else if !complete {
+                output::warning("The agent did not account for every confirmed device.");
+            }
+            (result.jobs.into_values().collect(), complete)
+        }
+        (Request::Revive { .. } | Request::AdvanceSetup { .. }, Reply::Jobs(ids)) => (ids, true),
+        (_, Reply::Error(error)) => bail!(error),
+        _ => bail!("Unexpected job submission reply"),
     };
     ensure!(!ids.is_empty(), "The agent started no jobs");
     if follow.detach {
@@ -286,7 +286,7 @@ fn submit(client: &mut Client, request: &Request, follow: &cli::Follow) -> Resul
                 println!("{id}");
             }
         }
-        return Ok(true);
+        return Ok(complete);
     }
     let numbers: Vec<_> = ids.iter().map(u64::to_string).collect();
     let started = match numbers.as_slice() {
@@ -297,7 +297,7 @@ fn submit(client: &mut Client, request: &Request, follow: &cli::Follow) -> Resul
         "Started {started}. To follow from elsewhere: iasis jobs {} --watch",
         numbers.join(",")
     );
-    crate::jobs::follow(client, &ids)
+    Ok(crate::jobs::follow(client, &ids)? && complete)
 }
 
 pub fn reboot(client: &mut Client, args: cli::Act) -> Result<()> {

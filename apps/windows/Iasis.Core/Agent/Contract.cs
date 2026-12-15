@@ -289,6 +289,8 @@ public sealed class RestoreSettings
 
 public sealed record SetupOptions(string Language, string Locale, bool Enroll);
 
+public sealed record Submission(Dictionary<string, ulong> Jobs, Dictionary<string, string> Skipped);
+
 public sealed record RestorePlan(List<Planned> Devices, List<string> Skipped);
 
 /// Device is the model's catalog name, absent when the catalog doesn't list the model.
@@ -425,8 +427,8 @@ public enum SetupAction { Check, Advance, Complete }
 [JsonConverter(typeof(SnakeCaseEnum<JobKind>))]
 public enum JobKind { Restore, Revive, AdvanceSetup }
 
-/// A finished job's result. Partial means the first step succeeded and a later one failed or
-/// was handed over to the device; unconfirmed means the device left before it reported.
+/// A partial job changed the device before a later step stopped or needed user input.
+/// An unconfirmed job lost contact before the device reported its result.
 [JsonConverter(typeof(SnakeCaseEnum<Outcome>))]
 public enum Outcome { Succeeded, Partial, Failed, Unconfirmed }
 
@@ -506,11 +508,10 @@ public sealed record WatchRequest : Request;
 /// Identify the selected devices for restore confirmation. This may enter DFU or recovery.
 public sealed record PlanRequest(List<Selection> Hubs) : Request;
 
-/// The caller must confirm the erase, with the release each device will get, before sending
-/// this request. Latest applies only to a device without a confirmed build.
+/// Confirm erasure before sending this request. Latest applies only to devices without a build.
 public sealed record RestoreRequest(List<Confirmed> Devices, bool Latest) : Request;
 
-/// Build is the release the confirmation showed, absent when the plan had no offer.
+/// Build is the release selected from the device's offer, if known.
 public sealed record Confirmed(string Ecid, string? Build = null);
 
 public sealed record ReviveRequest(List<Selection> Hubs, bool Latest) : Request;
@@ -584,6 +585,8 @@ public sealed record ReleasesReply(List<Release> Releases) : Reply;
 
 public sealed record PlanReply(RestorePlan Plan) : Reply;
 
+public sealed record SubmissionReply(Submission Result) : Reply;
+
 public sealed record JobsReply(List<ulong> Ids) : Reply;
 
 /// The supervision identity as a PKCS #12 archive in base64.
@@ -615,6 +618,7 @@ public sealed class ReplyConverter : JsonConverter<Reply>
             "catalog" => new CatalogReply(Read(ref reader, AgentJson.Default.ListCatalogModel)),
             "releases" => new ReleasesReply(Read(ref reader, AgentJson.Default.ListRelease)),
             "plan" => new PlanReply(Read(ref reader, AgentJson.Default.RestorePlan)),
+            "submission" => new SubmissionReply(Read(ref reader, AgentJson.Default.Submission)),
             "jobs" => new JobsReply(Read(ref reader, AgentJson.Default.ListUInt64)),
             "supervision" => new SupervisionReply(reader.GetString() ?? ""),
             "diagnostics" => new DiagnosticsReply(Read(ref reader, AgentJson.Default.Diagnostics)),
@@ -659,6 +663,11 @@ public sealed class ReplyConverter : JsonConverter<Reply>
                 writer.WritePropertyName("plan");
                 JsonSerializer.Serialize(writer, plan.Plan, AgentJson.Default.RestorePlan);
                 break;
+            case SubmissionReply submission:
+                writer.WriteStartObject();
+                writer.WritePropertyName("submission");
+                JsonSerializer.Serialize(writer, submission.Result, AgentJson.Default.Submission);
+                break;
             case JobsReply jobs:
                 writer.WriteStartObject();
                 writer.WritePropertyName("jobs");
@@ -696,6 +705,7 @@ public sealed class ReplyConverter : JsonConverter<Reply>
 [JsonSerializable(typeof(List<Reply>))]
 [JsonSerializable(typeof(List<CatalogModel>))]
 [JsonSerializable(typeof(List<Release>))]
+[JsonSerializable(typeof(Submission))]
 [JsonSerializable(typeof(RestorePlan))]
 [JsonSerializable(typeof(List<ulong>))]
 [JsonSerializable(typeof(Diagnostics))]
