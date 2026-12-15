@@ -47,9 +47,15 @@ pub(crate) struct Run {
     /// Assigned once the agent accepts the job.
     registration: OnceLock<Registration>,
     pub started_at: DateTime<Utc>,
-    state: Mutex<OperationRun>,
-    finished: OnceLock<DateTime<Utc>>,
+    // Only writers wait for file I/O. Hub reports read the last published state.
+    writer: Mutex<()>,
+    state: Mutex<Published>,
     changes: Arc<Watch>,
+}
+
+struct Published {
+    run: OperationRun,
+    finished_at: Option<DateTime<Utc>>,
 }
 
 fn step(kind: StepKind) -> OperationStep {
@@ -105,8 +111,11 @@ impl Run {
             registration: OnceLock::new(),
             started_at: Utc::now(),
             changes,
-            state: Mutex::new(OperationRun { ecid, steps }),
-            finished: OnceLock::new(),
+            writer: Mutex::new(()),
+            state: Mutex::new(Published {
+                run: OperationRun { ecid, steps },
+                finished_at: None,
+            }),
         })
     }
 
@@ -144,7 +153,12 @@ impl Run {
     }
 
     pub fn snapshot(&self) -> OperationRun {
-        self.state.lock().unwrap().clone()
+        self.state.lock().unwrap().run.clone()
+    }
+
+    pub fn record(&self) -> (OperationRun, Option<DateTime<Utc>>) {
+        let state = self.state.lock().unwrap();
+        (state.run.clone(), state.finished_at)
     }
 
     pub fn busy(&self) -> bool {
@@ -152,7 +166,7 @@ impl Run {
     }
 
     pub fn finished_at(&self) -> Option<DateTime<Utc>> {
-        self.finished.get().copied()
+        self.state.lock().unwrap().finished_at
     }
 
     pub fn id(&self) -> Option<u64> {
@@ -175,7 +189,8 @@ impl Run {
                 saved_serial: None,
             })
             .unwrap_or_else(|_| panic!("a job is registered once"));
-        self.save(&self.state.lock().unwrap(), self.finished_at())
+        let (run, finished) = self.record();
+        self.save(&run, finished)
     }
 
     fn save(&self, state: &OperationRun, finished_at: Option<DateTime<Utc>>) -> Result<()> {
@@ -218,8 +233,11 @@ impl Run {
                 models,
                 saved_serial: saved.serial,
             }),
-            state: Mutex::new(saved.run),
-            finished: saved.finished_at.map(OnceLock::from).unwrap_or_default(),
+            writer: Mutex::new(()),
+            state: Mutex::new(Published {
+                run: saved.run,
+                finished_at: saved.finished_at,
+            }),
             changes: Arc::default(),
         });
         Ok(work)
@@ -248,12 +266,12 @@ impl Run {
     }
 
     pub fn ecid(&self) -> Option<u64> {
-        self.state.lock().unwrap().device_ecid()
+        self.state.lock().unwrap().run.device_ecid()
     }
 
     /// Keep the run visible while the same device restarts.
     pub fn visible(&self, port: &PortView, held: bool) -> Option<OperationRun> {
-        let state = self.state.lock().unwrap();
+        let state = &self.state.lock().unwrap().run;
         let same = match (&state.ecid, &port.ecid) {
             (Some(expected), Some(actual)) => expected == actual && (port.occupied || held),
             (Some(_), None) => false,
@@ -268,10 +286,11 @@ impl Run {
 
     /// Log each step whose state changes. `stopped` is the level for one that can't go on.
     fn change(&self, stopped: Level, edit: impl FnOnce(&mut OperationRun)) {
-        let mut state = self.state.lock().unwrap();
-        let before = state.clone();
+        let _writer = self.writer.lock().unwrap();
+        let (before, finished_at) = self.record();
+        let mut state = before.clone();
         edit(&mut state);
-        if *state == before {
+        if state == before {
             return;
         }
         // Progress ticks are transient. Save step transitions, identity and erase evidence.
@@ -293,19 +312,18 @@ impl Run {
                 log::log!(level, "{}: {step}", hub_port(self.hub, self.port));
             }
         }
-        let finished_at = self
-            .finished_at()
-            .or_else(|| state.finished().then(Utc::now));
+        let finished_at = finished_at.or_else(|| state.finished().then(Utc::now));
         if save && let Err(error) = self.save(&state, finished_at) {
             log::error!(
                 "{}: couldn't save job result: {error:#}",
                 hub_port(self.hub, self.port)
             );
         }
-        // Publish completion only after writing the result. Pruning can remove it from then on.
-        if let Some(at) = finished_at {
-            self.finished.get_or_init(|| at);
-        }
+        // Once the result is visible, pruning may remove its file.
+        *self.state.lock().unwrap() = Published {
+            run: state,
+            finished_at,
+        };
         self.changes.changed();
     }
 
