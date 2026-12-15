@@ -385,13 +385,13 @@ impl Download {
     }
 }
 
-/// What a selection allows. Every selected device must allow an action.
+/// What a selection allows. Restore can plan a subset and explain the rest.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DeviceActions {
     pub dfu: Option<Request>,
     pub restart: Option<Request>,
     pub advance_setup: Option<Request>,
-    /// Also covers revive.
+    pub revive: Option<Vec<Selection>>,
     pub restore: Option<Vec<Selection>>,
 }
 
@@ -403,8 +403,11 @@ impl DeviceActions {
             return actions;
         }
         if let Some(hubs) = selections(&devices) {
-            if devices.iter().all(|device| device.port.restore) {
+            if devices.iter().any(|device| device.port.restore) {
                 actions.restore = Some(hubs.clone());
+            }
+            if devices.iter().all(|device| device.port.restore) {
+                actions.revive = Some(hubs.clone());
             }
             if devices.iter().all(|device| device.port.reboot) {
                 actions.restart = Some(Request::Reboot { hubs });
@@ -491,7 +494,7 @@ impl RestoreConfirmation {
                     build: planned
                         .offer
                         .as_ref()
-                        .and_then(|offer| chosen(offer, latest))
+                        .and_then(|offer| offer.chosen(latest))
                         .map(|release| release.build.clone()),
                 })
                 .collect(),
@@ -514,6 +517,43 @@ impl RestoreConfirmation {
 
     pub fn message(&self) -> String {
         let mut message = String::from("This erases all data and can't be undone.");
+        let several = self
+            .planned
+            .windows(2)
+            .any(|pair| pair[0].hub != pair[1].hub);
+        let describe =
+            |release: &Release| format!("{} {} ({})", release.os, release.version, release.build);
+        for device in &self.planned {
+            message.push_str("\n\n");
+            if several {
+                message.push_str(&format!("{} · ", device.hub));
+            }
+            message.push_str(&format!("Port {} · ", device.port.number()));
+            if let Some(name) = &device.device {
+                message.push_str(&format!("{name} · "));
+            }
+            message.push_str(&device.ecid);
+            message.push('\n');
+            let offer = device.offer.as_ref();
+            match offer {
+                Some(Offer {
+                    newer: true,
+                    held: Some(local),
+                    latest: Some(latest),
+                    ..
+                }) => message.push_str(&format!(
+                    "Local {} · Latest {}",
+                    describe(local),
+                    describe(latest)
+                )),
+                _ => message.push_str(
+                    &offer
+                        .and_then(|offer| offer.chosen(false))
+                        .map(describe)
+                        .unwrap_or_else(|| "Release to be determined".into()),
+                ),
+            }
+        }
         if !self.skipped.is_empty() {
             message.push_str("\n\n");
             message.push_str(&self.skipped.join("\n"));
@@ -542,15 +582,6 @@ impl RestoreConfirmation {
                 latest: false,
             },
         ]
-    }
-}
-
-/// The release a device gets: the stored one, unless `latest` asks for a newer one or none
-/// is stored.
-fn chosen(offer: &Offer, latest: bool) -> Option<&Release> {
-    match &offer.held {
-        Some(held) if !(latest && offer.newer) => Some(held),
-        _ => offer.latest.as_ref(),
     }
 }
 
@@ -1320,7 +1351,10 @@ mod tests {
                 },
             ])
         );
-        assert!(actions(&on(&state, &[3, 4])).restore.is_none());
+        let mixed = actions(&on(&state, &[3, 4]));
+        assert!(mixed.restore.is_some() && mixed.revive.is_none());
+        let ready = actions(&on(&state, &[2, 4]));
+        assert_eq!(ready.restore, ready.revive);
         state.hubs[1].session = None;
         assert!(actions(&on(&state, &[2, 4])).restore.is_none());
     }
@@ -1367,6 +1401,8 @@ mod tests {
             .skipped
             .push("Skipped port 5. The device disconnected.".into());
         assert!(partial.message().contains("Skipped port 5."));
+        assert!(partial.message().contains("Port 2 · 00100000a5150007"));
+        assert!(partial.message().contains("macOS 27.2.1 (26B131)"));
         assert_eq!(partial.request(false), confirm(&plan).request(false));
         let latest_flags = |planned: &[Planned]| -> Vec<bool> {
             confirm(planned)
@@ -1444,7 +1480,7 @@ mod tests {
             target(2, 2, 0x0010_0000_a515_0007),
             target(4, 4, 0x0002_0000_a515_0009),
         );
-        assert!(all.dfu.is_none() && all.restart.is_none() && all.restore.is_none());
+        assert!(all.dfu.is_none() && all.restart.is_none() && all.revive.is_none());
         let selection = |targets: Vec<Target>| {
             vec![Selection {
                 hub: hub.into(),
@@ -1488,7 +1524,8 @@ mod tests {
         };
         let offered = actions(&chosen(&state));
         assert!(offered.restart.is_some());
-        assert!(offered.restore.is_none() && offered.advance_setup.is_none());
+        assert_eq!(offered.restore.unwrap()[0].targets.len(), 2);
+        assert!(offered.revive.is_none() && offered.advance_setup.is_none());
         assert_eq!(
             offered.dfu,
             Some(Request::Dfu {

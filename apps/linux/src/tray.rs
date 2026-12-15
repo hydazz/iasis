@@ -162,7 +162,7 @@ impl Tray {
                 ),
                 self.item(
                     "Revive",
-                    command(DeviceCommand::Revive, actions.restore.is_some()),
+                    command(DeviceCommand::Revive, actions.revive.is_some()),
                 ),
                 MenuItem::Separator,
                 self.item(

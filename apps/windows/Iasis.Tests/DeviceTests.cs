@@ -410,7 +410,9 @@ public class DeviceTests
         List<Selection> hubs = [new("a0000000a5150010", 77, targets), new("80000000a515000f", 9, targets)];
         Assert.Equal(Fixtures.Wire(new PlanRequest(hubs)), Fixtures.Wire(new PlanRequest(Actions(chosen).Restore!)));
 
-        Assert.Null(Actions(state.Devices().Where(device => device.Port.Number is 3 or 4)).Restore);
+        var mixed = Actions(state.Devices().Where(device => device.Port.Number is 3 or 4));
+        Assert.NotNull(mixed.Restore);
+        Assert.Null(mixed.Revive);
         other.Session = null;
         Assert.Null(Actions(state.Devices().Where(device => device.Port.Number is 2 or 4)).Restore);
     }
@@ -433,6 +435,8 @@ public class DeviceTests
         planned[0] = planned[0] with { Offer = new Offer(newest, older, Newer: true) };
         confirmation = new RestoreConfirmation(planned, []);
         Assert.Equal([true, false], confirmation.Choices.Select(choice => choice.Latest));
+        Assert.Contains("Port 2 · 00100000a5150007", confirmation.Message);
+        Assert.Contains("Local macOS 26.6 (25G80) · Latest macOS 27.2.1 (26B131)", confirmation.Message);
 
         planned[0] = planned[0] with { Offer = new Offer(Problem: "no route") };
         confirmation = new RestoreConfirmation(planned, []);
@@ -442,6 +446,7 @@ public class DeviceTests
         Assert.Equal("Restore this device to factory settings?", new RestoreConfirmation([planned[1]], []).Title);
         var one = new RestoreConfirmation([planned[0] with { Device = "MacBook Air (13-inch, M5)" }], ["Skipped port 5. The device disconnected."]);
         Assert.Contains("Skipped port 5.", one.Message);
+        Assert.Contains("Release to be determined", one.Message);
         Assert.DoesNotContain("Skipped", confirmation.Message);
         Assert.Equal("Restore “MacBook Air” to factory settings?", one.Title);
         Assert.Equal([new Confirmed("00100000a5150007")], one.Devices(true));
@@ -457,7 +462,7 @@ public class DeviceTests
         Target other = new(4, 4, "00020000a5150009");
         Assert.Null(all.Dfu);
         Assert.Null(all.Restart);
-        Assert.Null(all.Restore);
+        Assert.Null(all.Revive);
         var pair = Actions([state.Devices()[1], state.Devices()[3]]);
         Assert.Equal(Fixtures.Wire(new DfuRequest([new(hub, 77, [other])])), Fixtures.Wire(pair.Dfu));
         Assert.Equal(Fixtures.Wire(new RebootRequest([new(hub, 77, [mac, other])])), Fixtures.Wire(pair.Restart));

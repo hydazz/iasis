@@ -244,6 +244,7 @@ struct DeviceActions: Equatable {
     var restart: [AgentRequest] = []
     var advanceSetup: [AgentRequest] = []
     var restore: [RestoreSelection]?
+    var revive: [RestoreSelection]?
 
     init() {}
 
@@ -251,8 +252,11 @@ struct DeviceActions: Equatable {
         let devices = rows.filter(\.isPresent)
         guard !devices.isEmpty, devices.allSatisfy(\.port.occupied) else { return }
         if let hubs = devices.selections {
-            if devices.allSatisfy(\.port.restore) {
+            if devices.contains(where: \.port.restore) {
                 restore = hubs
+            }
+            if devices.allSatisfy(\.port.restore) {
+                revive = hubs
             }
             if devices.allSatisfy(\.port.reboot) {
                 restart = [.reboot(hubs: hubs)]
@@ -303,8 +307,25 @@ struct RestoreConfirmation {
     }
 
     var message: String {
-        let warning = "This erases all data and can't be undone."
-        return skipped.isEmpty ? warning : warning + "\n\n" + skipped.joined(separator: "\n")
+        func describe(_ release: AgentState.Release) -> String {
+            "\(release.os) \(release.version) (\(release.build))"
+        }
+        let several = Set(planned.map(\.hub)).count > 1
+        var lines = ["This erases all data and can't be undone."]
+        for device in planned {
+            let place = [several ? device.hub : nil, "Port \(device.port)", device.device, device.ecid]
+                .compactMap(\.self).joined(separator: " · ")
+            let image: String = if let offer = device.offer, offer.newer, let local = offer.held, let latest = offer.latest {
+                "Local \(describe(local)) · Latest \(describe(latest))"
+            } else {
+                device.offer?.chosen(latest: false).map(describe) ?? "Release to be determined"
+            }
+            lines.append(place + "\n" + image)
+        }
+        if !skipped.isEmpty {
+            lines.append(skipped.joined(separator: "\n"))
+        }
+        return lines.joined(separator: "\n\n")
     }
 
     var choices: [Choice] {

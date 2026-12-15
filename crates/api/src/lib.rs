@@ -1,6 +1,8 @@
 //! JSON messages for the local agent socket. File uploads append raw bytes after the request
 //! line.
 
+use std::collections::BTreeMap;
+
 use chrono::{DateTime, Utc};
 pub use iasis_protocol::{AppleMode, Hue, JobKind, Light, Port, Status, StepKind};
 use serde::{Deserialize, Serialize};
@@ -132,6 +134,7 @@ pub enum Reply {
     Catalog(Vec<CatalogModel>),
     Releases(Vec<Release>),
     Plan(RestorePlan),
+    Submission(Submission),
     Jobs(Vec<u64>),
     /// The supervision identity as a PKCS #12 archive, in base64.
     Supervision(String),
@@ -192,6 +195,23 @@ pub struct Confirmed {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Submission {
+    /// Each confirmed ECID appears exactly once, with its job ID or a reason it couldn't start.
+    pub jobs: BTreeMap<String, u64>,
+    pub skipped: BTreeMap<String, String>,
+}
+
+impl Submission {
+    pub fn warnings(&self) -> String {
+        self.skipped
+            .iter()
+            .map(|(ecid, reason)| format!("Skipped {ecid}. {reason}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RestorePlan {
     /// Only these devices can be confirmed for erasure.
     pub devices: Vec<Planned>,
@@ -221,6 +241,15 @@ pub struct Offer {
     pub problem: Option<String>,
     /// `latest` isn't `held`, so preferring the latest downloads it.
     pub newer: bool,
+}
+
+impl Offer {
+    pub fn chosen(&self, latest: bool) -> Option<&Release> {
+        match &self.held {
+            Some(held) if !(latest && self.newer) => Some(held),
+            _ => self.latest.as_ref(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

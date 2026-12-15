@@ -202,13 +202,13 @@ public static class StateDevices
     }
 }
 
-/// The requests a selection supports. Each needs every selected device.
+/// The requests a selection supports. Restore can plan a subset and explain the rest.
 public sealed class DeviceActions
 {
     public DfuRequest? Dfu { get; }
     public RebootRequest? Restart { get; }
     public AdvanceSetupRequest? AdvanceSetup { get; }
-    /// Covers both restore and revive.
+    public List<Selection>? Revive { get; }
     public List<Selection>? Restore { get; }
 
     public DeviceActions() { }
@@ -222,9 +222,13 @@ public sealed class DeviceActions
         }
         if (devices.Selections() is { } hubs)
         {
-            if (devices.All(device => device.Port.Restore))
+            if (devices.Any(device => device.Port.Restore))
             {
                 Restore = hubs;
+            }
+            if (devices.All(device => device.Port.Restore))
+            {
+                Revive = hubs;
             }
             if (devices.All(device => device.Port.Reboot))
             {
@@ -263,8 +267,32 @@ public sealed record RestoreConfirmation(List<Planned> Planned, List<string> Ski
         _ => $"{Planned.Count} devices",
     }} to factory settings?";
 
-    public string Message => "This erases all data and can't be undone." +
-        (Skipped.Count == 0 ? "" : "\n\n" + string.Join("\n", Skipped));
+    public string Message
+    {
+        get
+        {
+            static string Describe(Release release) => $"{release.Os} {release.Version} ({release.Build})";
+            var several = Planned.Select(device => device.Hub).Distinct().Count() > 1;
+            var lines = new List<string> { "This erases all data and can't be undone." };
+            foreach (var device in Planned)
+            {
+                var hub = several ? $"{device.Hub} · " : "";
+                var model = device.Device is { } name ? $"{name} · " : "";
+                var image = device.Offer switch
+                {
+                    { Newer: true, Held: { } local, Latest: { } latest } => $"Local {Describe(local)} · Latest {Describe(latest)}",
+                    { } offer when offer.Chosen(false) is { } release => Describe(release),
+                    _ => "Release to be determined",
+                };
+                lines.Add($"{hub}Port {device.Port} · {model}{device.Ecid}\n{image}");
+            }
+            if (Skipped.Count > 0)
+            {
+                lines.Add(string.Join("\n", Skipped));
+            }
+            return string.Join("\n\n", lines);
+        }
+    }
 
     public List<RestoreChoice> Choices =>
         Planned.Any(planned => planned.Offer?.Newer == true)
