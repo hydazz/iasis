@@ -310,7 +310,7 @@ fn job_records(
 ) -> Vec<JobRecord> {
     jobs.into_iter()
         .map(|(id, work)| {
-            let run = work.snapshot();
+            let (run, finished_at) = work.record();
             let ecid = run.device_ecid();
             let [device, model] = ecid.map(&identity).unwrap_or_default();
             JobRecord {
@@ -322,7 +322,7 @@ fn job_records(
                 device,
                 serial: ecid.and_then(|id| work.serial(id)),
                 started_at: work.started_at,
-                finished_at: work.finished_at(),
+                finished_at,
                 outcome: run.outcome(),
                 run,
             }
