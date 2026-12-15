@@ -179,12 +179,12 @@ mod tests {
         };
         let mut snapshot = Snapshot::vacant(&management);
         let topology = snapshot.ports[2].usb2.clone();
-        let (product, serial) = ("iPad", format!("00008140{ECID:016X}"));
+        let (product, serial) = ("iPad", format!("00008130{ECID:016X}"));
         snapshot.ports[2].devices.push(crate::topology::UsbDevice {
             topology,
             vendor_id: 0x05ac,
             product_id: 0x12ab,
-            apple: AppleDevice::from_usb(0x05ac, 0x12ab, 0x1601, Some(product), Some(&serial)),
+            apple: AppleDevice::from_usb(0x05ac, 0x12ab, 0x1601, Some(&serial)),
             serial_number: Some(serial),
             product: Some(product.into()),
             speed: Speed::High,
@@ -234,8 +234,8 @@ mod tests {
             "    error: VBUS out of range\n",
             "latest fault: 4.500 s after start, attached, PD contract, VBUS unknown, fault pins \
              unknown, contract 20.00 V 3.25 A (limit 3.50 A), pending contract none\n",
-            "    USB device 05ac:12ab iPad, booted, iPad16,1, ECID 00100000a5150006, High Speed, \
-             serial 0000814000100000A5150006\n",
+            "    USB device 05ac:12ab iPad, booted, ECID 00100000a5150006, High Speed, \
+             serial 0000813000100000A5150006\n",
         ] {
             assert!(report.contains(expected), "{expected}\n{report}");
         }

@@ -432,14 +432,7 @@ fn identification_results(
                 "The same ECID appeared on multiple ports.".into()
             }
             // Some USB modes provide the ECID without repeating the chip ID.
-            Ok(id)
-                if let Some(reason) = models
-                    .model(id)
-                    .and_then(|model| model.hardware())
-                    .and_then(|(chip, _)| crate::restore::restore_issue(chip)) =>
-            {
-                reason.into()
-            }
+            Ok(id) if let Some(reason) = models.restore_issue(id) => reason.into(),
             Ok(id) => {
                 found.devices.push((hub.to_owned(), port, id));
                 continue;
@@ -1050,7 +1043,10 @@ impl Agent {
         ensure!(link.session() == group.session, "The hub reconnected");
         let (status, snapshot) = link.observe()?;
         targets(&status, &[target])?;
-        if let Some(reason) = snapshot.restore_issue(target.port) {
+        if let Some(reason) = snapshot.restore_issue(target.port).or_else(|| {
+            device_ecid(&snapshot, target.port, target.ecid)
+                .and_then(|ecid| self.models.restore_issue(ecid))
+        }) {
             bail!(reason);
         }
         // Identification holds the port like a command. It isn't an operation of its own: a
@@ -1127,7 +1123,7 @@ impl Agent {
                 let model = self.models.model(ecid);
                 let offer = model
                     .as_ref()
-                    .and_then(|model| store.hardware_for(model).ok())
+                    .and_then(|model| model.hardware())
                     .map(|(chip, board)| store.offer(chip, board));
                 let device = model.and_then(|model| model.name(Some(store)));
                 Planned {
@@ -1217,6 +1213,9 @@ impl Agent {
         for (hub, targets) in hubs {
             available(updating, hub.work.hub)?;
             for ecid in targets.iter().filter_map(|t| t.ecid) {
+                if let Some(reason) = self.models.restore_issue(ecid) {
+                    bail!(reason);
+                }
                 ensure!(
                     !self.jobs.lock().unwrap().owns(ecid),
                     "A selected device is busy"

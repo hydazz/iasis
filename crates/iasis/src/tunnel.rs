@@ -343,6 +343,7 @@ impl Tunnel {
                             ecid,
                             source: IdentitySource::Kis,
                         },
+                        serial_chip: None,
                         hardware: Some((identity.cpid, identity.bdid)),
                         serial: described.srnm,
                     }));
@@ -371,7 +372,6 @@ impl Tunnel {
             device.vendor,
             device.product,
             device.release,
-            device.name.as_deref(),
             device.serial.as_deref(),
         );
         let attachment = Attachment::presented(&topology, (id % 255 + 1) as u8);
@@ -504,7 +504,7 @@ mod tests {
             serial_number: None,
             product: None,
             speed: Speed::High,
-            apple: AppleDevice::from_usb(0x05ac, 0x1881, 0x400, None, None),
+            apple: AppleDevice::from_usb(0x05ac, 0x1881, 0x400, None),
             attachment: Attachment::presented(
                 &Topology {
                     bus: "003".into(),
@@ -525,8 +525,7 @@ mod tests {
         device.topology.port_chain.push(1);
         (device.product_id, device.product) = (0x1905, Some("Mac".into()));
         device.serial_number = Some("TESTMAC025".into());
-        device.apple =
-            AppleDevice::from_usb(0x05ac, 0x1905, 0x1705, Some("Mac"), Some("TESTMAC025"));
+        device.apple = AppleDevice::from_usb(0x05ac, 0x1905, 0x1705, Some("TESTMAC025"));
         device.attachment = Attachment::presented(&device.topology, 2);
         let state = Arc::new(State::default());
         *state.session.lock().unwrap() = Some(Arc::new(Session {
