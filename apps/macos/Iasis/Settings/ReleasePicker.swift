@@ -52,17 +52,26 @@ struct ReleasePicker: View {
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(device == nil || release == nil)
+                .disabled(!canDownload)
             }
             .padding(12)
         }
         .frame(width: 620, height: 460)
         .task {
             do {
-                catalog = try await model.catalog()
-                    .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+                let connected = Set(model.state?.hubs.flatMap { $0.ports.compactMap(\.model) } ?? [])
+                catalog = try await model.catalog().sorted {
+                    let first = connected.contains($0.identifier)
+                    if first != connected.contains($1.identifier) { return first }
+                    return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+                }
             } catch {
                 problem = error.localizedDescription
+            }
+        }
+        .onChange(of: search) {
+            if let device, !matches.contains(where: { $0.identifier == device }) {
+                self.device = nil
             }
         }
         .task(id: device) {
@@ -71,12 +80,26 @@ struct ReleasePicker: View {
             guard let device else { return }
             do {
                 let signed = try await model.releases(of: device)
+                guard !Task.isCancelled else { return }
                 releases = .success(signed)
                 release = signed.first?.build
             } catch {
+                guard !Task.isCancelled else { return }
                 releases = .failure(.refused(error.localizedDescription))
             }
         }
+    }
+
+    private var canDownload: Bool {
+        guard device != nil, case let .success(signed) = releases,
+              let selected = signed.first(where: { $0.build == release }) else { return false }
+        return status(selected) == nil
+    }
+
+    private func status(_ release: AgentState.Release) -> String? {
+        guard let file = model.state?.images.images.first(where: { $0.id == release.image && $0.error == nil })
+        else { return nil }
+        return file.ready ? "Downloaded" : "Downloading…"
     }
 
     @ViewBuilder private var releaseList: some View {
@@ -84,8 +107,8 @@ struct ReleasePicker: View {
         case let .success(releases) where !releases.isEmpty:
             List(releases, selection: $release) { release in
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(release.version)
-                    Text("\(release.build) · \(release.bytes.formatted(.byteCount(style: .file)))")
+                    Text(release.title)
+                    Text("\(release.build) · \(status(release) ?? release.bytes.formatted(.byteCount(style: .file)))")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .monospacedDigit()

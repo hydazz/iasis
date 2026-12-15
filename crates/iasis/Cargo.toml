@@ -83,6 +83,9 @@ windows-sys = { version = "0.101", features = [
   "Win32_System_Threading",
 ] }
 
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+sha2 = { version = "0.10", features = ["asm"] }
+
 [build-dependencies]
 cc = "1.12"
 

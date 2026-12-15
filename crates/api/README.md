@@ -49,6 +49,8 @@ Job IDs and recent results survive agent restarts. Reconnect and watch the same 
 
 Revive, DFU, reboot and standalone setup use physical port selections. A firmware update and device work on the same hub are mutually exclusive.
 
+Use a model identifier from `catalog` to request its signed `releases`. Match each release's `image` to `state.images.images[].id` by SHA-256. Several models can use the same file, and a build number alone can identify several files.
+
 If `state.images.error` is set, show it in Images and disable image management, restore and revive. Hub status, diagnostics and port controls remain available. Restart the agent after resolving the error to reopen the store.
 
 ## Settings

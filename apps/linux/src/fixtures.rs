@@ -15,7 +15,7 @@ const STATE: &str = r#"{"state":{"version":"0.1.0",
 {"id":2,"kind":"restore","hub":"a0000000a5150010","port":4,"device":"Mac","serial":null,"started_at":"2027-01-15T05:10:20Z","finished_at":"2027-01-15T05:39:20Z","operations":[{"kind":"restore","state":"complete","status":"Complete"}],"run":{"ecid":"00020000a5150009","steps":[{"kind":"restore","state":"complete"}]}}],
 "images":{"images":[
 {"id":"UniversalMac_27.2.1_26B131_Restore.ipsw","os":"macOS","version":"27.2.1","build":"26B131","bytes":25595954706,"models":["MacBook Air (M1, Late 2020)","Mac mini (M1, Late 2020)","MacBook Pro (M3 Max, 14-inch, Nov 2023)"],"ready":true,"error":null,"path":"/var/lib/iasis/images/UniversalMac_27.2.1_26B131_Restore.ipsw","in_use":false},
-{"id":"iPad_Fall_2022_27.2.1_24B156_Restore.ipsw","os":"iPadOS","version":"27.2.1","build":"24B156","bytes":10941876409,"models":["iPad (WiFi, 10th generation)"],"ready":false,"error":null,"path":null,"in_use":false}],
+{"id":"iPad_Fall_2022_27.2.1_24B156_Restore.ipsw","os":"iPadOS","version":"27.2.1","build":"24B156","bytes":10941876409,"models":[],"ready":false,"error":null,"path":null,"in_use":false}],
 "fetch":{"id":"iPad_Fall_2022_27.2.1_24B156_Restore.ipsw","version":"27.2.1","build":"24B156","bytes":10941876409,"done":4704986855}},
 "sharing":{"enabled":true,"ready":true,"problem":null,
 "ports":[{"hub":"a0000000a5150010","port":3,"active":true},{"hub":"a0000000a5150010","port":4,"active":false,"problem":"Cannot open USB interface"}]},

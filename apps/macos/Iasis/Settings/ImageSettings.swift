@@ -93,28 +93,12 @@ struct ImageSettings: View {
 }
 
 extension AgentState.Image {
-    var deviceTitle: String {
-        let names = models.map { $0.replacing("WiFi", with: "Wi-Fi") }
-        if os == "macOS", names.count != 1 {
-            return "Mac"
-        }
-        guard let first = names.first else { return id }
-        guard names.count > 1 else { return first }
-        if names.count == 2 {
-            if let wifi = names.first(where: { $0.contains("Wi-Fi") }),
-               names.contains(wifi.replacing("Wi-Fi", with: "Cellular"))
-            {
-                let family = wifi.replacing("(Wi-Fi, ", with: "(")
-                    .replacing(", Wi-Fi, ", with: ", ")
-                    .replacing(", Wi-Fi)", with: ")")
-                    .replacing(" (Wi-Fi)", with: "")
-                if family != wifi {
-                    return family
-                }
-            }
-            return names.formatted(.list(type: .and))
-        }
-        return "\(first) + \(names.count - 1) more"
+    func subtitle(fetch: AgentState.Fetch?) -> String {
+        let size = bytes.formatted(.byteCount(style: .file))
+        let progress = if let fetch, fetch.id == id {
+            "\(fetch.done.formatted(.byteCount(style: .file))) of \(size)"
+        } else { size }
+        return [summary, progress].compactMap(\.self).joined(separator: " · ")
     }
 }
 
@@ -123,6 +107,8 @@ private struct ImageRow: View {
     let fetch: AgentState.Fetch?
     let inspect: () -> Void
     let cancel: () -> Void
+    @State private var hovering = false
+    @FocusState private var focused: Bool
 
     var body: some View {
         HStack(spacing: 10) {
@@ -132,10 +118,8 @@ private struct ImageRow: View {
                 .frame(width: 30)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(image.deviceTitle)
-                    .lineLimit(2)
-                    .help(image.models.joined(separator: "\n"))
-                Text("\(image.title) (\(image.build)) · \(image.bytes.formatted(.byteCount(style: .file)))")
+                Text("\(image.title) \(Text("(\(image.build))").foregroundStyle(.secondary))")
+                Text(image.subtitle(fetch: fetch))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
@@ -152,13 +136,28 @@ private struct ImageRow: View {
                 Button("Get Info", systemImage: "info.circle", action: inspect)
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
+                    .frame(width: 24, height: 24)
                     .help("Show image details and supported models")
             } else {
-                ProgressMark(mark: status.mark, activity: status.text)
-                Button("Cancel Download", systemImage: "xmark.circle", action: cancel)
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .help("Cancel this download")
+                Button(action: cancel) {
+                    Group {
+                        if hovering || focused {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 16))
+                                .foregroundStyle(.secondary)
+                        } else {
+                            ProgressMark(mark: status.mark, activity: status.text)
+                        }
+                    }
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .focused($focused)
+                .onHover { hovering = $0 }
+                .accessibilityLabel("Cancel Download")
+                .accessibilityValue(status.text)
+                .help("Cancel this download")
             }
         }
     }
@@ -177,6 +176,7 @@ private struct ImageRow: View {
 private struct ImageInfo: View {
     let image: AgentState.Image
     let remove: () -> Void
+    @State private var search = ""
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -193,8 +193,19 @@ private struct ImageInfo: View {
                         Text("You can remove this image when the restore finishes.")
                     }
                 }
-                Section("Models") {
-                    ForEach(image.models, id: \.self) { model in
+                if let path = image.path {
+                    Section("File") {
+                        Text(path)
+                            .font(.callout)
+                        Button("Show in Finder") {
+                            NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: path)])
+                        }
+                    }
+                }
+                Section("Supported Models") {
+                    TextField("Search by name or model identifier", text: $search)
+                        .textFieldStyle(.roundedBorder)
+                    ForEach(image.models.filter { search.isEmpty || $0.localizedStandardContains(search) }, id: \.self) { model in
                         Text(model)
                     }
                 }
@@ -214,7 +225,7 @@ private struct ImageInfo: View {
             }
             .padding(12)
         }
-        .frame(width: 360, height: 420)
+        .frame(width: 420, height: 460)
     }
 }
 

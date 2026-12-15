@@ -31,39 +31,11 @@ public static class ImageTitles
 
     public static string Title(this Release release) => release.Os.Length == 0 ? release.Version : $"{release.Os} {release.Version}";
 
-    /// The models an image serves, shortened when a Wi-Fi and Cellular pair share a name.
-    public static string DeviceTitle(this Image image)
+    public static string Subtitle(this Image image, Fetch? fetch)
     {
-        var names = image.Models.Select(model => model.Replace("WiFi", "Wi-Fi", StringComparison.Ordinal)).ToList();
-        if (image.Os == "macOS" && names.Count != 1)
-        {
-            return "Mac";
-        }
-        if (names.Count == 0)
-        {
-            return image.Id;
-        }
-        if (names.Count == 1)
-        {
-            return names[0];
-        }
-        if (names.Count == 2)
-        {
-            if (names.FirstOrDefault(name => name.Contains("Wi-Fi", StringComparison.Ordinal)) is { } wifi
-                && names.Contains(wifi.Replace("Wi-Fi", "Cellular", StringComparison.Ordinal)))
-            {
-                var family = wifi.Replace("(Wi-Fi, ", "(", StringComparison.Ordinal)
-                    .Replace(", Wi-Fi, ", ", ", StringComparison.Ordinal)
-                    .Replace(", Wi-Fi)", ")", StringComparison.Ordinal)
-                    .Replace(" (Wi-Fi)", "", StringComparison.Ordinal);
-                if (family != wifi)
-                {
-                    return family;
-                }
-            }
-            return $"{names[0]} and {names[1]}";
-        }
-        return $"{names[0]} + {names.Count - 1} more";
+        var size = Bytes.Format(image.Bytes);
+        var progress = fetch?.Id == image.Id ? $"{Bytes.Format(fetch.Done)} of {size}" : size;
+        return image.Summary is { } summary ? $"{summary} · {progress}" : progress;
     }
 
     public static string Summary(IEnumerable<Image> images)

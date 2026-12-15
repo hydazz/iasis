@@ -1490,28 +1490,28 @@
     "error": null,
     "images": [
       {
-        "id": "26B131-UniversalMac_27.2.1_26B131_Restore.ipsw",
+        "id": "233e85a09887579d47d0b195e7db72be7f204261059c6946f719acf6b300814f",
         "os": "macOS",
         "version": "27.2.1",
         "build": "26B131",
         "bytes": 19000000000,
+        "summary": null,
         "models": [
-          "MacBook Air (M1, 2020)"
+          "MacBook Air (M1, 2020) — MacBookAir10,1"
         ],
         "ready": true,
         "error": null,
-        "path": "/var/cache/iasis/images/26B131-UniversalMac_27.2.1_26B131_Restore.ipsw",
+        "path": "/var/cache/iasis/images/UniversalMac_27.2.1_26B131_Restore.ipsw",
         "in_use": true
       },
       {
-        "id": "iPad_Fall_2022_26.2_24C101_Restore.ipsw",
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         "os": "iPadOS",
         "version": "26.2",
         "build": "24C101",
         "bytes": 8000000000,
-        "models": [
-          "iPad (10th generation)"
-        ],
+        "summary": null,
+        "models": [],
         "ready": false,
         "error": "The image download stopped",
         "path": null,
@@ -1519,7 +1519,7 @@
       }
     ],
     "fetch": {
-      "id": "iPad_Fall_2022_26.2_24C101_Restore.ipsw",
+      "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
       "version": "26.2",
       "build": "24C101",
       "bytes": 8000000000,

@@ -256,6 +256,7 @@ mod tests {
             version: String::new(),
             build: String::new(),
             bytes: 0,
+            summary: None,
             models: Vec::new(),
             ready: true,
             error: None,

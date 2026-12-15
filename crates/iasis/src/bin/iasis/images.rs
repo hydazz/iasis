@@ -84,14 +84,6 @@ fn state(images: &Images, image: &Image) -> String {
     }
 }
 
-fn devices(image: &Image) -> String {
-    match image.models.as_slice() {
-        [] => String::new(),
-        [one] => one.clone(),
-        [first, rest @ ..] => format!("{first} and {} more", rest.len()),
-    }
-}
-
 pub fn list(images: &Images, screen: &Screen) -> String {
     if images.images.is_empty() {
         return "No stored images. Restores download what they need.\n".into();
@@ -102,7 +94,7 @@ pub fn list(images: &Images, screen: &Screen) -> String {
             id,
             format!("{} {} ({})", image.os, image.version, image.build),
             words::size(image.bytes),
-            devices(image),
+            image.summary.clone().unwrap_or_default(),
             state(images, image),
         ]);
     }
@@ -149,7 +141,7 @@ pub fn releases_view(releases: &[Release], images: &Images, screen: &Screen) -> 
         let stored = images
             .images
             .iter()
-            .find(|image| image.build == release.build && image.os == release.os);
+            .find(|image| Some(&image.id) == release.image.as_ref());
         grid.row([
             format!("{} {}", release.os, release.version),
             release.build.clone(),

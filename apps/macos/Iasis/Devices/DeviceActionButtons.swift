@@ -76,7 +76,7 @@ enum DeviceSymbol {
 
     static func system(_ name: String) -> String {
         switch name {
-        case "macOS": "laptopcomputer"
+        case "macOS": "desktopcomputer"
         case "iPadOS": "ipad"
         case "iOS": "iphone"
         case "tvOS": "appletv"

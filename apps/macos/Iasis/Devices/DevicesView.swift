@@ -260,15 +260,8 @@ private struct DownloadsButton: View {
         .help("Show the image download")
         .popover(isPresented: $showsDownload, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 6) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(image?.deviceTitle ?? fetch.version)
-                        .font(.headline)
-                        .lineLimit(2)
-                        .help(image?.models.joined(separator: "\n") ?? "")
-                    Text("\(image?.title ?? fetch.version) (\(fetch.build))")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
+                Text("\(image?.title ?? fetch.version) \(Text("(\(fetch.build))").foregroundStyle(.secondary))")
+                    .font(.headline)
                 HStack(spacing: 6) {
                     ProgressView(value: fetch.fraction)
                     Button("Cancel Download", systemImage: "xmark.circle.fill", action: cancel)

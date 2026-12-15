@@ -237,9 +237,7 @@ public sealed partial class MainWindow : Window
         {
             var image = state.Images.Fetching();
             DownloadIcon.Data = ProgressGeometry(fetch.Fraction());
-            DownloadModels.Text = image?.DeviceTitle() ?? fetch.Version;
-            ToolTipService.SetToolTip(DownloadModels, image is null ? null : string.Join("\n", image.Models));
-            DownloadVersion.Text = $"{image?.Title() ?? fetch.Version} ({fetch.Build})";
+            DownloadHeading.Text = $"{image?.Title() ?? fetch.Version} ({fetch.Build})";
             DownloadBar.Value = fetch.Fraction();
         }
         Tick(DateTimeOffset.Now);
