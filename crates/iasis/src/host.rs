@@ -501,7 +501,10 @@ struct Shared {
 }
 
 impl Shared {
-    fn name_identified(&self, snapshot: &mut Snapshot) {
+    /// Restore planning can see a new attachment before the inventory refreshes.
+    /// Update the model cache from either source before using the snapshot.
+    fn resolve(&self, snapshot: Snapshot) -> Snapshot {
+        let mut snapshot = self.present(snapshot);
         let identified = self.identified.lock().unwrap();
         for port in Port::ALL {
             let Some((enumeration, apple)) = &identified[port.index()] else {
@@ -513,14 +516,15 @@ impl Shared {
                 device.apple = Some(apple.clone());
             }
         }
+        drop(identified);
+        remember_models(&snapshot, &self.models);
+        snapshot
     }
 
-    /// Read current hardware for diagnostics, bypassing the cached snapshot.
     fn observe(&self) -> Result<(Status, Snapshot)> {
         let status = self.hub.status()?;
-        let mut snapshot = self.present(topology::discover(self.hub.topology())?);
-        self.name_identified(&mut snapshot);
-        Ok((status, snapshot))
+        let snapshot = topology::discover(self.hub.topology())?;
+        Ok((status, self.resolve(snapshot)))
     }
 
     fn present(
@@ -545,10 +549,7 @@ impl Shared {
         let snapshot = self.inventory.locate(self.hub.topology())?;
         #[cfg(target_os = "linux")]
         self.tunnels.follow(&snapshot);
-        let mut snapshot = self.present(snapshot);
-        self.name_identified(&mut snapshot);
-        remember_models(&snapshot, &self.models);
-        Ok(snapshot)
+        Ok(self.resolve(snapshot))
     }
 
     /// On a mapping failure, clear the old identities before the next report.
@@ -943,17 +944,14 @@ impl Shared {
             .map(|(_, read)| read)
             .cloned()
             .unwrap_or_default();
+        let seen = observe(snapshot, port);
         let readable = target.filter(|device| {
             last.needs_read()
                 && !self.work.ports.lock().unwrap()[i].busy()
-                && crate::view::setup_ready(
-                    &status.ports[i],
-                    observe(snapshot, port),
-                    Some(device),
-                    &self.models,
-                )
+                && crate::view::setup_ready(&status.ports[i], seen, Some(device), &self.models)
         });
-        let Some((device, udid)) = readable.and_then(|d| Some((d, d.serial_number.as_ref()?)))
+        let Some((device, udid, ecid)) =
+            readable.and_then(|d| Some((d, d.serial_number.as_ref()?, seen.ecid?)))
         else {
             *asked = None;
             return;
@@ -963,14 +961,25 @@ impl Shared {
         }) {
             return;
         }
-        let ecid = observe(snapshot, port).ecid;
-        let read = crate::post_restore::read(udid, &last, || {
+        let running = || {
             reachable
                 .get_or_init(|| restorekit::recovery::devices().unwrap_or_default())
                 .iter()
-                .any(|d| Some(d.ecid) == ecid)
-        });
-        if let (Some(ecid), Some(serial)) = (observe(snapshot, port).identity(None), &read.serial) {
+                .find(|d| d.ecid == ecid)
+        };
+        let read = crate::post_restore::read(udid, &last, || running().is_some());
+        // Lockdown can report the board without pairing. Reuse discovery on
+        // retries so repeated setup checks don't probe other devices.
+        if (known.is_none()
+            || reachable.get().is_some()
+            || (last.system.is_none() && read.system.is_some()))
+            && self.models.model(ecid).and_then(|m| m.hardware()).is_none()
+            && let Some(identity) = running().and_then(|d| d.identity.as_ref())
+        {
+            self.models
+                .remember_board(device, identity.cpid, identity.bdid);
+        }
+        if let Some(serial) = &read.serial {
             self.models.remember_serial(ecid, serial);
         }
         let read = Some((device.attachment.clone(), read));
@@ -1483,6 +1492,17 @@ mod tests {
 
     fn device(port: Port, vendor: u16, product: u16, ecid: Option<u64>) -> UsbDevice {
         let serial = ecid.map(|ecid| format!("CPID:8103 BDID:22 ECID:{ecid:016X} IBFL:3C"));
+        descriptor(port, vendor, product, 0, None, serial.as_deref())
+    }
+
+    fn descriptor(
+        port: Port,
+        vendor: u16,
+        product: u16,
+        release: u16,
+        name: Option<&str>,
+        serial: Option<&str>,
+    ) -> UsbDevice {
         let topology = Topology {
             bus: "1".into(),
             port_chain: vec![3, port.number()],
@@ -1495,10 +1515,10 @@ mod tests {
             topology,
             vendor_id: vendor,
             product_id: product,
-            serial_number: serial.clone(),
-            product: None,
+            serial_number: serial.map(str::to_owned),
+            product: name.map(str::to_owned),
             speed: Speed::High,
-            apple: AppleDevice::from_usb(vendor, product, 0, None, serial.as_deref()),
+            apple: AppleDevice::from_usb(vendor, product, release, serial),
             info: None,
         }
     }
@@ -1940,6 +1960,79 @@ mod tests {
     }
 
     #[test]
+    fn a_conflicting_usb_model_waits_for_the_board_and_cannot_replace_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("device-models.json");
+        let port = Port::ALL[0];
+        let booted = descriptor(
+            port,
+            0x05ac,
+            0x12ab,
+            0x0711,
+            Some("iPad"),
+            Some("00008020000000000000002A"),
+        );
+        let mut usb = snapshot();
+        usb.ports[0].devices.push(booted.clone());
+        assert_eq!(crate::identity::confirmation_ecid(&usb, port), Some(42));
+        let stale = |hardware: Option<(u16, u8)>| {
+            serde_json::json!({
+                "000000000000002a": {"identifier": "iPad7,11", "hardware": hardware}
+            })
+        };
+        for cache in [
+            serde_json::json!({}),
+            stale(None),
+            stale(Some((0x8010, 0x1c))),
+        ] {
+            std::fs::write(&path, cache.to_string()).unwrap();
+            let models = Models::open(path.clone());
+            remember_models(&usb, &models);
+            let host = crate::view::Host {
+                store: None,
+                models: &models,
+            };
+            let name = crate::view::name(Some(42), Some(&booted), DebugActions::Silent, &host);
+            assert_eq!(name.as_deref(), Some("iPad"));
+            assert!(models.supports_setup(Some(42), Some(&booted)));
+            assert_eq!(models.model(42).unwrap().hardware(), None);
+            let saved = Models::open(path.clone()).model(42).unwrap();
+            assert_eq!(saved.chip(), Some(0x8020));
+            assert_eq!(saved.identifier(), None);
+        }
+
+        let models = Models::open(path.clone());
+        models.remember_board(&booted, 0x8010, 0x1c);
+        assert_eq!(models.model(42).unwrap().hardware(), None);
+        models.remember_board(&booted, 0x8020, 0x24);
+        remember_models(&usb, &models);
+        let running = Models::open(path.clone()).model(42).unwrap();
+        assert_eq!(running.identifier(), Some("iPad11,6"));
+        assert_eq!(running.hardware(), Some((0x8020, 0x24)));
+
+        // Older agents could also save the USB name alongside the real board.
+        let mixed = serde_json::json!({
+            "000000000000002a": {"identifier":"iPad7,11", "hardware":[0x8020, 0x26]}
+        });
+        std::fs::write(&path, mixed.to_string()).unwrap();
+        let known = Models::open(path.clone()).model(42).unwrap();
+        assert_eq!(known.identifier(), Some("iPad11,7"));
+
+        for (board, identifier) in [(0x24, "iPad11,6"), (0x26, "iPad11,7")] {
+            let serial = format!("CPID:8020 BDID:{board:02X} ECID:2A");
+            let recovery = descriptor(port, 0x05ac, 0x1281, 0, None, Some(&serial));
+            usb.ports[0].devices = vec![recovery];
+            remember_models(&usb, &Models::open(path.clone()));
+            usb.ports[0].devices = vec![booted.clone()];
+            let models = Models::open(path.clone());
+            remember_models(&usb, &models);
+            let model = models.model(42).unwrap();
+            assert_eq!(model.identifier(), Some(identifier));
+            assert_eq!(model.hardware(), Some((0x8020, board)));
+        }
+    }
+
+    #[test]
     fn a_target_keeps_its_identity_while_its_attachment_lasts() {
         use crate::images::{Network, Store};
         use iasis_api::PortView;
@@ -2059,9 +2152,9 @@ mod tests {
         assert_eq!(silent.ecid, row.ecid);
         assert!(silent.mode.is_none());
 
-        usb.ports[0]
-            .devices
-            .push(device(one, 0x05ac, 0x1227, Some(42)));
+        let recovery =
+            |pid| descriptor(one, 0x05ac, pid, 0, None, Some("CPID:8101 BDID:14 ECID:2A"));
+        usb.ports[0].devices.push(recovery(0x1227));
         let dfu = sample(&mut status, &usb, &models);
         assert_eq!(dfu.device, row.device);
         assert_eq!(dfu.serial.as_deref(), Some("TESTSERIAL"));
@@ -2079,9 +2172,7 @@ mod tests {
         usb.ports[0].devices.clear();
         let reattached = sample(&mut status, &usb, &models);
         assert!(reattached.device.is_none() && reattached.ecid.is_none());
-        usb.ports[0]
-            .devices
-            .push(device(one, 0x05ac, 0x1281, Some(42)));
+        usb.ports[0].devices.push(recovery(0x1281));
         let later = sample(&mut status, &usb, &Models::open(path));
         assert_eq!(later.device, row.device);
         assert!(later.serial.is_none());
@@ -2146,6 +2237,7 @@ mod tests {
                 ecid: 9,
                 source: IdentitySource::Kis,
             },
+            serial_chip: None,
             hardware: Some((0x8142, 0x24)),
             serial: None,
         });

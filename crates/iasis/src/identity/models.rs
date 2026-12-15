@@ -5,15 +5,18 @@ use std::{
     sync::Mutex,
 };
 
+use restorekit::device;
 use serde::{Deserialize, Serialize};
 
 use crate::{images::Store, topology::UsbDevice};
 
-/// The model an ECID belongs to. The agent saves nothing else about a device.
+/// Identification evidence for one ECID.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct DeviceModel {
     identifier: Option<String>,
-    hardware: Option<(u32, u32)>,
+    hardware: Option<(u16, u8)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    serial_chip: Option<u16>,
 }
 
 impl DeviceModel {
@@ -23,17 +26,17 @@ impl DeviceModel {
         };
         Self {
             identifier: apple.model.clone().filter(|name| !name.is_empty()),
-            hardware: apple
-                .hardware
-                .map(|(chip, board)| (u32::from(chip), u32::from(board))),
+            hardware: apple.hardware,
+            serial_chip: apple.serial_chip,
         }
     }
 
     #[cfg(test)]
-    pub(crate) fn of(identifier: Option<&str>, hardware: Option<(u32, u32)>) -> Self {
+    pub(crate) fn of(identifier: Option<&str>, hardware: Option<(u16, u8)>) -> Self {
         Self {
             identifier: identifier.map(str::to_owned),
             hardware,
+            serial_chip: None,
         }
     }
 
@@ -43,38 +46,36 @@ impl DeviceModel {
 
     pub(crate) fn hardware(&self) -> Option<(u32, u32)> {
         self.hardware
+            .map(|(chip, board)| (chip.into(), board.into()))
     }
 
     pub(crate) fn name(&self, store: Option<&Store>) -> Option<String> {
         store
-            .and_then(|store| store.device_name(self.identifier(), self.hardware))
+            .and_then(|store| store.device_name(self.identifier(), self.hardware()))
             .or_else(|| {
                 let model = match self.hardware {
-                    Some((chip, board)) => {
-                        restorekit::device::lookup(chip.try_into().ok()?, board.try_into().ok()?)
-                    }
-                    None => restorekit::device::lookup_identifier(self.identifier()?),
+                    Some((chip, board)) => device::lookup(chip, board),
+                    None => device::lookup_identifier(self.identifier()?),
                 }?;
                 Some(model.name.to_owned())
             })
             .or_else(|| self.identifier.clone())
     }
 
-    fn with_known(mut self, known: &Self) -> Self {
-        let conflict = self
-            .identifier
-            .as_ref()
-            .zip(known.identifier.as_ref())
-            .is_some_and(|(a, b)| a != b)
-            || self
-                .hardware
-                .zip(known.hardware)
-                .is_some_and(|(a, b)| a != b);
-        if !conflict {
-            self.identifier = self.identifier.or_else(|| known.identifier.clone());
-            self.hardware = self.hardware.or(known.hardware);
+    pub(crate) fn chip(&self) -> Option<u16> {
+        self.hardware.map(|(chip, _)| chip).or(self.serial_chip)
+    }
+
+    fn resolve(&mut self) {
+        if let Some((chip, board)) = self.hardware {
+            self.serial_chip = None;
+            if let Some(model) = device::lookup(chip, board) {
+                self.identifier = Some(model.identifier.to_owned());
+            }
+        } else if self.serial_chip.is_some() {
+            // A chip can rule out a cached USB name but can't confirm it.
+            self.identifier = None;
         }
-        self
     }
 }
 
@@ -110,14 +111,27 @@ impl Models {
     }
 
     pub(crate) fn model(&self, ecid: u64) -> Option<DeviceModel> {
-        let entries = self.entries.lock().unwrap();
-        entries.get(&format!("{ecid:016x}")).cloned()
+        let mut model = self
+            .entries
+            .lock()
+            .unwrap()
+            .get(&format!("{ecid:016x}"))
+            .cloned()?;
+        model.resolve();
+        Some(model)
+    }
+
+    pub(crate) fn restore_issue(&self, ecid: u64) -> Option<&'static str> {
+        crate::restore::restore_issue(self.model(ecid)?.chip()?.into())
     }
 
     pub(crate) fn supports_setup(&self, ecid: Option<u64>, device: Option<&UsbDevice>) -> bool {
-        if let Some(kind) = device.and_then(|d| d.apple.as_ref()?.model.as_deref())
-            && !kind.is_empty()
-        {
+        // Setup only needs the family, including when the USB model was rejected.
+        let live = device.and_then(|d| {
+            let apple = d.apple.as_ref()?;
+            apple.model.as_deref().or_else(|| d.product_name())
+        });
+        if let Some(kind) = live.filter(|kind| !kind.is_empty()) {
             return crate::post_restore::supports(kind);
         }
         ecid.and_then(|id| self.model(id))
@@ -146,24 +160,53 @@ impl Models {
         if ecid == 0 {
             return;
         }
-        if let Some(serial) = device
-            .apple
-            .as_ref()
-            .and_then(|apple| apple.serial.as_deref())
-        {
+        let Some(apple) = &device.apple else {
+            return;
+        };
+        if let Some(serial) = apple.serial.as_deref() {
             self.remember_serial(ecid, serial);
         }
-        let mut model = DeviceModel::read(device);
-        if model == DeviceModel::default() {
+        self.record(ecid, DeviceModel::read(device));
+    }
+
+    pub(crate) fn remember_board(&self, device: &UsbDevice, chip: u16, board: u8) {
+        let Some(apple) = &device.apple else {
+            return;
+        };
+        let Some(ecid) = apple.target_ecid() else {
+            return;
+        };
+        if apple.serial_chip.is_some_and(|id| id != chip) {
             return;
         }
+        let model = DeviceModel {
+            hardware: Some((chip, board)),
+            ..DeviceModel::default()
+        };
+        self.record(ecid, model);
+    }
+
+    fn record(&self, ecid: u64, mut model: DeviceModel) {
         let key = format!("{ecid:016x}");
         let mut entries = self.entries.lock().unwrap();
-        if let Some(known) = entries.get(&key) {
-            model = model.with_known(known);
-            if &model == known {
-                return;
-            }
+        let known = entries.get(&key);
+        if let Some(known) = known
+            && model.hardware.is_none()
+            && model
+                .chip()
+                .zip(known.chip())
+                .is_none_or(|(live, saved)| live == saved)
+        {
+            model.hardware = known.hardware;
+            model.serial_chip = model.serial_chip.or(known.serial_chip);
+            model.identifier = model.identifier.or_else(|| known.identifier.clone());
+        }
+        model.resolve();
+        if Some(&model) == known {
+            return;
+        }
+        if model == DeviceModel::default() {
+            return;
         }
         entries.insert(key, model);
         if let Some(path) = &self.file

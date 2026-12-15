@@ -35,7 +35,10 @@ pub struct AppleDevice {
     pub mode: AppleMode,
     pub model: Option<String>,
     pub identity: Identity,
-    /// The chip and board IDs, from a DFU or recovery serial or a KIS read.
+    /// A CPID-ECID serial can rule out a model without identifying the board.
+    #[serde(skip)]
+    pub(crate) serial_chip: Option<u16>,
+    /// Chip and board from a serial, a KIS read or a booted Mac descriptor.
     pub hardware: Option<(u16, u8)>,
     /// The hardware serial number, from recovery's serial or a booted Mac's.
     pub serial: Option<String>,
@@ -60,7 +63,6 @@ impl AppleDevice {
         vendor: u16,
         product: u16,
         release: u16,
-        name: Option<&str>,
         serial: Option<&str>,
     ) -> Option<Self> {
         use restorekit::{UsbMode, device};
@@ -74,40 +76,27 @@ impl AppleDevice {
             UsbMode::Booted | UsbMode::Mobile => AppleMode::Booted,
             UsbMode::Wtf | UsbMode::Billboard | UsbMode::Other => return None,
         };
-        let model = matches!(mode, AppleMode::Restore | AppleMode::Booted)
-            .then(|| product_type(name?, release))
+        // Mobile devices and the restore OS don't reliably encode the model in bcdDevice.
+        let mac = (described.mode == UsbMode::Booted)
+            .then(|| device::model_from_usb(product, release))
             .flatten();
         Some(Self {
             mode,
-            model,
+            model: mac.map(|m| m.identifier.to_owned()),
             identity: described
                 .ecid
                 .map_or(Identity::Missing, |ecid| Identity::Known {
                     ecid,
                     source: IdentitySource::UsbSerial,
                 }),
+            serial_chip: described.cpid,
             hardware: described
                 .identity
-                .map(|identity| (identity.cpid, identity.bdid)),
+                .map(|identity| (identity.cpid, identity.bdid))
+                .or_else(|| mac.map(|m| (m.cpid, m.bdid))),
             serial: described.srnm,
         })
     }
-}
-
-/// Running devices encode the model suffix in BCD, e.g. MacBook Air 10.01 is
-/// `MacBookAir10,1`.
-fn product_type(name: &str, release: u16) -> Option<String> {
-    let family: String = name.chars().filter(|c| *c != ' ').collect();
-    let decimal = |byte: u16| {
-        let (tens, units) = (byte >> 4, byte & 0xf);
-        (tens < 10 && units < 10).then_some(tens * 10 + units)
-    };
-    let (major, minor) = (decimal(release >> 8)?, decimal(release & 0xff)?);
-    (!family.is_empty()
-        && family.bytes().all(|b| b.is_ascii_alphabetic())
-        && major > 0
-        && minor > 0)
-        .then(|| format!("{family}{major},{minor}"))
 }
 
 pub fn mode_name(mode: AppleMode) -> &'static str {
@@ -307,79 +296,63 @@ pub(crate) mod tests {
             serial_number: serial.clone(),
             product: None,
             speed: Speed::High,
-            apple: AppleDevice::from_usb(0x05ac, pid, 0, None, serial.as_deref()),
+            apple: AppleDevice::from_usb(0x05ac, pid, 0, serial.as_deref()),
             attachment: crate::topology::Attachment::default(),
             info: None,
         }
     }
 
     #[test]
-    fn names_running_systems_and_restore_os_from_their_descriptors() {
-        // USB descriptor formats observed on Macs and iPads.
-        let read = |product, release, name, serial| {
-            let apple =
-                AppleDevice::from_usb(0x05ac, product, release, Some(name), Some(serial)).unwrap();
-            let ecid = apple.ecid();
-            (apple.mode, apple.model, ecid)
-        };
-        let model = |id: &str| Some(id.to_owned());
-        assert_eq!(
-            read(0x1905, 0x1703, "Mac", "TESTMAC026"),
-            (AppleMode::Booted, model("Mac17,3"), None)
-        );
-        assert_eq!(
-            read(0x1903, 0x1001, "MacBook Air", "TESTDEVICE27"),
-            (AppleMode::Booted, model("MacBookAir10,1"), None)
-        );
-        assert_eq!(
-            read(0x12ab, 0x1318, "iPad", "0000810100100000A5150005"),
-            (
-                AppleMode::Booted,
-                model("iPad13,18"),
-                Some(0x00100000a5150005)
-            )
-        );
-        assert_eq!(
-            read(0x12ac, 0x1318, "iPad", "00008101-00100000A5150005"),
-            (
-                AppleMode::Restore,
-                model("iPad13,18"),
-                Some(0x00100000a5150005)
-            )
-        );
-        assert_eq!(
-            read(0x12ac, 0x1409, "Mac", "00006020-00100000A515001C\0"),
-            (
-                AppleMode::Restore,
-                model("Mac14,9"),
-                Some(0x00100000a515001c)
-            )
-        );
-        assert_eq!(
-            read(
-                0x1227,
-                0,
-                "Apple Mobile Device (DFU Mode)",
-                "SDOM:01 CPID:8112 CPRV:11 CPFM:03 SCEP:01 BDID:28 ECID:00100000A5150008 IBFL:3C"
-            ),
-            (AppleMode::Dfu, None, Some(0x00100000a5150008))
-        );
-        assert_eq!(product_type("Mac", 0), None);
-        assert_eq!(product_type("Mac", 0x1a03), None);
-        assert_eq!(product_type("Mac 2", 0x1703), None);
-        assert_eq!(
-            read(0x12ac, 0x1318, "iPad", "00008101-0000000000000000").2,
-            None
-        );
-        assert_eq!(
-            read(0x12ac, 0x1318, "iPad", "0000810100100000-A5150005").2,
-            None
-        );
+    fn only_booted_macs_use_the_usb_release_to_identify_the_board() {
+        for (pid, release, id) in [
+            (0x1905, 0x1703, "Mac17,3"),
+            (0x1903, 0x1001, "MacBookAir10,1"),
+        ] {
+            let mac = AppleDevice::from_usb(0x05ac, pid, release, Some("TESTMAC026")).unwrap();
+            assert_eq!(mac.mode, AppleMode::Booted);
+            assert_eq!(mac.model.as_deref(), Some(id));
+            let (chip, board) = mac.hardware.unwrap();
+            assert_eq!(
+                restorekit::device::lookup(chip, board).unwrap().identifier,
+                id
+            );
+            assert_eq!(mac.ecid(), None);
+        }
+        // An eighth-generation iPad reports 0x0711. A9 iPads share one
+        // product identifier across two chips. Neither establishes a board.
+        for (pid, release, serial, chip) in [
+            (0x12ab, 0x0711, "00008020000000000000002A", 0x8020),
+            (0x12ab, 0x0611, "00008003000000000000002A", 0x8003),
+            (0x12ac, 0x1409, "00006020-000000000000002A\0", 0x6020),
+        ] {
+            let device = AppleDevice::from_usb(0x05ac, pid, release, Some(serial)).unwrap();
+            assert_eq!(device.ecid(), Some(42));
+            assert_eq!(device.serial_chip, Some(chip));
+            assert_eq!((device.model, device.hardware), (None, None));
+        }
+        for serial in ["00008101-0000000000000000", "0000810100100000-A5150005"] {
+            assert_eq!(
+                AppleDevice::from_usb(0x05ac, 0x12ac, 0x1318, Some(serial))
+                    .unwrap()
+                    .ecid(),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn chip_alone_excludes_t2_before_confirmation() {
+        let mut usb = snapshot();
+        let mut target = device(0x12ac, None);
+        target.apple = AppleDevice::from_usb(0x05ac, 0x12ac, 0, Some("00008012-000000000000002A"));
+        usb.ports[0].devices.push(target);
+        assert_eq!(confirmation_ecid(&usb, Port::ALL[0]), Some(42));
+        assert!(usb.restore_issue(Port::ALL[0]).unwrap().contains("T2"));
     }
 
     #[test]
     fn a_dfu_serial_gives_the_ecid_chip_and_board_and_nothing_partial() {
-        let dfu = |serial| AppleDevice::from_usb(0x05ac, 0x1227, 0, None, Some(serial)).unwrap();
+        let dfu = |serial| AppleDevice::from_usb(0x05ac, 0x1227, 0, Some(serial)).unwrap();
         let read = dfu("CPID:8103 CPRV:11 BDID:22 ECID:001234567890ABCD IBFL:3C");
         assert_eq!(read.ecid(), Some(0x001234567890abcd));
         assert_eq!(read.hardware, Some((0x8103, 0x22)));
@@ -396,7 +369,6 @@ pub(crate) mod tests {
             0x05ac,
             0xf014,
             0,
-            None,
             Some("CPID:1612 BDID:0E813200 ECID:00100000A5150006"),
         )
         .unwrap();
@@ -436,6 +408,7 @@ pub(crate) mod tests {
                 ecid: 42,
                 source: IdentitySource::UsbSerial,
             },
+            serial_chip: None,
             hardware: None,
             serial: None,
         });
