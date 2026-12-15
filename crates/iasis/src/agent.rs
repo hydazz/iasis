@@ -155,14 +155,16 @@ const RECENT_JOBS: usize = 64;
 /// The ID counter outlives even the oldest retained result.
 struct Jobs {
     file: PathBuf,
+    models: Arc<Models>,
     last: u64,
     entries: VecDeque<(u64, PortWork)>,
 }
 
 impl Jobs {
-    fn open(file: PathBuf) -> Self {
+    fn open(file: PathBuf, models: Arc<Models>) -> Self {
         Self {
             file,
+            models,
             last: 0,
             entries: VecDeque::new(),
         }
@@ -195,7 +197,7 @@ impl Jobs {
             if path != self.path(id) {
                 continue;
             }
-            match Run::reopen(id, &path) {
+            match Run::reopen(id, &path, self.models.clone()) {
                 Ok(run) => self.entries.push_back((id, run)),
                 Err(error) => log::error!("Couldn't read {}: {error:#}", path.display()),
             }
@@ -248,7 +250,7 @@ impl Jobs {
 
     fn register(&mut self, id: u64, run: PortWork) {
         self.prune();
-        if let Err(error) = run.assign(id, self.path(id)) {
+        if let Err(error) = run.assign(id, self.path(id), self.models.clone()) {
             run.stop(
                 iasis_api::StepState::NotStarted,
                 format!("Couldn't save job {id}: {error:#}"),
@@ -303,12 +305,13 @@ fn save_last(file: &Path, last: u64) -> Result<()> {
 /// Each job with its device's name, serial and model identifier, when known.
 fn job_records(
     jobs: Vec<(u64, PortWork)>,
-    identity: impl Fn(u64) -> [Option<String>; 3],
+    identity: impl Fn(u64) -> [Option<String>; 2],
 ) -> Vec<JobRecord> {
     jobs.into_iter()
         .map(|(id, work)| {
             let run = work.snapshot();
-            let [device, serial, model] = run.device_ecid().map(&identity).unwrap_or_default();
+            let ecid = run.device_ecid();
+            let [device, model] = ecid.map(&identity).unwrap_or_default();
             JobRecord {
                 id,
                 kind: work.kind,
@@ -316,7 +319,7 @@ fn job_records(
                 port: work.port,
                 device_kind: crate::view::apple_kind(device.as_deref(), model.as_deref()),
                 device,
-                serial,
+                serial: ecid.and_then(|id| work.serial(id)),
                 started_at: work.started_at,
                 finished_at: work.finished_at(),
                 outcome: run.outcome(),
@@ -645,7 +648,8 @@ impl Agent {
         }
         log::info!("Started {}", update::versions());
         let changes = Arc::<Watch>::default();
-        let mut jobs = Jobs::open(home.state.join("last-job"));
+        let models = Arc::new(Models::open(home.state.join("device-models.json")));
+        let mut jobs = Jobs::open(home.state.join("last-job"), models.clone());
         let hubs = jobs.recover(&changes);
         let supervision = Arc::new(crate::supervision::Supervision::open(&home.supervision()));
         Ok(Arc::new(Self {
@@ -662,7 +666,7 @@ impl Agent {
                     log::error!("Image store unavailable: {error:#}");
                     format!("Restore images are unavailable: {error:#}")
                 }),
-            models: Arc::new(Models::open(home.state.join("device-models.json"))),
+            models,
             engine: RestoreEngine::for_host(
                 home.cache.join("restores"),
                 home.state.join("restore-timings.json"),
@@ -758,7 +762,6 @@ impl Agent {
             jobs: job_records(jobs, |id| {
                 [
                     self.models.name(id, self.store.as_ref().ok()),
-                    self.models.serial(id),
                     self.models
                         .model(id)
                         .and_then(|model| model.identifier().map(str::to_owned)),
@@ -2276,9 +2279,9 @@ mod socket {
     fn a_new_connection_can_follow_a_job_after_the_submitter_and_hub_leave() {
         let changes = Arc::new(Watch::default());
         let dir = tempfile::tempdir().unwrap();
-        let jobs = Mutex::new(Jobs::open(dir.path().join("last-job")));
+        let models = Arc::new(Models::default());
+        let jobs = Mutex::new(Jobs::open(dir.path().join("last-job"), models.clone()));
         jobs.lock().unwrap().allocate(1).unwrap();
-        let models = Models::default();
         let run = Run::restore(
             4,
             Target {
@@ -2329,9 +2332,7 @@ mod socket {
                     &changes,
                     |_, _| Reply::Ok,
                     || State {
-                        jobs: job_records(jobs.lock().unwrap().recent(), |id| {
-                            [None, models.serial(id), None]
-                        }),
+                        jobs: job_records(jobs.lock().unwrap().recent(), |_| Default::default()),
                         ..State::default()
                     },
                 )
@@ -2624,7 +2625,7 @@ mod tests {
     fn a_restart_never_reassigns_an_issued_job_id() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("last-job");
-        let open = || Jobs::open(path.clone());
+        let open = || Jobs::open(path.clone(), Arc::default());
         assert_eq!(open().allocate(2).unwrap(), 1..=2);
         let mut restarted = open();
         assert!(restarted.recent().is_empty());
@@ -2633,7 +2634,7 @@ mod tests {
         assert!(open().allocate(1).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "incomplete");
         assert!(
-            Jobs::open(dir.path().join("missing/last-job"))
+            Jobs::open(dir.path().join("missing/last-job"), Arc::default())
                 .allocate(1)
                 .is_err()
         );
@@ -2642,7 +2643,7 @@ mod tests {
     #[test]
     fn a_job_that_cannot_be_recorded_cannot_start() {
         let dir = tempfile::tempdir().unwrap();
-        let mut jobs = Jobs::open(dir.path().join("last-job"));
+        let mut jobs = Jobs::open(dir.path().join("last-job"), Arc::default());
         let id = jobs.allocate(1).unwrap().next().unwrap();
         fs::create_dir(jobs.path(id)).unwrap();
         let run = Run::restore(
@@ -2683,7 +2684,7 @@ mod tests {
     fn a_restart_interrupts_each_unfinished_job_without_claiming_its_port() {
         use iasis_api::{EraseVerdict, Outcome, SetupLanguage, StepState};
         let dir = tempfile::tempdir().unwrap();
-        let open = || Jobs::open(dir.path().join("last-job"));
+        let open = || Jobs::open(dir.path().join("last-job"), Arc::default());
         let mut jobs = open();
         let setup = SetupOptions {
             region: SetupLanguage {
@@ -2778,9 +2779,43 @@ mod tests {
     }
 
     #[test]
+    fn recent_jobs_keep_the_serial_known_at_completion_after_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("last-job");
+        let models = Arc::new(Models::default());
+        let mut jobs = Jobs::open(path.clone(), models.clone());
+        for id in jobs.allocate(2).unwrap() {
+            let target = Target {
+                port: Port::ALL[0],
+                generation: 1,
+                ecid: Some(40 + id),
+            };
+            let run = Run::restore(1, target, Operation::Restore, None, Arc::default());
+            jobs.register(id, run.clone());
+            run.start();
+            if id == 1 {
+                models.remember_serial(41, "ORIGINAL");
+            }
+            run.complete();
+        }
+        drop(jobs);
+        let fresh = Arc::new(Models::default());
+        let mut jobs = Jobs::open(path, fresh.clone());
+        jobs.recover(&Arc::default());
+        assert!(fresh.serial(41).is_none());
+        let restored = job_records(jobs.recent(), |_| Default::default());
+        assert_eq!(restored[0].serial.as_deref(), Some("ORIGINAL"));
+        assert_eq!(restored[1].serial, None);
+        fresh.remember_serial(42, "REPLACEMENT");
+        let updated = job_records(jobs.recent(), |_| Default::default());
+        assert_eq!(updated[0], restored[0]);
+        assert_eq!(updated[1].serial.as_deref(), Some("REPLACEMENT"));
+    }
+
+    #[test]
     fn retained_results_are_bounded_and_active_jobs_survive_eviction() {
         let dir = tempfile::tempdir().unwrap();
-        let mut jobs = Jobs::open(dir.path().join("last-job"));
+        let mut jobs = Jobs::open(dir.path().join("last-job"), Arc::default());
         jobs.allocate(RECENT_JOBS + 6).unwrap();
         let run = || {
             Run::restore(
@@ -2824,7 +2859,7 @@ mod tests {
             fs::read_dir(dir.path().join("jobs")).unwrap().count(),
             RECENT_JOBS
         );
-        let mut restarted = Jobs::open(dir.path().join("last-job"));
+        let mut restarted = Jobs::open(dir.path().join("last-job"), Arc::default());
         assert!(restarted.recover(&Arc::default()).is_empty());
         assert_eq!(restarted.recent().len(), RECENT_JOBS);
     }

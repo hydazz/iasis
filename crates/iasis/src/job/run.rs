@@ -15,7 +15,7 @@ use iasis_api::{
 use log::Level;
 use serde::{Deserialize, Serialize};
 
-use crate::{logging::hub_port, watch::Watch};
+use crate::{identity::models::Models, logging::hub_port, watch::Watch};
 
 pub(crate) type PortWork = Arc<Run>;
 
@@ -28,6 +28,15 @@ struct Saved {
     started_at: DateTime<Utc>,
     finished_at: Option<DateTime<Utc>>,
     run: OperationRun,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    serial: Option<String>,
+}
+
+struct Registration {
+    id: u64,
+    path: PathBuf,
+    models: Arc<Models>,
+    saved_serial: Option<String>,
 }
 
 pub(crate) struct Run {
@@ -36,7 +45,7 @@ pub(crate) struct Run {
     pub(crate) generation: u32,
     pub kind: JobKind,
     /// Assigned once the agent accepts the job.
-    registration: OnceLock<(u64, PathBuf)>,
+    registration: OnceLock<Registration>,
     pub started_at: DateTime<Utc>,
     state: Mutex<OperationRun>,
     finished: OnceLock<DateTime<Utc>>,
@@ -147,18 +156,30 @@ impl Run {
     }
 
     pub fn id(&self) -> Option<u64> {
-        self.registration.get().map(|(id, _)| *id)
+        self.registration.get().map(|job| job.id)
     }
 
-    pub fn assign(&self, id: u64, path: PathBuf) -> Result<()> {
+    // Recovery can reveal the hardware serial partway through a restore. Keep it with
+    // the job without using historical records to identify live devices.
+    pub fn serial(&self, ecid: u64) -> Option<String> {
+        let job = self.registration.get()?;
+        job.saved_serial.clone().or_else(|| job.models.serial(ecid))
+    }
+
+    pub fn assign(&self, id: u64, path: PathBuf, models: Arc<Models>) -> Result<()> {
         self.registration
-            .set((id, path))
-            .expect("a job is registered once");
+            .set(Registration {
+                id,
+                path,
+                models,
+                saved_serial: None,
+            })
+            .unwrap_or_else(|_| panic!("a job is registered once"));
         self.save(&self.state.lock().unwrap(), self.finished_at())
     }
 
     fn save(&self, state: &OperationRun, finished_at: Option<DateTime<Utc>>) -> Result<()> {
-        let Some((_, path)) = self.registration.get() else {
+        let Some(Registration { path, .. }) = self.registration.get() else {
             return Ok(());
         };
         let dir = path.parent().expect("job directory");
@@ -172,13 +193,14 @@ impl Run {
                 started_at: self.started_at,
                 finished_at,
                 run: state.clone(),
+                serial: state.device_ecid().and_then(|ecid| self.serial(ecid)),
             },
         )?;
         file.persist(path)?;
         Ok(())
     }
 
-    pub fn reopen(id: u64, path: &Path) -> Result<PortWork> {
+    pub fn reopen(id: u64, path: &Path, models: Arc<Models>) -> Result<PortWork> {
         let saved: Saved = serde_json::from_slice(&fs::read(path)?)?;
         ensure!(
             !saved.run.steps.is_empty() && saved.run.finished() == saved.finished_at.is_some(),
@@ -190,7 +212,12 @@ impl Run {
             generation: saved.generation,
             kind: crate::view::job_kind(&saved.run),
             started_at: saved.started_at,
-            registration: OnceLock::from((id, path.to_owned())),
+            registration: OnceLock::from(Registration {
+                id,
+                path: path.to_owned(),
+                models,
+                saved_serial: saved.serial,
+            }),
             state: Mutex::new(saved.run),
             finished: saved.finished_at.map(OnceLock::from).unwrap_or_default(),
             changes: Arc::default(),
