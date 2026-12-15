@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tempfile::TempPath;
 
-use crate::{identity::models::DeviceModel, restore::PreparedIpsw, watch::Watch};
+use crate::{restore::PreparedIpsw, watch::Watch};
 
 const CATALOG: &str = "https://api.ipsw.me";
 /// Leave room for the catalog of all devices and releases.
@@ -1302,27 +1302,6 @@ impl Store {
             state.devices_asked = Some(Instant::now());
         }
         known(&self.0.devices()?).with_context(unknown)
-    }
-
-    pub(crate) fn hardware_for(&self, model: &DeviceModel) -> Result<(u32, u32)> {
-        if let Some(hardware) = model.hardware() {
-            return Ok(hardware);
-        }
-        let identifier = model
-            .identifier()
-            .context("the target's model is not known")?;
-        let known = |devices: &[Device]| {
-            devices
-                .iter()
-                .find(|device| device.identifier == identifier)
-                .and_then(|device| device.hardware.first().copied())
-        };
-        let saved = known(&self.0.lock().saved.devices);
-        match saved {
-            Some(hardware) => Ok(hardware),
-            None => known(&self.0.devices()?)
-                .with_context(|| format!("Unknown device model {identifier}")),
-        }
     }
 
     /// An unlisted model can still use a matching local IPSW.

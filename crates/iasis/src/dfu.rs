@@ -565,6 +565,7 @@ pub(crate) mod tests {
                     ecid,
                     source: IdentitySource::UsbSerial,
                 }),
+                serial_chip: None,
                 hardware: None,
                 serial: None,
             }),
