@@ -58,7 +58,6 @@ const DEBUG_USB_ONLY: [u16; 10] = [
 pub(crate) struct Work {
     pub hub: u64,
     pub ports: PortSlots,
-    jobs: Mutex<[Option<PortJob>; PORT_COUNT]>,
     unreported: AtomicBool,
     changes: Arc<Watch>,
     taken: [AtomicBool; PORT_COUNT],
@@ -107,7 +106,6 @@ impl Work {
         Self {
             hub,
             ports: PortSlots::default(),
-            jobs: Mutex::default(),
             unreported: AtomicBool::new(false),
             changes,
             taken: Default::default(),
@@ -193,17 +191,24 @@ impl Work {
         self.ports.lock().unwrap()[port.index()].signalled(ecid, generation, Instant::now());
     }
 
-    pub(crate) fn job(&self, port: Port, job: Option<PortJob>) {
-        let mut jobs = self.jobs.lock().unwrap();
-        if jobs[port.index()] != job {
-            jobs[port.index()] = job;
-            drop(jobs);
+    pub(crate) fn job(&self, run: &crate::job::PortWork, job: Option<PortJob>) {
+        let mut slots = self.ports.lock().unwrap();
+        let slot = &mut slots[run.port.index()];
+        if slot
+            .run
+            .as_ref()
+            .is_some_and(|owner| Arc::ptr_eq(owner, run))
+            && slot.worker != job
+        {
+            slot.worker = job;
+            drop(slots);
             self.report_changed();
         }
     }
 
     pub(crate) fn restoring(&self, port: Port) -> bool {
-        self.jobs.lock().unwrap()[port.index()]
+        self.ports.lock().unwrap()[port.index()]
+            .worker
             .as_ref()
             .is_some_and(|job| job.status.phase == OperationPhase::Running)
     }
@@ -454,12 +459,12 @@ fn finish_step(
 fn compose(
     seen: &Seen,
     access: [RestoreAccess; PORT_COUNT],
-    jobs: &[Option<PortJob>; PORT_COUNT],
     slots: &[PortSlot; PORT_COUNT],
 ) -> [Option<PortReport>; PORT_COUNT] {
     std::array::from_fn(|index| {
         let (generation, observed) = seen[index]?;
-        let job = jobs[index]
+        let job = slots[index]
+            .worker
             .as_ref()
             .filter(|job| same_target(job.generation, generation, observed, job.status.ecid));
         Some(PortReport {
@@ -575,8 +580,8 @@ impl Shared {
         let state_moved = was.is_none_or(|was| was.state() != status.state());
         let restarted = status.uptime_ms < view.uptime_ms;
         if restarted {
-            *self.work.jobs.lock().unwrap() = [const { None }; PORT_COUNT];
             for slot in self.work.ports.lock().unwrap().iter_mut() {
+                slot.worker = None;
                 if !slot.busy() {
                     *slot = PortSlot::default();
                 }
@@ -630,12 +635,7 @@ impl Shared {
                 internet_sharing: self.internet_sharing.load(Ordering::Relaxed),
                 restore_remaining_secs: self.work.restore_remaining_secs(Utc::now()),
             },
-            ports: compose(
-                &seen,
-                access,
-                &self.work.jobs.lock().unwrap(),
-                &self.work.ports.lock().unwrap(),
-            ),
+            ports: compose(&seen, access, &self.work.ports.lock().unwrap()),
         };
         match self.hub.host_report(&report) {
             Ok(()) => Ok(()),
@@ -1248,7 +1248,6 @@ impl Link {
         let mut hub = crate::view::hub(self.hub().serial(), self.hub().info(), status);
         let mut unnamed =
             crate::view::describe_devices(&mut hub, self.hub().serial(), status, snapshot, &host);
-        let jobs = self.shared.work.jobs.lock().unwrap();
         let slots = self.shared.work.ports.lock().unwrap();
         let trusted = self.shared.trusted.lock().unwrap();
         let unpowered = hub.shortage == Some(iasis_api::Shortage::NoPower);
@@ -1272,7 +1271,8 @@ impl Link {
             let held = slot
                 .held_on(state.generation, row.occupied, seen)
                 .filter(|held| ecid.is_none_or(|id| id == *held));
-            let hub_job = jobs[index]
+            let hub_job = slot
+                .worker
                 .as_ref()
                 .filter(|job| ecid.is_none_or(|id| id == job.status.ecid))
                 .and_then(|job| crate::view::describe_job(row, job, state.generation, seen));
@@ -1563,8 +1563,9 @@ mod tests {
             Default::default(),
         );
         run.start();
-        let mut slot = PortSlot::new(run);
+        let mut slot = PortSlot::new(run.clone());
         slot.reported(42, 29, after, now);
+        run.installed();
         slot
     }
 
@@ -1757,15 +1758,10 @@ mod tests {
         );
         slots[0] = PortSlot::new(run.clone());
         let feedback = |slots: &[PortSlot; PORT_COUNT]| {
-            compose(
-                &observations,
-                Default::default(),
-                &Default::default(),
-                slots,
-            )[0]
-            .unwrap()
-            .operation
-            .unwrap()
+            compose(&observations, Default::default(), slots)[0]
+                .unwrap()
+                .operation
+                .unwrap()
         };
         assert_eq!(feedback(&slots).phase, Phase::Preflight);
         for (message, phase) in [
@@ -1786,6 +1782,7 @@ mod tests {
         );
         let now = Instant::now();
         slots[0].reported(42, 7, restorekit::PostRestoreAction::Reboot, now);
+        run.installed();
         assert_eq!(feedback(&slots).phase, Phase::Restarting);
         let absent = Observed {
             usb: Usb::Absent,
@@ -2285,8 +2282,8 @@ mod tests {
             phase: OperationPhase::Running,
             progress: 40,
         };
-        let mut jobs = [const { None }; PORT_COUNT];
-        jobs[0] = Some(PortJob {
+        let mut slots = Port::ALL.map(|_| PortSlot::default());
+        slots[0].worker = Some(PortJob {
             generation: 7,
             status: running,
             download: None,
@@ -2297,14 +2294,14 @@ mod tests {
             ecid: None,
         };
         seen[0] = Some((7, absent));
-        let report = |seen: &Seen, jobs: &[Option<PortJob>; PORT_COUNT]| HostReport {
+        let report = |seen: &Seen, slots: &[PortSlot; PORT_COUNT]| HostReport {
             session: HostSession {
                 id: 2,
                 restore_ready: true,
                 internet_sharing: false,
                 restore_remaining_secs: None,
             },
-            ports: compose(seen, Default::default(), jobs, &Default::default()),
+            ports: compose(seen, Default::default(), slots),
         };
         let apply = |port: &mut PortStatus, report: HostReport, now| {
             let entry = session
@@ -2317,7 +2314,7 @@ mod tests {
                 port.operation = iasis_firmware::host_session::feedback(port.ecid, entry);
             }
         };
-        let mut first = report(&seen, &jobs);
+        let mut first = report(&seen, &slots);
         first.session.id = 1;
         assert!(session.report(first.session, 0));
         apply(port, first, 0);
@@ -2332,7 +2329,7 @@ mod tests {
         let held = power_requirements(port);
         assert!(held.keep_host_feed && held.protect_contract);
 
-        let resumed = report(&seen, &jobs);
+        let resumed = report(&seen, &slots);
         assert!(session.report(resumed.session, after_timeout));
         apply(port, resumed, after_timeout);
         assert!(port.live_operation());
@@ -2344,7 +2341,7 @@ mod tests {
                 ecid: Some(42),
             },
         ));
-        apply(port, report(&seen, &jobs), after_timeout);
+        apply(port, report(&seen, &slots), after_timeout);
         assert_eq!(port.operation, Some(running));
 
         // A replacement can appear behind the same active cable.
@@ -2355,7 +2352,7 @@ mod tests {
                 ecid: Some(43),
             },
         ));
-        apply(port, report(&seen, &jobs), after_timeout);
+        apply(port, report(&seen, &slots), after_timeout);
         assert_eq!(port.ecid, Some(43));
         assert_eq!(power_requirements(port), Default::default());
         assert_eq!(port.operation, None);
@@ -2368,16 +2365,68 @@ mod tests {
                 ecid: None,
             },
         ));
-        apply(port, report(&seen, &jobs), after_timeout);
+        apply(port, report(&seen, &slots), after_timeout);
         assert!(
             port.operation.is_none(),
             "an observed replacement releases the hold"
         );
         port.operation = Some(running);
-        jobs[0] = None;
+        slots[0].worker = None;
         seen[0] = Some((7, absent));
-        apply(port, report(&seen, &jobs), after_timeout);
+        apply(port, report(&seen, &slots), after_timeout);
         assert!(!port.operating());
+    }
+
+    #[test]
+    fn late_worker_cleanup_cannot_clear_a_new_restore_on_the_same_port() {
+        let work = Work::new(1, Default::default());
+        let port = Port::ALL[0];
+        let start = || {
+            let run = crate::job::Run::restore(
+                1,
+                iasis_api::Target {
+                    port,
+                    generation: 7,
+                    ecid: Some(42),
+                },
+                iasis_api::Operation::Restore,
+                None,
+                Default::default(),
+            );
+            work.ports.lock().unwrap()[0] = PortSlot::new(run.clone());
+            run
+        };
+        let old = start();
+        old.stop(iasis_api::StepState::Failed, "Disconnected".into());
+        let new = start();
+        work.job(
+            &new,
+            Some(PortJob {
+                generation: 7,
+                status: OperationStatus {
+                    kind: iasis_protocol::JobKind::Restore,
+                    ecid: 42,
+                    phase: OperationPhase::Running,
+                    progress: 40,
+                },
+                download: None,
+            }),
+        );
+        work.job(&old, None);
+        assert!(work.restoring(port));
+
+        // A refresh can retire a completed run before its worker sends the final clear.
+        new.stop(iasis_api::StepState::Failed, "Disconnected".into());
+        work.ports.lock().unwrap()[0].observe(
+            port,
+            &PortStatus::default(),
+            &snapshot(),
+            Instant::now(),
+        );
+        work.job(&new, None);
+        assert!(!work.restoring(port));
+        let slots = work.ports.lock().unwrap();
+        assert!(slots[0].run.is_none() && slots[0].worker.is_none());
     }
 
     #[test]
@@ -2400,9 +2449,9 @@ mod tests {
                 percent: 40,
             }),
         };
-        let mut jobs = [const { None }; PORT_COUNT];
-        jobs[0] = Some(on(3, OperationPhase::Preparing));
-        jobs[1] = Some(on(2, OperationPhase::Running));
+        let mut slots = Port::ALL.map(|_| PortSlot::default());
+        slots[0].worker = Some(on(3, OperationPhase::Preparing));
+        slots[1].worker = Some(on(2, OperationPhase::Running));
         let view: Seen = [
             Some((3, seen(None))),
             Some((4, seen(None))),
@@ -2410,8 +2459,7 @@ mod tests {
             None,
             None,
         ];
-        let slots = Default::default();
-        let report = compose(&view, Default::default(), &jobs, &slots);
+        let report = compose(&view, Default::default(), &slots);
         assert_eq!(
             report[0].unwrap().operation,
             Some(job(OperationPhase::Preparing))
@@ -2421,14 +2469,14 @@ mod tests {
         assert_eq!(report[1].unwrap().fetch, None);
         let mut returned = view;
         returned[1] = Some((4, seen(Some(42))));
-        let report = compose(&returned, Default::default(), &jobs, &slots);
+        let report = compose(&returned, Default::default(), &slots);
         assert_eq!(
             report[1].unwrap().operation,
             Some(job(OperationPhase::Running))
         );
         assert_eq!(report[1].unwrap().fetch, None);
-        jobs[1] = Some(on(2, OperationPhase::Preparing));
-        let report = compose(&returned, Default::default(), &jobs, &slots);
+        slots[1].worker = Some(on(2, OperationPhase::Preparing));
+        let report = compose(&returned, Default::default(), &slots);
         assert_eq!(report[1].unwrap().fetch, Some(40));
         let replaced: Seen = [
             Some((3, seen(Some(8)))),
@@ -2437,7 +2485,7 @@ mod tests {
             None,
             None,
         ];
-        let report = compose(&replaced, Default::default(), &jobs, &slots);
+        let report = compose(&replaced, Default::default(), &slots);
         assert_eq!(report[0].unwrap().operation, None);
         assert_eq!(report[0].unwrap().fetch, None);
         assert_eq!(report[1].unwrap().operation, None);
