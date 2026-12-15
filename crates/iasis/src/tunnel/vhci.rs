@@ -15,9 +15,10 @@ use std::{
 use anyhow::{Context, Result, bail, ensure};
 use nusb::descriptors::{ConfigurationDescriptor, TransferType};
 
-use restorekit::kis::Kis;
-
-use super::rsm::{self, Channel};
+use super::{
+    kis::Kis,
+    rsm::{self, Channel},
+};
 
 const COMMANDS: u8 = 0x80;
 const EVENTS: u8 = 0x81;

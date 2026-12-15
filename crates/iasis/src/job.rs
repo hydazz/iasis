@@ -322,7 +322,7 @@ pub(crate) struct Ask {
 
 /// Establish an identity the host can resolve when the operator confirms erasure.
 pub(crate) fn identify(host: Host, hub: Arc<Attendance>, target: Target) -> Result<u64> {
-    let _taken = hub.work.take(target.port);
+    let _taken = hub.work.take(target.port)?;
     let seen = enter(
         &host,
         &hub,
@@ -389,7 +389,7 @@ impl Job {
             self.ask.operation != Operation::Restore || self.ecid.is_some(),
             "Restore requires a confirmed device ECID"
         );
-        let taken = self.hub.work.take(self.port);
+        let taken = self.hub.work.take(self.port)?;
         if let Some(ecid) = self.ecid {
             self.preflight(ecid)?;
             self.preparing(ecid, None);

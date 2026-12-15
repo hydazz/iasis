@@ -57,6 +57,26 @@ impl AppleDevice {
         self.ecid().filter(|_| self.mode != AppleMode::PortDfu)
     }
 
+    /// A Debug USB device is in DFU only once GET_INFO identifies the chip and board.
+    pub(crate) fn from_kis(read: restorekit::Device) -> Option<Self> {
+        if read.mode != restorekit::UsbMode::Kis {
+            return None;
+        }
+        let ecid = read.ecid.filter(|&ecid| ecid != 0)?;
+        let identity = read.identity?;
+        Some(Self {
+            mode: AppleMode::KisDfu,
+            model: identity.model.map(|model| model.identifier.to_owned()),
+            identity: Identity::Known {
+                ecid,
+                source: IdentitySource::Kis,
+            },
+            serial_chip: None,
+            hardware: Some((identity.cpid, identity.bdid)),
+            serial: read.srnm,
+        })
+    }
+
     /// Decode Apple USB descriptors. DFU and recovery serials carry the ECID, chip and board
     /// IDs.
     pub(crate) fn from_usb(

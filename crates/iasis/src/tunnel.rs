@@ -3,6 +3,7 @@
 //! carries gateway frames. KIS replies share endpoints, so a restore job must take exclusive
 //! ownership of the device before sending DFU.
 
+mod kis;
 mod rsm;
 mod vhci;
 
@@ -10,7 +11,7 @@ use std::{
     collections::BTreeMap,
     os::fd::{AsFd, AsRawFd, OwnedFd},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread::{self, JoinHandle},
@@ -28,7 +29,7 @@ use nusb::{DeviceInfo, descriptors::ConfigurationDescriptor};
 
 use crate::{
     host::Work,
-    identity::{AppleDevice, AppleMode, Identity, IdentitySource},
+    identity::AppleDevice,
     logging::hub_port,
     topology::{Attachment, Snapshot, Speed, UsbDevice},
     watch::Watch,
@@ -87,7 +88,7 @@ impl Session {
 struct State {
     stop: AtomicBool,
     session: Mutex<Option<Arc<Session>>>,
-    identity: Mutex<Option<AppleDevice>>,
+    identity: OnceLock<AppleDevice>,
 }
 
 struct Handle {
@@ -187,13 +188,13 @@ impl Tunnels {
     pub(crate) fn present(&self, snapshot: &mut Snapshot) {
         for (key, handle) in self.tunnels.lock().unwrap().iter() {
             let slot = &mut snapshot.ports[handle.port.index()];
-            if let Some(apple) = handle.state.identity.lock().unwrap().clone()
+            if let Some(apple) = handle.state.identity.get()
                 && let Some(debug) = slot
                     .devices
                     .iter_mut()
                     .find(|device| device.is_debug_usb() && device.attachment == *key)
             {
-                debug.apple = Some(apple);
+                debug.apple = Some(apple.clone());
             }
             let Some(session) = handle.state.session.lock().unwrap().clone() else {
                 continue;
@@ -222,6 +223,7 @@ impl Tunnels {
 }
 
 enum Ended {
+    Dfu(AppleDevice),
     Nothing,
     Other,
     Stopped,
@@ -268,6 +270,14 @@ impl Tunnel {
                 self.serve()
             };
             self.publish(None);
+            if let Ok(Ended::Dfu(apple)) = result {
+                // DFU ends with this USB arrival. Polling again can race cache eviction
+                // on disconnect and hold up the next device while GET_INFO retries.
+                self.state.identity.set(apple).unwrap();
+                self.version.fetch_add(1, Ordering::Relaxed);
+                self.changes.changed();
+                return;
+            }
             let wait = match &result {
                 Ok(Ended::Other) => OTHER,
                 _ => PROBE,
@@ -290,13 +300,19 @@ impl Tunnel {
         let Some(_held) = self.work.tunnel(self.port) else {
             return Ok(Ended::Stopped);
         };
-        let mut kis = rsm::open(&self.info)?;
+        // Only open an RSM channel when RestoreKit has ruled out DFU.
+        let read = restorekit::device::from_usb(&self.info);
+        if self.stopped() {
+            return Ok(Ended::Stopped);
+        }
+        if !read.debug_usb_not_in_dfu() {
+            return Ok(AppleDevice::from_kis(read).map_or(Ended::Nothing, Ended::Dfu));
+        }
+        let mut kis = kis::Kis::open(&self.info)?;
         let block = rsm::doorbells(&mut kis)?;
         let Some((index, _)) = rsm::channels(&block).find(|&(_, kind)| kind == 3) else {
-            self.identify(&mut kis);
             return Ok(Ended::Nothing);
         };
-        self.named(None);
         let channel = rsm::Channel::open(&block, index).context("invalid RSM channel")?;
         let (mut controller, device) = vhci::Controller::open(kis, channel)?;
         // A restore OS exposes its own direct USB device.
@@ -324,44 +340,6 @@ impl Tunnel {
         self.carry(&mut controller, &session)?;
         controller.close();
         Ok(Ended::Stopped)
-    }
-
-    /// A failed DFU identity read cannot replace the last observation.
-    fn identify(&self, kis: &mut restorekit::kis::Kis) {
-        use restorekit::{device, kis::Read};
-        match kis
-            .get_info()
-            .map(|block| restorekit::kis::parse_info(&block))
-        {
-            Ok(Read::Serial(serial)) => {
-                let described = device::describe(device::APPLE_VID, device::DFU_PID, &serial);
-                if let (Some(ecid), Some(identity)) = (described.ecid, described.identity) {
-                    self.named(Some(AppleDevice {
-                        mode: AppleMode::KisDfu,
-                        model: identity.model.map(|model| model.identifier.to_owned()),
-                        identity: Identity::Known {
-                            ecid,
-                            source: IdentitySource::Kis,
-                        },
-                        serial_chip: None,
-                        hardware: Some((identity.cpid, identity.bdid)),
-                        serial: described.srnm,
-                    }));
-                }
-            }
-            Ok(Read::NotInDfu) => self.named(None),
-            Ok(Read::Failed) | Err(_) => {}
-        }
-    }
-
-    fn named(&self, identity: Option<AppleDevice>) {
-        let mut known = self.state.identity.lock().unwrap();
-        if *known != identity {
-            *known = identity;
-            drop(known);
-            self.version.fetch_add(1, Ordering::Relaxed);
-            self.changes.changed();
-        }
     }
 
     fn session(&self, device: &vhci::Device, network: bool) -> Session {
@@ -514,6 +492,52 @@ mod tests {
             ),
             info: None,
         }
+    }
+
+    #[test]
+    fn a_kis_identity_ends_with_its_attachment_while_a_peer_stays_in_dfu() {
+        use crate::identity::{AppleMode, Identity, IdentitySource, observe};
+
+        let tunnels = Tunnels::new(Arc::default(), Arc::new(Work::new(1, Arc::default())));
+        let peer = Port::ALL[0];
+        let port = Port::ALL[1];
+        let mut snapshot = Snapshot::vacant(&Topology {
+            bus: "003".into(),
+            port_chain: vec![3, 6],
+        });
+        let mut dfu = debug_usb(40);
+        dfu.topology = snapshot.ports[peer.index()].usb2.clone();
+        dfu.attachment = Attachment::presented(&dfu.topology, 40);
+        dfu.product_id = 0x1227;
+        dfu.apple = AppleDevice::from_usb(0x05ac, 0x1227, 0, Some("CPID:8140 BDID:64 ECID:ABCD"));
+        snapshot.ports[peer.index()].devices.push(dfu);
+
+        let debug = debug_usb(41);
+        let mut apple = debug.apple.clone().unwrap();
+        apple.mode = AppleMode::KisDfu;
+        apple.identity = Identity::Known {
+            ecid: 0x1234,
+            source: IdentitySource::Kis,
+        };
+        let state = Arc::new(State::default());
+        state.identity.set(apple).unwrap();
+        tunnels.tunnels.lock().unwrap().insert(
+            debug.attachment.clone(),
+            Handle {
+                port,
+                state,
+                thread: None,
+            },
+        );
+        snapshot.ports[port.index()].devices.push(debug);
+        tunnels.present(&mut snapshot);
+        assert_eq!(observe(&snapshot, port).ecid, Some(0x1234));
+        assert_eq!(observe(&snapshot, peer).ecid, Some(0xabcd));
+
+        snapshot.ports[port.index()].devices = vec![debug_usb(42)];
+        tunnels.present(&mut snapshot);
+        assert_eq!(observe(&snapshot, port).ecid, None);
+        assert_eq!(observe(&snapshot, peer).ecid, Some(0xabcd));
     }
 
     #[test]
