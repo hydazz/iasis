@@ -12,36 +12,19 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use nusb::DeviceInfo;
-use restorekit::kis::Kis;
+
+use super::kis::{Kis, MAX_DATA};
 
 /// A device that keeps its ring full this long has stopped reading it.
 const RING_FULL: Duration = Duration::from_secs(2);
-
-const RING_MEMORY: u32 = 0x0d;
-const MAX_DATA: usize = 0x10000;
 
 const DOORBELLS: u16 = 0x100;
 const DOORBELL_COUNT: usize = 256;
 const MAGIC: u32 = u32::from_be_bytes(*b"RSM1");
 
-/// Initialise the KIS interface with the sequence used by Apple's RSM host.
-pub(super) fn open(info: &DeviceInfo) -> Result<Kis> {
-    let mut kis = Kis::open(info).context("claim Debug USB")?;
-    // Timeout observed on Apple's host.
-    kis.write_register(0x0a, 288_000)?;
-    kis.write_config(0x16, 0x30000)?;
-    Ok(kis)
-}
-
 /// The doorbell block is empty while the target sleeps or is in DFU.
 pub(super) fn doorbells(kis: &mut Kis) -> Result<Vec<u32>> {
-    let block = kis.read_registers(DOORBELLS, DOORBELL_COUNT)?;
-    Ok(if block.len() == DOORBELL_COUNT {
-        block
-    } else {
-        Vec::new()
-    })
+    kis.read_registers(DOORBELLS, DOORBELL_COUNT)
 }
 
 /// Accept only RSM 1.x channels. DFU uses a different magic value.
@@ -164,9 +147,9 @@ impl Channel {
             }
         }
         let first = ring.len().min((self.h2d_len - self.head) as usize);
-        kis.write_memory(RING_MEMORY, self.h2d + u64::from(self.head), &ring[..first])?;
+        kis.write_memory(self.h2d + u64::from(self.head), &ring[..first])?;
         if first < ring.len() {
-            kis.write_memory(RING_MEMORY, self.h2d, &ring[first..])?;
+            kis.write_memory(self.h2d, &ring[first..])?;
         }
         self.head = (self.head + total) % self.h2d_len;
         self.ring_bell(kis)
@@ -174,9 +157,7 @@ impl Channel {
 
     pub(super) fn ring_bell(&mut self, kis: &mut Kis) -> Result<()> {
         self.bell = self.head >> 2 | (self.tail / (self.d2h_len >> 8)) << 24;
-        let taken = kis.write_register(DOORBELLS + 0x60 + self.index, self.bell)?;
-        ensure!(taken == 4, "Debug USB refused a doorbell");
-        Ok(())
+        kis.ring_bell(DOORBELLS + 0x60 + self.index, self.bell)
     }
 
     pub(super) fn read_unreported(&self) -> bool {
@@ -188,8 +169,7 @@ impl Channel {
         while self.tail != self.device_head {
             let waiting = (self.device_head + self.d2h_len - self.tail) % self.d2h_len;
             let len = waiting.min(self.d2h_len - self.tail).min(MAX_DATA as u32);
-            let data =
-                kis.read_memory(RING_MEMORY, self.d2h + u64::from(self.tail), len as usize)?;
+            let data = kis.read_memory(self.d2h + u64::from(self.tail), len as usize)?;
             self.received.extend_from_slice(&data);
             self.tail = (self.tail + len) % self.d2h_len;
         }
