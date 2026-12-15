@@ -20,8 +20,7 @@ use tempfile::TempPath;
 use crate::{restore::PreparedIpsw, watch::Watch};
 
 const CATALOG: &str = "https://api.ipsw.me";
-/// Leave room for the catalog of all devices and releases.
-const CATALOG_BYTES: u64 = 64 << 20;
+const CATALOG_BYTES: u64 = 8 << 20;
 const IMAGE_HOSTS: [&str; 3] = [
     "updates.cdn-apple.com",
     "secure-appldnld.apple.com",
@@ -94,9 +93,28 @@ pub struct Device {
     pub hardware: Vec<(u32, u32)>,
 }
 
+impl Device {
+    /// Only the download picker is limited to models with a USB restore image.
+    fn supports_download(&self) -> bool {
+        match self.identifier.as_str() {
+            // The original iPhone's last IPSW predates BuildManifest.plist.
+            "iPhone1,1" => false,
+            id if id.starts_with("Watch") => false,
+            // HomePod mini and the Apple TVs with a USB service port.
+            id if id.starts_with("AudioAccessory") => {
+                matches!(id, "AudioAccessory5,1" | "AudioAccessory11,1")
+            }
+            id if id.starts_with("AppleTV") => matches!(
+                id,
+                "AppleTV2,1" | "AppleTV3,1" | "AppleTV3,2" | "AppleTV5,3"
+            ),
+            _ => true,
+        }
+    }
+}
+
 pub trait Catalog: Send + Sync + 'static {
     fn devices(&self) -> Result<Vec<Device>>;
-    fn signed_models(&self) -> Result<BTreeSet<String>>;
     /// The releases Apple signs for a model, newest first.
     fn releases(&self, identifier: &str) -> Result<Vec<Firmware>>;
     /// Write and verify the archive against its published SHA-256. A progress callback error
@@ -159,23 +177,8 @@ struct ListedFirmware {
 
 #[derive(Deserialize)]
 struct Listing {
-    firmwares: Vec<ListedFirmware>,
-}
-
-#[derive(Deserialize)]
-struct Signing {
-    devices: BTreeMap<String, SignedReleases>,
-}
-
-#[derive(Deserialize)]
-struct SignedReleases {
-    firmwares: Vec<SignedRelease>,
-}
-
-#[derive(Deserialize)]
-struct SignedRelease {
     #[serde(default)]
-    signed: bool,
+    firmwares: Vec<ListedFirmware>,
 }
 
 impl Network {
@@ -244,17 +247,6 @@ impl Catalog for Network {
             .collect())
     }
 
-    /// Only the older ipsw.me endpoint lists signing status across all models.
-    fn signed_models(&self) -> Result<BTreeSet<String>> {
-        let listing: Signing = self.json("v2.1/firmwares.json/condensed")?;
-        Ok(listing
-            .devices
-            .into_iter()
-            .filter(|(_, model)| model.firmwares.iter().any(|release| release.signed))
-            .map(|(identifier, _)| identifier)
-            .collect())
-    }
-
     fn releases(&self, identifier: &str) -> Result<Vec<Firmware>> {
         ensure!(
             identifier
@@ -262,9 +254,7 @@ impl Catalog for Network {
                 .all(|b| b.is_ascii_alphanumeric() || b == b','),
             "invalid model identifier"
         );
-        Ok(signed(
-            self.json(&format!("v4/device/{identifier}?type=ipsw"))?,
-        ))
+        Ok(signed(self.json(&format!("v4/ipsw/device/{identifier}"))?))
     }
 
     fn fetch(
@@ -489,8 +479,6 @@ struct State {
     /// Delete after the last reader releases the archive.
     removing: BTreeSet<String>,
     listings: BTreeMap<String, (Instant, Vec<Firmware>)>,
-    signing: Option<(Instant, BTreeSet<String>)>,
-    devices_asked: Option<Instant>,
     /// Ends the worker when the last `Store` handle drops.
     stop: bool,
 }
@@ -595,7 +583,7 @@ struct Inner {
     changed: Condvar,
     changes: Arc<Watch>,
     /// Serialise refreshes for an uncached model.
-    asking: Mutex<()>,
+    devices_asked: Mutex<Option<Instant>>,
     _lock: File,
 }
 
@@ -682,7 +670,17 @@ impl Inner {
             .retain(|image| !paths.iter().any(|path| path == image.ipsw.path()));
     }
 
-    fn devices(&self) -> Result<Vec<Device>> {
+    // Coalesce startup, the picker and lookups for unknown chip IDs. Known
+    // models stay usable while a refresh is in flight.
+    fn refresh_devices(&self) -> Result<Vec<Device>> {
+        let mut asked = self.devices_asked.lock().unwrap();
+        if asked.is_some_and(|at| at.elapsed() < LISTING) {
+            let state = self.lock();
+            if !state.saved.devices.is_empty() {
+                return Ok(state.saved.devices.clone());
+            }
+        }
+        *asked = Some(Instant::now());
         let mut devices = self.catalog.devices()?;
         devices.retain(|device| system(&device.identifier).is_some());
         let mut state = self.lock();
@@ -707,9 +705,7 @@ impl Inner {
     /// Process one download at a time and reconcile the cache between jobs.
     fn work(&self) {
         self.adopt();
-        if self.lock().saved.devices.is_empty() {
-            let _ = self.devices();
-        }
+        let _ = self.refresh_devices();
         loop {
             let next = {
                 let state = self.lock();
@@ -1049,6 +1045,9 @@ impl Store {
                 return Err(error).with_context(|| format!("reading {}", index.display()));
             }
         };
+        saved
+            .devices
+            .retain(|device| system(&device.identifier).is_some());
         let listed = saved.images.len();
         saved.images.retain(|image| is_archive_name(&image.name));
         for image in &mut saved.images {
@@ -1074,7 +1073,7 @@ impl Store {
             }),
             changed: Condvar::new(),
             changes,
-            asking: Mutex::default(),
+            devices_asked: Mutex::default(),
             _lock: lock,
         });
         let store = Self(Arc::new(Handle {
@@ -1169,31 +1168,12 @@ impl Store {
     }
 
     pub fn catalog(&self) -> Result<Vec<Device>> {
-        let signed = self.signed_models()?;
         let mut devices = self.0.lock().saved.devices.clone();
-        // A newly released model may be missing from the cached catalog.
-        let unlisted = signed.iter().any(|identifier| {
-            system(identifier).is_some()
-                && !devices
-                    .iter()
-                    .any(|device| &device.identifier == identifier)
-        });
-        if unlisted {
-            devices = self.0.devices()?;
+        if devices.is_empty() {
+            devices = self.0.refresh_devices()?;
         }
-        devices.retain(|device| signed.contains(&device.identifier));
+        devices.retain(Device::supports_download);
         Ok(devices)
-    }
-
-    fn signed_models(&self) -> Result<BTreeSet<String>> {
-        if let Some((listed, models)) = &self.0.lock().signing
-            && listed.elapsed() < LISTING
-        {
-            return Ok(models.clone());
-        }
-        let models = self.0.catalog.signed_models()?;
-        self.0.lock().signing = Some((Instant::now(), models.clone()));
-        Ok(models)
     }
 
     fn device(&self, identifier: &str) -> Result<Device> {
@@ -1206,15 +1186,14 @@ impl Store {
         let listed = known(&self.0.lock().saved.devices);
         match listed {
             Some(device) => Ok(device),
-            None => known(&self.0.devices()?)
+            None => known(&self.0.refresh_devices()?)
                 .with_context(|| format!("The catalog has no entry for model {identifier}")),
         }
     }
 
-    /// Cache signed releases briefly so a confirmed plan and its restore see the same offers.
     pub fn releases(&self, identifier: &str) -> Result<Vec<Release>> {
         let device = self.device(identifier)?;
-        let os = system(&device.identifier).unwrap_or_default();
+        let os = system(&device.identifier).context("Unsupported model")?;
         Ok(downloadable(self.signed(&device.identifier)?)?
             .into_iter()
             .map(|firmware| Release {
@@ -1226,6 +1205,7 @@ impl Store {
             .collect())
     }
 
+    /// Keep the same offers for a confirmed plan and its restore.
     fn signed(&self, identifier: &str) -> Result<Vec<Firmware>> {
         if let Some((listed, releases)) = self.0.lock().listings.get(identifier)
             && listed.elapsed() < LISTING
@@ -1305,21 +1285,10 @@ impl Store {
                 .cloned()
         };
         let unknown = || format!("no known model has CPID:{chip:04X} BDID:{board:02X}");
-        // Let concurrent callers share one catalog refresh.
-        let _asking = self.0.asking.lock().unwrap();
-        {
-            let mut state = self.0.lock();
-            if let Some(device) = known(&state.saved.devices) {
-                return Ok(device);
-            }
-            // Throttle catalog refreshes for unknown chip IDs.
-            let recently = state
-                .devices_asked
-                .is_some_and(|at| at.elapsed() < Duration::from_secs(600));
-            ensure!(!recently, unknown());
-            state.devices_asked = Some(Instant::now());
+        if let Some(device) = known(&self.0.lock().saved.devices) {
+            return Ok(device);
         }
-        known(&self.0.devices()?).with_context(unknown)
+        known(&self.0.refresh_devices()?).with_context(unknown)
     }
 
     /// An unlisted model can still use a matching local IPSW.
@@ -1842,22 +1811,16 @@ mod tests {
 
     impl Catalog for Arc<Shelf> {
         fn devices(&self) -> Result<Vec<Device>> {
-            Ok(MODELS
-                .map(|identifier| Device {
-                    identifier: identifier.into(),
-                    name: format!("A {identifier}"),
-                    hardware: vec![(0x8103, board(identifier))],
-                })
-                .into())
-        }
-
-        fn signed_models(&self) -> Result<BTreeSet<String>> {
             ensure!(!self.offline.load(Ordering::SeqCst), "no route");
-            let releases = self.releases.lock().unwrap();
-            Ok(releases
-                .iter()
-                .filter(|(_, signed)| !signed.is_empty())
-                .map(|(model, _)| model.clone())
+            let mut models: BTreeSet<_> = MODELS.map(String::from).into();
+            models.extend(self.releases.lock().unwrap().keys().cloned());
+            Ok(models
+                .into_iter()
+                .map(|identifier| Device {
+                    name: format!("A {identifier}"),
+                    hardware: vec![(0x8103, board(&identifier))],
+                    identifier,
+                })
                 .collect())
         }
 
@@ -1935,9 +1898,7 @@ mod tests {
     }
 
     fn relist(store: &Store) {
-        let mut state = store.0.lock();
-        state.listings.clear();
-        state.signing = None;
+        store.0.lock().listings.clear();
     }
 
     fn catalog(store: &Store) -> Vec<String> {
@@ -1948,18 +1909,59 @@ mod tests {
     }
 
     #[test]
-    fn the_catalog_lists_only_models_apple_signs_a_release_for() {
+    fn the_picker_filters_by_restore_support_without_losing_model_identities() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let shelf = Shelf::new();
+        let excluded = [
+            "Watch5,4",
+            "AudioAccessory1,1",
+            "AudioAccessory6,1",
+            "AppleTV6,2",
+            "iPhone1,1",
+        ];
+        let supported = [
+            "AudioAccessory5,1",
+            "AudioAccessory11,1",
+            "AppleTV3,2",
+            "AppleTV5,3",
+            "iPhone1,2",
+        ];
+        for id in excluded {
+            shelf.release(id, "26.6", "23L773");
+        }
+        for id in supported {
+            shelf.sign(id, &[]);
+        }
+        let store = open(temp.path(), shelf)?;
+        let models = catalog(&store);
+        for id in excluded {
+            assert!(!models.iter().any(|model| model == id));
+            assert_eq!(store.device_name(Some(id), None), Some(format!("A {id}")));
+        }
+        for id in supported {
+            assert!(models.iter().any(|model| model == id));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_cached_catalog_does_not_depend_on_signing_lookups() {
         let temp = tempfile::tempdir().unwrap();
         let shelf = Shelf::new();
         let store = open(temp.path(), shelf.clone()).unwrap();
-        assert_eq!(catalog(&store), ["Macmini9,1", "iPad13,18"]);
-        shelf.release("iPad13,19", "26.0", "23A340");
-        shelf.sign("iPad13,18", &[]);
-        relist(&store);
-        assert_eq!(catalog(&store), ["Macmini9,1", "iPad13,19"]);
+        let models = catalog(&store);
         shelf.offline.store(true, Ordering::SeqCst);
-        relist(&store);
-        assert!(store.catalog().is_err());
+        // Even a stalled refresh must not block a cached picker or a known device.
+        let _refreshing = store.0.devices_asked.lock().unwrap();
+        assert_eq!(catalog(&store), models);
+        assert_eq!(
+            store
+                .model_for(0x8103, board("iPad13,19"))
+                .unwrap()
+                .identifier,
+            "iPad13,19"
+        );
+        assert!(store.releases("iPad13,19").is_err());
     }
 
     #[test]
@@ -2344,16 +2346,6 @@ mod tests {
                 true
             })
         });
-    }
-
-    #[test]
-    fn the_store_keeps_only_the_families_it_names() {
-        let temp = tempfile::tempdir().unwrap();
-        let shelf = Shelf::new();
-        shelf.release("iBridge2,1", "10.2", "23P2101");
-        let store = open(temp.path(), shelf).unwrap();
-        assert_eq!(catalog(&store), ["Macmini9,1", "iPad13,18"]);
-        assert!(store.offer(0x8103, board("iBridge2,1")).latest.is_none());
     }
 
     #[test]
