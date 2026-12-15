@@ -78,11 +78,9 @@ impl Firmware {
         self.file_name()
     }
 
-    fn id(&self) -> String {
-        match &self.sha256 {
-            Some(sum) => format!("{sum}.ipsw"),
-            None => self.url.rsplit('/').next().unwrap_or_default().into(),
-        }
+    // Only downloadable records enter the queue or an image listing.
+    fn id(&self) -> &str {
+        self.sha256.as_deref().expect("validated download")
     }
 }
 
@@ -336,25 +334,115 @@ impl Catalog for Network {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Image {
     pub name: String,
+    #[serde(default)]
+    pub sha256: String,
     #[serde(flatten)]
     pub ipsw: PreparedIpsw,
 }
 
-fn file_id(path: &Path) -> &str {
-    path.file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or_default()
+fn legacy_digest(name: &str) -> Option<&str> {
+    name.strip_suffix(".ipsw")
+        .filter(|digest| is_sha256(digest))
+}
+
+fn digest(path: &Path) -> Result<String> {
+    let mut hash = Sha256::new();
+    io::copy(&mut File::open(path)?, &mut hash)?;
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+fn available_path(cache: &Path, name: &str, id: &str) -> PathBuf {
+    let path = cache.join(name);
+    if !path.exists() {
+        return path;
+    }
+    let stem = Path::new(name).file_stem().unwrap().to_string_lossy();
+    cache.join(format!("{stem}-{}.ipsw", &id[..12]))
+}
+
+impl Inner {
+    // Older imports have a verified manifest but no digest. Hash them
+    // once on this worker so a large cache cannot delay agent startup.
+    fn upgrade_imports(&self) {
+        let paths: Vec<_> = self
+            .lock()
+            .saved
+            .images
+            .iter()
+            .filter(|i| i.sha256.is_empty())
+            .map(|i| i.ipsw.path().to_owned())
+            .collect();
+        for path in paths {
+            let sum = match digest(&path) {
+                Ok(sum) => sum,
+                Err(error) => {
+                    log::warn!("Checking {}: {error:#}", path.display());
+                    continue;
+                }
+            };
+            let mut state = self.lock();
+            if let Some(image) = state
+                .saved
+                .images
+                .iter_mut()
+                .find(|i| i.ipsw.path() == path)
+                && image.ipsw.check_unchanged().is_ok()
+            {
+                image.sha256 = sum;
+                self.save(&state);
+            }
+        }
+    }
+
+    // A signed listing gives us Apple's filename for older checksum-named
+    // downloads. Wait for a normal lookup rather than fetching a migration catalog.
+    fn restore_names(&self, files: &[Firmware]) {
+        let mut state = self.lock();
+        for file in files {
+            let (Some(id), Ok(name)) = (file.sha256.as_deref(), file.file_name()) else {
+                continue;
+            };
+            if state.leased.contains_key(id) {
+                continue;
+            }
+            let Some(image) = state
+                .saved
+                .images
+                .iter_mut()
+                .find(|i| i.sha256 == id && legacy_digest(&i.name).is_some())
+            else {
+                continue;
+            };
+            let path = available_path(&self.cache, name, id);
+            let old = image.ipsw.path();
+            if image.ipsw.check_unchanged().is_err() || fs::hard_link(old, &path).is_err() {
+                continue;
+            }
+            if fs::remove_file(old).is_err() {
+                fs::remove_file(&path).ok();
+                continue;
+            }
+            image.name = path.file_name().unwrap().to_string_lossy().into_owned();
+            image.ipsw.place(path.clone());
+            if let Err(err) = image.ipsw.record_move(&path) {
+                log::warn!("Checking renamed image: {err:#}");
+            }
+            self.save(&state);
+        }
+    }
 }
 
 fn is_archive_name(name: &str) -> bool {
     !name.starts_with('.')
+        && !name.contains(['/', '\\', ':'])
+        && !name.chars().any(char::is_control)
         && Path::new(name).file_name() == Some(name.as_ref())
         && name.to_ascii_lowercase().ends_with(".ipsw")
 }
 
 impl Image {
     fn id(&self) -> &str {
-        &self.name
+        &self.sha256
     }
 
     fn covers(&self, identifier: &str) -> bool {
@@ -366,7 +454,7 @@ impl Image {
 
     /// A build number alone cannot identify an IPSW. Distinct hardware families can share it.
     fn is(&self, identifier: &str, firmware: &Firmware) -> bool {
-        self.ipsw.build_version == firmware.build && self.covers(identifier)
+        self.sha256 == firmware.id() && self.covers(identifier)
     }
 
     fn describe(&self, os: &str) -> Release {
@@ -375,13 +463,13 @@ impl Image {
             version: self.ipsw.product_version.clone(),
             build: self.ipsw.build_version.clone(),
             bytes: self.ipsw.bytes(),
+            image: Some(self.id().into()),
         }
     }
 }
 
 struct Download {
     identifier: String,
-    name: String,
     /// Waiters and the worker share this allocation for the lifetime of one request.
     firmware: Arc<Firmware>,
     /// Keep the error visible until the next request retries the download.
@@ -417,7 +505,7 @@ struct Wanted {
 
 impl Wanted {
     fn id(&self) -> String {
-        self.firmware.id()
+        self.firmware.id().into()
     }
 }
 
@@ -461,7 +549,76 @@ pub(crate) fn system(product_type: &str) -> Option<&'static str> {
         .iter()
         .find(|(prefix, _)| product_type.starts_with(prefix))
         .map(|&(_, name)| name)
-        .or_else(|| product_type.contains("Mac").then_some("macOS"))
+        .or_else(|| {
+            (product_type.starts_with("Mac") || product_type.starts_with("iMac")).then_some("macOS")
+        })
+}
+
+fn model_details(devices: &[Device], ids: &[String]) -> (Vec<String>, Option<String>) {
+    let mut details = Vec::new();
+    let mut names = BTreeSet::new();
+    for id in ids.iter().filter(|id| system(id).is_some()) {
+        if let Some(device) = devices.iter().find(|d| d.identifier == *id) {
+            let name = device.name.replace("WiFi", "Wi-Fi");
+            details.push(format!("{name} — {id}"));
+            names.insert(name);
+        } else {
+            details.push(id.clone());
+            names.insert(id.clone());
+        }
+    }
+    details.sort();
+    let mut names: Vec<_> = names.into_iter().collect();
+    // Only collapse connectivity when both editions use this file.
+    if names.len() == 2
+        && let Some(wifi) = names.iter().find(|name| name.contains("Wi-Fi"))
+        && names.contains(&wifi.replace("Wi-Fi", "Cellular"))
+    {
+        names = vec![
+            wifi.replace("Wi-Fi, ", "")
+                .replace(", Wi-Fi", "")
+                .replace(" (Wi-Fi)", ""),
+        ];
+    }
+    let mac = ids.iter().any(|id| system(id) == Some("macOS"));
+    let summary = match names.as_slice() {
+        [] => None,
+        [one] => Some(one.clone()),
+        _ if mac => mac_summary(&names),
+        [a, b] => Some(format!("{a} and {b}")),
+        [first, ..] => Some(format!("{first} and {} more", names.len() - 1)),
+    };
+    (details, summary)
+}
+
+// A narrow Mac release often lists every screen size for one or two chips.
+// For broad releases, leave the full list in Get Info.
+fn mac_summary(names: &[String]) -> Option<String> {
+    if names.len() > 4 {
+        return None;
+    }
+    let mut models = BTreeSet::new();
+    for name in names {
+        let (family, specs) = name.split_once(" (")?;
+        let chip = specs.trim_end_matches(')').split(", ").find(|part| {
+            part.starts_with('M') && part.as_bytes().get(1).is_some_and(u8::is_ascii_digit)
+        })?;
+        models.insert((family, chip));
+    }
+    let mut pairs = models.into_iter();
+    let (a, x) = pairs.next()?;
+    let Some((b, y)) = pairs.next() else {
+        return Some(format!("{a} ({x})"));
+    };
+    if pairs.next().is_some() {
+        None
+    } else if a == b {
+        Some(format!("{a} ({x} and {y})"))
+    } else if x == y {
+        Some(format!("{a} and {b} ({x})"))
+    } else {
+        Some(format!("{a} ({x}) and {b} ({y})"))
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -508,17 +665,18 @@ impl State {
     }
 
     fn index(&mut self, image: Image) {
-        self.removing.remove(&image.name);
-        if !self.saved.images.iter().any(|held| held.name == image.name) {
+        self.removing.remove(image.id());
+        if !self.saved.images.iter().any(|held| held.id() == image.id()) {
             self.saved.images.push(image);
         }
     }
 
     fn images(&self) -> impl Iterator<Item = &Image> {
-        self.saved
-            .images
-            .iter()
-            .filter(|image| !self.removing.contains(image.id()) && image.ipsw.path().is_file())
+        self.saved.images.iter().filter(|image| {
+            !image.sha256.is_empty()
+                && !self.removing.contains(image.id())
+                && image.ipsw.path().is_file()
+        })
     }
 
     fn holds(&self, identifier: &str, firmware: &Firmware) -> bool {
@@ -602,36 +760,30 @@ impl Inner {
             let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
                 continue;
             };
-            let listed = self
-                .lock()
-                .saved
-                .images
-                .iter()
-                .any(|image| image.name == name);
-            if listed
-                || !is_archive_name(name)
-                || !entry.file_type().is_ok_and(|kind| kind.is_file())
-            {
+            if !is_archive_name(name) || !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                continue;
+            }
+            let listed = self.lock().saved.images.iter().any(|i| i.name == name);
+            if listed {
                 continue;
             }
             log::info!("Checking unindexed image {}", path.display());
-            let verify = || -> Result<PreparedIpsw> {
-                if let Some(sum) = name.strip_suffix(".ipsw").filter(|sum| is_sha256(sum)) {
-                    let mut digest = Sha256::new();
-                    io::copy(&mut File::open(&path)?, &mut digest)?;
+            let verify = || -> Result<Image> {
+                let sha256 = digest(&path)?;
+                if let Some(sum) = legacy_digest(name) {
                     ensure!(
-                        format!("{:x}", digest.finalize()).eq_ignore_ascii_case(sum),
+                        sha256.eq_ignore_ascii_case(sum),
                         "the stored SHA-256 differs"
                     );
                 }
-                PreparedIpsw::open(&path)
+                Ok(Image {
+                    name: name.to_owned(),
+                    sha256,
+                    ipsw: PreparedIpsw::open(&path)?,
+                })
             };
             match verify() {
-                Ok(ipsw) => {
-                    let image = Image {
-                        name: name.to_owned(),
-                        ipsw,
-                    };
+                Ok(image) => {
                     let mut state = self.lock();
                     state.index(image);
                     self.save(&state);
@@ -704,6 +856,7 @@ impl Inner {
 
     /// Process one download at a time and reconcile the cache between jobs.
     fn work(&self) {
+        self.upgrade_imports();
         self.adopt();
         let _ = self.refresh_devices();
         loop {
@@ -769,17 +922,18 @@ impl Inner {
     }
 
     fn publish(&self, state: &mut State, staged: Staged) -> Result<PreparedIpsw> {
-        let Staged { part, id, mut ipsw } = staged;
+        let Staged {
+            part,
+            id,
+            name,
+            mut ipsw,
+        } = staged;
         self.forget_cleared(state);
-        ensure!(
-            !state.saved.images.iter().any(|image| {
-                image.ipsw.build_version == ipsw.build_version
-                    && image.ipsw.product_types == ipsw.product_types
-            }),
-            "build {} for these models is already in the store",
-            ipsw.build_version
-        );
-        let path = self.cache.join(&id);
+        if let Some(existing) = state.saved.images.iter().find(|image| image.id() == id) {
+            state.removing.remove(&id);
+            return Ok(existing.ipsw.clone());
+        }
+        let path = available_path(&self.cache, &name, &id);
         part.persist_noclobber(&path)
             .map_err(|error| error.error)
             .with_context(|| format!("saving {} in the store", path.display()))?;
@@ -788,7 +942,8 @@ impl Inner {
             return Err(error);
         }
         state.index(Image {
-            name: id,
+            name: path.file_name().unwrap().to_string_lossy().into_owned(),
+            sha256: id,
             ipsw: ipsw.clone(),
         });
         Ok(ipsw)
@@ -796,9 +951,9 @@ impl Inner {
 
     fn fetch(&self, firmware: &Arc<Firmware>, model: &str) -> Result<Staged> {
         let name = firmware.download_name()?;
-        let id = firmware.id();
+        let id = firmware.id().to_owned();
         fs::create_dir_all(&self.cache)?;
-        let part = self.cache.join(format!("{id}.part"));
+        let part = self.cache.join(format!("{id}.ipsw.part"));
         for entry in fs::read_dir(&self.cache)?.flatten() {
             let other = entry.path();
             if other.extension().is_some_and(|ext| ext == "part") && other != part {
@@ -882,7 +1037,12 @@ impl Inner {
             ipsw.product_types.iter().any(|kind| kind == model),
             "the archive does not support {model}"
         );
-        Ok(Staged { part, id, ipsw })
+        Ok(Staged {
+            part,
+            id,
+            name: name.into(),
+            ipsw,
+        })
     }
 }
 
@@ -897,6 +1057,7 @@ fn finish(elapsed: Duration, moved: u64, left: u64) -> Option<chrono::DateTime<c
 }
 
 struct Staged {
+    name: String,
     part: TempPath,
     id: String,
     ipsw: PreparedIpsw,
@@ -905,6 +1066,7 @@ struct Staged {
 /// Keep the IPSW available until the restore drops its lease.
 pub struct Lease {
     pub(crate) os: &'static str,
+    id: String,
     inner: Arc<Inner>,
     image: PreparedIpsw,
 }
@@ -924,7 +1086,7 @@ impl std::fmt::Debug for Lease {
 
 impl Drop for Lease {
     fn drop(&mut self) {
-        let id = file_id(self.image.path());
+        let id = self.id.as_str();
         let mut state = self.inner.lock();
         if let Some(count) = state.leased.get_mut(id) {
             *count -= 1;
@@ -1022,11 +1184,16 @@ impl Store {
             .ok()
             .context("another Iasis process holds the image store")?;
         fs::create_dir_all(&cache).context("creating the image cache")?;
-        // Discard unfinished uploads left by a stopped agent.
+        // Imports have no remote source. A partial download keyed by its
+        // expected checksum can be resumed after the agent restarts.
         for entry in fs::read_dir(&cache)?.flatten() {
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if name.starts_with(IMPORTING) || name.ends_with(".part") {
+            if name.starts_with(IMPORTING)
+                || name
+                    .strip_suffix(".part")
+                    .is_some_and(|base| legacy_digest(base).is_none())
+            {
                 fs::remove_file(entry.path()).ok();
             }
         }
@@ -1049,6 +1216,7 @@ impl Store {
             .devices
             .retain(|device| system(&device.identifier).is_some());
         let listed = saved.images.len();
+        let mut upgraded = false;
         saved.images.retain(|image| is_archive_name(&image.name));
         for image in &mut saved.images {
             image.ipsw.place(cache.join(&image.name));
@@ -1063,7 +1231,15 @@ impl Store {
                     false
                 }
             });
-        let index_changed = saved.images.len() != listed;
+        for image in &mut saved.images {
+            if image.sha256.is_empty()
+                && let Some(hash) = legacy_digest(&image.name)
+            {
+                image.sha256 = hash.to_ascii_lowercase();
+                upgraded = true;
+            }
+        }
+        let index_changed = upgraded || saved.images.len() != listed;
         let inner = Arc::new(Inner {
             cache,
             catalog: Box::new(catalog),
@@ -1090,28 +1266,16 @@ impl Store {
 
     pub fn snapshot(&self) -> Images {
         let state = self.0.lock();
-        let name = |identifier: &str| {
-            let device = state
-                .saved
-                .devices
-                .iter()
-                .find(|device| device.identifier == identifier);
-            device.map_or_else(|| identifier.to_owned(), |device| device.name.clone())
-        };
         // The OS can evict cached files while the agent is running.
         let here = state.images();
         let held = here.map(|image| {
-            let mut models = Vec::new();
-            for model in image.ipsw.product_types.iter().map(|kind| name(kind)) {
-                if !models.contains(&model) {
-                    models.push(model);
-                }
-            }
+            let (models, summary) = model_details(&state.saved.devices, &image.ipsw.product_types);
             let Release {
                 os,
                 version,
                 build,
                 bytes,
+                ..
             } = image.describe(image.ipsw.system().unwrap_or("OS"));
             iasis_api::Image {
                 id: image.id().into(),
@@ -1120,24 +1284,24 @@ impl Store {
                 build,
                 bytes,
                 models,
+                summary,
                 ready: true,
                 error: None,
                 path: Some(image.ipsw.path().display().to_string()),
-
                 in_use: state.leased.contains_key(image.id()),
             }
         });
         let coming = state.downloads.iter().map(|download| iasis_api::Image {
-            id: download.firmware.id(),
+            id: download.firmware.id().into(),
             os: system(&download.identifier).unwrap_or_default().into(),
             version: download.firmware.version.clone(),
             build: download.firmware.build.clone(),
             bytes: download.firmware.bytes,
-            models: vec![download.name.clone()],
+            models: Vec::new(),
+            summary: None,
             ready: false,
             error: download.error.clone(),
             path: None,
-
             in_use: false,
         });
         Images {
@@ -1201,6 +1365,7 @@ impl Store {
                 version: firmware.version,
                 build: firmware.build,
                 bytes: firmware.bytes,
+                image: firmware.sha256,
             })
             .collect())
     }
@@ -1213,6 +1378,7 @@ impl Store {
             return Ok(releases.clone());
         }
         let releases = self.0.catalog.releases(identifier)?;
+        self.0.restore_names(&releases);
         self.0
             .lock()
             .listings
@@ -1250,7 +1416,7 @@ impl Store {
         let download = match state
             .downloads
             .iter_mut()
-            .find(|download| *download.firmware == firmware)
+            .find(|download| download.firmware.id() == firmware.id())
         {
             Some(download) => {
                 download.error = None;
@@ -1262,7 +1428,6 @@ impl Store {
                 let firmware = Arc::new(firmware);
                 state.downloads.push(Download {
                     identifier: device.identifier.clone(),
-                    name: device.name.clone(),
                     firmware: firmware.clone(),
                     error: None,
                     waiting,
@@ -1319,6 +1484,7 @@ impl Store {
                 version: newest.version.clone(),
                 build: newest.build.clone(),
                 bytes: newest.bytes,
+                image: newest.sha256.clone(),
             })
         });
         let held = held
@@ -1361,6 +1527,16 @@ impl Store {
         let lapsed: Vec<String> = survey
             .lapsed
             .iter()
+            // A build can lose signing for one target and remain usable on another.
+            .filter(|image| {
+                image
+                    .ipsw
+                    .product_types
+                    .iter()
+                    .filter(|id| system(id).is_some())
+                    .count()
+                    == 1
+            })
             .map(|image| image.id().to_owned())
             .collect();
         if !lapsed.is_empty() {
@@ -1397,6 +1573,7 @@ impl Store {
                 .find(|release| release.build == *build)
                 .with_context(|| format!("Apple no longer signs {build} for {}", device.name))?,
         };
+        firmware.download_name()?;
         Ok(Pick::Fetch(Wanted {
             device,
             firmware,
@@ -1438,7 +1615,7 @@ impl Store {
         let download = state
             .downloads
             .iter()
-            .find(|download| *download.firmware == *firmware)
+            .find(|download| download.firmware.id() == firmware.id())
             .with_context(|| format!("The image download for {} was cancelled", device.name))?;
         if let Some(error) = &download.error {
             bail!("{}: {error}", device.name);
@@ -1479,11 +1656,17 @@ impl Store {
     }
 
     fn lease(&self, state: &mut State, image: PreparedIpsw, chip: u32, board: u32) -> Lease {
-        *state
-            .leased
-            .entry(file_id(image.path()).to_owned())
-            .or_default() += 1;
+        let id = state
+            .saved
+            .images
+            .iter()
+            .find(|stored| stored.ipsw.path() == image.path())
+            .unwrap()
+            .id()
+            .to_owned();
+        *state.leased.entry(id.clone()).or_default() += 1;
         Lease {
+            id,
             os: state.target_system(chip, board, &image),
             inner: self.0.inner.clone(),
             image,
@@ -1521,9 +1704,15 @@ impl Store {
             ipsw.systems().next().is_some(),
             "This IPSW doesn't install an operating system that Iasis supports."
         );
+        let id = format!("{:x}", digest.finalize());
+        let name = match legacy_digest(name) {
+            Some(hash) if !hash.eq_ignore_ascii_case(&id) => format!("Imported-{name}"),
+            _ => name.to_owned(),
+        };
         let staged = Staged {
             part: part.into_temp_path(),
-            id: format!("{:x}.ipsw", digest.finalize()),
+            id,
+            name,
             ipsw,
         };
         let mut state = self.0.lock();
@@ -1676,10 +1865,7 @@ mod tests {
         assert_eq!(files(&dir.join("cache")), Vec::<String>::new());
         assert!(store.snapshot().images.is_empty());
         let added = import(&store, &local).unwrap();
-        assert_eq!(
-            files(&dir.join("cache")),
-            [format!("{:x}.ipsw", Sha256::digest(&whole))]
-        );
+        assert_eq!(files(&dir.join("cache")), ["Mini.ipsw"]);
         assert_eq!(fs::read(added.path()).unwrap(), whole);
         fs::remove_dir_all(dir.join("cache")).unwrap();
         let again = import(&store, &local).unwrap();
@@ -1693,6 +1879,8 @@ mod tests {
         match model {
             "Macmini9,1" => 34,
             "iPad13,18" => 20,
+            "iPad15,7" => 22,
+            "MacBookAir10,1" => 35,
             "iBridge2,1" => 40,
             "iBridge2,4" => 12,
             _ => 21,
@@ -1909,6 +2097,101 @@ mod tests {
     }
 
     #[test]
+    fn signing_and_image_identity_are_specific_to_the_selected_model() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let shelf = Shelf::new();
+        shelf.release("MacBookAir10,1", "27.2.1", "26B131");
+        shelf.sign("Mac18,1", &[("28.0", "27A1"), ("27.2.1", "26B7131")]);
+        shelf.release("Mac17,10", "27.2.1", "26B8132");
+        for id in ["iPad13,18", "iPad15,7"] {
+            shelf.release(id, "27.3", "24C69");
+        }
+        let store = open(temp.path(), shelf)?;
+        for (model, expected) in [
+            ("MacBookAir10,1", vec!["26B131"]),
+            ("Mac18,1", vec!["27A1", "26B7131"]),
+            ("Mac17,10", vec!["26B8132"]),
+        ] {
+            let builds: Vec<_> = store
+                .releases(model)?
+                .into_iter()
+                .map(|r| r.build)
+                .collect();
+            assert_eq!(builds, expected);
+        }
+        store.download("iPad13,18", Some("24C69"))?;
+        until("the iPad download", || !builds(&store).is_empty());
+        let stored = store.snapshot().images[0].id.clone();
+        assert_eq!(
+            store.releases("iPad13,18")?[0].image.as_ref(),
+            Some(&stored)
+        );
+        assert_ne!(store.releases("iPad15,7")?[0].image.as_ref(), Some(&stored));
+        assert!(store.offer(0x8103, board("iPad15,7")).held.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn a_name_collision_never_overwrites_a_different_image() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let local = temp.path().join("Mini.ipsw");
+        let store = open(&temp.path().join("store"), Shelf::new())?;
+        archive(&local, "25.0", "24A1", &["Macmini9,1"]);
+        let first = import(&store, &local)?;
+        let bytes = fs::read(first.path())?;
+        archive(&local, "26.0", "25A1", &["Macmini9,1"]);
+        let second = import(&store, &local)?;
+        assert_ne!(first.path(), second.path());
+        assert_eq!(fs::read(first.path())?, bytes);
+        assert_eq!(fs::read(second.path())?, fs::read(local)?);
+        assert_eq!(store.snapshot().images.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn a_partial_download_resumes_and_verifies_the_whole_archive() -> Result<()> {
+        use std::{
+            io::{BufRead, BufReader},
+            net::TcpListener,
+        };
+        let server = TcpListener::bind("127.0.0.1:0")?;
+        let url = format!("http://{}/archive.ipsw", server.local_addr()?);
+        let response = thread::spawn(move || -> Result<()> {
+            let (mut client, _) = server.accept()?;
+            let headers = BufReader::new(&client)
+                .lines()
+                .map_while(Result::ok)
+                .take_while(|s| !s.is_empty())
+                .collect::<Vec<_>>();
+            assert!(
+                headers
+                    .iter()
+                    .any(|h| h.eq_ignore_ascii_case("Range: bytes=4-"))
+            );
+            client.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Length: 4\r\nContent-Range: bytes 4-7/8\r\n\r\n5678")?;
+            Ok(())
+        });
+        let temp = tempfile::tempdir()?;
+        let cache = temp.path().join("cache");
+        fs::create_dir(&cache)?;
+        let sum = format!("{:x}", Sha256::digest(b"12345678"));
+        let part = cache.join(format!("{sum}.ipsw.part"));
+        fs::write(&part, b"1234")?;
+        let _store = open(temp.path(), Shelf::new())?;
+        let firmware = Firmware {
+            version: "27.3".into(),
+            build: "26C62".into(),
+            url,
+            bytes: 8,
+            sha256: Some(sum),
+        };
+        Network::new()?.fetch(&firmware, &part, &mut |_| Ok(()))?;
+        response.join().unwrap()?;
+        assert_eq!(fs::read(part)?, b"12345678");
+        Ok(())
+    }
+
+    #[test]
     fn the_picker_filters_by_restore_support_without_losing_model_identities() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let shelf = Shelf::new();
@@ -2074,7 +2357,7 @@ mod tests {
         assert_eq!(images.len(), 1);
         assert!(images[0].ready);
         assert_eq!(images[0].os, "macOS");
-        assert_eq!(images[0].models, ["A Macmini9,1"]);
+        assert_eq!(images[0].models, ["A Macmini9,1 — Macmini9,1"]);
         for latest in [false, true] {
             store
                 .obtain(0x8103, 34, &Choice::Newest { latest }, |_, _| {
@@ -2237,11 +2520,12 @@ mod tests {
         assert_ne!(mac.path(), ipad.path());
         assert!(ipad.erases(0x8103, 20) && !mac.erases(0x8103, 20));
         assert_eq!(shelf.fetched(), 2);
+        let mac_id = mac.id.clone();
         let mac_path = mac.path().to_owned();
         let ipad_path = ipad.path().to_owned();
         drop(mac);
-        store.remove(file_id(&mac_path)).unwrap();
-        store.remove(file_id(ipad.path())).unwrap();
+        store.remove(&mac_id).unwrap();
+        store.remove(&ipad.id).unwrap();
         assert!(!mac_path.exists() && ipad.path().exists());
         assert!(store.snapshot().images.is_empty());
         assert!(!matches!(
@@ -2282,7 +2566,10 @@ mod tests {
         let images = store.snapshot().images;
         assert_eq!(images.len(), 1);
         assert_eq!(images[0].os, "iPadOS");
-        assert_eq!(images[0].models, ["A iPad13,18", "A iPad13,19"]);
+        assert_eq!(
+            images[0].models,
+            ["A iPad13,18 — iPad13,18", "A iPad13,19 — iPad13,19"]
+        );
     }
 
     #[test]
@@ -2349,6 +2636,58 @@ mod tests {
     }
 
     #[test]
+    fn migrating_an_index_keeps_imports_and_reuses_downloads() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let cache = temp.path().join("cache");
+        fs::create_dir(&cache)?;
+        let shelf = Shelf::new();
+        let bytes = shelf.archive("26.0", "25A354", &["Macmini9,1"]);
+        let sum = format!("{:x}", Sha256::digest(&bytes));
+        let legacy = format!("{sum}.ipsw");
+        fs::write(cache.join(&legacy), bytes)?;
+        let imported = cache.join("Local.ipsw");
+        archive(&imported, "25.0", "24A1", &["Macmini9,1"]);
+        let mut old = vec![];
+        for name in [&legacy[..], "Local.ipsw"] {
+            let mut entry = serde_json::to_value(PreparedIpsw::open(cache.join(name))?)?;
+            entry["name"] = name.into();
+            old.push(entry);
+        }
+        fs::write(
+            cache.join("index.json"),
+            serde_json::to_vec(&serde_json::json!({"images": old, "devices": []}))?,
+        )?;
+        let store = open(temp.path(), shelf.clone())?;
+        store.download("Macmini9,1", Some("25A354"))?;
+        until("the old cache to be upgraded", || {
+            store.snapshot().images.len() == 2 && !cache.join(&legacy).exists()
+        });
+        let import_id = digest(&imported)?;
+        let paths = |s: &Store| {
+            s.snapshot()
+                .images
+                .into_iter()
+                .map(|i| (i.id, i.path))
+                .collect::<BTreeMap<_, _>>()
+        };
+        let upgraded = paths(&store);
+        assert_eq!(upgraded[&import_id].as_deref(), imported.to_str());
+        assert_eq!(
+            upgraded[&sum].as_deref(),
+            cache.join("Macmini9,1_25A354.ipsw").to_str()
+        );
+        drop(store);
+        until("the upgraded cache to reopen", || {
+            open(temp.path(), shelf.clone()).is_ok_and(|s| {
+                assert_eq!(paths(&s), upgraded);
+                true
+            })
+        });
+        assert_eq!(shelf.fetched(), 0);
+        Ok(())
+    }
+
+    #[test]
     fn the_store_rebuilds_its_index_from_valid_cached_archives() {
         let temp = tempfile::tempdir().unwrap();
         let cache = temp.path().join("cache");
@@ -2392,10 +2731,11 @@ mod tests {
         until("the store to take its archives in", || {
             !store.0.lock().saved.devices.is_empty()
         });
+        store.releases("Macmini9,1").unwrap();
         assert_eq!(store.snapshot().images.len(), 2);
         assert_eq!(
             files(&cache).into_iter().collect::<BTreeSet<_>>(),
-            BTreeSet::from(["24A1-Mini.ipsw".to_owned(), published])
+            BTreeSet::from(["24A1-Mini.ipsw".to_owned(), "Macmini9,1_25A354.ipsw".into()])
         );
         assert!(!cache.join(".import-x").exists());
         let index = fs::read_to_string(cache.join("index.json")).unwrap();
@@ -2457,11 +2797,17 @@ mod tests {
                     panic!("the requested archive should be ready");
                 };
                 image.check_unchanged().unwrap();
-                assert_eq!(file_id(image.path()), wanted.id());
+                assert_eq!(image.id, wanted.id());
                 assert_eq!(builds(&store), ["23A340"]);
             } else {
                 assert!(store.snapshot().images.is_empty());
-                assert!(!temp.path().join("cache").join(wanted.id()).exists());
+                assert!(
+                    !temp
+                        .path()
+                        .join("cache")
+                        .join(wanted.firmware.file_name().unwrap())
+                        .exists()
+                );
             }
         }
     }
@@ -2625,7 +2971,7 @@ mod tests {
         shelf.sign("Macmini9,1", &[("26.0", "25A354"), ("25.0", "24A1")]);
         let store = open(&temp.path().join("store"), shelf.clone()).unwrap();
         let added = import(&store, &local).unwrap();
-        assert!(import(&store, &local).is_err());
+        assert_eq!(import(&store, &local).unwrap().path(), added.path());
         assert!(added.path().starts_with(temp.path().join("store/cache")));
         let image = store
             .obtain(0x8103, 34, &Choice::Newest { latest: false }, |_, _| {
@@ -2638,13 +2984,13 @@ mod tests {
             .unwrap();
         assert_eq!(newest.build_version, "25A354");
         assert!(added.path().exists());
-        let id = file_id(added.path());
+        let id = image.id.clone();
 
-        store.remove(id).unwrap();
+        store.remove(&id).unwrap();
         assert!(added.path().exists());
         drop(image);
         assert!(!added.path().exists());
-        assert!(store.remove(id).is_err());
+        assert!(store.remove(&id).is_err());
         assert_eq!(builds(&store), ["25A354"]);
     }
 
@@ -2656,7 +3002,7 @@ mod tests {
         let image = store
             .obtain(0x8103, 34, &Choice::Newest { latest: false }, |_, _| Ok(()))
             .unwrap();
-        let id = file_id(image.path()).to_owned();
+        let id = image.id.clone();
         let path = image.path().to_owned();
         store.remove(&id).unwrap();
         assert!(store.snapshot().images.is_empty());

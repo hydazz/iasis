@@ -662,14 +662,42 @@ impl Preferences {
         if image.in_use {
             about.set_description(Some("You can remove this image when the restore finishes."));
         }
-        let models = group("Models");
+        if let Some(path) = &image.path {
+            let file = property("File");
+            file.set_subtitle(&glib::markup_escape_text(path));
+            let reveal = gtk::Button::builder()
+                .icon_name("folder-open-symbolic")
+                .tooltip_text("Show in Folder")
+                .valign(gtk::Align::Center)
+                .build();
+            let (weak, id) = (Rc::downgrade(self), id.to_owned());
+            reveal.connect_clicked(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.show_in_folder(&id);
+                }
+            });
+            file.add_suffix(&reveal);
+            about.add(&file);
+        }
+        let models = group("Supported Models");
+        let search = gtk::SearchEntry::builder()
+            .placeholder_text("Search by name or model identifier")
+            .build();
+        models.add(&search);
         for name in &image.models {
-            models.add(
-                &adw::ActionRow::builder()
-                    .title(glib::markup_escape_text(name))
-                    .title_selectable(true)
-                    .build(),
-            );
+            let row = adw::ActionRow::builder()
+                .use_markup(false)
+                .title(name)
+                .title_selectable(true)
+                .build();
+            models.add(&row);
+            search.connect_search_changed(move |entry| {
+                row.set_visible(
+                    row.title()
+                        .to_lowercase()
+                        .contains(&entry.text().to_lowercase()),
+                )
+            });
         }
         let actions = adw::PreferencesGroup::new();
         let remove = adw::ButtonRow::builder()
@@ -1182,9 +1210,12 @@ struct ImageRow {
 impl ImageRow {
     fn new(preferences: &Rc<Preferences>, image: &Image) -> Self {
         let row = adw::ActionRow::builder()
-            .title(glib::markup_escape_text(&model::image_device_title(image)))
+            .title(format!(
+                "{} <span alpha=\"60%\">({})</span>",
+                glib::markup_escape_text(&model::image_title(&image.os, &image.version)),
+                glib::markup_escape_text(&image.build)
+            ))
             .title_lines(2)
-            .tooltip_text(image.models.join("\n"))
             .css_classes(["numeric"])
             .build();
         row.add_prefix(
@@ -1212,14 +1243,28 @@ impl ImageRow {
             row.add_suffix(&info);
         } else {
             let view = MarkView::new(16);
-            row.add_suffix(&view.widget);
+            let action = gtk::Stack::new();
+            action.add_named(&view.widget, Some("progress"));
+            action.add_named(
+                &gtk::Image::from_icon_name("process-stop-symbolic"),
+                Some("cancel"),
+            );
             let cancel = gtk::Button::builder()
-                .icon_name("process-stop-symbolic")
+                .child(&action)
                 .valign(gtk::Align::Center)
                 .tooltip_text("Cancel this download")
                 .css_classes(["flat"])
                 .build();
             let (weak, id) = (Rc::downgrade(preferences), id.clone());
+            cancel.update_property(&[gtk::accessible::Property::Label("Cancel Download")]);
+            cancel.connect_state_flags_changed(move |button, _| {
+                let active = gtk::StateFlags::PRELIGHT | gtk::StateFlags::FOCUS_VISIBLE;
+                action.set_visible_child_name(if button.state_flags().intersects(active) {
+                    "cancel"
+                } else {
+                    "progress"
+                });
+            });
             cancel.connect_clicked(move |_| {
                 if let Some(this) = weak.upgrade() {
                     this.remove_image(&id);
@@ -1273,12 +1318,7 @@ impl ImageRow {
     }
 
     fn show(&self, image: &Image, fetch: Option<&Fetch>) {
-        let mut subtitle = format!(
-            "{} ({}) · {}",
-            model::image_title(&image.os, &image.version),
-            image.build,
-            model::byte_count(image.bytes)
-        );
+        let mut subtitle = model::image_subtitle(image, fetch);
         if !image.ready
             && let Some(error) = &image.error
         {
@@ -1440,7 +1480,22 @@ impl ReleasePicker {
             let Some(this) = weak.upgrade() else { return };
             match reply {
                 Ok(Reply::Catalog(mut models)) => {
-                    models.sort_by_key(|model| model.name.to_lowercase());
+                    let Some(app) = this.owner.upgrade() else {
+                        return;
+                    };
+                    let state = app.state();
+                    let connected: Vec<_> = state
+                        .iter()
+                        .flat_map(|s| &s.hubs)
+                        .flat_map(|hub| &hub.ports)
+                        .filter_map(|port| port.model.as_deref())
+                        .collect();
+                    models.sort_by_key(|m| {
+                        (
+                            !connected.contains(&m.identifier.as_str()),
+                            m.name.to_lowercase(),
+                        )
+                    });
                     *this.catalog.borrow_mut() = Some(models);
                     this.show_models();
                 }
@@ -1564,9 +1619,22 @@ impl ReleasePicker {
                 .margin_start(12)
                 .margin_end(12)
                 .build();
+            let Some(app) = this.owner.upgrade() else {
+                return;
+            };
+            let state = app.state();
             for release in releases {
+                let stored = state.as_ref().and_then(|s| {
+                    s.images
+                        .images
+                        .iter()
+                        .find(|i| release.image.as_ref() == Some(&i.id) && i.error.is_none())
+                });
                 let row = adw::ActionRow::builder()
-                    .title(glib::markup_escape_text(&release.version))
+                    .title(glib::markup_escape_text(&model::image_title(
+                        &release.os,
+                        &release.version,
+                    )))
                     .subtitle(format!(
                         "{} · {}",
                         release.build,
@@ -1575,7 +1643,12 @@ impl ReleasePicker {
                     .css_classes(["numeric"])
                     .build();
                 let download = gtk::Button::builder()
-                    .label("Download")
+                    .label(match stored {
+                        Some(image) if image.ready => "Downloaded",
+                        Some(_) => "Downloading…",
+                        None => "Download",
+                    })
+                    .sensitive(stored.is_none())
                     .valign(gtk::Align::Center)
                     .build();
                 let (weak, model) = (Rc::downgrade(&this), entry.identifier.clone());

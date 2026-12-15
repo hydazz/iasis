@@ -236,6 +236,26 @@ fn narrow_hub_lists_preserve_the_update_command() {
 }
 
 #[test]
+fn a_matching_ipados_build_is_not_proof_the_image_is_stored() {
+    let mut images = state().images;
+    let ipad = &mut images.images[1];
+    ipad.ready = true;
+    ipad.error = None;
+    images.fetch = None;
+    let id = ipad.id.clone();
+    let mut releases = [iasis_api::Release {
+        image: Some("a".repeat(64)),
+        os: ipad.os.clone(),
+        version: ipad.version.clone(),
+        build: ipad.build.clone(),
+        bytes: ipad.bytes,
+    }];
+    assert!(!images::releases_view(&releases, &images, &screen(100)).contains("Ready"));
+    releases[0].image = Some(id);
+    assert!(images::releases_view(&releases, &images, &screen(100)).contains("Ready"));
+}
+
+#[test]
 fn image_details_track_the_download() {
     let images = state().images;
     let fetch = images.fetch.as_ref().unwrap();

@@ -471,17 +471,18 @@ nonisolated struct AgentState: Codable, Equatable {
     }
 
     struct Image: Codable, Equatable, Identifiable {
-        /// Archive name used in agent requests.
+        /// Content digest used in agent requests.
         var id: String
         var os: String
         var version: String
         var build: String
         var bytes: Int64
         var models: [String]
+        var summary: String?
         var ready: Bool
         var error: String?
         var path: String?
-        /// True for catalog downloads, false for files imported by the user.
+        /// A restore is reading this file.
         var inUse: Bool
 
         var title: String {
@@ -532,6 +533,7 @@ nonisolated struct AgentState: Codable, Equatable {
     }
 
     struct Release: Codable, Equatable, Identifiable {
+        var image: String?
         var os: String
         var version: String
         var build: String

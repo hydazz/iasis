@@ -423,27 +423,29 @@ fn state() -> State {
             error: None,
             images: vec![
                 Image {
-                    id: "26B131-UniversalMac_27.2.1_26B131_Restore.ipsw".into(),
+                    id: "233e85a09887579d47d0b195e7db72be7f204261059c6946f719acf6b300814f".into(),
                     os: "macOS".into(),
                     version: "27.2.1".into(),
                     build: "26B131".into(),
                     bytes: 19_000_000_000,
-                    models: vec!["MacBook Air (M1, 2020)".into()],
+                    summary: None,
+                    models: vec!["MacBook Air (M1, 2020) — MacBookAir10,1".into()],
                     ready: true,
                     error: None,
                     path: Some(
-                        "/var/cache/iasis/images/26B131-UniversalMac_27.2.1_26B131_Restore.ipsw"
+                        "/var/cache/iasis/images/UniversalMac_27.2.1_26B131_Restore.ipsw"
                             .into(),
                     ),
                     in_use: true,
                 },
                 Image {
-                    id: "iPad_Fall_2022_26.2_24C101_Restore.ipsw".into(),
+                    id: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into(),
                     os: "iPadOS".into(),
                     version: "26.2".into(),
                     build: "24C101".into(),
                     bytes: 8_000_000_000,
-                    models: vec!["iPad (10th generation)".into()],
+                    summary: None,
+                    models: vec![],
                     ready: false,
                     error: Some("The image download stopped".into()),
                     path: None,
@@ -451,7 +453,7 @@ fn state() -> State {
                 },
             ],
             fetch: Some(Fetch {
-                id: "iPad_Fall_2022_26.2_24C101_Restore.ipsw".into(),
+                id: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into(),
                 version: "26.2".into(),
                 build: "24C101".into(),
                 bytes: 8_000_000_000,
@@ -759,6 +761,7 @@ fn setup() -> SetupOptions {
 
 fn release() -> Release {
     Release {
+        image: Some(state().images.images[0].id.clone()),
         os: "macOS".into(),
         version: "27.2.1".into(),
         build: "26B131".into(),
@@ -787,6 +790,7 @@ fn replies() -> Vec<Reply> {
                     offer: Some(Offer {
                         latest: Some(release()),
                         held: Some(Release {
+                            image: Some("a".repeat(64)),
                             version: "27.1".into(),
                             build: "26A100".into(),
                             ..release()

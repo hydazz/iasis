@@ -253,6 +253,8 @@ impl Offer {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Release {
+    /// SHA-256 of the archive, when published by the catalog or verified locally.
+    pub image: Option<String>,
     pub os: String,
     pub version: String,
     pub build: String,
@@ -1065,11 +1067,13 @@ pub struct Images {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Image {
+    /// The SHA-256 of the archive, also used for in-progress downloads.
     pub id: String,
     pub os: String,
     pub version: String,
     pub build: String,
     pub bytes: u64,
+    pub summary: Option<String>,
     pub models: Vec<String>,
     pub ready: bool,
     pub error: Option<String>,

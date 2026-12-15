@@ -15,6 +15,7 @@
   {
     "releases": [
       {
+        "image": "233e85a09887579d47d0b195e7db72be7f204261059c6946f719acf6b300814f",
         "os": "macOS",
         "version": "27.2.1",
         "build": "26B131",
@@ -38,12 +39,14 @@
           "device": "MacBook Air (13-inch, M5)",
           "offer": {
             "latest": {
+              "image": "233e85a09887579d47d0b195e7db72be7f204261059c6946f719acf6b300814f",
               "os": "macOS",
               "version": "27.2.1",
               "build": "26B131",
               "bytes": 19000000000
             },
             "held": {
+              "image": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "os": "macOS",
               "version": "27.1",
               "build": "26A100",

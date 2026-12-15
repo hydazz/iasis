@@ -318,8 +318,6 @@ pub struct Download {
     pub id: String,
     /// The image, such as `iPadOS 27.2.1`.
     pub title: String,
-    /// The models the image serves, named as the image settings name them.
-    pub models: String,
     pub build: String,
     pub fraction: f64,
     pub percent: u64,
@@ -342,7 +340,6 @@ impl Download {
                 || fetch.version.clone(),
                 |image| image_title(&image.os, &image.version),
             ),
-            models: image.map_or_else(|| fetch.version.clone(), image_device_title),
             build: fetch.build.clone(),
             fraction: if fetch.bytes > 0 {
                 fetch.done as f64 / fetch.bytes as f64
@@ -765,37 +762,15 @@ pub fn image_title(os: &str, version: &str) -> String {
     }
 }
 
-/// The devices an image serves, as briefly as they can be told apart.
-pub fn image_device_title(image: &Image) -> String {
-    let names: Vec<String> = image
-        .models
-        .iter()
-        .map(|model| model.replace("WiFi", "Wi-Fi"))
-        .collect();
-    if image.os == "macOS" && names.len() != 1 {
-        return "Mac".into();
+pub fn image_subtitle(image: &Image, fetch: Option<&iasis_api::Fetch>) -> String {
+    let mut size = byte_count(image.bytes);
+    if let Some(progress) = fetch.filter(|f| f.id == image.id) {
+        size = format!("{} of {size}", byte_count(progress.done));
     }
-    let Some(first) = names.first() else {
-        return image.id.clone();
-    };
-    match names.len() {
-        1 => first.clone(),
-        2 => {
-            if let Some(wifi) = names.iter().find(|name| name.contains("Wi-Fi"))
-                && names.contains(&wifi.replace("Wi-Fi", "Cellular"))
-            {
-                let family = wifi
-                    .replace("(Wi-Fi, ", "(")
-                    .replace(", Wi-Fi, ", ", ")
-                    .replace(", Wi-Fi)", ")")
-                    .replace(" (Wi-Fi)", "");
-                if &family != wifi {
-                    return family;
-                }
-            }
-            format!("{} and {}", names[0], names[1])
-        }
-        count => format!("{first} + {} more", count - 1),
+    if let Some(summary) = &image.summary {
+        format!("{summary} · {size}")
+    } else {
+        size
     }
 }
 
@@ -1047,6 +1022,7 @@ mod tests {
     #[test]
     fn a_restore_offers_the_latest_release_only_when_it_is_newer_than_the_held_one() {
         let release = |version: &str, build: &str| Release {
+            image: None,
             os: "macOS".into(),
             version: version.into(),
             build: build.into(),
@@ -1299,18 +1275,13 @@ mod tests {
     }
 
     #[test]
-    fn image_titles_distinguish_device_models() {
-        let images = fixtures::state().images.images;
-        assert_eq!(image_device_title(&images[0]), "Mac");
-        let mut ipad = images[1].clone();
-        assert_eq!(image_device_title(&ipad), "iPad (Wi-Fi, 10th generation)");
-        ipad.models.push("iPad (Cellular, 10th generation)".into());
-        assert_eq!(image_device_title(&ipad), "iPad (10th generation)");
-        ipad.models = vec![
-            "iPad (WiFi, 9th generation)".into(),
-            "iPad (Cellular, 10th generation)".into(),
-        ];
-        let title = image_device_title(&ipad);
-        assert!(title.contains("9th generation") && title.contains("10th generation"));
+    fn only_the_downloading_image_shows_progress() {
+        let store = fixtures::state().images;
+        let active = image_subtitle(&store.images[1], store.fetch.as_ref());
+        assert!(active.contains(" of "));
+        assert_eq!(
+            image_subtitle(&store.images[0], store.fetch.as_ref()),
+            byte_count(store.images[0].bytes)
+        );
     }
 }

@@ -358,7 +358,7 @@ public static class DeviceKinds
     /// Null for an archive whose system Iasis doesn't recognise.
     public static DeviceKind? OfSystem(string os) => os switch
     {
-        "macOS" => DeviceKind.MacBook,
+        "macOS" => DeviceKind.Mac,
         "iPadOS" => DeviceKind.IPad,
         "iOS" => DeviceKind.IPhone,
         "tvOS" => DeviceKind.AppleTv,
