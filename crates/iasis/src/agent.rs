@@ -135,6 +135,7 @@ impl Attendance {
 
 pub struct Agent {
     home: Home,
+    _lock: fs::File,
     sharing: crate::sharing::Sharing,
     restore_settings: crate::restore_settings::Settings,
     supervision: Arc<crate::supervision::Supervision>,
@@ -631,11 +632,18 @@ fn setup_target(link: &Link, target: &Target, models: &Models) -> Result<u64> {
     Ok(ecid)
 }
 
+fn lock_agent(state: &Path) -> Result<fs::File> {
+    fs::create_dir_all(state)?;
+    let lock = fs::File::create(state.join("agent.lock"))?;
+    lock.try_lock()
+        .with_context(|| format!("couldn't lock {} for this agent", state.display()))?;
+    Ok(lock)
+}
+
 impl Agent {
     pub fn new() -> Result<Arc<Self>> {
         let home = Home::locate()?;
-        // Acquire the agent lock before cleaning up files a previous process left behind.
-        socket::vacant(&home)?;
+        let lock = lock_agent(&home.state)?;
         if let Err(error) = history::open(&home) {
             log::error!("Reports will have no history: {error:#}");
         }
@@ -646,6 +654,7 @@ impl Agent {
         let hubs = jobs.recover(&changes);
         let supervision = Arc::new(crate::supervision::Supervision::open(&home.supervision()));
         Ok(Arc::new(Self {
+            _lock: lock,
             store: Network::new()
                 .and_then(|network| {
                     Store::open(
@@ -1945,7 +1954,9 @@ mod socket {
     /// On Linux, authorise the peer after accepting the connection. macOS and Windows
     /// restrict the socket itself.
     pub fn serve(agent: Arc<Agent>) -> Result<()> {
-        vacant(&agent.home)?;
+        if let Some(parent) = agent.home.socket().parent() {
+            fs::create_dir_all(parent)?;
+        }
         listen(&agent, agent.home.socket(), Clients::All)?;
         #[cfg(windows)]
         listen(
@@ -2022,20 +2033,6 @@ mod socket {
                     .into()),
             }
         }
-    }
-
-    /// Fail if another agent serves this home.
-    pub fn vacant(home: &Home) -> Result<()> {
-        let path = home.socket();
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        ensure!(
-            UnixStream::connect(&path).is_err(),
-            "another agent is already serving {}",
-            path.display()
-        );
-        Ok(())
     }
 
     fn send(stream: &mut UnixStream, reply: &Reply) -> Result<()> {
@@ -2388,6 +2385,15 @@ pub use socket::Client;
 mod tests {
     use super::*;
     use iasis_protocol::{PortState, Status};
+
+    #[test]
+    fn only_one_agent_can_recover_jobs_before_listening() {
+        let home = tempfile::tempdir().unwrap();
+        let lock = lock_agent(home.path()).unwrap();
+        assert!(lock_agent(home.path()).is_err());
+        drop(lock);
+        lock_agent(home.path()).unwrap();
+    }
 
     fn restorable_port() -> Status {
         let mut status = Status {
