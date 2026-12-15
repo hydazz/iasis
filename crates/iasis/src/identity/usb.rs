@@ -94,7 +94,8 @@ impl PortDevices {
 
 impl Snapshot {
     pub(crate) fn restore_issue(&self, port: Port) -> Option<&'static str> {
-        let (chip, _) = self.target(port)?.apple.as_ref()?.hardware?;
+        let apple = self.target(port)?.apple.as_ref()?;
+        let chip = apple.hardware.map(|(chip, _)| chip).or(apple.serial_chip)?;
         crate::restore::restore_issue(chip.into())
     }
 
