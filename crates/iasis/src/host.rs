@@ -393,6 +393,30 @@ struct View {
 }
 
 impl View {
+    fn presentation_candidate(&self, port: Port, busy: bool) -> Option<u32> {
+        let (status, snapshot) = self.sample.as_ref()?;
+        let index = port.index();
+        let state = &status.ports[index];
+        let looked_ms = status
+            .uptime_ms
+            .saturating_sub(self.observer.identify_from_ms[index]);
+        // A new USB target can be visible before the settled observation catches up.
+        (observe(snapshot, port).usb == Usb::Absent
+            && presentable(
+                state,
+                self.observer.stable[index],
+                looked_ms,
+                busy,
+                self.presented[index],
+            ))
+        .then_some(state.generation)
+    }
+
+    fn record_presentation(&mut self, port: Port, generation: u32) {
+        self.presented[port.index()] = Some(generation);
+        self.observer.identify_from_ms[port.index()] = self.uptime_ms;
+    }
+
     /// Log changes to the devices matched to each port. If the ports can't be found, their
     /// devices haven't necessarily gone.
     fn log_usb(&mut self, hub: u64, snapshot: &Snapshot) {
@@ -1308,39 +1332,25 @@ impl Link {
 
     pub(crate) fn unpresented(&self) -> Vec<(Port, u32)> {
         let view = self.shared.view.lock().unwrap();
-        let Some((status, _)) = &view.sample else {
-            return Vec::new();
-        };
         let slots = self.shared.work.ports.lock().unwrap();
         Port::ALL
             .into_iter()
             .filter_map(|port| {
-                let index = port.index();
-                let state = &status.ports[index];
-                let looked_ms = status
-                    .uptime_ms
-                    .saturating_sub(view.observer.identify_from_ms[index]);
-                presentable(
-                    state,
-                    view.observer.stable[index],
-                    looked_ms,
-                    slots[index].busy() || slots[index].restarting(),
-                    view.presented[index],
-                )
-                .then_some((port, state.generation))
+                let slot = &slots[port.index()];
+                view.presentation_candidate(port, slot.busy() || slot.restarting())
+                    .map(|generation| (port, generation))
             })
             .collect()
     }
 
-    /// Record a Debug USB request and return whether it's the first on this attachment.
-    pub(crate) fn presenting(&self, port: Port, generation: u32) -> bool {
+    /// The caller has reserved the command slot since collecting candidates.
+    pub(crate) fn begin_presentation(&self, port: Port, generation: u32) -> bool {
         let mut view = self.shared.view.lock().unwrap();
-        let index = port.index();
-        if view.presented[index] == Some(generation) {
+        let restarting = self.shared.work.ports.lock().unwrap()[port.index()].restarting();
+        if view.presentation_candidate(port, restarting) != Some(generation) {
             return false;
         }
-        view.presented[index] = Some(generation);
-        view.observer.identify_from_ms[index] = view.uptime_ms;
+        view.record_presentation(port, generation);
         drop(view);
         self.shared.changes.changed();
         true
@@ -1371,7 +1381,12 @@ impl Link {
         let generation = self.hub().status()?.ports[port.index()].generation;
         // A manual setting takes precedence for the rest of this attachment.
         if matches!(action, PortAction::MapDebugUsb | PortAction::UnmapDebugUsb) {
-            self.presenting(port, generation);
+            self.shared
+                .view
+                .lock()
+                .unwrap()
+                .record_presentation(port, generation);
+            self.shared.changes.changed();
         }
         self.command_for_generation(port, generation, action)
     }
@@ -2611,6 +2626,27 @@ mod tests {
         let silent = seen(3, Usb::Absent);
         let looked = u64::from(IDENTIFY_MS);
         assert!(presentable(&neo, silent, looked, false, None));
+
+        let port = Port::ALL[0];
+        let mut status = Status {
+            uptime_ms: looked,
+            ..Status::default()
+        };
+        status.ports[0] = neo;
+        let mut view = View {
+            sample: Some((status, snapshot())),
+            ..View::default()
+        };
+        view.observer.stable[0] = silent;
+        assert_eq!(view.presentation_candidate(port, false), Some(3));
+        view.sample.as_mut().unwrap().1.ports[0]
+            .devices
+            .push(device(port, 0x05ac, 0x1227, Some(42)));
+        assert_eq!(view.presentation_candidate(port, false), None);
+        view.sample.as_mut().unwrap().1.ports[0].devices.clear();
+        view.record_presentation(port, 3);
+        assert_eq!(view.presentation_candidate(port, false), None);
+
         // The Neo's other connector advertises the same actions as the M5's.
         let other = listed(&[0x4606, 0x0106, 0x0105, 0x0303, 0x0803, 0x0809, 0x0103]);
         assert!(!presentable(&other, silent, looked, false, None));
