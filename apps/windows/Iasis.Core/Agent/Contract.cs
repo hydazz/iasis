@@ -241,7 +241,7 @@ public sealed class Image
     public string Build { get; set; } = "";
     public long Bytes { get; set; }
     public string? Summary { get; set; }
-    public List<string> Models { get; set; } = [];
+    public List<CatalogModel> Models { get; set; } = [];
     public bool Ready { get; set; }
     public string? Error { get; set; }
     public string? Path { get; set; }
@@ -308,7 +308,11 @@ public sealed record Offer(Release? Latest = null, Release? Held = null, string?
 
 public sealed record Release(string Os, string Version, string Build, long Bytes, string? Image = null);
 
-public sealed record CatalogModel(string Identifier, string Name, DeviceKind? Kind);
+public sealed record CatalogModel(string Identifier, string Name, DeviceKind? Kind, bool Ambiguous)
+{
+    public bool Matches(string text) => Name.Contains(text, StringComparison.CurrentCultureIgnoreCase)
+        || Identifier.Contains(text, StringComparison.OrdinalIgnoreCase);
+}
 
 public sealed class Diagnostics
 {
@@ -493,6 +497,8 @@ public sealed class UtcTimestamp : JsonConverter<DateTimeOffset>
 [JsonDerivedType(typeof(DownloadRequest), "download")]
 [JsonDerivedType(typeof(ReleasesRequest), "releases")]
 [JsonDerivedType(typeof(ImportRequest), "import")]
+[JsonDerivedType(typeof(CancelDownloadRequest), "cancel_download")]
+[JsonDerivedType(typeof(RetryDownloadRequest), "retry_download")]
 [JsonDerivedType(typeof(RemoveRequest), "remove")]
 [JsonDerivedType(typeof(CatalogRequest), "catalog")]
 [JsonDerivedType(typeof(DiagnosticsRequest), "diagnostics")]
@@ -558,7 +564,10 @@ public sealed record ReleasesRequest(string Model) : Request;
 
 public sealed record ImportRequest(string Name, long Bytes) : Request;
 
-/// Cancel an unfinished download or remove the stored archive.
+public sealed record CancelDownloadRequest(string Image) : Request;
+
+public sealed record RetryDownloadRequest(string Image) : Request;
+
 public sealed record RemoveRequest(string Image) : Request;
 
 public sealed record CatalogRequest : Request;

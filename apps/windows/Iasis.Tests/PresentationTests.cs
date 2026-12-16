@@ -64,6 +64,16 @@ public class PresentationTests
     }
 
     [Fact]
+    public void ModelsMatchNamesAndIdentifiersEvenWhenTheIdentifierIsHidden()
+    {
+        var model = Fixtures.State.Images.Images[0].Models[0];
+        Assert.False(model.Ambiguous);
+        Assert.True(model.Matches("macbook air"));
+        Assert.True(model.Matches("MACBOOKAIR10,1"));
+        Assert.False(model.Matches("Mac mini"));
+    }
+
+    [Fact]
     public void OnlyTheDownloadingImageShowsProgress()
     {
         var store = Fixtures.State.Images;

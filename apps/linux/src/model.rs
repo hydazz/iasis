@@ -318,7 +318,6 @@ pub struct Download {
     pub id: String,
     /// The image, such as `iPadOS 27.2.1`.
     pub title: String,
-    pub build: String,
     pub fraction: f64,
     pub percent: u64,
     done: u64,
@@ -340,7 +339,6 @@ impl Download {
                 || fetch.version.clone(),
                 |image| image_title(&image.os, &image.version),
             ),
-            build: fetch.build.clone(),
             fraction: if fetch.bytes > 0 {
                 fetch.done as f64 / fetch.bytes as f64
             } else {

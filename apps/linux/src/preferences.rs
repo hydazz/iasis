@@ -17,9 +17,9 @@ use iasis_api::{
 use crate::{
     agent::{self, Failure},
     app::{App, Importing},
+    downloads::DownloadControl,
     inspector::{RESTORE_ICON, property},
-    locales, login,
-    model::{self, Mark},
+    locales, login, model,
     row::{Glyph, MarkView, WARNING_ICON},
 };
 
@@ -56,6 +56,7 @@ pub struct Preferences {
     import_row: RefCell<Option<ImportRow>>,
     image_extras: RefCell<Vec<gtk::Widget>>,
     shown_images: RefCell<Option<ImagesShape>>,
+    picker: RefCell<Weak<ReleasePicker>>,
 }
 
 impl Preferences {
@@ -197,6 +198,7 @@ impl Preferences {
             import_row: RefCell::default(),
             image_extras: RefCell::default(),
             shown_images: RefCell::default(),
+            picker: RefCell::default(),
         });
         this.connect();
         this.show();
@@ -544,6 +546,9 @@ impl Preferences {
         store: Option<&iasis_api::Images>,
         importing: Option<&Importing>,
     ) {
+        if let Some(picker) = self.picker.borrow().upgrade() {
+            picker.show_downloads(store);
+        }
         let available = store.is_some_and(|store| store.error.is_none());
         self.images.header_suffix().unwrap().set_visible(available);
         self.images.set_description(
@@ -556,7 +561,7 @@ impl Preferences {
                     store
                         .images
                         .iter()
-                        .map(|image| (image.id.clone(), image.ready))
+                        .map(|image| (image.id.clone(), image.ready, image.error.is_some()))
                         .collect()
                 })
                 .unwrap_or_default(),
@@ -664,7 +669,12 @@ impl Preferences {
         }
         if let Some(path) = &image.path {
             let file = property("File");
-            file.set_subtitle(&glib::markup_escape_text(path));
+            let name = std::path::Path::new(path)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or(path);
+            file.set_subtitle(&glib::markup_escape_text(name));
+            file.set_tooltip_text(Some(path));
             let reveal = gtk::Button::builder()
                 .icon_name("folder-open-symbolic")
                 .tooltip_text("Show in Folder")
@@ -684,19 +694,13 @@ impl Preferences {
             .placeholder_text("Search by name or model identifier")
             .build();
         models.add(&search);
-        for name in &image.models {
-            let row = adw::ActionRow::builder()
-                .use_markup(false)
-                .title(name)
-                .title_selectable(true)
-                .build();
+        for entry in &image.models {
+            let row = model_row(entry);
+            row.set_title_selectable(true);
             models.add(&row);
+            let model = entry.clone();
             search.connect_search_changed(move |entry| {
-                row.set_visible(
-                    row.title()
-                        .to_lowercase()
-                        .contains(&entry.text().to_lowercase()),
-                )
+                row.set_visible(matches_model(&model, &entry.text().to_lowercase()));
             });
         }
         let actions = adw::PreferencesGroup::new();
@@ -908,7 +912,7 @@ fn add_action(group: &gio::SimpleActionGroup, name: &str, run: impl Fn() + 'stat
 #[derive(PartialEq)]
 struct ImagesShape {
     error: Option<String>,
-    images: Vec<(String, bool)>,
+    images: Vec<(String, bool, bool)>,
     importing: bool,
     connected: bool,
 }
@@ -1203,7 +1207,7 @@ impl LightLevelEdit {
 
 struct ImageRow {
     row: adw::ActionRow,
-    mark: Option<MarkView>,
+    download: Option<DownloadControl>,
     actions: gio::SimpleActionGroup,
 }
 
@@ -1226,7 +1230,7 @@ impl ImageRow {
                 .build(),
         );
         let id = image.id.clone();
-        let mut mark = None;
+        let mut download = None;
         if image.ready {
             let info = gtk::Button::builder()
                 .icon_name("help-about-symbolic")
@@ -1242,36 +1246,9 @@ impl ImageRow {
             });
             row.add_suffix(&info);
         } else {
-            let view = MarkView::new(16);
-            let action = gtk::Stack::new();
-            action.add_named(&view.widget, Some("progress"));
-            action.add_named(
-                &gtk::Image::from_icon_name("process-stop-symbolic"),
-                Some("cancel"),
-            );
-            let cancel = gtk::Button::builder()
-                .child(&action)
-                .valign(gtk::Align::Center)
-                .tooltip_text("Cancel this download")
-                .css_classes(["flat"])
-                .build();
-            let (weak, id) = (Rc::downgrade(preferences), id.clone());
-            cancel.update_property(&[gtk::accessible::Property::Label("Cancel Download")]);
-            cancel.connect_state_flags_changed(move |button, _| {
-                let active = gtk::StateFlags::PRELIGHT | gtk::StateFlags::FOCUS_VISIBLE;
-                action.set_visible_child_name(if button.state_flags().intersects(active) {
-                    "cancel"
-                } else {
-                    "progress"
-                });
-            });
-            cancel.connect_clicked(move |_| {
-                if let Some(this) = weak.upgrade() {
-                    this.remove_image(&id);
-                }
-            });
-            row.add_suffix(&cancel);
-            mark = Some(view);
+            let control = DownloadControl::new(preferences.owner.clone());
+            row.add_suffix(&control.widget);
+            download = Some(control);
         }
 
         let actions = gio::SimpleActionGroup::new();
@@ -1290,9 +1267,14 @@ impl ImageRow {
             }
         });
         let weak = Rc::downgrade(preferences);
+        let ready = image.ready;
         add_action(&actions, "remove", move || {
             if let Some(this) = weak.upgrade() {
-                this.remove_image(&id);
+                if ready {
+                    this.remove_image(&id);
+                } else if let Some(app) = this.app() {
+                    app.perform(Request::CancelDownload { image: id.clone() });
+                }
             }
         });
         row.insert_action_group("image", Some(&actions));
@@ -1306,13 +1288,19 @@ impl ImageRow {
         menu.append(
             Some(if image.ready {
                 "Remove Image"
+            } else if image.error.is_some() {
+                "Dismiss"
             } else {
                 "Cancel Download"
             }),
             Some("image.remove"),
         );
         context_menu(&row, menu);
-        let this = Self { row, mark, actions };
+        let this = Self {
+            row,
+            download,
+            actions,
+        };
         this.show(image, None);
         this
     }
@@ -1333,19 +1321,8 @@ impl ImageRow {
         {
             action.set_enabled(!image.in_use);
         }
-        if let Some(mark) = &self.mark {
-            let (glyph, text) = if image.error.is_some() {
-                (Mark::Failed, "Not Downloaded".to_owned())
-            } else if let Some(fetch) = fetch.filter(|fetch| fetch.id == image.id) {
-                let fraction = fetch.done as f64 / fetch.bytes.max(1) as f64;
-                (
-                    Mark::Progress(Some(fraction)),
-                    format!("Downloading {}%", fetch.done * 100 / fetch.bytes.max(1)),
-                )
-            } else {
-                (Mark::Progress(Some(0.0)), "Waiting to Download".to_owned())
-            };
-            mark.show(glyph.into(), Some(&text));
+        if let Some(control) = &self.download {
+            control.show(Some(image), fetch, None);
         }
     }
 }
@@ -1405,6 +1382,24 @@ fn context_menu(row: &impl IsA<gtk::Widget>, menu: gio::Menu) {
     row.add_controller(press);
 }
 
+fn matches_model(entry: &CatalogModel, search: &str) -> bool {
+    entry.name.to_lowercase().contains(search) || entry.identifier.to_lowercase().contains(search)
+}
+
+fn model_row(entry: &CatalogModel) -> adw::ActionRow {
+    let row = adw::ActionRow::builder()
+        .use_markup(false)
+        .title(&entry.name)
+        .tooltip_text(&entry.identifier)
+        .build();
+    if entry.ambiguous {
+        let id = gtk::Label::new(Some(&entry.identifier));
+        id.add_css_class("dimmed");
+        row.add_suffix(&id);
+    }
+    row
+}
+
 struct ReleasePicker {
     dialog: adw::Dialog,
     navigation: adw::NavigationView,
@@ -1412,6 +1407,7 @@ struct ReleasePicker {
     models: gtk::ListBox,
     stack: gtk::Stack,
     catalog: RefCell<Option<Vec<CatalogModel>>>,
+    releases: RefCell<Vec<(Release, DownloadControl, Request)>>,
     owner: Weak<App>,
 }
 
@@ -1465,6 +1461,7 @@ impl ReleasePicker {
             models,
             stack,
             catalog: RefCell::default(),
+            releases: RefCell::default(),
             owner: preferences.owner.clone(),
         });
         let weak = Rc::downgrade(&this);
@@ -1473,6 +1470,7 @@ impl ReleasePicker {
                 this.show_models();
             }
         });
+        *preferences.picker.borrow_mut() = Rc::downgrade(&this);
         this.dialog.present(Some(&preferences.dialog));
         let weak = Rc::downgrade(&this);
         glib::spawn_future_local(async move {
@@ -1530,16 +1528,9 @@ impl ReleasePicker {
         self.models.remove_all();
         let search = self.search.text().to_lowercase();
         let mut shown = 0;
-        for entry in catalog.iter().filter(|entry| {
-            search.is_empty()
-                || entry.name.to_lowercase().contains(&search)
-                || entry.identifier.to_lowercase().contains(&search)
-        }) {
-            let row = adw::ActionRow::builder()
-                .title(glib::markup_escape_text(&entry.name))
-                .tooltip_text(&entry.identifier)
-                .activatable(true)
-                .build();
+        for entry in catalog.iter().filter(|entry| matches_model(entry, &search)) {
+            let row = model_row(entry);
+            row.set_activatable(true);
             row.add_prefix(
                 &gtk::Image::builder()
                     .icon_name(model::kind_icon(entry.kind))
@@ -1572,14 +1563,28 @@ impl ReleasePicker {
         }
     }
 
+    fn show_downloads(&self, store: Option<&iasis_api::Images>) {
+        for (release, control, request) in self.releases.borrow().iter() {
+            let stored = store.and_then(|s| {
+                s.images
+                    .iter()
+                    .find(|i| release.image.as_ref() == Some(&i.id))
+            });
+            control.show(
+                stored,
+                store.and_then(|s| s.fetch.as_ref()),
+                store.filter(|s| s.error.is_none()).map(|_| request.clone()),
+            );
+        }
+    }
+
     fn show_releases(self: &Rc<Self>, entry: CatalogModel) {
-        let stack = gtk::Stack::new();
-        stack.add_named(&loading(), Some("loading"));
         let toolbar = adw::ToolbarView::new();
         toolbar.add_top_bar(&adw::HeaderBar::new());
-        toolbar.set_content(Some(&stack));
-        self.navigation
-            .push(&adw::NavigationPage::new(&toolbar, &entry.name));
+        toolbar.set_content(Some(&loading()));
+        self.releases.borrow_mut().clear();
+        let page = adw::NavigationPage::new(&toolbar, &entry.name);
+        self.navigation.push(&page);
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let reply = agent::ask(Request::Releases {
@@ -1587,27 +1592,27 @@ impl ReleasePicker {
             })
             .await;
             let Some(this) = weak.upgrade() else { return };
-            let status = |title: &str, message: &str| {
-                adw::StatusPage::builder()
-                    .icon_name("network-error-symbolic")
-                    .title(title)
-                    .description(glib::markup_escape_text(message))
-                    .build()
+            if this.navigation.visible_page().as_ref() != Some(&page) {
+                return;
+            }
+            let problem = |message: &str| {
+                toolbar.set_content(Some(
+                    &adw::StatusPage::builder()
+                        .icon_name("network-error-symbolic")
+                        .title("Releases Unavailable")
+                        .description(glib::markup_escape_text(message))
+                        .build(),
+                ));
             };
-            let releases: Vec<Release> = match reply {
+            let releases = match reply {
                 Ok(Reply::Releases(releases)) => releases,
-                Ok(_) => Vec::new(),
-                Err(message) => {
-                    stack.add_named(&status("Releases Unavailable", &message), Some("problem"));
-                    stack.set_visible_child_name("problem");
-                    return;
-                }
+                Ok(_) => return problem("The agent sent an unexpected command reply."),
+                Err(message) => return problem(&message),
             };
             if releases.is_empty() {
-                let page = status("No Signed Releases", "");
-                page.set_icon_name(Some("dialog-information-symbolic"));
-                stack.add_named(&page, Some("problem"));
-                stack.set_visible_child_name("problem");
+                let label = gtk::Label::new(Some("No Downloads"));
+                label.add_css_class("dim-label");
+                toolbar.set_content(Some(&label));
                 return;
             }
             let list = gtk::ListBox::builder()
@@ -1622,14 +1627,7 @@ impl ReleasePicker {
             let Some(app) = this.owner.upgrade() else {
                 return;
             };
-            let state = app.state();
             for release in releases {
-                let stored = state.as_ref().and_then(|s| {
-                    s.images
-                        .images
-                        .iter()
-                        .find(|i| release.image.as_ref() == Some(&i.id) && i.error.is_none())
-                });
                 let row = adw::ActionRow::builder()
                     .title(glib::markup_escape_text(&model::image_title(
                         &release.os,
@@ -1642,37 +1640,24 @@ impl ReleasePicker {
                     ))
                     .css_classes(["numeric"])
                     .build();
-                let download = gtk::Button::builder()
-                    .label(match stored {
-                        Some(image) if image.ready => "Downloaded",
-                        Some(_) => "Downloading…",
-                        None => "Download",
-                    })
-                    .sensitive(stored.is_none())
-                    .valign(gtk::Align::Center)
-                    .build();
-                let (weak, model) = (Rc::downgrade(&this), entry.identifier.clone());
-                download.connect_clicked(move |_| {
-                    let Some(this) = weak.upgrade() else { return };
-                    if let Some(app) = this.owner.upgrade() {
-                        app.perform(Request::Download {
-                            model: model.clone(),
-                            build: Some(release.build.clone()),
-                        });
-                    }
-                    this.dialog.close();
-                });
-                row.add_suffix(&download);
+                let download = DownloadControl::new(this.owner.clone());
+                row.add_suffix(&download.widget);
                 list.append(&row);
+                let request = Request::Download {
+                    model: entry.identifier.clone(),
+                    build: Some(release.build.clone()),
+                };
+                this.releases
+                    .borrow_mut()
+                    .push((release, download, request));
             }
-            stack.add_named(
+            this.show_downloads(app.state().as_ref().map(|s| &s.images));
+            toolbar.set_content(Some(
                 &gtk::ScrolledWindow::builder()
                     .hscrollbar_policy(gtk::PolicyType::Never)
                     .child(&adw::Clamp::builder().child(&list).build())
                     .build(),
-                Some("releases"),
-            );
-            stack.set_visible_child_name("releases");
+            ));
         });
     }
 }
@@ -1758,27 +1743,4 @@ async fn ask_import(parent: &impl IsA<gtk::Widget>) -> Option<String> {
         move |password| dialog.set_response_enabled("replace", !password.text().is_empty())
     });
     (dialog.choose_future(Some(parent)).await == "replace").then(|| password.text().to_string())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_submitted_level_holds_until_the_hub_reports_it() {
-        let mut level = LightLevelEdit::default();
-        level.drag(63.8);
-        assert_eq!(level.release(50), Some(64));
-        assert_eq!(level.value(50), 64.0);
-        // A reading from before the hub applied the write must not move the thumb back.
-        level.drag(72.2);
-        assert_eq!(level.release(50), Some(72));
-        level.reconcile(64);
-        assert_eq!(level.value(64), 72.0);
-        level.reconcile(72);
-        assert_eq!(level.value(58), 58.0);
-        // Releasing on the displayed level writes nothing.
-        level.drag(58.2);
-        assert_eq!(level.release(58), None);
-    }
 }

@@ -429,7 +429,7 @@ fn state() -> State {
                     build: "26B131".into(),
                     bytes: 19_000_000_000,
                     summary: None,
-                    models: vec!["MacBook Air (M1, 2020) — MacBookAir10,1".into()],
+                    models: vec![macbook_air()],
                     ready: true,
                     error: None,
                     path: Some(
@@ -447,7 +447,7 @@ fn state() -> State {
                     summary: None,
                     models: vec![],
                     ready: false,
-                    error: Some("The image download stopped".into()),
+                    error: None,
                     path: None,
                     in_use: false,
                 },
@@ -740,8 +740,14 @@ fn requests() -> Vec<Request> {
             name: "UniversalMac_27.2.1_26B131_Restore.ipsw".into(),
             bytes: 19_000_000_000,
         },
+        Request::CancelDownload {
+            image: "b".repeat(64),
+        },
+        Request::RetryDownload {
+            image: "c".repeat(64),
+        },
         Request::Remove {
-            image: "26B131-UniversalMac_27.2.1_26B131_Restore.ipsw".into(),
+            image: "233e85a09887579d47d0b195e7db72be7f204261059c6946f719acf6b300814f".into(),
         },
         Request::Catalog,
         Request::Diagnostics { hub: hub() },
@@ -769,15 +775,20 @@ fn release() -> Release {
     }
 }
 
+fn macbook_air() -> CatalogModel {
+    CatalogModel {
+        ambiguous: false,
+        kind: Some(DeviceKind::MacBook),
+        identifier: "MacBookAir10,1".into(),
+        name: "MacBook Air (M1, 2020)".into(),
+    }
+}
+
 fn replies() -> Vec<Reply> {
     vec![
         Reply::Ok,
         Reply::Error("The hub reconnected. Select the devices again.".into()),
-        Reply::Catalog(vec![CatalogModel {
-            kind: Some(DeviceKind::MacBook),
-            identifier: "MacBookAir10,1".into(),
-            name: "MacBook Air (M1, 2020)".into(),
-        }]),
+        Reply::Catalog(vec![macbook_air()]),
         Reply::Releases(vec![release()]),
         Reply::Jobs(vec![1, 2]),
         Reply::Plan(RestorePlan {

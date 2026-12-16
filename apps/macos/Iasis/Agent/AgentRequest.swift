@@ -29,6 +29,8 @@ nonisolated enum AgentRequest: Encodable, Equatable {
     case download(model: String, build: String?)
     case releases(model: String)
     case importImage(name: String, bytes: Int64)
+    case cancelDownload(image: String)
+    case retryDownload(image: String)
     case remove(image: String)
     case catalog
     case diagnostics(hub: String)
@@ -135,6 +137,12 @@ nonisolated enum AgentRequest: Encodable, Equatable {
             try fields.encode("import", forKey: .op)
             try fields.encode(name, forKey: .name)
             try fields.encode(bytes, forKey: .bytes)
+        case let .cancelDownload(image):
+            try fields.encode("cancel_download", forKey: .op)
+            try fields.encode(image, forKey: .image)
+        case let .retryDownload(image):
+            try fields.encode("retry_download", forKey: .op)
+            try fields.encode(image, forKey: .image)
         case let .remove(image):
             try fields.encode("remove", forKey: .op)
             try fields.encode(image, forKey: .image)

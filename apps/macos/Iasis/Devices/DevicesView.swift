@@ -60,11 +60,9 @@ struct DevicesView: View {
             }
         }
         .toolbar {
-            if let state, let fetch = state.images.fetch {
+            if let state, state.images.images.contains(where: { !$0.ready }) {
                 ToolbarItem {
-                    DownloadsButton(image: state.images.fetching, fetch: fetch) {
-                        model.perform([.remove(image: fetch.id)])
-                    }
+                    DownloadsButton(model: model)
                 }
                 ToolbarSpacer(.fixed)
             }
@@ -240,54 +238,35 @@ private struct RestoreSubtitle: View {
     }
 }
 
-/// Appears while an image downloads. The icon fills as it downloads and the popover gives the details.
 private struct DownloadsButton: View {
-    let image: AgentState.Image?
-    let fetch: AgentState.Fetch
-    let cancel: () -> Void
-    @State private var showsDownload = false
+    let model: AgentModel
+    @State private var showsDownloads = false
 
     var body: some View {
         Button {
-            showsDownload.toggle()
+            showsDownloads.toggle()
         } label: {
             Label {
                 Text("Downloads")
             } icon: {
-                DownloadProgressIcon(fraction: fetch.fraction)
+                DownloadProgressIcon(fraction: model.state?.images.fetch?.fraction ?? 0)
             }
         }
-        .help("Show the image download")
-        .popover(isPresented: $showsDownload, arrowEdge: .bottom) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("\(image?.title ?? fetch.version) \(Text("(\(fetch.build))").foregroundStyle(.secondary))")
-                    .font(.headline)
-                HStack(spacing: 6) {
-                    ProgressView(value: fetch.fraction)
-                    Button("Cancel Download", systemImage: "xmark.circle.fill", action: cancel)
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(.secondary)
-                        .help("Cancel this download")
+        .help("Show downloads")
+        .popover(isPresented: $showsDownloads, arrowEdge: .bottom) {
+            ScrollView {
+                VStack(spacing: 10) {
+                    ForEach(model.state?.images.images.filter { !$0.ready } ?? []) { image in
+                        ImageRow(model: model, image: image)
+                    }
                 }
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    Text(detail(at: context.date))
-                }
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
+                .padding()
             }
-            .padding()
-            .frame(width: 300)
+            .frame(width: 340)
+            .frame(maxHeight: 400)
+            .scrollBounceBehavior(.basedOnSize)
+            .fixedSize(horizontal: false, vertical: true)
         }
-    }
-
-    private func detail(at date: Date) -> String {
-        let size = "\(fetch.done.formatted(.byteCount(style: .file))) of \(fetch.bytes.formatted(.byteCount(style: .file)))"
-        guard let about = fetch.estimatedCompletionAt.flatMap({ TimeEstimate(finish: $0).about(at: date) }) else {
-            return size
-        }
-        return "\(size) — \(about)"
     }
 }
 

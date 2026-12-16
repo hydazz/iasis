@@ -56,20 +56,27 @@ pub fn run(client: &mut Client, command: Option<ImagesCommand>) -> Result<()> {
             println!("Downloading for {model}. Run `iasis images` to see its progress.");
         }
         ImagesCommand::Import { file } => import(client, &file)?,
+        ImagesCommand::Cancel { id } => {
+            let image = image_id(client, &id)?;
+            client.request(&Request::CancelDownload { image })?;
+            println!("Cancelled download {id}");
+        }
+        ImagesCommand::Retry { id } => {
+            let image = image_id(client, &id)?;
+            client.request(&Request::RetryDownload { image })?;
+            println!("Queued download {id}");
+        }
         ImagesCommand::Remove { id } => {
-            let images = available(client)?;
-            let image = target::image(&images.images, &id)?;
-            client.request(&Request::Remove {
-                image: image.id.clone(),
-            })?;
-            if image.ready {
-                println!("Removed {}", image.id);
-            } else {
-                println!("Cancelled the download of {}", image.id);
-            }
+            let image = image_id(client, &id)?;
+            client.request(&Request::Remove { image })?;
+            println!("Removed {id}");
         }
     }
     Ok(())
+}
+
+fn image_id(client: &mut Client, id: &str) -> Result<String> {
+    Ok(target::image(&available(client)?.images, id)?.id.clone())
 }
 
 fn state(images: &Images, image: &Image) -> String {
@@ -127,14 +134,19 @@ pub fn show(images: &Images, image: &Image, screen: &Screen) -> String {
     }
     details.add_some("Path", image.path.clone());
     for (index, model) in image.models.iter().enumerate() {
-        details.add(if index == 0 { "Devices" } else { "" }, model.clone());
+        let name = if model.name == model.identifier {
+            model.name.clone()
+        } else {
+            format!("{} — {}", model.name, model.identifier)
+        };
+        details.add(if index == 0 { "Devices" } else { "" }, name);
     }
     format!("{}\n{}", image.id, details.render(2))
 }
 
 pub fn releases_view(releases: &[Release], images: &Images, screen: &Screen) -> String {
     if releases.is_empty() {
-        return "Apple signs no releases for this model.\n".into();
+        return "No downloads available.\n".into();
     }
     let mut grid = Grid::new(["SYSTEM", "BUILD", "SIZE", "STORED"]);
     for release in releases {

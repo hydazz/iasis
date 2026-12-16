@@ -314,7 +314,17 @@ pub enum ImagesCommand {
         /// An IPSW file
         file: PathBuf,
     },
-    /// Delete an image or cancel its download
+    /// Cancel a download or dismiss its error
+    Cancel {
+        /// The image ID or a unique prefix
+        id: String,
+    },
+    /// Retry a failed download
+    Retry {
+        /// The image ID or a unique prefix
+        id: String,
+    },
+    /// Delete a stored image
     Remove {
         /// The image ID, or enough of its start to identify it
         id: String,
