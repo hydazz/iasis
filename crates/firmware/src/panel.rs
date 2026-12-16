@@ -2,8 +2,8 @@
 
 use crate::{button::Button, egg};
 use iasis_protocol::{
-    BRIGHTNESS_MAX, BRIGHTNESS_MIN, CommandResult, Gesture, Hue, OperationPhase, OperationStatus,
-    PORT_COUNT, Port, PortState, Status,
+    BRIGHTNESS_MAX, BRIGHTNESS_MIN, CommandResult, Gesture, Hue, OperationStatus, PORT_COUNT, Port,
+    PortState, Status,
 };
 
 const OFF: [u8; 3] = [0; 3];
@@ -179,7 +179,7 @@ impl Lights {
                 }
                 let color = if !step.is_multiple_of(2) {
                     OFF
-                } else if result.is_some_and(|job| job.phase == OperationPhase::Complete) {
+                } else if result.is_some_and(|job| job.phase.succeeded()) {
                     GREEN
                 } else {
                     RED

@@ -31,6 +31,14 @@ pub fn power_requirements(port: &PortStatus) -> PowerRequirements {
     }
 }
 
+pub fn shutting_down(port: &PortStatus) -> bool {
+    port.operation.is_some_and(|job| {
+        job.phase == OperationPhase::ShuttingDown
+            && job.kind == iasis_protocol::JobKind::Restore
+            && Some(job.ecid) == port.ecid
+    })
+}
+
 pub fn feedback(target: Option<u64>, entry: PortReport) -> Option<OperationStatus> {
     entry.operation.filter(|job| {
         job.ecid != 0 && job.progress <= 100 && target.is_none_or(|id| id == job.ecid)
@@ -136,6 +144,7 @@ mod tests {
             ),
             (OperationPhase::Restarting, false, false),
             (OperationPhase::Complete, false, false),
+            (OperationPhase::ShuttingDown, false, false),
             (
                 OperationPhase::Failed(iasis_protocol::StepKind::Restore),
                 false,
@@ -156,6 +165,26 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn shutdown_requires_the_reported_mac_on_this_port() {
+        let mut port = PortStatus {
+            operation: Some(OperationStatus {
+                kind: iasis_protocol::JobKind::Restore,
+                ecid: 42,
+                phase: OperationPhase::ShuttingDown,
+                progress: 100,
+            }),
+            ..PortStatus::default()
+        };
+        assert!(!shutting_down(&port));
+        port.ecid = Some(43);
+        assert!(!shutting_down(&port));
+        port.ecid = Some(42);
+        assert!(shutting_down(&port));
+        port.operation.as_mut().unwrap().phase = OperationPhase::Complete;
+        assert!(!shutting_down(&port));
     }
 
     #[test]

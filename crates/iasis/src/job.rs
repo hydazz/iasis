@@ -53,6 +53,8 @@ pub(crate) struct PortSlot {
     pub run: Option<PortWork>,
     pub worker: Option<PortJob>,
     restart: Option<Restart>,
+    /// Shutdown applies only to the attachment that completed the erase.
+    shutdown_generation: Option<u32>,
     /// A restart may transfer the result to a new attachment generation.
     generation: u32,
 }
@@ -78,6 +80,7 @@ impl PortSlot {
 
     pub fn reported(&mut self, ecid: u64, generation: u32, after: PostRestoreAction, now: Instant) {
         self.generation = generation;
+        self.shutdown_generation = (after == PostRestoreAction::Shutdown).then_some(generation);
         self.restart = (after == PostRestoreAction::Reboot).then_some(Restart {
             ecid,
             until: now + RESTART,
@@ -227,6 +230,11 @@ impl PortSlot {
             Some(EraseVerdict::Failed { .. })
         ) {
             Phase::EraseFailed
+        } else if self.shutdown_generation == Some(generation)
+            && state.installed()
+            && matches!(state.steps[0].erase, Some(EraseVerdict::Confirmed { .. }))
+        {
+            Phase::ShuttingDown
         } else if restarting {
             Phase::Restarting
         } else {
@@ -252,7 +260,7 @@ impl PortSlot {
             ecid,
             kind: run.kind,
             phase,
-            progress: if phase == Phase::Complete { 100 } else { 0 },
+            progress: if phase.succeeded() { 100 } else { 0 },
         })
     }
 

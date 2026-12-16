@@ -1771,6 +1771,49 @@ mod tests {
     }
 
     #[test]
+    fn only_a_confirmed_shutdown_arms_the_attachment_that_finished() {
+        use iasis_api::EraseVerdict;
+        use restorekit::PostRestoreAction::{Reboot, Shutdown};
+
+        let now = Instant::now();
+        let absent = Observed {
+            usb: Usb::Absent,
+            ecid: None,
+        };
+        let confirmed = EraseVerdict::Confirmed {
+            evidence: "0x61F".into(),
+        };
+        let slot = reported(Shutdown, now);
+        let run = slot.run.as_ref().unwrap();
+        let phase = || slot.feedback(29, absent).unwrap().phase;
+        assert_ne!(phase(), OperationPhase::ShuttingDown);
+        run.erase(&EraseVerdict::Unconfirmed);
+        assert_ne!(phase(), OperationPhase::ShuttingDown);
+        run.erase(&confirmed);
+        let result = slot.feedback(29, absent).unwrap();
+        assert_eq!(result.phase, OperationPhase::ShuttingDown);
+        assert_eq!(result.progress, 100);
+        assert!(!result.phase.active());
+        let seen = |id| Observed {
+            usb: Usb::Apple(AppleMode::Restore),
+            ecid: Some(id),
+        };
+        assert!(slot.feedback(30, seen(42)).is_none());
+        assert!(slot.feedback(29, seen(43)).is_none());
+        run.erase(&EraseVerdict::Failed {
+            evidence: "failed".into(),
+        });
+        assert_eq!(phase(), OperationPhase::EraseFailed);
+
+        let reboot = reported(Reboot, now);
+        reboot.run.as_ref().unwrap().erase(&confirmed);
+        assert_eq!(
+            reboot.feedback(29, absent).unwrap().phase,
+            OperationPhase::Restarting
+        );
+    }
+
+    #[test]
     fn a_restart_ends_on_another_identity_or_expiry_and_a_shutdown_has_none() {
         use restorekit::PostRestoreAction::{Reboot, Shutdown};
         let now = Instant::now();
