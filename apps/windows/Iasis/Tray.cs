@@ -105,6 +105,7 @@ internal sealed class Tray : IDisposable
             menu.Items.Add(new MenuFlyoutSeparator());
         }
         menu.Items.Add(new MenuFlyoutItem { Text = "Open Iasis", Command = new Command(main.ShowWindow) });
+        menu.Items.Add(new MenuFlyoutItem { Text = "Activity", Command = new Command(app.ShowActivity) });
         menu.Items.Add(new MenuFlyoutItem { Text = "Settings", Command = new Command(app.ShowSettings) });
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(new MenuFlyoutItem { Text = "Quit", Command = new Command(app.Quit) });
@@ -113,8 +114,7 @@ internal sealed class Tray : IDisposable
 
     private MenuFlyoutSubItem DeviceMenu(Device device)
     {
-        var title = $"Port {device.Port.Number} · {Device.ShortName(device.Name)}";
-        var item = new MenuFlyoutSubItem { Text = device.TraySubtitle is { } subtitle ? $"{title}\t{subtitle}" : title };
+        var item = new MenuFlyoutSubItem { Text = device.TrayLabel };
         var actions = new DeviceActions([device]);
         item.Items.Add(new MenuFlyoutItem { Text = "Open Device", Command = new Command(() => main.OpenDevice(device.Id)) });
         item.Items.Add(new MenuFlyoutSeparator());

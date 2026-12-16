@@ -4,12 +4,21 @@ namespace Iasis.Devices;
 
 public static class OperationRuns
 {
-    public static string Title(this PairingPrompt prompt) => prompt switch
+    public static string? InspectorValue(this OperationSummary operation, JobRecord? job) => operation.State switch
     {
-        PairingPrompt.Trust => "Waiting for Trust",
-        PairingPrompt.Unlock => "Waiting for Unlock",
-        _ => throw new ArgumentOutOfRangeException(nameof(prompt)),
+        OperationState.Complete when operation.Kind == JobKind.Restore &&
+            job?.Run.Steps.FirstOrDefault() is { Kind: StepKind.Restore, State: StepState.Complete, System: { } system }
+            => $"{system.Os} {system.Version}",
+        OperationState.Complete => null,
+        OperationState.Intervention or OperationState.Failed when operation.Detail is not null => null,
+        _ => operation.Status,
     };
+
+    public static Mark ActivityMark(this OperationSummary operation, JobRecord job) =>
+        operation.State == OperationState.Running && operation.Kind != JobKind.AdvanceSetup &&
+        job.Run.Steps.FirstOrDefault()?.ActiveRestoreProgress() is { Percent: > 0 } progress
+            ? Mark.Progress(progress.Percent / 100.0)
+            : Mark.For(operation.State);
 
     public static string Instruction(this PairingPrompt prompt) => prompt switch
     {
@@ -20,12 +29,9 @@ public static class OperationRuns
 
     /// The step under way, such as "Restoring 43%".
     public static string Working(this StepKind kind, int? percent) =>
+        percent == 0 ? kind.ActiveTitle() :
         percent is { } value ? $"{kind.ActiveTitle()} {value}%" :
         kind is StepKind.Restore or StepKind.Revive ? $"Preparing {kind.Title()}" : kind.ActiveTitle();
-
-    public static bool NoChanges(this OperationRun run) =>
-        run.Steps.Any(step => step.Kind == StepKind.SetRegion)
-        && run.Steps.All(step => step.Kind == StepKind.CheckSetup || step.State == StepState.Skipped);
 
     private static string Subject(this StepKind kind) => kind switch
     {
@@ -54,8 +60,8 @@ public static class OperationRuns
         StepState.Pending => $"{step.Kind.Title()} Pending",
         StepState.Active => step.Kind.ActiveTitle(),
         StepState.Complete => step.Kind.CompletedTitle(),
-        StepState.OnDevice => "Continue on Device",
-        StepState.NotStarted => $"{step.Kind.Subject()} Did Not Start",
+        StepState.OnDevice => "Incomplete",
+        StepState.NotStarted => $"{step.Kind.Subject()} didn't start",
         StepState.Failed => $"{step.Kind.Subject()} Failed",
         StepState.Unconfirmed => $"{step.Kind.Subject()} Unconfirmed",
         _ => $"{step.Kind.Title()} Skipped",
@@ -101,8 +107,8 @@ public static class OperationRuns
         StepState.Pending => "Pending",
         StepState.Active => "In Progress",
         StepState.Complete => "Complete",
-        StepState.OnDevice => "Continue on Device",
-        StepState.NotStarted => "Did Not Start",
+        StepState.OnDevice => "Incomplete",
+        StepState.NotStarted => "Didn't start",
         StepState.Failed => "Failed",
         StepState.Unconfirmed => "Unconfirmed",
         _ => "Skipped",
@@ -139,7 +145,7 @@ public sealed class ActiveRestores
         var finishes = devices
             .Select(device => device.Port.Status)
             .OfType<PortStatus.Working>()
-            .Where(working => working.Percent is not null && working.Step is StepKind.Restore or StepKind.Revive)
+            .Where(working => working.Percent is not null && working.Kind is JobKind.Restore or JobKind.Revive)
             .Select(working => working.FinishAt)
             .ToList();
         Count = finishes.Count;

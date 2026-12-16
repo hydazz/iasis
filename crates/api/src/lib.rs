@@ -293,11 +293,11 @@ pub enum Overall {
     Ready,
     /// A job or image download is under way.
     Busy,
-    /// A hub, port or current operation needs attention, including a handoff to the user.
+    /// A hardware issue, a live prompt or an unsuccessful restore or revive needs attention.
     Attention,
 }
 
-/// One active or recent operation. Its ID survives agent restarts.
+/// One active or recent job. Its ID survives agent restarts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JobRecord {
     pub id: u64,
@@ -310,21 +310,19 @@ pub struct JobRecord {
     pub device_kind: Option<DeviceKind>,
     pub started_at: DateTime<Utc>,
     pub finished_at: Option<DateTime<Utc>>,
-    /// The whole job's result once it has finished. Each step keeps its own.
-    pub outcome: Option<Outcome>,
+    pub operations: Vec<OperationSummary>,
     pub run: OperationRun,
 }
 
-/// A finished job's result.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Outcome {
-    Succeeded,
-    /// Some work succeeded but a later step did not finish, or the device needs input.
-    Partial,
-    Failed,
-    /// The agent couldn't confirm the result before the device disconnected or the agent stopped.
-    Unconfirmed,
+impl JobRecord {
+    pub fn succeeded(&self) -> bool {
+        self.run.finished()
+            && !self.operations.is_empty()
+            && self
+                .operations
+                .iter()
+                .all(|op| op.state == OperationState::Complete)
+    }
 }
 
 /// Host defaults for restore and setup.
@@ -535,12 +533,13 @@ pub struct PortView {
     pub reboot: bool,
     /// Enables both restore and revive.
     pub restore: bool,
-    /// The job whose steps `run` shows.
+    /// The job shown on this attachment. Detailed steps live in job history.
     pub job: Option<u64>,
     /// Image ID for a restore waiting on a download. Match it to [`Images::fetch`].
     pub awaiting: Option<String>,
-    /// Latest operation on this attachment, including its result.
-    pub run: Option<OperationRun>,
+    pub operations: Vec<OperationSummary>,
+    /// A limitation of the current connection, independent of any job.
+    pub hint: Option<Hint>,
     /// ID of the host prerequisite blocking this restore.
     pub needs: Option<String>,
 }
@@ -555,7 +554,7 @@ pub enum PortStatus {
     /// A restore waits for the image `awaiting` names.
     WaitingForImage,
     Working {
-        step: StepKind,
+        kind: JobKind,
         percent: Option<u8>,
         finish_at: Option<DateTime<Utc>>,
     },
@@ -563,12 +562,9 @@ pub enum PortStatus {
     EnteringDfu,
     /// The hub signalled DFU, but the host hasn't seen the device enter it.
     DfuUnconfirmed,
-    /// A step handed over to someone at the device. The step's `error` says what to do.
-    ContinueOnDevice,
-    /// The port's job has ended. `job` and `run` hold the details.
+    /// The operation whose result the port should show.
     Finished {
         kind: JobKind,
-        outcome: Outcome,
     },
     /// Nothing is attached.
     Empty,
@@ -588,6 +584,74 @@ pub enum PortStatus {
     Recovery,
     /// A device or charger is attached and nothing is pending.
     Idle,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hint {
+    pub title: String,
+    pub detail: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OperationState {
+    Running,
+    Complete,
+    Intervention,
+    Failed,
+    Unconfirmed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OperationSummary {
+    pub kind: JobKind,
+    pub state: OperationState,
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+impl PortView {
+    pub fn operation(&self) -> Option<&OperationSummary> {
+        match self.status {
+            PortStatus::Working { kind, .. } | PortStatus::Finished { kind } => {
+                self.operations.iter().find(|op| op.kind == kind)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn intervention(&self) -> Option<&str> {
+        self.operation()
+            .filter(|op| op.state == OperationState::Intervention)
+            .map(|op| op.detail.as_deref().unwrap_or(&op.status))
+    }
+
+    pub fn connection_hint(&self) -> Option<Hint> {
+        let (title, detail) = match self.status {
+            PortStatus::WaitingForPower => (
+                "Not enough power",
+                "Connect a charging supply or disconnect another device.",
+            ),
+            PortStatus::NotDfuPort => (
+                "Not the DFU port",
+                "Move the cable to the device's DFU port to restore or revive it.",
+            ),
+            PortStatus::WaitingForUsb => (
+                "Waiting for USB",
+                "Turn on or unlock the device and check the USB connection.",
+            ),
+            PortStatus::WaitingForDevice => (
+                "Waiting for device",
+                "Turn on or unlock the device so it can be identified.",
+            ),
+            _ => return None,
+        };
+        Some(Hint {
+            title: title.into(),
+            detail: detail.into(),
+        })
+    }
 }
 
 /// An Apple device's mode, as a port shows it. Debug USB isn't one: see
@@ -819,7 +883,7 @@ impl std::fmt::Display for StepState {
             Self::Complete => "complete",
             Self::Failed => "failed",
             Self::Unconfirmed => "unconfirmed",
-            Self::OnDevice => "continue on device",
+            Self::OnDevice => "incomplete",
             Self::Skipped => "skipped",
         })
     }
@@ -856,7 +920,109 @@ impl std::fmt::Display for OperationRun {
     }
 }
 
+impl OperationSummary {
+    fn from_steps(steps: &[OperationStep]) -> Self {
+        use OperationState as S;
+        let kind = steps[0].kind.operation();
+        let step = steps
+            .iter()
+            .find(|s| !matches!(s.state, StepState::Skipped | StepState::Complete));
+        let Some(step) = step else {
+            let (state, status, detail) = match &steps[0].erase {
+                Some(erase @ EraseVerdict::Failed { .. }) => (
+                    S::Failed,
+                    "Failed",
+                    Some(format!("Installation complete. {erase}")),
+                ),
+                Some(EraseVerdict::Unconfirmed) => (
+                    S::Unconfirmed,
+                    "Unconfirmed",
+                    Some("Installation complete. Erase not confirmed.".into()),
+                ),
+                _ => (S::Complete, "Complete", None),
+            };
+            return Self {
+                kind,
+                state,
+                status: status.into(),
+                detail,
+            };
+        };
+        let mut detail = step.error.clone();
+        let (mut state, mut status) = match step.state {
+            StepState::Pending | StepState::Active if let Some(prompt) = step.prompt => {
+                detail = Some(prompt.instruction().into());
+                let waiting = match prompt {
+                    PairingPrompt::Trust => "Waiting for trust",
+                    PairingPrompt::Unlock => "Waiting for unlock",
+                };
+                (S::Intervention, waiting.into())
+            }
+            StepState::Pending => (S::Running, "Preparing…".into()),
+            StepState::Active => {
+                detail = step
+                    .progress
+                    .as_ref()
+                    .map(|p| p.name.clone())
+                    .filter(|s| !s.is_empty());
+                let status = step
+                    .progress
+                    .as_ref()
+                    .filter(|p| p.percent > 0)
+                    .map_or_else(|| "In progress".into(), |p| format!("{}%", p.percent));
+                (S::Running, status)
+            }
+            StepState::OnDevice => (S::Intervention, "Incomplete".into()),
+            StepState::Failed => (S::Failed, "Failed".into()),
+            StepState::NotStarted => (S::Failed, "Didn't start".into()),
+            StepState::Unconfirmed => (S::Unconfirmed, "Unconfirmed".into()),
+            StepState::Skipped | StepState::Complete => unreachable!(),
+        };
+
+        // Erasure can succeed even when the installation doesn't finish.
+        if matches!(step.state, StepState::Failed | StepState::Unconfirmed)
+            && let Some(erase) = &step.erase
+        {
+            if matches!(erase, EraseVerdict::Failed { .. }) {
+                state = S::Failed;
+                status = "Failed".into();
+            }
+            detail = Some(match detail {
+                Some(reason) => format!("{erase}. {reason}"),
+                None => erase.to_string(),
+            });
+        }
+        Self {
+            kind,
+            state,
+            status,
+            detail,
+        }
+    }
+}
+
 impl OperationRun {
+    /// Include completed operations and the current one. Later steps may never run.
+    pub fn operations(&self) -> Vec<OperationSummary> {
+        let mut operations = Vec::new();
+        for steps in self
+            .steps
+            .chunk_by(|a, b| a.kind.operation() == b.kind.operation())
+        {
+            if steps.iter().all(|s| s.state == StepState::Skipped) {
+                continue;
+            }
+            operations.push(OperationSummary::from_steps(steps));
+            if steps
+                .iter()
+                .any(|s| matches!(s.state, StepState::Active | StepState::Pending))
+            {
+                break;
+            }
+        }
+        operations
+    }
+
     pub fn prompt(&self) -> Option<PairingPrompt> {
         self.steps.iter().find_map(|step| step.prompt)
     }
@@ -878,49 +1044,14 @@ impl OperationRun {
             .all(|step| !matches!(step.state, StepState::Pending | StepState::Active))
     }
 
-    pub fn succeeded(&self) -> bool {
-        self.outcome() == Some(Outcome::Succeeded)
-    }
-
     pub fn installed(&self) -> bool {
         self.steps
             .first()
             .is_some_and(|step| step.kind == StepKind::Restore && step.state == StepState::Complete)
     }
 
-    pub fn no_changes(&self) -> bool {
-        self.succeeded()
-            && self
-                .steps
-                .iter()
-                .any(|step| step.kind == StepKind::SetRegion)
-            && self
-                .steps
-                .iter()
-                .all(|step| step.kind == StepKind::CheckSetup || step.state == StepState::Skipped)
-    }
-
-    /// Checking setup doesn't count as changing the device.
-    pub fn outcome(&self) -> Option<Outcome> {
-        let first = self.steps.first()?;
-        if !self.finished() {
-            return None;
-        }
-        if matches!(first.erase, Some(EraseVerdict::Failed { .. })) {
-            return Some(Outcome::Failed);
-        }
-        let mut changed = false;
-        for step in &self.steps {
-            match step.state {
-                StepState::Skipped => (),
-                StepState::Complete => changed |= step.kind != StepKind::CheckSetup,
-                StepState::OnDevice => return Some(Outcome::Partial),
-                _ if changed => return Some(Outcome::Partial),
-                StepState::Unconfirmed => return Some(Outcome::Unconfirmed),
-                _ => return Some(Outcome::Failed),
-            }
-        }
-        Some(Outcome::Succeeded)
+    pub fn erase_unconfirmed(&self) -> bool {
+        self.installed() && self.steps[0].erase == Some(EraseVerdict::Unconfirmed)
     }
 }
 

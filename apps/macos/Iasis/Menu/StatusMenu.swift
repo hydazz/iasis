@@ -1,6 +1,7 @@
 import AppKit
 import Observation
 import OSLog
+import SwiftUI
 
 /// Updating existing items keeps an open submenu under the pointer.
 final class StatusMenu: NSObject, NSMenuDelegate {
@@ -8,6 +9,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let browser: DeviceBrowser
     private let showDevices: () -> Void
+    private let showActivity: () -> Void
     private let showSettings: () -> Void
     private var tracking = false
     private var updateHubs: [String: (HubDevices?, Bool) -> Void] = [:]
@@ -15,9 +17,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private let downloadDivider = NSMenuItem.separator()
     private let download = NSMenuItem()
 
-    init(browser: DeviceBrowser, showDevices: @escaping () -> Void, showSettings: @escaping () -> Void) {
+    init(browser: DeviceBrowser, showDevices: @escaping () -> Void, showActivity: @escaping () -> Void, showSettings: @escaping () -> Void) {
         self.browser = browser
         self.showDevices = showDevices
+        self.showActivity = showActivity
         self.showSettings = showSettings
         super.init()
         menu.autoenablesItems = false
@@ -67,10 +70,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         }
         if let fetch {
             download.title = "Downloading \(state?.images.fetching?.title ?? "Image")"
-            download.subtitle = "\(fetch.percent)%"
+            download.badge = NSMenuItemBadge(string: "\(fetch.percent)%")
         } else {
             download.title = "No Download in Progress"
-            download.subtitle = nil
+            download.badge = nil
         }
     }
 
@@ -99,6 +102,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         menu.addItem(download)
         menu.addItem(.separator())
         menu.addItem(withTitle: "Open Iasis", action: #selector(openDevices), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Activity", action: #selector(openActivity), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "").target = NSApp
@@ -172,12 +176,16 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         showDevices()
     }
 
+    @objc private func openActivity() {
+        showActivity()
+    }
+
     @objc private func openSettings() {
         showSettings()
     }
 }
 
-private final class DeviceMenu: NSObject {
+final class DeviceMenu: NSObject {
     let item = NSMenuItem()
     private let id: Device.ID
     private let browser: DeviceBrowser
@@ -217,21 +225,21 @@ private final class DeviceMenu: NSObject {
     }
 
     func update(_ device: Device?) {
-        let previousHue = shown?.port.light.hue ?? .off
         shown = shown?.attachment(device)
-        let hue = shown?.port.light.hue ?? .off
-        if item.image == nil || hue != previousHue {
-            let tint = NSImage.SymbolConfiguration(paletteColors: [hue == .off ? .secondaryLabelColor : hue.color])
-            item.image = NSImage(systemSymbolName: hue.symbol(forPort: id.port), accessibilityDescription: "Port \(id.port)")?
-                .withSymbolConfiguration(tint.applying(.preferringMonochrome()))
-        }
         if let shown {
-            let name = Device.shortName(shown.name)
-            item.title = name
-            item.setAccessibilityLabel("Port \(id.port), \(name)")
-            item.subtitle = shown.menuSubtitle
+            let name = shown.name.map(Device.shortName)
+            item.title = [String(id.port), name].compactMap(\.self).joined(separator: "  ")
+            item.image = shown.menuImage
+            item.badge = shown.menuPercent.map { NSMenuItemBadge(string: "\($0)%") }
+            let status = shown.activity ?? shown.note?.text
+            item.setAccessibilityLabel(["Port \(id.port)", name, status].compactMap(\.self).joined(separator: ", "))
+            item.toolTip = status
         } else {
-            item.subtitle = "Disconnected"
+            item.title = "\(id.port)  Disconnected"
+            item.setAccessibilityLabel("Port \(id.port), disconnected")
+            item.toolTip = nil
+            item.image = nil
+            item.badge = nil
         }
         let actions = shown.map { DeviceActions([$0]) } ?? DeviceActions()
         openDevice.isEnabled = shown != nil
@@ -289,7 +297,22 @@ extension Device {
         isPresent || !port.enabled
     }
 
-    var menuSubtitle: String? {
-        activity ?? note?.text
+    fileprivate var menuPercent: Int? {
+        guard case .progress(.some) = mark, case let .working(_, percent, _) = port.status else { return nil }
+        return percent
+    }
+
+    fileprivate var menuImage: NSImage? {
+        if let symbol = mark.symbol {
+            let tint = NSImage.SymbolConfiguration(paletteColors: [NSColor(symbol.color)])
+            return NSImage(systemSymbolName: symbol.name, accessibilityDescription: nil)?
+                .withSymbolConfiguration(tint.applying(.preferringMonochrome()))
+        }
+        if case .progress = mark {
+            return NSImage(systemSymbolName: "arrow.trianglehead.2.clockwise.rotate.90", accessibilityDescription: nil)
+        }
+        guard let note else { return nil }
+        let warning = note.alert || port.status == .waitingForPower
+        return NSImage(systemSymbolName: warning ? "exclamationmark.triangle" : "info.circle", accessibilityDescription: nil)
     }
 }

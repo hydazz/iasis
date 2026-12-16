@@ -84,7 +84,14 @@ pub struct Window {
     download: RefCell<Option<Download>>,
 }
 
-const ACTIONS: [&str; 5] = ["restore", "revive", "dfu", "restart", "advance-setup"];
+const ACTIONS: [&str; 6] = [
+    "restore",
+    "revive",
+    "dfu",
+    "restart",
+    "advance-setup",
+    "show-job",
+];
 
 impl Window {
     pub fn new(application: &adw::Application, owner: Weak<App>) -> Rc<Self> {
@@ -569,15 +576,15 @@ impl Window {
     /// Updates the inspector and the actions after the selection or state changes.
     pub fn show_selection(&self) {
         let selected = self.selected();
-        self.inspector
-            .show(&selected, self.list.selected_rows().len());
-        let actions = self.actions();
+        self.inspector.show(&selected);
+        let actions = DeviceActions::new(&selected);
         for (name, enabled) in [
             ("restore", actions.restore.is_some()),
             ("revive", actions.revive.is_some()),
             ("dfu", actions.dfu.is_some()),
             ("restart", actions.restart.is_some()),
             ("advance-setup", actions.advance_setup.is_some()),
+            ("show-job", actions.job.is_some()),
         ] {
             if let Some(action) = self
                 .window
@@ -598,6 +605,7 @@ impl Window {
             "dfu" => actions.dfu,
             "restart" => actions.restart,
             "advance-setup" => actions.advance_setup,
+            "show-job" => return app.show_activity(actions.job),
             _ => None,
         };
         if let Some(request) = request {
@@ -738,6 +746,11 @@ fn action_menu(supported: Option<&DeviceActions>) -> gio::Menu {
             "Advance Setup",
             "win.advance-setup",
             listed(|a| a.advance_setup.is_some()),
+        )],
+        vec![(
+            "Show in Activity",
+            "win.show-job",
+            listed(|a| a.job.is_some()),
         )],
     ] {
         let items = gio::Menu::new();

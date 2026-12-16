@@ -21,6 +21,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         guard statusMenu == nil else { return }
         model = browser.model
         statusMenu = StatusMenu(browser: browser, showDevices: Self.showDevices) {
+            openWindow(id: ActivityView.windowID)
+            Self.activatePresentedWindow()
+        } showSettings: {
             openSettings()
             Self.activatePresentedWindow()
         }

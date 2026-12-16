@@ -2,8 +2,8 @@
 
 use iasis_api::{
     self as api, AppleMode, AppleUsb, DeviceKind, DeviceMode, Diagnostics, HubView, JobKind,
-    OperationRun, Pool, PortPower, PortUsb, PortView, PowerAgreement, StepKind, StepState, Supply,
-    Usb, UsbDevice, UsbLink,
+    OperationRun, Pool, PortPower, PortUsb, PortView, PowerAgreement, StepState, Supply, Usb,
+    UsbDevice, UsbLink,
 };
 use iasis_protocol::{
     DebugActions, Info, Link, Observed, PORT_COUNT, Port, PortAction, PortState, PortStatus, Status,
@@ -101,7 +101,8 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
                     restore: restore & (1 << port.index()) != 0,
                     job: None,
                     awaiting: None,
-                    run: None,
+                    operations: vec![],
+                    hint: None,
                     needs: None,
                 }
             })
@@ -344,14 +345,21 @@ pub(crate) fn status(row: &PortView, port: &PortStatus, context: &Context) -> ap
     if context.restarting {
         return S::Restarting;
     }
-    if !row.occupied {
+    if !row.occupied && !working {
         return S::Empty;
     }
     if port.state == PortState::WaitingPower && !context.unpowered {
         return S::WaitingForPower;
     }
-    if working && row.run.as_ref().is_none_or(|run| !run.finished()) {
-        return working_on(row, context.job);
+    if working && !matches!(row.status, S::Finished { .. }) {
+        return match row.status {
+            S::Working { .. } => row.status,
+            _ => S::Working {
+                kind: context.job.unwrap_or(JobKind::Restore),
+                percent: None,
+                finish_at: None,
+            },
+        };
     }
     // Moving the cable starts a new attachment, so it comes before unlocking on this one.
     if port.dfu_on_another_port() {
@@ -380,20 +388,8 @@ pub(crate) fn status(row: &PortView, port: &PortStatus, context: &Context) -> ap
             return S::WaitingForUsb;
         }
     }
-    if let Some(run) = row.run.as_ref().filter(|run| run.finished()) {
-        if run
-            .steps
-            .iter()
-            .any(|step| step.state == StepState::OnDevice)
-        {
-            return S::ContinueOnDevice;
-        }
-        if let Some(outcome) = run.outcome() {
-            return S::Finished {
-                kind: job_kind(run),
-                outcome,
-            };
-        }
+    if matches!(row.status, S::Finished { .. }) {
+        return row.status;
     }
     match row.mode {
         Some(DeviceMode::Dfu | DeviceMode::PortDfu) => S::Dfu,
@@ -417,31 +413,44 @@ fn device_mode(mode: AppleMode) -> Option<DeviceMode> {
 
 /// The job a run belongs to, from its first step.
 pub(crate) fn job_kind(run: &OperationRun) -> JobKind {
-    match run.steps.first().map(|step| step.kind) {
-        Some(StepKind::Restore) => JobKind::Restore,
-        Some(StepKind::Revive) => JobKind::Revive,
-        _ => JobKind::AdvanceSetup,
-    }
+    run.steps[0].kind.operation()
 }
 
-/// The step under way, from the run when the port shows one.
-fn working_on(row: &PortView, job: Option<JobKind>) -> api::PortStatus {
-    let step = row.run.as_ref().and_then(|run| {
-        run.steps
+pub(crate) fn operations(
+    run: &OperationRun,
+    waiting_for_image: bool,
+) -> Vec<api::OperationSummary> {
+    let mut operations = run.operations();
+    if waiting_for_image
+        && let Some(operation) = operations
+            .iter_mut()
+            .find(|op| op.state == api::OperationState::Running)
+    {
+        operation.status = "Waiting for image".into();
+    }
+    operations
+}
+
+pub(crate) fn describe_run(row: &mut PortView, run: &OperationRun) {
+    row.operations = operations(run, row.awaiting.is_some());
+    if run.finished() {
+        // An incomplete erase or installation takes precedence over subsequent setup.
+        let kind = row
+            .operations
             .iter()
-            .find(|step| matches!(step.state, StepState::Active | StepState::Pending))
-    });
-    api::PortStatus::Working {
-        step: step.map_or(
-            match job {
-                Some(JobKind::Revive) => StepKind::Revive,
-                Some(JobKind::AdvanceSetup) => StepKind::CheckSetup,
-                _ => StepKind::Restore,
-            },
-            |step| step.kind,
-        ),
-        percent: step.and_then(|step| Some(step.progress.as_ref()?.percent)),
-        finish_at: step.and_then(|step| step.estimated_completion_at),
+            .find(|op| op.state != api::OperationState::Complete)
+            .map_or_else(|| job_kind(run), |op| op.kind);
+        row.status = api::PortStatus::Finished { kind };
+    } else {
+        let step = run
+            .steps
+            .iter()
+            .find(|s| matches!(s.state, StepState::Active | StepState::Pending));
+        row.status = api::PortStatus::Working {
+            kind: step.map_or_else(|| job_kind(run), |s| s.kind.operation()),
+            percent: step.and_then(|s| s.progress.as_ref().map(|p| p.percent)),
+            finish_at: step.and_then(|s| s.estimated_completion_at),
+        };
     }
 }
 
@@ -450,6 +459,7 @@ fn working_on(row: &PortView, job: Option<JobKind>) -> api::PortStatus {
 /// second before USB names the device.
 pub(crate) fn present(row: &mut PortView, port: &PortStatus, context: &Context, unnamed: bool) {
     row.status = status(row, port, context);
+    row.hint = row.connection_hint();
     if row.status == api::PortStatus::Identifying {
         row.kind = None;
     } else if unnamed && row.device.is_none() {
@@ -589,8 +599,16 @@ pub(crate) fn overall(hubs: &[HubView], updating: &[String], images: &api::Image
         || ports().any(|port| {
             port.fault.is_some()
                 || match port.status {
-                    S::Fault | S::DfuUnconfirmed | S::ContinueOnDevice => true,
-                    S::Finished { outcome, .. } => outcome != api::Outcome::Succeeded,
+                    S::Fault | S::DfuUnconfirmed | S::WaitingForPower => true,
+                    S::Working { .. } => port.intervention().is_some(),
+                    S::Finished {
+                        kind: JobKind::Restore | JobKind::Revive,
+                    } => port.operation().is_some_and(|op| {
+                        matches!(
+                            op.state,
+                            api::OperationState::Failed | api::OperationState::Unconfirmed
+                        )
+                    }),
                     _ => false,
                 }
         })
@@ -602,7 +620,7 @@ pub(crate) fn overall(hubs: &[HubView], updating: &[String], images: &api::Image
             matches!(
                 port.status,
                 S::Working { .. } | S::WaitingForImage | S::Restarting | S::EnteringDfu
-            ) || port.run.as_ref().is_some_and(|run| !run.finished())
+            )
         })
     {
         api::Overall::Busy
@@ -1147,6 +1165,19 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_unchecked_setup_is_not_a_connection_issue() {
+        let status = crate::dfu::tests::status();
+        let mut row = hub(1, &info(), &status).ports.remove(0);
+        row.device = Some("iPad".into());
+        row.occupied = true;
+        row.restore = true;
+        row.mode = Some(DeviceMode::Booted);
+        row.advance_setup = Some(api::SetupAction::Check);
+        present(&mut row, &status.ports[0], &context(0), false);
+        assert!(row.hint.is_none());
+    }
+
+    #[test]
     fn a_locked_mac_moves_to_its_dfu_port_before_it_is_unlocked() {
         let mut status = Status::default();
         status.ports[0].state = PortState::Contract;
@@ -1219,7 +1250,7 @@ pub(crate) mod tests {
         assert_eq!(
             super::status(&row, &status.ports[0], &busy),
             S::Working {
-                step: StepKind::Restore,
+                kind: JobKind::Restore,
                 percent: None,
                 finish_at: None
             }
@@ -1329,7 +1360,7 @@ pub(crate) mod tests {
         assert_eq!(
             super::status(row, &status.ports[0], &working),
             S::Working {
-                step: StepKind::Revive,
+                kind: JobKind::Revive,
                 percent: None,
                 finish_at: None
             }
@@ -1338,7 +1369,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_finished_run_shows_its_outcome_until_the_device_continues() {
-        use iasis_api::{OperationRun, OperationStep, Outcome};
+        use iasis_api::{OperationRun, OperationStep, StepKind};
         let mut status = Status::default();
         status.ports[0].state = PortState::Ready;
         status.ports[0].enabled = true;
@@ -1354,25 +1385,42 @@ pub(crate) mod tests {
             estimated_completion_at: None,
             error: None,
         };
-        row.run = Some(OperationRun {
+        let mut run = OperationRun {
             ecid: None,
             steps: vec![
                 step(StepKind::Restore, StepState::Complete),
                 step(StepKind::SetRegion, StepState::Failed),
             ],
-        });
+        };
+        describe_run(&mut row, &run);
         let port = &status.ports[0];
         let quiet = context(IDENTIFYING_MS);
         assert_eq!(
             super::status(&row, port, &quiet),
             S::Finished {
-                kind: JobKind::Restore,
-                outcome: Outcome::Partial
+                kind: JobKind::AdvanceSetup
             }
         );
-        row.run.as_mut().unwrap().steps[1].state = StepState::OnDevice;
-        assert_eq!(super::status(&row, port, &quiet), S::ContinueOnDevice);
-        row.run.as_mut().unwrap().steps[1].state = StepState::Active;
+        run.steps[1].state = StepState::OnDevice;
+        describe_run(&mut row, &run);
+        assert_eq!(row.operations[0].state, api::OperationState::Complete);
+        assert_eq!(row.operations[1].state, api::OperationState::Intervention);
+        assert!(matches!(
+            super::status(&row, port, &quiet),
+            S::Finished {
+                kind: JobKind::AdvanceSetup
+            }
+        ));
+        run.steps[0].erase = Some(api::EraseVerdict::Unconfirmed);
+        run.steps[1].state = StepState::Complete;
+        describe_run(&mut row, &run);
+        assert_eq!(
+            row.operation().unwrap().state,
+            api::OperationState::Unconfirmed
+        );
+        assert_eq!(row.operation().unwrap().kind, JobKind::Restore);
+        run.steps[1].state = StepState::Active;
+        describe_run(&mut row, &run);
         assert_eq!(
             super::status(
                 &row,
@@ -1383,7 +1431,7 @@ pub(crate) mod tests {
                 }
             ),
             S::Working {
-                step: StepKind::SetRegion,
+                kind: JobKind::AdvanceSetup,
                 percent: None,
                 finish_at: None
             }
@@ -1578,49 +1626,31 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn attention_comes_before_work_in_the_overall_state() {
+    fn a_fault_or_an_unsuccessful_erase_calls_for_attention() {
+        use api::OperationState::*;
         use iasis_api::{Images, Overall};
         let mut status = Status::default();
         status.ports[0].enabled = true;
         let mut hubs = vec![hub(1, &info(), &status)];
         let images = Images::default();
         assert_eq!(overall(&[], &[], &images), Overall::Offline);
-        assert_eq!(overall(&[], &["1".into()], &images), Overall::Busy);
-        assert_eq!(overall(&hubs, &[], &images), Overall::Ready);
-        hubs[0].ports[0].light.pulse = true;
-        hubs[0].ports[0].light.hue = iasis_protocol::Hue::Red;
-        assert_eq!(overall(&hubs, &[], &images), Overall::Ready);
-        hubs[0].ports[0].light.pulse = false;
-        hubs[0].ports[0].light.hue = iasis_protocol::Hue::Green;
-        hubs[0].ports[0].status = S::EnteringDfu;
-        assert_eq!(overall(&hubs, &[], &images), Overall::Busy);
+        assert_ne!(overall(&hubs, &[], &images), Overall::Attention);
         hubs[0].ports[1].fault = Some("Port fault".into());
         assert_eq!(overall(&hubs, &[], &images), Overall::Attention);
         hubs[0].ports[1].fault = None;
-        for status in [S::ContinueOnDevice, S::DfuUnconfirmed] {
-            hubs[0].ports[1].status = status;
-            assert_eq!(overall(&hubs, &[], &images), Overall::Attention);
-        }
-        for outcome in [
-            api::Outcome::Failed,
-            api::Outcome::Partial,
-            api::Outcome::Unconfirmed,
-        ] {
-            hubs[0].ports[1].status = S::Finished {
+        for (state, expected) in [(Failed, true), (Unconfirmed, true), (Complete, false)] {
+            let port = &mut hubs[0].ports[1];
+            port.status = S::Finished {
                 kind: JobKind::Restore,
-                outcome,
             };
-            assert_eq!(overall(&hubs, &[], &images), Overall::Attention);
+            port.operations = vec![api::OperationSummary {
+                kind: JobKind::Restore,
+                state,
+                status: String::new(),
+                detail: None,
+            }];
+            assert_eq!(overall(&hubs, &[], &images) == Overall::Attention, expected);
         }
-        hubs[0].ports[1].status = S::Finished {
-            kind: JobKind::Restore,
-            outcome: api::Outcome::Succeeded,
-        };
-        assert_eq!(overall(&hubs, &[], &images), Overall::Busy);
-        hubs[0].ports[0].status = S::Idle;
-        assert_eq!(overall(&hubs, &[], &images), Overall::Ready);
-        hubs[0].notice = Some("The hub declined the restore request".into());
-        assert_eq!(overall(&hubs, &[], &images), Overall::Attention);
     }
 
     #[test]

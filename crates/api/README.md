@@ -61,7 +61,7 @@ If `state.images.error` is set, show it in Images and disable image management, 
 
 Hubs are identified by a 16-digit hexadecimal USB serial. Show a hub by its `title`, which tells apart connected hubs that share a name. Ports are numbered 1–5. Use the action flags on each port to enable controls. Offer Restore if at least one selected device allows `restore`. Send the whole selection for planning. Revive requires every selected device to allow `restore`. `needs` identifies an entry in the agent's `missing` list with instructions for fixing it. `state.overall` summarises every hub for a menu bar or tray icon.
 
-A port's `status` summarises its current activity. Its `state` tag names the case. `working` carries the step and progress. `finished` carries the job's `kind` and `outcome`. Show a retained `fault` even when the port is `off`. For a partial restore, show both the installation result and the step that stopped setup. For `continue_on_device`, the `on_device` step describes what to do next.
+The port's `status` describes current activity. For `working` and `finished`, use `kind` to select the operation in `operations` for the row indicator. An unsuccessful or unconfirmed erase takes precedence over setup. A `working` status also carries progress. Display any retained `fault` even when the port is off.
 
 | Field                 | Contract                                                                                                                                                                           |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -72,17 +72,18 @@ A port's `status` summarises its current activity. Its `state` tag names the cas
 | `usb`, `mode`, `link` | What the host sees, the Apple device's mode and the link speed. A powered device can be absent from USB.                                                                           |
 | `debug_usb`           | The host sees Apple Debug USB on the port. It's connection information, not a mode, and can sit beside a direct link, so it doesn't say how `link` is carried.                     |
 | `advance_setup`       | With the host defaults, include `check` (pair and assess) and `advance` (work confirmed). Skip `complete`. Null disables the action for the whole selection.                       |
-| `job`, `run`          | The latest job ID and steps on this attachment. The result survives an expected restart and clears when the device leaves or a new job takes the port.                             |
+| `job`, `operations`   | Latest job ID and operation results for this attachment. A result survives an expected restart and clears when the device leaves or another job starts.                            |
+| `hint`                | Connection or capability limitation. Show its `title` alongside the device and `detail` in the inspector.                                                                          |
 | `awaiting`            | ID of an IPSW being fetched for this port. Match it to `images.fetch` for download progress. Use the image ID for removal too. Several archives can share a build number.          |
 | `light`, `fault`      | The physical light's colour, pulse and dimming, and any fault shown on the hub. See the [mainboard controls](../../hardware/boards/iasis/README.md#controls).                      |
 
 In a `diagnostics` reply, a port's `assessment` can be null. Read the USB descriptors in `devices` independently of the DFU assessment.
 
-The restore step reports installation and the media-key erase verdict separately. An explicit erase failure skips automatic setup. Automatic setup continues the same job. A job is `partial` when work succeeded before a later step stopped or the device needs input. A successful `check_setup` alone doesn't count as changing the device.
+A job can include more than one operation. For example, Restore and Advance Setup report their results independently. The restore step records installation and the media-key erase verdict separately. An explicit erase failure skips automatic setup. An unconfirmed erase stays unconfirmed even when setup succeeds.
 
-A step's `prompt` is `trust` or `unlock` while the agent waits for the device. Show the waiting state on the port and the instruction in the step details. The job continues automatically. A restore or revive without a percentage is preparing. Only count it as installing once progress arrives. An `on_device` step has stopped. Show the instructions in `error`. Earlier steps keep their outcomes.
+Use the ordered `operations` on jobs and ports for presentation. Each operation has a `kind`, a `state`, a short `status` and optional `detail`. On a working port, an `intervention` waits for input and resumes automatically. On a finished port the operation has stopped. Setup that was already complete counts as successful. Setup skipped because installation failed is absent. The job's `run` keeps the individual steps, prompts and diagnostic details for history.
 
-An enrollment acknowledgement means the device accepted the request. `advance_setup` can offer enrollment before the agent knows whether a configuration is assigned. If none is assigned, the enrollment step fails.
+An enrollment acknowledgement means the device accepted the request. `advance_setup` can offer enrollment before the agent knows whether a configuration is assigned. A refusal includes the error description, domain and code supplied by the device.
 
 A restore estimate is an optional UTC timestamp, also in a `working` status as `finish_at`. For a batch, show the latest estimate only while every active restore or revive has a future estimate.
 

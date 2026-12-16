@@ -20,20 +20,17 @@ public sealed partial class DeviceInspector : UserControl
     private readonly TextBlock emptyTitle = Make.Text("No Selection", "Secondary");
     private readonly TextBlock emptyTime = Make.Text("", "Secondary");
 
+    private readonly Grid header = new() { ColumnSpacing = 10, Margin = new Thickness(0, 4, 0, 4) };
     private readonly KindIcon kind = new() { Glyph = Glyphs.Unknown, Size = 28 };
     private readonly TextBlock name = Make.Text("", "BodyStrongTextBlockStyle");
     private readonly TextBlock model = Make.Text("", "Secondary");
 
     private readonly Border statusCard = Card();
+    private readonly FontIcon hint = Make.Icon(Glyphs.Info);
     private readonly TextBlock attention = new() { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
-    private readonly TextBlock attentionDetail = new()
-    {
-        TextWrapping = TextWrapping.Wrap,
-        IsTextSelectionEnabled = true,
-        Style = Theme.Style("CaptionSecondary"),
-    };
+    private readonly Grid attentionRow;
     private readonly Button windowsUpdate = new() { Content = "Check Windows Update" };
-    private readonly StepList steps = new();
+    private readonly StackPanel operations = new() { Spacing = 8 };
     private readonly MarkView activityMark = new();
     private readonly TextBlock activity = Make.Text();
     private readonly StackPanel activityRow;
@@ -62,7 +59,6 @@ public sealed partial class DeviceInspector : UserControl
         emptyTitle.HorizontalAlignment = HorizontalAlignment.Center;
         emptyTime.HorizontalAlignment = HorizontalAlignment.Center;
 
-        var header = new Grid { ColumnSpacing = 10, Margin = new Thickness(0, 4, 0, 4) };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(36) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         var titles = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { name, model } };
@@ -102,13 +98,21 @@ public sealed partial class DeviceInspector : UserControl
                 await Windows.System.Launcher.LaunchUriAsync(link);
             }
         };
+        hint.VerticalAlignment = VerticalAlignment.Top;
+        hint.Margin = new Thickness(0, 2, 0, 0);
+        attentionRow = new Grid
+        {
+            ColumnSpacing = 8,
+            ColumnDefinitions = { new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition() },
+            Children = { hint, Column(new StackPanel { Spacing = 4, Children = { attention, windowsUpdate } }, 1) },
+        };
         statusCard.Child = new StackPanel
         {
             Spacing = 12,
             Children =
             {
-                new StackPanel { Spacing = 4, Children = { attention, attentionDetail, windowsUpdate } },
-                steps,
+                attentionRow,
+                operations,
                 activityRow,
                 needsRow,
             },
@@ -125,19 +129,24 @@ public sealed partial class DeviceInspector : UserControl
 
         scroller.Content = device;
         Content = new Grid { Children = { scroller, empty } };
-        Show(null, 0, null, null);
+        Show([], null);
     }
 
-    /// Shows one device, or the selection count with the batch's time remaining.
-    public void Show(Device? selected, int count, ActiveRestores? restores, AppleDevicesNotice? notice)
+    public void Show(IReadOnlyList<Device> selected, AppleDevicesNotice? notice)
     {
-        Make.Collapse(scroller, selected is null);
-        Make.Collapse(empty, selected is not null);
-        if (selected is not { } device)
+        var device = selected is [var single] && single.Port.Status is not PortStatus.Empty ? single : null;
+        Make.Collapse(scroller, device is null);
+        Make.Collapse(empty, device is not null);
+        if (device is null)
         {
             shown = null;
-            emptyTitle.Text = count > 1 ? $"{count} Ports Selected" : "No Selection";
-            emptyTime.Tag = count > 1 ? restores?.Estimate : null;
+            emptyTitle.Text = selected.Count switch
+            {
+                0 => "No Selection",
+                1 => "No Device Connected",
+                _ => $"{selected.Count} Ports Selected",
+            };
+            emptyTime.Tag = selected.Count > 1 ? new ActiveRestores(selected).Estimate : null;
             Tick(DateTimeOffset.Now);
             return;
         }
@@ -148,30 +157,36 @@ public sealed partial class DeviceInspector : UserControl
         }
         appleDevicesNotice = notice;
 
+        Make.Collapse(header, device.Name is null);
         kind.Glyph = Glyphs.Kind(device.Port.Kind);
-        name.Text = device.Name;
+        name.Text = device.Name ?? "";
         ToolTipService.SetToolTip(name, device.Name);
         model.Text = device.Port.Model ?? "";
         Make.Collapse(model, device.Port.Model is null);
 
-        var note = device.Attention;
-        if (device.Port.Status is PortStatus.Finished(_, Outcome.Succeeded) && device.Run?.NoChanges() == true)
-        {
-            note = new Note("No changes were needed.");
-        }
-        Make.Collapse(attention, note is null);
-        attention.Text = note?.Text ?? "";
-        attention.Style = note?.Alert == true ? Theme.Style("Critical") : null;
-        Make.Collapse(attentionDetail, note?.Detail is null);
-        attentionDetail.Text = note?.Detail ?? "";
+        var note = device.Note;
+        Make.Collapse(attentionRow, note is null);
+        hint.Glyph = note?.Alert == true ? Glyphs.Warning : Glyphs.Info;
+        hint.Style = Theme.Style(note?.Alert == true ? "IconCritical" : "IconSecondary");
+        attention.Text = note?.Detail ?? note?.Text ?? "";
         Make.Collapse(windowsUpdate, note != Note.WaitingForDriver);
 
-        Make.Collapse(steps, device.Run is null);
-        if (device.Run is { } run)
+        var results = device.Port.Operations;
+        Make.Collapse(operations, results.Count == 0);
+        while (operations.Children.Count > results.Count)
         {
-            steps.Show(run.Steps, device.Port.Awaiting is not null);
+            operations.Children.RemoveAt(operations.Children.Count - 1);
         }
-        var showsActivity = device.Run is null && device.Activity is not null;
+        for (var i = 0; i < results.Count; i++)
+        {
+            if (i == operations.Children.Count)
+            {
+                operations.Children.Add(new InspectorOperation());
+            }
+            ((InspectorOperation)operations.Children[i]).Show(results[i], device);
+        }
+        var showsActivity = device.Activity is not null && (results.Count == 0 ||
+            device.Port.Status is PortStatus.Restarting or PortStatus.EnteringDfu or PortStatus.DfuUnconfirmed);
         Make.Collapse(activityRow, !showsActivity);
         activityMark.Mark = device.Mark;
         activityMark.Activity = device.Activity ?? "";
@@ -187,7 +202,7 @@ public sealed partial class DeviceInspector : UserControl
         getPrerequisite.Content = $"Get {device.Needs?.Name}";
         getPrerequisite.Tag = link;
 
-        Make.Collapse(statusCard, note is null && device.Run is null && device.Activity is null && device.Needs is null);
+        Make.Collapse(statusCard, note is null && results.Count == 0 && device.Activity is null && device.Needs is null);
 
         Make.Collapse(identityCard, !device.HasIdentity);
         Make.Collapse(state, device.State is null);
@@ -213,10 +228,17 @@ public sealed partial class DeviceInspector : UserControl
 
     public void Tick(DateTimeOffset now)
     {
-        steps.Tick(now);
-        var remaining = (emptyTime.Tag as TimeEstimate)?.Remaining(now);
-        emptyTime.Text = remaining ?? "";
-        Make.Collapse(emptyTime, remaining is null);
+        if (shown is null)
+        {
+            var remaining = (emptyTime.Tag as TimeEstimate)?.Remaining(now);
+            emptyTime.Text = remaining ?? "";
+            Make.Collapse(emptyTime, remaining is null);
+            return;
+        }
+        foreach (var operation in operations.Children.OfType<InspectorOperation>())
+        {
+            operation.Tick(now);
+        }
     }
 
     private static Border Card() => new() { Style = Theme.Style("Card") };
@@ -226,4 +248,41 @@ public sealed partial class DeviceInspector : UserControl
         Grid.SetColumn(element, column);
         return element;
     }
+}
+
+public sealed partial class InspectorOperation : StackPanel
+{
+    private readonly OperationLine line = new();
+    private readonly InstallationProgress progress = new();
+    private readonly TextBlock detail = new()
+    {
+        TextWrapping = TextWrapping.Wrap,
+        IsTextSelectionEnabled = true,
+        Style = Theme.Style("CaptionTextBlockStyle"),
+        Margin = new Thickness(26, 0, 0, 0),
+    };
+
+    public InspectorOperation()
+    {
+        Spacing = 4;
+        Children.Add(line);
+        Children.Add(progress);
+        Children.Add(detail);
+    }
+
+    public void Show(OperationSummary operation, Device device)
+    {
+        var installing = operation.State == OperationState.Running && operation.Kind != JobKind.AdvanceSetup;
+        line.Show(operation, installing ? Mark.None : Mark.For(operation.State), operation.InspectorValue(device.Job));
+        Make.Collapse(progress, !installing);
+        if (installing)
+        {
+            var finish = (device.Port.Status as PortStatus.Working)?.FinishAt;
+            progress.Show(device.Mark.Fraction, operation.Detail, finish);
+        }
+        Make.Collapse(detail, installing || operation.Detail is null);
+        detail.Text = operation.Detail ?? "";
+    }
+
+    public void Tick(DateTimeOffset now) => progress.Tick(now);
 }

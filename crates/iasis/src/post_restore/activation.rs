@@ -47,7 +47,7 @@ impl Drop for ActivationClient {
     }
 }
 
-impl Session {
+impl Session<'_> {
     pub(super) fn activation_state(&self) -> Result<bool> {
         let state = self.get(None, Some(c"ActivationState"))?;
         if matches_string(state.0, c"Unactivated") {
@@ -148,7 +148,7 @@ impl Session {
             .trim();
         ensure!(
             content_type != "application/x-buddyml",
-            OnDevice("Finish activation in Setup Assistant on the device.")
+            OnDevice("Check activation on the device.")
         );
         ensure!(
             matches!(
@@ -178,7 +178,7 @@ impl Session {
         );
         check(unsafe {
             lockdownd_set_value(
-                self.client,
+                self.0.lockdown_ptr().cast(),
                 ptr::null(),
                 c"ActivationStateAcknowledged".as_ptr(),
                 sys::plist_new_bool(1),

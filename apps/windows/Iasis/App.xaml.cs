@@ -62,6 +62,8 @@ public partial class App : Application
 
     public void ShowActivity() => Show(ref activity, () => new ActivityWindow(model));
 
+    public void ShowJob(JobRecord job) => Show(ref activity, () => new ActivityWindow(model)).Reveal(job);
+
     public void ShowLights() => Show(ref lights, () => new LightsWindow());
 
     public void Quit()
@@ -82,7 +84,7 @@ public partial class App : Application
         await Dialogs.Alert(owner, title, message);
     }
 
-    private void Show<T>(ref T? window, Func<T> make)
+    private T Show<T>(ref T? window, Func<T> make)
         where T : Window
     {
         if (window is null)
@@ -107,6 +109,7 @@ public partial class App : Application
         }
         window.Activate();
         Native.SetForegroundWindow(WinRT.Interop.WindowNative.GetWindowHandle(window));
+        return window;
     }
 
     private void Forget(Window window)

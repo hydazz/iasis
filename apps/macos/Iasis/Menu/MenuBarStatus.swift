@@ -33,13 +33,6 @@ extension AgentState.Overall {
             context.setBlendMode(.clear)
             context.fillEllipse(in: corner.insetBy(dx: -1, dy: -1))
             context.setBlendMode(.normal)
-            if self == .attention {
-                // The red badge disables template rendering. Apply the menu bar text color to the base icon.
-                context.setBlendMode(.sourceIn)
-                context.setFillColor(NSColor.labelColor.cgColor)
-                context.fill(bounds)
-                context.setBlendMode(.normal)
-            }
             badge.draw(
                 in: corner,
                 from: .zero,
@@ -50,7 +43,7 @@ extension AgentState.Overall {
             )
             return true
         }
-        image.isTemplate = self != .attention
+        image.isTemplate = true
         image.accessibilityDescription = label
         return image
     }
@@ -64,10 +57,7 @@ extension AgentState.Overall {
                 .withSymbolConfiguration(.init(pointSize: 8, weight: .bold))
         case .attention:
             NSImage(systemSymbolName: "exclamationmark.circle.fill", accessibilityDescription: nil)?
-                .withSymbolConfiguration(
-                    NSImage.SymbolConfiguration(pointSize: 8, weight: .bold)
-                        .applying(.init(paletteColors: [.white, .systemRed]))
-                )
+                .withSymbolConfiguration(.init(pointSize: 8, weight: .bold))
         }
     }
 }

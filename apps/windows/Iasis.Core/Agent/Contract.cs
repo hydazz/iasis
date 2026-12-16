@@ -35,8 +35,7 @@ public sealed class JobRecord
     public DeviceKind? DeviceKind { get; set; }
     public DateTimeOffset StartedAt { get; set; }
     public DateTimeOffset? FinishedAt { get; set; }
-    /// The whole job's result once it has finished. Each step keeps its own.
-    public Outcome? Outcome { get; set; }
+    public required List<OperationSummary> Operations { get; set; }
     public OperationRun Run { get; set; } = new();
 }
 
@@ -104,14 +103,21 @@ public sealed class Port
     public bool Reboot { get; set; }
     /// Enables both restore and revive.
     public bool Restore { get; set; }
-    /// The job whose steps `Run` shows.
     public ulong? Job { get; set; }
     /// Image ID for a restore waiting on a download.
     public string? Awaiting { get; set; }
-    public OperationRun? Run { get; set; }
+    public required List<OperationSummary> Operations { get; set; }
+    public Hint? Hint { get; set; }
     /// ID of the missing host prerequisite blocking this restore.
     public string? Needs { get; set; }
 }
+
+public sealed record Hint(string Title, string Detail);
+
+[JsonConverter(typeof(SnakeCaseEnum<OperationState>))]
+public enum OperationState { Running, Complete, Intervention, Failed, Unconfirmed }
+
+public sealed record OperationSummary(JobKind Kind, OperationState State, string Status, string? Detail = null);
 
 public sealed record Light(Hue Hue, bool Pulse, bool Dim);
 
@@ -124,7 +130,6 @@ public sealed record Light(Hue Hue, bool Pulse, bool Dim);
 [JsonDerivedType(typeof(PortStatus.Restarting), "restarting")]
 [JsonDerivedType(typeof(PortStatus.EnteringDfu), "entering_dfu")]
 [JsonDerivedType(typeof(PortStatus.DfuUnconfirmed), "dfu_unconfirmed")]
-[JsonDerivedType(typeof(PortStatus.ContinueOnDevice), "continue_on_device")]
 [JsonDerivedType(typeof(PortStatus.Finished), "finished")]
 [JsonDerivedType(typeof(PortStatus.Empty), "empty")]
 [JsonDerivedType(typeof(PortStatus.WaitingForPower), "waiting_for_power")]
@@ -146,7 +151,7 @@ public abstract record PortStatus
     /// A restore waits for the image `Port.Awaiting` names.
     public sealed record WaitingForImage : PortStatus;
 
-    public sealed record Working(StepKind Step, int? Percent = null, DateTimeOffset? FinishAt = null) : PortStatus;
+    public sealed record Working(JobKind Kind, int? Percent = null, DateTimeOffset? FinishAt = null) : PortStatus;
 
     public sealed record Restarting : PortStatus;
 
@@ -155,11 +160,8 @@ public abstract record PortStatus
     /// The hub signalled DFU, but the host hasn't seen the device enter it.
     public sealed record DfuUnconfirmed : PortStatus;
 
-    /// A step handed over to someone at the device. The step's error says what to do.
-    public sealed record ContinueOnDevice : PortStatus;
 
-    /// The port's job has ended. `Port.Job` and `Port.Run` hold the details.
-    public sealed record Finished(JobKind Kind, Outcome Outcome) : PortStatus;
+    public sealed record Finished(JobKind Kind) : PortStatus;
 
     /// Nothing is attached.
     public sealed record Empty : PortStatus;
@@ -426,11 +428,6 @@ public enum SetupAction { Check, Advance, Complete }
 /// What a job was asked to do.
 [JsonConverter(typeof(SnakeCaseEnum<JobKind>))]
 public enum JobKind { Restore, Revive, AdvanceSetup }
-
-/// A partial job changed the device before a later step stopped or needed user input.
-/// An unconfirmed job lost contact before the device reported its result.
-[JsonConverter(typeof(SnakeCaseEnum<Outcome>))]
-public enum Outcome { Succeeded, Partial, Failed, Unconfirmed }
 
 [JsonConverter(typeof(SnakeCaseEnum<StepKind>))]
 public enum StepKind { Restore, Revive, CheckSetup, SetRegion, Activate, RequestEnrollment }

@@ -9,7 +9,9 @@ use std::{
 
 use anyhow::{Result, bail, ensure};
 use iasis::{agent::Client, home::Home};
-use iasis_api::{JobRecord, Outcome, PortStatus, PortView, Reply, Request, State, StepState};
+use iasis_api::{
+    JobKind, JobRecord, OperationState, PortStatus, PortView, Reply, Request, State, StepState,
+};
 use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressStyle};
 
 use crate::{
@@ -38,10 +40,8 @@ pub fn run(client: &mut Client, args: cli::Jobs) -> Result<bool> {
             if args.json && !args.ids.is_empty() {
                 let jobs = selected(&state, &args.ids)?;
                 output::json_line(&jobs)?;
-                if jobs.iter().all(|job| job.outcome.is_some()) {
-                    return Ok(jobs
-                        .iter()
-                        .all(|job| job.outcome == Some(Outcome::Succeeded)));
+                if jobs.iter().all(|job| job.run.finished()) {
+                    return Ok(jobs.iter().all(|job| job.succeeded()));
                 }
             } else {
                 watch.show(
@@ -130,14 +130,13 @@ pub fn place(state: &State, job: &JobRecord) -> String {
 
 /// What the job is doing, or how it ended.
 fn job_status(state: &State, job: &JobRecord, screen: Option<&Screen>) -> String {
-    if let Some(outcome) = job.outcome {
-        let mut text = words::outcome(job.kind, outcome, Some(&job.run));
-        if outcome != Outcome::Succeeded
-            && let Some(reason) = words::reason(&job.run)
-        {
-            text.push_str(&format!(": {reason}"));
-        }
-        return text;
+    if job.run.finished() {
+        return job
+            .operations
+            .iter()
+            .map(|op| words::with_detail(words::headline(op), op))
+            .collect::<Vec<_>>()
+            .join("  ");
     }
     // The port knows more while it shows this job, such as a download it waits for.
     if let Some(port) = current_port(state, job)
@@ -148,9 +147,6 @@ fn job_status(state: &State, job: &JobRecord, screen: Option<&Screen>) -> String
             None => status::event(port),
         };
     }
-    if let Some(prompt) = job.run.prompt() {
-        return words::waiting(prompt).into();
-    }
     match job
         .run
         .steps
@@ -160,10 +156,13 @@ fn job_status(state: &State, job: &JobRecord, screen: Option<&Screen>) -> String
         Some(step) => {
             let percent = step.progress.as_ref().map(|progress| progress.percent);
             match screen {
-                Some(screen) => {
-                    words::working(step.kind, percent, step.estimated_completion_at, screen.now)
-                }
-                None => words::progress_event(step.kind, percent),
+                Some(screen) => words::working(
+                    step.kind.operation(),
+                    percent,
+                    step.estimated_completion_at,
+                    screen.now,
+                ),
+                None => words::progress_event(step.kind.operation(), percent),
             }
         }
         None => "Starting".into(),
@@ -174,17 +173,40 @@ pub fn list(state: &State, screen: &Screen) -> String {
     if state.jobs.is_empty() {
         return "No recent jobs.\n".into();
     }
-    let mut grid =
-        Grid::new(["JOB", "STARTED", "PORT", "DEVICE", "OPERATION", "STATUS"]).flexible(3);
+    let mut grid = Grid::new(["JOB", "STARTED", "PORT", "DEVICE", "OPERATION", "STATUS"])
+        .flexible(3)
+        .wrap_last();
     for job in &state.jobs {
-        grid.row([
+        let mut identity = [
             job.id.to_string(),
             screen.time(job.started_at),
             place(state, job),
             job.device.clone().unwrap_or_default(),
-            words::job_kind(job.kind).into(),
-            job_status(state, job, Some(screen)),
-        ]);
+        ];
+        for op in &job.operations {
+            let mut status = op.status.clone();
+            if op.state == OperationState::Running {
+                if let Some(port) = current_port(state, job)
+                    && port.status == PortStatus::WaitingForImage
+                {
+                    status = status::status(state, port, screen);
+                } else if let Some(left) = job
+                    .run
+                    .active_restore()
+                    .and_then(|s| s.estimated_completion_at)
+                    .and_then(|t| words::remaining(t, screen.now))
+                {
+                    status.push_str(&format!(" — {left}"));
+                }
+            } else if job.run.finished() {
+                status = words::with_detail(status, op);
+            }
+            grid.row(
+                std::mem::take(&mut identity)
+                    .into_iter()
+                    .chain([words::job_kind(op.kind).into(), status]),
+            );
+        }
     }
     grid.render(0, &grid.widths(), screen.width)
 }
@@ -207,17 +229,17 @@ fn rows(state: &State) -> Vec<(String, String)> {
 }
 
 pub fn detail(state: &State, job: &JobRecord, screen: &Screen) -> String {
-    let title = format!("Job {}  {}", job.id, words::job_kind(job.kind));
+    let title = format!("Job {}", job.id);
     let mut details = Details::default();
     details.add_some("Device", job.device.as_deref());
-    // Each step below already carries its reason.
-    let summary = match job.outcome {
-        Some(outcome) => words::outcome(job.kind, outcome, Some(&job.run)),
-        None => job_status(state, job, Some(screen)),
-    };
-    details.add("Status", summary);
-    if job.run.no_changes() {
-        details.add("Setup", "No changes were needed.");
+    for op in &job.operations {
+        details.add(words::job_kind(op.kind), &op.status);
+    }
+    if !job.run.finished()
+        && let Some(port) = current_port(state, job)
+        && !matches!(port.status, PortStatus::Working { .. } | PortStatus::Idle)
+    {
+        details.add("Connection", status::status(state, port, screen));
     }
     let hub = state.hubs.iter().find(|hub| hub.serial == job.hub);
     let hub = hub.map_or(job.hub.as_str(), |hub| hub.title.as_str());
@@ -306,12 +328,12 @@ pub fn follow(client: &mut Client, ids: &[u64]) -> Result<bool> {
                     last.clone_from(&brief);
                 }
             }
-            if job.outcome.is_some() {
+            if job.run.finished() {
                 bar.finish();
             }
         }
         // A watch is a one-way stream. The final frame already has everything we need.
-        if jobs.iter().all(|job| job.outcome.is_some()) {
+        if jobs.iter().all(|job| job.run.finished()) {
             bars.clear()?;
             return Ok(summarize(&state, jobs));
         }
@@ -324,46 +346,57 @@ fn current_port<'a>(state: &'a State, job: &JobRecord) -> Option<&'a PortView> {
     (port.job == Some(job.id)).then_some(port)
 }
 
-/// Print each job's result and a summary. Returns whether they all succeeded.
+/// Count the targets reached by each operation, including skipped setup only when
+/// the device was checked and already configured.
+fn totals(jobs: &[&JobRecord]) -> String {
+    let mut lines = Vec::new();
+    for kind in [JobKind::Restore, JobKind::Revive, JobKind::AdvanceSetup] {
+        let mut outcomes = Vec::new();
+        for (state, label) in [
+            (OperationState::Complete, "complete"),
+            (OperationState::Failed, "failed"),
+            (OperationState::Unconfirmed, "unconfirmed"),
+            (OperationState::Intervention, "incomplete"),
+        ] {
+            let count = jobs
+                .iter()
+                .flat_map(|job| &job.operations)
+                .filter(|op| op.kind == kind && op.state == state)
+                .count();
+            if count > 0 {
+                outcomes.push(format!("{count} {label}"));
+            }
+        }
+        if !outcomes.is_empty() {
+            lines.push(format!(
+                "{}: {}",
+                words::job_kind(kind),
+                outcomes.join(", ")
+            ));
+        }
+    }
+    lines.join("\n")
+}
+
 fn summarize<'a>(state: &State, jobs: impl IntoIterator<Item = &'a JobRecord>) -> bool {
-    let screen = Screen::current();
-    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    let jobs: Vec<_> = jobs.into_iter().collect();
     let mut attention = Vec::new();
-    for job in jobs {
-        let line = format!(
+    for job in &jobs {
+        println!(
             "{}  Job {}  {}",
             place(state, job),
             job.id,
-            job_status(state, job, Some(&screen))
+            job_status(state, job, None)
         );
-        println!("{line}");
-        if job.run.no_changes() {
-            println!("  No changes were needed.");
-        }
-        let outcome = job.outcome.unwrap_or(Outcome::Unconfirmed);
-        *counts
-            .entry(match outcome {
-                Outcome::Succeeded => "succeeded",
-                Outcome::Partial => "partly completed",
-                Outcome::Failed => "failed",
-                Outcome::Unconfirmed => "unconfirmed",
-            })
-            .or_default() += 1;
-        if outcome != Outcome::Succeeded {
+        if !job.succeeded() {
             attention.push(job.id.to_string());
         }
     }
-    let total: usize = counts.values().sum();
-    if total > 1 || !attention.is_empty() {
-        let counts: Vec<_> = counts
-            .iter()
-            .map(|(word, count)| format!("{count} {word}"))
-            .collect();
-        let mut summary = counts.join(", ");
-        if !attention.is_empty() {
-            summary.push_str(&format!(". Details: iasis jobs {}", attention.join(",")));
-        }
-        println!("{summary}");
+    if jobs.len() > 1 {
+        println!("{}", totals(&jobs));
+    }
+    if !attention.is_empty() {
+        println!("Details: iasis jobs {}", attention.join(","));
     }
     attention.is_empty()
 }

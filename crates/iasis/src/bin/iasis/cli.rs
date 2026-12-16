@@ -31,7 +31,7 @@ pub enum Command {
     Restore(Restore),
     /// Revive devices without erasing user data
     Revive(Revive),
-    /// Advance Setup Assistant on iPhones and iPads
+    /// Advance setup on iPhones and iPads
     AdvanceSetup(AdvanceSetup),
     /// Put devices into DFU mode
     Dfu(Act),
@@ -182,10 +182,10 @@ impl From<RestoreFlags> for RestoreOptions {
 
 #[derive(Args, Default)]
 pub struct SetupFlags {
-    /// Device language for Setup Assistant, such as en-AU
+    /// Device language, such as en-AU
     #[arg(long)]
     pub language: Option<String>,
-    /// Regional format for Setup Assistant, such as en_AU
+    /// Regional format, such as en_AU
     #[arg(long)]
     pub locale: Option<String>,
     /// Request Automated Device Enrollment during setup

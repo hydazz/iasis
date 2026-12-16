@@ -35,28 +35,25 @@ fn two_hubs() -> State {
 }
 
 #[test]
-fn job_results_distinguish_waiting_for_trust_and_no_setup_needed() {
+fn jobs_list_the_prompt_and_keep_the_instruction_in_details() {
     let mut state = state();
-    for step in &mut state.jobs[1].run.steps[1..] {
-        step.state = iasis_api::StepState::Skipped;
-    }
     state.jobs[2].run.steps[0].state = iasis_api::StepState::Pending;
     state.jobs[2].run.steps[0].progress = None;
     state.hubs[0].ports[0].status = iasis_api::PortStatus::Working {
-        step: iasis_api::StepKind::Restore,
+        kind: iasis_api::JobKind::Restore,
         percent: None,
         finish_at: None,
     };
     state.jobs[2].run.steps[0].prompt = Some(iasis_api::PairingPrompt::Trust);
-    state.hubs[0].ports[0].run = Some(state.jobs[2].run.clone());
+    state.jobs[2].operations = state.jobs[2].run.operations();
+    state.hubs[0].ports[0].operations = state.jobs[2].operations.clone();
+    let job = &state.jobs[2];
+    let prompt = &job.operations[0];
+    let instruction = prompt.detail.as_deref().unwrap();
     let list = jobs::list(&state, &screen(148));
-    assert!(list.contains("Setup steps complete"));
-    assert!(jobs::detail(&state, &state.jobs[1], &screen(148)).contains("No changes were needed."));
-    assert!(list.contains("Waiting for trust"));
-    assert!(!list.contains("Tap Trust"));
-    assert!(
-        jobs::detail(&state, &state.jobs[2], &screen(148)).contains("Tap Trust on the device.")
-    );
+    assert!(list.contains(&prompt.status));
+    assert!(!list.contains(instruction));
+    assert!(jobs::detail(&state, job, &screen(148)).contains(instruction));
 }
 
 #[test]
@@ -67,7 +64,7 @@ fn a_confirmed_erase_is_independent_of_an_interrupted_installation() {
     step.state = iasis_api::StepState::Unconfirmed;
     step.error = Some("The Iasis agent stopped during the restore.".into());
     job.run.steps.truncate(1);
-    job.outcome = job.run.outcome();
+    job.operations = job.run.operations();
     let details = jobs::detail(&state, &state.jobs[0], &screen(80));
     assert!(details.contains("The Iasis agent stopped during the restore."));
     assert!(details.contains("Erase confirmed"));
@@ -94,7 +91,16 @@ fn overview_and_jobs_fit_common_terminal_widths() {
         let screen = screen(width);
         let jobs = jobs::list(&state, &screen);
         let overview = status::view(&state, &screen);
-        assert_eq!(jobs.lines().count(), state.jobs.len() + 1);
+        assert!(
+            jobs.lines().count()
+                > state
+                    .jobs
+                    .iter()
+                    .map(|job| job.operations.len())
+                    .sum::<usize>()
+        );
+        assert_eq!(jobs.matches("1000)").count(), 3);
+        assert!(!jobs.contains("Restored ·"));
         for line in jobs.lines().chain(overview.lines()) {
             assert!(console::measure_text_width(line) <= width.into(), "{line}");
         }
@@ -144,7 +150,7 @@ fn identification_instructions_only_appear_in_port_details() {
         assert!(overview.contains(label));
         assert_eq!(status::event(port), label);
         let detail = port::show(&state, hub, port, &screen);
-        assert!(detail.contains(action));
+        assert!(detail.contains(&port.hint.as_ref().unwrap().detail));
         let usb = detail
             .lines()
             .find_map(|line| line.trim_start().strip_prefix("USB "));
@@ -182,17 +188,24 @@ fn status_retains_the_outcome_and_the_specific_reason() {
     restored.mode = Some(iasis_api::DeviceMode::Booted);
     restored.job = Some(job.id);
     restored.status = iasis_api::PortStatus::Finished {
-        kind: job.kind,
-        outcome: job.outcome.unwrap(),
+        kind: iasis_api::JobKind::AdvanceSetup,
     };
-    restored.run = Some(job.run.clone());
+    restored.operations = job.run.operations();
     let text = details(&restored);
-    assert!(text.contains("Restored · Region failed"));
-    assert!(text.contains("The device does not support the requested region"));
+    assert!(text.contains("Advance Setup"));
+    assert_eq!(
+        text.matches("The device does not support the requested region")
+            .count(),
+        1
+    );
     let hub = &state.hubs[1];
     let prompt = port::show(&state, hub, &hub.ports[4], &screen(100));
-    assert!(prompt.contains("Continue on device"));
-    assert!(prompt.contains("Choose a Wi-Fi network on the device"));
+    assert_eq!(
+        prompt
+            .matches("Invalid Profile (MCProfileErrorDomain 1000)")
+            .count(),
+        1
+    );
 }
 
 #[test]

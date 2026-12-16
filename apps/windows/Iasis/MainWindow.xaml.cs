@@ -284,7 +284,8 @@ public sealed partial class MainWindow : Window
         DfuItem.IsEnabled = actions.Dfu is not null;
         RestartItem.IsEnabled = actions.Restart is not null;
         AdvanceSetupItem.IsEnabled = actions.AdvanceSetup is not null;
-        Inspector.Show(selected.Count == 1 ? selected[0] : null, selected.Count, new ActiveRestores(selected), appleDevicesNotice);
+        ShowJobItem.IsEnabled = selected is [{ Job: not null }];
+        Inspector.Show(selected, appleDevicesNotice);
     }
 
     private void CancelDownload_Click(object sender, RoutedEventArgs args)
@@ -441,7 +442,12 @@ public sealed partial class MainWindow : Window
         {
             setups.Add(Item("Advance Setup", Glyphs.AdvanceSetup, () => model.Perform(setup)));
         }
-        foreach (var section in new[] { restores, devices, setups }.Where(section => section.Count > 0))
+        var history = new List<MenuFlyoutItemBase>();
+        if (Selected is [{ Job: { } job }])
+        {
+            history.Add(Item("Show in Activity", Glyphs.Activity, () => app.ShowJob(job)));
+        }
+        foreach (var section in new[] { restores, devices, setups, history }.Where(section => section.Count > 0))
         {
             if (menu.Items.Count > 0)
             {
@@ -512,6 +518,14 @@ public sealed partial class MainWindow : Window
     {
         args.Handled = true;
         app.ShowSettings();
+    }
+
+    private void ShowJob_Click(object sender, RoutedEventArgs args)
+    {
+        if (Selected is [{ Job: { } job }])
+        {
+            app.ShowJob(job);
+        }
     }
 
     private void Activity_Click(object sender, RoutedEventArgs args) => app.ShowActivity();

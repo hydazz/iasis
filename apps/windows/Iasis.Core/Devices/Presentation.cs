@@ -23,43 +23,6 @@ public static class JobResults
         JobKind.Revive => "Revive",
         _ => "Advance Setup",
     };
-
-    /// How a job ended, such as "Restored" or "Erase Failed". A partial restore or revive still
-    /// installed its system, and the follow-up names what didn't finish.
-    public static string Title(this Outcome outcome, JobKind kind, OperationRun? run) => (outcome, kind) switch
-    {
-        (Outcome.Failed, _) when run?.Steps.FirstOrDefault()?.Erase?.Status == EraseStatus.Failed => "Erase Failed",
-        (Outcome.Succeeded, JobKind.AdvanceSetup) => "Setup Steps Complete",
-        (Outcome.Succeeded, _) => $"{kind.Title()} Complete",
-        (Outcome.Partial, JobKind.AdvanceSetup) => "Setup Incomplete",
-        (Outcome.Partial, JobKind.Restore) => "Restored",
-        (Outcome.Partial, _) => "Revived",
-        (Outcome.Failed, _) when run?.Steps.FirstOrDefault()?.State == StepState.NotStarted => $"{kind.Title()} Did Not Start",
-        (Outcome.Failed, JobKind.AdvanceSetup) => "Setup Failed",
-        (Outcome.Failed, _) => $"{kind.Title()} Failed",
-        (Outcome.Unconfirmed, JobKind.AdvanceSetup) => "Setup Unconfirmed",
-        _ => $"{kind.Title()} Unconfirmed",
-    };
-
-    /// The step that didn't finish after a partial job.
-    public static string? FollowUp(this Outcome outcome, OperationRun? run) => outcome switch
-    {
-        Outcome.Partial => run?.Steps.FirstOrDefault(step => step.State is not (StepState.Complete or StepState.Skipped))?.StateTitle(),
-        _ => null,
-    };
-
-    /// How the job ended, or the step under way.
-    public static string Result(this JobRecord job) =>
-        job.Outcome is { } outcome ? outcome.Title(job.Kind, job.Run)
-        : job.Run.Steps.FirstOrDefault(step => step.State is StepState.Active or StepState.Pending) is { } step ? step.Prompt?.Title() ?? step.Kind.Working(step.Progress?.Percent)
-        : "In Progress";
-
-    public static string? FollowUp(this JobRecord job) => job.Outcome switch
-    {
-        Outcome.Succeeded when job.Run.NoChanges() => "No changes were needed.",
-        Outcome.Failed or Outcome.Unconfirmed => job.Run.Steps.FirstOrDefault(step => step.Error is not null)?.Error,
-        _ => job.Outcome?.FollowUp(job.Run),
-    };
 }
 
 public static class ImageTitles
