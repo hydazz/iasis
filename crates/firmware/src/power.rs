@@ -345,6 +345,9 @@ pub fn allows(allowance_ma: u16, tier: HostLimit) -> bool {
     host_limit(allowance_ma).is_some_and(|allowed| tier.upper_ma <= allowed.upper_ma)
 }
 
+/// A shutting-down Mac can open CC for over 400 ms while still plugged in.
+pub const SHUTDOWN_UNPLUG_MS: u64 = 1_000;
+
 pub fn cc_detached(
     open_since: &mut Option<u64>,
     open: bool,
@@ -377,6 +380,25 @@ mod tests {
             (1350, true, true),
         ] {
             assert_eq!(cc_detached(&mut since, open, now, 150), detached);
+        }
+    }
+
+    #[test]
+    fn shutdown_ignores_the_mac_reset_and_rearms_after_unplug() {
+        let mut since = None;
+        for (now, open, detached) in [
+            (0, true, false),
+            (420, true, false),
+            (421, false, false),
+            (310_000, false, false),
+            (311_000, true, false),
+            (311_999, true, false),
+            (312_000, true, true),
+        ] {
+            assert_eq!(
+                cc_detached(&mut since, open, now, SHUTDOWN_UNPLUG_MS),
+                detached
+            );
         }
     }
 

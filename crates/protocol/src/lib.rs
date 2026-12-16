@@ -647,6 +647,8 @@ pub enum OperationPhase {
     Trust,
     Unlock,
     Complete,
+    /// A confirmed Mac erase requested shutdown. Keep power off on the next CC break.
+    ShuttingDown,
     EraseFailed,
     NotStarted,
     Failed(StepKind),
@@ -655,10 +657,15 @@ pub enum OperationPhase {
 }
 
 impl OperationPhase {
+    pub fn succeeded(self) -> bool {
+        matches!(self, Self::Complete | Self::ShuttingDown)
+    }
+
     pub fn active(self) -> bool {
         !matches!(
             self,
             Self::Complete
+                | Self::ShuttingDown
                 | Self::NotStarted
                 | Self::EraseFailed
                 | Self::Failed(_)
