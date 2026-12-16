@@ -306,11 +306,17 @@ fn save_last(file: &Path, last: u64) -> Result<()> {
 /// Each job with its device's name, serial and model identifier, when known.
 fn job_records(
     jobs: Vec<(u64, PortWork)>,
+    hubs: &[HubView],
     identity: impl Fn(u64) -> [Option<String>; 2],
 ) -> Vec<JobRecord> {
     jobs.into_iter()
         .map(|(id, work)| {
             let (run, finished_at) = work.record();
+            let waiting = !run.finished()
+                && hubs
+                    .iter()
+                    .flat_map(|hub| &hub.ports)
+                    .any(|port| port.job == Some(id) && port.awaiting.is_some());
             let ecid = run.device_ecid();
             let [device, model] = ecid.map(&identity).unwrap_or_default();
             JobRecord {
@@ -323,7 +329,7 @@ fn job_records(
                 serial: ecid.and_then(|id| work.serial(id)),
                 started_at: work.started_at,
                 finished_at,
-                outcome: run.outcome(),
+                operations: view::operations(&run, waiting),
                 run,
             }
         })
@@ -333,7 +339,7 @@ fn job_records(
 fn job_reply(result: Result<Vec<u64>>) -> Reply {
     match result {
         Ok(ids) => Reply::Jobs(ids),
-        Err(error) => Reply::Error(format!("{error:#}")),
+        Err(error) => Reply::Error(crate::post_restore::message(&error)),
     }
 }
 
@@ -439,7 +445,7 @@ fn identification_results(
                 continue;
             }
             Err(error) if !several_ports => return Err(error),
-            Err(error) => format!("{error:#}"),
+            Err(error) => crate::post_restore::message(&error),
         };
         let place = if several_hubs {
             format!("{} ({hub}) port {}", hub_name(hub), port.number())
@@ -538,7 +544,7 @@ fn submit_confirmed(
                 jobs.insert(key, id);
             }
             Err(error) => {
-                skipped.insert(key, format!("{error:#}"));
+                skipped.insert(key, crate::post_restore::message(&error));
             }
         }
     }
@@ -785,8 +791,7 @@ impl Agent {
         State {
             version: env!("CARGO_PKG_VERSION").into(),
             updating_hubs,
-            hubs,
-            jobs: job_records(jobs, |id| {
+            jobs: job_records(jobs, &hubs, |id| {
                 [
                     self.models.name(id, self.store.as_ref().ok()),
                     self.models
@@ -794,6 +799,7 @@ impl Agent {
                         .and_then(|model| model.identifier().map(str::to_owned)),
                 ]
             }),
+            hubs,
             images,
             sharing: self.sharing.state(),
             restore_settings,
@@ -1374,7 +1380,7 @@ impl Agent {
             Request::Plan { hubs } => {
                 return match self.plan(&hubs) {
                     Ok(planned) => Reply::Plan(planned),
-                    Err(error) => Reply::Error(format!("{error:#}")),
+                    Err(error) => Reply::Error(crate::post_restore::message(&error)),
                 };
             }
             Request::Restore {
@@ -1402,7 +1408,7 @@ impl Agent {
                 let after = self.restore_settings.after_erase(&options);
                 return match confirmed.and_then(|confirmed| self.restore(&confirmed, after?)) {
                     Ok(submission) => Reply::Submission(submission),
-                    Err(error) => Reply::Error(format!("{error:#}")),
+                    Err(error) => Reply::Error(crate::post_restore::message(&error)),
                 };
             }
             Request::Revive { hubs, latest } => return job_reply(self.revive(&hubs, latest)),
@@ -2374,7 +2380,9 @@ mod socket {
                     &changes,
                     |_, _| Reply::Ok,
                     || State {
-                        jobs: job_records(jobs.lock().unwrap().recent(), |_| Default::default()),
+                        jobs: job_records(jobs.lock().unwrap().recent(), &[], |_| {
+                            Default::default()
+                        }),
                         ..State::default()
                     },
                 )
@@ -2390,7 +2398,7 @@ mod socket {
             assert_eq!(state.jobs[0].id, ids[0]);
             assert_eq!(state.jobs[0].run.ecid.as_deref(), Some("000000000000002a"));
             assert_eq!(state.jobs[0].serial.as_deref(), Some("ORIGINAL"));
-            assert!(state.jobs[0].run.succeeded());
+            assert!(state.jobs[0].succeeded());
         });
     }
 
@@ -2817,7 +2825,7 @@ mod tests {
 
     #[test]
     fn a_restart_interrupts_each_unfinished_job_without_claiming_its_port() {
-        use iasis_api::{EraseVerdict, Outcome, SetupLanguage, StepState};
+        use iasis_api::{EraseVerdict, OperationState, SetupLanguage, StepState};
         let dir = tempfile::tempdir().unwrap();
         let open = || Jobs::open(dir.path().join("last-job"), Arc::default());
         let mut jobs = open();
@@ -2862,11 +2870,11 @@ mod tests {
         fs::write(dir.path().join("jobs/0.json"), b"{").unwrap();
         let mut jobs = open();
         let hubs = jobs.recover(&Arc::default());
-        let records = job_records(jobs.recent(), |_| Default::default());
+        let records = job_records(jobs.recent(), &[], |_| Default::default());
         assert_eq!(records.len(), 4);
         for (index, record) in records.iter().take(2).enumerate() {
             assert_eq!(record.id, index as u64 + 1);
-            assert_eq!(record.outcome, Some(Outcome::Unconfirmed));
+            assert_eq!(record.operations[0].state, OperationState::Unconfirmed);
             let step = &record.run.steps[0];
             assert_eq!(step.state, StepState::Unconfirmed);
             assert!(
@@ -2876,6 +2884,11 @@ mod tests {
                     .contains("agent stopped during the restore")
             );
             assert_eq!(step.erase.as_ref(), Some(&erase));
+            let detail = record.operations[0].detail.as_deref().unwrap();
+            assert!(
+                detail.contains("Erase confirmed")
+                    && detail.contains(step.error.as_deref().unwrap())
+            );
             assert!(
                 record.run.steps[1..]
                     .iter()
@@ -2898,18 +2911,22 @@ mod tests {
             assert_eq!(row.job, Some(record.id));
             row.ecid = Some("0000000000000099".into());
             slot.describe(&mut row);
-            assert!(row.job.is_none() && row.run.is_none());
+            assert!(row.job.is_none() && row.operations.is_empty());
         }
         assert_eq!(records[2].run.steps[0].state, StepState::Complete);
         assert_eq!(records[2].run.steps[1].state, StepState::Unconfirmed);
-        assert_eq!(records[2].outcome, Some(Outcome::Partial));
+        assert_eq!(records[2].operations[0].state, OperationState::Complete);
+        assert_eq!(records[2].operations[1].state, OperationState::Unconfirmed);
         assert_eq!(records[3].finished_at, Some(finished));
-        assert_eq!(records[3].outcome, Some(Outcome::Succeeded));
+        assert!(records[3].succeeded());
 
         // A second restart must neither change the results nor put them back on the ports.
         let mut again = open();
         assert!(again.recover(&Arc::default()).is_empty());
-        assert_eq!(job_records(again.recent(), |_| Default::default()), records);
+        assert_eq!(
+            job_records(again.recent(), &[], |_| Default::default()),
+            records
+        );
         assert_eq!(again.allocate(1).unwrap(), 5..=5);
     }
 
@@ -2938,11 +2955,11 @@ mod tests {
         let mut jobs = Jobs::open(path, fresh.clone());
         jobs.recover(&Arc::default());
         assert!(fresh.serial(41).is_none());
-        let restored = job_records(jobs.recent(), |_| Default::default());
+        let restored = job_records(jobs.recent(), &[], |_| Default::default());
         assert_eq!(restored[0].serial.as_deref(), Some("ORIGINAL"));
         assert_eq!(restored[1].serial, None);
         fresh.remember_serial(42, "REPLACEMENT");
-        let updated = job_records(jobs.recent(), |_| Default::default());
+        let updated = job_records(jobs.recent(), &[], |_| Default::default());
         assert_eq!(updated[0], restored[0]);
         assert_eq!(updated[1].serial.as_deref(), Some("REPLACEMENT"));
     }
@@ -2984,11 +3001,14 @@ mod tests {
         assert!(!jobs.owns(11));
         let results = jobs.recent();
         assert_eq!(results.len(), RECENT_JOBS);
-        assert!(
-            results
-                .iter()
-                .any(|(id, run)| *id == active_id && run.snapshot().succeeded())
-        );
+        assert!(results.iter().any(|(id, run)| {
+            *id == active_id
+                && run
+                    .snapshot()
+                    .operations()
+                    .iter()
+                    .all(|op| op.state == iasis_api::OperationState::Complete)
+        }));
         assert!(results.iter().all(|(id, _)| *id != 7));
         assert_eq!(
             fs::read_dir(dir.path().join("jobs")).unwrap().count(),

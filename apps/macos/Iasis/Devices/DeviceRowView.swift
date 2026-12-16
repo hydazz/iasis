@@ -5,54 +5,36 @@ struct DeviceRowView: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            PortBadge(number: device.port.number, light: device.port.light)
-            DeviceName(device: device)
+            Text(device.port.number, format: .number)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .frame(width: 16)
+                .accessibilityLabel(device.port.status == .empty ? "Port \(device.port.number), not connected" : "Port \(device.port.number)")
+            if let name = device.name {
+                HStack(spacing: 6) {
+                    if let symbol = device.symbol {
+                        DeviceImage(symbol: symbol)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 20)
+                            .accessibilityHidden(true)
+                    }
+                    Text(name)
+                        .foregroundStyle(device.port.device == nil ? .secondary : .primary)
+                        .lineLimit(1)
+                }
+                .help(name)
+            }
             if let note = device.note {
                 Text(note.text)
                     .foregroundStyle(note.alert ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
                     .lineLimit(1)
-                    .help(note.detail ?? note.text)
+                    .layoutPriority(1)
             }
             Spacer(minLength: 8)
             ConnectionMarks(device: device)
             ProgressMark(mark: device.mark, activity: device.activity)
         }
         .accessibilityElement(children: .combine)
-    }
-}
-
-struct PortBadge: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let number: Int
-    let light: AgentState.Light
-
-    var body: some View {
-        Image(systemName: light.hue.symbol(forPort: number))
-            .imageScale(.large)
-            .foregroundStyle(Color(nsColor: light.hue.color))
-            .symbolEffect(.pulse, options: .repeating, isActive: light.pulse && !reduceMotion)
-            .accessibilityLabel("Port \(number)")
-    }
-}
-
-struct DeviceName: View {
-    let device: Device
-
-    var body: some View {
-        HStack(spacing: 6) {
-            ZStack {
-                if let symbol = device.symbol {
-                    DeviceImage(symbol: symbol)
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                }
-            }
-            .frame(width: 20)
-            Text(device.name)
-                .foregroundStyle(device.port.device == nil ? .secondary : .primary)
-                .lineLimit(1)
-        }
-        .help(device.name)
     }
 }
 
@@ -103,23 +85,30 @@ private struct MarkPlace<Content: View>: View {
     }
 }
 
+extension Mark {
+    var symbol: (name: String, color: Color)? {
+        switch self {
+        case .complete: ("checkmark.circle.fill", .green)
+        case .intervention: ("exclamationmark.circle.fill", .orange)
+        case .failed: ("xmark.circle.fill", .red)
+        case .unconfirmed: ("questionmark.circle.fill", .orange)
+        case .progress, .none: nil
+        }
+    }
+}
+
 struct ProgressMark: View {
     let mark: Mark
     let activity: String?
 
     var body: some View {
         Group {
-            switch mark {
-            case .none:
-                Color.clear
-            case let .progress(fraction?):
+            if let symbol = mark.symbol {
+                Image(systemName: symbol.name).foregroundStyle(symbol.color)
+            } else if case let .progress(fraction) = mark {
                 ProgressView(value: fraction)
-            case .progress(nil):
-                ProgressView()
-            case .failed:
-                Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
-            case .unconfirmed:
-                Image(systemName: "questionmark.circle.fill").foregroundStyle(.purple)
+            } else {
+                Color.clear
             }
         }
         .progressViewStyle(.circular)
@@ -127,23 +116,5 @@ struct ProgressMark: View {
         .frame(width: 18, height: 18)
         .help(activity ?? "")
         .accessibilityLabel(activity ?? "")
-    }
-}
-
-extension AgentState.Hue {
-    func symbol(forPort number: Int) -> String {
-        self == .off ? "\(number).circle" : "\(number).circle.fill"
-    }
-
-    var color: NSColor {
-        switch self {
-        case .red: .systemRed
-        case .green: .systemGreen
-        case .blue: .systemBlue
-        case .amber: .systemOrange
-        case .purple: .systemPurple
-        case .white: .secondaryLabelColor
-        case .off: .tertiaryLabelColor
-        }
     }
 }

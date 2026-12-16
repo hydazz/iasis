@@ -2,17 +2,10 @@
 
 use chrono::{DateTime, Utc};
 use iasis_api::{
-    DeviceMode, EraseVerdict, HubView, JobKind, OperationRun, OperationStep, Outcome,
-    PairingPrompt, PortPower, PortStatus, PortView, PowerAgreement, Shortage, StepKind, StepState,
-    Supply, SystemVersion, UsbLink,
+    DeviceMode, EraseVerdict, HubView, JobKind, OperationStep, OperationSummary, PairingPrompt,
+    PortPower, PortStatus, PortView, PowerAgreement, Shortage, StepKind, StepState, Supply,
+    SystemVersion, UsbLink,
 };
-
-pub fn waiting(prompt: PairingPrompt) -> &'static str {
-    match prompt {
-        PairingPrompt::Trust => "Waiting for trust",
-        PairingPrompt::Unlock => "Waiting for unlock",
-    }
-}
 
 /// The port's status in a few words. An idle device says nothing, so what needs attention
 /// stands out.
@@ -25,28 +18,25 @@ pub fn status(port: &PortView, now: DateTime<Utc>) -> String {
         PortStatus::Fault => port.fault.clone().unwrap_or_else(|| "Fault".into()),
         PortStatus::WaitingForImage => "Waiting for image".into(),
         PortStatus::Working {
-            step,
+            kind,
             percent,
             finish_at,
         } => port
-            .run
-            .as_ref()
-            .and_then(OperationRun::prompt)
-            .map_or_else(
-                || working(step, percent, finish_at, now),
-                |prompt| waiting(prompt).into(),
-            ),
+            .intervention()
+            .map_or_else(|| working(kind, percent, finish_at, now), str::to_owned),
         PortStatus::Restarting => "Restarting".into(),
         PortStatus::EnteringDfu => "Entering DFU".into(),
         PortStatus::DfuUnconfirmed => "DFU unconfirmed".into(),
-        PortStatus::ContinueOnDevice if port.run.as_ref().is_some_and(|run| run.installed()) => {
-            "Restored · Continue on device".into()
-        }
-        PortStatus::ContinueOnDevice => "Continue on device".into(),
-        PortStatus::Finished { kind, outcome } => self::outcome(kind, outcome, port.run.as_ref()),
-        PortStatus::Empty => "Empty".into(),
-        PortStatus::Idle => String::new(),
-        PortStatus::WaitingForPower => "Waiting for power".into(),
+        PortStatus::Finished { kind } => port
+            .operation()
+            .map_or_else(|| job_kind(kind).into(), headline),
+        PortStatus::Empty => "Not connected".into(),
+        PortStatus::Idle => port
+            .hint
+            .as_ref()
+            .map(|hint| hint.title.clone())
+            .unwrap_or_default(),
+        PortStatus::WaitingForPower => "Not enough power".into(),
         PortStatus::NotDfuPort => "Not the DFU port".into(),
         PortStatus::Identifying => "Identifying".into(),
         PortStatus::WaitingForUsb => "Waiting for USB".into(),
@@ -57,24 +47,26 @@ pub fn status(port: &PortView, now: DateTime<Utc>) -> String {
 }
 
 /// Piped progress changes once per ten percentage points.
-pub fn progress_event(step: StepKind, percent: Option<u8>) -> String {
+pub fn progress_event(step: JobKind, percent: Option<u8>) -> String {
     working(step, percent.map(|value| value / 10 * 10), None, Utc::now())
 }
 
 /// What's under way, such as `Restoring 30% — ~7 min`.
 pub fn working(
-    step: StepKind,
+    step: JobKind,
     percent: Option<u8>,
     finish_at: Option<DateTime<Utc>>,
     now: DateTime<Utc>,
 ) -> String {
     let mut text = match (step, percent) {
-        (StepKind::Restore, None) => "Preparing restore",
-        (StepKind::Revive, None) => "Preparing revive",
-        _ => doing(step),
+        (JobKind::Restore, None) => "Preparing restore",
+        (JobKind::Revive, None) => "Preparing revive",
+        (JobKind::Restore, _) => "Restoring",
+        (JobKind::Revive, _) => "Reviving",
+        (JobKind::AdvanceSetup, _) => "Advancing setup",
     }
     .to_owned();
-    if let Some(percent) = percent {
+    if let Some(percent) = percent.filter(|&p| p > 0) {
         text.push_str(&format!(" {percent}%"));
     }
     if let Some(left) = finish_at.and_then(|at| remaining(at, now)) {
@@ -97,17 +89,6 @@ pub fn remaining(at: DateTime<Utc>, now: DateTime<Utc>) -> Option<String> {
     })
 }
 
-fn doing(step: StepKind) -> &'static str {
-    match step {
-        StepKind::Restore => "Restoring",
-        StepKind::Revive => "Reviving",
-        StepKind::CheckSetup => "Checking setup",
-        StepKind::SetRegion => "Setting language and region",
-        StepKind::Activate => "Activating",
-        StepKind::RequestEnrollment => "Requesting enrollment",
-    }
-}
-
 pub fn job_kind(kind: JobKind) -> &'static str {
     match kind {
         JobKind::Restore => "Restore",
@@ -116,75 +97,16 @@ pub fn job_kind(kind: JobKind) -> &'static str {
     }
 }
 
-/// A finished job's result. A restore that installed but couldn't finish setup is told apart
-/// from one that failed.
-pub fn outcome(kind: JobKind, outcome: Outcome, run: Option<&OperationRun>) -> String {
-    let erase_failed = run
-        .and_then(|run| run.steps.first())
-        .is_some_and(|step| matches!(step.erase, Some(EraseVerdict::Failed { .. })));
-    if erase_failed {
-        return "Erase failed".into();
-    }
-    let (done, noun) = match kind {
-        JobKind::Restore => ("Restore complete", "Restore"),
-        JobKind::Revive => ("Revive complete", "Revive"),
-        JobKind::AdvanceSetup => ("Setup steps complete", "Setup"),
-    };
-    match (outcome, kind) {
-        (Outcome::Succeeded, _) => done.into(),
-        (Outcome::Partial, _) => {
-            let follow_up = run
-                .and_then(|run| {
-                    run.steps.iter().find_map(|step| {
-                        let title = match step.kind {
-                            StepKind::Activate => "Activation",
-                            StepKind::RequestEnrollment => "Enrollment request",
-                            StepKind::CheckSetup => "Setup",
-                            StepKind::SetRegion => "Region",
-                            other => step_title(other),
-                        };
-                        Some(match step.state {
-                            StepState::Failed => format!("{title} failed"),
-                            StepState::NotStarted => format!("{title} did not start"),
-                            StepState::Unconfirmed => format!("{title} unconfirmed"),
-                            StepState::OnDevice => "Continue on device".into(),
-                            _ => return None,
-                        })
-                    })
-                })
-                .unwrap_or_else(|| "Setup incomplete".into());
-            if kind == JobKind::AdvanceSetup {
-                follow_up
-            } else {
-                format!("Restored · {follow_up}")
-            }
-        }
-        (Outcome::Failed, _)
-            if run
-                .and_then(|r| r.steps.first())
-                .is_some_and(|s| s.state == StepState::NotStarted) =>
-        {
-            format!("{noun} did not start")
-        }
-        (Outcome::Failed, _) => format!("{noun} failed"),
-        (Outcome::Unconfirmed, _) => format!("{noun} unconfirmed"),
-    }
+pub fn headline(op: &OperationSummary) -> String {
+    format!("{} {}", job_kind(op.kind), op.status.to_lowercase())
 }
 
-/// The reason a run stopped, from the step that stopped it.
-pub fn reason(run: &OperationRun) -> Option<&str> {
-    run.steps
-        .iter()
-        .find(|step| {
-            matches!(
-                step.state,
-                StepState::Failed
-                    | StepState::NotStarted
-                    | StepState::Unconfirmed
-                    | StepState::OnDevice
-            )
-        })
-        .and_then(|step| step.error.as_deref())
+pub fn with_detail(mut text: String, op: &OperationSummary) -> String {
+    if let Some(detail) = &op.detail {
+        text.push_str(": ");
+        text.push_str(detail);
+    }
+    text
 }
 
 pub fn step_title(kind: StepKind) -> &'static str {
@@ -203,7 +125,7 @@ pub fn step(step: &OperationStep, now: DateTime<Utc>) -> Vec<String> {
     let erase_failed = matches!(step.erase, Some(EraseVerdict::Failed { .. }));
     let mut parts = vec![match step.state {
         StepState::Pending => "Pending".into(),
-        StepState::NotStarted => "Not started".into(),
+        StepState::NotStarted => "Didn't start".into(),
         StepState::Active => match &step.progress {
             Some(progress) if !progress.name.is_empty() => {
                 let mut caption = format!("{} {}%", progress.name, progress.percent);
@@ -216,17 +138,17 @@ pub fn step(step: &OperationStep, now: DateTime<Utc>) -> Vec<String> {
                 caption
             }
             _ => working(
-                step.kind,
+                step.kind.operation(),
                 step.progress.as_ref().map(|progress| progress.percent),
                 step.estimated_completion_at,
                 now,
             ),
         },
         StepState::Complete if erase_failed => "Installation complete".into(),
-        StepState::Complete => "Done".into(),
+        StepState::Complete => "Complete".into(),
         StepState::Failed => "Failed".into(),
         StepState::Unconfirmed => "Unconfirmed".into(),
-        StepState::OnDevice => "Continue on the device".into(),
+        StepState::OnDevice => "Incomplete".into(),
         StepState::Skipped => "Skipped".into(),
     }];
     if let Some(message) = step

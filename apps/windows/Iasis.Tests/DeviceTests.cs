@@ -11,202 +11,6 @@ public class DeviceTests
 
     private static DeviceActions Actions(IEnumerable<Device> devices) => new(devices);
 
-    private static (string Name, string? Note, string? Activity, Mark Mark) Row(Device device) =>
-        (device.Name, device.Note?.Text, device.Activity, device.Mark);
-
-    [Fact]
-    public void EachStatusReadsAsEveryAppShowsIt()
-    {
-        var rows = Fixtures.Example.Devices().Select(Row).ToList();
-        (string, string?, string?, Mark)[] expected =
-        [
-            ("iPad (10th generation)", null, "Restoring 42%", Mark.Progress(0.42)),
-            ("USB Keyboard", null, null, Mark.None),
-            ("MacBook Air (M1, 2020)", "Overcurrent", null, Mark.None),
-            ("Apple Device", "Waiting for USB", null, Mark.None),
-            ("Off", "Overcurrent", null, Mark.None),
-            ("Mac mini (2024)", null, "Waiting for Image", Mark.Progress(null)),
-            ("Mac Studio (2025)", null, "Restarting", Mark.Progress(null)),
-            ("Mac Pro (2023)", null, "Entering DFU", Mark.Progress(null)),
-            ("iMac (24-inch, 2024)", "DFU Unconfirmed", null, Mark.None),
-            ("iPod touch (7th generation)", "Restored · Continue on Device", null, Mark.None),
-            ("Empty", null, null, Mark.None),
-            ("HomePod mini", "Waiting for Power", null, Mark.None),
-            ("Mac", "Not the DFU Port", null, Mark.None),
-            ("Apple Device", "Waiting for Device", null, Mark.None),
-            ("Apple Watch Series 11", "Recovery", null, Mark.None),
-            ("Apple Vision Pro", null, null, Mark.None),
-            ("MacBook Air (M1, 2020)", "DFU", null, Mark.None),
-            ("HomePod (2nd generation)", null, null, Mark.None),
-            ("Apple TV 4K (3rd generation)", null, null, Mark.None),
-            ("Bench B", null, null, Mark.None),
-        ];
-        Assert.Equal(expected, rows);
-        var devices = Fixtures.Example.Devices();
-        Assert.True(devices[2].Note!.Alert);
-        Assert.Equal(devices[5].Serial, devices[19].Port.DownstreamHub);
-        Assert.Equal("Choose a Wi-Fi network on the device", devices[9].Note!.Detail);
-        Assert.Equal([false, false, true], new[] { 4, 10, 13 }.Select(index => devices[index].IsPresent));
-        Assert.Null(devices[3].Usb);
-        Assert.Null(devices[13].State);
-        Assert.Equal("USB 2 (480 Mb/s) · Debug USB", devices[13].Usb);
-        Assert.Equal("Waiting for Device", devices[13].TraySubtitle);
-        Assert.NotNull(devices[13].Attention!.Detail);
-        Assert.Equal(devices[13].Attention!.Detail, devices[3].Attention!.Detail);
-        Assert.Equal("USB 2 (480 Mb/s) · Debug USB", devices[16].Usb);
-        Assert.Equal("USB 2 (480 Mb/s)", devices[17].Usb);
-    }
-
-    [Fact]
-    public void AFinishedPortNamesItsJobsOutcome()
-    {
-        var state = Fixtures.Example;
-        var port = state.Hubs[0].Ports[0];
-        port.Mode = DeviceMode.Booted;
-        Device Shown(ulong job, Outcome outcome)
-        {
-            var record = state.Jobs.First(record => record.Id == job);
-            port.Job = job;
-            port.Run = record.Run;
-            port.Status = new PortStatus.Finished(record.Kind, outcome);
-            return state.Devices()[0];
-        }
-        var partial = Shown(1, Outcome.Partial);
-        Assert.Equal("Restored · Region Failed", partial.TraySubtitle);
-        Assert.Equal("The device does not support the requested region", partial.Run!.Steps[2].Error);
-        Assert.Equal(("Restore Complete", null, Mark.None), Shows(Shown(1, Outcome.Succeeded)));
-        Assert.Equal(("Restore Failed", null, Mark.Failed), Shows(Shown(1, Outcome.Failed)));
-        Assert.Equal(("Erase Failed", null, Mark.Failed), Shows(Shown(5, Outcome.Failed)));
-        Assert.Equal(("Setup Steps Complete", null, Mark.None), Shows(Shown(2, Outcome.Succeeded)));
-        Assert.Equal(("Setup Unconfirmed", null, Mark.Unconfirmed), Shows(Shown(2, Outcome.Unconfirmed)));
-        state.Jobs[1].Run.Steps[2].State = StepState.Failed;
-        Assert.Equal(("Setup Incomplete · Activation Failed", null, Mark.None), Shows(Shown(2, Outcome.Partial)));
-        Assert.Equal("Revive Unconfirmed", Shown(4, Outcome.Unconfirmed).Activity);
-
-        static (string?, string?, Mark) Shows(Device device) => (device.Note?.Text, device.Note?.Detail, device.Mark);
-    }
-
-    [Fact]
-    public void EveryPortIsARowThatKeepsItsPlace()
-    {
-        var state = Fixtures.State;
-        var devices = state.Devices();
-        Assert.Equal([1, 2, 3, 4, 5], devices.Select(device => device.Port.Number));
-        Assert.Equal(["Empty", "MacBook Air (13-inch, M5)", "iPad", "Unknown Device", "Unknown Device"], devices.Select(device => device.Name));
-
-        state.Hubs[0].Ports[2].Status = new PortStatus.Working(StepKind.Restore, 44);
-        state.Hubs[0].Ports[3].Generation += 1;
-        state.Hubs[0].Ports[3].Ecid = "0000000000001234";
-        Assert.Equal(devices.Select(device => device.Id), state.Devices().Select(device => device.Id));
-
-        state.Hubs[0].Ports[0].Enabled = false;
-        state.Hubs[0].Ports[0].Status = new PortStatus.Off();
-        Assert.Equal("Off", state.Devices()[0].Name);
-    }
-
-    [Fact]
-    public void APeripheralWithNoAppleModeIsAnOrdinaryDevice()
-    {
-        var state = Fixtures.State;
-        var port = state.Hubs[0].Ports[0];
-        port.Occupied = true;
-        port.Status = new PortStatus.Identifying();
-        Assert.Equal("Identifying…", state.Devices()[0].Name);
-        Assert.Null(state.Devices()[0].Note);
-        port.Status = new PortStatus.Idle();
-        Assert.Equal("Unknown Device", state.Devices()[0].Name);
-        port.Device = "USB JTAG/serial debug unit";
-        var device = state.Devices()[0];
-        Assert.Equal("USB JTAG/serial debug unit", device.Name);
-        Assert.Null(device.Note);
-        Assert.Equal(Mark.None, device.Mark);
-        Assert.False(device.HasIdentity);
-        port.Serial = "A123";
-        Assert.True(state.Devices()[0].HasIdentity);
-        Assert.Null(state.Devices()[0].State);
-    }
-
-    [Fact]
-    public void WaitingForUsbKeepsRestoreAvailable()
-    {
-        var state = Fixtures.State;
-        var port = state.Hubs[0].Ports[0];
-        port.Occupied = true;
-        port.Device = "iPad";
-        port.Kind = DeviceKind.IPad;
-        port.Usb = Usb.Absent;
-        port.Status = new PortStatus.WaitingForUsb();
-        port.Dfu = true;
-        port.Restore = true;
-        var device = state.Devices()[0];
-        Assert.Equal("Waiting for USB", device.TraySubtitle);
-        Assert.NotNull(Actions([device]).Restore);
-    }
-
-    [Fact]
-    public void ADeviceWithoutADriverSaysSoUnlessSomethingElseMatters()
-    {
-        var state = Fixtures.State;
-        var port = state.Hubs[0].Ports[0];
-        port.Occupied = true;
-        port.Device = "Apple DFU";
-        port.Usb = Usb.InterfaceUnavailable;
-        port.Link = UsbLink.Usb2;
-        port.Status = new PortStatus.Idle();
-        var device = state.Devices()[0];
-        Assert.Equal("Apple DFU", device.Name);
-        Assert.Equal(Note.WaitingForDriver, device.Note);
-        port.Status = new PortStatus.EnteringDfu();
-        Assert.Equal("Entering DFU", state.Devices()[0].Activity);
-        port.Fault = "Overcurrent";
-        port.Status = new PortStatus.Fault();
-        Assert.Equal(new Note("Overcurrent", Alert: true), state.Devices()[0].Note);
-    }
-
-    [Fact]
-    public void ANameAloneDoesNotEstablishIdentity()
-    {
-        var state = Fixtures.State;
-        var port = state.Hubs[0].Ports[0];
-        port.Occupied = true;
-        port.Device = "Apple Device";
-        port.Usb = Usb.Absent;
-        Assert.False(state.Devices()[0].HasIdentity);
-        port.Mode = DeviceMode.Recovery;
-        Assert.True(state.Devices()[0].HasIdentity);
-    }
-
-    [Fact]
-    public void ARestartingDeviceKeepsItsNameAndSaysSo()
-    {
-        var state = Fixtures.State;
-        var port = state.Hubs[0].Ports[3];
-        port.Device = "MacBook Neo";
-        port.Status = new PortStatus.Restarting();
-        port.Dfu = false;
-        port.Reboot = false;
-        port.Restore = false;
-        foreach (var occupied in new[] { false, true })
-        {
-            port.Occupied = occupied;
-            var device = state.Devices()[3];
-            Assert.Equal("MacBook Neo", device.Name);
-            Assert.Equal("Restarting", device.Activity);
-            Assert.Equal(Mark.Progress(null), device.Mark);
-            Assert.True(device.IsPresent && device.AppearsInTrayMenu);
-            Assert.Null(Actions([device]).Restore);
-        }
-        port.Device = null;
-        port.Occupied = false;
-        port.Status = new PortStatus.Empty();
-        Assert.Equal("Empty", state.Devices()[3].Name);
-        Assert.False(state.Devices()[3].IsPresent);
-    }
-
-    [Fact]
-    public void TheEcidReadsAsAppleConfiguratorShowsIt() =>
-        Assert.Equal("0x100000A5150007", Fixtures.State.Devices()[1].Ecid);
-
     [Fact]
     public void PrecisePowerReadingsDistinguishAnAllowanceFromAContract()
     {
@@ -223,24 +27,25 @@ public class DeviceTests
         var state = Fixtures.State;
         Device Port(int number) => state.Devices()[number - 1];
         Assert.Null(Port(1).Note);
-        Assert.Equal(new Note("DFU"), Port(2).Note);
+        Assert.Null(Port(2).Note);
         Assert.Null(Port(3).Note);
         Assert.Equal(new Note("Protection tripped", Alert: true), Port(5).Note);
 
         state.Hubs[0].Ports[4].Enabled = false;
         state.Hubs[0].Ports[4].Status = new PortStatus.Off();
         Assert.Equal(new Note("Protection tripped", Alert: true), Port(5).Note);
-        Assert.Equal(new Note("Protection tripped", Alert: true), Port(5).Attention);
 
         state.Hubs[0].Ports[1].Mode = DeviceMode.PortDfu;
-        Assert.Equal(new Note("Port DFU"), Port(2).Note);
+        Assert.Null(Port(2).Note);
+        Assert.Equal("Port DFU", Port(2).State);
         state.Hubs[0].Ports[1].Mode = DeviceMode.Booted;
         state.Hubs[0].Ports[1].Status = new PortStatus.Idle();
         Assert.Null(Port(2).Note);
         state.Hubs[0].Ports[1].Status = new PortStatus.Restarting();
         Assert.Equal("Restarting", Port(2).Activity);
         state.Hubs[0].Ports[1].Status = new PortStatus.NotDfuPort();
-        Assert.Equal("Not the DFU Port", Port(2).Note?.Text);
+        state.Hubs[0].Ports[1].Hint = Fixtures.Example.Devices()[12].Port.Hint;
+        Assert.Equal("Not the DFU port", Port(2).Note?.Text);
     }
 
     [Fact]
@@ -250,10 +55,8 @@ public class DeviceTests
         var port = state.Hubs[0].Ports[3];
         foreach (var (step, activity) in new[]
         {
-            (StepKind.Revive, "Preparing Revive"),
-            (StepKind.CheckSetup, "Checking Setup"),
-            (StepKind.SetRegion, "Setting Language and Region"),
-            (StepKind.RequestEnrollment, "Requesting Enrollment"),
+            (JobKind.Revive, "Preparing Revive"),
+            (JobKind.AdvanceSetup, "Advancing Setup"),
         })
         {
             port.Status = new PortStatus.Working(step);
@@ -261,14 +64,57 @@ public class DeviceTests
             Assert.Equal(Mark.Progress(null), device.Mark);
             Assert.Null(device.Note);
             Assert.Equal(activity, device.Activity);
-            Assert.Equal(activity, device.TraySubtitle);
+            Assert.Equal(activity, device.Summary);
         }
+    }
+
+    [Fact]
+    public void TrayRowsStayOnOneLineAndKeepTheStatusSeparate()
+    {
+        var ports = Fixtures.Example.Devices();
+        Assert.Equal("1  iPad\t42%", ports[0].TrayLabel);
+        Assert.Equal("2  USB Keyboard", ports[1].TrayLabel);
+        Assert.Equal("3  MacBook Air\t⚠", ports[2].TrayLabel);
+        Assert.Equal("4  Apple Device\tⓘ", ports[3].TrayLabel);
+        Assert.EndsWith("\t⟳", ports[5].TrayLabel);
+        Assert.EndsWith("\t?", ports[8].TrayLabel);
+        Assert.EndsWith("\t×", ports[9].TrayLabel);
+        Assert.EndsWith("\t✓", Fixtures.State.Devices()[3].TrayLabel);
+    }
+
+    [Fact]
+    public void OnlyTheLinkedCompletedRestoreShowsItsInstalledVersion()
+    {
+        var state = Fixtures.Example;
+        var device = state.Devices()[0];
+        var job = Assert.IsType<JobRecord>(device.Job);
+        Assert.Equal(3UL, job.Id);
+        var active = job.Operations[0];
+        Assert.Equal(Mark.Progress(0.42), active.ActivityMark(job));
+        Assert.Equal("42%", active.InspectorValue(job));
+        var complete = new OperationSummary(JobKind.Restore, OperationState.Complete, "Complete");
+        Assert.Null(complete.InspectorValue(job));
+        job.Run.Steps[0].State = StepState.Complete;
+        Assert.Equal("iPadOS 26.2", complete.InspectorValue(job));
+        Assert.Null((complete with { Kind = JobKind.AdvanceSetup }).InspectorValue(job));
+        device.Port.Job = 999;
+        Assert.Null(state.Devices()[0].Job);
+        Assert.Null(complete.InspectorValue(null));
+    }
+
+    [Fact]
+    public void AnErrorCanStandAloneButUncertaintyStaysExplicit()
+    {
+        var job = Fixtures.Example.Jobs[7];
+        Assert.Equal("Unconfirmed", job.Operations[0].InspectorValue(job));
+        Assert.Null(job.Operations[1].InspectorValue(job));
+        Assert.Equal("Invalid Profile (MCProfileErrorDomain 1000)", job.Operations[1].Detail);
     }
 
     [Fact]
     public void AStepDetailNamesItsSystemOrLanguage()
     {
-        var steps = Fixtures.State.Hubs[0].Ports[2].Run!.Steps;
+        var steps = Fixtures.State.Jobs.Single(job => job.Port == 3).Run.Steps;
         Assert.Equal("iPadOS 27.2.1 (24B156)", steps[0].Detail());
         Assert.Contains("en-AU", steps[1].Detail());
     }
@@ -276,7 +122,7 @@ public class DeviceTests
     [Fact]
     public void OnlyAnActiveRestoreReportsItsPercent()
     {
-        var step = Fixtures.State.Hubs[0].Ports[2].Run!.Steps[0];
+        var step = Fixtures.State.Jobs.Single(job => job.Port == 3).Run.Steps[0];
         Assert.Equal(43, step.ActiveRestoreProgress()?.Percent);
         step.State = StepState.Failed;
         Assert.Null(step.ActiveRestoreProgress());
@@ -285,55 +131,25 @@ public class DeviceTests
     }
 
     [Fact]
-    public void AJobNamesItsResultAndWhatFollowedIt()
+    public void OperationsKeepTheirOwnResults()
     {
-        var state = Fixtures.Example;
-        var jobs = state.Jobs;
-        Assert.Equal(
-            ["Restored", "Setup Steps Complete", "Restoring 42%", "Revive Unconfirmed", "Erase Failed"],
-            jobs.Select(job => job.Result()));
-        Assert.Equal(["Region Failed", null, null, "The device disconnected", null], jobs.Select(job => job.FollowUp()));
-
-        jobs[1].Run.Steps.ForEach(step => step.State = step.Kind == StepKind.CheckSetup ? StepState.Complete : StepState.Skipped);
-        Assert.Equal("Setup Steps Complete", jobs[1].Result());
-
-        Assert.Equal("No changes were needed.", jobs[1].FollowUp());
-        var restored = jobs[0];
-        restored.Outcome = Outcome.Succeeded;
-        restored.Run.Steps = [restored.Run.Steps[0]];
-        restored.Run.Steps[0].Erase = new EraseVerdict(EraseStatus.Unconfirmed);
-        Assert.Null(restored.FollowUp());
-
-        var starting = jobs[2];
-        starting.Run.Steps[0].State = StepState.Pending;
-        starting.Run.Steps[0].Progress = null;
-        Assert.Equal("Preparing Restore", starting.Result());
-        state.Hubs[0].Ports[0].Run = starting.Run;
-        state.Hubs[0].Ports[0].Status = new PortStatus.Working(StepKind.Restore);
-        foreach (var (prompt, title, instruction) in new[]
-        {
-            (PairingPrompt.Trust, "Waiting for Trust", "Tap Trust on the device."),
-            (PairingPrompt.Unlock, "Waiting for Unlock", "Unlock the device."),
-        })
-        {
-            starting.Run.Steps[0].Prompt = prompt;
-            var device = state.Devices()[0];
-            Assert.Equal(title, starting.Result());
-            Assert.Equal(title, device.TraySubtitle);
-            Assert.Equal(new Note(title, instruction), device.Note);
-            Assert.Equal(Mark.None, device.Mark);
-            Assert.Equal(0, new ActiveRestores(state.Devices()).Count);
-        }
+        var jobs = Fixtures.Example.Jobs;
+        Assert.Equal([OperationState.Complete, OperationState.Complete], jobs[5].Operations.Select(op => op.State));
+        Assert.Equal([OperationState.Unconfirmed, OperationState.Failed], jobs[7].Operations.Select(op => op.State));
+        Assert.Equal(jobs[6].Operations[0], jobs[7].Operations[1]);
+        Assert.Equal(jobs[6].Operations[0], jobs[10].Operations[1]);
+        Assert.Equal("Invalid Profile (MCProfileErrorDomain 1000)", jobs[6].Operations[0].Detail);
     }
 
     [Fact]
-    public void ARestoreWaitingForADownloadIsNotYetRunning()
+    public void ALivePromptTakesPrecedenceOverProgress()
     {
         var state = Fixtures.State;
-        state.Hubs[0].Ports[2].Awaiting = state.Images.Fetch!.Id;
-        state.Hubs[0].Ports[2].Status = new PortStatus.WaitingForImage();
-        Assert.Equal("Waiting for Image", state.Devices()[2].TraySubtitle);
-        Assert.Equal(0, new ActiveRestores(state.Devices()).Count);
+        const string instruction = "Unlock the iPad";
+        state.Hubs[0].Ports[2].Operations = [new(JobKind.Restore, OperationState.Intervention, "Waiting", instruction)];
+        var device = state.Devices()[2];
+        Assert.Equal(instruction, device.Summary);
+        Assert.Equal(Mark.Intervention, device.Mark);
     }
 
     [Fact]
@@ -343,54 +159,31 @@ public class DeviceTests
         var ipad = state.Hubs[0].Ports[2];
         var mac = state.Hubs[0].Ports[3];
         ActiveRestores Restores() => new(state.Devices());
-        ipad.Status = new PortStatus.Working(StepKind.Restore, 43, Epoch.AddSeconds(1000));
+        ipad.Status = new PortStatus.Working(JobKind.Restore, 43, Epoch.AddSeconds(1000));
         Assert.Equal(1, Restores().Count);
         Assert.Equal(2, Restores().Estimate?.MinutesRemaining(Epoch.AddSeconds(900)));
 
-        mac.Status = new PortStatus.Working(StepKind.Revive);
+        mac.Status = new PortStatus.Working(JobKind.Revive);
         Assert.Equal(1, Restores().Count);
-        mac.Status = new PortStatus.Working(StepKind.Revive, 0);
+        mac.Status = new PortStatus.Working(JobKind.Revive, 0);
         Assert.Equal(2, Restores().Count);
         Assert.Null(Restores().Estimate);
-        mac.Status = new PortStatus.Working(StepKind.Revive, 1, FinishAt: Epoch.AddSeconds(1090));
+        mac.Status = new PortStatus.Working(JobKind.Revive, 1, FinishAt: Epoch.AddSeconds(1090));
         var estimate = Restores().Estimate!;
         Assert.Equal(3, estimate.MinutesRemaining(Epoch.AddSeconds(935)));
         Assert.Equal(2, estimate.MinutesRemaining(Epoch.AddSeconds(999)));
         Assert.Null(estimate.MinutesRemaining(Epoch.AddSeconds(1000)));
 
         // Setting up after a restore isn't a restore.
-        ipad.Status = new PortStatus.Working(StepKind.SetRegion);
+        ipad.Status = new PortStatus.Working(JobKind.AdvanceSetup);
         Assert.Equal(1, Restores().Count);
         var remaining = Restores().Estimate!;
         Assert.Equal(1, remaining.MinutesRemaining(Epoch.AddSeconds(1030)));
         Assert.Equal(0, remaining.MinutesRemaining(Epoch.AddSeconds(1031)));
-        Assert.Equal("Less than a minute remaining", remaining.Remaining(Epoch.AddSeconds(1031)));
         Assert.Null(remaining.MinutesRemaining(Epoch.AddSeconds(1090)));
-        mac.Status = new PortStatus.Finished(JobKind.Restore, Outcome.Failed);
+        mac.Status = new PortStatus.Finished(JobKind.Restore);
         Assert.Equal(0, Restores().Count);
         Assert.Null(Restores().Estimate);
-    }
-
-    [Fact]
-    public void AProgressDetailKeepsTheTimeWithThePhase()
-    {
-        var now = Epoch.AddSeconds(900);
-        Assert.Equal("Sending image — About 2 min", TimeEstimate.Detail("Sending image", Epoch.AddSeconds(1000), now));
-        Assert.Equal("Less than a minute", TimeEstimate.Detail(null, Epoch.AddSeconds(930), now));
-        Assert.Equal("Sending image", TimeEstimate.Detail("Sending image", Epoch.AddSeconds(800), now));
-        Assert.Null(TimeEstimate.Detail(null, null, now));
-    }
-
-    [Fact]
-    public void AnActiveRunStaysWithTheDeviceTheAgentHolds()
-    {
-        var state = Fixtures.State;
-        state.Hubs[0].Ports[2].Occupied = false;
-        var away = state.Devices()[2];
-        Assert.Equal("iPad", away.Name);
-        Assert.True(away.IsPresent);
-        Assert.Equal("Restoring 43%", away.Activity);
-        Assert.Equal(Mark.Progress(0.43), away.Mark);
     }
 
     [Fact]

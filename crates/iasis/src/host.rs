@@ -1330,7 +1330,7 @@ impl Link {
                     .uptime_ms
                     .saturating_sub(view.observer.identify_from_ms[index]),
                 uptime_ms: status.uptime_ms,
-                busy: row.run.as_ref().is_some_and(|run| !run.finished()),
+                busy: matches!(row.status, iasis_api::PortStatus::Working { .. }),
                 restarting: slot.restarting() && held.is_some(),
                 job: hub_job,
                 unpowered,
@@ -1749,7 +1749,7 @@ mod tests {
                 .map(|ecid| format!("{ecid:016x}"));
             row.dfu = true;
             slot.describe(&mut row);
-            assert!(row.run.as_ref().unwrap().succeeded());
+            assert!(row.operations.last().unwrap().state == iasis_api::OperationState::Complete);
             assert!(!row.dfu && !row.restore && !row.reboot);
             assert!(restarting(&slot, &row, &status.ports[0]));
         }
@@ -1767,7 +1767,7 @@ mod tests {
             .ports
             .remove(0);
         slot.describe(&mut row);
-        assert!(row.run.is_some() && !restarting(&slot, &row, &status.ports[0]));
+        assert!(!row.operations.is_empty() && !restarting(&slot, &row, &status.ports[0]));
     }
 
     #[test]
@@ -1845,7 +1845,7 @@ mod tests {
     fn one_report_covers_trust_installation_setup_and_a_separate_retry() {
         use OperationPhase as Phase;
         use iasis_api::{
-            JobKind, Outcome, PairingPrompt, SetupLanguage, SetupOptions, StepState, Target,
+            JobKind, OperationState, PairingPrompt, SetupLanguage, SetupOptions, StepState, Target,
         };
         let target = Target {
             port: Port::ALL[0],
@@ -1943,11 +1943,14 @@ mod tests {
         retry.start();
         assert_eq!(feedback(&slots).kind, JobKind::AdvanceSetup);
         retry.checked_setup(&StepKind::SETUP);
-        assert!(retry.snapshot().no_changes());
+        assert_eq!(
+            retry.snapshot().operations()[0].state,
+            OperationState::Complete
+        );
         assert!(slots[0].require_idle(target.port).is_ok());
         assert!(!slots[0].observe(target.port, &port, &usb, now + Duration::from_secs(86_400)));
         assert_eq!(feedback(&slots).phase, Phase::Complete);
-        assert_eq!(run.snapshot().outcome(), Some(Outcome::Partial));
+        assert_eq!(run.snapshot().operations()[1].state, OperationState::Failed);
     }
 
     #[test]

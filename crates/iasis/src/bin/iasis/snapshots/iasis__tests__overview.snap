@@ -5,19 +5,19 @@ expression: "status::view(&two_hubs(), &screen(80))"
 Bench A  80000000a515000f
   Power supply (79.5 of 90 W allocated) · upstream 10 Gb/s
 
-  PORT  DEVICE               LINK      POWER            STATUS
-  1     iPad (10th…          480 Mb/s  PD 15 V 3 A      Restoring 42% — ~7 min
-  2     USB Keyboard         5 Gb/s    USB-C 5 V 1.5 A
-  3     MacBook Air (M1,…    USB       —                Overcurrent
-  4     Apple Device         —         PD 9 V 3 A       Waiting for USB
-  5                                                     Off · Overcurrent
+  PORT  DEVICE                 LINK      POWER            STATUS
+  1     iPad (10th…            480 Mb/s  PD 15 V 3 A      Restoring 42% — ~7 min
+  2     USB Keyboard           5 Gb/s    USB-C 5 V 1.5 A
+  3     MacBook Air (M1,…      USB       —                Overcurrent
+  4     Apple Device           —         PD 9 V 3 A       Waiting for USB
+  5                                                       Off · Overcurrent
 
 Bench B  a0000000a5150010
   Host power, limit reached
 
-  PORT  DEVICE               LINK      POWER            STATUS
-  1     Mac mini (2024)      480 Mb/s  PD 5 V 3 A       Waiting for image
-  2     Mac Studio (2025)    480 Mb/s  PD 5 V 3 A       Restarting
-  3     Mac Pro (2023)       480 Mb/s  PD 5 V 3 A       Entering DFU
-  4     iMac (24-inch,…      480 Mb/s  PD 5 V 3 A       DFU unconfirmed
-  5     iPod touch (7th…     480 Mb/s  PD 5 V 3 A       Restored · Continue on…
+  PORT  DEVICE                 LINK      POWER            STATUS
+  1     Mac mini (2024)        480 Mb/s  PD 5 V 3 A       Waiting for image
+  2     Mac Studio (2025)      480 Mb/s  PD 5 V 3 A       Restarting
+  3     Mac Pro (2023)         480 Mb/s  PD 5 V 3 A       Entering DFU
+  4     iMac (24-inch, 2024)   480 Mb/s  PD 5 V 3 A       DFU unconfirmed
+  5     iPod touch (7th…       480 Mb/s  PD 5 V 3 A       Advance Setup failed

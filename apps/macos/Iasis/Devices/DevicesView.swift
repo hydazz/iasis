@@ -77,7 +77,7 @@ struct DevicesView: View {
             }
             ToolbarSpacer(.fixed)
             ToolbarItem {
-                Button("Activity", systemImage: "clock.arrow.trianglehead.counterclockwise.rotate.90") { openWindow(id: "activity") }
+                Button("Activity", systemImage: DeviceSymbol.activity) { openWindow(id: ActivityView.windowID) }
                     .help("Show recent device activity")
             }
             ToolbarItem {
@@ -87,12 +87,15 @@ struct DevicesView: View {
         }
         .inspector(isPresented: $browser.showsDetails) {
             Group {
-                if let device = browser.inspected {
+                let inspected = browser.inspected
+                if let device = inspected, device.port.status != .empty {
                     DeviceInspector(device: device)
                         .id(device.id)
                 } else {
                     VStack {
-                        if browser.selection.count > 1 {
+                        if inspected != nil {
+                            Text("No Device Connected")
+                        } else if browser.selection.count > 1 {
                             Text("\(browser.selection.count) Ports Selected")
                             if let estimate = ActiveRestores(devices: browser.selected).estimate {
                                 TimeRemaining(estimate: estimate)

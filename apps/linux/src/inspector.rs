@@ -1,206 +1,229 @@
-//! The selected device: what needs attention and the operation's steps, then its identity and
-//! connection.
+//! Operations, identity and connection details for the selected device.
 
 use std::cell::{Cell, RefCell};
 
 use adw::prelude::*;
 use chrono::{DateTime, Utc};
-use gtk::gio;
-use iasis_api::{EraseVerdict, OperationRun, OperationStep, Prerequisite, StepKind, StepState};
+use gtk::{gio, glib};
+use iasis_api::{
+    EraseVerdict, JobKind, OperationState, OperationStep, OperationSummary, PortStatus,
+    Prerequisite, StepKind, StepState,
+};
 
 use crate::{
     model::{self, Device, Mark, Note},
-    row::{Glyph, MarkView, WARNING_ICON, set_class},
+    row::{Glyph, INFO_ICON, MarkView, WARNING_ICON, set_class},
 };
 
 pub const RESTORE_ICON: &str = "object-rotate-left-symbolic";
 pub const REVIVE_ICON: &str = "tools.iasis-briefcase-medical-symbolic";
 
-/// One step of an operation, with its progress, erase verdict and any error.
-pub struct StepRow {
-    pub widget: gtk::Box,
-    mark: MarkView,
-    title: gtk::Label,
-    detail: gtk::Label,
-    bar: gtk::ProgressBar,
-    erase: gtk::Label,
-    error: gtk::Label,
-    progress: gtk::Box,
-    caption: gtk::Label,
-    time: gtk::Label,
-    finish: Cell<Option<DateTime<Utc>>>,
+fn installation_bar(fraction: Option<f64>) -> gtk::ProgressBar {
+    let bar = gtk::ProgressBar::new();
+    if let Some(fraction) = fraction {
+        bar.set_fraction(fraction);
+    } else {
+        bar.pulse();
+        let last = Cell::new(0);
+        bar.add_tick_callback(move |bar, clock| {
+            if clock.frame_time() - last.get() >= 100_000 {
+                last.set(clock.frame_time());
+                bar.pulse();
+            }
+            glib::ControlFlow::Continue
+        });
+    }
+    bar
 }
 
-impl StepRow {
-    pub fn new() -> Self {
+/// Keep the estimate visible even when the phase name is long.
+pub struct ProgressDetail {
+    widget: gtk::Box,
+    time: gtk::Label,
+    finish: Option<DateTime<Utc>>,
+    has_caption: bool,
+}
+
+impl ProgressDetail {
+    fn new(caption: Option<&str>, finish: Option<DateTime<Utc>>) -> Self {
         let widget = gtk::Box::builder()
-            .spacing(8)
-            .margin_top(8)
-            .margin_bottom(8)
-            .margin_start(12)
-            .margin_end(12)
-            .build();
-        let mark = MarkView::new(16);
-        mark.widget.set_valign(gtk::Align::Start);
-        mark.widget.set_margin_top(1);
-        let column = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(4)
-            .hexpand(true)
-            .build();
-        let line = gtk::Box::builder().spacing(6).build();
-        let title = gtk::Label::builder().xalign(0.0).build();
-        let detail = gtk::Label::builder()
-            .xalign(0.0)
-            .hexpand(true)
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .css_classes(["dimmed"])
-            .build();
-        line.append(&title);
-        line.append(&detail);
-        let bar = gtk::ProgressBar::builder().visible(false).build();
-        let small = |classes: &[&str]| {
-            gtk::Label::builder()
-                .xalign(0.0)
-                .wrap(true)
-                .wrap_mode(gtk::pango::WrapMode::WordChar)
-                .visible(false)
-                .css_classes(classes)
-                .build()
-        };
-        let erase = small(&["caption"]);
-        let error = small(&["caption"]);
-        error.set_selectable(true);
-        let progress = gtk::Box::builder()
-            .visible(false)
             .css_classes(["caption", "dimmed", "numeric"])
             .build();
-        let caption = gtk::Label::builder()
-            .xalign(0.0)
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .build();
+        if let Some(text) = caption {
+            let label = gtk::Label::builder()
+                .label(text)
+                .xalign(0.0)
+                .ellipsize(gtk::pango::EllipsizeMode::End)
+                .tooltip_text(text)
+                .build();
+            widget.append(&label);
+        }
         let time = gtk::Label::new(None);
-        progress.append(&caption);
-        progress.append(&time);
-        for child in [
-            line.upcast_ref::<gtk::Widget>(),
-            bar.upcast_ref(),
-            erase.upcast_ref(),
-            error.upcast_ref(),
-            progress.upcast_ref(),
-        ] {
-            column.append(child);
-        }
-        widget.append(&mark.widget);
-        widget.append(&column);
-        Self {
+        widget.append(&time);
+        let detail = Self {
             widget,
-            mark,
-            title,
-            detail,
-            bar,
-            erase,
-            error,
-            progress,
-            caption,
             time,
-            finish: Cell::new(None),
-        }
-    }
-
-    pub fn show(&self, step: &OperationStep, waiting_for_image: bool, show_erase_result: bool) {
-        let glyph = match step.state {
-            StepState::Pending => Glyph::Pending,
-            StepState::Active if model::is_active_restore(step) => {
-                Glyph::Icon(if step.kind == StepKind::Restore {
-                    RESTORE_ICON
-                } else {
-                    REVIVE_ICON
-                })
-            }
-            StepState::Active => Glyph::Spinner,
-            StepState::Complete => Glyph::Complete,
-            StepState::NotStarted => Glyph::NotStarted,
-            StepState::Failed => Glyph::Failed,
-            StepState::Unconfirmed => Glyph::Unconfirmed,
-            StepState::OnDevice => Glyph::Icon("phone-apple-iphone-symbolic"),
-            StepState::Skipped => Glyph::Skipped,
+            finish,
+            has_caption: caption.is_some(),
         };
-        self.mark.show(glyph, Some(&model::state_title(step)));
-        self.title
-            .set_label(&if step.state == StepState::NotStarted {
-                model::state_title(step)
-            } else {
-                model::kind_title(step.kind).to_owned()
-            });
-        set_class(
-            &self.title,
-            "dimmed",
-            matches!(step.state, StepState::Pending | StepState::Skipped),
-        );
-        let detail = model::step_detail(step);
-        self.detail.set_label(detail.as_deref().unwrap_or_default());
-        self.detail.set_tooltip_text(detail.as_deref());
-
-        let progress = model::active_restore_progress(step);
-        self.bar.set_visible(progress.is_some());
-        if let Some(progress) = progress {
-            self.bar.set_fraction(f64::from(progress.percent) / 100.0);
-        }
-        match &step.erase {
-            Some(erase) => {
-                self.erase.set_label(&model::erase_title(erase));
-                let failed = matches!(erase, EraseVerdict::Failed { .. });
-                set_class(&self.erase, "error", failed);
-                set_class(&self.erase, "dimmed", !failed);
-                self.erase
-                    .set_visible(failed || (show_erase_result && step.state != StepState::Active));
-            }
-            None => self.erase.set_visible(false),
-        }
-        let message = step
-            .prompt
-            .map(|prompt| prompt.instruction())
-            .or(step.error.as_deref());
-        self.error.set_label(message.unwrap_or_default());
-        self.error.set_visible(message.is_some());
-        let caption = progress
-            .map(|progress| progress.name.as_str())
-            .filter(|name| !name.is_empty());
-        self.caption.set_label(caption.unwrap_or_default());
-        self.caption.set_visible(caption.is_some());
-        self.finish.set(
-            step.estimated_completion_at
-                .filter(|_| model::is_active_restore(step)),
-        );
-        self.progress.set_visible(
-            step.error.is_none()
-                && !waiting_for_image
-                && (caption.is_some() || self.finish.get().is_some()),
-        );
-        self.tick(model::now());
+        detail.tick(model::now());
+        detail
     }
 
-    /// Keeps the time visible when the phase is too long to show whole.
     pub fn tick(&self, now: DateTime<Utc>) {
-        let minutes = self
-            .finish
-            .get()
-            .and_then(|finish| model::minutes_remaining([Some(finish)], now));
-        match minutes {
-            Some(minutes) => {
-                let separator = if self.caption.is_visible() {
-                    " — "
-                } else {
-                    ""
-                };
-                self.time
-                    .set_label(&format!("{separator}{}", model::about_minutes(minutes)));
-                self.time.set_visible(true);
-            }
-            None => self.time.set_visible(false),
+        let minutes = model::minutes_remaining([self.finish], now);
+        self.widget
+            .set_visible(self.has_caption || minutes.is_some());
+        self.time.set_visible(minutes.is_some());
+        if let Some(minutes) = minutes {
+            let separator = if self.has_caption { " — " } else { "" };
+            self.time
+                .set_label(&format!("{separator}{}", model::about_minutes(minutes)));
         }
     }
+}
+
+fn message(text: &str) -> gtk::Label {
+    gtk::Label::builder()
+        .label(text)
+        .xalign(0.0)
+        .wrap(true)
+        .wrap_mode(gtk::pango::WrapMode::WordChar)
+        .selectable(true)
+        .css_classes(["caption"])
+        .build()
+}
+
+fn row_content() -> gtk::Box {
+    gtk::Box::builder()
+        .spacing(8)
+        .margin_top(9)
+        .margin_bottom(9)
+        .margin_start(12)
+        .margin_end(12)
+        .build()
+}
+
+fn column() -> gtk::Box {
+    gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(4)
+        .hexpand(true)
+        .build()
+}
+
+fn prefix(line: &gtk::Box, glyph: Glyph, status: &str) {
+    let mark = MarkView::new(16);
+    mark.widget.set_valign(gtk::Align::Start);
+    mark.widget.set_margin_top(1);
+    mark.show(glyph, Some(status));
+    line.append(&mark.widget);
+}
+
+/// The selected job's individual steps in Activity.
+pub fn step_row(step: &OperationStep) -> (gtk::Box, Option<ProgressDetail>) {
+    let row = row_content();
+    let glyph = match step.state {
+        StepState::Pending | StepState::Active if step.prompt.is_some() => {
+            Mark::Intervention.into()
+        }
+        StepState::Pending => Glyph::Pending,
+        StepState::Active if model::is_active_restore(step) => {
+            Glyph::Icon(if step.kind == StepKind::Restore {
+                RESTORE_ICON
+            } else {
+                REVIVE_ICON
+            })
+        }
+        StepState::Active => Glyph::Spinner,
+        StepState::Complete => Glyph::Complete,
+        StepState::NotStarted => Glyph::NotStarted,
+        StepState::Failed => Glyph::Failed,
+        StepState::Unconfirmed => Glyph::Unconfirmed,
+        StepState::OnDevice => Mark::Intervention.into(),
+        StepState::Skipped => Glyph::Skipped,
+    };
+    let status = model::state_title(step);
+    prefix(&row, glyph, &status);
+    let column = column();
+    row.append(&column);
+    let line = gtk::Box::builder().spacing(6).build();
+    let title = gtk::Label::new(Some(if step.state == StepState::NotStarted {
+        &status
+    } else {
+        model::kind_title(step.kind)
+    }));
+    set_class(
+        &title,
+        "dimmed",
+        matches!(step.state, StepState::Pending | StepState::Skipped),
+    );
+    line.append(&title);
+    if let Some(text) = model::step_detail(step) {
+        line.append(
+            &gtk::Label::builder()
+                .label(&text)
+                .tooltip_text(&text)
+                .ellipsize(gtk::pango::EllipsizeMode::End)
+                .css_classes(["dimmed"])
+                .build(),
+        );
+    }
+    column.append(&line);
+    let progress = model::active_restore_progress(step);
+    if model::is_active_restore(step) && step.prompt.is_none() {
+        column.append(&installation_bar(progress.and_then(model::fraction)));
+    }
+    if let Some(erase) = &step.erase {
+        let failed = matches!(erase, EraseVerdict::Failed { .. });
+        if failed || step.state != StepState::Active {
+            let label = message(&model::erase_title(erase));
+            label.add_css_class(if failed { "error" } else { "dimmed" });
+            column.append(&label);
+        }
+    }
+    if let Some(text) = step
+        .prompt
+        .map(|p| p.instruction())
+        .or(step.error.as_deref())
+    {
+        column.append(&message(text));
+    } else if model::is_active_restore(step) {
+        let caption = progress
+            .map(|p| p.name.as_str())
+            .filter(|name| !name.is_empty());
+        let detail = ProgressDetail::new(caption, step.estimated_completion_at);
+        column.append(&detail.widget);
+        return (row, Some(detail));
+    }
+    (row, None)
+}
+
+pub fn operation_heading(op: &OperationSummary, value: Option<&str>) -> gtk::Box {
+    let line = gtk::Box::builder().spacing(6).hexpand(true).build();
+    let title = gtk::Label::builder()
+        .label(model::operation_title(op.kind))
+        .xalign(0.0)
+        .hexpand(true)
+        .build();
+    line.append(&title);
+    if let Some(text) = value {
+        let value = gtk::Label::builder()
+            .label(text)
+            .css_classes(["dimmed"])
+            .build();
+        line.append(&value);
+    }
+    line
+}
+
+fn preferences_row(content: &gtk::Box) -> gtk::Widget {
+    adw::PreferencesRow::builder()
+        .child(content)
+        .activatable(false)
+        .selectable(false)
+        .build()
+        .upcast()
 }
 
 pub fn property(title: &str) -> adw::ActionRow {
@@ -216,11 +239,12 @@ pub fn property(title: &str) -> adw::ActionRow {
 #[derive(Clone, PartialEq)]
 struct Status {
     attention: Option<Note>,
-    run: Option<OperationRun>,
+    installed: Option<String>,
+    operations: Vec<OperationSummary>,
+    finish: Option<DateTime<Utc>>,
     activity: Option<String>,
     mark: Mark,
     needs: Option<Prerequisite>,
-    waiting_for_image: bool,
 }
 
 pub struct Inspector {
@@ -229,13 +253,14 @@ pub struct Inspector {
     remaining: gtk::Label,
     /// When each selected restore in progress should finish, if known.
     finishes: RefCell<Vec<Option<DateTime<Utc>>>>,
+    header: gtk::Box,
     icon: gtk::Image,
     name: gtk::Label,
     model: gtk::Label,
     status: adw::PreferencesGroup,
     status_rows: RefCell<Vec<gtk::Widget>>,
-    steps: RefCell<Vec<StepRow>>,
     shown_status: RefCell<Option<Status>>,
+    progress: RefCell<Option<ProgressDetail>>,
     identity: adw::PreferencesGroup,
     state: adw::ActionRow,
     system: adw::ActionRow,
@@ -339,13 +364,14 @@ impl Inspector {
             summary,
             remaining,
             finishes: RefCell::default(),
+            header,
             icon,
             name,
             model,
             status,
             status_rows: RefCell::default(),
-            steps: RefCell::default(),
             shown_status: RefCell::default(),
+            progress: RefCell::default(),
             identity,
             state,
             system,
@@ -358,29 +384,32 @@ impl Inspector {
         }
     }
 
-    /// Shows one selected device, or how many ports are selected.
-    pub fn show(&self, selected: &[Device], selection: usize) {
-        let [device] = selected else {
-            self.summary.set_label(&match selection {
-                0 | 1 => "No Selection".to_owned(),
-                count => format!("{count} Ports Selected"),
-            });
-            *self.finishes.borrow_mut() = if selection > 1 {
-                model::restore_finishes(selected)
-            } else {
-                Vec::new()
-            };
-            self.tick();
-            self.widget.set_visible_child_name("empty");
-            self.shown_status.take();
-            return;
-        };
+    pub fn show(&self, selected: &[Device]) {
+        match selected {
+            [] => self.summary.set_label("No Selection"),
+            [device] if device.port.status == PortStatus::Empty => {
+                self.summary.set_label("No Device Connected");
+            }
+            [device] => return self.show_device(device),
+            _ => self
+                .summary
+                .set_label(&format!("{} Ports Selected", selected.len())),
+        }
+        self.shown_status.take();
+        self.progress.take();
+        *self.finishes.borrow_mut() = model::restore_finishes(selected);
+        self.tick();
+        self.widget.set_visible_child_name("empty");
+    }
+
+    fn show_device(&self, device: &Device) {
         self.widget.set_visible_child_name("device");
         self.icon
             .set_icon_name(Some(device.kind().unwrap_or(model::UNKNOWN_ICON)));
         let name = device.name();
-        self.name.set_label(&name);
-        self.name.set_tooltip_text(Some(&name));
+        self.header.set_visible(name.is_some());
+        self.name.set_label(name.unwrap_or_default());
+        self.name.set_tooltip_text(name);
         self.model
             .set_label(device.port.model.as_deref().unwrap_or_default());
         self.model.set_visible(device.port.model.is_some());
@@ -421,78 +450,81 @@ impl Inspector {
 
     fn show_status(&self, device: &Device) {
         let status = Status {
-            attention: device.attention(),
-            run: device.run().cloned(),
-            activity: device.activity(),
+            attention: device.note(),
+            installed: device.installed_system(),
+            operations: device.port.operations.clone(),
+            finish: match device.port.status {
+                PortStatus::Working { finish_at, .. } => finish_at,
+                _ => None,
+            },
+            activity: match device.port.status {
+                PortStatus::Restarting | PortStatus::EnteringDfu | PortStatus::DfuUnconfirmed => {
+                    device.activity()
+                }
+                _ if device.port.operations.is_empty() => device.activity(),
+                _ => None,
+            },
             mark: device.mark(),
             needs: device.needs.clone(),
-            waiting_for_image: device.port.awaiting.is_some(),
         };
         if self.shown_status.borrow().as_ref() == Some(&status) {
             return;
         }
+        self.progress.take();
         for row in self.status_rows.take() {
             self.status.remove(&row);
         }
-        self.steps.borrow_mut().clear();
         let mut rows: Vec<gtk::Widget> = Vec::new();
         if let Some(note) = &status.attention {
-            let row = adw::ActionRow::builder()
-                .title(&note.text)
-                .use_markup(false)
-                .title_lines(0)
-                .subtitle_lines(0)
-                .subtitle_selectable(true)
-                .build();
-            if let Some(detail) = &note.detail {
-                row.set_subtitle(detail);
-            }
-            set_class(&row, "alert-title", note.alert);
-            rows.push(row.upcast());
+            let row = row_content();
+            let icon =
+                gtk::Image::from_icon_name(if note.alert { WARNING_ICON } else { INFO_ICON });
+            icon.set_valign(gtk::Align::Start);
+            set_class(&icon, "error", note.alert);
+            row.append(&icon);
+            let label = message(note.detail.as_deref().unwrap_or(&note.text));
+            label.remove_css_class("caption");
+            row.append(&label);
+            rows.push(preferences_row(&row));
         }
-        if let Some(run) = &status.run {
-            if run.no_changes() {
-                rows.push(
-                    adw::ActionRow::builder()
-                        .title("No changes were needed.")
-                        .build()
-                        .upcast(),
-                );
+        for op in &status.operations {
+            let row = row_content();
+            let column = column();
+            if op.state == OperationState::Running && op.kind != JobKind::AdvanceSetup {
+                column.append(&operation_heading(op, Some(&op.status)));
+                if let Mark::Progress(fraction) = status.mark {
+                    column.append(&installation_bar(fraction));
+                }
+                let detail = ProgressDetail::new(op.detail.as_deref(), status.finish);
+                column.append(&detail.widget);
+                *self.progress.borrow_mut() = Some(detail);
+            } else {
+                prefix(&row, Mark::from(op.state).into(), &op.status);
+                let value = match op.state {
+                    OperationState::Complete if op.kind == JobKind::Restore => {
+                        status.installed.as_deref()
+                    }
+                    OperationState::Complete => None,
+                    OperationState::Intervention | OperationState::Failed
+                        if op.detail.is_some() =>
+                    {
+                        None
+                    }
+                    _ => Some(op.status.as_str()),
+                };
+                column.append(&operation_heading(op, value));
+                if let Some(text) = &op.detail {
+                    column.append(&message(text));
+                }
             }
-            let mut steps = self.steps.borrow_mut();
-            for step in &run.steps {
-                let view = StepRow::new();
-                view.show(step, status.waiting_for_image, false);
-                rows.push(
-                    adw::PreferencesRow::builder()
-                        .child(&view.widget)
-                        .activatable(false)
-                        .selectable(false)
-                        .build()
-                        .upcast(),
-                );
-                steps.push(view);
-            }
-        } else if let Some(activity) = &status.activity {
-            let line = gtk::Box::builder()
-                .spacing(8)
-                .margin_top(10)
-                .margin_bottom(10)
-                .margin_start(12)
-                .margin_end(12)
-                .build();
-            let mark = MarkView::new(16);
-            mark.show(status.mark.into(), Some(activity));
-            line.append(&mark.widget);
-            line.append(&gtk::Label::builder().label(activity).xalign(0.0).build());
-            rows.push(
-                adw::PreferencesRow::builder()
-                    .child(&line)
-                    .activatable(false)
-                    .selectable(false)
-                    .build()
-                    .upcast(),
-            );
+            row.append(&column);
+            rows.push(preferences_row(&row));
+        }
+        if let Some(activity) = &status.activity {
+            let row = row_content();
+            prefix(&row, status.mark.into(), activity);
+            row.append(&gtk::Label::new(Some(activity)));
+            rows.push(preferences_row(&row));
         }
         if let Some(needs) = &status.needs {
             let row = adw::ActionRow::builder()
@@ -523,12 +555,13 @@ impl Inspector {
         self.status.set_visible(!rows.is_empty());
         *self.status_rows.borrow_mut() = rows;
         *self.shown_status.borrow_mut() = Some(status);
+        self.tick();
     }
 
     pub fn tick(&self) {
         let now = model::now();
-        for step in self.steps.borrow().iter() {
-            step.tick(now);
+        if let Some(progress) = self.progress.borrow().as_ref() {
+            progress.tick(now);
         }
         let minutes = model::minutes_remaining(self.finishes.borrow().iter().copied(), now);
         self.remaining

@@ -2,8 +2,6 @@ import SwiftUI
 
 struct OperationStepRow: View {
     let step: AgentState.OperationStep
-    let waitingForImage: Bool
-    var showEraseResult = false
 
     var body: some View {
         let progress = step.activeRestoreProgress
@@ -15,7 +13,7 @@ struct OperationStepRow: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(step.state == .notStarted ? step.problem ?? step.kind.title : step.kind.title)
+                    Text(step.state == .notStarted ? "\(step.kind.title) Didn't Start" : step.kind.title)
                         .foregroundStyle(step.state == .pending || step.state == .skipped ? .secondary : .primary)
                         .layoutPriority(1)
                     if let detail = step.detail {
@@ -26,14 +24,10 @@ struct OperationStepRow: View {
                     }
                 }
                 .lineLimit(1)
-                if let progress {
-                    ProgressView(value: Double(progress.percent), total: 100)
-                        .progressViewStyle(.linear)
-                        .controlSize(.mini)
-                        .tint(.accentColor)
-                        .accessibilityHidden(true)
+                if step.isActiveRestore {
+                    InstallationProgress(fraction: progress?.fraction)
                 }
-                if let erase = step.erase, erase.status == .failed || (showEraseResult && step.state != .active) {
+                if let erase = step.erase, erase.status == .failed || step.state != .active {
                     Text(erase.title)
                         .font(.callout)
                         .foregroundStyle(erase.status == .failed ? Color.red : .secondary)
@@ -41,7 +35,7 @@ struct OperationStepRow: View {
                 }
                 if let message = step.prompt?.instruction ?? step.error {
                     Text(message).font(.callout).textSelection(.enabled)
-                } else if !waitingForImage, caption != nil || finish != nil {
+                } else if caption != nil || finish != nil {
                     ProgressDetail(caption: caption, finish: finish)
                 }
             }
@@ -52,6 +46,8 @@ struct OperationStepRow: View {
 
     @ViewBuilder private var mark: some View {
         switch step.state {
+        case .pending where step.prompt != nil, .active where step.prompt != nil, .onDevice:
+            ProgressMark(mark: .intervention, activity: nil)
         case .pending:
             Image(systemName: "circle").foregroundStyle(.tertiary)
         case .active where step.isActiveRestore:
@@ -59,23 +55,32 @@ struct OperationStepRow: View {
         case .active:
             ProgressView().controlSize(.small)
         case .complete:
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+            ProgressMark(mark: .complete, activity: nil)
         case .notStarted:
             Image(systemName: "exclamationmark.circle").foregroundStyle(.red)
         case .failed:
-            Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
+            ProgressMark(mark: .failed, activity: nil)
         case .unconfirmed:
-            Image(systemName: "questionmark.circle.fill").foregroundStyle(.purple)
-        case .onDevice:
-            Image(systemName: "hand.tap.fill").foregroundStyle(.secondary)
+            ProgressMark(mark: .unconfirmed, activity: nil)
         case .skipped:
             Image(systemName: "minus.circle").foregroundStyle(.secondary)
         }
     }
 }
 
+struct InstallationProgress: View {
+    let fraction: Double?
+
+    var body: some View {
+        ProgressView(value: fraction)
+            .progressViewStyle(.linear)
+            .controlSize(.small)
+            .accessibilityHidden(true)
+    }
+}
+
 /// Keep the time estimate visible when the phase name is too long.
-private struct ProgressDetail: View {
+struct ProgressDetail: View {
     let caption: String?
     let finish: Date?
 
@@ -117,10 +122,10 @@ private extension AgentState.StepState {
     var title: String {
         switch self {
         case .pending: "Pending"
-        case .active: "In Progress"
+        case .active: "In progress"
         case .complete: "Complete"
-        case .onDevice: "Continue on Device"
-        case .notStarted: "Did Not Start"
+        case .onDevice: "Incomplete"
+        case .notStarted: "Didn't start"
         case .failed: "Failed"
         case .unconfirmed: "Unconfirmed"
         case .skipped: "Skipped"

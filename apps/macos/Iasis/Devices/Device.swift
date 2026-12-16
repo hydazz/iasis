@@ -10,6 +10,7 @@ struct Device: Identifiable, Equatable {
     let serial: String
     let session: UInt32?
     let port: AgentState.Port
+    let job: AgentState.RecordedJob?
     let sharing: AgentState.Sharing.Port?
     var needs: AgentState.Prerequisite?
 
@@ -21,20 +22,16 @@ struct Device: Identifiable, Equatable {
         sharing?.active == true
     }
 
-    var run: AgentState.OperationRun? {
-        port.run
-    }
-
     /// During a restart the agent retains the identity while the port is unoccupied.
     var isPresent: Bool {
         port.enabled && (port.occupied || port.device != nil)
     }
 
-    var name: String {
+    var name: String? {
         switch port.status {
         case .off: "Off"
         case .identifying: "Identifying…"
-        default: port.device ?? (port.occupied ? "Unknown Device" : "Empty")
+        default: port.device ?? (port.occupied ? "Unknown Device" : nil)
         }
     }
 
@@ -73,75 +70,47 @@ struct Device: Identifiable, Equatable {
         port.ecid.flatMap { UInt64($0, radix: 16) }.map { "0x" + String($0, radix: 16, uppercase: true) }
     }
 
-    /// The wheel carries progress. A wait replaces it with the reason beside the name.
     var note: Note? {
-        switch port.status {
-        case .working:
-            run?.steps.lazy.compactMap(\.prompt).first.map { Note($0.title, detail: $0.instruction) }
-        case .waitingForImage, .restarting, .enteringDfu:
-            nil
-        case .finished:
-            attention.map { Note($0.summary) }
-        case .dfu, .recovery, .idle:
-            // A booted device needs nothing, so it says nothing.
-            port.mode == .booted ? nil : state.map { Note($0) }
-        default:
-            attention
-        }
+        if let fault = port.fault { return Note(fault, alert: true) }
+        return port.hint.map { Note($0.title, detail: $0.detail) }
     }
 
-    /// What the port is doing or needs. The inspector lists the Apple mode with the identity.
-    var attention: Note? {
+    private var operation: AgentState.OperationSummary? {
         switch port.status {
-        case .off:
-            port.fault.map { Note($0, alert: true) }
-        case .empty, .identifying, .working, .dfu, .recovery, .idle:
-            nil
-        case .fault:
-            Note(port.fault ?? "Fault", alert: true)
-        case .waitingForImage:
-            Note("Waiting for Image")
-        case .restarting:
-            Note("Restarting")
-        case .enteringDfu:
-            Note("Entering DFU")
-        case .dfuUnconfirmed:
-            Note("DFU Unconfirmed")
-        case .continueOnDevice:
-            Note(run?.installed == true ? "Restored · Continue on Device" : "Continue on Device", detail: run?.steps.first { $0.state == .onDevice }?.error)
-        case let .finished(kind, outcome):
-            run.map { kind.result(outcome, run: $0) }
-        case .waitingForPower:
-            Note("Waiting for Power")
-        case .notDfuPort:
-            Note("Not the DFU Port", detail: "Move the cable to the Mac's DFU port.")
-        case .waitingForUsb, .waitingForDevice:
-            Note(
-                port.status == .waitingForUsb ? "Waiting for USB" : "Waiting for Device",
-                detail: "Turn on or unlock the device so it can be identified."
-            )
+        case let .working(kind, _, _), let .finished(kind):
+            port.operations.first { $0.kind == kind }
+        default: nil
         }
     }
 
     var mark: Mark {
         switch port.status {
-        case let .working(_, percent, _): note == nil ? .progress(percent.map { Double($0) / 100 }) : .none
         case .waitingForImage, .restarting, .enteringDfu: .progress(nil)
-        case .finished(_, .failed): .failed
-        case .finished(_, .unconfirmed): .unconfirmed
+        case .dfuUnconfirmed: .unconfirmed
+        case let .working(_, percent, _):
+            operation?.state == .intervention ? .intervention :
+                .progress(percent.flatMap { $0 > 0 ? Double($0) / 100 : nil })
+        case .finished: operation?.mark ?? .none
         default: .none
         }
     }
 
-    /// What the mark stands for: the step under way, or a result to look at.
     var activity: String? {
         switch port.status {
-        case let .working(step, percent, _):
-            note == nil ? step.working(percent: percent) : nil
-        case .waitingForImage, .restarting, .enteringDfu:
-            attention?.text
-        default:
-            mark == .none ? nil : note?.text
+        case .waitingForImage: "Waiting for Image"
+        case .restarting: "Restarting"
+        case .enteringDfu: "Entering DFU"
+        case .dfuUnconfirmed: "DFU Unconfirmed"
+        case let .working(kind, percent, _):
+            if let operation, operation.state == .intervention {
+                operation.detail ?? operation.status
+            } else if kind == .advanceSetup {
+                "Advancing Setup"
+            } else {
+                (kind == .restore ? AgentState.StepKind.restore : .revive).working(percent: percent)
+            }
+        case .finished: operation?.headline
+        default: nil
         }
     }
 
@@ -155,10 +124,6 @@ struct Note: Equatable {
     let detail: String?
     let alert: Bool
 
-    var summary: String {
-        detail.map { "\(text) · \($0)" } ?? text
-    }
-
     init(_ text: String, detail: String? = nil, alert: Bool = false) {
         self.text = text
         self.detail = detail
@@ -169,24 +134,31 @@ struct Note: Equatable {
 enum Mark: Equatable {
     case none
     case progress(Double?)
-    case failed
-    case unconfirmed
+    case complete, intervention, failed, unconfirmed
+}
+
+extension AgentState.OperationSummary {
+    var headline: String {
+        "\(kind.title) \(status.lowercased())"
+    }
+
+    var mark: Mark {
+        switch state {
+        case .running: .progress(nil)
+        case .complete: .complete
+        case .intervention: .intervention
+        case .failed: .failed
+        case .unconfirmed: .unconfirmed
+        }
+    }
 }
 
 extension AgentState.JobKind {
-    /// A finished job's result, with what it left undone or couldn't confirm.
-    func result(_ outcome: AgentState.Outcome, run: AgentState.OperationRun) -> Note {
-        let (done, title) = switch self {
-        case .restore: ("Restored", "Restore")
-        case .revive: ("Revived", "Revive")
-        case .advanceSetup: ("Setup Incomplete", "Setup")
-        }
-        return switch outcome {
-        case .succeeded: Note(self == .advanceSetup ? "Setup Steps Complete" : "\(title) Complete")
-        case .partial: Note(done, detail: run.followUp)
-        case .failed where run.steps.first?.state == .notStarted: Note("\(title) Did Not Start")
-        case .failed: Note(run.steps.first?.erase?.status == .failed ? "Erase Failed" : "\(title) Failed")
-        case .unconfirmed: Note("\(title) Unconfirmed")
+    var title: String {
+        switch self {
+        case .restore: "Restore"
+        case .revive: "Revive"
+        case .advanceSetup: "Advance Setup"
         }
     }
 }
@@ -227,6 +199,7 @@ extension AgentState {
                     serial: hub.serial,
                     session: hub.session,
                     port: port,
+                    job: port.job.flatMap { id in jobs.last { $0.id == id } },
                     sharing: portSharing,
                     needs: needs
                 )

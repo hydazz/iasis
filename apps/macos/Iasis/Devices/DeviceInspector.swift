@@ -5,8 +5,10 @@ struct DeviceInspector: View {
 
     var body: some View {
         Form {
-            Section {} header: {
-                DeviceHeader(device: device)
+            if let name = device.name {
+                Section {} header: {
+                    DeviceHeader(device: device, name: name)
+                }
             }
             // A section with no rows still takes its spacing.
             if hasStatus {
@@ -22,38 +24,34 @@ struct DeviceInspector: View {
     }
 
     private var hasStatus: Bool {
-        device.attention != nil || device.run != nil || device.activity != nil || device.needs != nil
+        device.note != nil || !device.port.operations.isEmpty || device.activity != nil || device.needs != nil
     }
 
     @ViewBuilder private var status: some View {
-        if let note = device.attention {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(note.text)
-                    .foregroundStyle(note.alert ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
-                if let detail = note.detail {
-                    Text(detail).font(.callout).foregroundStyle(.secondary)
-                }
-            }
+        if let note = device.note {
+            Label(note.detail ?? note.text, systemImage: note.alert ? "exclamationmark.triangle" : "info.circle")
         }
-        if case .finished(_, .succeeded) = device.port.status, device.run?.noChanges == true {
-            Text("No changes were needed.").foregroundStyle(.secondary)
+        ForEach(device.port.operations, id: \.kind) { operation in
+            OperationRow(operation: operation, device: device)
         }
-        if let steps = device.run?.steps {
-            ForEach(steps, id: \.kind) { step in
-                OperationStepRow(step: step, waitingForImage: device.port.awaiting != nil)
-            }
-        } else if let activity = device.activity {
+        if let activity = separateActivity {
             HStack {
-                ProgressMark(mark: device.mark, activity: activity)
+                ProgressMark(mark: device.mark, activity: nil)
                 Text(activity)
             }
-            .accessibilityElement(children: .combine)
         }
         if let needs = device.needs {
             Label(needs.reason, systemImage: "exclamationmark.triangle")
             if let url = needs.url.flatMap(URL.init(string:)) {
                 Link("Get \(needs.name)", destination: url)
             }
+        }
+    }
+
+    private var separateActivity: String? {
+        switch device.port.status {
+        case .restarting, .enteringDfu, .dfuUnconfirmed: device.activity
+        default: device.port.operations.isEmpty ? device.activity : nil
         }
     }
 
@@ -93,8 +91,57 @@ struct DeviceInspector: View {
     }
 }
 
+private struct OperationRow: View {
+    let operation: AgentState.OperationSummary
+    let device: Device
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            if operation.state == .running, operation.kind != .advanceSetup {
+                VStack(alignment: .leading, spacing: 4) {
+                    LabeledContent(operation.kind.title, value: operation.status)
+                    if case let .progress(fraction) = device.mark {
+                        InstallationProgress(fraction: fraction)
+                    }
+                    if case let .working(_, _, finish) = device.port.status, operation.detail != nil || finish != nil {
+                        ProgressDetail(caption: operation.detail, finish: finish)
+                    }
+                }
+            } else {
+                ProgressMark(mark: operation.mark, activity: nil)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    if let value {
+                        LabeledContent(operation.kind.title, value: value)
+                    } else {
+                        Text(operation.kind.title)
+                    }
+                    if let detail = operation.detail {
+                        Text(detail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(operation.status)
+    }
+
+    private var value: String? {
+        switch operation.state {
+        case .complete:
+            guard operation.kind == .restore, let system = device.job?.installedSystem else { return nil }
+            return "\(system.os) \(system.version)"
+        case .unconfirmed, .running:
+            return operation.status
+        case .failed, .intervention:
+            return operation.detail == nil ? operation.status : nil
+        }
+    }
+}
+
 private struct DeviceHeader: View {
     let device: Device
+    let name: String
 
     var body: some View {
         HStack(spacing: 10) {
@@ -104,7 +151,7 @@ private struct DeviceHeader: View {
                 .frame(width: 36, height: 36)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
-                Text(device.name)
+                Text(name)
                     .font(.headline)
                     .foregroundStyle(.primary)
                 if let model = device.port.model {
@@ -114,7 +161,7 @@ private struct DeviceHeader: View {
             }
             .lineLimit(1)
         }
-        .help(device.name)
+        .help(name)
         .textCase(nil)
         .frame(maxWidth: .infinity, alignment: .leading)
     }

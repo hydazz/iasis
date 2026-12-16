@@ -439,13 +439,20 @@ impl App {
     }
 
     pub fn open_activity(self: &Rc<Self>) {
-        if let Some(activity) = self.activity.borrow().upgrade() {
-            activity.window.present();
-            return;
-        }
-        let activity = Activity::new(Rc::downgrade(self));
-        *self.activity.borrow_mut() = Rc::downgrade(&activity);
+        self.show_activity(None);
+    }
+
+    pub fn show_activity(self: &Rc<Self>, job: Option<u64>) {
+        let existing = self.activity.borrow().upgrade();
+        let activity = existing.unwrap_or_else(|| {
+            let activity = Activity::new(Rc::downgrade(self));
+            *self.activity.borrow_mut() = Rc::downgrade(&activity);
+            activity
+        });
         activity.window.present();
+        if let Some(id) = job {
+            activity.reveal(id);
+        }
     }
 
     pub fn open_lights(&self) {
@@ -473,6 +480,7 @@ impl App {
     fn command(self: &Rc<Self>, command: Command) {
         match command {
             Command::Open => self.window.present(),
+            Command::Activity => self.open_activity(),
             Command::Device(attachment, command) => {
                 let live = self.state().as_ref().and_then(|state| {
                     model::devices(state)

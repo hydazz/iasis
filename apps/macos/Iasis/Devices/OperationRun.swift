@@ -1,33 +1,29 @@
 import Foundation
 
-extension AgentState.PairingPrompt {
-    var title: String {
-        switch self {
-        case .trust: "Waiting for Trust"
-        case .unlock: "Waiting for Unlock"
-        }
+extension AgentState.RecordedJob {
+    var installedSystem: AgentState.SystemVersion? {
+        guard let step = run.steps.first, step.kind == .restore, step.state == .complete else { return nil }
+        return step.system
     }
 
+    func mark(for operation: AgentState.OperationSummary) -> Mark {
+        guard operation.state == .running, operation.kind != .advanceSetup else { return operation.mark }
+        return .progress(run.steps.first?.activeRestoreProgress?.fraction)
+    }
+}
+
+extension AgentState.Progress {
+    var fraction: Double? {
+        percent > 0 ? Double(percent) / 100 : nil
+    }
+}
+
+extension AgentState.PairingPrompt {
     var instruction: String {
         switch self {
         case .trust: "Tap Trust on the device."
         case .unlock: "Unlock the device."
         }
-    }
-}
-
-extension AgentState.OperationRun {
-    var installed: Bool {
-        steps.first?.kind == .restore && steps.first?.state == .complete
-    }
-
-    var noChanges: Bool {
-        steps.contains { $0.kind == .setRegion } && steps.allSatisfy { $0.kind == .checkSetup || $0.state == .skipped }
-    }
-
-    /// The step a partial run left undone.
-    var followUp: String? {
-        steps.lazy.compactMap(\.problem).first
     }
 }
 
@@ -43,23 +39,12 @@ extension AgentState.OperationStep {
         return nil
     }
 
-    /// A step that stopped short.
-    var problem: String? {
-        switch state {
-        case .onDevice: "Continue on Device"
-        case .notStarted: "\(kind.subject) Did Not Start"
-        case .failed: "\(kind.subject) Failed"
-        case .unconfirmed: "\(kind.subject) Unconfirmed"
-        case .pending, .active, .complete, .skipped: nil
-        }
-    }
-
     var activeRestoreProgress: AgentState.Progress? {
         isActiveRestore ? progress : nil
     }
 
     var isActiveRestore: Bool {
-        state == .active && (kind == .restore || kind == .revive)
+        state == .active && prompt == nil && (kind == .restore || kind == .revive)
     }
 }
 
@@ -135,18 +120,9 @@ extension AgentState.StepKind {
         }
     }
 
-    var subject: String {
-        switch self {
-        case .checkSetup: "Setup"
-        case .setRegion: "Region"
-        case .activate: "Activation"
-        case .requestEnrollment: "Enrollment Request"
-        default: title
-        }
-    }
-
     /// A step under way, such as `Restoring 43%`.
     func working(percent: Int?) -> String {
+        if percent == 0 { return activeTitle }
         if let percent { return "\(activeTitle) \(percent)%" }
         return self == .restore || self == .revive ? "Preparing \(title)" : activeTitle
     }

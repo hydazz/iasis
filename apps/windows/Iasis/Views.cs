@@ -50,91 +50,6 @@ internal static class Make
     public static bool Animates => new Windows.UI.ViewManagement.UISettings().AnimationsEnabled;
 }
 
-/// The port number in a circle tinted by the port light's hue, outlined when the light is off.
-public sealed partial class PortBadge : UserControl
-{
-    public static readonly DependencyProperty NumberProperty =
-        DependencyProperty.Register(nameof(Number), typeof(int), typeof(PortBadge), new PropertyMetadata(0, Changed));
-
-    public static readonly DependencyProperty HueProperty =
-        DependencyProperty.Register(nameof(Hue), typeof(Hue), typeof(PortBadge), new PropertyMetadata(Hue.Off, Changed));
-
-    public static readonly DependencyProperty PulseProperty =
-        DependencyProperty.Register(nameof(Pulse), typeof(bool), typeof(PortBadge), new PropertyMetadata(false, Changed));
-
-    private readonly Ellipse circle = new();
-    private readonly TextBlock number = new()
-    {
-        HorizontalAlignment = HorizontalAlignment.Center,
-        VerticalAlignment = VerticalAlignment.Center,
-        FontSize = 11,
-        FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-    };
-    private readonly Storyboard pulse;
-
-    public PortBadge()
-    {
-        Width = 20;
-        Height = 20;
-        pulse = Make.Pulse(circle, 0.35, TimeSpan.FromSeconds(0.9));
-        Content = new Grid { Children = { circle, number } };
-        Apply();
-        Unloaded += (_, _) => pulse.Stop();
-        Loaded += (_, _) => Apply();
-    }
-
-    public int Number
-    {
-        get => (int)GetValue(NumberProperty);
-        set => SetValue(NumberProperty, value);
-    }
-
-    public Hue Hue
-    {
-        get => (Hue)GetValue(HueProperty);
-        set => SetValue(HueProperty, value);
-    }
-
-    public bool Pulse
-    {
-        get => (bool)GetValue(PulseProperty);
-        set => SetValue(PulseProperty, value);
-    }
-
-    private static void Changed(DependencyObject owner, DependencyPropertyChangedEventArgs args) => ((PortBadge)owner).Apply();
-
-    private void Apply()
-    {
-        number.Text = Number.ToString(System.Globalization.CultureInfo.CurrentCulture);
-        if (Hue == Hue.Off)
-        {
-            circle.Fill = null;
-            circle.Style = Theme.Style("BadgeOff");
-            number.Style = Theme.Style("BadgeOffNumber");
-        }
-        else
-        {
-            circle.Style = null;
-            circle.Stroke = null;
-            circle.Fill = Theme.Hue(Hue);
-            number.Style = null;
-            number.Foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
-        }
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(this, $"Port {Number}");
-        if (Pulse && Hue != Hue.Off && Make.Animates)
-        {
-            if (pulse.GetCurrentState() != ClockState.Active)
-            {
-                pulse.Begin();
-            }
-        }
-        else
-        {
-            pulse.Stop();
-        }
-    }
-}
-
 /// A device kind's icon: a Segoe Fluent glyph, or the app's own mark for another hub.
 public sealed partial class KindIcon : UserControl
 {
@@ -200,14 +115,16 @@ public sealed partial class MarkView : UserControl
         DependencyProperty.Register(nameof(Activity), typeof(string), typeof(MarkView), new PropertyMetadata("", Changed));
 
     private readonly ProgressRing ring = new() { Width = 16, Height = 16, MinWidth = 16, MinHeight = 16, Maximum = 100 };
+    private readonly FontIcon complete = Make.Icon(Glyphs.Complete, 16, "IconSuccess");
+    private readonly FontIcon intervention = Make.Icon(Glyphs.Exclamation, 16, "IconCaution");
     private readonly FontIcon failed = Make.Icon(Glyphs.Failed, 16, "IconCritical");
-    private readonly Grid unconfirmed = Unconfirmed(16);
+    private readonly FontIcon unconfirmed = Make.Icon(Glyphs.Unknown, 16, "IconCaution");
 
     public MarkView()
     {
         Width = 18;
         Height = 18;
-        Content = new Grid { Children = { ring, failed, unconfirmed } };
+        Content = new Grid { Children = { ring, complete, intervention, failed, unconfirmed } };
         Apply();
     }
 
@@ -223,16 +140,6 @@ public sealed partial class MarkView : UserControl
         set => SetValue(ActivityProperty, value);
     }
 
-    /// A purple circle holding a question mark.
-    public static Grid Unconfirmed(double size) => new()
-    {
-        Children =
-        {
-            new FontIcon { Glyph = Glyphs.CircleFill, FontSize = size, Foreground = Theme.Hue(Hue.Purple) },
-            new FontIcon { Glyph = Glyphs.Question, FontSize = size, Foreground = new SolidColorBrush(Microsoft.UI.Colors.White) },
-        },
-    };
-
     private static void Changed(DependencyObject owner, DependencyPropertyChangedEventArgs args) => ((MarkView)owner).Apply();
 
     private void Apply()
@@ -243,6 +150,8 @@ public sealed partial class MarkView : UserControl
         ring.IsActive = progress;
         ring.IsIndeterminate = mark.Fraction is null;
         ring.Value = (mark.Fraction ?? 0) * 100;
+        Make.Collapse(complete, mark.Kind != MarkKind.Complete);
+        Make.Collapse(intervention, mark.Kind != MarkKind.Intervention);
         Make.Collapse(failed, mark.Kind != MarkKind.Failed);
         Make.Collapse(unconfirmed, mark.Kind != MarkKind.Unconfirmed);
         ToolTipService.SetToolTip(this, string.IsNullOrEmpty(Activity) ? null : Activity);
@@ -286,20 +195,93 @@ public sealed partial class FactRow : Grid
     }
 }
 
-/// One step of an operation, as the inspector and the Activity window show it.
+/// A single operation in Activity or the inspector.
+public sealed partial class OperationLine : Grid
+{
+    private readonly MarkView mark = new() { Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock title = Make.Text();
+    private readonly TextBlock value = Make.Text("", "Secondary");
+
+    public OperationLine()
+    {
+        ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        ColumnDefinitions.Add(new ColumnDefinition());
+        SetColumn(title, 1);
+        SetColumn(value, 2);
+        value.Margin = new Thickness(8, 0, 0, 0);
+        value.TextAlignment = TextAlignment.Right;
+        Children.Add(mark);
+        Children.Add(title);
+        Children.Add(value);
+    }
+
+    protected override Windows.Foundation.Size ArrangeOverride(Windows.Foundation.Size finalSize)
+    {
+        var size = base.ArrangeOverride(finalSize);
+        // Keep measuring the status on resize, showing just the symbol until the words fit.
+        value.Opacity = value.IsTextTrimmed && mark.Visibility == Visibility.Visible ? 0 : 1;
+        return size;
+    }
+
+    public void Show(OperationSummary op, Mark symbol, string? text)
+    {
+        mark.Mark = symbol;
+        Make.Collapse(mark, symbol.Kind == MarkKind.None);
+        title.Text = op.Kind.Title();
+        value.Text = text ?? "";
+        Make.Collapse(value, text is null);
+        ToolTipService.SetToolTip(this, op.Detail ?? op.Status);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(this, $"{title.Text}, {op.Status}");
+    }
+}
+
+/// A restore or revive, with room for the estimate even when the phase name is long.
+public sealed partial class InstallationProgress : StackPanel
+{
+    private readonly ProgressBar bar = new() { Maximum = 1, Margin = new Thickness(0, 4, 0, 2) };
+    private readonly KeepLast progress = new();
+    private readonly TextBlock caption = Make.Text("", "CaptionSecondary");
+    private readonly TextBlock time = Make.Text("", "CaptionSecondary");
+    private TimeEstimate? estimate;
+
+    public InstallationProgress()
+    {
+        Spacing = 2;
+        progress.Children.Add(caption);
+        progress.Children.Add(time);
+        Children.Add(bar);
+        Children.Add(progress);
+    }
+
+    public void Show(double? fraction, string? phase, DateTimeOffset? finish)
+    {
+        bar.IsIndeterminate = fraction is null;
+        bar.Value = fraction ?? 0;
+        estimate = finish is { } end ? new TimeEstimate(end) : null;
+        caption.Text = phase ?? "";
+        ToolTipService.SetToolTip(caption, phase);
+        Tick(DateTimeOffset.Now);
+    }
+
+    public void Tick(DateTimeOffset now)
+    {
+        var about = estimate?.About(now);
+        time.Text = about is null ? "" : caption.Text.Length == 0 ? about : $" — {about}";
+        Make.Collapse(progress, caption.Text.Length == 0 && about is null);
+    }
+}
+
+/// One step of the selected job in Activity.
 public sealed partial class StepRow : Grid
 {
     private readonly Grid mark = new() { Width = 16, Margin = new Thickness(0, 2, 0, 0), VerticalAlignment = VerticalAlignment.Top };
     private readonly TextBlock title = Make.Text();
     private readonly TextBlock detail = Make.Text("", "CaptionSecondary");
-    private readonly ProgressBar bar = new() { Maximum = 100, Margin = new Thickness(0, 4, 0, 2) };
+    private readonly InstallationProgress progress = new();
     private readonly TextBlock erase = Make.Text("", "CaptionSecondary", wrap: true);
     private readonly TextBlock error = new() { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Style = Theme.Style("CaptionTextBlockStyle") };
-    private readonly KeepLast progress = new();
-    private readonly TextBlock caption = Make.Text("", "CaptionSecondary");
-    private readonly TextBlock time = Make.Text("", "CaptionSecondary");
     private OperationStep step = new();
-    private bool waitingForImage;
     private (StepState, bool)? shownMark;
 
     public StepRow()
@@ -315,28 +297,29 @@ public sealed partial class StepRow : Grid
         SetColumn(detail, 1);
         heading.Children.Add(title);
         heading.Children.Add(detail);
-        progress.Children.Add(caption);
-        progress.Children.Add(time);
-        var lines = new StackPanel { Spacing = 2, Children = { heading, bar, erase, error, progress } };
+        var lines = new StackPanel { Spacing = 2, Children = { heading, progress, erase, error } };
         SetColumn(lines, 1);
         Children.Add(lines);
     }
 
     public StepKind Kind => step.Kind;
 
-    public void Show(OperationStep step, bool waitingForImage, bool showEraseResult)
+    public void Show(OperationStep step)
     {
         this.step = step;
-        this.waitingForImage = waitingForImage;
         title.Text = step.State == StepState.NotStarted ? step.StateTitle() : step.Kind.Title();
         title.Style = step.State is StepState.Pending or StepState.Skipped ? Theme.Style("Secondary") : null;
         var stepDetail = step.Detail();
         detail.Text = stepDetail ?? "";
         ToolTipService.SetToolTip(detail, stepDetail);
-        var restoring = step.ActiveRestoreProgress();
-        Make.Collapse(bar, restoring is null);
-        bar.Value = restoring?.Percent ?? 0;
-        var showErase = step.Erase is { } verdict && (verdict.Status == EraseStatus.Failed || (showEraseResult && step.State != StepState.Active));
+        var installing = step.IsActiveRestore() && step.Prompt is null;
+        Make.Collapse(progress, !installing);
+        if (installing)
+        {
+            var restore = step.Progress;
+            progress.Show(restore is { Percent: > 0 } ? restore.Percent / 100.0 : null, restore?.Name, step.EstimatedCompletionAt);
+        }
+        var showErase = step.Erase is { } verdict && (verdict.Status == EraseStatus.Failed || step.State != StepState.Active);
         Make.Collapse(erase, !showErase);
         erase.Text = step.Erase?.Title() ?? "";
         erase.Style = Theme.Style(step.Erase?.Status == EraseStatus.Failed ? "CaptionCritical" : "CaptionSecondary");
@@ -345,31 +328,14 @@ public sealed partial class StepRow : Grid
         Make.Collapse(error, message is null);
         error.Text = message ?? "";
         ShowMark();
-        Tick(DateTimeOffset.Now);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(this, $"{title.Text}, {step.State.Title()}");
     }
 
-    /// Refreshes the time left.
-    public void Tick(DateTimeOffset now)
-    {
-        var restoring = step.ActiveRestoreProgress();
-        var text = restoring is { Name.Length: > 0 } ? restoring.Name : null;
-        var finish = step.IsActiveRestore() ? step.EstimatedCompletionAt : null;
-        var minutes = finish is { } end ? new TimeEstimate(end).MinutesRemaining(now) : null;
-        var shown = step.Error is null && !waitingForImage && (text is not null || minutes is not null);
-        Make.Collapse(progress, !shown);
-        caption.Text = text ?? "";
-        time.Text = minutes switch
-        {
-            null => "",
-            0 => (text is null ? "" : " — ") + "Less than a minute",
-            _ => (text is null ? "" : " — ") + $"About {minutes} min",
-        };
-    }
+    public void Tick(DateTimeOffset now) => progress.Tick(now);
 
     private void ShowMark()
     {
-        var key = (step.State, step.IsActiveRestore());
+        var key = (step.State, step.Prompt is not null);
         if (shownMark == key)
         {
             return;
@@ -378,14 +344,15 @@ public sealed partial class StepRow : Grid
         mark.Children.Clear();
         mark.Children.Add(step.State switch
         {
+            StepState.Pending or StepState.Active when step.Prompt is not null => Make.Icon(Glyphs.Exclamation, 14, "IconCaution"),
             StepState.Pending => Make.Icon(Glyphs.Pending, 14, "IconTertiary"),
             StepState.Active when step.IsActiveRestore() => Make.Icon(Glyphs.Step(step.Kind), 14, null),
             StepState.Active => new ProgressRing { IsActive = true, Width = 14, Height = 14, MinWidth = 14, MinHeight = 14 },
             StepState.Complete => Make.Icon(Glyphs.Complete, 14, "IconSuccess"),
-            StepState.NotStarted => Make.Icon(Glyphs.Error, 14, "IconCritical"),
+            StepState.NotStarted => Make.Icon(Glyphs.Exclamation, 14, "IconCritical"),
             StepState.Failed => Make.Icon(Glyphs.Failed, 14, "IconCritical"),
-            StepState.Unconfirmed => MarkView.Unconfirmed(14),
-            StepState.OnDevice => Make.Icon(Glyphs.OnDevice, 14),
+            StepState.Unconfirmed => Make.Icon(Glyphs.Unknown, 14, "IconCaution"),
+            StepState.OnDevice => Make.Icon(Glyphs.Exclamation, 14, "IconCaution"),
             _ => Make.Icon(Glyphs.Skipped, 14),
         });
     }
@@ -399,7 +366,7 @@ public sealed partial class StepList : StackPanel
         Spacing = 12;
     }
 
-    public void Show(IReadOnlyList<OperationStep> steps, bool waitingForImage, bool showEraseResult = false)
+    public void Show(IReadOnlyList<OperationStep> steps)
     {
         var rows = Children.OfType<StepRow>().ToList();
         if (rows.Count != steps.Count || rows.Where((row, index) => row.Kind != steps[index].Kind).Any())
@@ -413,7 +380,7 @@ public sealed partial class StepList : StackPanel
         }
         for (var index = 0; index < steps.Count; index++)
         {
-            rows[index].Show(steps[index], waitingForImage, showEraseResult);
+            rows[index].Show(steps[index]);
         }
     }
 

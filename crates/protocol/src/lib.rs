@@ -632,6 +632,16 @@ pub enum StepKind {
 }
 
 impl StepKind {
+    pub fn operation(self) -> JobKind {
+        match self {
+            Self::Restore => JobKind::Restore,
+            Self::Revive => JobKind::Revive,
+            Self::CheckSetup | Self::SetRegion | Self::Activate | Self::RequestEnrollment => {
+                JobKind::AdvanceSetup
+            }
+        }
+    }
+
     /// The steps of Advance Setup. Enrollment is optional.
     pub const SETUP: [Self; 3] = [Self::SetRegion, Self::Activate, Self::RequestEnrollment];
 }

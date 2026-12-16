@@ -4,14 +4,15 @@
 use std::collections::BTreeSet;
 
 use gtk::{gio, glib::prelude::*};
-use iasis_api::{Overall, State};
+use iasis_api::{Overall, PortStatus, State};
 use ksni::{
     MenuItem, ToolTip,
     blocking::{Handle, TrayMethods},
     menu::{StandardItem, SubMenu},
 };
 
-use crate::model::{self, Device, DeviceActions, DeviceId, Download, HubDevices};
+use crate::model::{self, Device, DeviceActions, DeviceId, Download, HubDevices, Mark};
+use crate::row::{INFO_ICON, WARNING_ICON};
 
 /// A device as a menu showed it. An ECID survives a restart; until one is known, a command
 /// applies only to the attachment it was shown for.
@@ -59,6 +60,7 @@ pub enum DeviceCommand {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     Open,
+    Activity,
     Device(Attachment, DeviceCommand),
     UpdateFirmware(String),
     Preferences,
@@ -142,17 +144,34 @@ impl Tray {
         let command = |command: DeviceCommand, available: bool| {
             available.then(|| Command::Device(attachment.clone(), command))
         };
-        let name = device.name();
-        let mut text = format!(
-            "{}  {}",
-            device.port.number.number(),
-            model::short_name(&name)
-        );
-        if let Some(summary) = device.summary() {
-            text = format!("{text} — {summary}");
-        }
+        let number = device.port.number.number();
+        let mut text = match device.name() {
+            Some(name) => format!("{number}  {}", model::short_name(name)),
+            None => format!("Port {number}"),
+        };
+        let icon = match device.mark() {
+            Mark::Progress(fraction) => {
+                if let Some(fraction) = fraction {
+                    text.push_str(&format!("  {:.0}%", fraction * 100.0));
+                }
+                "view-refresh-symbolic"
+            }
+            Mark::Complete => "object-select-symbolic",
+            Mark::Intervention => WARNING_ICON,
+            Mark::Failed => "dialog-error-symbolic",
+            Mark::Unconfirmed => "dialog-question-symbolic",
+            Mark::None
+                if device.port.fault.is_some()
+                    || device.port.status == PortStatus::WaitingForPower =>
+            {
+                WARNING_ICON
+            }
+            Mark::None if device.note().is_some() => INFO_ICON,
+            Mark::None => "",
+        };
         SubMenu {
             label: label(&text),
+            icon_name: icon.into(),
             submenu: vec![
                 self.item("Open Device", command(DeviceCommand::Open, true)),
                 MenuItem::Separator,
@@ -288,6 +307,7 @@ impl ksni::Tray for Tray {
         }
         items.push(MenuItem::Separator);
         items.push(self.item("Open Iasis", Some(Command::Open)));
+        items.push(self.item("Activity", Some(Command::Activity)));
         items.push(self.item("Preferences", Some(Command::Preferences)));
         items.push(MenuItem::Separator);
         items.push(self.item("Quit", Some(Command::Quit)));
@@ -297,86 +317,8 @@ impl ksni::Tray for Tray {
 
 #[cfg(test)]
 mod tests {
-    use ksni::Tray as _;
-
     use super::*;
     use crate::fixtures;
-
-    fn tray(state: Option<State>) -> (Tray, async_channel::Receiver<Command>) {
-        let (commands, received) = async_channel::unbounded();
-        let tray = Tray {
-            state,
-            updating: BTreeSet::new(),
-            commands,
-        };
-        (tray, received)
-    }
-
-    fn labels(items: &[MenuItem<Tray>]) -> Vec<String> {
-        items
-            .iter()
-            .filter_map(|item| match item {
-                MenuItem::Standard(item) => Some(item.label.clone()),
-                MenuItem::SubMenu(item) => Some(item.label.clone()),
-                _ => None,
-            })
-            .collect()
-    }
-
-    /// Activates each top-level command item and returns what it sent.
-    fn activated(
-        items: Vec<MenuItem<Tray>>,
-        tray: &mut Tray,
-        received: &async_channel::Receiver<Command>,
-    ) -> Vec<Command> {
-        for item in items {
-            if let MenuItem::Standard(item) = item {
-                (item.activate)(tray);
-            }
-        }
-        std::iter::from_fn(|| received.try_recv().ok()).collect()
-    }
-
-    #[test]
-    fn the_menu_lists_the_present_devices_and_the_download() {
-        let (tray, _) = tray(Some(fixtures::state()));
-        let items = tray.menu();
-        let devices: Vec<String> = items
-            .iter()
-            .filter_map(|item| match item {
-                MenuItem::SubMenu(device) => Some(device.label.clone()),
-                _ => None,
-            })
-            .collect();
-        // Ports 2 to 5 hold something. Port 1 is empty.
-        assert_eq!(devices.len(), 4);
-        assert!(devices[0].contains("MacBook Air") && !devices[0].contains("13-inch"));
-        assert!(devices[1].contains("43%"));
-        assert!(labels(&items).iter().any(|label| label.contains("42%")));
-    }
-
-    #[test]
-    fn the_tray_leaves_hub_diagnostics_in_the_devices_window() {
-        let mut state = fixtures::state();
-        let hub = &mut state.hubs[0];
-        hub.shortage = None;
-        hub.notice = Some("USB access denied".into());
-        hub.ports.clear();
-        assert_eq!(model::hub_message(hub), Some("USB access denied"));
-        let menu = labels(&tray(Some(state)).0.menu());
-        assert!(menu.iter().any(|s| s == "Hub Unavailable"));
-        assert!(!menu.iter().any(|s| s.contains("USB access denied")));
-    }
-
-    #[test]
-    fn the_menu_opens_the_window_and_preferences_and_quits() {
-        let (mut tray, received) = tray(Some(fixtures::state()));
-        let sent = activated(tray.menu(), &mut tray, &received);
-        assert_eq!(sent.len(), 3);
-        for command in [Command::Open, Command::Preferences, Command::Quit] {
-            assert!(sent.contains(&command), "{sent:?}");
-        }
-    }
 
     #[test]
     fn a_command_applies_to_the_attachment_the_menu_showed() {

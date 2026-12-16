@@ -31,12 +31,9 @@ internal static class Glyphs
     public const string Agent = "\uE7E8";
     public const string Failed = "\uEB90";
     public const string Complete = "\uEC61";
-    public const string Error = "\uE783";
+    public const string Exclamation = "\uE783";
     public const string Pending = "\uEA3A";
     public const string Skipped = "\uE738";
-    public const string OnDevice = "\uE7C9";
-    public const string CircleFill = "\uF137";
-    public const string Question = "\uF142";
     public const string Unknown = "\uE9CE";
     public const string Archive = "\uF012";
     /// Not a Segoe glyph: <see cref="KindIcon"/> draws the app's own mark for another hub.

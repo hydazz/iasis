@@ -112,11 +112,11 @@ nonisolated struct AgentState: Codable, Equatable {
         var reboot: Bool
         var restore: Bool
         var advanceSetup: SetupAction?
-        /// The job whose steps `run` shows.
         var job: UInt64?
         /// Image ID for a download blocking this port.
         var awaiting: String?
-        var run: OperationRun?
+        var operations: [OperationSummary]
+        var hint: Hint?
         /// ID of the missing host prerequisite for this restore.
         var needs: String?
 
@@ -141,15 +141,12 @@ nonisolated struct AgentState: Codable, Equatable {
         case fault
         /// A restore waits for the image `awaiting` names.
         case waitingForImage
-        case working(step: StepKind, percent: Int?, finishAt: Date?)
+        case working(kind: JobKind, percent: Int?, finishAt: Date?)
         case restarting
         case enteringDfu
         /// The hub signalled DFU, but the host hasn't seen the device enter it.
         case dfuUnconfirmed
-        /// A step handed over to someone at the device. The step's `error` says what to do.
-        case continueOnDevice
-        /// The port's job has ended. `job` and `run` hold the details.
-        case finished(JobKind, Outcome)
+        case finished(JobKind)
         case empty
         case waitingForPower
         /// The Mac reports that this connector can't take it into DFU.
@@ -171,7 +168,6 @@ nonisolated struct AgentState: Codable, Equatable {
             case waitingForImage = "waiting_for_image"
             case enteringDfu = "entering_dfu"
             case dfuUnconfirmed = "dfu_unconfirmed"
-            case continueOnDevice = "continue_on_device"
             case waitingForPower = "waiting_for_power"
             case notDfuPort = "not_dfu_port"
             case waitingForUsb = "waiting_for_usb"
@@ -179,7 +175,7 @@ nonisolated struct AgentState: Codable, Equatable {
         }
 
         private enum CodingKeys: String, CodingKey {
-            case state, step, percent, finishAt, kind, outcome
+            case state, percent, finishAt, kind
         }
 
         init(from decoder: any Decoder) throws {
@@ -189,17 +185,15 @@ nonisolated struct AgentState: Codable, Equatable {
             case .fault: .fault
             case .waitingForImage: .waitingForImage
             case .working: try .working(
-                    step: fields.decode(StepKind.self, forKey: .step),
+                    kind: fields.decode(JobKind.self, forKey: .kind),
                     percent: fields.decodeIfPresent(Int.self, forKey: .percent),
                     finishAt: fields.decodeIfPresent(Date.self, forKey: .finishAt)
                 )
             case .restarting: .restarting
             case .enteringDfu: .enteringDfu
             case .dfuUnconfirmed: .dfuUnconfirmed
-            case .continueOnDevice: .continueOnDevice
             case .finished: try .finished(
-                    fields.decode(JobKind.self, forKey: .kind),
-                    fields.decode(Outcome.self, forKey: .outcome)
+                    fields.decode(JobKind.self, forKey: .kind)
                 )
             case .empty: .empty
             case .waitingForPower: .waitingForPower
@@ -223,7 +217,6 @@ nonisolated struct AgentState: Codable, Equatable {
             case .restarting: .restarting
             case .enteringDfu: .enteringDfu
             case .dfuUnconfirmed: .dfuUnconfirmed
-            case .continueOnDevice: .continueOnDevice
             case .finished: .finished
             case .empty: .empty
             case .waitingForPower: .waitingForPower
@@ -237,13 +230,12 @@ nonisolated struct AgentState: Codable, Equatable {
             }
             try fields.encode(state, forKey: .state)
             switch self {
-            case let .working(step, percent, finishAt):
-                try fields.encode(step, forKey: .step)
+            case let .working(kind, percent, finishAt):
+                try fields.encode(kind, forKey: .kind)
                 try fields.encodeIfPresent(percent, forKey: .percent)
                 try fields.encodeIfPresent(finishAt, forKey: .finishAt)
-            case let .finished(kind, outcome):
+            case let .finished(kind):
                 try fields.encode(kind, forKey: .kind)
-                try fields.encode(outcome, forKey: .outcome)
             default:
                 break
             }
@@ -381,7 +373,7 @@ nonisolated struct AgentState: Codable, Equatable {
         case off, red, green, blue, amber, purple, white
     }
 
-    /// One active or recent operation. Its ID survives agent restarts.
+    /// One active or recent job. Its ID survives agent restarts.
     struct RecordedJob: Codable, Equatable, Identifiable {
         var id: UInt64
         var kind: JobKind
@@ -392,8 +384,7 @@ nonisolated struct AgentState: Codable, Equatable {
         var deviceKind: DeviceKind?
         var startedAt: Date
         var finishedAt: Date?
-        /// The whole job's result once it has finished. Each step keeps its own.
-        var outcome: Outcome?
+        var operations: [OperationSummary]
         var run: OperationRun
     }
 
@@ -402,13 +393,20 @@ nonisolated struct AgentState: Codable, Equatable {
         case advanceSetup = "advance_setup"
     }
 
-    enum Outcome: String, Codable {
-        case succeeded
-        /// The first step succeeded, and a later one failed or was handed over to the device.
-        case partial
-        case failed
-        /// The device left before it reported a result.
-        case unconfirmed
+    struct Hint: Codable, Equatable {
+        var title: String
+        var detail: String
+    }
+
+    struct OperationSummary: Codable, Equatable {
+        enum State: String, Codable {
+            case running, complete, intervention, failed, unconfirmed
+        }
+
+        var kind: JobKind
+        var state: State
+        var status: String
+        var detail: String?
     }
 
     struct OperationRun: Codable, Equatable {

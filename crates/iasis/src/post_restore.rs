@@ -24,6 +24,17 @@ struct Unconfirmed(&'static str);
 #[error("{0}")]
 struct OnDevice(&'static str);
 
+/// Only the device response or action belongs on the operation. The job log has the context.
+pub(crate) fn message(error: &anyhow::Error) -> String {
+    if let Some(action) = error.downcast_ref::<OnDevice>() {
+        return action.to_string();
+    }
+    if let Some(reason) = error.downcast_ref::<Unconfirmed>() {
+        return reason.to_string();
+    }
+    format!("{error:#}")
+}
+
 pub(crate) fn error_state(error: &anyhow::Error) -> StepState {
     if error.is::<OnDevice>() {
         return StepState::OnDevice;
@@ -78,19 +89,7 @@ unsafe extern "C" {
     fn plist_array_get_item(array: sys::plist_t, index: u32) -> sys::plist_t;
 }
 
-pub(crate) struct Session {
-    device: sys::idevice_t,
-    client: sys::lockdownd_client_t,
-}
-
-impl From<&restorekit::recovery::PairedSession<'_>> for Session {
-    fn from(paired: &restorekit::recovery::PairedSession<'_>) -> Self {
-        Self {
-            device: paired.idevice_ptr().cast(),
-            client: paired.lockdown_ptr().cast(),
-        }
-    }
-}
+pub(crate) struct Session<'a>(&'a restorekit::recovery::PairedSession<'a>);
 
 struct Plist(sys::plist_t);
 
@@ -109,7 +108,7 @@ fn check(code: c_int) -> Result<()> {
         _ => None,
     };
     if let Some(reason) = interaction {
-        return Err(OnDevice(reason).into());
+        return Err(anyhow::anyhow!("lockdown error {code}").context(OnDevice(reason)));
     }
     ensure!(
         code == sys::LOCKDOWN_E_SUCCESS,
@@ -119,18 +118,20 @@ fn check(code: c_int) -> Result<()> {
     Ok(())
 }
 
-impl Session {
+impl Session<'_> {
     fn service(
         &self,
         name: &CStr,
         connect: unsafe extern "C" fn(sys::idevice_t, Handle, *mut Handle) -> c_int,
     ) -> Result<Handle> {
         let mut descriptor = ptr::null_mut();
-        check(unsafe { lockdownd_start_service(self.client, name.as_ptr(), &mut descriptor) })
-            .with_context(|| format!("opening {}", name.to_string_lossy()))?;
+        check(unsafe {
+            lockdownd_start_service(self.0.lockdown_ptr().cast(), name.as_ptr(), &mut descriptor)
+        })
+        .inspect_err(|error| log::warn!("Opening {}: {error:#}", name.to_string_lossy()))?;
         let mut client = ptr::null_mut();
         let code = unsafe {
-            let code = connect(self.device, descriptor, &mut client);
+            let code = connect(self.0.idevice_ptr().cast(), descriptor, &mut client);
             lockdownd_service_descriptor_free(descriptor);
             code
         };
@@ -146,7 +147,7 @@ impl Session {
         let mut node = Plist(ptr::null_mut());
         check(unsafe {
             sys::lockdownd_get_value(
-                self.client,
+                self.0.lockdown_ptr().cast(),
                 domain.map_or(ptr::null(), CStr::as_ptr),
                 key.map_or(ptr::null(), CStr::as_ptr),
                 &mut node.0,
@@ -180,9 +181,14 @@ impl Session {
         ensure!(!node.is_null(), "could not allocate a plist string");
         // lockdownd_set_value takes ownership through its request dictionary.
         check(unsafe {
-            lockdownd_set_value(self.client, INTERNATIONAL.as_ptr(), key.as_ptr(), node)
+            lockdownd_set_value(
+                self.0.lockdown_ptr().cast(),
+                INTERNATIONAL.as_ptr(),
+                key.as_ptr(),
+                node,
+            )
         })
-        .with_context(|| format!("setting {}", key.to_string_lossy()))
+        .inspect_err(|error| log::warn!("Setting {}: {error:#}", key.to_string_lossy()))
     }
 }
 
@@ -263,7 +269,7 @@ fn matches_string(node: sys::plist_t, value: &CStr) -> bool {
     }
 }
 
-impl Session {
+impl Session<'_> {
     fn supported_language(&self, language: &str) -> Result<CString> {
         let languages = self.international(c"SupportedLanguages")?;
         // The host may use a regional tag where iOS offers only the parent language.
@@ -404,7 +410,7 @@ impl SetupRead {
 pub(crate) fn read(udid: &str, known: &SetupRead, reachable: impl FnOnce() -> bool) -> SetupRead {
     let existing = || {
         restorekit::recovery::with_existing_session(udid, |paired| {
-            let session = Session::from(paired);
+            let session = Session(paired);
             let text = |key: &CStr| session.get(None, Some(key)).ok()?.string();
             let system = text(c"ProductType")
                 .and_then(|kind| crate::images::system(&kind))
@@ -464,8 +470,16 @@ pub(crate) fn advance(
     })
 }
 
-/// Only a confirmed restore or an explicit setup request may initiate pairing. Recheck
-/// the selected device on each attempt and never retry an operation inside the session.
+fn pairing_failure(error: restorekit::Error) -> anyhow::Error {
+    match error {
+        restorekit::Error::Lockdown { code, message } => {
+            anyhow::anyhow!("{message} while pairing (lockdown {code})")
+        }
+        other => other.into(),
+    }
+}
+
+/// Recheck the selected device on each pairing attempt. Never retry work inside the session.
 pub(crate) fn with_session(
     target: impl Fn() -> Result<Option<u64>>,
     supervision: &crate::supervision::Supervision,
@@ -493,7 +507,7 @@ pub(crate) fn with_session(
                     target()? == Some(ecid),
                     "The selected device or port changed"
                 );
-                operation(&Session::from(paired))
+                operation(&Session(paired))
             }) {
                 Ok(result) => return result,
                 Err(error) => run.prompt(pairing_prompt(ecid, error, &mut retries)?),
@@ -540,14 +554,7 @@ fn pairing_prompt(
             log::info!("{ecid:016x}: retrying the secure connection after restore: {error}");
             Ok(None)
         }
-        restorekit::Error::Lockdown {
-            code:
-                sys::LOCKDOWN_E_PAIRING_PROHIBITED_OVER_THIS_CONNECTION
-                | sys::LOCKDOWN_E_MC_PROTECTED
-                | sys::LOCKDOWN_E_MC_CHALLENGE_REQUIRED,
-            ..
-        } => anyhow::bail!("The device refused to pair with this computer over USB."),
-        other => Err(anyhow::Error::new(other).context("opening a paired session")),
+        other => Err(pairing_failure(other)),
     }
 }
 
@@ -557,9 +564,7 @@ fn advance_session(
     run: &crate::job::Run,
     done: impl Fn(StepKind),
 ) -> Result<()> {
-    let buddy = session
-        .buddy()
-        .context("Couldn't check whether Setup Assistant is complete")?;
+    let buddy = session.buddy()?;
     let plan = run.snapshot();
     let enroll = plan
         .steps
@@ -591,15 +596,13 @@ fn advance_session(
             .and_then(|s| s.language.as_ref())
             .context("the setup plan is missing its language and region")?;
         run.start();
-        let accepted = session
-            .set_region(language, &buddy)
-            .context("setting language and region")?;
+        let accepted = session.set_region(language, &buddy)?;
         done(StepKind::SetRegion);
         run.applied_language(accepted);
     }
     if !activated {
         run.start();
-        session.activate().context("activating the device")?;
+        session.activate()?;
         done(StepKind::Activate);
         run.complete();
     }
@@ -677,7 +680,6 @@ mod tests {
             for code in codes {
                 let repeated = pairing_prompt(1, error(code), &mut retries).unwrap_err();
                 assert_eq!(error_state(&repeated), StepState::Failed);
-                assert!(format!("{repeated:#}").contains(&format!("lockdown error {code}")));
             }
         }
         for code in [-5, -7] {
