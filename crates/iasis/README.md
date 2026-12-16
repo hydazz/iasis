@@ -18,6 +18,8 @@ iasis dfu 1 --hub "Bench A"
 iasis port show 2 --hub "Bench A"
 ```
 
+`iasis dfu` follows a known ECID across ports and hubs. Without a starting ECID, it can confirm DFU only while the original connection and hub session last. If a device appears in DFU after the connection changes, the CLI reports what it saw and exits with status 1. Check the device before restoring it.
+
 Restore ports 1 and 2 and shut down any restored Macs:
 
 ```sh

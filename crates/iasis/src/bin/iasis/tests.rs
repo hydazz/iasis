@@ -23,7 +23,7 @@ fn screen(width: u16) -> Screen {
     }
 }
 
-fn two_hubs() -> State {
+pub(super) fn two_hubs() -> State {
     let mut state = state();
     state.hubs.truncate(2);
     state.updating_hubs.clear();
