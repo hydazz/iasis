@@ -477,12 +477,12 @@ nonisolated struct AgentState: Codable, Equatable {
         var version: String
         var build: String
         var bytes: Int64
-        var models: [String]
+        var models: [CatalogModel]
         var summary: String?
         var ready: Bool
         var error: String?
         var path: String?
-        /// A restore is reading this file.
+        /// A restore needs this download or stored file.
         var inUse: Bool
 
         var title: String {
@@ -549,6 +549,7 @@ nonisolated struct AgentState: Codable, Equatable {
     }
 
     struct CatalogModel: Codable, Equatable, Identifiable {
+        var ambiguous: Bool
         var kind: DeviceKind?
         var identifier: String
         var name: String

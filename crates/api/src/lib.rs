@@ -101,7 +101,14 @@ pub enum Request {
         name: String,
         bytes: u64,
     },
-    /// Cancel an unfinished download or remove the stored archive.
+    /// Cancel an unneeded transfer or dismiss its error. Never delete a stored archive.
+    CancelDownload {
+        image: String,
+    },
+    RetryDownload {
+        image: String,
+    },
+    /// Remove a stored archive.
     Remove {
         image: String,
     },
@@ -263,6 +270,8 @@ pub struct Release {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatalogModel {
+    /// Another catalog entry has the same display name.
+    pub ambiguous: bool,
     pub kind: Option<DeviceKind>,
     pub identifier: String,
     pub name: String,
@@ -1074,11 +1083,11 @@ pub struct Image {
     pub build: String,
     pub bytes: u64,
     pub summary: Option<String>,
-    pub models: Vec<String>,
+    pub models: Vec<CatalogModel>,
     pub ready: bool,
     pub error: Option<String>,
     pub path: Option<String>,
-    /// Removal is deferred while a restore is reading the archive.
+    /// A restore is waiting for the download or reading the archive.
     pub in_use: bool,
 }
 

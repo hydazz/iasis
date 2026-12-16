@@ -38,7 +38,11 @@ After a confirmed erase, the hub stops charging the Mac as it shuts down. Leave 
 
 Iasis downloads signed IPSWs from Apple as needed and verifies their SHA-256. To stage a batch in **Settings > Images**, choose **Add Image > Download…** or import an IPSW with **From File…**.
 
-Connected models appear first. Search by name or model identifier, then choose a signed release. **Downloaded** applies to the exact file. Several models can share an image, and different images can have the same build number. **Get Info** lists the models a stored image supports.
+Connected models appear first. Search by name or model identifier, then use the download button beside each signed release you want. The picker stays open while downloads run one at a time. A checkmark means you have that exact file. Several models can share an image, and different images can have the same build number.
+
+Open **Downloads** in the main window to see the queue. Hover over a queued or active download or focus it with the keyboard to cancel. A restore keeps any download it needs. You can retry a failed transfer in place.
+
+**Get Info** lists the models an image supports. Both lists show model identifiers beside duplicate names. You can search by identifier even when it's hidden.
 
 Allow about 26 GB for a Mac IPSW or 11 GB for an iPad IPSW, plus extraction space per concurrent restore. Images live in the [host cache](../crates/iasis/README.md#files). **Remove Image** is available once all jobs using an image finish.
 

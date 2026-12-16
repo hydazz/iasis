@@ -1365,9 +1365,7 @@ impl Agent {
             }
             Request::Catalog => {
                 return match self.store().and_then(Store::catalog) {
-                    Ok(devices) => {
-                        Reply::Catalog(devices.into_iter().map(view::catalog_model).collect())
-                    }
+                    Ok(devices) => Reply::Catalog(devices),
                     Err(error) => Reply::Error(format!("{error:#}")),
                 };
             }
@@ -1466,6 +1464,12 @@ impl Agent {
                     Ok(report) => Reply::Report(report),
                     Err(error) => Reply::Error(format!("{error:#}")),
                 };
+            }
+            Request::CancelDownload { image } => {
+                self.store().and_then(|store| store.cancel_download(&image))
+            }
+            Request::RetryDownload { image } => {
+                self.store().and_then(|store| store.retry_download(&image))
             }
             Request::Remove { image } => self.store().and_then(|store| store.remove(&image)),
             Request::Sharing { enabled } => self.sharing.configure(enabled),

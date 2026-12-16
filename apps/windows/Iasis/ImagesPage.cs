@@ -3,6 +3,7 @@ using CommunityToolkit.WinUI.Controls;
 using Iasis.Agent;
 using Iasis.Devices;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Image = Iasis.Agent.Image;
@@ -83,7 +84,7 @@ public sealed partial class ImagesPage : SettingsPage
         {
             if (!cards.TryGetValue(image.Id, out var card))
             {
-                card = new ImageCard(this);
+                card = new ImageCard(model, this);
                 cards[image.Id] = card;
             }
             card.Show(image, store.Fetch);
@@ -122,34 +123,29 @@ public sealed partial class ImagesPage : SettingsPage
     {
         if (!image.InUse)
         {
-            model.Perform(new RemoveRequest(image.Id));
+            model.Perform(image.Ready ? new RemoveRequest(image.Id) : new CancelDownloadRequest(image.Id));
         }
     }
 
     internal async void Inspect(Image image)
     {
         var models = new StackPanel { Spacing = 4 };
-        foreach (var name in image.Models)
+        foreach (var entry in image.Models)
         {
-            models.Children.Add(new TextBlock { Text = name, IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap });
+            models.Children.Add(ModelLabel(entry));
         }
-        var facts = new StackPanel
-        {
-            Spacing = 8,
-            Children =
-            {
-                new FactRow("Build") { Value = image.Build },
-                new FactRow("Size") { Value = Bytes.Format(image.Bytes) },
-            },
-        };
-        var content = new StackPanel { Spacing = 12, Children = { facts } };
+        var content = new StackPanel { Spacing = 12 };
+        content.Children.Add(Make.Text(Bytes.Format(image.Bytes), "Secondary"));
         if (image.InUse)
         {
             content.Children.Add(Make.Text("You can remove this image when the restore finishes.", "CaptionSecondary", wrap: true));
         }
         if (image.Path is { } path)
         {
-            content.Children.Add(Make.Text(path, "CaptionSecondary", wrap: true));
+            var filename = Make.Text(System.IO.Path.GetFileName(path), "CaptionSecondary", wrap: true);
+            filename.IsTextSelectionEnabled = true;
+            ToolTipService.SetToolTip(filename, path);
+            content.Children.Add(filename);
             var reveal = new Button { Content = "Show in File Explorer" };
             reveal.Click += (_, _) => Process.Start("explorer.exe", $"/select,\"{path}\"");
             content.Children.Add(reveal);
@@ -157,24 +153,27 @@ public sealed partial class ImagesPage : SettingsPage
         var search = new TextBox { PlaceholderText = "Search by name or model identifier" };
         search.TextChanged += (_, _) =>
         {
-            foreach (var label in models.Children.OfType<TextBlock>())
+            foreach (var label in models.Children.OfType<FrameworkElement>())
             {
-                Make.Collapse(label, !label.Text.Contains(search.Text, StringComparison.OrdinalIgnoreCase));
+                if (label.Tag is CatalogModel entry)
+                {
+                    Make.Collapse(label, !entry.Matches(search.Text));
+                }
             }
         };
         content.Children.Add(new TextBlock { Text = "Supported Models", Style = Theme.Style("BodyStrongTextBlockStyle"), Margin = new Thickness(0, 8, 0, 0) });
         content.Children.Add(search);
-        content.Children.Add(models);
+        content.Children.Add(new ScrollViewer { Content = models, MaxHeight = 245 });
         var title = new StackPanel
         {
             Orientation = Orientation.Horizontal,
             Spacing = 10,
-            Children = { new FontIcon { Glyph = Glyphs.System(image.Os), FontSize = 20 }, new TextBlock { Text = image.Title() } },
+            Children = { new FontIcon { Glyph = Glyphs.System(image.Os), FontSize = 20 }, new TextBlock { Text = $"{image.Title()} ({image.Build})" } },
         };
         var answer = await Dialogs.Show(new ContentDialog
         {
             Title = title,
-            Content = new ScrollViewer { Content = content, MaxHeight = 360 },
+            Content = content,
             SecondaryButtonText = "Remove Image",
             IsSecondaryButtonEnabled = !image.InUse,
             CloseButtonText = "Done",
@@ -185,44 +184,149 @@ public sealed partial class ImagesPage : SettingsPage
             Remove(image);
         }
     }
+
+    internal static FrameworkElement ModelLabel(CatalogModel entry)
+    {
+        var row = new Grid { Tag = entry, ColumnSpacing = 8 };
+        row.ColumnDefinitions.Add(new ColumnDefinition());
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.Children.Add(Make.Text(entry.Name, wrap: true));
+        if (entry.Ambiguous)
+        {
+            var id = Make.Text(entry.Identifier, "CaptionSecondary");
+            Grid.SetColumn(id, 1);
+            row.Children.Add(id);
+        }
+        ToolTipService.SetToolTip(row, entry.Identifier);
+        return row;
+    }
+}
+
+/// One action slot in the picker, library and downloads flyout.
+internal sealed class DownloadControl
+{
+    private readonly MarkView progress = new();
+    private readonly FontIcon cancel = Make.Icon(Glyphs.Cancel);
+    private readonly FontIcon symbol = Make.Icon(Glyphs.Download);
+    private readonly FontIcon check = Make.Icon("\uE73E");
+    private Request? action;
+    private bool transferring;
+
+    private readonly Button button = IconButton();
+
+    internal static Button IconButton() => new()
+    {
+        Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
+        BorderThickness = new Thickness(0),
+        Padding = new Thickness(6),
+    };
+
+    public Grid View { get; }
+
+    public DownloadControl(AgentModel model)
+    {
+        View = new Grid { Children = { button, check } };
+        ToolTipService.SetToolTip(check, "Downloaded");
+        AutomationProperties.SetName(check, "Downloaded");
+        button.Click += (_, _) => model.Perform(action);
+        button.RegisterPropertyChangedCallback(ButtonBase.IsPointerOverProperty, ShowAction);
+        button.RegisterPropertyChangedCallback(UIElement.FocusStateProperty, ShowAction);
+    }
+
+    private void ShowAction(DependencyObject sender, DependencyProperty property) => Refresh();
+
+    private void Refresh()
+    {
+        if (button.IsEnabled && action is CancelDownloadRequest && (button.IsPointerOver || button.FocusState == FocusState.Keyboard))
+        {
+            button.Content = cancel;
+        }
+        else
+        {
+            button.Content = transferring ? progress : symbol;
+        }
+    }
+
+    public void Show(Image? image, Fetch? fetch, DownloadRequest? download = null)
+    {
+        var ready = image?.Ready == true;
+        Make.Collapse(check, !ready);
+        Make.Collapse(button, ready);
+        transferring = false;
+        string text;
+        if (image is null)
+        {
+            action = download;
+            symbol.Glyph = Glyphs.Download;
+            text = "Download";
+        }
+        else if (ready)
+        {
+            action = null;
+            return;
+        }
+        else if (image.Error is { } error)
+        {
+            action = new RetryDownloadRequest(image.Id);
+            symbol.Glyph = "\uE72C";
+            text = $"Retry Download\n{error}";
+        }
+        else
+        {
+            action = new CancelDownloadRequest(image.Id);
+            if (fetch?.Id == image.Id)
+            {
+                transferring = true;
+                progress.Mark = Mark.Progress(fetch.Fraction());
+                text = $"Downloading {fetch.Percent()}%";
+            }
+            else
+            {
+                symbol.Glyph = "\uE823";
+                text = "Queued";
+            }
+            text += image.InUse ? " · Required by a restore" : " · Cancel Download";
+        }
+        button.IsEnabled = image?.InUse != true && action is not null;
+        ToolTipService.SetToolTip(button, text);
+        AutomationProperties.SetName(button, text);
+        Refresh();
+    }
 }
 
 /// One stored image or download.
 internal sealed class ImageCard
 {
-    private readonly ImagesPage page;
+    private readonly ImagesPage? page;
     private readonly FontIcon icon = new();
-    private readonly Button info = Subtle(Glyphs.Info);
-    private readonly MarkView mark = new();
-    private readonly Button cancel = Subtle(Glyphs.Cancel);
+    private readonly Button info = DownloadControl.IconButton();
+    private readonly DownloadControl download;
     private readonly TextBlock title = new();
     private readonly TextBlock build = new() { Style = Theme.Style("Secondary") };
     private readonly TextBlock description = new() { TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock error = new() { Style = Theme.Style("CaptionSecondary"), TextWrapping = TextWrapping.Wrap, MaxLines = 2 };
     private Image image = new();
 
-    public ImageCard(ImagesPage page)
+    public ImageCard(AgentModel model, ImagesPage? page = null)
     {
         this.page = page;
+        download = new DownloadControl(model);
         var heading = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { title, build } };
-        Card = new SettingsCard { HeaderIcon = icon, Header = heading, Description = new StackPanel { Children = { description, error } } };
+        Card = new SettingsCard { Header = heading, Description = new StackPanel { Children = { description, error } } };
+        Card.Content = new Grid { Children = { info, download.View } };
+        if (page is null)
+        {
+            return;
+        }
+        Card.HeaderIcon = icon;
+        info.Content = Make.Icon(Glyphs.Info);
         ToolTipService.SetToolTip(info, "Show image details and supported models");
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(info, "Get Info");
-        ToolTipService.SetToolTip(cancel, "Cancel this download");
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(cancel, "Cancel Download");
-        var stop = cancel.Content;
-        cancel.Content = mark;
-        void ShowAction(DependencyObject sender, DependencyProperty property) =>
-            cancel.Content = cancel.IsPointerOver || cancel.FocusState == FocusState.Keyboard ? stop : mark;
-        cancel.RegisterPropertyChangedCallback(ButtonBase.IsPointerOverProperty, ShowAction);
-        cancel.RegisterPropertyChangedCallback(UIElement.FocusStateProperty, ShowAction);
-        Card.Content = new Grid { Children = { info, cancel } };
+        AutomationProperties.SetName(info, "Get Info");
         info.Click += (_, _) => page.Inspect(image);
-        cancel.Click += (_, _) => page.Remove(image);
         Card.ContextRequested += (_, args) =>
         {
             args.Handled = true;
-            var menu = Menu();
+            var menu = Menu(image);
             if (args.TryGetPosition(Card, out var point))
             {
                 menu.ShowAt(Card, new FlyoutShowOptions { Position = point });
@@ -248,27 +352,22 @@ internal sealed class ImageCard
         error.Text = failure ?? "";
         Make.Collapse(error, failure is null);
         Make.Collapse(info, !image.Ready);
-        Make.Collapse(cancel, image.Ready);
+        Make.Collapse(download.View, image.Ready);
         if (!image.Ready)
         {
-            (mark.Mark, mark.Activity) = image.Error is not null
-                ? (Mark.Failed, "Not Downloaded")
-                : fetch?.Id == image.Id
-                    ? (Mark.Progress(fetch.Fraction()), $"Downloading {fetch.Percent()}%")
-                    : (Mark.Progress(0), "Waiting to Download");
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(cancel, mark.Activity);
+            download.Show(image, fetch);
         }
     }
 
-    private static Button Subtle(string glyph) => new()
+    public void Tick(Fetch? fetch, DateTimeOffset now)
     {
-        Content = new FontIcon { Glyph = glyph, FontSize = 16 },
-        Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
-        BorderThickness = new Thickness(0),
-        Padding = new Thickness(6),
-    };
+        if (fetch?.Id == image.Id)
+        {
+            description.Text = image.Summary is { } name ? $"{name} · {fetch.Detail(now)}" : fetch.Detail(now);
+        }
+    }
 
-    private MenuFlyout Menu()
+    private MenuFlyout Menu(Image image)
     {
         var menu = new MenuFlyout();
         if (image.Ready)
@@ -276,13 +375,13 @@ internal sealed class ImageCard
             var reveal = new MenuFlyoutItem { Text = "Show in File Explorer", IsEnabled = image.Path is not null };
             reveal.Click += (_, _) => Process.Start("explorer.exe", $"/select,\"{image.Path}\"");
             var inspect = new MenuFlyoutItem { Text = "Get Info" };
-            inspect.Click += (_, _) => page.Inspect(image);
+            inspect.Click += (_, _) => page?.Inspect(image);
             menu.Items.Add(reveal);
             menu.Items.Add(inspect);
             menu.Items.Add(new MenuFlyoutSeparator());
         }
-        var remove = new MenuFlyoutItem { Text = image.Ready ? "Remove Image" : "Cancel Download", IsEnabled = !image.InUse };
-        remove.Click += (_, _) => page.Remove(image);
+        var remove = new MenuFlyoutItem { Text = image.Ready ? "Remove Image" : image.Error is null ? "Cancel Download" : "Dismiss", IsEnabled = !image.InUse };
+        remove.Click += (_, _) => page?.Remove(image);
         menu.Items.Add(remove);
         return menu;
     }
@@ -301,11 +400,11 @@ internal static class ReleasePicker
         };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(search, "Search Models");
         var models = new ListView { SelectionMode = ListViewSelectionMode.Single };
-        var releases = new ListView { SelectionMode = ListViewSelectionMode.Single };
+        var releases = new StackPanel { Spacing = 10, Padding = new Thickness(12) };
         var modelsState = Placeholder();
         var releasesState = Placeholder();
         var left = new Grid { Children = { models, modelsState.Panel } };
-        var right = new Grid { Children = { releases, releasesState.Panel } };
+        var right = new Grid { Children = { new ScrollViewer { Content = releases }, releasesState.Panel } };
         var columns = new Grid { ColumnSpacing = 12, Height = 380 };
         columns.ColumnDefinitions.Add(new ColumnDefinition());
         columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(250) });
@@ -317,31 +416,27 @@ internal static class ReleasePicker
         {
             Title = "Download Image",
             Content = new StackPanel { Spacing = 12, Children = { search, columns } },
-            PrimaryButtonText = "Download",
-            CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Primary,
-            IsPrimaryButtonEnabled = false,
+            CloseButtonText = "Done",
+            DefaultButton = ContentDialogButton.Close,
         };
         dialog.Resources["ContentDialogMaxWidth"] = 760.0;
         List<CatalogModel> matches = [];
-        List<Release> signed = [];
+        var controls = new List<(Release Release, DownloadControl Control)>();
         var asking = 0;
 
         void ShowModels()
         {
             var text = search.Text.Trim();
-            matches = catalog is null ? [] : catalog.Where(entry => text.Length == 0
-                || entry.Name.Contains(text, StringComparison.CurrentCultureIgnoreCase)
-                || entry.Identifier.Contains(text, StringComparison.CurrentCultureIgnoreCase)).ToList();
+            matches = catalog?.Where(entry => entry.Matches(text)).ToList() ?? [];
             models.ItemsSource = matches.Select(entry =>
             {
-                var row = new StackPanel
-                {
-                    Orientation = Orientation.Horizontal,
-                    Spacing = 10,
-                    Children = { Make.Icon(Glyphs.Kind(entry.Kind), 16), new TextBlock { Text = entry.Name } },
-                };
-                ToolTipService.SetToolTip(row, entry.Identifier);
+                var row = new Grid { ColumnSpacing = 10 };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.ColumnDefinitions.Add(new ColumnDefinition());
+                row.Children.Add(Make.Icon(Glyphs.Kind(entry.Kind), 16));
+                var label = ImagesPage.ModelLabel(entry);
+                Grid.SetColumn(label, 1);
+                row.Children.Add(label);
                 return row;
             }).ToList();
             if (catalog is not null)
@@ -350,24 +445,29 @@ internal static class ReleasePicker
             }
         }
 
-        string? StatusOf(Release release)
+        string? identifier = null;
+        void UpdateDownloads()
         {
-            var file = model.State?.Images.Images.Find(image => image.Id == release.Image && image.Error is null);
-            return file is null ? null : file.Ready ? "Downloaded" : "Downloading…";
+            var store = model.State?.Images;
+            foreach (var (release, control) in controls)
+            {
+                var file = store?.Images.Find(i => i.Id == release.Image);
+                control.Show(file, store?.Fetch, identifier is not null && store is { Error: null }
+                    ? new DownloadRequest(identifier, release.Build) : null);
+            }
         }
 
         async void ShowReleases()
         {
             var ask = ++asking;
-            signed = [];
-            releases.ItemsSource = null;
-            dialog.IsPrimaryButtonEnabled = false;
+            controls.Clear();
+            releases.Children.Clear();
             if (models.SelectedIndex < 0 || models.SelectedIndex >= matches.Count)
             {
                 releasesState.Show(("Select a Model", ""));
                 return;
             }
-            var identifier = matches[models.SelectedIndex].Identifier;
+            identifier = matches[models.SelectedIndex].Identifier;
             releasesState.Busy();
             try
             {
@@ -376,22 +476,24 @@ internal static class ReleasePicker
                 {
                     return;
                 }
-                signed = found;
-                releases.ItemsSource = found.Select(release => new StackPanel
+                foreach (var release in found)
                 {
-                    Spacing = 2,
-                    Padding = new Thickness(0, 4, 0, 4),
-                    Children =
+                    var control = new DownloadControl(model);
+                    controls.Add((release, control));
+                    var row = new Grid { ColumnSpacing = 6 };
+                    row.ColumnDefinitions.Add(new ColumnDefinition());
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    row.Children.Add(new StackPanel
                     {
-                        new TextBlock { Text = release.Title() },
-                        Make.Text($"{release.Build} · {StatusOf(release) ?? Bytes.Format(release.Bytes)}", "CaptionSecondary"),
-                    },
-                }).ToList();
-                releasesState.Show(found.Count == 0 ? ("No Signed Releases", "") : null);
-                if (found.Count > 0)
-                {
-                    releases.SelectedIndex = 0;
+                        Spacing = 2,
+                        Children = { Make.Text(release.Title()), Make.Text($"{release.Build} · {Bytes.Format(release.Bytes)}", "CaptionSecondary") },
+                    });
+                    Grid.SetColumn(control.View, 1);
+                    row.Children.Add(control.View);
+                    releases.Children.Add(row);
                 }
+                UpdateDownloads();
+                releasesState.Show(null);
             }
             catch (Exception error)
             {
@@ -404,8 +506,6 @@ internal static class ReleasePicker
 
         search.TextChanged += (_, _) => ShowModels();
         models.SelectionChanged += (_, _) => ShowReleases();
-        releases.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled =
-            releases.SelectedIndex >= 0 && releases.SelectedIndex < signed.Count && StatusOf(signed[releases.SelectedIndex]) is null;
         dialog.Opened += async (_, _) =>
         {
             modelsState.Busy();
@@ -422,11 +522,15 @@ internal static class ReleasePicker
                 modelsState.Show(("Catalog Unavailable", error.Message));
             }
         };
-        if (await Dialogs.Show(dialog, owner) == ContentDialogResult.Primary
-            && models.SelectedIndex >= 0 && models.SelectedIndex < matches.Count
-            && releases.SelectedIndex >= 0 && releases.SelectedIndex < signed.Count)
+        model.Changed += UpdateDownloads;
+        try
         {
-            model.Perform(new DownloadRequest(matches[models.SelectedIndex].Identifier, signed[releases.SelectedIndex].Build));
+            await Dialogs.Show(dialog, owner);
+        }
+        finally
+        {
+            model.Changed -= UpdateDownloads;
+            asking++;
         }
     }
 
