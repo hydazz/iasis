@@ -109,19 +109,8 @@ public sealed class AgentModel(IAgent agent)
 
     public Task<List<Release>> Releases(string model) => agent.Releases(model);
 
-    /// Returns null after showing the error.
-    public async Task<RestorePlan?> Plan(List<Selection> hubs)
-    {
-        try
-        {
-            return await agent.Plan(hubs);
-        }
-        catch (Exception error)
-        {
-            Report(error);
-            return null;
-        }
-    }
+    public Task<Reply> Plan(List<Selection> hubs, Operation operation, Action<string> instruction, CancellationToken token) =>
+        agent.Ask(new PlanRequest(hubs, operation), token, instruction);
 
     public async Task SaveReport(string file)
     {

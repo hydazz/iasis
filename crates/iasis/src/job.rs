@@ -332,23 +332,139 @@ pub(crate) struct AfterErase {
 
 #[derive(Clone)]
 pub(crate) struct Ask {
+    pub from_button: bool,
     pub after: AfterErase,
     pub operation: Operation,
     pub release: crate::images::Choice,
 }
 
+/// Only automatic recovery of a running device needs pairing. Manual recovery
+/// can disconnect USB before lockdown reports its last result.
+pub(crate) fn prepare_recovery(
+    host: &Host,
+    link: &crate::host::Link,
+    target: Target,
+    check: impl Fn() -> Result<()>,
+    prompt: impl Fn(Option<PairingPrompt>),
+) -> Result<u32> {
+    check()?;
+    let Target {
+        port,
+        generation,
+        ecid,
+    } = target;
+    let ecid = ecid.context("Missing device identity")?;
+    let serial = link.hub().serial();
+    let (status, snapshot) = link.observe()?;
+    ensure!(
+        status.ports[port.index()].generation == generation,
+        "The connection changed"
+    );
+    let assessment = dfu::assess(serial, port, &status, &snapshot, None);
+    if !matches!(
+        assessment
+            .actions(&status.ports[port.index()], crate::native::mux::missing_for)
+            .restore,
+        Ok(RestoreAccess::EnterRecovery)
+    ) {
+        return Ok(generation);
+    }
+    let tracker = TargetTracker {
+        hub_serial: serial,
+        port,
+        ecid,
+    };
+    let pairing = crate::post_restore::with_session(
+        || {
+            check()?;
+            let (status, snapshot) = link.sample().context("The hub disconnected")?;
+            ensure!(
+                link.alive()
+                    && status.ports[port.index()].generation == generation
+                    && matches!(
+                        tracker.observe(serial, &snapshot),
+                        Observation::Present {
+                            mode: AppleMode::Booted
+                        }
+                    ),
+                "The selected device or port changed"
+            );
+            Ok(Some(ecid))
+        },
+        &host.supervision,
+        false,
+        &prompt,
+        |_| Ok(()),
+    );
+    let Err(error) = pairing else {
+        return Ok(generation);
+    };
+    check()?;
+    if crate::post_restore::error_state(&error) == StepState::OnDevice {
+        return Err(error);
+    }
+    // Lockdown can fail just before the USB removal reaches the inventory.
+    prompt(None);
+    let mut seen = host.changes.count();
+    let start = Instant::now();
+    let mut left = false;
+    loop {
+        check()?;
+        ensure!(link.alive(), "The hub disconnected");
+        let (status, mut snapshot) = link.observe()?;
+        if matches!(
+            tracker.observe(serial, &snapshot),
+            Observation::IdentityMissing {
+                mode: AppleMode::Dfu | AppleMode::KisDfu | AppleMode::Recovery
+            }
+        ) {
+            snapshot.query_port_identity(port);
+        }
+        let state = &status.ports[port.index()];
+        let observation = tracker.observe(serial, &snapshot);
+        if matches!(
+            observation,
+            Observation::Present {
+                mode: AppleMode::Booted
+            }
+        ) {
+            if left || state.generation != generation || start.elapsed() >= Duration::from_secs(1) {
+                return Err(error);
+            }
+        } else {
+            left = true;
+            if recovery_return(&tracker, &observation, &status, &snapshot)? {
+                return Ok(state.generation);
+            }
+        }
+        if start.elapsed() >= ABSENCE {
+            return Err(error.context(recovery_timeout(&observation, state)));
+        }
+        seen = host.changes.wait(seen, Some(Instant::now() + LOOK));
+    }
+}
+
 /// Establish an identity the host can resolve when the operator confirms erasure.
-pub(crate) fn identify(host: Host, hub: Arc<Attendance>, target: Target) -> Result<u64> {
-    let _taken = hub.work.take(target.port)?;
+pub(crate) fn identify(
+    host: &Host,
+    hub: &Attendance,
+    target: Target,
+    check: impl Fn() -> Result<()>,
+) -> Result<Target> {
     let seen = enter(
-        &host,
-        &hub,
+        host,
+        hub,
         target.port,
         target.generation,
         target.ecid,
         Purpose::Identify,
+        check,
     )?;
-    Ok(seen.tracker.ecid)
+    Ok(Target {
+        port: target.port,
+        generation: seen.generation,
+        ecid: Some(seen.tracker.ecid),
+    })
 }
 
 /// Start one independent restore or revive.
@@ -404,7 +520,21 @@ impl Job {
         );
         let taken = self.hub.work.take(self.port)?;
         if let Some(ecid) = self.ecid {
-            self.preflight(ecid)?;
+            // The hardware button has its own confirmation protocol.
+            if self.ask.from_button {
+                let link = self.hub.link().context("The hub disconnected")?;
+                self.generation = prepare_recovery(
+                    &self.host,
+                    &link,
+                    Target {
+                        port: self.port,
+                        generation: self.generation,
+                        ecid: Some(ecid),
+                    },
+                    || Ok(()),
+                    |prompt| self.run.prompt(prompt),
+                )?;
+            }
             self.preparing(ecid, None);
         }
         let awake = crate::awake::hold("Preparing a restore");
@@ -445,43 +575,6 @@ impl Job {
             self.setup_device(&tracker)?;
         }
         Ok(())
-    }
-
-    /// Check trust after confirmation, before fetching an image. A booted device
-    /// that can enter DFU directly doesn't need a lockdown session.
-    fn preflight(&self, ecid: u64) -> Result<()> {
-        let Some(link) = self.hub.link() else {
-            return Ok(());
-        };
-        let Some((status, snapshot)) = link.sample() else {
-            return Ok(());
-        };
-        let serial = self.hub.work.hub;
-        let port = self.port;
-        let assessment = dfu::assess(serial, port, &status, &snapshot, None);
-        if !matches!(
-            assessment
-                .actions(&status.ports[port.index()], crate::native::mux::missing_for)
-                .restore,
-            Ok(RestoreAccess::EnterRecovery)
-        ) {
-            return Ok(());
-        }
-        crate::post_restore::with_session(
-            || {
-                let (status, snapshot) = link.sample().context("The hub disconnected")?;
-                ensure!(
-                    link.alive()
-                        && status.ports[port.index()].generation == self.generation
-                        && locate(serial, port, Some(ecid), &snapshot)?.is_some(),
-                    "The selected device or port changed"
-                );
-                Ok(Some(ecid))
-            },
-            &self.host.supervision,
-            &self.run,
-            |_| Ok(()),
-        )
     }
 
     fn setup_device(&self, tracker: &TargetTracker) -> Result<()> {
@@ -531,6 +624,7 @@ impl Job {
                     self.generation,
                     self.ecid,
                     Purpose::Install,
+                    || Ok(()),
                 )?;
                 self.ecid = Some(seen.tracker.ecid);
                 self.generation = seen.generation;
@@ -646,6 +740,7 @@ impl Job {
             self.generation,
             Some(tracker.ecid),
             purpose,
+            || Ok(()),
         )?;
         self.generation = seen.generation;
         // A Mac can still be running the iBoot that lost a command reply.
@@ -979,14 +1074,10 @@ impl ModeEntry {
             if crate::identity::confirmation_ecid(snapshot, port).is_some()
                 && let Some(tracker) = tracker
             {
-                return if assessment
-                    .ready_to_confirm(state, &missing)
-                    .map_err(anyhow::Error::msg)?
-                {
-                    Ok(located(tracker))
-                } else {
-                    Ok(Next::Wait)
-                };
+                let ready = assessment
+                    .can_confirm(state, &missing)
+                    .map_err(anyhow::Error::msg)?;
+                return Ok(if ready { located(tracker) } else { Next::Wait });
             }
         } else if self.expected.is_some()
             && (tracker.is_none() || state.ecid.is_some_and(|id| Some(id) != self.expected))
@@ -1062,6 +1153,7 @@ fn enter(
     generation: u32,
     expected: Option<u64>,
     purpose: Purpose,
+    check: impl Fn() -> Result<()>,
 ) -> Result<Located> {
     let mut entry = ModeEntry {
         port,
@@ -1074,6 +1166,7 @@ fn enter(
     let mut seen = host.changes.count();
     let mut last = "The device is unavailable";
     loop {
+        check()?;
         if let Some(link) = hub.link()
             && let Ok((status, mut snapshot)) = link.observe()
         {
@@ -1091,6 +1184,7 @@ fn enter(
             )? {
                 Next::Ready(located) => return Ok(located),
                 Next::Dfu { unmap } => {
+                    check()?;
                     let generation = status.ports[port.index()].generation;
                     if unmap.is_some() {
                         let result = link.command_for_generation(
@@ -1103,6 +1197,7 @@ fn enter(
                             "The device didn't confirm that Debug USB was unmapped"
                         );
                     }
+                    check()?;
                     match link.command_for_generation(port, generation, PortAction::Dfu) {
                         Ok(_) => {
                             entry.requested = Some(match unmap {
@@ -1117,6 +1212,7 @@ fn enter(
                     }
                 }
                 Next::Recovery(ecid) => {
+                    check()?;
                     if host.engine.request_recovery(ecid)? {
                         log::info!(
                             "{}: asked {ecid:016x} to enter recovery",
@@ -1148,6 +1244,50 @@ fn hub_disconnected(operation: Operation, os: &str) -> String {
         message.push_str(" If Restore is unavailable, put the device in recovery mode first.");
     }
     message
+}
+
+fn recovery_timeout(observation: &Observation, port: &PortStatus) -> &'static str {
+    if port.state == protocol::PortState::WaitingPower {
+        "Not enough power to continue"
+    } else if matches!(observation, Observation::Present { .. }) {
+        "The device returned but the port wasn't ready"
+    } else {
+        "The device didn't return in recovery or DFU"
+    }
+}
+
+fn recovery_return(
+    tracker: &TargetTracker,
+    observation: &Observation,
+    status: &protocol::Status,
+    snapshot: &Snapshot,
+) -> Result<bool> {
+    match observation {
+        Observation::Present {
+            mode: AppleMode::Dfu | AppleMode::KisDfu | AppleMode::Recovery,
+        } => {
+            let port = tracker.port;
+            let state = &status.ports[port.index()];
+            if state.ecid.is_some_and(|id| id != tracker.ecid) {
+                bail!(replaced());
+            }
+            if status.ready_mask() & (1 << port.index()) == 0 {
+                return Ok(false);
+            }
+            let actions = dfu::assess(tracker.hub_serial, port, status, snapshot, None)
+                .actions(state, crate::native::mux::missing_for);
+            Ok(matches!(
+                actions.restore,
+                Ok(RestoreAccess::InRecovery | RestoreAccess::InDfu)
+            ))
+        }
+        Observation::Missing | Observation::IdentityMissing { .. } => Ok(false),
+        Observation::Replaced { .. } => bail!(replaced()),
+        Observation::Moved { port } => bail!(moved(*port)),
+        Observation::Ambiguous => bail!("Multiple devices match this port"),
+        Observation::HubChanged => bail!("The hub changed"),
+        Observation::Present { .. } => bail!("The device reconnected outside recovery or DFU"),
+    }
 }
 
 fn replaced() -> String {
@@ -1200,6 +1340,47 @@ fn after(operation: Operation, shutdown_macs: bool, os: &str) -> PostRestoreActi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manual_recovery_requires_a_unique_powered_return() {
+        use crate::dfu::tests::{apple, snapshot, status};
+        let tracker = TargetTracker {
+            hub_serial: 8,
+            port: Port::ALL[0],
+            ecid: 42,
+        };
+        let mut hub = status();
+        let mut usb = snapshot();
+        let returned = |hub: &protocol::Status, usb: &Snapshot| {
+            recovery_return(&tracker, &tracker.observe(8, usb), hub, usb)
+        };
+        usb.ports[0].devices.clear();
+        assert!(!returned(&hub, &usb).unwrap());
+        hub.ports[0].generation += 1;
+        for (mode, pid) in [(AppleMode::Recovery, 0x1281), (AppleMode::Dfu, 0x1227)] {
+            usb.ports[0].devices = vec![apple(mode, pid, None)];
+            assert!(!returned(&hub, &usb).unwrap());
+            usb.ports[0].devices = vec![apple(mode, pid, Some(42))];
+            assert!(returned(&hub, &usb).unwrap());
+            let mut shed = hub;
+            shed.ports[0].state = protocol::PortState::WaitingPower;
+            shed.ports[0].vbus_ok = false;
+            assert!(!returned(&shed, &usb).unwrap());
+            assert_eq!(
+                recovery_timeout(&tracker.observe(8, &usb), &shed.ports[0]),
+                "Not enough power to continue"
+            );
+            usb.ports[1].devices = vec![apple(mode, pid, Some(42))];
+            assert!(returned(&hub, &usb).is_err());
+            usb.ports[0].devices.clear();
+            assert!(returned(&hub, &usb).is_err());
+            usb.ports[1].devices.clear();
+            usb.ports[0].devices = vec![apple(mode, pid, Some(77))];
+            assert!(returned(&hub, &usb).is_err());
+        }
+        usb.ports[0].devices = vec![apple(AppleMode::Booted, 0x12a8, Some(42))];
+        assert!(returned(&hub, &usb).is_err());
+    }
 
     #[test]
     fn a_retry_keeps_evidence_but_not_the_absence_of_evidence() {
@@ -1431,6 +1612,43 @@ mod tests {
         ));
         usb.ports[1].devices = vec![apple(AppleMode::Dfu, 0x1227, Some(42))];
         assert!(observed(&mut entry, &status, &usb).is_err());
+    }
+
+    #[test]
+    fn booted_ipads_can_be_confirmed_before_entering_recovery() {
+        use crate::dfu::tests::{apple, snapshot, status};
+        let mut status = status();
+        let mut usb = snapshot();
+        for slot in &mut usb.ports {
+            let port = slot.port;
+            let mut device = apple(AppleMode::Booted, 0x12ab, Some(u64::from(port.number())));
+            device.topology = slot.usb2.clone();
+            slot.devices.push(device);
+            status.ports[port.index()] = protocol::PortStatus {
+                state: protocol::PortState::Ready,
+                debug_actions: protocol::DebugActions::Silent,
+                ..status.ports[0]
+            };
+        }
+        for port in Port::ALL {
+            let mut entry = ModeEntry {
+                generation: status.ports[port.index()].generation,
+                port,
+                expected: None,
+                purpose: Purpose::Identify,
+                requested: None,
+            };
+            let Next::Ready(seen) = entry.observe(8, &status, &usb, |_| None).unwrap() else {
+                panic!("The USB serial identifies the iPad before pairing")
+            };
+            let ecid = u64::from(port.number());
+            assert_eq!(seen.tracker.ecid, ecid);
+            entry.purpose = Purpose::Install;
+            assert!(matches!(
+                entry.observe(8, &status, &usb, |_| None),
+                Ok(Next::Recovery(id)) if id == ecid
+            ));
+        }
     }
 
     #[test]

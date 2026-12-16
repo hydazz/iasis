@@ -360,7 +360,7 @@ struct DeviceTests {
 
         #expect(actions.revive == actions.restore)
         let mixed = DeviceActions(state.devices.filter { [3, 4].contains($0.port.number) })
-        #expect(mixed.restore != nil)
+        #expect(mixed.restore == nil)
         #expect(mixed.revive == nil)
         state.hubs[1].session = nil
         #expect(DeviceActions(state.devices.filter { [2, 4].contains($0.port.number) }).restore == nil)
@@ -384,7 +384,6 @@ struct DeviceTests {
         planned[0].offer = .init(latest: newest, held: older, newer: true)
         confirmation = RestoreConfirmation(planned: planned)
         #expect(confirmation.choices.map(\.latest) == [true, false])
-        #expect(confirmation.message == "This erases all data and can't be undone.")
         #expect(confirmation.devices(latest: false).map(\.build) == ["25G80", "26B131"])
         #expect(confirmation.devices(latest: true).map(\.build) == ["26B131", "26B131"])
 
@@ -395,14 +394,6 @@ struct DeviceTests {
             ConfirmedDevice(ecid: "00100000a5150007", build: nil),
             ConfirmedDevice(ecid: "00020000a5150009", build: "26B131"),
         ])
-        #expect(confirmation.title == "Restore 2 devices to factory settings?")
-        #expect(confirmation.message == "This erases all data and can't be undone.")
-        planned[0].device = "MacBook Air (13-inch, M5)"
-        let one = RestoreConfirmation(planned: [planned[0]], skipped: ["Skipped port 5. The device disconnected."])
-        #expect(one.message == "This erases all data and can't be undone.\n\nSkipped port 5. The device disconnected.")
-        #expect(one.title == "Restore “MacBook Air” to factory settings?")
-        #expect(one.devices(latest: true) == [ConfirmedDevice(ecid: "00100000a5150007", build: nil)])
-        #expect(RestoreConfirmation(planned: [planned[1]]).title == "Restore this device to factory settings?")
     }
 
     @Test func actionsRequireEverySelectedDevice() throws {

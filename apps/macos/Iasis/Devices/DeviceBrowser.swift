@@ -10,15 +10,11 @@ final class DeviceBrowser {
     var showsAllJobs = true
     var jobToReveal: UInt64?
     var restorePrompt: RestorePrompt?
+    private(set) var preparation: String?
     @ObservationIgnored private var planning: Task<Void, Never>?
 
     init(model: AgentModel) {
         self.model = model
-    }
-
-    /// The jobs that install an image on a selection.
-    enum Operation {
-        case restore, revive
     }
 
     func openDevice(_ id: Device.ID) {
@@ -32,7 +28,7 @@ final class DeviceBrowser {
         jobToReveal = job.id
     }
 
-    func begin(_ operation: Operation, on restore: [RestoreSelection]?, showDevices: () -> Void = {}) {
+    func begin(_ operation: DeviceOperation, on restore: [RestoreSelection]?, showDevices: () -> Void = {}) {
         guard let restore, let state = model.state else { return }
         // Name each hub only when there's more than one.
         let warnings = state.hubs.compactMap { hub -> String? in
@@ -40,10 +36,8 @@ final class DeviceBrowser {
             let warning = "Power limit reached."
             return state.hubs.count > 1 ? "\(hub.title)\n\(warning)" : warning
         }
-        if operation == .restore || !warnings.isEmpty {
-            showDevices()
-            guard restorePrompt == nil, planning == nil else { return }
-        }
+        showDevices()
+        guard restorePrompt == nil, planning == nil else { return }
         if warnings.isEmpty {
             proceed(with: operation, on: restore)
         } else {
@@ -51,16 +45,39 @@ final class DeviceBrowser {
         }
     }
 
-    func proceed(with operation: Operation, on restore: [RestoreSelection]) {
-        if operation == .revive {
-            model.perform([.revive(hubs: restore, latest: false)])
-            return
-        }
+    func proceed(with operation: DeviceOperation, on restore: [RestoreSelection]) {
+        guard planning == nil else { return }
         planning = Task {
-            defer { planning = nil }
-            guard let plan = await model.plan(restore), !plan.devices.isEmpty else { return }
-            restorePrompt = .restore(RestoreConfirmation(planned: plan.devices, skipped: plan.skipped))
+            let delay = Task {
+                try await Task.sleep(for: .milliseconds(300))
+                if preparation == nil { preparation = "" }
+            }
+            defer {
+                delay.cancel()
+                preparation = nil
+                planning = nil
+            }
+            do {
+                let result = try await model.plan(restore, operation: operation) { [weak self] message in
+                    if !Task.isCancelled { self?.preparation = message }
+                }
+                try Task.checkCancellation()
+                switch result {
+                case let .plan(plan) where !plan.devices.isEmpty:
+                    restorePrompt = .restore(RestoreConfirmation(planned: plan.devices))
+                case let .prepared(hubs):
+                    model.perform([.revive(hubs: hubs, latest: false)])
+                default: throw AgentError.unavailable
+                }
+            } catch {
+                if !Task.isCancelled { restorePrompt = .failure(error.localizedDescription) }
+            }
         }
+    }
+
+    func cancelPreparation() {
+        planning?.cancel()
+        preparation = nil
     }
 
     var selected: [Device] {
@@ -83,11 +100,13 @@ final class DeviceBrowser {
 }
 
 enum RestorePrompt {
-    case power(String, DeviceBrowser.Operation, [RestoreSelection])
+    case power(String, DeviceOperation, [RestoreSelection])
     case restore(RestoreConfirmation)
+    case failure(String)
 
     var title: String {
         switch self {
+        case .failure: "Preparation Failed"
         case .power: "Check Hub Power"
         case let .restore(confirmation): confirmation.title
         }
@@ -95,8 +114,9 @@ enum RestorePrompt {
 
     var message: String {
         switch self {
+        case let .failure(reason): reason
         case let .power(warning, _, _): warning
-        case let .restore(confirmation): confirmation.message
+        case .restore: RestoreConfirmation.message
         }
     }
 }

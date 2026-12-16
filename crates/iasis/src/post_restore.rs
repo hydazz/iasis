@@ -476,9 +476,13 @@ pub(crate) fn advance(
     done: impl Fn(StepKind),
 ) -> Result<()> {
     run.start();
-    with_session(target, supervision, run, |session| {
-        advance_session(session, run, &done)
-    })
+    with_session(
+        target,
+        supervision,
+        run.snapshot().installed(),
+        |prompt| run.prompt(prompt),
+        |session| advance_session(session, run, &done),
+    )
 }
 
 fn pairing_failure(error: restorekit::Error) -> anyhow::Error {
@@ -494,26 +498,38 @@ fn pairing_failure(error: restorekit::Error) -> anyhow::Error {
 pub(crate) fn with_session(
     target: impl Fn() -> Result<Option<u64>>,
     supervision: &crate::supervision::Supervision,
-    run: &crate::job::Run,
+    installed: bool,
+    prompt: impl Fn(Option<PairingPrompt>),
     operation: impl Fn(&Session) -> Result<()>,
 ) -> Result<()> {
     let supervisor = supervision.supervisor()?;
     // Normal USB enumeration can precede lockdown during the first boot after an erase.
     let deadline = Instant::now() + Duration::from_secs(120);
-    let mut retries = pairing_retries(run.snapshot().installed());
+    let mut retries = pairing_retries(installed);
+    let mut waiting = None;
+    // Discovery probes every connected device. Reopen only the matching UDID
+    // while waiting for Trust. RestoreKit checks its ECID inside each session.
+    let mut matched: Option<restorekit::recovery::RunningDevice> = None;
     loop {
-        if let Some(ecid) = target()?
-            && let Some(device) = restorekit::recovery::devices()?
-                .into_iter()
-                .find(|d| d.ecid == ecid)
-            && target()? == Some(ecid)
+        let current = target()?;
+        if let Some(ecid) = current
+            && matched.as_ref().is_none_or(|d| d.ecid != ecid)
         {
+            matched = restorekit::recovery::devices()?
+                .into_iter()
+                .find(|d| d.ecid == ecid);
+        }
+        if let Some(device) = &matched
+            && current == Some(device.ecid)
+            && target()? == current
+        {
+            let ecid = device.ecid;
             ensure!(
                 device.product_type.as_deref().is_some_and(supports),
                 "Expected an iPhone or iPad"
             );
             match device.with_paired_session(supervisor.as_deref(), |paired| {
-                run.prompt(None);
+                prompt(None);
                 ensure!(
                     target()? == Some(ecid),
                     "The selected device or port changed"
@@ -521,11 +537,14 @@ pub(crate) fn with_session(
                 operation(&Session(paired))
             }) {
                 Ok(result) => return result,
-                Err(error) => run.prompt(pairing_prompt(ecid, error, &mut retries)?),
+                Err(error) => {
+                    waiting = pairing_prompt(ecid, error, &mut retries)?;
+                    prompt(waiting);
+                }
             }
         }
         if Instant::now() >= deadline {
-            if let Some(prompt) = run.snapshot().prompt() {
+            if let Some(prompt) = waiting {
                 return Err(OnDevice(match prompt {
                     PairingPrompt::Unlock => "Timed out waiting for the device to be unlocked.",
                     PairingPrompt::Trust => {

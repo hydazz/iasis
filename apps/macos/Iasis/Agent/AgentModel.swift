@@ -129,14 +129,8 @@ final class AgentModel {
         try await agent.releases(of: model)
     }
 
-    /// Returns nil after presenting the error to the user.
-    func plan(_ hubs: [RestoreSelection]) async -> AgentState.RestorePlan? {
-        do {
-            return try await agent.plan(hubs)
-        } catch {
-            report(error)
-            return nil
-        }
+    func plan(_ hubs: [RestoreSelection], operation: DeviceOperation, instruction: @MainActor @Sendable (String) -> Void) async throws -> AgentReply {
+        try await agent.plan(hubs, operation: operation, instruction: instruction)
     }
 
     /// Returns a base64-encoded PKCS #12 archive, or nil after presenting the error.

@@ -208,13 +208,11 @@ impl App {
         else {
             return;
         };
-        if operation == Operation::Restore || !warnings.is_empty() {
-            if show {
-                self.window.present();
-            }
-            if self.prompting.get() {
-                return;
-            }
+        if show {
+            self.window.present();
+        }
+        if self.prompting.get() {
+            return;
         }
         if warnings.is_empty() {
             return self.proceed(operation, restore);
@@ -248,36 +246,59 @@ impl App {
     }
 
     fn proceed(self: &Rc<Self>, operation: Operation, restore: Vec<Selection>) {
-        if operation == Operation::Revive {
-            return self.perform(Request::Revive {
-                hubs: restore,
-                latest: false,
-            });
-        }
         self.prompting.set(true);
         let this = self.clone();
         glib::spawn_future_local(async move {
-            let plan = match agent::ask(Request::Plan { hubs: restore }).await {
-                Ok(Reply::Plan(plan)) => plan,
-                Ok(_) => {
-                    this.prompting.set(false);
+            let dialog = adw::AlertDialog::new(Some("Preparing Devices…"), None);
+            dialog.add_response("cancel", "Cancel");
+            dialog.set_close_response("cancel");
+            let spinner = gtk::Spinner::new();
+            spinner.start();
+            dialog.set_extra_child(Some(&spinner));
+            let cancel = gio::Cancellable::new();
+            let stop = cancel.clone();
+            dialog.connect_response(None, move |_, _| stop.cancel());
+            let delay = {
+                let dialog = dialog.clone();
+                let parent = this.window.window.clone();
+                glib::spawn_future_local(async move {
+                    glib::timeout_future(std::time::Duration::from_millis(300)).await;
+                    dialog.present(Some(&parent));
+                })
+            };
+            let request = Request::Plan {
+                hubs: restore,
+                operation,
+            };
+            let plan = agent::plan(request, |text| dialog.set_body(text));
+            let result = gio::CancellableFuture::new(plan, cancel).await;
+            delay.abort();
+            if dialog.parent().is_some() {
+                dialog.force_close();
+            }
+            this.prompting.set(false);
+            let plan = match result {
+                Err(_) => return,
+                Ok(Ok(Reply::Prepared(hubs))) if operation == Operation::Revive => {
+                    return this.perform(Request::Revive {
+                        hubs,
+                        latest: false,
+                    });
+                }
+                Ok(Ok(Reply::Plan(plan))) if operation == Operation::Restore => plan,
+                Ok(Err(message)) => return this.alert(Failure::new(message)),
+                Ok(Ok(_)) => {
                     return this.alert(Failure::new("The agent sent an unexpected command reply."));
                 }
-                Err(message) => {
-                    this.prompting.set(false);
-                    return this.alert(Failure::new(message));
-                }
             };
-            if plan.devices.is_empty() {
-                this.prompting.set(false);
-                return;
-            }
+            this.prompting.set(true);
             let confirmation = RestoreConfirmation {
                 planned: plan.devices,
-                skipped: plan.skipped,
             };
-            let dialog =
-                adw::AlertDialog::new(Some(&confirmation.title()), Some(&confirmation.message()));
+            let dialog = adw::AlertDialog::new(
+                Some(&confirmation.title()),
+                Some(RestoreConfirmation::MESSAGE),
+            );
             let choices = confirmation.choices();
             dialog.add_response("cancel", "Cancel");
             dialog.set_close_response("cancel");

@@ -658,6 +658,7 @@ fn requests() -> Vec<Request> {
         Request::State,
         Request::Watch,
         Request::Plan {
+            operation: Operation::Restore,
             hubs: vec![selection()],
         },
         Request::Restore {
@@ -818,7 +819,6 @@ fn replies() -> Vec<Reply> {
                     offer: None,
                 },
             ],
-            skipped: vec!["Skipped port 5. The device disconnected.".into()],
         }),
         Reply::Submission(Submission {
             jobs: [("00020000a5150009".into(), 1)].into(),
@@ -829,6 +829,8 @@ fn replies() -> Vec<Reply> {
             .into(),
         }),
         Reply::Supervision(PKCS12.into()),
+        Reply::Preparing("Tap Trust.".into()),
+        Reply::Prepared(vec![selection()]),
         Reply::Report("Iasis report, 2026-11-30T12:00:00.000Z\n".into()),
     ]
 }
@@ -1063,7 +1065,7 @@ fn port_operations_keep_device_errors_and_distinguish_a_live_prompt_from_a_hando
     assert_eq!(operations[1].state, OperationState::Intervention);
     assert_eq!(
         operations[1].detail.as_deref(),
-        Some("Tap Trust on the device.")
+        Some(PairingPrompt::Trust.instruction(StepKind::Activate))
     );
     assert!(!run.finished());
     run.steps[3] = step(StepKind::Activate, StepState::Complete);

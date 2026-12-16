@@ -209,8 +209,8 @@ impl Assessment {
         }
     }
 
-    /// A serial can identify a device before the port has settled or the host can restore it.
-    pub(crate) fn ready_to_confirm(
+    /// Check for a usable route before attempting to pair or change modes.
+    pub(crate) fn can_confirm(
         &self,
         state: &PortStatus,
         missing: impl Fn(AppleMode) -> Option<Prerequisite>,

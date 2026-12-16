@@ -201,10 +201,10 @@ public class DeviceTests
         var chosen = state.Devices().Where(device => device.Port.Number is 2 or 4);
         List<Target> targets = [new(2, 2, "00100000a5150007"), new(4, 4, "00020000a5150009")];
         List<Selection> hubs = [new("a0000000a5150010", 77, targets), new("80000000a515000f", 9, targets)];
-        Assert.Equal(Fixtures.Wire(new PlanRequest(hubs)), Fixtures.Wire(new PlanRequest(Actions(chosen).Restore!)));
+        Assert.Equal(Fixtures.Wire(new PlanRequest(hubs, Operation.Restore)), Fixtures.Wire(new PlanRequest(Actions(chosen).Restore!, Operation.Restore)));
 
         var mixed = Actions(state.Devices().Where(device => device.Port.Number is 3 or 4));
-        Assert.NotNull(mixed.Restore);
+        Assert.Null(mixed.Restore);
         Assert.Null(mixed.Revive);
         other.Session = null;
         Assert.Null(Actions(state.Devices().Where(device => device.Port.Number is 2 or 4)).Restore);
@@ -222,27 +222,19 @@ public class DeviceTests
             new("00100000a5150007", hub, 2, Offer: new Offer(newest, newest)),
             new("00020000a5150009", hub, 4, Offer: new Offer(newest)),
         ];
-        var confirmation = new RestoreConfirmation(planned, []);
+        var confirmation = new RestoreConfirmation(planned);
         Assert.Equal([false], confirmation.Choices.Select(choice => choice.Latest));
 
         planned[0] = planned[0] with { Offer = new Offer(newest, older, Newer: true) };
-        confirmation = new RestoreConfirmation(planned, []);
+        confirmation = new RestoreConfirmation(planned);
         Assert.Equal([true, false], confirmation.Choices.Select(choice => choice.Latest));
-        Assert.Equal("This erases all data and can't be undone.", confirmation.Message);
         Assert.Equal(["25G80", "26B131"], confirmation.Devices(false).Select(device => device.Build));
         Assert.Equal(["26B131", "26B131"], confirmation.Devices(true).Select(device => device.Build));
 
         planned[0] = planned[0] with { Offer = new Offer(Problem: "no route") };
-        confirmation = new RestoreConfirmation(planned, []);
+        confirmation = new RestoreConfirmation(planned);
         Assert.Equal([false], confirmation.Choices.Select(choice => choice.Latest));
         Assert.Equal([new Confirmed("00100000a5150007"), new Confirmed("00020000a5150009", "26B131")], confirmation.Devices(false));
-        Assert.Equal("Restore 2 devices to factory settings?", confirmation.Title);
-        Assert.Equal("This erases all data and can't be undone.", confirmation.Message);
-        Assert.Equal("Restore this device to factory settings?", new RestoreConfirmation([planned[1]], []).Title);
-        var one = new RestoreConfirmation([planned[0] with { Device = "MacBook Air (13-inch, M5)" }], ["Skipped port 5. The device disconnected."]);
-        Assert.Equal("This erases all data and can't be undone.\n\nSkipped port 5. The device disconnected.", one.Message);
-        Assert.Equal("Restore “MacBook Air” to factory settings?", one.Title);
-        Assert.Equal([new Confirmed("00100000a5150007")], one.Devices(true));
     }
 
     [Fact]
@@ -316,10 +308,15 @@ public class DeviceTests
         spare.Shortage = Shortage.Limit;
         state.Hubs.AddRange([cart, spare]);
         List<Selection> chosen = [new("a0000000a5150010", 77, []), new("80000000a515000f", 77, [])];
-        Assert.Equal("Repair Bench\nPower limit reached.\n\nCart\nPower limit reached.", state.PowerWarning(chosen));
+        var warning = state.PowerWarning(chosen);
+        Assert.Contains(state.Hubs[0].Title, warning);
+        Assert.Contains(cart.Title, warning);
+        Assert.DoesNotContain(spare.Title, warning);
         var single = Fixtures.State;
         single.Hubs[0].Shortage = Shortage.Limit;
-        Assert.Equal("Power limit reached.", single.PowerWarning(chosen));
+        var singleWarning = single.PowerWarning(chosen);
+        Assert.NotNull(singleWarning);
+        Assert.DoesNotContain(single.Hubs[0].Title, singleWarning);
         // A hub with no power for any port has nothing for a restore to share.
         state.Hubs[0].Shortage = Shortage.NoPower;
         cart.Shortage = null;

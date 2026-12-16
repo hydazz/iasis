@@ -7,6 +7,7 @@
   },
   {
     "op": "plan",
+    "operation": "restore",
     "hubs": [
       {
         "hub": "80000000a515000f",
