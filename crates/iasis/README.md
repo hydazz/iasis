@@ -45,6 +45,8 @@ iasis images releases Macmini9,1
 iasis images download Macmini9,1
 ```
 
+Run `iasis images` to see the queue and stored files. Use `iasis images cancel <id>` to stop a download or dismiss an error, and `iasis images retry <id>` to retry a failed transfer. A restore keeps any download it needs. Use `iasis images remove <id>` to delete a stored file.
+
 Inspect host defaults with `iasis settings`, or set them for the next batch:
 
 ```sh

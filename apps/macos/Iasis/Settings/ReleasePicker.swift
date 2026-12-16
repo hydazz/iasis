@@ -8,7 +8,6 @@ struct ReleasePicker: View {
     @State private var search = ""
     @State private var device: String?
     @State private var releases: Result<[AgentState.Release], AgentError>?
-    @State private var release: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -19,7 +18,7 @@ struct ReleasePicker: View {
             HStack(spacing: 0) {
                 List(matches, selection: $device) { entry in
                     Label {
-                        Text(entry.name)
+                        ModelName(entry: entry)
                     } icon: {
                         Image(systemName: entry.kind.map(DeviceSymbol.kind) ?? DeviceSymbol.unknown)
                             .foregroundStyle(Color(nsColor: .secondaryLabelColor))
@@ -42,17 +41,8 @@ struct ReleasePicker: View {
             Divider()
             HStack {
                 Spacer()
-                Button("Cancel", role: .cancel) {
-                    dismiss()
-                }
-                Button("Download") {
-                    if let device, let release {
-                        model.perform([.download(model: device, build: release)])
-                    }
-                    dismiss()
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(!canDownload)
+                Button("Done") { dismiss() }
+                    .keyboardShortcut(.defaultAction)
             }
             .padding(12)
         }
@@ -76,13 +66,11 @@ struct ReleasePicker: View {
         }
         .task(id: device) {
             releases = nil
-            release = nil
             guard let device else { return }
             do {
                 let signed = try await model.releases(of: device)
                 guard !Task.isCancelled else { return }
                 releases = .success(signed)
-                release = signed.first?.build
             } catch {
                 guard !Task.isCancelled else { return }
                 releases = .failure(.refused(error.localizedDescription))
@@ -90,32 +78,35 @@ struct ReleasePicker: View {
         }
     }
 
-    private var canDownload: Bool {
-        guard device != nil, case let .success(signed) = releases,
-              let selected = signed.first(where: { $0.build == release }) else { return false }
-        return status(selected) == nil
-    }
-
-    private func status(_ release: AgentState.Release) -> String? {
-        guard let file = model.state?.images.images.first(where: { $0.id == release.image && $0.error == nil })
-        else { return nil }
-        return file.ready ? "Downloaded" : "Downloading…"
-    }
-
     @ViewBuilder private var releaseList: some View {
         switch releases {
-        case let .success(releases) where !releases.isEmpty:
-            List(releases, selection: $release) { release in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(release.title)
-                    Text("\(release.build) · \(status(release) ?? release.bytes.formatted(.byteCount(style: .file)))")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
+        case let .success(releases):
+            List(releases) { release in
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(release.title)
+                        Text("\(release.build) · \(release.bytes.formatted(.byteCount(style: .file)))")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                    Spacer()
+                    if let image = model.state?.images.images.first(where: { $0.id == release.image }) {
+                        DownloadControl(model: model, image: image)
+                    } else if let device {
+                        Button("Download", systemImage: "arrow.down.circle") {
+                            model.perform([.download(model: device, build: release.build)])
+                        }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .font(.title3)
+                        .frame(width: 24, height: 24)
+                        .help("Download \(release.title)")
+                        .accessibilityLabel("Download \(release.title), \(release.build)")
+                        .disabled(model.state?.images.error != nil || model.state == nil)
+                    }
                 }
             }
-        case .success:
-            ContentUnavailableView("No Signed Releases", systemImage: "signature")
         case let .failure(error):
             ContentUnavailableView("Releases Unavailable", systemImage: "wifi.exclamationmark", description: Text(error.localizedDescription))
         case nil where device == nil:
@@ -128,8 +119,6 @@ struct ReleasePicker: View {
     private var matches: [AgentState.CatalogModel] {
         guard let catalog else { return [] }
         guard !search.isEmpty else { return catalog }
-        return catalog.filter {
-            $0.name.localizedStandardContains(search) || $0.identifier.localizedStandardContains(search)
-        }
+        return catalog.filter { $0.matches(search) }
     }
 }

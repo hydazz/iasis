@@ -17,7 +17,7 @@ struct ImageSettings: View {
             } else if let store = model.state?.images {
                 Section {
                     ForEach(store.images) { image in
-                        ImageRow(image: image, fetch: store.fetch, inspect: { inspecting = image }, cancel: { remove(image) })
+                        ImageRow(model: model, image: image) { inspecting = image }
                             .contextMenu { menu(for: image) }
                     }
                     if let importing = model.importing {
@@ -75,13 +75,13 @@ struct ImageSettings: View {
             Button("Get Info") { inspecting = image }
             Divider()
         }
-        Button(image.ready ? "Remove Image" : "Cancel Download") { remove(image) }
+        Button(image.ready ? "Remove Image" : image.error == nil ? "Cancel Download" : "Dismiss") { remove(image) }
             .disabled(image.inUse)
     }
 
     private func remove(_ image: AgentState.Image) {
         guard !image.inUse else { return }
-        model.perform([.remove(image: image.id)])
+        model.perform([image.ready ? .remove(image: image.id) : .cancelDownload(image: image.id)])
     }
 
     private func summary(of images: [AgentState.Image]) -> String {
@@ -102,28 +102,36 @@ extension AgentState.Image {
     }
 }
 
-private struct ImageRow: View {
+struct ImageRow: View {
+    let model: AgentModel
     let image: AgentState.Image
-    let fetch: AgentState.Fetch?
-    let inspect: () -> Void
-    let cancel: () -> Void
-    @State private var hovering = false
-    @FocusState private var focused: Bool
+    var inspect: (() -> Void)?
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: DeviceSymbol.system(image.os))
-                .font(.title2)
-                .foregroundStyle(.secondary)
-                .frame(width: 30)
-                .accessibilityHidden(true)
+            if inspect != nil {
+                Image(systemName: DeviceSymbol.system(image.os))
+                    .font(.title2)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 30)
+                    .accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(image.title) \(Text("(\(image.build))").foregroundStyle(.secondary))")
-                Text(image.subtitle(fetch: fetch))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-                if !image.ready, let error = image.error {
+                Group {
+                    let fetch = model.state?.images.fetch
+                    if inspect == nil, let fetch, fetch.id == image.id, let date = fetch.estimatedCompletionAt {
+                        TimelineView(.periodic(from: .now, by: 1)) { context in
+                            Text([image.subtitle(fetch: fetch), TimeEstimate(finish: date).about(at: context.date)].compactMap(\.self).joined(separator: " — "))
+                        }
+                    } else {
+                        Text(image.subtitle(fetch: fetch))
+                    }
+                }
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                if let error = image.error {
                     Text(error)
                         .font(.callout)
                         .foregroundStyle(.secondary)
@@ -132,44 +140,92 @@ private struct ImageRow: View {
                 }
             }
             Spacer(minLength: 4)
-            if image.ready {
+            if image.ready, let inspect {
                 Button("Get Info", systemImage: "info.circle", action: inspect)
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
                     .frame(width: 24, height: 24)
                     .help("Show image details and supported models")
             } else {
-                Button(action: cancel) {
+                DownloadControl(model: model, image: image)
+            }
+        }
+    }
+}
+
+struct DownloadControl: View {
+    let model: AgentModel
+    let image: AgentState.Image
+    @State private var hovering = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        Group {
+            if image.ready {
+                Image(systemName: "checkmark")
+                    .help("Downloaded")
+                    .accessibilityLabel("Downloaded")
+            } else if let error = image.error {
+                Button("Retry Download", systemImage: "arrow.clockwise") {
+                    model.perform([.retryDownload(image: image.id)])
+                }
+                .labelStyle(.iconOnly)
+                .help("Retry Download\n\(error)")
+                .accessibilityHint(error)
+                .disabled(image.inUse)
+            } else {
+                let fetch = model.state?.images.fetch.flatMap { $0.id == image.id ? $0 : nil }
+                let status = fetch.map { "Downloading \($0.percent)%" } ?? "Queued"
+                Button {
+                    model.perform([.cancelDownload(image: image.id)])
+                } label: {
                     Group {
-                        if hovering || focused {
+                        if !image.inUse, hovering || focused {
                             Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 16))
-                                .foregroundStyle(.secondary)
+                        } else if let fetch {
+                            ProgressView(value: fetch.fraction)
+                                .progressViewStyle(.circular)
+                                .controlSize(.small)
                         } else {
-                            ProgressMark(mark: status.mark, activity: status.text)
+                            Image(systemName: "clock")
                         }
                     }
                     .frame(width: 24, height: 24)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
                 .focused($focused)
                 .onHover { hovering = $0 }
-                .accessibilityLabel("Cancel Download")
-                .accessibilityValue(status.text)
-                .help("Cancel this download")
+                .disabled(image.inUse)
+                .accessibilityLabel(image.inUse ? image.title : "Cancel Download")
+                .accessibilityValue(status)
+                .help(image.inUse ? "\(status) · Required by a restore" : "\(status) · Cancel Download")
             }
         }
+        .buttonStyle(.plain)
+        .font(.title3)
+        .foregroundStyle(.secondary)
+        .frame(width: 24, height: 24)
     }
+}
 
-    private var status: (mark: Mark, text: String) {
-        if image.error != nil {
-            return (.failed, "Not Downloaded")
+extension AgentState.CatalogModel {
+    func matches(_ text: String) -> Bool {
+        text.isEmpty || name.localizedStandardContains(text) || identifier.localizedStandardContains(text)
+    }
+}
+
+struct ModelName: View {
+    let entry: AgentState.CatalogModel
+
+    var body: some View {
+        HStack {
+            Text(entry.name)
+            if entry.ambiguous {
+                Spacer()
+                Text(entry.identifier).foregroundStyle(.secondary)
+            }
         }
-        if let fetch, fetch.id == image.id {
-            return (.progress(fetch.fraction), "Downloading \(fetch.percent)%")
-        }
-        return (.progress(0), "Waiting to Download")
+        .help(entry.identifier)
     }
 }
 
@@ -181,37 +237,36 @@ private struct ImageInfo: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Form {
-                Section {
-                    LabeledContent("Build", value: image.build)
-                    LabeledContent("Size", value: image.bytes.formatted(.byteCount(style: .file)))
-                } header: {
-                    Label(image.title, systemImage: DeviceSymbol.system(image.os))
-                        .font(.headline)
-                } footer: {
-                    if image.inUse {
-                        Text("You can remove this image when the restore finishes.")
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Image(systemName: DeviceSymbol.system(image.os)).font(.largeTitle).foregroundStyle(.secondary)
+                    VStack(alignment: .leading) {
+                        Text("\(image.title) \(Text("(\(image.build))").foregroundStyle(.secondary))").font(.headline)
+                        Text(image.bytes.formatted(.byteCount(style: .file))).foregroundStyle(.secondary)
                     }
-                }
-                if let path = image.path {
-                    Section("File") {
-                        Text(path)
-                            .font(.callout)
+                    Spacer()
+                    if let path = image.path {
                         Button("Show in Finder") {
                             NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: path)])
                         }
                     }
                 }
-                Section("Supported Models") {
-                    TextField("Search by name or model identifier", text: $search)
-                        .textFieldStyle(.roundedBorder)
-                    ForEach(image.models.filter { search.isEmpty || $0.localizedStandardContains(search) }, id: \.self) { model in
-                        Text(model)
-                    }
+                if let path = image.path {
+                    Text(URL(filePath: path).lastPathComponent).foregroundStyle(.secondary).help(path)
                 }
             }
-            .formStyle(.grouped)
-            .textSelection(.enabled)
+            .padding()
+            Divider()
+            VStack(alignment: .leading) {
+                Text("Supported Models").font(.headline)
+                TextField("Search by name or model identifier", text: $search)
+                    .textFieldStyle(.roundedBorder)
+            }
+            .padding()
+            List(image.models.filter { $0.matches(search) }) { entry in
+                ModelName(entry: entry)
+            }
+            .listStyle(.plain)
             Divider()
             HStack {
                 Button("Remove Image") {
@@ -219,13 +274,15 @@ private struct ImageInfo: View {
                     dismiss()
                 }
                 .disabled(image.inUse)
+                .help(image.inUse ? "You can remove this image when the restore finishes." : "Remove Image")
                 Spacer()
                 Button("Done") { dismiss() }
                     .keyboardShortcut(.defaultAction)
             }
             .padding(12)
         }
-        .frame(width: 420, height: 460)
+        .textSelection(.enabled)
+        .frame(width: 456, height: 460)
     }
 }
 

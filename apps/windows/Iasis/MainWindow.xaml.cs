@@ -22,7 +22,7 @@ public sealed partial class MainWindow : Window
     private readonly ObservableCollection<HubGroup> groups = [];
     private readonly DispatcherQueueTimer clock;
     private ActiveRestores restores = new([]);
-    private Fetch? fetch;
+    private readonly Dictionary<string, ImageCard> downloads = [];
     private bool narrow;
     private bool inspectorPreferred = true;
     private bool openOnRelease;
@@ -231,14 +231,23 @@ public sealed partial class MainWindow : Window
     private void RenderStatus(AgentState? state)
     {
         restores = new ActiveRestores(state?.Devices() ?? []);
-        fetch = state?.Images.Fetch;
-        Make.Collapse(DownloadsButton, fetch is null);
-        if (state is not null && fetch is not null)
+        var store = state?.Images;
+        var pending = store?.Images.Where(i => !i.Ready).ToList() ?? [];
+        Make.Collapse(DownloadsButton, pending.Count == 0);
+        DownloadIcon.Data = ProgressGeometry(store?.Fetch?.Fraction() ?? 0);
+        foreach (var gone in downloads.Keys.Except(pending.Select(i => i.Id)).ToList())
         {
-            var image = state.Images.Fetching();
-            DownloadIcon.Data = ProgressGeometry(fetch.Fraction());
-            DownloadHeading.Text = $"{image?.Title() ?? fetch.Version} ({fetch.Build})";
-            DownloadBar.Value = fetch.Fraction();
+            Downloads.Children.Remove(downloads[gone].Card);
+            downloads.Remove(gone);
+        }
+        foreach (var image in pending)
+        {
+            if (!downloads.TryGetValue(image.Id, out var card))
+            {
+                downloads[image.Id] = card = new ImageCard(model);
+                Downloads.Children.Add(card.Card);
+            }
+            card.Show(image, store?.Fetch);
         }
         Tick(DateTimeOffset.Now);
     }
@@ -286,21 +295,12 @@ public sealed partial class MainWindow : Window
         Inspector.Show(selected, appleDevicesNotice);
     }
 
-    private void CancelDownload_Click(object sender, RoutedEventArgs args)
-    {
-        if (fetch is not null)
-        {
-            model.Perform(new RemoveRequest(fetch.Id));
-        }
-        DownloadsButton.Flyout.Hide();
-    }
-
     private void Tick(DateTimeOffset now)
     {
         AppTitleBar.Subtitle = restores.Subtitle(now);
-        if (fetch is not null)
+        if (model.State?.Images.Fetch is { } fetch && downloads.TryGetValue(fetch.Id, out var card))
         {
-            DownloadDetail.Text = fetch.Detail(now);
+            card.Tick(fetch, now);
         }
         Inspector.Tick(now);
     }

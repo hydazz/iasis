@@ -168,8 +168,16 @@
     "bytes": 19000000000
   },
   {
+    "op": "cancel_download",
+    "image": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  {
+    "op": "retry_download",
+    "image": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  },
+  {
     "op": "remove",
-    "image": "26B131-UniversalMac_27.2.1_26B131_Restore.ipsw"
+    "image": "233e85a09887579d47d0b195e7db72be7f204261059c6946f719acf6b300814f"
   },
   {
     "op": "catalog"

@@ -12,7 +12,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail, ensure};
-use iasis_api::{Fetch, Images, Offer, Release};
+use iasis_api::{CatalogModel, Fetch, Images, Offer, Release};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tempfile::TempPath;
@@ -388,7 +388,8 @@ impl Inner {
                 .find(|i| i.ipsw.path() == path)
                 && image.ipsw.check_unchanged().is_ok()
             {
-                image.sha256 = sum;
+                image.sha256 = sum.clone();
+                state.clear_download(&sum);
                 self.save(&state);
             }
         }
@@ -554,20 +555,27 @@ pub(crate) fn system(product_type: &str) -> Option<&'static str> {
         })
 }
 
-fn model_details(devices: &[Device], ids: &[String]) -> (Vec<String>, Option<String>) {
-    let mut details = Vec::new();
-    let mut names = BTreeSet::new();
-    for id in ids.iter().filter(|id| system(id).is_some()) {
-        if let Some(device) = devices.iter().find(|d| d.identifier == *id) {
-            let name = device.name.replace("WiFi", "Wi-Fi");
-            details.push(format!("{name} — {id}"));
-            names.insert(name);
-        } else {
-            details.push(id.clone());
-            names.insert(id.clone());
-        }
+fn catalog_model(devices: &[Device], identifier: &str) -> CatalogModel {
+    let device = devices.iter().find(|d| d.identifier == identifier);
+    let name = device.map_or(identifier, |d| &d.name);
+    CatalogModel {
+        ambiguous: devices
+            .iter()
+            .any(|d| d.name == name && d.identifier != identifier),
+        kind: crate::view::apple_kind(Some(name), Some(identifier)),
+        name: name.replace("WiFi", "Wi-Fi"),
+        identifier: identifier.into(),
     }
-    details.sort();
+}
+
+fn model_details(devices: &[Device], ids: &[String]) -> (Vec<CatalogModel>, Option<String>) {
+    let mut details: Vec<_> = ids
+        .iter()
+        .filter(|id| system(id).is_some())
+        .map(|id| catalog_model(devices, id))
+        .collect();
+    details.sort_by(|a, b| (&a.name, &a.identifier).cmp(&(&b.name, &b.identifier)));
+    let names: BTreeSet<_> = details.iter().map(|d| d.name.clone()).collect();
     let mut names: Vec<_> = names.into_iter().collect();
     // Only collapse connectivity when both editions use this file.
     if names.len() == 2
@@ -664,7 +672,16 @@ impl State {
             .unwrap_or("OS")
     }
 
+    /// An import can satisfy an active, queued or failed download.
+    fn clear_download(&mut self, id: &str) {
+        self.downloads.retain(|d| d.firmware.id() != id);
+        if self.fetch.as_ref().is_some_and(|fetch| fetch.id == id) {
+            self.fetch = None;
+        }
+    }
+
     fn index(&mut self, image: Image) {
+        self.clear_download(image.id());
         self.removing.remove(image.id());
         if !self.saved.images.iter().any(|held| held.id() == image.id()) {
             self.saved.images.push(image);
@@ -702,6 +719,10 @@ impl State {
         self.downloads
             .iter()
             .find(|download| download.error.is_none())
+    }
+
+    fn queued(&self, id: &str) -> bool {
+        self.downloads.iter().any(|d| d.firmware.id() == id)
     }
 
     fn active_download(&self, firmware: &Arc<Firmware>) -> Option<usize> {
@@ -874,18 +895,6 @@ impl Inner {
                 if self.forget_cleared(&mut state) {
                     self.save(&state);
                 }
-                let held: Vec<_> = state
-                    .downloads
-                    .iter()
-                    .filter(|download| state.holds(&download.identifier, &download.firmware))
-                    .map(|download| download.firmware.clone())
-                    .collect();
-                if !held.is_empty() {
-                    state
-                        .downloads
-                        .retain(|download| !held.contains(&download.firmware));
-                    self.save(&state);
-                }
                 state
                     .next()
                     .map(|download| (download.firmware.clone(), download.identifier.clone()))
@@ -896,26 +905,18 @@ impl Inner {
             let staged = self.fetch(&firmware, &model);
             let mut state = self.lock();
             state.fetch = None;
-            if let Some(index) = state.active_download(&firmware) {
-                // An import can satisfy this request while the download is in flight.
-                let result = if state.holds(&model, &firmware) {
-                    Ok(())
-                } else {
-                    staged.and_then(|staged| self.publish(&mut state, staged).map(drop))
-                };
-                match result {
-                    Ok(()) => {
-                        state.downloads.remove(index);
-                    }
-                    Err(error) => {
-                        log::warn!(
-                            "{} ({}) did not download: {error:#}",
-                            firmware.version,
-                            firmware.build
-                        );
-                        state.downloads[index].error = Some(format!("{error:#}"));
-                    }
-                }
+            if staged.is_err() && !state.queued(firmware.id()) {
+                fs::remove_file(self.partial(firmware.id())).ok();
+            }
+            if let Some(index) = state.active_download(&firmware)
+                && let Err(error) = staged.and_then(|staged| self.publish(&mut state, staged))
+            {
+                log::warn!(
+                    "{} ({}) did not download: {error:#}",
+                    firmware.version,
+                    firmware.build
+                );
+                state.downloads[index].error = Some(format!("{error:#}"));
             }
             self.save(&state);
         }
@@ -930,8 +931,10 @@ impl Inner {
         } = staged;
         self.forget_cleared(state);
         if let Some(existing) = state.saved.images.iter().find(|image| image.id() == id) {
+            let ipsw = existing.ipsw.clone();
             state.removing.remove(&id);
-            return Ok(existing.ipsw.clone());
+            state.clear_download(&id);
+            return Ok(ipsw);
         }
         let path = available_path(&self.cache, &name, &id);
         part.persist_noclobber(&path)
@@ -949,15 +952,22 @@ impl Inner {
         Ok(ipsw)
     }
 
+    fn partial(&self, id: &str) -> PathBuf {
+        self.cache.join(format!("{id}.ipsw.part"))
+    }
+
     fn fetch(&self, firmware: &Arc<Firmware>, model: &str) -> Result<Staged> {
         let name = firmware.download_name()?;
         let id = firmware.id().to_owned();
         fs::create_dir_all(&self.cache)?;
-        let part = self.cache.join(format!("{id}.ipsw.part"));
+        let part = self.partial(&id);
+        // A failed download can still be retried while the queue moves on.
         for entry in fs::read_dir(&self.cache)?.flatten() {
-            let other = entry.path();
-            if other.extension().is_some_and(|ext| ext == "part") && other != part {
-                fs::remove_file(other).ok();
+            let name = entry.file_name();
+            if let Some(sum) = name.to_str().and_then(|s| s.strip_suffix(".ipsw.part"))
+                && !self.lock().queued(sum)
+            {
+                fs::remove_file(entry.path()).ok();
             }
         }
         let fetch = Fetch {
@@ -968,7 +978,14 @@ impl Inner {
             done: 0,
             estimated_completion_at: None,
         };
-        self.lock().fetch = Some(fetch.clone());
+        {
+            let mut state = self.lock();
+            ensure!(
+                state.active_download(firmware).is_some(),
+                "The image download was cancelled"
+            );
+            state.fetch = Some(fetch.clone());
+        }
         self.changes.changed();
         log::info!(
             "Fetching {} ({}), {:.1} GB",
@@ -977,7 +994,7 @@ impl Inner {
             firmware.bytes as f64 / 1e9
         );
         let mut reported = Instant::now();
-        // A retry starts again from zero, so it starts a new average.
+        // Measure only bytes transferred on this attempt.
         let mut since: Option<(Instant, u64)> = None;
         let mut progress = |done: u64| {
             if reported.elapsed() < Duration::from_millis(250) {
@@ -1020,9 +1037,6 @@ impl Inner {
             log::warn!("{}: {error:#}", copy.display());
             fs::remove_file(&part).ok();
             fetched = self.catalog.fetch(firmware, &part, &mut progress);
-        }
-        if fetched.is_err() && self.lock().active_download(firmware).is_none() {
-            fs::remove_file(&part).ok();
         }
         fetched?;
         let part = TempPath::try_from_path(part)?;
@@ -1130,13 +1144,11 @@ impl Drop for Interest {
             download.waiting -= 1;
             // Keep failed downloads visible until explicitly retried.
             if download.waiting == 0 && !download.asked && download.error.is_none() {
-                state
-                    .downloads
-                    .retain(|download| !Arc::ptr_eq(&download.firmware, firmware));
-                drop(state);
+                state.clear_download(firmware.id());
                 self.inner.changed.notify_all();
-                self.inner.changes.changed();
             }
+            drop(state);
+            self.inner.changes.changed();
         }
     }
 }
@@ -1298,11 +1310,20 @@ impl Store {
             build: download.firmware.build.clone(),
             bytes: download.firmware.bytes,
             models: Vec::new(),
-            summary: None,
+            // The selected model distinguishes same-build downloads. Only the
+            // completed archive tells us which other models it supports.
+            summary: (system(&download.identifier) != Some("macOS")).then(|| {
+                let model = catalog_model(&state.saved.devices, &download.identifier);
+                if model.ambiguous {
+                    format!("{} ({})", model.name, model.identifier)
+                } else {
+                    model.name
+                }
+            }),
             ready: false,
             error: download.error.clone(),
             path: None,
-            in_use: false,
+            in_use: download.waiting > 0,
         });
         Images {
             error: None,
@@ -1331,13 +1352,16 @@ impl Store {
             .map(|device| device.name.clone())
     }
 
-    pub fn catalog(&self) -> Result<Vec<Device>> {
+    pub fn catalog(&self) -> Result<Vec<CatalogModel>> {
         let mut devices = self.0.lock().saved.devices.clone();
         if devices.is_empty() {
             devices = self.0.refresh_devices()?;
         }
         devices.retain(Device::supports_download);
-        Ok(devices)
+        Ok(devices
+            .iter()
+            .map(|d| catalog_model(&devices, &d.identifier))
+            .collect())
     }
 
     fn device(&self, identifier: &str) -> Result<Device> {
@@ -1721,18 +1745,44 @@ impl Store {
         Ok(ipsw)
     }
 
-    /// Cancel a download or remove an image after its last restore finishes.
+    pub fn cancel_download(&self, id: &str) -> Result<()> {
+        let mut state = self.0.lock();
+        let download = state
+            .downloads
+            .iter()
+            .find(|d| d.firmware.id() == id)
+            .context("This download is no longer pending")?;
+        ensure!(download.waiting == 0, "A restore needs this download");
+        if !state.fetch.as_ref().is_some_and(|fetch| fetch.id == id) {
+            fs::remove_file(self.0.partial(id)).ok();
+        }
+        state.clear_download(id);
+        drop(state);
+        self.0.changes.changed();
+        Ok(())
+    }
+
+    pub fn retry_download(&self, id: &str) -> Result<()> {
+        let mut state = self.0.lock();
+        let download = state
+            .downloads
+            .iter_mut()
+            .find(|d| d.firmware.id() == id && d.error.is_some())
+            .context("This download is no longer awaiting a retry")?;
+        ensure!(download.waiting == 0, "A restore needs this download");
+        download.asked = true;
+        download.error = None;
+        drop(state);
+        self.0.changed.notify_all();
+        self.0.changes.changed();
+        Ok(())
+    }
+
+    /// Keep an archive open until its last restore finishes.
     pub fn remove(&self, id: &str) -> Result<()> {
         let mut state = self.0.lock();
         let held = paths_of(&state, id);
-        let queued = state.downloads.len();
-        state
-            .downloads
-            .retain(|download| download.firmware.id() != id);
-        ensure!(
-            !held.is_empty() || state.downloads.len() != queued,
-            "the store has no image {id}"
-        );
+        ensure!(!held.is_empty(), "the store has no image {id}");
         if state.leased.contains_key(id) {
             log::info!("Removing {id} after the restores using it finish");
             state.removing.insert(id.to_owned());
@@ -2149,6 +2199,99 @@ mod tests {
     }
 
     #[test]
+    fn only_duplicate_model_names_need_an_identifier_even_when_filtered() {
+        let devices = [
+            ("Mac15,14", "Mac Studio (2025)"),
+            ("Mac16,9", "Mac Studio (2025)"),
+            ("Mac14,8", "Mac Pro (2023)"),
+        ]
+        .map(|(id, name)| Device {
+            identifier: id.into(),
+            name: name.into(),
+            hardware: vec![],
+        });
+        let (models, _) = model_details(&devices, &["Mac15,14".into(), "Mac14,8".into()]);
+        assert!(!models[0].ambiguous);
+        assert!(models[1].ambiguous);
+        assert_eq!(models[1].identifier, "Mac15,14");
+    }
+
+    #[test]
+    fn importing_an_active_download_publishes_only_the_verified_file() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let shelf = Shelf::new();
+        let (done, resume) = shelf.pause_before_return();
+        let store = open(temp.path(), shelf.clone())?;
+        store.download("Macmini9,1", None)?;
+        done.recv_timeout(Duration::from_secs(5))?;
+        let contents = shelf.archive("26.0", "25A354", &["Macmini9,1"]);
+        store.import("Mini.ipsw", &mut contents.as_slice(), contents.len() as u64)?;
+        let snapshot = store.snapshot();
+        resume.send(())?;
+        assert!(snapshot.fetch.is_none());
+        assert_eq!(snapshot.images.len(), 1);
+        let image = &snapshot.images[0];
+        assert!(image.ready);
+        assert!(store.cancel_download(&image.id).is_err());
+        store.download("iPad13,18", None)?;
+        until("the next transfer", || builds(&store).len() == 2);
+        assert_eq!(store.snapshot().images[0], *image);
+        Ok(())
+    }
+
+    #[test]
+    fn the_queue_can_cancel_one_file_and_retry_another() {
+        let temp = tempfile::tempdir().unwrap();
+        let shelf = Shelf::new();
+        let (done, resume) = shelf.pause_before_return();
+        let store = open(temp.path(), shelf.clone()).unwrap();
+        store.download("Macmini9,1", None).unwrap();
+        done.recv_timeout(Duration::from_secs(5)).unwrap();
+        store.download("iPad13,18", None).unwrap();
+        let snapshot = store.snapshot();
+        assert_eq!(snapshot.images.len(), 2);
+        let id = &snapshot.images[1].id;
+        store.cancel_download(id).unwrap();
+        assert_eq!(snapshot.fetch, store.snapshot().fetch);
+        *shelf.fail.lock().unwrap() = Some("Missing archive".into());
+        store.download("iPad13,18", None).unwrap();
+        resume.send(()).unwrap();
+        until("second transfer fails", || {
+            store.snapshot().images.iter().any(|i| i.error.is_some())
+        });
+        *shelf.fail.lock().unwrap() = None;
+        store.retry_download(id).unwrap();
+        until("retry to finish", || builds(&store).len() == 2);
+        assert!(store.retry_download(id).is_err());
+        assert_eq!(shelf.fetched(), 3);
+    }
+
+    #[test]
+    fn a_failed_download_keeps_its_partial_file_while_the_queue_advances() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let shelf = Shelf::new();
+        let store = open(temp.path(), shelf.clone())?;
+        *shelf.fail.lock().unwrap() = Some("Connection lost".into());
+        store.download("Macmini9,1", None)?;
+        until("the transfer to fail", || {
+            store.snapshot().images.iter().any(|i| i.error.is_some())
+        });
+        let id = &store.snapshot().images[0].id;
+        let part = temp.path().join("cache").join(format!("{id}.ipsw.part"));
+        fs::write(&part, b"first bytes")?;
+
+        *shelf.fail.lock().unwrap() = None;
+        store.download("iPad13,18", None)?;
+        until("the next transfer to finish", || {
+            builds(&store) == ["23A340"]
+        });
+        assert_eq!(fs::read(&part)?, b"first bytes");
+        store.cancel_download(id)?;
+        assert!(!part.exists());
+        Ok(())
+    }
+
+    #[test]
     fn a_partial_download_resumes_and_verifies_the_whole_archive() -> Result<()> {
         use std::{
             io::{BufRead, BufReader},
@@ -2357,7 +2500,8 @@ mod tests {
         assert_eq!(images.len(), 1);
         assert!(images[0].ready);
         assert_eq!(images[0].os, "macOS");
-        assert_eq!(images[0].models, ["A Macmini9,1 — Macmini9,1"]);
+        assert_eq!(images[0].models[0].name, "A Macmini9,1");
+        assert_eq!(images[0].models[0].identifier, "Macmini9,1");
         for latest in [false, true] {
             store
                 .obtain(0x8103, 34, &Choice::Newest { latest }, |_, _| {
@@ -2567,8 +2711,12 @@ mod tests {
         assert_eq!(images.len(), 1);
         assert_eq!(images[0].os, "iPadOS");
         assert_eq!(
-            images[0].models,
-            ["A iPad13,18 — iPad13,18", "A iPad13,19 — iPad13,19"]
+            images[0]
+                .models
+                .iter()
+                .map(|m| m.identifier.as_str())
+                .collect::<Vec<_>>(),
+            ["iPad13,18", "iPad13,19"]
         );
     }
 
@@ -2599,22 +2747,27 @@ mod tests {
     }
 
     #[test]
-    fn removing_a_release_gives_up_its_download() {
+    fn cancelling_a_download_cannot_remove_a_stored_archive() {
         let temp = tempfile::tempdir().unwrap();
         let shelf = Shelf::new();
         shelf.slow.store(true, Ordering::SeqCst);
         let store = open(temp.path(), shelf.clone()).unwrap();
         store.download("Macmini9,1", None).unwrap();
-        until("the download", || store.snapshot().fetch.is_some());
+        until("the download", || shelf.fetched() == 1);
         let snapshot = store.snapshot();
         let id = snapshot.fetch.unwrap().id;
         assert_eq!(snapshot.images.len(), 1);
         assert!(snapshot.images[0].id == id && !snapshot.images[0].ready);
-        store.remove(&id).unwrap();
+        assert!(store.remove(&id).is_err());
+        store.cancel_download(&id).unwrap();
         until("the download to end", || store.snapshot().fetch.is_none());
         assert!(store.snapshot().images.is_empty());
         assert_eq!(shelf.fetched(), 1);
         shelf.slow.store(false, Ordering::SeqCst);
+        store.download("Macmini9,1", None).unwrap();
+        until("the new request to publish", || !builds(&store).is_empty());
+        assert!(store.cancel_download(&id).is_err());
+        assert_eq!(builds(&store), ["25A354"]);
     }
 
     #[test]
@@ -2813,7 +2966,7 @@ mod tests {
     }
 
     #[test]
-    fn an_old_waiter_cannot_cancel_a_new_request_for_the_same_archive() {
+    fn a_restore_protects_a_shared_download_until_its_last_waiter_leaves() {
         let temp = tempfile::tempdir().unwrap();
         let shelf = Shelf::new();
         let (done, resume) = shelf.pause_before_return();
@@ -2826,9 +2979,13 @@ mod tests {
         };
         let old = store.queue(&wanted);
         done.recv_timeout(Duration::from_secs(5)).unwrap();
-        store.remove(&wanted.id()).unwrap();
-        let new = store.queue(&wanted);
+        store.download("iPad13,18", None).unwrap();
+        assert!(store.snapshot().images[0].in_use);
+        assert!(store.cancel_download(&wanted.id()).is_err());
         drop(old);
+        assert!(!store.snapshot().images[0].in_use);
+        store.cancel_download(&wanted.id()).unwrap();
+        let new = store.queue(&wanted);
         resume.send(()).unwrap();
         until("the new request to publish", || !builds(&store).is_empty());
         assert_eq!(shelf.fetched(), 2);

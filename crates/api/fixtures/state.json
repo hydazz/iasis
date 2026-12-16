@@ -1497,7 +1497,12 @@
         "bytes": 19000000000,
         "summary": null,
         "models": [
-          "MacBook Air (M1, 2020) — MacBookAir10,1"
+          {
+            "ambiguous": false,
+            "kind": "macbook",
+            "identifier": "MacBookAir10,1",
+            "name": "MacBook Air (M1, 2020)"
+          }
         ],
         "ready": true,
         "error": null,
@@ -1513,7 +1518,7 @@
         "summary": null,
         "models": [],
         "ready": false,
-        "error": "The image download stopped",
+        "error": null,
         "path": null,
         "in_use": false
       }

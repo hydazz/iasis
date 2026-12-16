@@ -21,27 +21,15 @@
         <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,4,0">
             <CommandBar DefaultLabelPosition="Right" Background="Transparent" IsDynamicOverflowEnabled="False">
                 <AppBarButton x:Name="DownloadsButton" Label="Downloads" Visibility="Collapsed"
-                              ToolTipService.ToolTip="Show the image download">
+                              ToolTipService.ToolTip="Show downloads">
                     <AppBarButton.Icon>
                         <PathIcon x:Name="DownloadIcon" />
                     </AppBarButton.Icon>
                     <AppBarButton.Flyout>
                         <Flyout Placement="BottomEdgeAlignedRight">
-                            <StackPanel Width="300" Spacing="6">
-                                <TextBlock x:Name="DownloadHeading" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" MaxLines="2" />
-                                <Grid ColumnSpacing="4">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <ProgressBar x:Name="DownloadBar" Maximum="1" VerticalAlignment="Center" />
-                                    <Button Grid.Column="1" Click="CancelDownload_Click" Padding="6" Background="Transparent" BorderThickness="0"
-                                            ToolTipService.ToolTip="Cancel this download" AutomationProperties.Name="Cancel Download">
-                                        <FontIcon Glyph="&#xE711;" FontSize="12" />
-                                    </Button>
-                                </Grid>
-                                <TextBlock x:Name="DownloadDetail" Style="{StaticResource Secondary}" />
-                            </StackPanel>
+                            <ScrollViewer Width="350" MaxHeight="400">
+                                <StackPanel x:Name="Downloads" Spacing="4" />
+                            </ScrollViewer>
                         </Flyout>
                     </AppBarButton.Flyout>
                 </AppBarButton>

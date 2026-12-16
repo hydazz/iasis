@@ -4,6 +4,7 @@
 mod activity;
 mod agent;
 mod app;
+mod downloads;
 #[cfg(test)]
 mod fixtures;
 mod inspector;

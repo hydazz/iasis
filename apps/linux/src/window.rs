@@ -10,10 +10,11 @@ use std::{
 use adw::prelude::*;
 use chrono::{DateTime, Utc};
 use gtk::{gdk, gio, glib};
-use iasis_api::{HubView, Operation, Port, Request, Sharing, State};
+use iasis_api::{HubView, Operation, Port, Sharing, State};
 
 use crate::{
     app::App,
+    downloads::DownloadList,
     inspector::Inspector,
     model::{self, Device, DeviceActions, DeviceId, Download, HubDevices},
     row::{self, LINK_ICON, PortRow, WARNING_ICON},
@@ -76,10 +77,7 @@ pub struct Window {
     downloads: gtk::MenuButton,
     download_fraction: Rc<Cell<f64>>,
     download_icon: gtk::DrawingArea,
-    download_heading: gtk::Label,
-    download_bar: gtk::ProgressBar,
-    download_cancel: gtk::Button,
-    download_detail: gtk::Label,
+    download_list: DownloadList,
     download: RefCell<Option<Download>>,
 }
 
@@ -154,43 +152,11 @@ impl Window {
                 draw_progress(area, cairo, width, height, fraction.get())
             }
         });
-        let download_heading = gtk::Label::builder()
-            .xalign(0.0)
-            .wrap(true)
-            .css_classes(["heading"])
-            .build();
-        let download_bar = gtk::ProgressBar::builder()
-            .hexpand(true)
-            .valign(gtk::Align::Center)
-            .build();
-        let download_cancel = gtk::Button::builder()
-            .icon_name("process-stop-symbolic")
-            .tooltip_text("Cancel Download")
-            .css_classes(["flat", "circular"])
-            .build();
-        let download_progress = gtk::Box::builder().spacing(6).build();
-        download_progress.append(&download_bar);
-        download_progress.append(&download_cancel);
-        let download_detail = gtk::Label::builder()
-            .xalign(0.0)
-            .css_classes(["dimmed", "numeric"])
-            .build();
-        let download_box = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(6)
-            .margin_top(6)
-            .margin_bottom(6)
-            .margin_start(6)
-            .margin_end(6)
-            .width_request(300)
-            .build();
-        download_box.append(&download_heading);
-        download_box.append(&download_progress);
-        download_box.append(&download_detail);
+        let download_list = DownloadList::new();
         let downloads = gtk::MenuButton::builder()
             .child(&download_icon)
-            .popover(&gtk::Popover::builder().child(&download_box).build())
-            .tooltip_text("Show the image download")
+            .popover(&gtk::Popover::builder().child(&download_list.widget).build())
+            .tooltip_text("Show downloads")
             .visible(false)
             .build();
         downloads.update_property(&[gtk::accessible::Property::Label("Downloads")]);
@@ -271,10 +237,7 @@ impl Window {
             downloads,
             download_fraction,
             download_icon,
-            download_heading,
-            download_bar,
-            download_cancel,
-            download_detail,
+            download_list,
             download: RefCell::default(),
         });
         this.connect();
@@ -312,13 +275,6 @@ impl Window {
                     .map(|header| row::hub_header(&header.hub, header.sharing.as_ref()))
             });
             row.set_header(header.as_ref());
-        });
-
-        let weak = Rc::downgrade(self);
-        self.download_cancel.connect_clicked(move |_| {
-            if let Some(this) = weak.upgrade() {
-                this.cancel_download();
-            }
         });
 
         let weak = Rc::downgrade(self);
@@ -646,26 +602,14 @@ impl Window {
     fn show_progress(&self, state: Option<&State>) {
         *self.finishes.borrow_mut() = model::restore_finishes(self.devices.borrow().iter());
         let download = state.and_then(Download::new);
-        self.downloads.set_visible(download.is_some());
-        if let Some(download) = &download {
-            self.download_fraction.set(download.fraction);
-            self.download_icon.queue_draw();
-            self.download_heading
-                .set_label(&format!("{} ({})", download.title, download.build));
-            self.download_bar.set_fraction(download.fraction);
-        }
+        self.download_list
+            .show(&self.owner, state.map(|s| &s.images));
+        self.downloads.set_visible(!self.download_list.is_empty());
+        self.download_fraction
+            .set(download.as_ref().map_or(0.0, |d| d.fraction));
+        self.download_icon.queue_draw();
         *self.download.borrow_mut() = download;
         self.tick();
-    }
-
-    fn cancel_download(&self) {
-        let Some(app) = self.app() else { return };
-        if let Some(download) = self.download.borrow().as_ref() {
-            app.perform(Request::Remove {
-                image: download.id.clone(),
-            });
-        }
-        self.downloads.popdown();
     }
 
     /// Moves the time remaining on as the clock runs.
@@ -676,7 +620,7 @@ impl Window {
         self.title
             .set_subtitle(&model::restores_subtitle(finishes.len(), minutes));
         if let Some(download) = self.download.borrow().as_ref() {
-            self.download_detail.set_label(&download.detail(now));
+            self.download_list.tick(download, now);
         }
         self.inspector.tick();
     }
