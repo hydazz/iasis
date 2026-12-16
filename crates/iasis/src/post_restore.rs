@@ -369,8 +369,8 @@ impl SetupRead {
         }
     }
 
-    pub fn needs_read(&self) -> bool {
-        self.system.is_none() || self.action(true) != Some(SetupAction::Complete)
+    pub fn needs_read(&self, enroll: bool) -> bool {
+        self.system.is_none() || self.action(enroll) != Some(SetupAction::Complete)
     }
 
     pub fn finished(&mut self, step: StepKind) {
@@ -407,7 +407,12 @@ impl SetupRead {
 
 /// Discovery never initiates pairing. USB enumeration can precede lockdown. Only let an
 /// explicit command check trust once the same device answers over that service.
-pub(crate) fn read(udid: &str, known: &SetupRead, reachable: impl FnOnce() -> bool) -> SetupRead {
+pub(crate) fn read(
+    udid: &str,
+    known: &SetupRead,
+    enroll: bool,
+    reachable: impl FnOnce() -> bool,
+) -> SetupRead {
     let existing = || {
         restorekit::recovery::with_existing_session(udid, |paired| {
             let session = Session(paired);
@@ -429,7 +434,13 @@ pub(crate) fn read(udid: &str, known: &SetupRead, reachable: impl FnOnce() -> bo
             read.observe(
                 session.buddy().ok().as_ref(),
                 session.activation_state().ok(),
-                || enrollment::left(&session),
+                || {
+                    if enroll {
+                        enrollment::left(&session)
+                    } else {
+                        None
+                    }
+                },
             );
             read
         })
@@ -694,10 +705,10 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(read.action(false), Some(SetupAction::Check));
-        assert!(read.needs_read());
+        assert!(read.needs_read(true));
         read.observe(None, None, || unreachable!());
         assert_eq!(read.action(false), None);
-        assert!(read.needs_read());
+        assert!(read.needs_read(true));
 
         let buddy = Plist(unsafe { sys::plist_new_dict() });
         unsafe {
@@ -727,7 +738,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(read.action(false), None);
-        assert!(read.needs_read());
+        assert!(read.needs_read(true));
         read.observe(None, Some(false), || unreachable!());
         assert_eq!(read.action(true), None);
         read.observe(Some(&buddy), None, || unreachable!());
@@ -738,13 +749,14 @@ mod tests {
         assert_eq!(read.action(true), Some(Advance));
         read.observe(Some(&buddy), Some(true), || None);
         assert_eq!(read.action(false), Some(Complete));
+        assert!(!read.needs_read(false));
         assert_eq!(read.action(true), None);
-        assert!(read.needs_read());
+        assert!(read.needs_read(true));
         read.observe(Some(&buddy), Some(true), || Some(true));
         assert_eq!(read.action(true), Some(Advance));
         read.observe(Some(&buddy), Some(true), || Some(false));
         assert_eq!(read.action(true), Some(Complete));
-        assert!(!read.needs_read());
+        assert!(!read.needs_read(true));
         set(c"SetupDone");
         read.observe(Some(&buddy), Some(false), || unreachable!());
         assert_eq!(read.action(true), Some(Complete));

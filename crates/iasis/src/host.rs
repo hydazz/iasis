@@ -529,6 +529,7 @@ struct Shared {
     /// Keep lease reports independent of the view lock and slow USB reads.
     reported: Mutex<(Seen, [RestoreAccess; PORT_COUNT])>,
     identified: Mutex<Identified>,
+    settings: Arc<crate::restore_settings::Settings>,
     trusted: Mutex<[Option<(Attachment, SetupRead)>; PORT_COUNT]>,
     identified_version: AtomicU64,
     failure: Mutex<Option<String>>,
@@ -994,8 +995,9 @@ impl Shared {
             .cloned()
             .unwrap_or_default();
         let seen = observe(snapshot, port);
+        let enroll = self.settings.get().setup.enroll;
         let readable = target.filter(|device| {
-            last.needs_read()
+            last.needs_read(enroll)
                 && !self.work.ports.lock().unwrap()[i].busy()
                 && crate::view::setup_ready(&status.ports[i], seen, Some(device), &self.models)
         });
@@ -1016,7 +1018,7 @@ impl Shared {
                 .iter()
                 .find(|d| d.ecid == ecid)
         };
-        let read = crate::post_restore::read(udid, &last, || running().is_some());
+        let read = crate::post_restore::read(udid, &last, enroll, || running().is_some());
         // Lockdown can report the board without pairing. Reuse discovery on
         // retries so repeated setup checks don't probe other devices.
         if (known.is_none()
@@ -1075,6 +1077,7 @@ impl Link {
         work: Arc<Work>,
         models: Arc<Models>,
         inventory: Arc<Inventory>,
+        settings: Arc<crate::restore_settings::Settings>,
     ) -> Result<Self> {
         let session = (RandomState::new().hash_one(hub.serial()) as u32).max(1);
         let shared = Arc::new(Shared {
@@ -1093,6 +1096,7 @@ impl Link {
             view: Mutex::default(),
             reported: Mutex::default(),
             identified: Mutex::default(),
+            settings,
             trusted: Mutex::default(),
             identified_version: AtomicU64::new(0),
             failure: Mutex::default(),
