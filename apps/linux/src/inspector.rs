@@ -184,7 +184,7 @@ pub fn step_row(step: &OperationStep) -> (gtk::Box, Option<ProgressDetail>) {
     }
     if let Some(text) = step
         .prompt
-        .map(|p| p.instruction())
+        .map(|p| p.instruction(step.kind))
         .or(step.error.as_deref())
     {
         column.append(&message(text));

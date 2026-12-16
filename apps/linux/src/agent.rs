@@ -128,6 +128,39 @@ fn reply(stream: &UnixStream) -> Result<Reply, String> {
     }
 }
 
+/// Dropping this future closes the dedicated preparation connection.
+pub async fn plan(request: Request, instruction: impl Fn(&str)) -> Result<Reply, String> {
+    use gio::prelude::*;
+    let address = gio::UnixSocketAddress::new(&socket());
+    let stream = gio::SocketClient::new()
+        .connect_future(&address)
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut line = serde_json::to_vec(&request).map_err(|e| e.to_string())?;
+    line.push(b'\n');
+    let (_, _, error) = stream
+        .output_stream()
+        .write_all_future(line, Default::default())
+        .await
+        .map_err(|(_, e)| e.to_string())?;
+    if let Some(error) = error {
+        return Err(error.to_string());
+    }
+    let input = gio::DataInputStream::new(&stream.input_stream());
+    loop {
+        let line = input
+            .read_line_utf8_future(Default::default())
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or(CLOSED)?;
+        match serde_json::from_str(&line).map_err(|e| e.to_string())? {
+            Reply::Preparing(message) => instruction(&message),
+            Reply::Error(message) => return Err(message),
+            reply => return Ok(reply),
+        }
+    }
+}
+
 /// Ask once, off the main loop. An error reply is an `Err`.
 pub async fn ask(mut request: Request) -> Result<Reply, String> {
     gio::spawn_blocking(move || {

@@ -289,7 +289,9 @@ fn restore_plan() {
     let mut options = actions::resolve(&state.restore_settings, RestoreOptions::default());
     let stored = actions::plan(&state, &plan, &options, false);
     let latest = actions::plan(&state, &plan, &options, true);
-    assert!(stored.starts_with("Skipped port 5. The device disconnected.\nRestore will erase:"));
+    for device in &plan.devices {
+        assert!(stored.contains(&device.ecid) && latest.contains(&device.ecid));
+    }
     assert!(stored.contains("26A100") && stored.contains("--latest"));
     assert!(latest.contains("26B131") && !latest.contains("26A100"));
     assert!(!stored.contains("en-AU") && !latest.contains("en-AU"));
@@ -300,9 +302,7 @@ fn restore_plan() {
     offer.held.as_mut().unwrap().os = "iPadOS".into();
     let first = plan.devices.remove(0);
     plan.devices = vec![mobile];
-    plan.skipped.clear();
     let text = actions::plan(&state, &plan, &options, false);
-    assert!(text.starts_with("Restore will erase:"));
     assert!(text.contains("en-AU"));
     assert!(!text.contains("shut down"));
     plan.devices.push(first);

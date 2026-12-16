@@ -27,7 +27,7 @@ struct ContractTests {
         let requests: [AgentRequest] = [
             .state,
             .watch,
-            .plan(hubs: selection),
+            .plan(hubs: selection, operation: .restore),
             .restore(
                 devices: [ConfirmedDevice(ecid: "00020000a5150009", build: "26B131"), ConfirmedDevice(ecid: "00100000a5150007", build: nil)],
                 latest: true
@@ -87,6 +87,8 @@ struct ContractTests {
         case let .releases(releases): try written(["releases": releases])
         case let .submission(result): try written(["submission": result])
         case let .jobs(ids): try written(["jobs": ids])
+        case let .preparing(message): try written(["preparing": message])
+        case let .prepared(hubs): try written(["prepared": hubs])
         case let .plan(planned): try written(["plan": planned])
         case let .supervision(identity): try written(["supervision": identity])
         case let .report(report): try written(["report": report])

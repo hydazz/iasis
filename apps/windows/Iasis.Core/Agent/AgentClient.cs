@@ -10,7 +10,7 @@ public interface IAgent
     /// Yields the current state immediately, then each change until the connection closes.
     IAsyncEnumerable<AgentState> States(CancellationToken token);
 
-    Task<Reply> Ask(Request request, CancellationToken token = default);
+    Task<Reply> Ask(Request request, CancellationToken token = default, Action<string>? instruction = null);
 
     /// Reports cumulative bytes sent. The agent verifies the archive before it replies.
     Task Import(string file, Action<long> progress, CancellationToken token = default);
@@ -41,9 +41,6 @@ public static class AgentRequests
 
     public static async Task<List<Release>> Releases(this IAgent agent, string model, CancellationToken token = default) =>
         await agent.Ask(new ReleasesRequest(model), token) is ReleasesReply reply ? reply.Releases : throw Unexpected();
-
-    public static async Task<RestorePlan> Plan(this IAgent agent, List<Selection> hubs, CancellationToken token = default) =>
-        await agent.Ask(new PlanRequest(hubs), token) is PlanReply reply ? reply.Plan : throw Unexpected();
 
     public static async Task<string> Report(this IAgent agent, CancellationToken token = default) =>
         await agent.Ask(new ReportRequest(), token) is ReportReply reply ? reply.Text : throw Unexpected();
@@ -80,13 +77,21 @@ public sealed class AgentClient(string socket) : IAgent
         throw new AgentUnavailableException();
     }
 
-    public async Task<Reply> Ask(Request request, CancellationToken token = default)
+    public async Task<Reply> Ask(Request request, CancellationToken token = default, Action<string>? instruction = null)
     {
         using var connection = await Connect(token);
         await using var stream = new NetworkStream(connection);
         await Write(stream, request, token);
         using var reader = new StreamReader(stream, Encoding.UTF8);
-        return Answer(await reader.ReadLineAsync(token));
+        while (true)
+        {
+            var reply = Answer(await reader.ReadLineAsync(token));
+            if (reply is not PreparingReply prompt || request is not PlanRequest)
+            {
+                return reply;
+            }
+            instruction?.Invoke(prompt.Message);
+        }
     }
 
     public async Task Import(string file, Action<long> progress, CancellationToken token = default)

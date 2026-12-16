@@ -222,7 +222,7 @@ public static class StateDevices
     }
 }
 
-/// The requests a selection supports. Restore can plan a subset and explain the rest.
+/// The requests a selection supports.
 public sealed class DeviceActions
 {
     public DfuRequest? Dfu { get; }
@@ -242,12 +242,9 @@ public sealed class DeviceActions
         }
         if (devices.Selections() is { } hubs)
         {
-            if (devices.Any(device => device.Port.Restore))
-            {
-                Restore = hubs;
-            }
             if (devices.All(device => device.Port.Restore))
             {
+                Restore = hubs;
                 Revive = hubs;
             }
             if (devices.All(device => device.Port.Reboot))
@@ -271,7 +268,7 @@ public sealed class DeviceActions
 
 public sealed record RestoreChoice(string Title, bool Latest);
 
-public sealed record RestoreConfirmation(List<Planned> Planned, List<string> Skipped)
+public sealed record RestoreConfirmation(List<Planned> Planned)
 {
     /// Pin each known build so a catalog refresh cannot change the selection.
     public List<Confirmed> Devices(bool latest) =>
@@ -285,8 +282,7 @@ public sealed record RestoreConfirmation(List<Planned> Planned, List<string> Ski
         _ => $"{Planned.Count} devices",
     }} to factory settings?";
 
-    public string Message => "This erases all data and can't be undone." +
-        (Skipped.Count == 0 ? "" : "\n\n" + string.Join("\n", Skipped));
+    public const string Message = "This erases all data and can't be undone.";
 
     public List<RestoreChoice> Choices =>
         Planned.Any(planned => planned.Offer?.Newer == true)

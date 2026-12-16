@@ -225,10 +225,8 @@ struct DeviceActions: Equatable {
         let devices = rows.filter(\.isPresent)
         guard !devices.isEmpty, devices.allSatisfy(\.port.occupied) else { return }
         if let hubs = devices.selections {
-            if devices.contains(where: \.port.restore) {
-                restore = hubs
-            }
             if devices.allSatisfy(\.port.restore) {
+                restore = hubs
                 revive = hubs
             }
             if devices.allSatisfy(\.port.reboot) {
@@ -258,7 +256,7 @@ struct RestoreConfirmation {
     }
 
     let planned: [AgentState.Planned]
-    var skipped: [String] = []
+    static let message = "This erases all data and can't be undone."
 
     /// Pin each known build so a catalog refresh cannot change the selection.
     func devices(latest: Bool) -> [ConfirmedDevice] {
@@ -277,11 +275,6 @@ struct RestoreConfirmation {
             "this device"
         }
         return "Restore \(subject) to factory settings?"
-    }
-
-    var message: String {
-        let warning = "This erases all data and can't be undone."
-        return skipped.isEmpty ? warning : warning + "\n\n" + skipped.joined(separator: "\n")
     }
 
     var choices: [Choice] {

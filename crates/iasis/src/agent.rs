@@ -19,7 +19,7 @@ use iasis_api::{
     Diagnostics, HubView, JobRecord, Operation, Planned, Reply, Request, RestoreOptions,
     RestorePlan, Selection, SetupOptions, State, Submission, Target,
 };
-use iasis_protocol::{CommandResult, Port, PortAction, RestoreSelection};
+use iasis_protocol::{ButtonEvent, CommandResult, PORT_COUNT, Port, PortAction, RestoreSelection};
 use nusb::DeviceInfo;
 use secrecy::SecretString;
 use zeroize::{Zeroize, Zeroizing};
@@ -36,7 +36,7 @@ use crate::{
     logging::hub_port,
     parse_serial,
     restore::RestoreEngine,
-    topology::Functions,
+    topology::{Functions, Snapshot},
     update, view,
     watch::Watch,
 };
@@ -416,24 +416,19 @@ fn duplicate_ecids(ids: impl Iterator<Item = u64>) -> HashSet<u64> {
 
 #[derive(Debug, Default)]
 struct Identified {
-    devices: Vec<(String, Port, u64)>,
+    ecids: [u64; PORT_COUNT],
     skipped: Vec<String>,
 }
 
-fn identification_results(
-    results: Vec<(&str, Port, Result<u64>)>,
-    models: &Models,
-    hub_name: impl Fn(&str) -> String,
-) -> Result<Identified> {
+fn button_results(results: Vec<(Port, Result<u64>)>, models: &Models) -> Result<Identified> {
     let duplicates = duplicate_ecids(
         results
             .iter()
-            .filter_map(|(_, _, result)| result.as_ref().ok().copied()),
+            .filter_map(|(_, result)| result.as_ref().ok().copied()),
     );
-    let several_hubs = results.windows(2).any(|pair| pair[0].0 != pair[1].0);
     let several_ports = results.len() > 1;
     let mut found = Identified::default();
-    for (hub, port, result) in results {
+    for (port, result) in results {
         let reason = match result {
             Ok(id) if duplicates.contains(&id) => {
                 "The same ECID appeared on multiple ports.".into()
@@ -441,22 +436,19 @@ fn identification_results(
             // Some USB modes provide the ECID without repeating the chip ID.
             Ok(id) if let Some(reason) = models.restore_issue(id) => reason.into(),
             Ok(id) => {
-                found.devices.push((hub.to_owned(), port, id));
+                found.ecids[port.index()] = id;
                 continue;
             }
             Err(error) if !several_ports => return Err(error),
             Err(error) => crate::post_restore::message(&error),
         };
-        let place = if several_hubs {
-            format!("{} ({hub}) port {}", hub_name(hub), port.number())
-        } else {
-            format!("port {}", port.number())
-        };
-        found.skipped.push(format!("Skipped {place}. {reason}"));
+        found
+            .skipped
+            .push(format!("Skipped port {}. {reason}", port.number()));
     }
     if !found.skipped.is_empty() {
         let message = found.skipped.join("\n");
-        ensure!(!found.devices.is_empty(), "{message}");
+        ensure!(found.ecids != [0; PORT_COUNT], "{message}");
         log::info!("{message}");
     }
     Ok(found)
@@ -514,10 +506,7 @@ fn submit_confirmed(
                 };
                 let issue = if device_ecid(&snapshot, port, None) == Some(ecid) {
                     crate::dfu::assess(hub.work.hub, port, &status, &snapshot, None)
-                        .ready_to_confirm(
-                            &status.ports[port.index()],
-                            crate::native::mux::missing_for,
-                        )
+                        .can_confirm(&status.ports[port.index()], crate::native::mux::missing_for)
                         .err()
                 } else {
                     Some("The device can't be identified on this port.".to_owned())
@@ -579,25 +568,69 @@ fn missing_identities(
         .fold(0, |mask, p| mask | (1 << p.index()))
 }
 
-fn revive_targets(status: &iasis_protocol::Status, selected: &[Target]) -> Result<Vec<Target>> {
-    for target in selected {
+/// A fresh USB route can precede the hub's echo of the host's restore access.
+fn check_prepared(
+    hub: &Attendance,
+    status: &iasis_protocol::Status,
+    snapshot: &Snapshot,
+    selection: &Selection,
+) -> Result<()> {
+    ensure!(
+        status.restore_session() == Some(selection.session),
+        "The hub isn't ready to restore."
+    );
+    check_targets(status, &selection.targets)?;
+    for target in &selection.targets {
+        let port = target.port;
+        let ecid = target.ecid.context("Missing device identity")?;
         ensure!(
-            status.restore_mask() & (1 << target.port.index()) != 0,
-            "There's no device ready to restore on port {}",
-            target.port.number()
+            status.ready_mask() & (1 << port.index()) != 0,
+            "Port {} isn't ready.",
+            port.number()
         );
+        ensure!(
+            device_ecid(snapshot, port, None) == Some(ecid),
+            "The device on port {} changed.",
+            port.number()
+        );
+        crate::dfu::assess(hub.work.hub, port, status, snapshot, None)
+            .actions(&status.ports[port.index()], crate::native::mux::missing_for)
+            .restore
+            .map_err(anyhow::Error::msg)?;
     }
-    targets(status, selected)
+    Ok(())
 }
 
-/// Resolve each selection to the session, generation and ECID the client saw.
-fn targets(status: &iasis_protocol::Status, selected: &[Target]) -> Result<Vec<Target>> {
-    let mut targets: Vec<Target> = Vec::new();
-    for target in selected {
+/// Reject known conflicts before pairing or changing modes. Identification
+/// can fill in missing ECIDs, so check the complete batch again afterwards.
+fn check_batch(groups: &[Selection], models: &Models) -> Result<()> {
+    ensure!(!groups.is_empty(), "No devices selected");
+    let mut hubs = HashSet::new();
+    let mut devices = HashSet::new();
+    for group in groups {
+        let serial = parse_serial(&group.hub).map_err(anyhow::Error::msg)?;
+        ensure!(hubs.insert(serial), "The same hub is selected twice");
+        for ecid in group.targets.iter().filter_map(|target| target.ecid) {
+            ensure!(
+                devices.insert(ecid),
+                "The same ECID appeared on multiple ports."
+            );
+            if let Some(reason) = models.restore_issue(ecid) {
+                bail!(reason);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A port can be selected once, on the attachment the client saw.
+fn check_targets(status: &iasis_protocol::Status, selected: &[Target]) -> Result<()> {
+    ensure!(!selected.is_empty(), "no ports selected");
+    for (index, target) in selected.iter().enumerate() {
         let port = target.port;
         let number = port.number();
         ensure!(
-            !targets.iter().any(|other| other.port == port),
+            !selected[..index].iter().any(|other| other.port == port),
             "Port {number} is selected twice"
         );
         ensure!(
@@ -612,10 +645,8 @@ fn targets(status: &iasis_protocol::Status, selected: &[Target]) -> Result<Vec<T
                 .is_none_or(|known| known == id)),
             "A different device is on port {number}. Check your selection."
         );
-        targets.push(*target);
     }
-    ensure!(!targets.is_empty(), "no ports selected");
-    Ok(targets)
+    Ok(())
 }
 
 /// The caller holds the reservation lock across hubs. Check all ports before replacing any result.
@@ -833,16 +864,6 @@ impl Agent {
         Ok((hub, link))
     }
 
-    /// The name the apps show for the hub.
-    fn hub_name(&self, serial: &str) -> String {
-        self.hub(serial)
-            .ok()
-            .and_then(|(_, link)| link.status())
-            .map(|status| status.settings.name.as_str().to_owned())
-            .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| "Iasis".into())
-    }
-
     fn reserve_command(&self, hub: &Attendance, port: Port) -> Result<CommandPort> {
         let updating = self.updating.lock().unwrap();
         available(&updating, hub.work.hub)?;
@@ -871,17 +892,14 @@ impl Agent {
         let mut hubs = HashSet::new();
         let mut reserved = Vec::new();
         for selection in selections {
-            let (hub, link, targets) = self.checked(selection, |actions| match action {
+            let (hub, link, _, _snapshot) = self.checked(selection, |actions| match action {
                 PortAction::Dfu => actions.dfu,
                 _ => actions.reboot,
             })?;
             ensure!(hubs.insert(hub.work.hub), "The same hub is selected twice");
-            for target in targets {
-                reserved.push((
-                    self.reserve_command(&hub, target.port)?,
-                    link.clone(),
-                    target,
-                ));
+            for &target in &selection.targets {
+                let command = self.reserve_command(&hub, target.port)?;
+                reserved.push((command, link.clone(), target));
             }
         }
 
@@ -988,7 +1006,7 @@ impl Agent {
         &self,
         selection: &Selection,
         takes: impl Fn(crate::dfu::Actions) -> Result<(), String>,
-    ) -> Result<(Arc<Attendance>, Arc<Link>, Vec<Target>)> {
+    ) -> Result<(Arc<Attendance>, Arc<Link>, iasis_protocol::Status, Snapshot)> {
         let (hub, link) = self.hub(&selection.hub)?;
         ensure!(
             selection.session == link.session(),
@@ -997,13 +1015,14 @@ impl Agent {
         let (status, snapshot) = link
             .sample()
             .context("The agent is waiting for the hub's status")?;
-        let targets = targets(&status, &selection.targets)?;
+        check_targets(&status, &selection.targets)?;
         let host = view::Host {
             store: self.store.as_ref().ok(),
             models: &self.models,
         };
         let serial = link.hub().serial();
-        let refusals: Vec<String> = targets
+        let refusals: Vec<String> = selection
+            .targets
             .iter()
             .filter_map(|target| {
                 let port = target.port;
@@ -1026,7 +1045,7 @@ impl Agent {
             })
             .collect();
         ensure!(refusals.is_empty(), "{}", refusals.join(" "));
-        Ok((hub, link, targets))
+        Ok((hub, link, status, snapshot))
     }
 
     fn diagnostics(&self, serial: &str) -> Result<Diagnostics> {
@@ -1078,138 +1097,229 @@ impl Agent {
         }
     }
 
-    fn identify(&self, host: &job::Host, group: &Selection, mut target: Target) -> Result<u64> {
-        let (hub, link) = self.hub(&group.hub)?;
-        ensure!(link.session() == group.session, "The hub reconnected");
-        let (status, snapshot) = link.observe()?;
-        targets(&status, &[target])?;
-        if let Some(reason) = snapshot.restore_issue(target.port).or_else(|| {
-            device_ecid(&snapshot, target.port, target.ecid)
-                .and_then(|ecid| self.models.restore_issue(ecid))
-        }) {
-            bail!(reason);
-        }
-        // Identification holds the port like a command. It isn't an operation of its own: a
-        // failure returns to the client that asked to restore.
-        let _reserved = {
-            let updating = self.updating.lock().unwrap();
-            available(&updating, hub.work.hub)?;
-            hub.work.ports.lock().unwrap()[target.port.index()].require_idle(target.port)?;
-            if let Some(ecid) = crate::identity::observe(&snapshot, target.port).identity(None) {
-                ensure!(!self.jobs.lock().unwrap().owns(ecid), "The device is busy");
-                ensure!(
-                    target.ecid.is_none_or(|expected| expected == ecid),
-                    "The selected device moved"
-                );
-                if crate::identity::confirmation_ecid(&snapshot, target.port) == Some(ecid)
-                    && crate::dfu::assess(hub.work.hub, target.port, &status, &snapshot, None)
-                        .ready_to_confirm(
-                            &status.ports[target.port.index()],
-                            crate::native::mux::missing_for,
-                        )
-                        .map_err(anyhow::Error::msg)?
-                {
-                    return Ok(ecid);
-                }
-                target.ecid = Some(ecid);
-            }
-            hub.work.reserve_command(target.port)?
-        };
-        let place = crate::logging::hub_port(hub.work.hub, target.port);
-        let result = job::identify(host.clone(), hub, target);
-        match &result {
-            Ok(ecid) => log::info!("{place}: identified {ecid:016x} for restore"),
-            Err(error) => log::warn!("{place}: couldn't identify the device: {error:#}"),
-        }
-        result
-    }
-
-    fn identify_selection(&self, selections: &[Selection]) -> Result<Identified> {
+    /// A button hold identifies ports on this hub. Pairing waits for the
+    /// second hold, and a missing device needn't stop the other ports.
+    fn identify_button(
+        &self,
+        hub: &Attendance,
+        link: &Link,
+        event: ButtonEvent,
+    ) -> Result<Identified> {
         let host = self.job_host(self.store()?);
-        let mut asked = HashSet::new();
-        let mut ports = Vec::new();
-        for group in selections {
-            for &target in &group.targets {
-                ensure!(
-                    asked.insert((&group.hub, target.port)),
-                    "The same port is selected twice"
-                );
-                ports.push((group, target));
+        let (status, snapshot) = link.observe()?;
+        let selected: Vec<_> = Port::ALL
+            .into_iter()
+            .filter(|port| event.ports & (1 << port.index()) != 0)
+            .map(|port| Target {
+                port,
+                generation: event.generations[port.index()],
+                ecid: device_ecid(&snapshot, port, None),
+            })
+            .collect();
+
+        let identify = |target: Target| -> Result<u64> {
+            let port = target.port;
+            check_targets(&status, &[target])?;
+            if let Some(reason) = snapshot
+                .restore_issue(port)
+                .or_else(|| target.ecid.and_then(|ecid| self.models.restore_issue(ecid)))
+            {
+                bail!(reason);
             }
-        }
+            let _reserved = {
+                let updating = self.updating.lock().unwrap();
+                available(&updating, hub.work.hub)?;
+                hub.work.ports.lock().unwrap()[port.index()].require_idle(port)?;
+                if let Some(ecid) = target.ecid {
+                    ensure!(!self.jobs.lock().unwrap().owns(ecid), "The device is busy");
+                    if crate::identity::confirmation_ecid(&snapshot, port) == Some(ecid)
+                        && crate::dfu::assess(hub.work.hub, port, &status, &snapshot, None)
+                            .can_confirm(
+                                &status.ports[port.index()],
+                                crate::native::mux::missing_for,
+                            )
+                            .map_err(anyhow::Error::msg)?
+                    {
+                        return Ok(ecid);
+                    }
+                }
+                hub.work.reserve_command(port)?
+            };
+            let _taken = hub.work.take(port)?;
+            let target = job::identify(&host, hub, target, || {
+                ensure!(link.alive(), "The hub disconnected");
+                Ok(())
+            })?;
+            target.ecid.context("Missing device identity")
+        };
         let results = thread::scope(|scope| {
-            let tasks: Vec<_> = ports
+            let tasks: Vec<_> = selected
                 .into_iter()
-                .map(|(group, target)| {
-                    let host = &host;
-                    let task = scope.spawn(move || self.identify(host, group, target));
-                    (group, target.port, task)
-                })
+                .map(|target| (target.port, scope.spawn(move || identify(target))))
                 .collect();
             tasks
                 .into_iter()
-                .map(|(group, port, task)| {
-                    (
-                        group.hub.as_str(),
-                        port,
-                        task.join().expect("identification worker"),
-                    )
+                .map(|(port, task)| {
+                    let result = task.join().expect("identification worker");
+                    let place = hub_port(hub.work.hub, port);
+                    match &result {
+                        Ok(ecid) => log::info!("{place}: identified {ecid:016x} for restore"),
+                        Err(error) => {
+                            log::warn!("{place}: couldn't identify the device: {error:#}")
+                        }
+                    }
+                    (port, result)
                 })
                 .collect()
         });
-        identification_results(results, &self.models, |hub| self.hub_name(hub))
+        button_results(results, &self.models)
     }
 
-    fn plan(&self, selections: &[Selection]) -> Result<RestorePlan> {
+    /// Reserve the entire selection before asking any device to pair. Only the
+    /// client can submit the resulting plan, after the preparation sheet closes.
+    fn plan(
+        &self,
+        mut groups: Vec<Selection>,
+        operation: Operation,
+        prep: &Preparation,
+    ) -> Result<Reply> {
         let store = self.store()?;
-        let found = self.identify_selection(selections)?;
-        let devices = found
-            .devices
-            .into_iter()
-            .map(|(hub, port, ecid)| {
-                let model = self.models.model(ecid);
-                let offer = model
-                    .as_ref()
-                    .and_then(|model| model.hardware())
-                    .map(|(chip, board)| store.offer(chip, board));
-                let device = model.and_then(|model| model.name(Some(store)));
-                Planned {
-                    hub,
-                    port,
-                    ecid: format!("{ecid:016x}"),
-                    device,
-                    offer,
+        let host = self.job_host(store);
+        check_batch(&groups, &self.models)?;
+        let mut reservations = Vec::new();
+        let mut ports = Vec::new();
+        let multiple = groups.len() > 1;
+        for group in &mut groups {
+            let (hub, link, status, _) = self.checked(group, |a| a.restore.map(drop))?;
+            let label = if multiple {
+                let name = match status.settings.name.as_str() {
+                    "" => "Iasis",
+                    name => name,
+                };
+                format!("{name} ({}) · ", group.hub)
+            } else {
+                String::new()
+            };
+            for target in &mut group.targets {
+                reservations.push(self.reserve_command(&hub, target.port)?);
+                ports.push((hub.clone(), link.clone(), target, label.clone()));
+            }
+        }
+        let failure = Mutex::new(None);
+        thread::scope(|scope| {
+            for (index, (hub, link, target, label)) in ports.into_iter().enumerate() {
+                let host = &host;
+                let failure = &failure;
+                scope.spawn(move || {
+                    let check = || {
+                        prep.check()?;
+                        ensure!(link.alive(), "The hub disconnected");
+                        Ok(())
+                    };
+                    let result = (|| -> Result<()> {
+                        check()?;
+                        let _taken = hub.work.take(target.port)?;
+                        *target = job::identify(host, &hub, *target, check)?;
+                        let ecid = target.ecid.unwrap();
+                        ensure!(!self.jobs.lock().unwrap().owns(ecid), "The device is busy");
+                        if let Some(reason) = self.models.restore_issue(ecid) {
+                            bail!(reason);
+                        }
+                        target.generation =
+                            job::prepare_recovery(host, &link, *target, check, |message| {
+                                prep.prompt(index, message)
+                            })?;
+                        Ok(())
+                    })();
+                    if let Err(error) = result {
+                        failure.lock().unwrap().get_or_insert_with(|| {
+                            prep.cancelled.store(true, Ordering::Relaxed);
+                            anyhow::anyhow!(
+                                "{label}Port {}: {}",
+                                target.port.number(),
+                                crate::post_restore::message(&error)
+                            )
+                        });
+                    }
+                });
+            }
+        });
+        if let Some(error) = failure.into_inner().unwrap() {
+            return Err(error);
+        }
+        // A catalog lookup can block long after the client cancels.
+        drop(reservations);
+        prep.check()?;
+        check_batch(&groups, &self.models)?;
+        let mut devices = Vec::new();
+        let mut offers = BTreeMap::new();
+        for group in &groups {
+            for target in &group.targets {
+                prep.check()?;
+                let ecid = target.ecid.unwrap();
+                if operation == Operation::Restore {
+                    let model = self.models.model(ecid);
+                    let offer = model.as_ref().and_then(|m| m.hardware()).map(|hardware| {
+                        offers
+                            .entry(hardware)
+                            .or_insert_with(|| store.offer(hardware.0, hardware.1))
+                            .clone()
+                    });
+                    devices.push(Planned {
+                        hub: group.hub.clone(),
+                        port: target.port,
+                        ecid: format!("{ecid:016x}"),
+                        device: model.and_then(|m| m.name(Some(store))),
+                        offer,
+                    });
                 }
-            })
-            .collect();
-        Ok(RestorePlan {
-            devices,
-            skipped: found.skipped,
+            }
+        }
+        // A ready device may have left while another was waiting for Trust.
+        let updating = self.updating.lock().unwrap();
+        for group in &groups {
+            prep.check()?;
+            self.prepared(group, &updating)?;
+        }
+        Ok(match operation {
+            Operation::Restore => Reply::Plan(RestorePlan { devices }),
+            Operation::Revive => Reply::Prepared(groups),
         })
+    }
+
+    /// Probe only idle ports, with job admission locked until the last probe.
+    fn prepared(&self, group: &Selection, updating: &FirmwareUpdates) -> Result<Arc<Attendance>> {
+        let (hub, link) = self.hub(&group.hub)?;
+        ensure!(link.session() == group.session, "The hub reconnected");
+        available(updating, hub.work.hub)?;
+        let (status, mut snapshot) = link.observe()?;
+        for target in &group.targets {
+            let port = target.port;
+            hub.work.ports.lock().unwrap()[port.index()].require_idle(port)?;
+            if device_ecid(&snapshot, port, None).is_none() {
+                snapshot.query_port_identity(port);
+            }
+        }
+        check_prepared(&hub, &status, &snapshot, group)?;
+        Ok(hub)
     }
 
     fn revive(&self, selections: &[Selection], latest: bool) -> Result<Vec<u64>> {
         let store = self.store()?;
-        ensure!(!selections.is_empty(), "no ports selected");
+        check_batch(selections, &self.models)?;
         let mut checked = Vec::new();
-        for selection in selections {
-            let (hub, link, _) = self.checked(selection, |actions| actions.restore.map(drop))?;
-            ensure!(
-                !checked.iter().any(|(other, _)| Arc::ptr_eq(other, &hub)),
-                "The same hub is selected twice"
-            );
-            let status = link
-                .status()
-                .context("The agent is waiting for the hub's status")?;
-            checked.push((hub, revive_targets(&status, &selection.targets)?));
-        }
         let updating = self.updating.lock().unwrap();
+        for selection in selections {
+            let hub = self.prepared(selection, &updating)?;
+            checked.push((hub, selection.targets.clone()));
+        }
         self.start_jobs(
             store,
             &updating,
             &checked,
             &job::Ask {
                 operation: Operation::Revive,
+                from_button: false,
                 release: Choice::Newest { latest },
                 after: job::AfterErase::default(),
             },
@@ -1217,7 +1327,12 @@ impl Agent {
     }
 
     /// Restore each confirmed device with its selected build when known.
-    fn restore(&self, confirmed: &[(u64, Choice)], after: job::AfterErase) -> Result<Submission> {
+    fn restore(
+        &self,
+        confirmed: &[(u64, Choice)],
+        after: job::AfterErase,
+        from_button: bool,
+    ) -> Result<Submission> {
         let store = self.store()?;
         let hubs: Vec<_> = self.hubs.lock().unwrap().values().cloned().collect();
         // An identity probe can interrupt a native worker. Hold the reservation lock until
@@ -1243,6 +1358,7 @@ impl Agent {
                 .context("The device isn't one that was confirmed")?;
             let ask = job::Ask {
                 operation: Operation::Restore,
+                from_button,
                 release: release.clone(),
                 after: after.clone(),
             };
@@ -1375,12 +1491,7 @@ impl Agent {
                     Err(error) => Reply::Error(format!("{error:#}")),
                 };
             }
-            Request::Plan { hubs } => {
-                return match self.plan(&hubs) {
-                    Ok(planned) => Reply::Plan(planned),
-                    Err(error) => Reply::Error(crate::post_restore::message(&error)),
-                };
-            }
+            Request::Plan { .. } => unreachable!("preparation owns its connection"),
             Request::Restore {
                 devices,
                 latest,
@@ -1404,7 +1515,8 @@ impl Agent {
                     })
                     .collect::<Result<Vec<_>>>();
                 let after = self.restore_settings.after_erase(&options);
-                return match confirmed.and_then(|confirmed| self.restore(&confirmed, after?)) {
+                return match confirmed.and_then(|confirmed| self.restore(&confirmed, after?, false))
+                {
                     Ok(submission) => Reply::Submission(submission),
                     Err(error) => Reply::Error(crate::post_restore::message(&error)),
                 };
@@ -1560,7 +1672,7 @@ impl Agent {
                                 .filter(|&&ecid| ecid != 0)
                                 .map(|ecid| (*ecid, HOLD_RELEASE))
                                 .collect();
-                            self.restore(&confirmed, after)
+                            self.restore(&confirmed, after, true)
                         });
                     let mut notices = if last_request == Some(selection.request) {
                         std::mem::take(&mut skipped)
@@ -1586,36 +1698,21 @@ impl Agent {
                 {
                     last_request = Some(event.id);
                     skipped.clear();
-                    let targets = Port::ALL
-                        .into_iter()
-                        .filter(|p| event.ports & (1 << p.index()) != 0)
-                        .map(|port| Target {
-                            port,
-                            generation: event.generations[port.index()],
-                            ecid: None,
-                        })
-                        .collect();
-                    let selection = Selection {
-                        hub: format!("{:016x}", hub.work.hub),
-                        session: link.session(),
-                        targets,
-                    };
                     let mut identified = RestoreSelection {
                         session: link.session(),
                         request: event.id,
-                        ecids: [0; 5],
+                        ecids: [0; PORT_COUNT],
                     };
-                    match self.identify_selection(&[selection]) {
+                    match self.identify_button(hub, &link, event) {
                         Ok(found) => {
                             skipped = found.skipped;
                             *hub.notice.lock().unwrap() =
                                 (!skipped.is_empty()).then(|| skipped.join("\n"));
-                            for (_, port, ecid) in found.devices {
-                                identified.ecids[port.index()] = ecid;
-                            }
+                            identified.ecids = found.ecids;
                         }
                         Err(error) => *hub.notice.lock().unwrap() = Some(format!("{error:#}")),
                     }
+                    self.changes.changed();
                     if let Err(error) = link.identified(identified)
                         && link.hub().status()?.button == Some(event)
                     {
@@ -1986,6 +2083,47 @@ mod access {
     }
 }
 
+/// A single instruction for the sheet, even when several devices prompt together.
+struct Preparation<'a> {
+    cancelled: &'a AtomicBool,
+    prompts: Mutex<BTreeMap<usize, iasis_api::PairingPrompt>>,
+    report: &'a (dyn Fn(&str) + Sync),
+}
+
+impl Preparation<'_> {
+    fn check(&self) -> Result<()> {
+        ensure!(
+            !self.cancelled.load(Ordering::Relaxed),
+            "Preparation cancelled"
+        );
+        Ok(())
+    }
+
+    fn prompt(&self, index: usize, message: Option<iasis_api::PairingPrompt>) {
+        use iasis_api::PairingPrompt::{Trust, Unlock};
+        let mut prompts = self.prompts.lock().unwrap();
+        let instruction = |waiting: &BTreeMap<usize, iasis_api::PairingPrompt>| match (
+            waiting.values().any(|p| *p == Trust),
+            waiting.values().any(|p| *p == Unlock),
+        ) {
+            (true, true) => "Unlock and tap Trust, or manually enter recovery mode.",
+            (true, false) => Trust.recovery_instruction(),
+            (false, true) => Unlock.recovery_instruction(),
+            (false, false) => "",
+        };
+        let current = instruction(&prompts);
+        if let Some(message) = message {
+            prompts.insert(index, message);
+        } else {
+            prompts.remove(&index);
+        }
+        let next = instruction(&prompts);
+        if next != current {
+            (self.report)(next);
+        }
+    }
+}
+
 mod socket {
     use super::*;
     use std::{
@@ -2074,7 +2212,13 @@ mod socket {
                             }
                             agent.handle(request, payload)
                         };
-                        let _ = converse(stream, &agent.changes, handle, || agent.state());
+                        let _ = converse(
+                            stream,
+                            &agent.changes,
+                            handle,
+                            |hubs, operation, prep| agent.plan(hubs, operation, prep),
+                            || agent.state(),
+                        );
                     });
                 }
             })?;
@@ -2105,18 +2249,20 @@ mod socket {
         mut stream: UnixStream,
         changes: &Watch,
         mut handle: impl FnMut(Request, &mut dyn Read) -> Reply,
+        plan: impl FnOnce(Vec<Selection>, Operation, &Preparation) -> Result<Reply> + Send,
         state: impl Fn() -> State + Sync,
     ) -> Result<()> {
         let mut reader = BufReader::new(stream.try_clone()?);
         // A request line can carry a password.
         let mut line = Zeroizing::new(String::new());
-        loop {
+        let planning = loop {
             line.zeroize();
             if reader.read_line(&mut line)? == 0 {
                 return Ok(());
             }
             match serde_json::from_str::<Request>(&line) {
-                Ok(Request::Watch) => break,
+                Ok(Request::Watch) => break None,
+                Ok(Request::Plan { hubs, operation }) => break Some((hubs, operation)),
                 Ok(request) => {
                     let mut payload = (&mut reader).take(request.payload());
                     let reply = handle(request, &mut payload);
@@ -2131,12 +2277,33 @@ mod socket {
                     &Reply::Error(format!("unreadable request: {error}")),
                 )?,
             }
-        }
-        // Once a watch starts, EOF is the only client message the reader needs.
+        };
+        // Watches and preparation own their connections. EOF cancels either.
         let gone = AtomicBool::new(false);
         thread::scope(|scope| {
             let writer = scope.spawn(|| {
-                let result = watch(&mut stream, changes, &gone, &state);
+                let result = if let Some((hubs, operation)) = planning {
+                    let socket = Mutex::new(&mut stream);
+                    let prep = Preparation {
+                        cancelled: &gone,
+                        prompts: Mutex::default(),
+                        report: &|message| {
+                            if send(
+                                &mut socket.lock().unwrap(),
+                                &Reply::Preparing(message.into()),
+                            )
+                            .is_err()
+                            {
+                                gone.store(true, Ordering::Relaxed);
+                            }
+                        },
+                    };
+                    let reply = plan(hubs, operation, &prep)
+                        .unwrap_or_else(|e| Reply::Error(crate::post_restore::message(&e)));
+                    send(socket.into_inner().unwrap(), &reply)
+                } else {
+                    watch(&mut stream, changes, &gone, &state)
+                };
                 let _ = stream.shutdown(Shutdown::Both);
                 result
             });
@@ -2296,6 +2463,60 @@ mod socket {
     }
 
     #[test]
+    fn closing_a_plan_cancels_the_batch_without_submitting_a_job() {
+        use iasis_api::PairingPrompt::{Trust, Unlock};
+        let (server, socket) = UnixStream::pair().unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let changes = Watch::default();
+        thread::scope(|scope| {
+            let service = scope.spawn(|| {
+                let _ = converse(
+                    server,
+                    &changes,
+                    |_, _| panic!("unexpected job submission"),
+                    |_, operation, prep| {
+                        assert_eq!(operation, Operation::Restore);
+                        let seen = changes.count();
+                        for port in 1..=4 {
+                            prep.prompt(port, Some(Trust));
+                        }
+                        prep.prompt(4, Some(Unlock));
+                        for port in 1..=3 {
+                            prep.prompt(port, None);
+                        }
+                        changes.wait(seen, Some(Instant::now() + Duration::from_secs(3)));
+                        assert!(prep.check().is_err());
+                        bail!("cancelled")
+                    },
+                    State::default,
+                );
+            });
+            let mut client = Client {
+                reader: BufReader::new(socket),
+            };
+            let first = client
+                .ask(&Request::Plan {
+                    hubs: vec![],
+                    operation: Operation::Restore,
+                })
+                .unwrap();
+            let Reply::Preparing(mixed) = client.receive().unwrap() else {
+                panic!("expected an instruction for both prompts");
+            };
+            let last = client.receive().unwrap();
+            assert_eq!(first, Reply::Preparing(Trust.recovery_instruction().into()));
+            assert_eq!(last, Reply::Preparing(Unlock.recovery_instruction().into()));
+            assert!(!mixed.is_empty());
+            assert_ne!(mixed, Trust.recovery_instruction());
+            assert_ne!(mixed, Unlock.recovery_instruction());
+            drop(client);
+            service.join().unwrap();
+        });
+    }
+
+    #[test]
     fn a_short_upload_delivers_eof_and_the_agents_reply() {
         let (server, stream) = UnixStream::pair().unwrap();
         server
@@ -2312,6 +2533,7 @@ mod socket {
                     assert_eq!(bytes, b"ipsw");
                     Reply::Error("received 4 of 8 bytes".into())
                 },
+                |_, _, _| unreachable!(),
                 State::default,
             )
             .unwrap();
@@ -2356,6 +2578,7 @@ mod socket {
                         jobs.lock().unwrap().register(1, run.clone());
                         Reply::Jobs(vec![1])
                     },
+                    |_, _, _| unreachable!(),
                     State::default,
                 )
             });
@@ -2384,6 +2607,7 @@ mod socket {
                     server,
                     &changes,
                     |_, _| Reply::Ok,
+                    |_, _, _| unreachable!(),
                     || State {
                         jobs: job_records(jobs.lock().unwrap().recent(), &[], |_| {
                             Default::default()
@@ -2415,7 +2639,13 @@ mod socket {
         let serving = {
             let changes = changes.clone();
             thread::spawn(move || {
-                let result = converse(server, &changes, |_, _| Reply::Ok, State::default);
+                let result = converse(
+                    server,
+                    &changes,
+                    |_, _| Reply::Ok,
+                    |_, _, _| unreachable!(),
+                    State::default,
+                );
                 let _ = ended.send(());
                 result
             })
@@ -2472,36 +2702,31 @@ mod tests {
     }
 
     #[test]
-    fn planning_reports_skipped_ports_and_keeps_only_unambiguous_devices() {
+    fn the_hub_button_reports_skipped_ports_and_keeps_only_unambiguous_devices() {
         let p = Port::ALL;
         let models = Models::default();
-        let found = identification_results(
+        let found = button_results(
             vec![
-                ("A", p[0], Ok(1)),
-                ("A", p[1], Err(anyhow::anyhow!("Disconnected."))),
-                ("A", p[2], Ok(2)),
-                ("B", p[0], Ok(2)),
+                (p[0], Ok(1)),
+                (p[1], Err(anyhow::anyhow!("Disconnected."))),
+                (p[2], Ok(2)),
+                (p[3], Ok(2)),
             ],
             &models,
-            |name| format!("Bench {name}"),
         )
         .unwrap();
-        assert_eq!(found.devices, [("A".to_owned(), p[0], 1)]);
+        assert_eq!(found.ecids, [1, 0, 0, 0, 0]);
         assert_eq!(
             found.skipped,
             [
-                "Skipped Bench A (A) port 2. Disconnected.",
-                "Skipped Bench A (A) port 3. The same ECID appeared on multiple ports.",
-                "Skipped Bench B (B) port 1. The same ECID appeared on multiple ports.",
+                "Skipped port 2. Disconnected.",
+                "Skipped port 3. The same ECID appeared on multiple ports.",
+                "Skipped port 4. The same ECID appeared on multiple ports.",
             ]
         );
-        let error = identification_results(
-            vec![("A", p[0], Ok(1)), ("A", p[1], Ok(1))],
-            &models,
-            |_| unreachable!(),
-        )
-        .unwrap_err()
-        .to_string();
+        let error = button_results(vec![(p[0], Ok(1)), (p[1], Ok(1))], &models)
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("Skipped port 1.") && error.contains("Skipped port 2."));
     }
 
@@ -2524,7 +2749,7 @@ mod tests {
         }
         for port in &Port::ALL[..2] {
             let ecid = crate::identity::confirmation_ecid(&usb, *port).unwrap();
-            let ready = crate::dfu::assess(8, *port, &status, &usb, None).ready_to_confirm(
+            let ready = crate::dfu::assess(8, *port, &status, &usb, None).can_confirm(
                 &status.ports[port.index()],
                 |mode| {
                     (mode == AppleMode::Booted).then(|| iasis_api::Prerequisite {
@@ -2536,7 +2761,6 @@ mod tests {
                 },
             );
             results.push((
-                "A",
                 *port,
                 ready
                     .map(|ready| {
@@ -2546,9 +2770,34 @@ mod tests {
                     .map_err(anyhow::Error::msg),
             ));
         }
-        let plan = identification_results(results, &Models::default(), |_| unreachable!()).unwrap();
-        assert_eq!(plan.devices, [("A".to_owned(), Port::ALL[0], 1)]);
+        let plan = button_results(results, &Models::default()).unwrap();
+        assert_eq!(plan.ecids, [1, 0, 0, 0, 0]);
         assert_eq!(plan.skipped, ["Skipped port 2. Install Apple Devices."]);
+    }
+
+    #[test]
+    fn preparation_and_revive_require_distinct_devices_across_hubs() {
+        let models = Models::default();
+        let group = |serial: u64, ecid| Selection {
+            hub: format!("{serial:016x}"),
+            session: 1,
+            targets: vec![Target {
+                port: Port::ALL[0],
+                generation: 1,
+                ecid,
+            }],
+        };
+        check_batch(&[group(1, None), group(2, None)], &models).unwrap();
+        check_batch(&[group(1, Some(7)), group(2, Some(8))], &models).unwrap();
+        assert!(check_batch(&[group(1, Some(7)), group(1, Some(8))], &models).is_err());
+        let error = check_batch(&[group(1, Some(7)), group(2, Some(7))], &models).unwrap_err();
+        assert!(error.to_string().contains("same ECID"));
+
+        let mut device = crate::dfu::tests::apple(iasis_protocol::AppleMode::Dfu, 0x1227, Some(8));
+        device.apple.as_mut().unwrap().hardware = Some((0x8012, 12));
+        models.remember(8, &device);
+        let error = check_batch(&[group(1, Some(7)), group(2, Some(8))], &models).unwrap_err();
+        assert!(error.to_string().contains("T2"));
     }
 
     #[test]
@@ -2557,13 +2806,9 @@ mod tests {
         let mut device = crate::dfu::tests::apple(iasis_protocol::AppleMode::Dfu, 0x1227, Some(1));
         device.apple.as_mut().unwrap().hardware = Some((0x8012, 12));
         models.remember(1, &device);
-        let found = identification_results(
-            vec![("A", Port::ALL[0], Ok(1)), ("A", Port::ALL[1], Ok(2))],
-            &models,
-            |_| unreachable!(),
-        )
-        .unwrap();
-        assert_eq!(found.devices, [("A".to_owned(), Port::ALL[1], 2)]);
+        let found =
+            button_results(vec![(Port::ALL[0], Ok(1)), (Port::ALL[1], Ok(2))], &models).unwrap();
+        assert_eq!(found.ecids, [0, 2, 0, 0, 0]);
         assert_eq!(found.skipped.len(), 1);
         assert!(found.skipped[0].starts_with("Skipped port 1. A T2 firmware restore"));
     }
@@ -3119,38 +3364,62 @@ mod tests {
     }
 
     #[test]
+    fn manual_recovery_can_precede_the_hubs_restore_access_report() {
+        use crate::dfu::tests::{apple, snapshot};
+        use iasis_protocol::{AppleMode, RestoreAccess};
+        let mut status = restorable_port();
+        status.ports[0].restore_access = RestoreAccess::Unavailable;
+        status.ports[0].generation = 9;
+        let mut usb = snapshot();
+        usb.ports[0]
+            .devices
+            .push(apple(AppleMode::Recovery, 0x1281, Some(42)));
+        let selection = Selection {
+            hub: "8".into(),
+            session: 1,
+            targets: vec![Target {
+                port: Port::ALL[0],
+                generation: 9,
+                ecid: Some(42),
+            }],
+        };
+        assert_eq!(status.restore_mask(), 0);
+        let hub = Attendance::new(8, Arc::default());
+        check_prepared(&hub, &status, &usb, &selection).unwrap();
+        status.ports[0].restore_access = RestoreAccess::InRecovery;
+        check_prepared(&hub, &status, &usb, &selection).unwrap();
+        status.ports[0].pd_transition = true;
+        assert!(check_prepared(&hub, &status, &usb, &selection).is_err());
+        status.ports[0].pd_transition = false;
+        usb.ports[0].devices = vec![apple(AppleMode::Recovery, 0x1281, Some(43))];
+        assert!(check_prepared(&hub, &status, &usb, &selection).is_err());
+    }
+
+    #[test]
     fn restore_rejects_a_target_that_is_not_the_selected_device() {
         let mut status = restorable_port();
         status.ports[0].generation = 7;
         status.ports[0].ecid = Some(42);
-        let wire = r#"{"port":1,"generation":7,"ecid":"000000000000002a"}"#;
-        let selected: Target = serde_json::from_str(wire).unwrap();
-        assert_eq!(serde_json::to_string(&selected).unwrap(), wire);
-        assert!(revive_targets(&status, &[selected]).is_ok());
+        let selected = Target {
+            port: Port::ALL[0],
+            generation: 7,
+            ecid: Some(42),
+        };
+        assert!(check_targets(&status, &[selected]).is_ok());
         status.ports[0].ecid = Some(43);
-        assert!(revive_targets(&status, &[selected]).is_err());
+        assert!(check_targets(&status, &[selected]).is_err());
         // A client can select a restarting device before the new generation learns its ECID.
         status.ports[0].ecid = None;
-        assert!(revive_targets(&status, &[selected]).is_ok());
+        assert!(check_targets(&status, &[selected]).is_ok());
         status.ports[0].generation = 8;
-        assert!(revive_targets(&status, &[selected]).is_err());
+        assert!(check_targets(&status, &[selected]).is_err());
         status.ports[0].generation = 7;
         let unidentified = Target {
             ecid: None,
             ..selected
         };
-        assert!(revive_targets(&status, &[unidentified]).is_ok());
+        assert!(check_targets(&status, &[unidentified]).is_ok());
         status.ports[0].generation = 8;
-        assert!(revive_targets(&status, &[unidentified]).is_err());
-        for bad in [
-            "0",
-            "fffffffffffffffff",
-            "0000000000000000",
-            "remembered Mac",
-        ] {
-            assert!(
-                serde_json::from_str::<Target>(&wire.replace("000000000000002a", bad)).is_err()
-            );
-        }
+        assert!(check_targets(&status, &[unidentified]).is_err());
     }
 }

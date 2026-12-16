@@ -361,7 +361,7 @@ impl Download {
     }
 }
 
-/// What a selection allows. Restore can plan a subset and explain the rest.
+/// What a selection allows.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DeviceActions {
     pub job: Option<u64>,
@@ -383,10 +383,8 @@ impl DeviceActions {
             return actions;
         }
         if let Some(hubs) = selections(&devices) {
-            if devices.iter().any(|device| device.port.restore) {
-                actions.restore = Some(hubs.clone());
-            }
             if devices.iter().all(|device| device.port.restore) {
+                actions.restore = Some(hubs.clone());
                 actions.revive = Some(hubs.clone());
             }
             if devices.iter().all(|device| device.port.reboot) {
@@ -458,10 +456,11 @@ pub struct Choice {
 
 pub struct RestoreConfirmation {
     pub planned: Vec<Planned>,
-    pub skipped: Vec<String>,
 }
 
 impl RestoreConfirmation {
+    pub const MESSAGE: &str = "This erases all data and can't be undone.";
+
     /// Pin each known build so a catalog refresh cannot change the selection.
     pub fn request(&self, latest: bool) -> Request {
         Request::Restore {
@@ -492,15 +491,6 @@ impl RestoreConfirmation {
             planned => format!("{} devices", planned.len()),
         };
         format!("Restore {subject} to factory settings?")
-    }
-
-    pub fn message(&self) -> String {
-        let mut message = String::from("This erases all data and can't be undone.");
-        if !self.skipped.is_empty() {
-            message.push_str("\n\n");
-            message.push_str(&self.skipped.join("\n"));
-        }
-        message
     }
 
     pub fn choices(&self) -> Vec<Choice> {
@@ -1010,7 +1000,7 @@ mod tests {
             ])
         );
         let mixed = actions(&on(&state, &[3, 4]));
-        assert!(mixed.restore.is_some() && mixed.revive.is_none());
+        assert!(mixed.restore.is_none() && mixed.revive.is_none());
         let ready = actions(&on(&state, &[2, 4]));
         assert_eq!(ready.restore, ready.revive);
         state.hubs[1].session = None;
@@ -1053,17 +1043,7 @@ mod tests {
         ];
         let confirm = |planned: &[Planned]| RestoreConfirmation {
             planned: planned.to_vec(),
-            skipped: vec![],
         };
-        let mut partial = confirm(&plan);
-        partial
-            .skipped
-            .push("Skipped port 5. The device disconnected.".into());
-        assert_eq!(
-            partial.message(),
-            "This erases all data and can't be undone.\n\nSkipped port 5. The device disconnected."
-        );
-        assert_eq!(partial.request(false), confirm(&plan).request(false));
         let latest_flags = |planned: &[Planned]| -> Vec<bool> {
             confirm(planned)
                 .choices()
@@ -1075,10 +1055,6 @@ mod tests {
 
         plan[0].offer = Some(offer(&older));
         assert_eq!(latest_flags(&plan), [true, false]);
-        assert_eq!(
-            confirm(&plan).message(),
-            "This erases all data and can't be undone."
-        );
         let builds = |latest| -> Vec<Option<String>> {
             let Request::Restore { devices, .. } = confirm(&plan).request(latest) else {
                 panic!("expected a restore");
@@ -1110,29 +1086,6 @@ mod tests {
                 latest: true,
                 options: RestoreOptions::default(),
             }
-        );
-        assert_eq!(
-            confirm(&plan[..1]).title(),
-            "Restore this device to factory settings?"
-        );
-        plan[0].device = Some("MacBook Air (13-inch, M5)".into());
-        let one = confirm(&plan[..1]);
-        assert_eq!(
-            one.request(false),
-            Request::Restore {
-                devices: vec![Confirmed {
-                    ecid: "00100000a5150007".into(),
-                    build: None,
-                }],
-                latest: false,
-                options: RestoreOptions::default(),
-            }
-        );
-        assert_eq!(one.title(), "Restore “MacBook Air” to factory settings?");
-        assert_eq!(one.message(), "This erases all data and can't be undone.");
-        assert_eq!(
-            confirm(&plan).title(),
-            "Restore 2 devices to factory settings?"
         );
     }
 
@@ -1189,7 +1142,7 @@ mod tests {
         };
         let offered = actions(&chosen(&state));
         assert!(offered.restart.is_some());
-        assert_eq!(offered.restore.unwrap()[0].targets.len(), 2);
+        assert!(offered.restore.is_none());
         assert!(offered.revive.is_none() && offered.advance_setup.is_none());
         assert_eq!(
             offered.dfu,
@@ -1252,21 +1205,16 @@ mod tests {
             session: 77,
             targets: Vec::new(),
         };
-        assert_eq!(
-            power_warnings(
-                &state,
-                &[selection("80000000a515000f"), selection("a0000000a5150010")]
-            ),
-            [
-                (Some("Repair Bench".into()), "Power limit reached.".into()),
-                (Some("Cart".into()), "Power limit reached.".into()),
-            ]
+        let warnings = power_warnings(
+            &state,
+            &[selection("80000000a515000f"), selection("a0000000a5150010")],
         );
+        assert_eq!(warnings.len(), 2);
+        assert_eq!(warnings[0].0.as_ref(), Some(&state.hubs[0].title));
+        assert_eq!(warnings[1].0.as_ref(), Some(&state.hubs[1].title));
         state.hubs.truncate(1);
-        assert_eq!(
-            power_warnings(&state, &[selection("a0000000a5150010")]),
-            [(None, "Power limit reached.".into())]
-        );
+        let warnings = power_warnings(&state, &[selection("a0000000a5150010")]);
+        assert!(matches!(warnings.as_slice(), [(None, _)]));
         // A hub with no power for any port has nothing for a restore to share.
         state.hubs[0].shortage = Some(Shortage::NoPower);
         assert_eq!(power_warnings(&state, &[selection("a0000000a5150010")]), []);

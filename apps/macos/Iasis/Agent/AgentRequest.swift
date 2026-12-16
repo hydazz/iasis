@@ -1,9 +1,13 @@
 import Foundation
 
+nonisolated enum DeviceOperation: String, Codable {
+    case restore, revive
+}
+
 nonisolated enum AgentRequest: Encodable, Equatable {
     case state
     case watch
-    case plan(hubs: [RestoreSelection])
+    case plan(hubs: [RestoreSelection], operation: DeviceOperation)
     /// The caller must confirm the erase before sending this request.
     case restore(devices: [ConfirmedDevice], latest: Bool)
     case revive(hubs: [RestoreSelection], latest: Bool)
@@ -46,7 +50,7 @@ nonisolated enum AgentRequest: Encodable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case op, hub, hubs, devices, port, name, on, percent, bytes, model, build, enabled, image, latest, pkcs12, password, setup
+        case op, operation, hub, hubs, devices, port, name, on, percent, bytes, model, build, enabled, image, latest, pkcs12, password, setup
         case shutdownMacs = "shutdown_macs", advanceSetup = "advance_setup"
     }
 
@@ -63,7 +67,8 @@ nonisolated enum AgentRequest: Encodable, Equatable {
             try fields.encode("state", forKey: .op)
         case .watch:
             try fields.encode("watch", forKey: .op)
-        case let .plan(hubs):
+        case let .plan(hubs, operation):
+            try fields.encode(operation, forKey: .operation)
             try fields.encode("plan", forKey: .op)
             try fields.encode(hubs, forKey: .hubs)
         case let .restore(devices, latest):
@@ -164,13 +169,15 @@ nonisolated enum AgentReply: Decodable, Equatable {
     case catalog([AgentState.CatalogModel])
     case releases([AgentState.Release])
     case plan(AgentState.RestorePlan)
+    case preparing(String)
+    case prepared([RestoreSelection])
     case submission(AgentState.Submission)
     case jobs([UInt64])
     case supervision(String)
     case report(String)
 
     private enum CodingKeys: String, CodingKey {
-        case error, state, catalog, releases, plan, submission, jobs, supervision, report
+        case error, state, catalog, releases, plan, preparing, prepared, submission, jobs, supervision, report
     }
 
     init(line: Data) throws {
@@ -190,6 +197,10 @@ nonisolated enum AgentReply: Decodable, Equatable {
                 self = .releases(releases)
             } else if let planned = try fields.decodeIfPresent(AgentState.RestorePlan.self, forKey: .plan) {
                 self = .plan(planned)
+            } else if let message = try fields.decodeIfPresent(String.self, forKey: .preparing) {
+                self = .preparing(message)
+            } else if let hubs = try fields.decodeIfPresent([RestoreSelection].self, forKey: .prepared) {
+                self = .prepared(hubs)
             } else if let submission = try fields.decodeIfPresent(AgentState.Submission.self, forKey: .submission) {
                 self = .submission(submission)
             } else if let jobs = try fields.decodeIfPresent([UInt64].self, forKey: .jobs) {
@@ -212,7 +223,7 @@ nonisolated enum AgentReply: Decodable, Equatable {
 }
 
 /// The agent checks the hub session and each attachment before acting on a selection.
-nonisolated struct RestoreSelection: Encodable, Equatable {
+nonisolated struct RestoreSelection: Codable, Equatable {
     let hub: String
     let session: UInt32
     var targets: [RestoreTarget]
@@ -224,7 +235,7 @@ nonisolated struct ConfirmedDevice: Encodable, Equatable {
     let build: String?
 }
 
-nonisolated struct RestoreTarget: Encodable, Equatable {
+nonisolated struct RestoreTarget: Codable, Equatable {
     let port: Int
     let generation: UInt32
     var ecid: String?

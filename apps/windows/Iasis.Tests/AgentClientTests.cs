@@ -26,6 +26,26 @@ public sealed class AgentClientTests : IDisposable
     }
 
     [Fact]
+    public async Task CancellingWhileWaitingForTrustClosesThePlan()
+    {
+        const string instruction = "Pairing requested";
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var serving = Serve(async (reader, writer) =>
+        {
+            Assert.Equal("revive", (string?)JsonNode.Parse((await reader.ReadLineAsync(token))!)!["operation"]);
+            await writer.WriteLineAsync(new JsonObject { ["preparing"] = instruction }.ToJsonString());
+            Assert.Null(await reader.ReadLineAsync(token));
+        });
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            new AgentClient(path).Ask(new PlanRequest([], Operation.Revive), cancel.Token, message =>
+            {
+                Assert.Equal(instruction, message);
+                cancel.Cancel();
+            }));
+        await serving;
+    }
+
+    [Fact]
     public async Task ARefusedRestoreSaysNothingStarted()
     {
         var serving = Serve(async (reader, writer) =>

@@ -8,9 +8,9 @@ use std::{
 use anyhow::{Result, bail, ensure};
 use iasis::agent::Client;
 use iasis_api::{
-    Confirmed, DeviceKind, DeviceMode, HubView, Offer, Planned, PortStatus, PortView, Reply,
-    Request, RestoreOptions, RestorePlan, RestoreSettings, Selection, SetupChoices, Shortage,
-    State, Target,
+    Confirmed, DeviceKind, DeviceMode, HubView, Offer, Operation, Planned, PortStatus, PortView,
+    Reply, Request, RestoreOptions, RestorePlan, RestoreSettings, Selection, SetupChoices,
+    Shortage, State, Target,
 };
 
 use crate::{
@@ -31,15 +31,8 @@ pub fn restore(client: &mut Client, args: cli::Restore) -> Result<bool> {
     if hub.shortage == Some(Shortage::Limit) {
         output::warning(&format!("{}: power limit reached", hub.title));
     }
-    let identifying = progress::waiting("Identifying devices");
-    let reply = client.ask(&Request::Plan {
-        hubs: vec![selection],
-    });
-    identifying.finish_and_clear();
-    let restore_plan = match reply? {
-        Reply::Plan(plan) => plan,
-        Reply::Error(error) => bail!(error),
-        _ => bail!("The agent identified no devices"),
+    let Reply::Plan(restore_plan) = prepare(selection, Operation::Restore)? else {
+        bail!("The agent returned no restore plan");
     };
     let planned = &restore_plan.devices;
     ensure!(
@@ -113,10 +106,6 @@ pub fn resolve(settings: &RestoreSettings, overrides: RestoreOptions) -> Restore
 /// What a restore will erase and install, and what follows.
 pub fn plan(state: &State, plan: &RestorePlan, options: &RestoreOptions, latest: bool) -> String {
     let mut text = String::new();
-    for reason in &plan.skipped {
-        text.push_str(reason);
-        text.push('\n');
-    }
     text.push_str("Restore will erase:\n");
     let mut newer = Vec::new();
     let mut mac = false;
@@ -235,14 +224,43 @@ fn image(offer: Option<&Offer>, latest: bool) -> String {
     }
 }
 
+fn prepare(selection: Selection, operation: Operation) -> Result<Reply> {
+    let mut client = Client::connect(&iasis::home::Home::locate()?)?;
+    let waiting = progress::waiting("Preparing devices");
+    let mut reply = client.ask(&Request::Plan {
+        hubs: vec![selection],
+        operation,
+    })?;
+    while let Reply::Preparing(message) = reply {
+        if waiting.is_hidden() && !message.is_empty() {
+            eprintln!("{message}");
+        }
+        waiting.set_message(if message.is_empty() {
+            "Preparing devices".to_owned()
+        } else {
+            message
+        });
+        reply = client.receive()?;
+    }
+    waiting.finish_and_clear();
+    if let Reply::Error(error) = reply {
+        bail!(error);
+    }
+    Ok(reply)
+}
+
 pub fn revive(client: &mut Client, args: cli::Revive) -> Result<bool> {
     let state = client.state()?;
     let hub = target::hub(&state, args.act.hub.hub.as_deref())?;
     if hub.shortage == Some(Shortage::Limit) {
         output::warning(&format!("{}: power limit reached", hub.title));
     }
+    let selection = target::selection(hub, &args.act.ports)?;
+    let Reply::Prepared(hubs) = prepare(selection, Operation::Revive)? else {
+        bail!("The agent returned no devices to revive");
+    };
     let request = Request::Revive {
-        hubs: vec![target::selection(hub, &args.act.ports)?],
+        hubs,
         latest: args.latest,
     };
     submit(client, &request, &args.follow)

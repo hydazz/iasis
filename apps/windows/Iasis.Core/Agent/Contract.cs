@@ -294,7 +294,7 @@ public sealed record SetupOptions(string Language, string Locale, bool Enroll);
 
 public sealed record Submission(Dictionary<string, ulong> Jobs, Dictionary<string, string> Skipped);
 
-public sealed record RestorePlan(List<Planned> Devices, List<string> Skipped);
+public sealed record RestorePlan(List<Planned> Devices);
 
 /// Device is the model's catalog name, absent when the catalog doesn't list the model.
 public sealed record Planned(string Ecid, string Hub, int Port, string? Device = null, Offer? Offer = null);
@@ -510,7 +510,7 @@ public sealed record StateRequest : Request;
 public sealed record WatchRequest : Request;
 
 /// Identify the selected devices for restore confirmation. This may enter DFU or recovery.
-public sealed record PlanRequest(List<Selection> Hubs) : Request;
+public sealed record PlanRequest(List<Selection> Hubs, Operation Operation) : Request;
 
 /// Confirm erasure before sending this request. Latest applies only to devices without a build.
 public sealed record RestoreRequest(List<Confirmed> Devices, bool Latest) : Request;
@@ -590,6 +590,8 @@ public sealed record CatalogReply(List<CatalogModel> Models) : Reply;
 
 public sealed record ReleasesReply(List<Release> Releases) : Reply;
 
+public sealed record PreparingReply(string Message) : Reply;
+public sealed record PreparedReply(List<Selection> Hubs) : Reply;
 public sealed record PlanReply(RestorePlan Plan) : Reply;
 
 public sealed record SubmissionReply(Submission Result) : Reply;
@@ -624,6 +626,8 @@ public sealed class ReplyConverter : JsonConverter<Reply>
             "state" => new StateReply(Read(ref reader, AgentJson.Default.AgentState)),
             "catalog" => new CatalogReply(Read(ref reader, AgentJson.Default.ListCatalogModel)),
             "releases" => new ReleasesReply(Read(ref reader, AgentJson.Default.ListRelease)),
+            "preparing" => new PreparingReply(reader.GetString() ?? ""),
+            "prepared" => new PreparedReply(Read(ref reader, AgentJson.Default.ListSelection)),
             "plan" => new PlanReply(Read(ref reader, AgentJson.Default.RestorePlan)),
             "submission" => new SubmissionReply(Read(ref reader, AgentJson.Default.Submission)),
             "jobs" => new JobsReply(Read(ref reader, AgentJson.Default.ListUInt64)),
@@ -664,6 +668,15 @@ public sealed class ReplyConverter : JsonConverter<Reply>
                 writer.WriteStartObject();
                 writer.WritePropertyName("releases");
                 JsonSerializer.Serialize(writer, releases.Releases, AgentJson.Default.ListRelease);
+                break;
+            case PreparingReply progress:
+                writer.WriteStartObject();
+                writer.WriteString("preparing", progress.Message);
+                break;
+            case PreparedReply prepared:
+                writer.WriteStartObject();
+                writer.WritePropertyName("prepared");
+                JsonSerializer.Serialize(writer, prepared.Hubs, AgentJson.Default.ListSelection);
                 break;
             case PlanReply plan:
                 writer.WriteStartObject();
@@ -713,6 +726,7 @@ public sealed class ReplyConverter : JsonConverter<Reply>
 [JsonSerializable(typeof(List<CatalogModel>))]
 [JsonSerializable(typeof(List<Release>))]
 [JsonSerializable(typeof(Submission))]
+[JsonSerializable(typeof(List<Selection>))]
 [JsonSerializable(typeof(RestorePlan))]
 [JsonSerializable(typeof(List<ulong>))]
 [JsonSerializable(typeof(Diagnostics))]

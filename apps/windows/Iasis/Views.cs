@@ -324,7 +324,7 @@ public sealed partial class StepRow : Grid
         erase.Text = step.Erase?.Title() ?? "";
         erase.Style = Theme.Style(step.Erase?.Status == EraseStatus.Failed ? "CaptionCritical" : "CaptionSecondary");
         ToolTipService.SetToolTip(erase, step.Erase?.Evidence);
-        var message = step.Prompt?.Instruction() ?? step.Error;
+        var message = step.Prompt?.Instruction(step.Kind) ?? step.Error;
         Make.Collapse(error, message is null);
         error.Text = message ?? "";
         ShowMark();

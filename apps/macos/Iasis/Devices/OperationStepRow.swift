@@ -33,7 +33,7 @@ struct OperationStepRow: View {
                         .foregroundStyle(erase.status == .failed ? Color.red : .secondary)
                         .help(erase.evidence ?? erase.title)
                 }
-                if let message = step.prompt?.instruction ?? step.error {
+                if let message = step.prompt?.instruction(for: step.kind) ?? step.error {
                     Text(message).font(.callout).textSelection(.enabled)
                 } else if caption != nil || finish != nil {
                     ProgressDetail(caption: caption, finish: finish)
