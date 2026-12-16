@@ -503,7 +503,6 @@ nonisolated struct AgentState: Codable, Equatable {
 
     struct RestorePlan: Codable, Equatable {
         var devices: [Planned]
-        var skipped: [String]
     }
 
     struct Planned: Codable, Equatable {

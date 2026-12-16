@@ -64,9 +64,6 @@
           "device": null,
           "offer": null
         }
-      ],
-      "skipped": [
-        "Skipped port 5. The device disconnected."
       ]
     }
   },
@@ -82,6 +79,24 @@
   },
   {
     "supervision": "MIIJ4QIBAzCCCZcGCSqGSIb3DQEHAaCCCYgEggmEMIIJgDCCBDcGCSqGSIb3DQEH"
+  },
+  {
+    "preparing": "Tap Trust."
+  },
+  {
+    "prepared": [
+      {
+        "hub": "80000000a515000f",
+        "session": 3,
+        "targets": [
+          {
+            "port": 2,
+            "generation": 7,
+            "ecid": "00020000a5150009"
+          }
+        ]
+      }
+    ]
   },
   {
     "report": "Iasis report, 2026-11-30T12:00:00.000Z\n"

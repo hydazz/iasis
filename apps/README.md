@@ -16,11 +16,13 @@ Select devices by hub and port, then choose **Restore…** or **Revive** from **
 
 Mac restores and revives require Apple silicon. Connect the Mac's [DFU port](https://support.apple.com/en-us/120694). For an Intel Mac with the T2 chip, follow [Apple's firmware recovery procedure](https://support.apple.com/en-us/108900). Restoring its firmware erases the Mac and requires a separate macOS installation.
 
-For an iPhone or iPad that can't enter DFU through the hub, Iasis requests recovery over USB. If Iasis asks, unlock the device and tap **Trust**. The job waits up to two minutes and continues automatically when the device trusts this computer. If Iasis warns about host power, connect a PD supply or choose **Continue**.
+If Iasis warns about host power, connect a PD supply or choose **Continue**.
 
-Restore identifies devices before asking for confirmation. This can restart them into DFU or recovery. The confirmation shows the device name or the number of devices to erase. If Iasis skips a device, it tells you why. If a cached IPSW is older than the latest signed release, choose which to prefer.
+Iasis prepares the whole selection together. If a running iPhone or iPad asks for trust, unlock it and tap **Trust** to let Iasis enter recovery automatically. You can also put it into recovery yourself on the same port. Recovery and DFU don't need trust.
 
-Iasis follows each confirmed device by ECID if it changes ports. It skips disconnected devices and leaves replacements alone.
+**Cancel** stops preparation for the entire selection. It doesn't undo pairing or restart a device that already entered recovery or DFU.
+
+Once all devices are ready, **Revive** starts immediately. **Restore** asks you to confirm erasure. If a cached IPSW is older than the latest signed release, choose which to prefer. Iasis finds each confirmed device by ECID, reports any that are missing and starts each restore independently.
 
 A tick stays on the port until the device leaves or another job starts. **Details** shows each operation's result, including the installed version after a restore and any device error. To see the steps behind a result, select a device and choose **Actions > Show in Activity**.
 
@@ -54,7 +56,7 @@ Set the language and region in **Settings > Restore**. Enable **Request Enrollme
 
 Choose **Advance Setup** from the selection's context menu, or enable **Advance Setup After Erase** to run it after each restore. Iasis applies any outstanding language and region choices, activates the device and requests enrollment if enabled.
 
-If an operation is waiting for you to unlock the device or tap **Trust**, it resumes automatically once you do. Other devices can continue.
+If prompted, unlock the device and tap **Trust**. Other devices can continue with setup.
 
 **Restore** and **Advance Setup** have separate results. If setup stops after a successful restore, finish on the device or run **Advance Setup** again. You don't need to repeat the restore. Some setup screens may remain even after the requested work completes.
 

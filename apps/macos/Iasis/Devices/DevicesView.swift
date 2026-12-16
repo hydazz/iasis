@@ -108,6 +108,24 @@ struct DevicesView: View {
             }
             .inspectorColumnWidth(min: 270, ideal: 280, max: 400)
         }
+        .sheet(isPresented: Binding { browser.preparation != nil } set: { shown in
+            if !shown { browser.cancelPreparation() }
+        }) {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 12) {
+                    ProgressView().controlSize(.small)
+                    Text("Preparing Devices…").font(.headline)
+                }
+                if let message = browser.preparation, !message.isEmpty {
+                    Text(message).fixedSize(horizontal: false, vertical: true)
+                }
+                Button("Cancel", role: .cancel) { browser.cancelPreparation() }
+                    .keyboardShortcut(.cancelAction)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            .padding(24)
+            .frame(width: 340)
+        }
         .alert(
             browser.restorePrompt?.title ?? "",
             isPresented: Binding { browser.restorePrompt != nil } set: { shown in
@@ -118,6 +136,8 @@ struct DevicesView: View {
             presenting: browser.restorePrompt
         ) { prompt in
             switch prompt {
+            case .failure:
+                Button("OK") {}
             case let .power(_, operation, restore):
                 Button("Continue") { browser.proceed(with: operation, on: restore) }
                 Button("Cancel", role: .cancel) {}
@@ -125,7 +145,7 @@ struct DevicesView: View {
                 ForEach(confirmation.choices) { choice in
                     Button(choice.title, role: .destructive) { model.perform([.restore(devices: confirmation.devices(latest: choice.latest), latest: choice.latest)]) }
                 }
-                Button(confirmation.choices.isEmpty ? "OK" : "Cancel", role: .cancel) {}
+                Button("Cancel", role: .cancel) {}
             }
         } message: { prompt in
             Text(prompt.message)

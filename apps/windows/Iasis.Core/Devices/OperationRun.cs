@@ -20,8 +20,10 @@ public static class OperationRuns
             ? Mark.Progress(progress.Percent / 100.0)
             : Mark.For(operation.State);
 
-    public static string Instruction(this PairingPrompt prompt) => prompt switch
+    public static string Instruction(this PairingPrompt prompt, StepKind step) => prompt switch
     {
+        PairingPrompt.Trust when step == StepKind.Restore => "Tap Trust or manually enter recovery mode.",
+        PairingPrompt.Unlock when step == StepKind.Restore => "Unlock the device or manually enter recovery mode.",
         PairingPrompt.Trust => "Tap Trust on the device.",
         PairingPrompt.Unlock => "Unlock the device.",
         _ => throw new ArgumentOutOfRangeException(nameof(prompt)),

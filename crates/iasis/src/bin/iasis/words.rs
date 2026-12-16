@@ -2,9 +2,9 @@
 
 use chrono::{DateTime, Utc};
 use iasis_api::{
-    DeviceMode, EraseVerdict, HubView, JobKind, OperationStep, OperationSummary, PairingPrompt,
-    PortPower, PortStatus, PortView, PowerAgreement, Shortage, StepKind, StepState, Supply,
-    SystemVersion, UsbLink,
+    DeviceMode, EraseVerdict, HubView, JobKind, OperationStep, OperationSummary, PortPower,
+    PortStatus, PortView, PowerAgreement, Shortage, StepKind, StepState, Supply, SystemVersion,
+    UsbLink,
 };
 
 /// The port's status in a few words. An idle device says nothing, so what needs attention
@@ -153,7 +153,7 @@ pub fn step(step: &OperationStep, now: DateTime<Utc>) -> Vec<String> {
     }];
     if let Some(message) = step
         .prompt
-        .map(PairingPrompt::instruction)
+        .map(|prompt| prompt.instruction(step.kind))
         .or(step.error.as_deref())
     {
         parts.push(message.to_owned());

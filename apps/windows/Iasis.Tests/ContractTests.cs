@@ -32,7 +32,7 @@ public class ContractTests
         [
             new StateRequest(),
             new WatchRequest(),
-            new PlanRequest(selection),
+            new PlanRequest(selection, Operation.Restore),
             new RestoreRequest([new("00020000a5150009", "26B131"), new("00100000a5150007")], true),
             new ReviveRequest(selection, false),
             new DfuRequest(selection),

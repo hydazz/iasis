@@ -42,8 +42,8 @@ Use the [request examples](fixtures/requests.json) and [reply examples](fixtures
 
 ## Submit Work
 
-1. When the user chooses Restore, send `plan` with each selected hub, session, port, attachment generation and known ECID. The agent can interrupt an unidentified device to enter DFU or recovery. Only devices in `plan.devices` are eligible for erasure. Use that list for the confirmation and explain any skips in `plan.skipped`.
-2. Ask the user to confirm erasure. Send each planned ECID in `restore` with the build selected from its offer, if known. `latest` applies only to a device sent without a build. The agent locates each available device on its current port and starts it independently. An absent device is skipped, and a confirmed build that Apple no longer signs fails that device's job. Each job keeps the restore settings in effect when the agent accepts it.
+1. Send `plan` on a dedicated connection with `operation` set to `restore` or `revive` and the selected hubs, sessions, ports, generations and known ECIDs. Display each `preparing` instruction in place of the previous one. An empty string clears it. Closing the connection cancels preparation. The agent can pair a running device or identify a device in recovery or DFU. A preparation error ends the whole request without starting jobs.
+2. For Restore, ask for erase confirmation on receipt of `plan`. Send each planned ECID in `restore` with the build selected from its offer, if known. `latest` applies only to devices sent without a build. For Revive, send the selections in `prepared` directly to `revive`. These contain the current attachment generations after any mode changes.
 3. `restore` returns a `submission`. Each confirmed ECID maps to a job ID in `jobs` or a reason in `skipped`. Display skipped devices even when other jobs started. `revive` and `advance_setup` return a list of job IDs. Read `state.jobs` or send `watch` on any connection to follow them. Each job names its device and `device_kind` for an icon. The agent retains active jobs and up to 64 finished jobs, including results for devices that have left. An empty list of IDs means no work started.
 
 Job IDs and recent results survive agent restarts. Reconnect and watch the same IDs. The agent marks an interrupted step `unconfirmed`, explains the interruption in `error` and skips later steps. It never resumes the operation automatically.
@@ -66,7 +66,7 @@ If `state.images.error` is set, show it in Images and disable image management, 
 
 ## Read a Port
 
-Hubs are identified by a 16-digit hexadecimal USB serial. Show a hub by its `title`, which tells apart connected hubs that share a name. Ports are numbered 1–5. Use the action flags on each port to enable controls. Offer Restore if at least one selected device allows `restore`. Send the whole selection for planning. Revive requires every selected device to allow `restore`. `needs` identifies an entry in the agent's `missing` list with instructions for fixing it. `state.overall` summarises every hub for a menu bar or tray icon.
+Hubs are identified by a 16-digit hexadecimal USB serial. Show a hub by its `title`, which tells apart connected hubs that share a name. Ports are numbered 1–5. Use the action flags on each port to enable controls. Offer Restore and Revive when every selected device allows `restore`. `needs` identifies an entry in the agent's `missing` list with instructions for fixing it. `state.overall` summarises every hub for a menu bar or tray icon.
 
 The port's `status` describes current activity. For `working` and `finished`, use `kind` to select the operation in `operations` for the row indicator. An unsuccessful or unconfirmed erase takes precedence over setup. A `working` status also carries progress. Display any retained `fault` even when the port is off.
 

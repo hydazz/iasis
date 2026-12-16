@@ -169,9 +169,13 @@ fn a_partial_restore_reports_the_refusal_even_if_every_admitted_job_succeeds() {
         .iter()
         .find(|r| matches!(r, Reply::Plan(_)))
         .unwrap();
+    let instruction = "Pairing requested";
+    let preparing = serde_json::to_string(&Reply::Preparing(instruction.into())).unwrap();
+    let refused = "00100000a5150007";
+    let reason = "The device is busy.";
     let submission = Reply::Submission(iasis_api::Submission {
         jobs: [("00020000a5150009".into(), done.id)].into(),
-        skipped: [("00100000a5150007".into(), "The device is busy.".into())].into(),
+        skipped: [(refused.into(), reason.into())].into(),
     });
     for detach in [false, true] {
         let home = tempfile::tempdir().unwrap();
@@ -196,6 +200,13 @@ fn a_partial_restore_reports_the_refusal_even_if_every_admitted_job_succeeds() {
         let mut input = BufReader::new(accept(&listener));
         let state = Reply::State(Box::new(state.clone()));
         for (index, reply) in [&state, plan, &submission, &state].into_iter().enumerate() {
+            let mut preparation;
+            let input = if index == 1 {
+                preparation = BufReader::new(accept(&listener));
+                &mut preparation
+            } else {
+                &mut input
+            };
             let mut line = String::new();
             input.read_line(&mut line).unwrap();
             let request: Request = serde_json::from_str(&line).unwrap();
@@ -206,6 +217,9 @@ fn a_partial_restore_reports_the_refusal_even_if_every_admitted_job_succeeds() {
                     | (2, Request::Restore { .. })
                     | (3, Request::Watch)
             ));
+            if index == 1 {
+                writeln!(input.get_mut(), "{preparing}").unwrap();
+            }
             writeln!(input.get_mut(), "{}", serde_json::to_string(reply).unwrap()).unwrap();
             if detach && index == 2 {
                 break;
@@ -213,9 +227,12 @@ fn a_partial_restore_reports_the_refusal_even_if_every_admitted_job_succeeds() {
         }
         let result = child.wait_with_output().unwrap();
         assert!(!result.status.success(), "{result:?}");
+        let errors = String::from_utf8_lossy(&result.stderr);
+        assert!(errors.contains(instruction));
         assert!(
-            String::from_utf8_lossy(&result.stderr)
-                .contains("00100000a5150007. The device is busy.")
+            errors
+                .lines()
+                .any(|line| line.contains(refused) && line.contains(reason))
         );
         if detach {
             assert_eq!(

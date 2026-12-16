@@ -27,7 +27,6 @@ public sealed partial class MainWindow : Window
     private bool inspectorPreferred = true;
     private bool openOnRelease;
     private bool prompting;
-    private bool planning;
     private bool? appleDevicesInstalled;
     private string missing = "";
     private AppleDevicesNotice? appleDevicesNotice;
@@ -116,13 +115,10 @@ public sealed partial class MainWindow : Window
             return;
         }
         var warning = state.PowerWarning(hubs);
-        if (operation == Operation.Restore || warning is not null)
+        ShowWindow();
+        if (prompting)
         {
-            ShowWindow();
-            if (prompting || planning)
-            {
-                return;
-            }
+            return;
         }
         if (warning is not null)
         {
@@ -141,25 +137,37 @@ public sealed partial class MainWindow : Window
                 return;
             }
         }
-        if (operation == Operation.Revive)
+        prompting = true;
+        Reply? prepared;
+        try
         {
-            model.Perform(new ReviveRequest(hubs, false));
+            prepared = await Prepare(hubs, operation);
+        }
+        catch (Exception error)
+        {
+            model.Report(error);
             return;
         }
-        planning = true;
-        var plan = await model.Plan(hubs);
-        planning = false;
-        if (plan is not { Devices.Count: > 0 })
+        finally
+        {
+            prompting = false;
+        }
+        if (prepared is PreparedReply ready && operation == Operation.Revive)
+        {
+            model.Perform(new ReviveRequest(ready.Hubs, false));
+            return;
+        }
+        if (prepared is not PlanReply plan || operation != Operation.Restore)
         {
             return;
         }
-        var confirmation = new RestoreConfirmation(plan.Devices, plan.Skipped);
+        var confirmation = new RestoreConfirmation(plan.Plan.Devices);
         var choices = confirmation.Choices;
         prompting = true;
         var answer = await Dialogs.Show(new ContentDialog
         {
             Title = confirmation.Title,
-            Content = Message(confirmation.Message),
+            Content = Message(RestoreConfirmation.Message),
             PrimaryButtonText = choices.Count > 0 ? choices[0].Title : "",
             SecondaryButtonText = choices.Count > 1 ? choices[1].Title : "",
             CloseButtonText = "Cancel",
@@ -177,6 +185,62 @@ public sealed partial class MainWindow : Window
         if (chosen is not null)
         {
             model.Perform(new RestoreRequest(confirmation.Devices(chosen.Latest), chosen.Latest));
+        }
+    }
+
+    private async Task<Reply?> Prepare(List<Selection> hubs, Operation operation)
+    {
+        using var cancel = new CancellationTokenSource();
+        var instruction = Message("");
+        var preparation = model.Plan(hubs, operation, message => instruction.Text = message, cancel.Token);
+        if (await Task.WhenAny(preparation, Task.Delay(300)) == preparation)
+        {
+            return await preparation;
+        }
+
+        var dialog = new ContentDialog
+        {
+            Title = "Preparing Devices…",
+            Content = new StackPanel
+            {
+                Spacing = 12,
+                Children = { new ProgressBar { IsIndeterminate = true }, instruction },
+            },
+            CloseButtonText = "Cancel",
+        };
+        var complete = false;
+        dialog.Closing += (_, _) =>
+        {
+            if (!complete)
+            {
+                cancel.Cancel();
+            }
+        };
+        dialog.Opened += (_, _) =>
+        {
+            if (complete)
+            {
+                dialog.Hide();
+            }
+        };
+        var shown = Dialogs.Show(dialog, this);
+        try
+        {
+            var reply = await preparation;
+            return cancel.IsCancellationRequested ? null : reply;
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+        {
+            return null;
+        }
+        finally
+        {
+            complete = true;
+            if (!cancel.IsCancellationRequested && dialog.XamlRoot is not null)
+            {
+                dialog.Hide();
+            }
+            await shown;
         }
     }
 

@@ -12,7 +12,7 @@ nonisolated protocol AgentService: Sendable {
     /// Returns signed releases, newest first.
     func releases(of model: String) async throws -> [AgentState.Release]
 
-    func plan(_ hubs: [RestoreSelection]) async throws -> AgentState.RestorePlan
+    func plan(_ hubs: [RestoreSelection], operation: DeviceOperation, instruction: @MainActor @Sendable (String) -> Void) async throws -> AgentReply
 
     /// Returns a base64-encoded, password-protected PKCS #12 archive.
     func exportSupervision(password: String) async throws -> String
@@ -91,11 +91,19 @@ nonisolated struct AgentClient: AgentService {
         return releases
     }
 
-    func plan(_ hubs: [RestoreSelection]) async throws -> AgentState.RestorePlan {
-        guard case let .plan(planned) = try await answer(to: .plan(hubs: hubs)) else {
-            throw AgentError.unavailable
+    func plan(_ hubs: [RestoreSelection], operation: DeviceOperation, instruction: @MainActor @Sendable (String) -> Void) async throws -> AgentReply {
+        try Task.checkCancellation()
+        for try await line in try lines(answering: .plan(hubs: hubs, operation: operation)) {
+            try Task.checkCancellation()
+            let reply = try AgentReply(line: line)
+            switch (operation, reply) {
+            case let (_, .preparing(message)): await instruction(message)
+            case (.restore, .plan), (.revive, .prepared): return reply
+            case let (_, .error(reason)): throw AgentError.refused(reason)
+            default: throw AgentError.unavailable
+            }
         }
-        return planned
+        throw AgentError.unavailable
     }
 
     func exportSupervision(password: String) async throws -> String {

@@ -13,8 +13,9 @@ pub enum Request {
     State,
     /// Stream state changes until the client disconnects.
     Watch,
-    /// Identify the selected devices for restore confirmation. This may enter DFU or recovery.
+    /// Prepare the whole selection on a dedicated connection. Closing it cancels preparation.
     Plan {
+        operation: Operation,
         hubs: Vec<Selection>,
     },
     /// The client must confirm erasure of the planned devices before sending this request.
@@ -140,7 +141,12 @@ pub enum Reply {
     State(Box<State>),
     Catalog(Vec<CatalogModel>),
     Releases(Vec<Release>),
+    /// Current instruction during preparation. An empty string clears it.
+    Preparing(String),
+    /// Devices ready for erase confirmation.
     Plan(RestorePlan),
+    /// Updated attachments for a revive, including manual recovery transitions.
+    Prepared(Vec<Selection>),
     Submission(Submission),
     Jobs(Vec<u64>),
     /// The supervision identity as a PKCS #12 archive, in base64.
@@ -219,10 +225,7 @@ impl Submission {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RestorePlan {
-    /// Only these devices can be confirmed for erasure.
     pub devices: Vec<Planned>,
-    /// One explanation per skipped port, in selection order.
-    pub skipped: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -810,7 +813,17 @@ pub enum PairingPrompt {
 }
 
 impl PairingPrompt {
-    pub fn instruction(self) -> &'static str {
+    pub fn recovery_instruction(self) -> &'static str {
+        match self {
+            Self::Trust => "Tap Trust or manually enter recovery mode.",
+            Self::Unlock => "Unlock the device or manually enter recovery mode.",
+        }
+    }
+
+    pub fn instruction(self, step: StepKind) -> &'static str {
+        if step == StepKind::Restore {
+            return self.recovery_instruction();
+        }
         match self {
             Self::Trust => "Tap Trust on the device.",
             Self::Unlock => "Unlock the device.",
@@ -962,7 +975,7 @@ impl OperationSummary {
         let mut detail = step.error.clone();
         let (mut state, mut status) = match step.state {
             StepState::Pending | StepState::Active if let Some(prompt) = step.prompt => {
-                detail = Some(prompt.instruction().into());
+                detail = Some(prompt.instruction(step.kind).into());
                 let waiting = match prompt {
                     PairingPrompt::Trust => "Waiting for trust",
                     PairingPrompt::Unlock => "Waiting for unlock",

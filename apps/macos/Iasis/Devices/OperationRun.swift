@@ -19,8 +19,10 @@ extension AgentState.Progress {
 }
 
 extension AgentState.PairingPrompt {
-    var instruction: String {
+    func instruction(for step: AgentState.StepKind) -> String {
         switch self {
+        case .trust where step == .restore: "Tap Trust or manually enter recovery mode."
+        case .unlock where step == .restore: "Unlock the device or manually enter recovery mode."
         case .trust: "Tap Trust on the device."
         case .unlock: "Unlock the device."
         }

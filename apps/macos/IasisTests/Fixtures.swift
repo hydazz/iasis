@@ -107,14 +107,32 @@ actor FakeAgent: AgentService {
         ""
     }
 
-    func plan(_ hubs: [RestoreSelection]) async throws -> AgentState.RestorePlan {
-        requests.append(.plan(hubs: hubs))
+    private var trust: AsyncThrowingStream<Void, any Error>.Continuation?
+    private var waiting: AsyncThrowingStream<Void, any Error>?
+
+    func requireTrust() {
+        let (stream, continuation) = AsyncThrowingStream.makeStream(of: Void.self)
+        waiting = stream
+        trust = continuation
+    }
+
+    func answerTrust(_ error: AgentError? = nil) {
+        trust?.finish(throwing: error)
+    }
+
+    func plan(_ hubs: [RestoreSelection], operation: DeviceOperation, instruction: @MainActor @Sendable (String) -> Void) async throws -> AgentReply {
+        requests.append(.plan(hubs: hubs, operation: operation))
+        if let waiting {
+            await instruction("Pairing requested")
+            for try await _ in waiting {}
+        }
+        if operation == .revive { return .prepared(hubs) }
         let devices = hubs.flatMap { hub in
             hub.targets.compactMap { target in
                 target.ecid.map { AgentState.Planned(hub: hub.hub, port: target.port, ecid: $0) }
             }
         }
-        return AgentState.RestorePlan(devices: devices, skipped: [])
+        return .plan(AgentState.RestorePlan(devices: devices))
     }
 
     func importImage(_: URL, progress _: @escaping @Sendable (Int64) -> Void) async throws {}
