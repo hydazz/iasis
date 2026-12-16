@@ -137,7 +137,7 @@ pub struct Agent {
     home: Home,
     _lock: fs::File,
     sharing: crate::sharing::Sharing,
-    restore_settings: crate::restore_settings::Settings,
+    restore_settings: Arc<crate::restore_settings::Settings>,
     supervision: Arc<crate::supervision::Supervision>,
     store: Result<Store, String>,
     models: Arc<Models>,
@@ -714,9 +714,9 @@ impl Agent {
                 home.state.join("usb-sharing.json"),
                 changes.clone(),
             ),
-            restore_settings: crate::restore_settings::Settings::open(
+            restore_settings: Arc::new(crate::restore_settings::Settings::open(
                 home.state.join("restore-settings.json"),
-            ),
+            )),
             inventory: Inventory::follow(changes.clone())?,
             changes,
             home,
@@ -1521,6 +1521,7 @@ impl Agent {
             hub.work.clone(),
             self.models.clone(),
             self.inventory.clone(),
+            self.restore_settings.clone(),
         )?);
         log::info!(
             "Hub {:016x}: connected, IasisOS {}",
