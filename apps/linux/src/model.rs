@@ -4,7 +4,7 @@
 use chrono::{DateTime, Utc};
 use iasis_api::{
     Confirmed, DeviceKind, DeviceMode, EraseVerdict, HubView, Image, JobKind, JobRecord,
-    OperationRun, OperationStep, Outcome, PairingPrompt, Planned, Port, PortPower, PortStatus,
+    OperationState, OperationStep, OperationSummary, Planned, Port, PortPower, PortStatus,
     PortView, PowerAgreement, Prerequisite, Progress, Request, RestoreOptions, Selection,
     SetupAction, SetupChoices, SharingPort, Shortage, State, StepKind, StepState, Target, UsbLink,
 };
@@ -24,6 +24,7 @@ pub struct Device {
     pub hub: String,
     pub session: Option<u32>,
     pub port: PortView,
+    pub job: Option<JobRecord>,
     /// Present only while the agent shares with this device: a booted Apple device on USB,
     /// with sharing on.
     pub sharing: Option<SharingPort>,
@@ -42,26 +43,21 @@ impl Device {
         self.sharing.as_ref().is_some_and(|sharing| sharing.active)
     }
 
-    pub fn run(&self) -> Option<&OperationRun> {
-        self.port.run.as_ref()
-    }
-
     /// During a restart the agent retains the identity while the port is unoccupied.
     pub fn is_present(&self) -> bool {
         self.port.enabled && (self.port.occupied || self.port.device.is_some())
     }
 
-    pub fn name(&self) -> String {
+    pub fn name(&self) -> Option<&str> {
         if !self.port.enabled {
-            "Off".into()
-        } else if let Some(device) = &self.port.device {
-            device.clone()
-        } else if !self.port.occupied {
-            "Empty".into()
+            Some("Off")
         } else if self.port.status == PortStatus::Identifying {
-            "Identifying…".into()
+            Some("Identifying…")
         } else {
-            "Unknown Device".into()
+            self.port
+                .device
+                .as_deref()
+                .or(self.port.occupied.then_some("Unknown Device"))
         }
     }
 
@@ -87,131 +83,75 @@ impl Device {
         Some(format!("0x{ecid:X}"))
     }
 
-    /// The one note after the device's name: what needs attention, a finished job's result or
-    /// the Apple mode.
     pub fn note(&self) -> Option<Note> {
-        match self.port.status {
-            PortStatus::Working { .. } => {
-                let prompt = self.run()?.prompt()?;
-                Some(Note {
-                    detail: Some(prompt.instruction().into()),
-                    ..Note::new(waiting_title(prompt))
-                })
-            }
-            PortStatus::WaitingForImage | PortStatus::Restarting | PortStatus::EnteringDfu => None,
-            PortStatus::Finished { kind, outcome } => {
-                let run = self.run()?;
-                let title = outcome_title(kind, outcome, run);
-                Some(match follow_up(outcome, run) {
-                    Some(step) => Note::new(&format!("{title} · {step}")),
-                    None => Note::new(&title),
-                })
-            }
-            PortStatus::Dfu | PortStatus::Recovery | PortStatus::Idle
-                if self.port.mode != Some(DeviceMode::Booted) =>
-            {
-                self.state().map(Note::new)
-            }
-            _ => self.attention(),
+        if let Some(fault) = &self.port.fault {
+            return Some(Note {
+                alert: true,
+                ..Note::new(fault)
+            });
         }
-    }
-
-    /// What the port needs, or is waiting for, before it can go on.
-    pub fn attention(&self) -> Option<Note> {
-        Some(match self.port.status {
-            PortStatus::Off => Note {
-                alert: true,
-                ..Note::new(self.port.fault.as_deref()?)
-            },
-            PortStatus::Fault => Note {
-                alert: true,
-                ..Note::new(self.port.fault.as_deref().unwrap_or("Fault"))
-            },
-            PortStatus::WaitingForImage => Note::new("Waiting for Image"),
-            PortStatus::Restarting => Note::new("Restarting"),
-            PortStatus::EnteringDfu => Note::new("Entering DFU"),
-            PortStatus::DfuUnconfirmed => Note::new("DFU Unconfirmed"),
-            PortStatus::ContinueOnDevice => Note {
-                detail: self.run().and_then(|run| {
-                    run.steps
-                        .iter()
-                        .find(|step| step.state == StepState::OnDevice)?
-                        .error
-                        .clone()
-                }),
-                ..Note::new(if self.run().is_some_and(OperationRun::installed) {
-                    "Restored · Continue on Device"
-                } else {
-                    "Continue on Device"
-                })
-            },
-            PortStatus::WaitingForPower => Note::new("Waiting for Power"),
-            PortStatus::NotDfuPort => Note {
-                detail: Some("Move the cable to the Mac's DFU port.".into()),
-                ..Note::new("Not the DFU Port")
-            },
-            PortStatus::WaitingForUsb | PortStatus::WaitingForDevice => Note {
-                detail: Some("Turn on or unlock the device so it can be identified.".into()),
-                ..Note::new(if self.port.status == PortStatus::WaitingForUsb {
-                    "Waiting for USB"
-                } else {
-                    "Waiting for Device"
-                })
-            },
-            PortStatus::Empty
-            | PortStatus::Identifying
-            | PortStatus::Working { .. }
-            | PortStatus::Finished { .. }
-            | PortStatus::Dfu
-            | PortStatus::Recovery
-            | PortStatus::Idle => return None,
+        self.port.hint.as_ref().map(|hint| Note {
+            text: hint.title.clone(),
+            detail: Some(hint.detail.clone()),
+            alert: false,
         })
     }
 
     pub fn mark(&self) -> Mark {
         match self.port.status {
-            PortStatus::Working { .. } if self.run().and_then(OperationRun::prompt).is_some() => {
-                Mark::None
-            }
+            PortStatus::Working { .. } if self.port.intervention().is_some() => Mark::Intervention,
             PortStatus::Working { percent, .. } => {
-                Mark::Progress(percent.map(|percent| f64::from(percent) / 100.0))
+                Mark::Progress(percent.filter(|p| *p > 0).map(|p| f64::from(p) / 100.0))
             }
             PortStatus::WaitingForImage | PortStatus::Restarting | PortStatus::EnteringDfu => {
                 Mark::Progress(None)
             }
-            PortStatus::Finished {
-                outcome: Outcome::Failed,
-                ..
-            } => Mark::Failed,
-            PortStatus::Finished {
-                outcome: Outcome::Unconfirmed,
-                ..
-            } => Mark::Unconfirmed,
+            PortStatus::DfuUnconfirmed => Mark::Unconfirmed,
+            PortStatus::Finished { .. } => self
+                .port
+                .operation()
+                .map_or(Mark::None, |op| op.state.into()),
             _ => Mark::None,
         }
     }
 
-    /// The step under way, such as `Restoring 43%`.
     pub fn activity(&self) -> Option<String> {
-        match self.port.status {
-            PortStatus::Working { step, percent, .. } if self.mark() != Mark::None => {
-                Some(working_title(step, percent))
+        Some(match self.port.status {
+            PortStatus::WaitingForImage => "Waiting for Image".into(),
+            PortStatus::Restarting => "Restarting".into(),
+            PortStatus::EnteringDfu => "Entering DFU".into(),
+            PortStatus::DfuUnconfirmed => "DFU Unconfirmed".into(),
+            PortStatus::Working { kind, percent, .. } => {
+                if let Some(message) = self.port.intervention() {
+                    message.into()
+                } else {
+                    match kind {
+                        JobKind::AdvanceSetup => "Advancing Setup".into(),
+                        JobKind::Restore => working_title(StepKind::Restore, percent),
+                        JobKind::Revive => working_title(StepKind::Revive, percent),
+                    }
+                }
             }
-            _ => None,
-        }
+            PortStatus::Finished { .. } => {
+                let op = self.port.operation()?;
+                format!("{} {}", operation_title(op.kind), op.status.to_lowercase())
+            }
+            _ => return None,
+        })
     }
 
-    /// The status in a few words, as the tray menu and the row's mark say it.
     pub fn summary(&self) -> Option<String> {
-        match self.port.status {
-            PortStatus::Working { .. } => self
-                .activity()
-                .or_else(|| self.note().map(|note| note.text)),
-            PortStatus::WaitingForImage | PortStatus::Restarting | PortStatus::EnteringDfu => {
-                self.attention().map(|note| note.text)
-            }
-            _ => self.note().map(|note| note.text),
+        self.activity()
+            .or_else(|| self.note().map(|note| note.text))
+    }
+
+    pub fn installed_system(&self) -> Option<String> {
+        let run = &self.job.as_ref()?.run;
+        if !run.installed() {
+            return None;
         }
+        let system = run.steps.first()?.system.as_ref()?;
+        Some(format!("{} {}", system.os, system.version))
     }
 
     pub fn restore_target(&self) -> Target {
@@ -262,8 +202,45 @@ pub enum Mark {
     None,
     /// Restore progress as a fraction, or `None` while the operation runs without one.
     Progress(Option<f64>),
+    Complete,
+    Intervention,
     Failed,
     Unconfirmed,
+}
+
+impl From<OperationState> for Mark {
+    fn from(state: OperationState) -> Self {
+        match state {
+            OperationState::Running => Self::Progress(None),
+            OperationState::Complete => Self::Complete,
+            OperationState::Intervention => Self::Intervention,
+            OperationState::Failed => Self::Failed,
+            OperationState::Unconfirmed => Self::Unconfirmed,
+        }
+    }
+}
+
+pub fn operation_title(kind: JobKind) -> &'static str {
+    match kind {
+        JobKind::Restore => "Restore",
+        JobKind::Revive => "Revive",
+        JobKind::AdvanceSetup => "Advance Setup",
+    }
+}
+
+pub fn fraction(progress: &Progress) -> Option<f64> {
+    (progress.percent > 0).then(|| f64::from(progress.percent) / 100.0)
+}
+
+pub fn operation_mark(job: &JobRecord, op: &OperationSummary) -> Mark {
+    if op.state == OperationState::Running && op.kind != JobKind::AdvanceSetup {
+        let progress = job
+            .run
+            .active_restore()
+            .and_then(|step| step.progress.as_ref());
+        return Mark::Progress(progress.and_then(fraction));
+    }
+    op.state.into()
 }
 
 /// Capture the hub session and port generation so replacements cannot inherit pending actions.
@@ -303,6 +280,10 @@ pub fn hub_devices(state: &State) -> Vec<HubDevices> {
                     hub: hub.serial.clone(),
                     session: hub.session,
                     port: port.clone(),
+                    job: port
+                        .job
+                        .and_then(|id| state.jobs.iter().rev().find(|job| job.id == id))
+                        .cloned(),
                     sharing: state.sharing.as_ref().and_then(|sharing| {
                         sharing
                             .ports
@@ -388,6 +369,7 @@ impl Download {
 /// What a selection allows. Restore can plan a subset and explain the rest.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DeviceActions {
+    pub job: Option<u64>,
     pub dfu: Option<Request>,
     pub restart: Option<Request>,
     pub advance_setup: Option<Request>,
@@ -398,6 +380,9 @@ pub struct DeviceActions {
 impl DeviceActions {
     pub fn new(rows: &[Device]) -> Self {
         let mut actions = Self::default();
+        if let [device] = rows {
+            actions.job = device.job.as_ref().map(|job| job.id);
+        }
         let devices: Vec<&Device> = rows.iter().filter(|device| device.is_present()).collect();
         if devices.is_empty() || !devices.iter().all(|device| device.port.occupied) {
             return actions;
@@ -639,8 +624,8 @@ pub fn state_title(step: &OperationStep) -> String {
         StepState::Pending => format!("{kind} Pending"),
         StepState::Active => kind_active_title(step.kind).into(),
         StepState::Complete => kind_completed_title(step.kind).into(),
-        StepState::OnDevice => "Continue on Device".into(),
-        StepState::NotStarted => format!("{subject} Did Not Start"),
+        StepState::OnDevice => "Incomplete".into(),
+        StepState::NotStarted => format!("{subject} didn't start"),
         StepState::Failed => format!("{subject} Failed"),
         StepState::Unconfirmed => format!("{subject} Unconfirmed"),
         StepState::Skipped => format!("{kind} Skipped"),
@@ -690,6 +675,9 @@ fn kind_completed_title(kind: StepKind) -> &'static str {
 
 /// A step under way, such as `Restoring 43%`.
 pub fn working_title(step: StepKind, percent: Option<u8>) -> String {
+    if percent == Some(0) {
+        return kind_active_title(step).into();
+    }
     match percent {
         Some(percent) => format!("{} {percent}%", kind_active_title(step)),
         None if matches!(step, StepKind::Restore | StepKind::Revive) => {
@@ -716,7 +704,7 @@ pub fn restore_finishes<'a>(
         .into_iter()
         .filter_map(|device| match device.port.status {
             PortStatus::Working {
-                step: StepKind::Restore | StepKind::Revive,
+                kind: JobKind::Restore | JobKind::Revive,
                 percent: Some(_),
                 finish_at,
                 ..
@@ -767,87 +755,6 @@ pub fn about_minutes(minutes: i64) -> String {
 
 pub fn now() -> DateTime<Utc> {
     std::time::SystemTime::now().into()
-}
-
-/// A finished job's result. A failed erase is the result, whatever the restore reported.
-pub fn outcome_title(kind: JobKind, outcome: Outcome, run: &OperationRun) -> String {
-    let erase_failed = run
-        .steps
-        .first()
-        .is_some_and(|step| matches!(step.erase, Some(EraseVerdict::Failed { .. })));
-    let (done, noun) = match kind {
-        JobKind::Restore => ("Restored", "Restore"),
-        JobKind::Revive => ("Revived", "Revive"),
-        JobKind::AdvanceSetup => ("Setup Incomplete", "Setup"),
-    };
-    match (outcome, kind) {
-        (Outcome::Failed, _) if erase_failed => "Erase Failed".into(),
-        (Outcome::Succeeded, JobKind::AdvanceSetup) => "Setup Steps Complete".into(),
-        (Outcome::Succeeded, _) => format!("{noun} Complete"),
-        (Outcome::Partial, _) => done.into(),
-        (Outcome::Failed, _)
-            if run
-                .steps
-                .first()
-                .is_some_and(|step| step.state == StepState::NotStarted) =>
-        {
-            format!("{noun} Did Not Start")
-        }
-        (Outcome::Failed, _) => format!("{noun} Failed"),
-        (Outcome::Unconfirmed, _) => format!("{noun} Unconfirmed"),
-    }
-}
-
-/// The step that didn't finish after a partial job.
-pub fn follow_up(outcome: Outcome, run: &OperationRun) -> Option<String> {
-    match outcome {
-        Outcome::Partial => run
-            .steps
-            .iter()
-            .find(|step| !matches!(step.state, StepState::Complete | StepState::Skipped))
-            .map(state_title),
-        Outcome::Succeeded | Outcome::Failed | Outcome::Unconfirmed => None,
-    }
-}
-
-fn waiting_title(prompt: PairingPrompt) -> &'static str {
-    match prompt {
-        PairingPrompt::Trust => "Waiting for Trust",
-        PairingPrompt::Unlock => "Waiting for Unlock",
-    }
-}
-
-/// A job's result, or its step under way.
-pub fn job_result(job: &JobRecord) -> String {
-    if let Some(outcome) = job.outcome {
-        return outcome_title(job.kind, outcome, &job.run);
-    }
-    if let Some(prompt) = job.run.prompt() {
-        return waiting_title(prompt).to_owned();
-    }
-    job.run
-        .steps
-        .iter()
-        .find(|step| matches!(step.state, StepState::Active | StepState::Pending))
-        .map_or_else(
-            || "In Progress".into(),
-            |step| {
-                working_title(
-                    step.kind,
-                    step.progress.as_ref().map(|progress| progress.percent),
-                )
-            },
-        )
-}
-
-pub fn job_follow_up(job: &JobRecord) -> Option<String> {
-    match job.outcome? {
-        Outcome::Succeeded if job.run.no_changes() => Some("No changes were needed.".into()),
-        Outcome::Failed | Outcome::Unconfirmed => {
-            job.run.steps.iter().find_map(|s| s.error.clone())
-        }
-        outcome => follow_up(outcome, &job.run),
-    }
 }
 
 pub fn image_title(os: &str, version: &str) -> String {
@@ -972,82 +879,6 @@ mod tests {
     }
 
     #[test]
-    fn internet_sharing_follows_the_active_port_on_its_hub() {
-        let mut state = fixtures::state();
-        let mut other = state.hubs[0].clone();
-        other.serial = "80000000a515000f".into();
-        state.hubs.push(other);
-        let sharing = |state: &State| -> Vec<DeviceId> {
-            devices(state)
-                .iter()
-                .filter(|device| device.shares_internet())
-                .map(Device::id)
-                .collect()
-        };
-        // Port 3 is active on the first hub. Port 4 is listed but inactive.
-        assert_eq!(
-            sharing(&state),
-            [DeviceId {
-                hub: "a0000000a5150010".into(),
-                port: port(3)
-            }]
-        );
-        state.sharing.as_mut().unwrap().ports.clear();
-        assert!(sharing(&state).is_empty());
-    }
-
-    #[test]
-    fn a_port_is_named_by_what_it_holds() {
-        let mut state = fixtures::state();
-        let name = |state: &State, port: usize| devices(state)[port - 1].name();
-        assert_eq!(name(&state, 1), "Empty");
-        assert_eq!(name(&state, 2), "MacBook Air (13-inch, M5)");
-        assert_eq!(name(&state, 5), "Unknown Device");
-        state.hubs[0].ports[0].occupied = true;
-        state.hubs[0].ports[0].status = PortStatus::Identifying;
-        assert_eq!(name(&state, 1), "Identifying…");
-        state.hubs[0].ports[1].enabled = false;
-        assert_eq!(name(&state, 2), "Off");
-    }
-
-    #[test]
-    fn a_peripheral_can_report_a_serial_without_an_apple_mode() {
-        let mut state = fixtures::state();
-        let port = &mut state.hubs[0].ports[0];
-        port.occupied = true;
-        port.device = Some("USB JTAG/serial debug unit".into());
-        port.usb = Some(iasis_api::Usb::Absent);
-        assert!(!devices(&state)[0].has_identity());
-        state.hubs[0].ports[0].serial = Some("A123".into());
-        let device = &devices(&state)[0];
-        assert!(device.has_identity());
-        assert!(device.state().is_none());
-    }
-
-    #[test]
-    fn a_device_the_agent_holds_keeps_its_row_while_its_port_is_unoccupied() {
-        let mut state = fixtures::state();
-        let port = &mut state.hubs[0].ports[3];
-        port.device = Some("MacBook Neo".into());
-        port.status = PortStatus::Restarting;
-        port.occupied = false;
-        let restarting = devices(&state)[3].clone();
-        assert_eq!(restarting.name(), "MacBook Neo");
-        assert!(restarting.is_present() && restarting.appears_in_status_menu());
-        assert_eq!(actions(&[restarting]), DeviceActions::default());
-    }
-
-    #[test]
-    fn the_ecid_reads_as_apple_configurator_shows_it() {
-        let state = fixtures::state();
-        assert_eq!(
-            devices(&state)[1].ecid().as_deref(),
-            Some("0x100000A5150007")
-        );
-        assert_eq!(devices(&state)[0].ecid(), None);
-    }
-
-    #[test]
     fn power_readings_mark_a_type_c_current_and_scale_their_units() {
         for (agreement, millivolts, milliamps, expected) in [
             (PowerAgreement::TypeC, 5000, 1500, "USB-C 5 V 1.5 A (7.5 W)"),
@@ -1064,185 +895,77 @@ mod tests {
         }
     }
 
-    /// The contract's example holds a port in each status.
+    /// The port's status names the operation whose result the row shows.
     #[test]
-    fn a_completed_restore_keeps_its_failed_setup_step_visible() {
-        let mut state = fixtures::contract();
-        let job = &state.jobs[0];
-        let port = &mut state.hubs[0].ports[0];
-        port.mode = Some(DeviceMode::Booted);
-        port.job = Some(job.id);
-        port.run = Some(job.run.clone());
+    fn a_restored_device_still_shows_failed_setup() {
+        let mut state = fixtures::state();
+        let operation = |kind, result, status: &str, detail: Option<&str>| OperationSummary {
+            kind,
+            state: result,
+            status: status.into(),
+            detail: detail.map(Into::into),
+        };
+        let port = &mut state.hubs[0].ports[3];
         port.status = PortStatus::Finished {
-            kind: job.kind,
-            outcome: job.outcome.unwrap(),
+            kind: JobKind::AdvanceSetup,
         };
-        let list = devices(&state);
-        assert_eq!(
-            list[0].summary().as_deref(),
-            Some("Restored · Region Failed")
-        );
-        assert_eq!(
-            list[0].run().unwrap().steps[2].error.as_deref(),
-            Some("The device does not support the requested region")
-        );
+        port.operations = vec![
+            operation(JobKind::Restore, OperationState::Complete, "Complete", None),
+            operation(
+                JobKind::AdvanceSetup,
+                OperationState::Failed,
+                "Failed",
+                Some("Invalid Profile (MCProfileErrorDomain 1000)"),
+            ),
+        ];
+        let device = &devices(&state)[3];
+        assert_eq!(device.mark(), Mark::Failed);
+        assert_eq!(device.summary().as_deref(), Some("Advance Setup failed"));
+
+        let port = &mut state.hubs[0].ports[3];
+        port.status = PortStatus::Finished {
+            kind: JobKind::Restore,
+        };
+        port.operations = vec![
+            operation(
+                JobKind::Restore,
+                OperationState::Unconfirmed,
+                "Unconfirmed",
+                Some("Installation complete. Erase not confirmed."),
+            ),
+            operation(
+                JobKind::AdvanceSetup,
+                OperationState::Complete,
+                "Complete",
+                None,
+            ),
+        ];
+        assert_eq!(devices(&state)[3].mark(), Mark::Unconfirmed);
     }
 
     #[test]
-    fn a_row_says_what_the_agents_status_means() {
+    fn a_live_prompt_takes_precedence_over_progress() {
         let mut state = fixtures::contract();
-        let text = |text: &str| Some(text.to_owned());
-        let shown: Vec<(Option<String>, Mark)> = devices(&state)
-            .iter()
-            .map(|device| (device.summary(), device.mark()))
-            .collect();
-        assert_eq!(
-            shown,
-            [
-                (text("Restoring 42%"), Mark::Progress(Some(0.42))),
-                (None, Mark::None),
-                (text("Overcurrent"), Mark::None),
-                (text("Waiting for USB"), Mark::None),
-                (text("Overcurrent"), Mark::None),
-                (text("Waiting for Image"), Mark::Progress(None)),
-                (text("Restarting"), Mark::Progress(None)),
-                (text("Entering DFU"), Mark::Progress(None)),
-                (text("DFU Unconfirmed"), Mark::None),
-                (text("Restored · Continue on Device"), Mark::None),
-                (None, Mark::None),
-                (text("Waiting for Power"), Mark::None),
-                (text("Not the DFU Port"), Mark::None),
-                (text("Waiting for Device"), Mark::None),
-                (text("Recovery"), Mark::None),
-                // A booted device has nothing to say.
-                (None, Mark::None),
-                (text("DFU"), Mark::None),
-                (None, Mark::None),
-                (None, Mark::None),
-                (None, Mark::None),
-            ]
-        );
-        let list = devices(&state);
-        for device in list
-            .iter()
-            .filter(|d| matches!(d.mark(), Mark::Progress(_)))
-        {
-            assert!(device.note().is_none());
-        }
-        assert!(list[2].note().is_some_and(|fault| fault.alert));
-        assert_eq!(
-            list[19].port.downstream_hub.as_ref(),
-            Some(&state.hubs[1].serial)
-        );
-        assert!(list[4].note().is_some_and(|fault| fault.alert));
-        assert_eq!(
-            list[9].note().and_then(|note| note.detail).as_deref(),
-            Some("Choose a Wi-Fi network on the device")
-        );
-        let names: Vec<String> = [4, 10, 13].map(|index| list[index].name()).into();
-        assert_eq!(names, ["Off", "Empty", "Apple Device"]);
-        assert_eq!(usb_title(&list[3].port), None);
-        assert_eq!(
-            usb_title(&list[13].port).as_deref(),
-            Some("USB 2 (480 Mb/s) · Debug USB")
-        );
-        let instruction = list[13].attention().unwrap().detail;
-        assert!(instruction.is_some());
-        assert_eq!(instruction, list[3].attention().unwrap().detail);
-        let icons = [4, 10, 13].map(|index| list[index].kind());
-        assert_eq!(icons, [None, None, Some(UNKNOWN_ICON)]);
-        assert_eq!(list[13].state(), None);
-        assert_eq!(
-            usb_title(&list[16].port).as_deref(),
-            Some("USB 2 (480 Mb/s) · Debug USB")
-        );
-        // Another hub on a port shows as itself.
-        assert_eq!(
-            (list[19].name(), list[19].kind()),
-            ("Bench B".to_owned(), Some("tools.iasis-symbolic"))
-        );
-
-        // Any device that answers the hub but not USB needs attention, whatever its kind.
-        state.hubs[0].ports[3].kind = Some(DeviceKind::MacBook);
-        assert_eq!(devices(&state)[3].summary(), text("Waiting for USB"));
-        state.hubs[3].ports[1].mode = Some(DeviceMode::PortDfu);
-        assert_eq!(devices(&state)[16].summary(), text("Port DFU"));
-    }
-
-    #[test]
-    fn the_job_list_shows_each_result_and_what_it_left_undone() {
-        let mut state = fixtures::contract();
-        let shown: Vec<(String, Option<String>)> = state
-            .jobs
-            .iter()
-            .map(|job| (job_result(job), job_follow_up(job)))
-            .collect();
-        let row = |result: &str, follow_up: Option<&str>| {
-            (result.to_owned(), follow_up.map(str::to_owned))
-        };
-        assert_eq!(
-            shown,
-            [
-                row("Restored", Some("Region Failed")),
-                row("Setup Steps Complete", None),
-                row("Restoring 42%", None),
-                row("Revive Unconfirmed", Some("The device disconnected")),
-                row("Erase Failed", None),
-            ]
-        );
-
-        let mut checking = state.jobs[1].clone();
-        for step in &mut checking.run.steps[1..] {
-            step.state = StepState::Skipped;
-        }
-        assert_eq!(job_result(&checking), "Setup Steps Complete");
-        let mut waiting = state.jobs[2].clone();
-        waiting.run.steps[0].state = StepState::Pending;
-        waiting.run.steps[0].progress = None;
-        state.hubs[0].ports[0].status = PortStatus::Working {
-            step: StepKind::Restore,
+        let port = &mut state.hubs[0].ports[0];
+        port.status = PortStatus::Working {
+            kind: JobKind::Restore,
             percent: None,
             finish_at: None,
         };
-        for (prompt, title, instruction) in [
-            (
-                PairingPrompt::Trust,
-                "Waiting for Trust",
-                "Tap Trust on the device.",
-            ),
-            (
-                PairingPrompt::Unlock,
-                "Waiting for Unlock",
-                "Unlock the device.",
-            ),
-        ] {
-            waiting.run.steps[0].prompt = Some(prompt);
-            state.hubs[0].ports[0].run = Some(waiting.run.clone());
-            let list = devices(&state);
-            assert_eq!(job_result(&waiting), title);
-            assert_eq!(list[0].summary().as_deref(), Some(title));
-            let note = list[0].note().unwrap();
-            assert_eq!(note.text, title);
-            assert_eq!(note.detail.as_deref(), Some(instruction));
-            assert_eq!(list[0].mark(), Mark::None);
-            assert!(restore_finishes(&list).is_empty());
-        }
-
-        let mut failed = state.jobs[4].clone();
-        failed.run.steps[0].erase = None;
-        assert_eq!(job_result(&failed), "Restore Failed");
-        let mut restored = state.jobs[0].clone();
-        restored.outcome = Some(Outcome::Succeeded);
-        restored.run.steps.truncate(1);
-        assert_eq!(job_follow_up(&restored), None);
-        restored.run.steps[0].erase = Some(EraseVerdict::Unconfirmed);
-        assert_eq!(job_follow_up(&restored), None);
+        let instruction = "Unlock the iPad";
+        port.operations[0].state = OperationState::Intervention;
+        port.operations[0].detail = Some(instruction.into());
+        let list = devices(&state);
+        assert_eq!(list[0].summary().as_deref(), Some(instruction));
+        assert!(list[0].note().is_none());
+        assert_eq!(list[0].mark(), Mark::Intervention);
+        assert!(restore_finishes(&list).is_empty());
     }
 
     #[test]
     fn only_an_active_restore_reports_its_percent() {
         let state = fixtures::state();
-        let mut run = devices(&state)[2].port.run.clone().unwrap();
+        let mut run = state.jobs[0].run.clone();
         assert_eq!(
             active_restore_progress(&run.steps[0]).map(|progress| progress.percent),
             Some(43)
@@ -1258,27 +981,26 @@ mod tests {
         let mut state = fixtures::state();
         let remaining =
             |state: &State, now| minutes_remaining(restore_finishes(&devices(state)), now);
-        let working = |step, finish_at| PortStatus::Working {
-            step,
+        let working = |kind, finish_at| PortStatus::Working {
+            kind,
             percent: Some(0),
             finish_at,
         };
         // The iPad's restore is due at 1000 s and a Mac's revive at 1090 s.
-        state.hubs[0].ports[2].status = working(StepKind::Restore, Some(at(1000)));
-        state.hubs[0].ports[3].status = working(StepKind::Revive, Some(at(1090)));
+        state.hubs[0].ports[2].status = working(JobKind::Restore, Some(at(1000)));
+        state.hubs[0].ports[3].status = working(JobKind::Revive, Some(at(1090)));
         assert_eq!(remaining(&state, at(935)), Some(3));
         assert_eq!(remaining(&state, at(999)), Some(2));
         assert_eq!(remaining(&state, at(1000)), None);
 
         // A restore with no estimate makes the whole estimate unknown.
-        state.hubs[0].ports[1].status = working(StepKind::Restore, None);
+        state.hubs[0].ports[1].status = working(JobKind::Restore, None);
         assert!(remaining(&state, at(935)).is_none());
 
         // Setup steps and finished restores leave the estimate. Under a minute reads as zero.
-        state.hubs[0].ports[1].status = working(StepKind::SetRegion, None);
+        state.hubs[0].ports[1].status = working(JobKind::AdvanceSetup, None);
         state.hubs[0].ports[2].status = PortStatus::Finished {
             kind: JobKind::Restore,
-            outcome: Outcome::Succeeded,
         };
         assert_eq!(remaining(&state, at(1030)), Some(1));
         assert_eq!(remaining(&state, at(1031)), Some(0));

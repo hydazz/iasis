@@ -1,4 +1,4 @@
-//! A port row: its badge, the device kind and name, one note, then marks in fixed places for
+//! A port row: its number, the device kind and name, one note, then marks in fixed places for
 //! sharing, the USB link, PD power and the operation.
 
 use std::{
@@ -35,6 +35,8 @@ impl From<Mark> for Glyph {
             Mark::None => Self::Empty,
             Mark::Progress(Some(fraction)) => Self::Ring(fraction),
             Mark::Progress(None) => Self::Spinner,
+            Mark::Complete => Self::Complete,
+            Mark::Intervention => Self::Icon(WARNING_ICON),
             Mark::Failed => Self::Failed,
             Mark::Unconfirmed => Self::Unconfirmed,
         }
@@ -93,7 +95,7 @@ impl MarkView {
         let class = match glyph {
             Glyph::Ring(_) => Some("accent"),
             Glyph::Failed | Glyph::NotStarted => Some("error"),
-            Glyph::Unconfirmed => Some("unconfirmed"),
+            Glyph::Unconfirmed | Glyph::Icon(WARNING_ICON) => Some("warning"),
             Glyph::Complete => Some("success"),
             Glyph::Pending | Glyph::Skipped | Glyph::Icon(_) => Some("dimmed"),
             Glyph::Empty | Glyph::Spinner => None,
@@ -211,39 +213,6 @@ fn draw(cairo: &cairo::Context, color: gtk::gdk::RGBA, width: i32, height: i32, 
     }
 }
 
-const HUES: [&str; 7] = ["off", "red", "green", "white", "blue", "amber", "purple"];
-
-pub fn hue_class(hue: Hue) -> &'static str {
-    match hue {
-        Hue::Off => "off",
-        Hue::Red => "red",
-        Hue::Green => "green",
-        Hue::White => "white",
-        Hue::Blue => "blue",
-        Hue::Amber => "amber",
-        Hue::Purple => "purple",
-    }
-}
-
-/// A port number in a circle in its light's hue, pulsing with it and outlined when off.
-pub fn badge(number: u8) -> gtk::Label {
-    gtk::Label::builder()
-        .label(number.to_string())
-        .css_classes(["port-badge", "off"])
-        .halign(gtk::Align::Center)
-        .valign(gtk::Align::Center)
-        .tooltip_text(format!("Port {number}"))
-        .build()
-}
-
-pub fn paint(badge: &impl IsA<gtk::Widget>, hue: Hue, pulse: bool) {
-    for class in HUES {
-        badge.remove_css_class(class);
-    }
-    badge.add_css_class(hue_class(hue));
-    set_class(badge, "pulse", pulse);
-}
-
 pub fn set_class(widget: &impl IsA<gtk::Widget>, class: &str, on: bool) {
     if on {
         widget.add_css_class(class);
@@ -257,10 +226,10 @@ pub const LINK_ICON: &str = "tools.iasis-usb-symbolic";
 pub const POWER_ICON: &str = "tools.iasis-zap-symbolic";
 pub const PLUG_ICON: &str = "tools.iasis-plug-symbolic";
 pub const WARNING_ICON: &str = "dialog-warning-symbolic";
+pub const INFO_ICON: &str = "dialog-information-symbolic";
 
 pub struct PortRow {
     pub row: gtk::ListBoxRow,
-    badge: gtk::Label,
     kind: gtk::Image,
     name: gtk::Label,
     note: gtk::Label,
@@ -280,7 +249,11 @@ impl PortRow {
             .margin_start(6)
             .margin_end(6)
             .build();
-        let badge = badge(number);
+        let number = gtk::Label::builder()
+            .label(number.to_string())
+            .css_classes(["dimmed", "numeric"])
+            .width_chars(2)
+            .build();
         let kind = gtk::Image::builder()
             .pixel_size(16)
             .width_request(20)
@@ -304,7 +277,7 @@ impl PortRow {
         };
         let (sharing, link, power) = (place(), place(), place());
         let mark = MarkView::new(18);
-        line.append(&badge);
+        line.append(&number);
         line.append(&kind);
         line.append(&name);
         line.append(&note);
@@ -318,7 +291,6 @@ impl PortRow {
         let row = gtk::ListBoxRow::builder().child(&line).build();
         Self {
             row,
-            badge,
             kind,
             name,
             note,
@@ -335,23 +307,26 @@ impl PortRow {
             return;
         }
         let port = &device.port;
-        paint(&self.badge, port.light.hue, port.light.pulse);
         self.kind.set_icon_name(device.kind());
         let name = device.name();
-        self.name.set_label(&name);
-        self.name.set_tooltip_text(Some(&name));
+        self.name.set_label(name.unwrap_or_default());
+        self.name.set_tooltip_text(name);
+        if port.status == iasis_api::PortStatus::Empty {
+            let label = format!("Port {}, not connected", port.number.number());
+            self.row
+                .update_property(&[gtk::accessible::Property::Label(&label)]);
+        } else {
+            self.row.reset_property(gtk::AccessibleProperty::Label);
+        }
         set_class(&self.name, "dimmed", port.device.is_none());
         match device.note() {
             Some(note) => {
                 self.note.set_label(&note.text);
-                self.note
-                    .set_tooltip_text(Some(note.detail.as_deref().unwrap_or(&note.text)));
                 set_class(&self.note, "error", note.alert);
                 set_class(&self.note, "dimmed", !note.alert);
             }
             None => {
                 self.note.set_label("");
-                self.note.set_tooltip_text(None);
             }
         }
 
@@ -528,4 +503,15 @@ pub fn light_sample(hue: Hue, pattern: Option<&str>) -> gtk::Box {
         sample.add_css_class(pattern);
     }
     sample
+}
+pub fn hue_class(hue: Hue) -> &'static str {
+    match hue {
+        Hue::Off => "off",
+        Hue::Red => "red",
+        Hue::Green => "green",
+        Hue::White => "white",
+        Hue::Blue => "blue",
+        Hue::Amber => "amber",
+        Hue::Purple => "purple",
+    }
 }

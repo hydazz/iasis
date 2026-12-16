@@ -1,15 +1,21 @@
 //! Recent jobs: each device's result, and the selected job's steps.
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     rc::{Rc, Weak},
 };
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
-use iasis_api::{JobKind, JobRecord, OperationRun};
+use iasis_api::{JobKind, JobRecord, OperationRun, OperationSummary, State};
 
-use crate::{app::App, inspector::StepRow, model, window::OFFLINE_ICON};
+use crate::{
+    app::App,
+    inspector::{self, ProgressDetail},
+    model,
+    row::MarkView,
+    window::OFFLINE_ICON,
+};
 
 const HISTORY_ICON: &str = "document-open-recent-symbolic";
 
@@ -20,14 +26,14 @@ struct JobRow {
     device: gtk::Label,
     serial: gtk::Label,
     port: gtk::Label,
-    result: gtk::Label,
-    follow_up: gtk::Label,
+    result: gtk::Box,
+    operations: RefCell<Vec<OperationSummary>>,
 }
 
 pub struct Activity {
     pub window: adw::Window,
     owner: Weak<App>,
-    all: Cell<bool>,
+    filter: adw::ToggleGroup,
     content: gtk::Stack,
     status: adw::StatusPage,
     list: gtk::ListBox,
@@ -37,7 +43,7 @@ pub struct Activity {
     detail_title: gtk::Label,
     steps: gtk::Box,
     shown_steps: RefCell<Option<(u64, OperationRun)>>,
-    step_rows: RefCell<Vec<StepRow>>,
+    progress: RefCell<Option<ProgressDetail>>,
     jobs: RefCell<Vec<JobRecord>>,
 }
 
@@ -45,7 +51,7 @@ impl Activity {
     pub fn new(owner: Weak<App>) -> Rc<Self> {
         let window = adw::Window::builder()
             .title("Activity")
-            .default_width(640)
+            .default_width(714)
             .default_height(480)
             .width_request(360)
             .height_request(294)
@@ -78,12 +84,12 @@ impl Activity {
             .margin_bottom(6)
             .css_classes(["caption-heading", "dimmed"])
             .build();
-        // Device and Result take the spare width, as their cells do in the rows.
+        // Device and Operations take the spare width, as their cells do in the rows.
         for ((title, expand), column) in [
             ("Device", true),
             ("Serial Number", false),
             ("Port", false),
-            ("Result", true),
+            ("Operations", true),
         ]
         .into_iter()
         .zip(&columns)
@@ -152,7 +158,7 @@ impl Activity {
         let this = Rc::new(Self {
             window,
             owner,
-            all: Cell::new(false),
+            filter: filter.clone(),
             content,
             status,
             list,
@@ -162,13 +168,12 @@ impl Activity {
             detail_title,
             steps,
             shown_steps: RefCell::default(),
-            step_rows: RefCell::default(),
+            progress: RefCell::default(),
             jobs: RefCell::default(),
         });
         let weak = Rc::downgrade(&this);
-        filter.connect_active_name_notify(move |filter| {
+        filter.connect_active_name_notify(move |_| {
             if let Some(this) = weak.upgrade() {
-                this.all.set(filter.active_name().as_deref() == Some("all"));
                 this.show();
             }
         });
@@ -184,9 +189,8 @@ impl Activity {
             let Some(this) = weak.upgrade() else {
                 return glib::ControlFlow::Break;
             };
-            let now = model::now();
-            for step in this.step_rows.borrow().iter() {
-                step.tick(now);
+            if let Some(progress) = this.progress.borrow().as_ref() {
+                progress.tick(model::now());
             }
             glib::ControlFlow::Continue
         });
@@ -243,6 +247,42 @@ impl Activity {
         self.jobs.borrow().iter().find(|job| job.id == id).cloned()
     }
 
+    pub fn reveal(&self, id: u64) {
+        let kind = self
+            .jobs
+            .borrow()
+            .iter()
+            .find(|job| job.id == id)
+            .map(|job| job.kind);
+        let Some(kind) = kind else { return };
+        if kind != JobKind::Restore {
+            self.filter.set_active_name(Some("all"));
+        }
+        if let Some(row) = self.rows.borrow().iter().find(|row| row.id == id) {
+            self.list.select_row(Some(&row.row));
+            // Opening the window or changing the filter can leave the row awaiting layout.
+            row.row.add_tick_callback(|row, _| {
+                if !row.is_selected() {
+                    return glib::ControlFlow::Break;
+                }
+                if row.height() == 0 {
+                    return glib::ControlFlow::Continue;
+                }
+                // A focus change scrolls automatically. A repeated request needs an explicit scroll.
+                if row.is_focus()
+                    && let Some(viewport) = row
+                        .ancestor(gtk::Viewport::static_type())
+                        .and_downcast::<gtk::Viewport>()
+                {
+                    viewport.scroll_to(row, None);
+                } else {
+                    row.grab_focus();
+                }
+                glib::ControlFlow::Break
+            });
+        }
+    }
+
     pub fn show(&self) {
         let Some(app) = self.owner.upgrade() else {
             return;
@@ -258,6 +298,10 @@ impl Activity {
             self.content.set_visible_child_name("status");
             return;
         };
+        self.show_jobs(state);
+    }
+
+    fn show_jobs(&self, state: &State) {
         if state.jobs.is_empty() {
             self.status.set_icon_name(Some(HISTORY_ICON));
             self.status.set_title("No Recent Activity");
@@ -265,12 +309,12 @@ impl Activity {
             self.content.set_visible_child_name("status");
             return;
         }
-        let jobs: Vec<JobRecord> = state
+        let all = self.filter.active_name().as_deref() == Some("all");
+        let jobs: Vec<_> = state
             .jobs
             .iter()
             .rev()
-            .filter(|job| self.all.get() || job.kind == JobKind::Restore)
-            .cloned()
+            .filter(|job| all || job.kind == JobKind::Restore)
             .collect();
         if jobs.is_empty() {
             self.status.set_icon_name(Some(HISTORY_ICON));
@@ -308,14 +352,22 @@ impl Activity {
             row.device.set_label(name);
             row.serial.set_label(job.serial.as_deref().unwrap_or("—"));
             row.port.set_label(&job.port.number().to_string());
-            row.result.set_label(&model::job_result(job));
-            let follow_up = model::job_follow_up(job);
-            row.follow_up
-                .set_label(follow_up.as_deref().unwrap_or_default());
-            row.follow_up.set_visible(follow_up.is_some());
-            row.follow_up.set_tooltip_text(follow_up.as_deref());
+            if *row.operations.borrow() != job.operations {
+                while let Some(child) = row.result.first_child() {
+                    row.result.remove(&child);
+                }
+                for op in &job.operations {
+                    let line = gtk::Box::builder().spacing(6).build();
+                    let mark = MarkView::new(16);
+                    mark.show(model::operation_mark(job, op).into(), None);
+                    line.append(&mark.widget);
+                    line.append(&inspector::operation_heading(op, Some(&op.status)));
+                    line.set_tooltip_text(op.detail.as_deref());
+                    row.result.append(&line);
+                }
+                row.operations.replace(job.operations.clone());
+            }
         }
-        drop(jobs);
         let hub_titles: Vec<(String, String)> = state
             .hubs
             .iter()
@@ -353,27 +405,16 @@ impl Activity {
             .width_request(36)
             .css_classes(["numeric"])
             .build();
-        let result_cell = gtk::Box::builder()
+        let result = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
-            .valign(gtk::Align::Center)
+            .spacing(3)
             .hexpand(true)
             .build();
-        let result = gtk::Label::builder()
-            .xalign(0.0)
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .build();
-        let follow_up = gtk::Label::builder()
-            .xalign(0.0)
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .css_classes(["caption", "dimmed"])
-            .build();
-        result_cell.append(&result);
-        result_cell.append(&follow_up);
         for (cell, column) in [
             device_cell.upcast_ref::<gtk::Widget>(),
             serial.upcast_ref(),
             port.upcast_ref(),
-            result_cell.upcast_ref(),
+            result.upcast_ref(),
         ]
         .into_iter()
         .zip(&self.columns)
@@ -389,7 +430,7 @@ impl Activity {
             serial,
             port,
             result,
-            follow_up,
+            operations: RefCell::default(),
         }
     }
 
@@ -416,6 +457,7 @@ impl Activity {
         let Some(job) = self.selected() else {
             self.detail.set_visible(false);
             self.shown_steps.take();
+            self.progress.take();
             return;
         };
         self.detail.set_visible(true);
@@ -432,18 +474,14 @@ impl Activity {
         while let Some(child) = self.steps.first_child() {
             self.steps.remove(&child);
         }
-        let rows: Vec<StepRow> = job
-            .run
-            .steps
-            .iter()
-            .map(|step| {
-                let row = StepRow::new();
-                row.show(step, false, true);
-                self.steps.append(&row.widget);
-                row
-            })
-            .collect();
-        *self.step_rows.borrow_mut() = rows;
+        self.progress.take();
+        for step in &job.run.steps {
+            let (row, progress) = inspector::step_row(step);
+            self.steps.append(&row);
+            if progress.is_some() {
+                self.progress.replace(progress);
+            }
+        }
         *self.shown_steps.borrow_mut() = shown;
     }
 }

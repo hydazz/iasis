@@ -179,7 +179,7 @@ fn grid(state: &State, hub: &HubView, screen: &Screen) -> Grid {
 /// The status cell, with what the overview knows beyond the port: a download it waits on, and
 /// internet sharing on an otherwise quiet port.
 fn overview_status(state: &State, hub: &HubView, port: &PortView, screen: &Screen) -> String {
-    if port.status != PortStatus::Idle {
+    if port.status != PortStatus::Idle || port.hint.is_some() {
         return status(state, port, screen);
     }
     sharing_status(state, hub, port).unwrap_or_default()
@@ -223,10 +223,8 @@ pub fn sharing<'a>(state: &'a State, hub: &HubView, port: &PortView) -> Option<&
 /// Pipes report meaningful changes, without an event for every tick of an estimate.
 pub fn event(port: &PortView) -> String {
     match port.status {
-        PortStatus::Working { step, percent, .. }
-            if port.run.as_ref().and_then(|run| run.prompt()).is_none() =>
-        {
-            words::progress_event(step, percent)
+        PortStatus::Working { kind, percent, .. } if port.intervention().is_none() => {
+            words::progress_event(kind, percent)
         }
         _ => words::status(port, chrono::Utc::now()),
     }

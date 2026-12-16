@@ -7,6 +7,8 @@ final class DeviceBrowser {
     var selection = Set<Device.ID>()
     var showsDetails = true
     var portToReveal: Device.ID?
+    var showsAllJobs = true
+    var jobToReveal: UInt64?
     var restorePrompt: RestorePrompt?
     @ObservationIgnored private var planning: Task<Void, Never>?
 
@@ -23,6 +25,11 @@ final class DeviceBrowser {
         selection = [id]
         showsDetails = true
         portToReveal = id
+    }
+
+    func openJob(_ job: AgentState.RecordedJob) {
+        if job.kind != .restore { showsAllJobs = true }
+        jobToReveal = job.id
     }
 
     func begin(_ operation: Operation, on restore: [RestoreSelection]?, showDevices: () -> Void = {}) {

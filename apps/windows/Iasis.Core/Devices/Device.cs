@@ -11,22 +11,20 @@ public sealed record Device(
     string Serial,
     uint? Session,
     Port Port,
-    Prerequisite? Needs)
+    Prerequisite? Needs,
+    JobRecord? Job)
 {
     public DeviceId Id => new(Serial, Port.Number);
-
-    public OperationRun? Run => Port.Run;
 
     /// During a restart the agent retains the identity while the port is unoccupied.
     public bool IsPresent => Port.Enabled && (Port.Occupied || Port.Device is not null);
 
-    public string Name => Port.Status switch
+    public string? Name => Port.Status switch
     {
         PortStatus.Off => "Off",
         _ when Port.Device is { } device => device,
-        PortStatus.Empty => "Empty",
         PortStatus.Identifying => "Identifying…",
-        _ => "Unknown Device",
+        _ => Port.Occupied ? "Unknown Device" : null,
     };
 
     public static string ShortName(string name) => name.Split(" (")[0];
@@ -59,52 +57,39 @@ public sealed record Device(
         ? "0x" + value.ToString("X", CultureInfo.InvariantCulture)
         : null;
 
-    /// What the row says after the name. An idle device names its Apple mode, unless it's booted.
-    public Note? Note => Port.Status switch
-    {
-        PortStatus.Empty or PortStatus.Identifying => null,
-        PortStatus.Working => Run?.Steps.FirstOrDefault(step => step.Prompt is not null)?.Prompt is { } prompt ? new Note(prompt.Title(), prompt.Instruction()) : null,
-        PortStatus.WaitingForImage or PortStatus.Restarting or PortStatus.EnteringDfu => null,
-        PortStatus.Finished(var kind, var outcome) => new Note(outcome.FollowUp(Run) is { } step
-            ? $"{outcome.Title(kind, Run)} · {step}"
-            : outcome.Title(kind, Run)),
-        PortStatus.Dfu or PortStatus.Recovery or PortStatus.Idle =>
-            Attention ?? (Port.Mode == DeviceMode.Booted || State is not { } state ? null : new Note(state)),
-        _ => Attention,
-    };
+    public Note? Note => Port.Fault is { } fault ? new Note(fault, Alert: true)
+        : Port.Hint is { } hint ? new Note(hint.Title, hint.Detail)
+        : Port.Usb == Agent.Usb.InterfaceUnavailable ? Note.WaitingForDriver : null;
 
-    /// What the inspector calls out. It shows a fault even on a port that's off.
-    public Note? Attention => Port.Fault is { } fault ? new Note(fault, Alert: true) : Port.Status switch
+    private OperationSummary? Operation => Port.Status switch
     {
-        PortStatus.WaitingForImage => new("Waiting for Image"),
-        PortStatus.Restarting => new("Restarting"),
-        PortStatus.EnteringDfu => new("Entering DFU"),
-        PortStatus.DfuUnconfirmed => new("DFU Unconfirmed"),
-        PortStatus.ContinueOnDevice => new(Run?.Steps.FirstOrDefault() is { Kind: StepKind.Restore, State: StepState.Complete } ? "Restored · Continue on Device" : "Continue on Device", Run?.Steps.FirstOrDefault(step => step.State == StepState.OnDevice)?.Error),
-        PortStatus.WaitingForPower => new("Waiting for Power"),
-        PortStatus.NotDfuPort => new("Not the DFU Port", "Move the cable to the Mac's DFU port."),
-        PortStatus.WaitingForUsb or PortStatus.WaitingForDevice => new(
-            Port.Status is PortStatus.WaitingForUsb ? "Waiting for USB" : "Waiting for Device",
-            "Turn on or unlock the device so it can be identified."),
-        _ when Port.Usb == Agent.Usb.InterfaceUnavailable => Note.WaitingForDriver,
+        PortStatus.Working work => Port.Operations.Find(op => op.Kind == work.Kind),
+        PortStatus.Finished result => Port.Operations.Find(op => op.Kind == result.Kind),
         _ => null,
     };
 
     public Mark Mark => Port.Status switch
     {
-        PortStatus.Working(_, var percent, _) => Note is null ? Mark.Progress(percent / 100.0) : Mark.None,
+        PortStatus.Working when Operation?.State == OperationState.Intervention => Mark.Intervention,
+        PortStatus.Working(_, var percent, _) => Mark.Progress(percent > 0 ? percent / 100.0 : null),
         PortStatus.WaitingForImage or PortStatus.Restarting or PortStatus.EnteringDfu => Mark.Progress(null),
-        PortStatus.Finished(_, Outcome.Failed) => Mark.Failed,
-        PortStatus.Finished(_, Outcome.Unconfirmed) => Mark.Unconfirmed,
+        PortStatus.DfuUnconfirmed => Mark.Unconfirmed,
+        PortStatus.Finished when Operation is { } operation => Mark.For(operation.State),
         _ => Mark.None,
     };
 
-    /// What the mark stands for: the step under way, such as "Restoring 43%", or the result it flags.
     public string? Activity => Port.Status switch
     {
-        PortStatus.Working(var step, var percent, _) => Note is null ? step.Working(percent) : null,
-        PortStatus.WaitingForImage or PortStatus.Restarting or PortStatus.EnteringDfu => Attention?.Text,
-        _ => Mark == Mark.None ? null : Note?.Text,
+        PortStatus.Working when Operation is { State: OperationState.Intervention } op => op.Detail ?? op.Status,
+        PortStatus.Working(JobKind.Restore, var percent, _) => StepKind.Restore.Working(percent),
+        PortStatus.Working(JobKind.Revive, var percent, _) => StepKind.Revive.Working(percent),
+        PortStatus.Working => "Advancing Setup",
+        PortStatus.WaitingForImage => "Waiting for Image",
+        PortStatus.Restarting => "Restarting",
+        PortStatus.EnteringDfu => "Entering DFU",
+        PortStatus.DfuUnconfirmed => "DFU Unconfirmed",
+        PortStatus.Finished when Operation is { } op => $"{op.Kind.Title()} {op.Status.ToLowerInvariant()}",
+        _ => null,
     };
 
     public Target Target => new(Port.Number, Port.Generation, Port.Ecid);
@@ -113,7 +98,30 @@ public sealed record Device(
 
     public bool AppearsInTrayMenu => IsPresent || Port.Status is PortStatus.Off or PortStatus.Working;
 
-    public string? TraySubtitle => Activity ?? Note?.Text;
+    public string? Summary => Activity ?? Note?.Text;
+
+    // The native tray popup carries only text for submenus. The tab aligns each status on the right.
+    public string TrayLabel
+    {
+        get
+        {
+            var title = Name is { } name ? $"{Port.Number}  {ShortName(name)}" : $"Port {Port.Number}";
+            var mark = Mark;
+            var status = mark.Kind switch
+            {
+                MarkKind.Progress when mark.Fraction is { } fraction => $"{fraction * 100:0}%",
+                MarkKind.Progress => "⟳",
+                MarkKind.Complete => "✓",
+                MarkKind.Intervention => "!",
+                MarkKind.Failed => "×",
+                MarkKind.Unconfirmed => "?",
+                _ when Port.Fault is not null || Port.Status is PortStatus.WaitingForPower => "⚠",
+                _ when Note is not null => "ⓘ",
+                _ => null,
+            };
+            return status is null ? title : $"{title}\t{status}";
+        }
+    }
 
     /// The same attachment as this one, if it is still there. An ECID survives a restart; until
     /// it is known, only the same hub session and port generation match.
@@ -142,13 +150,24 @@ public sealed record Note(string Text, string? Detail = null, bool Alert = false
 public sealed record Mark(MarkKind Kind, double? Fraction = null)
 {
     public static Mark None { get; } = new(MarkKind.None);
+    public static Mark Complete { get; } = new(MarkKind.Complete);
+    public static Mark Intervention { get; } = new(MarkKind.Intervention);
+    public static Mark For(OperationState state) => state switch
+    {
+        OperationState.Complete => Complete,
+        OperationState.Failed => Failed,
+        OperationState.Intervention => Intervention,
+        OperationState.Unconfirmed => Unconfirmed,
+        _ => Progress(null),
+    };
+
     public static Mark Failed { get; } = new(MarkKind.Failed);
     public static Mark Unconfirmed { get; } = new(MarkKind.Unconfirmed);
 
     public static Mark Progress(double? fraction) => new(MarkKind.Progress, fraction);
 }
 
-public enum MarkKind { None, Progress, Failed, Unconfirmed }
+public enum MarkKind { None, Progress, Complete, Intervention, Failed, Unconfirmed }
 
 public sealed record HubDevices(Hub Hub, List<Device> Devices);
 
@@ -161,7 +180,8 @@ public static class StateDevices
             hub.Serial,
             hub.Session,
             port,
-            state.Missing.FirstOrDefault(missing => missing.Id == port.Needs))).ToList())).ToList();
+            state.Missing.FirstOrDefault(missing => missing.Id == port.Needs),
+            port.Job is { } id ? state.Jobs.FindLast(job => job.Id == id) : null)).ToList())).ToList();
 
     public static List<Device> Devices(this AgentState state) => state.HubDevices().SelectMany(hub => hub.Devices).ToList();
 

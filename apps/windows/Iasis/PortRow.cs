@@ -17,16 +17,12 @@ public sealed partial class PortRow(Device device) : INotifyPropertyChanged
 
     public DeviceId Id => Device.Id;
 
-    public int Number => Device.Port.Number;
-
-    public Hue Hue => Device.Port.Light.Hue;
-
-    public bool Pulse => Device.Port.Light.Pulse;
+    public string Number => Device.Port.Number.ToString(System.Globalization.CultureInfo.CurrentCulture);
 
     /// A present device the agent hasn't identified shows a question mark.
     public string KindGlyph => Device.IsPresent ? Glyphs.Kind(Device.Port.Kind) : "";
 
-    public string Name => Device.Name;
+    public string Name => Device.Name ?? "";
 
     /// The name reads secondary until the agent identifies a device.
     public Style? NameStyle => Device.Port.Device is null ? Theme.Style("Secondary") : null;
@@ -34,8 +30,6 @@ public sealed partial class PortRow(Device device) : INotifyPropertyChanged
     public string NoteText => Device.Note?.Text ?? "";
 
     public Style NoteStyle => Theme.Style(Device.Note?.Alert == true ? "Critical" : "Secondary");
-
-    public string Help => Device.Note is { } note ? $"{Device.Name}\n{note.Detail ?? note.Text}" : Device.Name;
 
     public Visibility Usb2Visibility => Visible(Device.Port.Link is UsbLink.Usb or UsbLink.Usb2);
 
@@ -58,8 +52,11 @@ public sealed partial class PortRow(Device device) : INotifyPropertyChanged
     }
 
     /// Names the list item for screen readers.
-    public override string ToString() =>
-        Device.TraySubtitle is { } status ? $"Port {Number}, {Name}, {status}" : $"Port {Number}, {Name}";
+    public override string ToString()
+    {
+        var label = $"Port {Number}, {Device.Name ?? "not connected"}";
+        return Device.Summary is { } status ? $"{label}, {status}" : label;
+    }
 
     private static Visibility Visible(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
 }

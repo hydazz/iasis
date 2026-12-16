@@ -81,6 +81,12 @@
                                     <FontIcon Glyph="&#xE774;" />
                                 </MenuFlyoutItem.Icon>
                             </MenuFlyoutItem>
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem x:Name="ShowJobItem" Text="Show in Activity" Click="ShowJob_Click">
+                                <MenuFlyoutItem.Icon>
+                                    <FontIcon Glyph="&#xE81C;" />
+                                </MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
                         </MenuFlyout>
                     </AppBarButton.Flyout>
                 </AppBarButton>
@@ -163,10 +169,10 @@
                     <ListView.ItemTemplate>
                         <DataTemplate x:DataType="local:PortRow">
                             <Grid ColumnSpacing="8" ColumnDefinitions="Auto,20,*,Auto">
-                                <local:PortBadge Number="{x:Bind Number, Mode=OneWay}" Hue="{x:Bind Hue, Mode=OneWay}"
-                                                 Pulse="{x:Bind Pulse, Mode=OneWay}" VerticalAlignment="Center" />
+                                <TextBlock Text="{x:Bind Number, Mode=OneWay}" VerticalAlignment="Center"
+                                           Width="18" TextAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 <local:KindIcon Grid.Column="1" Glyph="{x:Bind KindGlyph, Mode=OneWay}" Size="16" />
-                                <local:KeepFirst Grid.Column="2" VerticalAlignment="Center" ToolTipService.ToolTip="{x:Bind Help, Mode=OneWay}">
+                                <local:KeepFirst Grid.Column="2" VerticalAlignment="Center" ToolTipService.ToolTip="{x:Bind Device.Name, Mode=OneWay}">
                                     <TextBlock Text="{x:Bind Name, Mode=OneWay}" Style="{x:Bind NameStyle, Mode=OneWay}"
                                                TextTrimming="CharacterEllipsis" />
                                     <TextBlock Text="{x:Bind NoteText, Mode=OneWay}" Style="{x:Bind NoteStyle, Mode=OneWay}"

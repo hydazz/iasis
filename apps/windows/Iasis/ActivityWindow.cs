@@ -18,7 +18,7 @@ public sealed partial class ActivityWindow : Window
         new(2, GridUnitType.Star),
         new(120),
         new(44),
-        new(1.6, GridUnitType.Star),
+        new(2.2, GridUnitType.Star),
     ];
 
     private readonly AgentModel model;
@@ -50,7 +50,7 @@ public sealed partial class ActivityWindow : Window
         filter.SelectionChanged += (_, _) => Render();
 
         var header = Row(Make.Text("Device", "CaptionSecondary"), Make.Text("Serial Number", "CaptionSecondary"),
-            Make.Text("Port", "CaptionSecondary"), Make.Text("Result", "CaptionSecondary"));
+            Make.Text("Port", "CaptionSecondary"), Make.Text("Operations", "CaptionSecondary"));
         // Lines up with the list items' margin and padding.
         header.Padding = new Thickness(20, 4, 16, 4);
         list.ItemsSource = rows;
@@ -90,6 +90,25 @@ public sealed partial class ActivityWindow : Window
             clock.Stop();
         };
         Render();
+    }
+
+    public void Reveal(JobRecord job)
+    {
+        if (job.Kind != JobKind.Restore)
+        {
+            filter.SelectedIndex = 1;
+        }
+        if (rows.FirstOrDefault(row => row.Id == job.Id) is { } match)
+        {
+            list.SelectedItem = match;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (ReferenceEquals(list.SelectedItem, match))
+                {
+                    list.ScrollIntoView(match);
+                }
+            });
+        }
     }
 
     private void Render()
@@ -144,7 +163,7 @@ public sealed partial class ActivityWindow : Window
         }
         var hub = state.Hubs.FirstOrDefault(hub => hub.Serial == job.Hub);
         detailsTitle.Text = $"{hub?.Title ?? job.Hub} · Port {job.Port}";
-        steps.Show(job.Run.Steps, waitingForImage: false, showEraseResult: true);
+        steps.Show(job.Run.Steps);
         if (shownDetails != job.Id && details.Child is ScrollViewer scroller)
         {
             scroller.ChangeView(null, 0, null, true);
@@ -206,16 +225,15 @@ public sealed partial class JobRow : Grid
     private readonly TextBlock device = Make.Text();
     private readonly TextBlock serial = Make.Text();
     private readonly TextBlock port = Make.Text();
-    private readonly TextBlock result = Make.Text();
-    private readonly TextBlock followUp = Make.Text("", "CaptionSecondary");
+    private readonly StackPanel result = new() { Spacing = 3 };
 
     public JobRow(ulong id)
     {
         Id = id;
         Padding = new Thickness(0, 6, 0, 6);
-        var name = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { icon, device } };
-        var outcome = new StackPanel { Children = { result, followUp } };
-        var row = ActivityWindow.Row(name, serial, port, outcome);
+        icon.Margin = new Thickness(0, 0, 8, 0);
+        var name = new KeepFirst { Children = { icon, device } };
+        var row = ActivityWindow.Row(name, serial, port, result);
         Children.Add(row);
     }
 
@@ -232,11 +250,20 @@ public sealed partial class JobRow : Grid
         Serial = job.Serial;
         serial.Text = job.Serial ?? "—";
         port.Text = job.Port.ToString(System.Globalization.CultureInfo.CurrentCulture);
-        result.Text = job.Result();
-        var detail = job.FollowUp();
-        followUp.Text = detail ?? "";
-        ToolTipService.SetToolTip(followUp, detail);
-        Make.Collapse(followUp, detail is null);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(this, $"{name}, port {job.Port}, {result.Text}");
+        while (result.Children.Count > job.Operations.Count)
+        {
+            result.Children.RemoveAt(result.Children.Count - 1);
+        }
+        for (var i = 0; i < job.Operations.Count; i++)
+        {
+            if (i == result.Children.Count)
+            {
+                result.Children.Add(new OperationLine());
+            }
+            var op = job.Operations[i];
+            ((OperationLine)result.Children[i]).Show(op, op.ActivityMark(job), op.Status);
+        }
+        var summary = string.Join(", ", job.Operations.Select(op => $"{op.Kind.Title()} {op.Status}"));
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(this, $"{name}, port {job.Port}, {summary}");
     }
 }

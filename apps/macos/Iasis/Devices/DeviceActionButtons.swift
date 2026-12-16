@@ -2,6 +2,7 @@ import SwiftUI
 
 /// The Device menu, the toolbar's Actions menu and the context menu list the same actions.
 struct DeviceActionButtons: View {
+    @Environment(\.openWindow) private var openWindow
     let browser: DeviceBrowser?
     var contextSelection: Set<Device.ID>?
     /// Only the Device menu registers the shortcuts.
@@ -49,10 +50,19 @@ struct DeviceActionButtons: View {
                 .disabled(actions.advanceSetup.isEmpty)
             }
         }
+        if devices.count == 1, let job = devices.first?.job {
+            Section {
+                Button("Show in Activity", systemImage: DeviceSymbol.activity) {
+                    browser?.openJob(job)
+                    openWindow(id: ActivityView.windowID)
+                }
+            }
+        }
     }
 }
 
 enum DeviceSymbol {
+    static let activity = "clock.arrow.trianglehead.counterclockwise.rotate.90"
     static let dfu = "memorychip"
     static let restart = "restart"
     static let revive = "cross.case"

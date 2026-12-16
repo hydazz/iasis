@@ -1,15 +1,18 @@
 import SwiftUI
 
 struct ActivityView: View {
-    let model: AgentModel
-    @State private var allJobs = true
+    static let windowID = "activity"
+
+    let browser: DeviceBrowser
     @State private var selection: UInt64?
 
     var body: some View {
+        @Bindable var browser = browser
+        let model = browser.model
         if let state = model.state, !state.jobs.isEmpty {
-            let jobs = state.jobs.reversed().filter { allJobs || $0.kind == .restore }
+            let jobs = state.jobs.reversed().filter { browser.showsAllJobs || $0.kind == .restore }
             VStack(alignment: .leading, spacing: 0) {
-                Picker("Show", selection: $allJobs) {
+                Picker("Show", selection: $browser.showsAllJobs) {
                     Text("Restores").tag(false)
                     Text("All Jobs").tag(true)
                 }
@@ -19,37 +22,58 @@ struct ActivityView: View {
                 .padding(.horizontal)
                 .padding(.vertical, 8)
 
-                Table(jobs, selection: $selection) {
-                    TableColumn("Device") { job in
-                        Label(job.device ?? "Apple Device", systemImage: job.deviceKind.map(DeviceSymbol.kind) ?? DeviceSymbol.unknown)
+                ScrollViewReader { proxy in
+                    Table(jobs, selection: $selection) {
+                        TableColumn("Device") { job in
+                            Label(job.device ?? "Apple Device", systemImage: job.deviceKind.map(DeviceSymbol.kind) ?? DeviceSymbol.unknown)
+                        }
+                        .width(min: 170, ideal: 210)
+                        TableColumn("Serial Number") { job in Text(job.serial ?? "—") }
+                            .width(min: 94, ideal: 115)
+                        TableColumn("Port") { job in Text(String(job.port)) }
+                            .width(36)
+                        TableColumn("Operations") { job in
+                            VStack(alignment: .leading, spacing: 3) {
+                                ForEach(job.operations, id: \.kind) { operation in
+                                    HStack(spacing: 6) {
+                                        ProgressMark(mark: job.mark(for: operation), activity: nil)
+                                            .accessibilityHidden(true)
+                                        Text(operation.kind.title)
+                                        Spacer(minLength: 4)
+                                        Text(operation.status).foregroundStyle(.secondary)
+                                    }
+                                    .lineLimit(1)
+                                    .help(operation.detail ?? operation.headline)
+                                    .accessibilityElement(children: .combine)
+                                }
+                            }
+                            .padding(.vertical, 3)
+                        }
+                        .width(min: 221, ideal: 250)
                     }
-                    .width(min: 170, ideal: 210)
-                    TableColumn("Serial Number") { job in Text(job.serial ?? "—") }
-                        .width(min: 94, ideal: 115)
-                    TableColumn("Port") { job in Text(String(job.port)) }
-                        .width(36)
-                    TableColumn("Result") { job in
-                        let result = job.result
-                        Text(result.text)
-                            .lineLimit(1)
-                            .help(result.detail ?? result.text)
-                    }
-                    .width(min: 122, ideal: 190)
-                }
-                .contextMenu(forSelectionType: UInt64.self) { ids in
-                    if let serial = jobs.first(where: { ids.contains($0.id) })?.serial {
-                        Button("Copy Serial Number") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(serial, forType: .string)
+                    .contextMenu(forSelectionType: UInt64.self) { ids in
+                        if let serial = jobs.first(where: { ids.contains($0.id) })?.serial {
+                            Button("Copy Serial Number") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(serial, forType: .string)
+                            }
                         }
                     }
-                }
-                .overlay {
-                    if jobs.isEmpty {
-                        ContentUnavailableView("No Recent Restores", systemImage: "clock")
+                    .overlay {
+                        if jobs.isEmpty {
+                            ContentUnavailableView("No Recent Restores", systemImage: "clock")
+                        }
+                    }
+                    .onChange(of: browser.jobToReveal, initial: true) { _, id in
+                        guard let id else { return }
+                        browser.jobToReveal = nil
+                        guard jobs.contains(where: { $0.id == id }) else { return }
+                        selection = id
+                        // Table estimates offscreen row heights until it lays out both operations.
+                        proxy.scrollTo(id, anchor: .top)
+                        DispatchQueue.main.async { proxy.scrollTo(id, anchor: .top) }
                     }
                 }
-
                 if let job = jobs.first(where: { $0.id == selection }) {
                     Divider()
                     ScrollView {
@@ -58,7 +82,7 @@ struct ActivityView: View {
                             Text("\(hub?.title ?? job.hub) · Port \(job.port)")
                                 .font(.headline)
                             ForEach(job.run.steps, id: \.kind) { step in
-                                OperationStepRow(step: step, waitingForImage: false, showEraseResult: true)
+                                OperationStepRow(step: step)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -73,16 +97,5 @@ struct ActivityView: View {
         } else {
             ContentUnavailableView("No Recent Activity", systemImage: "clock")
         }
-    }
-}
-
-extension AgentState.RecordedJob {
-    var result: Note {
-        if let outcome {
-            let result = kind.result(outcome, run: run)
-            return Note(result.summary, detail: outcome == .succeeded && run.noChanges ? "No changes were needed." : run.steps.lazy.compactMap(\.error).first)
-        }
-        let step = run.steps.first { $0.state == .active || $0.state == .pending }
-        return Note(step.map { $0.prompt?.title ?? $0.kind.working(percent: $0.progress.map { Int($0.percent) }) } ?? "In Progress")
     }
 }

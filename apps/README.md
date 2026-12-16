@@ -22,7 +22,9 @@ Restore identifies devices before asking for confirmation. This can restart them
 
 Iasis follows each confirmed device by ECID if it changes ports. It skips disconnected devices and leaves replacements alone.
 
-Each port shows the latest job's result until the device leaves or another job starts. **Details** shows the steps. **Activity** opens on **All Jobs** and keeps recent results after devices disconnect or the agent restarts. Choose **Restores** to see only erase and reinstall jobs.
+A tick stays on the port until the device leaves or another job starts. **Details** shows each operation's result, including the installed version after a restore and any device error. To see the steps behind a result, select a device and choose **Actions > Show in Activity**.
+
+**Activity** keeps recent jobs after devices disconnect or the agent restarts. Open it from the toolbar, menu bar or system tray. Choose **Restores** to see only erase and reinstall jobs.
 
 If the hub disconnects during a restore, reconnect the host cable and leave the devices in place. Iasis can retry while the job is active. If the agent stops, check **Activity** and the device before starting another restore. An interrupted job never restarts on its own.
 
@@ -46,9 +48,9 @@ Set the language and region in **Settings > Restore**. Enable **Request Enrollme
 
 Choose **Advance Setup** from the selection's context menu, or enable **Advance Setup After Erase** to run it after each restore. Iasis applies any outstanding language and region choices, activates the device and requests enrollment if enabled.
 
-**Waiting for Unlock** and **Waiting for Trust** mean the job will resume when you unlock the device or tap **Trust**. Other devices can continue. **Continue on Device** means the job has stopped. Open **Details** to see what to do next.
+If an operation is waiting for you to unlock the device or tap **Trust**, it resumes automatically once you do. Other devices can continue.
 
-**Restore Complete** includes any automatic setup you requested. **Setup Steps Complete** means the requested steps have been satisfied, even if nothing needed changing. You may still need to finish Setup Assistant on the device.
+**Restore** and **Advance Setup** have separate results. If setup stops after a successful restore, finish on the device or run **Advance Setup** again. You don't need to repeat the restore. Some setup screens may remain even after the requested work completes.
 
 Activation uses the host's internet connection. Enrollment needs connectivity on the device over Wi-Fi or [USB internet sharing](#usb-internet-sharing).
 

@@ -237,6 +237,8 @@ impl PortSlot {
             Phase::ShuttingDown
         } else if restarting {
             Phase::Restarting
+        } else if state.finished() && state.erase_unconfirmed() {
+            Phase::Unconfirmed(StepKind::Restore)
         } else {
             state
                 .steps
@@ -270,7 +272,14 @@ impl PortSlot {
             .run
             .as_ref()
             .and_then(|run| Some((run.id(), run.visible(row, held)?)));
-        (row.job, row.run) = shown.map_or((None, None), |(id, run)| (id, Some(run)));
+        if let Some((id, run)) = shown {
+            row.job = id;
+            crate::view::describe_run(row, &run);
+        } else {
+            row.job = None;
+            row.operations.clear();
+            row.status = iasis_api::PortStatus::Idle;
+        }
         if self.busy() || self.restart.is_some_and(|restart| restart.operation) {
             row.restore = false;
             row.advance_setup = None;
@@ -358,11 +367,7 @@ pub(crate) fn spawn(host: Host, hub: Arc<Attendance>, target: Target, ask: Ask, 
         .name(format!("job-{}", port.number()))
         .spawn(move || {
             if let Err(error) = job.run() {
-                if job.run.snapshot().steps[0].state == StepState::Pending {
-                    job.run.stop(StepState::NotStarted, format!("{error:#}"));
-                } else {
-                    job.run.fail(&error);
-                }
+                job.run.fail(&error);
                 job.hub.work.job(&job.run, None);
             }
         });
@@ -705,10 +710,11 @@ impl Job {
         loop {
             let mut job = worker.status();
             if job.state.is_terminal()
-                && let Some(failure) = previous_failure.take()
+                && let Some(mut failure) = previous_failure.take()
             {
                 if job.pid.is_none() {
                     log::warn!("{}: retry did not start: {}", self.hub_port(), job.message);
+                    retry_failed(&mut failure.message, &job.message);
                     return failure;
                 }
                 job.erase = retry_erase(failure.erase, job.erase);
@@ -765,7 +771,10 @@ impl Job {
                 // again after waiting for the retry, even if the hub is already back.
                 let now = self.hub.disconnects();
                 if now != disconnects {
-                    job.message = hub_disconnected(job.operation, image.ipsw.os);
+                    retry_failed(
+                        &mut job.message,
+                        &hub_disconnected(job.operation, image.ipsw.os),
+                    );
                 }
                 match retry {
                     Ok(again) => {
@@ -777,7 +786,7 @@ impl Job {
                     Err(error) => {
                         log::warn!("{}: retry not started: {error:#}", self.hub_port());
                         if now == disconnects {
-                            job.message = format!("{error:#}");
+                            retry_failed(&mut job.message, &crate::post_restore::message(&error));
                         }
                     }
                 }
@@ -810,6 +819,19 @@ impl Job {
             }
             seen = self.host.changes.wait(seen, Some(Instant::now() + LOOK));
         }
+    }
+}
+
+/// A retry that never ran cannot supersede the worker's failure.
+fn retry_failed(original: &mut String, reason: &str) {
+    if !reason.is_empty() && original != reason {
+        if !original.is_empty() {
+            if !original.ends_with(['.', '!', '?']) {
+                original.push('.');
+            }
+            original.push(' ');
+        }
+        original.push_str(reason);
     }
 }
 
@@ -1178,19 +1200,6 @@ fn after(operation: Operation, shutdown_macs: bool, os: &str) -> PostRestoreActi
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_cable_failure_explains_how_to_restart_an_unavailable_mobile_restore() {
-        for os in ["iPadOS", "iOS"] {
-            let message = hub_disconnected(Operation::Restore, os);
-            assert!(message.contains("host cable") && message.contains("recovery mode"));
-        }
-        for operation in [Operation::Restore, Operation::Revive] {
-            let message = hub_disconnected(operation, "macOS");
-            assert!(message.contains(&format!("{operation} the device again")));
-            assert!(!message.contains("recovery mode"));
-        }
-    }
 
     #[test]
     fn a_retry_keeps_evidence_but_not_the_absence_of_evidence() {

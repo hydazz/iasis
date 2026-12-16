@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use iasis_api::{JobRecord, Outcome, Reply, Request, State, StepState};
+use iasis_api::{JobRecord, OperationState, Reply, Request, State, StepState};
 
 fn accept(listener: &UnixListener) -> std::os::unix::net::UnixStream {
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -31,13 +31,18 @@ fn accept(listener: &UnixListener) -> std::os::unix::net::UnixStream {
 }
 
 fn watch(id: u64, json: bool, frames: &[&[u8]]) -> Output {
+    jobs(&id.to_string(), true, json, frames)
+}
+
+fn jobs(ids: &str, watch: bool, json: bool, frames: &[&[u8]]) -> Output {
     let home = tempfile::tempdir().unwrap();
     let listener = UnixListener::bind(home.path().join("agent.sock")).unwrap();
     listener.set_nonblocking(true).unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_iasis"));
-    command
-        .env("IASIS_HOME", home.path())
-        .args(["jobs", &id.to_string(), "--watch"]);
+    command.env("IASIS_HOME", home.path()).args(["jobs", ids]);
+    if watch {
+        command.arg("--watch");
+    }
     if json {
         command.arg("--json");
     }
@@ -51,9 +56,10 @@ fn watch(id: u64, json: bool, frames: &[&[u8]]) -> Output {
         let mut input = BufReader::new(stream.try_clone().unwrap());
         let mut line = String::new();
         input.read_line(&mut line).unwrap();
+        let request: Request = serde_json::from_str(&line).unwrap();
         assert!(matches!(
-            serde_json::from_str(&line).unwrap(),
-            Request::Watch
+            (watch, request),
+            (true, Request::Watch) | (false, Request::State)
         ));
         stream.write_all(frame).unwrap();
         if index + 1 == frames.len() {
@@ -74,14 +80,30 @@ fn frame(state: &State) -> Vec<u8> {
 }
 
 #[test]
+fn inspecting_and_following_the_same_batch_have_different_exit_semantics() {
+    let state: State = serde_json::from_str(include_str!("../../api/fixtures/state.json")).unwrap();
+    for watch in [false, true] {
+        let result = jobs("6,11", watch, false, &[&frame(&state)]);
+        assert_eq!(result.status.success(), !watch, "{result:?}");
+        let output = String::from_utf8(result.stdout).unwrap();
+        assert!(
+            output.contains("Invalid Profile (MCProfileErrorDomain 1000)"),
+            "{output}"
+        );
+        if watch {
+            assert!(
+                output.contains("Restore: 2 complete\nAdvance Setup: 1 complete, 1 failed"),
+                "{output}"
+            );
+            assert!(output.contains("Details: iasis jobs 11"));
+        }
+    }
+}
+
+#[test]
 fn only_an_incomplete_reply_is_retried() {
     let state: State = serde_json::from_str(include_str!("../../api/fixtures/state.json")).unwrap();
-    let id = state
-        .jobs
-        .iter()
-        .find(|job| job.run.succeeded())
-        .unwrap()
-        .id;
+    let id = state.jobs.iter().find(|job| job.succeeded()).unwrap().id;
     for json in [false, true] {
         let reply = frame(&state);
         assert!(watch(id, json, &[&reply[..180], &reply]).status.success());
@@ -95,7 +117,7 @@ fn only_an_incomplete_reply_is_retried() {
 fn a_watch_reconnects_to_the_same_interrupted_job_without_repeating_the_operation() {
     let mut state: State =
         serde_json::from_str(include_str!("../../api/fixtures/state.json")).unwrap();
-    state.jobs.retain(|job| job.outcome.is_none());
+    state.jobs.retain(|job| !job.run.finished());
     let id = state.jobs[0].id;
     let active = state.clone();
     let job = &mut state.jobs[0];
@@ -105,7 +127,8 @@ fn a_watch_reconnects_to_the_same_interrupted_job_without_repeating_the_operatio
     job.run.steps[0].error = Some(reason.into());
     job.run.steps[0].estimated_completion_at = None;
     job.finished_at = Some(job.started_at);
-    job.outcome = Some(Outcome::Unconfirmed);
+    job.run.steps.truncate(1);
+    job.operations = job.run.operations();
     for json in [false, true] {
         let result = watch(id, json, &[&frame(&active), &frame(&state)]);
         assert_eq!(result.status.code(), Some(1), "{result:?}");
@@ -114,7 +137,7 @@ fn a_watch_reconnects_to_the_same_interrupted_job_without_repeating_the_operatio
             let jobs: Vec<JobRecord> =
                 serde_json::from_str(output.lines().last().unwrap()).unwrap();
             assert_eq!(jobs[0].id, id);
-            assert_eq!(jobs[0].outcome, Some(Outcome::Unconfirmed));
+            assert_eq!(jobs[0].operations[0].state, OperationState::Unconfirmed);
         }
         assert!(output.contains(reason), "{output}");
     }
@@ -123,7 +146,7 @@ fn a_watch_reconnects_to_the_same_interrupted_job_without_repeating_the_operatio
 #[test]
 fn following_a_finished_job_exits_on_the_last_frame() {
     let state: State = serde_json::from_str(include_str!("../../api/fixtures/state.json")).unwrap();
-    let done = state.jobs.iter().find(|job| job.run.succeeded()).unwrap();
+    let done = state.jobs.iter().find(|job| job.succeeded()).unwrap();
     for json in [false, true] {
         let result = watch(done.id, json, &[&frame(&state)]);
         assert!(result.status.success(), "{result:?}");
@@ -139,7 +162,7 @@ fn following_a_finished_job_exits_on_the_last_frame() {
 #[test]
 fn a_partial_restore_reports_the_refusal_even_if_every_admitted_job_succeeds() {
     let state: State = serde_json::from_str(include_str!("../../api/fixtures/state.json")).unwrap();
-    let done = state.jobs.iter().find(|job| job.run.succeeded()).unwrap();
+    let done = state.jobs.iter().find(|job| job.succeeded()).unwrap();
     let replies: Vec<Reply> =
         serde_json::from_str(include_str!("../../api/fixtures/replies.json")).unwrap();
     let plan = replies

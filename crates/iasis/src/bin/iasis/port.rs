@@ -100,26 +100,21 @@ pub fn show(state: &State, hub: &HubView, port: &PortView, screen: &Screen) -> S
         );
     }
     let summary = status::status(state, port, screen);
-    if !summary.is_empty() && port.mode.map(words::mode) != Some(summary.as_str()) {
+    if !matches!(port.status, PortStatus::Finished { .. })
+        && port.intervention().is_none()
+        && !summary.is_empty()
+        && port.mode.map(words::mode) != Some(summary.as_str())
+    {
         details.add("Status", summary);
     }
-    let instruction = match port.status {
-        PortStatus::WaitingForUsb | PortStatus::WaitingForDevice => {
-            Some("Turn on or unlock the device so it can be identified.")
+    details.add_some("Action", port.hint.as_ref().map(|hint| &hint.detail));
+    for op in &port.operations {
+        if op.state != iasis_api::OperationState::Running {
+            details.add(
+                words::job_kind(op.kind),
+                words::with_detail(op.status.clone(), op),
+            );
         }
-        PortStatus::NotDfuPort => Some("Move the cable to the Mac's DFU port."),
-        PortStatus::Working { .. } => port
-            .run
-            .as_ref()
-            .and_then(|run| run.prompt())
-            .map(|prompt| prompt.instruction()),
-        _ => None,
-    };
-    details.add_some("Action", instruction);
-    if let Some(run) = &port.run
-        && let Some(reason) = words::reason(run)
-    {
-        details.add("Reason", reason);
     }
     details.add_some("Job", port.job.map(|id| format!("{id} (iasis jobs {id})")));
     if let Some(shared) = status::sharing(state, hub, port) {

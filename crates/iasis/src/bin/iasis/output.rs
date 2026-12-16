@@ -43,12 +43,13 @@ impl Screen {
     }
 }
 
-/// An indented, borderless table with one line per row. When the terminal is too narrow, the
+/// An indented, borderless table. When the terminal is too narrow, the
 /// flexible column gives way first, then the last. Cells that don't fit end in an ellipsis.
 pub struct Grid {
     header: Vec<&'static str>,
     rows: Vec<Vec<String>>,
     flexible: Option<usize>,
+    wrap_last: bool,
 }
 
 /// The narrowest a flexible column gets before the last column gives way too.
@@ -63,12 +64,19 @@ impl Grid {
             header: header.into_iter().collect(),
             rows: Vec::new(),
             flexible: None,
+            wrap_last: false,
         }
     }
 
     /// Let this column, such as a device name, shrink before the others.
     pub fn flexible(mut self, column: usize) -> Self {
         self.flexible = Some(column);
+        self
+    }
+
+    /// Keep long results readable without wrapping device names or other columns.
+    pub fn wrap_last(mut self) -> Self {
+        self.wrap_last = true;
         self
     }
 
@@ -112,9 +120,17 @@ impl Grid {
             .set_width(available as u16)
             .set_header(self.header.clone());
         for cells in &self.rows {
-            let mut row = Row::from(cells.clone());
-            row.max_height(1);
-            table.add_row(row);
+            if self.wrap_last {
+                let mut cells = cells.clone();
+                for (cell, width) in cells.iter_mut().zip(&widths[..widths.len() - 1]) {
+                    *cell = console::truncate_str(cell, *width, "…").into_owned();
+                }
+                table.add_row(cells);
+            } else {
+                let mut row = Row::from(cells.clone());
+                row.max_height(1);
+                table.add_row(row);
+            }
         }
         let last = self.header.len() - 1;
         for (index, column) in table.column_iter_mut().enumerate() {

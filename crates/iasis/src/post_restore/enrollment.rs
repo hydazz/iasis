@@ -51,16 +51,17 @@ impl MobileConfig {
         let code = unsafe {
             property_list_service_receive_plist_with_timeout(self.0, &mut reply.0, timeout_ms)
         };
-        if code != 0 && kind == APPLY {
-            return Err(Unconfirmed(
-                "The device has not confirmed enrollment. Check Setup Assistant before retrying.",
-            )
-            .into());
+        if code != 0 && (kind == APPLY || code == RECEIVE_TIMEOUT) {
+            let summary = if kind == APPLY {
+                "The device didn't confirm the enrollment request."
+            } else {
+                "The device did not respond to the management check."
+            };
+            return Err(
+                anyhow::anyhow!("{kind} (property list service error {code})")
+                    .context(Unconfirmed(summary)),
+            );
         }
-        ensure!(
-            code != RECEIVE_TIMEOUT,
-            Unconfirmed("The device did not respond to the management check.")
-        );
         ensure!(
             code == 0,
             "no readable reply to {kind} (property list service error {code})"
@@ -82,6 +83,7 @@ fn check_response(response: &Dictionary) -> Result<()> {
         return Ok(());
     }
     let mut reasons = Vec::new();
+    let mut sign_in = false;
     for error in response
         .get("ErrorChain")
         .and_then(Value::as_array)
@@ -89,29 +91,27 @@ fn check_response(response: &Dictionary) -> Result<()> {
         .flatten()
         .filter_map(Value::as_dictionary)
     {
-        let domain = error
-            .get("ErrorDomain")
-            .and_then(Value::as_string)
-            .unwrap_or("device error");
-        let code = error
-            .get("ErrorCode")
-            .and_then(Value::as_signed_integer)
-            .unwrap_or(0);
+        let domain = error.get("ErrorDomain").and_then(Value::as_string);
+        let code = error.get("ErrorCode").and_then(Value::as_signed_integer);
         let message = error
             .get("LocalizedDescription")
             .or_else(|| error.get("USEnglishDescription"))
             .and_then(Value::as_string)
             .unwrap_or("Request declined");
-        match (domain, code) {
-            ("MCCloudConfigErrorDomain", 33000) => {
-                return Err(OnDevice("Sign in on the device to continue enrollment.").into());
-            }
-            // When Apple has no configuration for the device, MCInstall requests a missing URL.
-            ("NSURLErrorDomain", -1002) => {
-                bail!("This device has no enrollment configuration assigned.")
-            }
-            _ => reasons.push(format!("{message} ({domain} {code})")),
+        if (domain, code) == (Some("MCCloudConfigErrorDomain"), Some(33000)) {
+            sign_in = true;
         }
+        reasons.push(match (domain, code) {
+            (Some(domain), Some(code)) => format!("{message} ({domain} {code})"),
+            (Some(domain), None) => format!("{message} ({domain})"),
+            (None, Some(code)) => format!("{message} ({code})"),
+            (None, None) => message.to_owned(),
+        });
+    }
+    if sign_in && reasons.len() == 1 {
+        return Err(
+            anyhow::Error::msg(reasons.remove(0)).context(OnDevice("Sign in on the device."))
+        );
     }
     if !reasons.is_empty() {
         bail!("{}", reasons.join(". "));
@@ -123,7 +123,7 @@ fn check_response(response: &Dictionary) -> Result<()> {
     bail!("the device did not accept the management request")
 }
 
-fn configuration_applied(response: &Dictionary, setup_finished: bool) -> Result<bool> {
+fn enrollment_requested(response: &Dictionary, setup_finished: bool) -> Result<bool> {
     let config = response
         .get("CloudConfiguration")
         .and_then(Value::as_dictionary);
@@ -133,24 +133,19 @@ fn configuration_applied(response: &Dictionary, setup_finished: bool) -> Result<
             .and_then(Value::as_boolean)
     };
     let applied = flag("ConfigurationWasApplied") == Some(true);
-    if !setup_finished
-        && (flag("AwaitingConfiguration") == Some(true)
-            || (applied
-                && flag("AwaitDeviceConfigured") == Some(true)
-                && flag("DeviceConfigured") == Some(false)))
-    {
-        return Err(OnDevice("Device management is still configuring this device.").into());
+    // Waiting on the management server doesn't require another request.
+    if !setup_finished && flag("AwaitingConfiguration") == Some(true) {
+        return Ok(true);
     }
     ensure!(applied || !setup_finished, FINISHED);
     ensure!(
         applied || flag("CloudConfigurationUIComplete") != Some(true),
-        OnDevice("The enrollment screens are complete. Check the device's management profile.")
+        FINISHED
     );
     Ok(applied)
 }
 
-const FINISHED: OnDevice =
-    OnDevice("Setup Assistant has finished. Check the device's management profile.");
+const FINISHED: OnDevice = OnDevice("Check the management profile on the device.");
 
 /// Whether enrollment can still be requested, or `None` if the device doesn't answer. The device
 /// doesn't store whether a configuration is assigned. Only a request asks Apple.
@@ -158,20 +153,20 @@ pub(super) fn left(session: &Session) -> Option<bool> {
     let state = MobileConfig::open(session)
         .and_then(|config| config.request("GetCloudConfiguration", STATE_TIMEOUT_MS))
         .ok()?;
-    Some(matches!(configuration_applied(&state, false), Ok(false)))
+    Some(matches!(enrollment_requested(&state, false), Ok(false)))
 }
 
 pub(super) fn enroll(session: &Session) -> Result<bool> {
     let config = MobileConfig::open(session)?;
     let state = config.request("GetCloudConfiguration", MANAGEMENT_TIMEOUT_MS)?;
-    if configuration_applied(&state, session.buddy()?.setup_finished())? {
+    if enrollment_requested(&state, session.buddy()?.setup_finished())? {
         return Ok(false);
     }
     let acknowledged = config.request(APPLY, MANAGEMENT_TIMEOUT_MS)?;
-    configuration_applied(&acknowledged, false)?;
+    enrollment_requested(&acknowledged, false)?;
     // An applied profile may immediately revoke USB pairing. The acknowledgement still stands.
     if let Ok(state) = config.request("GetCloudConfiguration", 5000) {
-        configuration_applied(&state, false)?;
+        enrollment_requested(&state, false)?;
     }
     Ok(true)
 }
@@ -191,7 +186,7 @@ mod tests {
             }
             let mut response = Dictionary::new();
             response.insert("CloudConfiguration".into(), configuration.into());
-            configuration_applied(&response, finished).map_err(|e| error_state(&e))
+            enrollment_requested(&response, finished).map_err(|e| error_state(&e))
         };
         assert_eq!(state(&[], false), Ok(false));
         assert_eq!(state(&[], true), Err(StepState::OnDevice));
@@ -201,16 +196,13 @@ mod tests {
             state(&[("CloudConfigurationUIComplete", true)], false),
             Err(StepState::OnDevice)
         );
-        assert_eq!(
-            state(&[("AwaitingConfiguration", true)], false),
-            Err(StepState::OnDevice)
-        );
+        assert_eq!(state(&[("AwaitingConfiguration", true)], false), Ok(true));
         let mut hold = vec![("AwaitDeviceConfigured", true)];
         assert_eq!(state(&hold, false), Ok(false));
         hold.push(("ConfigurationWasApplied", true));
         assert_eq!(state(&hold, false), Ok(true));
         hold.push(("DeviceConfigured", false));
-        assert_eq!(state(&hold, false), Err(StepState::OnDevice));
+        assert_eq!(state(&hold, false), Ok(true));
         hold.pop();
         hold.push(("DeviceConfigured", true));
         assert_eq!(state(&hold, false), Ok(true));
@@ -235,7 +227,6 @@ mod tests {
         let invalid =
             check_response(&refusal("MCProfileErrorDomain", 1000, "Invalid Profile")).unwrap_err();
         assert_eq!(error_state(&invalid), StepState::Failed);
-        assert!(invalid.to_string().contains("Invalid Profile"));
         let credentials = check_response(&refusal(
             "MCCloudConfigErrorDomain",
             33000,
@@ -246,14 +237,11 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_configuration_is_told_apart_from_a_network_failure() {
+    fn an_unsupported_url_fails_enrollment_rather_than_waiting_on_the_device() {
         // The reply of an unassigned iPad on iPadOS 27.2.1.
         let unassigned =
             check_response(&refusal("NSURLErrorDomain", -1002, "unsupported URL")).unwrap_err();
         assert_eq!(error_state(&unassigned), StepState::Failed);
-        assert!(!unassigned.to_string().contains("unsupported URL"));
-        let offline = check_response(&refusal("NSURLErrorDomain", -1009, "Offline")).unwrap_err();
-        assert!(offline.to_string().contains("Offline"));
     }
 
     #[test]

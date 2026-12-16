@@ -465,13 +465,22 @@ impl Run {
     }
 
     pub fn fail(&self, error: &anyhow::Error) {
-        let state = crate::post_restore::error_state(error);
+        let state = if self.snapshot().steps[0].state == StepState::Pending {
+            StepState::NotStarted
+        } else {
+            crate::post_restore::error_state(error)
+        };
         let level = if state == StepState::OnDevice {
             Level::Warn
         } else {
             Level::Error
         };
-        self.end(level, state, format!("{error:#}"));
+        let message = crate::post_restore::message(error);
+        let diagnostic = format!("{error:#}");
+        if message != diagnostic {
+            log::log!(level, "{}: {diagnostic}", hub_port(self.hub, self.port));
+        }
+        self.end(level, state, message);
     }
 
     pub fn stop(&self, state: StepState, message: String) {
@@ -511,12 +520,14 @@ mod tests {
             ecid: Some(ECID),
         };
         let run = Run::restore(HUB, target, Operation::Restore, None, Default::default());
-        run.prompt(Some(PairingPrompt::Unlock));
-        run.prompt(Some(PairingPrompt::Trust));
-        assert!(run.busy());
-        assert!(run.snapshot().active_restore().is_none());
-        assert_eq!(run.snapshot().prompt(), Some(PairingPrompt::Trust));
-        assert_eq!(run.snapshot().outcome(), None);
+        for prompt in [PairingPrompt::Unlock, PairingPrompt::Trust] {
+            run.prompt(Some(prompt));
+            let snapshot = run.snapshot();
+            assert_eq!(snapshot.prompt(), Some(prompt));
+            assert!(run.busy());
+            assert!(snapshot.active_restore().is_none());
+            assert!(!snapshot.finished());
+        }
         run.prompt(None);
         assert!(run.snapshot().prompt().is_none());
         assert!(run.busy());
@@ -551,8 +562,10 @@ mod tests {
             );
             run.start();
             run.checked_setup(&StepKind::SETUP);
-            assert!(run.snapshot().no_changes());
-            assert!(run.snapshot().succeeded());
+            assert_eq!(
+                run.snapshot().operations()[0].state,
+                iasis_api::OperationState::Complete
+            );
             assert!(
                 run.snapshot().steps[1..]
                     .iter()
@@ -597,7 +610,11 @@ mod tests {
             assert_eq!(result.steps[0].state, StepState::Complete);
             assert_eq!(result.steps[0].erase.as_ref(), Some(&erase));
             if matches!(erase, EraseVerdict::Failed { .. }) {
-                assert!(result.finished() && !result.succeeded());
+                assert!(result.finished());
+                assert_eq!(
+                    result.operations()[0].state,
+                    iasis_api::OperationState::Failed
+                );
                 assert!(
                     result.steps[1..]
                         .iter()
@@ -680,6 +697,10 @@ mod tests {
         assert_eq!(snapshot.steps[0].progress, Some(progress));
         assert_eq!(snapshot.steps[0].estimated_completion_at, None);
         assert_eq!(snapshot.steps[2].language, Some(settings.region));
-        assert!(snapshot.finished() && !snapshot.succeeded());
+        assert!(snapshot.finished());
+        assert_eq!(
+            snapshot.operations()[1].state,
+            iasis_api::OperationState::Failed
+        );
     }
 }

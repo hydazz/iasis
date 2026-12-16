@@ -38,10 +38,10 @@ struct IasisApp: App {
             HelpCommands(model: model)
         }
 
-        Window("Activity", id: "activity") {
-            ActivityView(model: model)
+        Window("Activity", id: ActivityView.windowID) {
+            ActivityView(browser: browser)
         }
-        .defaultSize(width: 620, height: 440)
+        .defaultSize(width: 690, height: 440)
         .defaultLaunchBehavior(.suppressed)
 
         Window("Indicator Lights", id: IndicatorLightsView.windowID) {

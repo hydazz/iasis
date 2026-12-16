@@ -63,14 +63,10 @@ internal static class TrayIcons
             }
             else if (overall == Overall.Attention)
             {
-                using (var red = new SolidBrush(Color.FromArgb(0xE8, 0x11, 0x23)))
-                {
-                    graphics.FillEllipse(red, corner);
-                }
-                using var white = new Pen(Color.White, 1.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+                using var pen = new Pen(ink, 1.6f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
                 var middle = corner.X + corner.Width / 2;
-                graphics.DrawLine(white, middle, corner.Y + 2f, middle, corner.Y + 4.9f);
-                graphics.DrawLine(white, middle, corner.Y + 6.6f, middle, corner.Y + 6.7f);
+                graphics.DrawLine(pen, middle, corner.Y + 1f, middle, corner.Y + 4.5f);
+                graphics.DrawLine(pen, middle, corner.Y + 7f, middle, corner.Y + 7.1f);
             }
         }
         var icon = Icon.FromHandle(bitmap.GetHicon());

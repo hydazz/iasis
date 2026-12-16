@@ -29,7 +29,7 @@
           "occupied": true,
           "status": {
             "state": "working",
-            "step": "restore",
+            "kind": "restore",
             "percent": 42,
             "finish_at": "2027-01-15T08:00:00Z"
           },
@@ -63,45 +63,15 @@
           "restore": true,
           "job": 3,
           "awaiting": null,
-          "run": {
-            "ecid": "00100000a5150007",
-            "steps": [
-              {
-                "kind": "restore",
-                "state": "active",
-                "system": {
-                  "os": "iPadOS",
-                  "version": "26.2",
-                  "build": "24C101"
-                },
-                "progress": {
-                  "name": "Uploading image",
-                  "percent": 42
-                },
-                "estimated_completion_at": "2027-01-15T08:00:00Z"
-              },
-              {
-                "kind": "check_setup",
-                "state": "pending"
-              },
-              {
-                "kind": "set_region",
-                "state": "pending",
-                "language": {
-                  "language": "en-AU",
-                  "locale": "en_AU"
-                }
-              },
-              {
-                "kind": "activate",
-                "state": "pending"
-              },
-              {
-                "kind": "request_enrollment",
-                "state": "pending"
-              }
-            ]
-          },
+          "operations": [
+            {
+              "kind": "restore",
+              "state": "running",
+              "status": "42%",
+              "detail": "Uploading image"
+            }
+          ],
+          "hint": null,
           "needs": null
         },
         {
@@ -142,7 +112,8 @@
           "restore": false,
           "job": null,
           "awaiting": null,
-          "run": null,
+          "operations": [],
+          "hint": null,
           "needs": null
         },
         {
@@ -179,7 +150,8 @@
           "restore": false,
           "job": null,
           "awaiting": null,
-          "run": null,
+          "operations": [],
+          "hint": null,
           "needs": null
         },
         {
@@ -220,7 +192,11 @@
           "restore": true,
           "job": null,
           "awaiting": null,
-          "run": null,
+          "operations": [],
+          "hint": {
+            "title": "Waiting for USB",
+            "detail": "Turn on or unlock the device and check the USB connection."
+          },
           "needs": "apple-devices"
         },
         {
@@ -257,7 +233,8 @@
           "restore": false,
           "job": null,
           "awaiting": null,
-          "run": null,
+          "operations": [],
+          "hint": null,
           "needs": null
         }
       ],
@@ -316,7 +293,8 @@
           "restore": true,
           "job": null,
           "awaiting": "UniversalMac_27.2.1_26B131_Restore.ipsw",
-          "run": null,
+          "operations": [],
+          "hint": null,
           "needs": null
         },
         {
@@ -357,7 +335,8 @@
           "restore": true,
           "job": null,
           "awaiting": null,
-          "run": null,
+          "operations": [],
+          "hint": null,
           "needs": null
         },
         {
@@ -398,7 +377,8 @@
           "restore": true,
           "job": null,
           "awaiting": null,
-          "run": null,
+          "operations": [],
+          "hint": null,
           "needs": null
         },
         {
@@ -439,7 +419,8 @@
           "restore": true,
           "job": null,
           "awaiting": null,
-          "run": null,
+          "operations": [],
+          "hint": null,
           "needs": null
         },
         {
@@ -448,7 +429,8 @@
           "enabled": true,
           "occupied": true,
           "status": {
-            "state": "continue_on_device"
+            "state": "finished",
+            "kind": "advance_setup"
           },
           "device": "iPod touch (7th generation)",
           "kind": "ipod",
@@ -480,31 +462,20 @@
           "restore": true,
           "job": null,
           "awaiting": null,
-          "run": {
-            "ecid": "00100000a5150007",
-            "steps": [
-              {
-                "kind": "restore",
-                "state": "complete",
-                "erase": {
-                  "status": "unconfirmed"
-                }
-              },
-              {
-                "kind": "check_setup",
-                "state": "complete"
-              },
-              {
-                "kind": "set_region",
-                "state": "on_device",
-                "language": {
-                  "language": "en-AU",
-                  "locale": "en_AU"
-                },
-                "error": "Choose a Wi-Fi network on the device"
-              }
-            ]
-          },
+          "operations": [
+            {
+              "kind": "restore",
+              "state": "complete",
+              "status": "Complete"
+            },
+            {
+              "kind": "advance_setup",
+              "state": "failed",
+              "status": "Failed",
+              "detail": "Invalid Profile (MCProfileErrorDomain 1000)"
+            }
+          ],
+          "hint": null,
           "needs": null
         }
       ],
@@ -559,7 +530,8 @@
           "restore": false,
           "job": null,
           "awaiting": null,
-          "run": null,
+          "operations": [],
+          "hint": null,
           "needs": null
         },
         {
@@ -600,7 +572,11 @@
           "restore": true,
           "job": null,
           "awaiting": null,
-          "run": null,
+          "operations": [],
+          "hint": {
+            "title": "Not enough power",
+            "detail": "Connect a charging supply or disconnect another device."
+          },
           "needs": null
         },
         {
@@ -641,7 +617,11 @@
           "restore": true,
           "job": null,
           "awaiting": null,
-          "run": null,
+          "operations": [],
+          "hint": {
+            "title": "Not the DFU port",
+            "detail": "Move the cable to the device's DFU port to restore or revive it."
+          },
           "needs": null
         },
         {
@@ -682,7 +662,11 @@
           "restore": true,
           "job": null,
           "awaiting": null,
-          "run": null,
+          "operations": [],
+          "hint": {
+            "title": "Waiting for device",
+            "detail": "Turn on or unlock the device so it can be identified."
+          },
           "needs": null
         },
         {
@@ -723,7 +707,8 @@
           "restore": true,
           "job": null,
           "awaiting": null,
-          "run": null,
+          "operations": [],
+          "hint": null,
           "needs": null
         }
       ],
@@ -782,7 +767,8 @@
           "restore": true,
           "job": null,
           "awaiting": null,
-          "run": null,
+          "operations": [],
+          "hint": null,
           "needs": null
         },
         {
@@ -823,7 +809,8 @@
           "restore": true,
           "job": null,
           "awaiting": null,
-          "run": null,
+          "operations": [],
+          "hint": null,
           "needs": null
         },
         {
@@ -864,7 +851,8 @@
           "restore": true,
           "job": null,
           "awaiting": null,
-          "run": null,
+          "operations": [],
+          "hint": null,
           "needs": null
         },
         {
@@ -905,7 +893,8 @@
           "restore": true,
           "job": null,
           "awaiting": null,
-          "run": null,
+          "operations": [],
+          "hint": null,
           "needs": null
         },
         {
@@ -946,7 +935,8 @@
           "restore": false,
           "job": null,
           "awaiting": null,
-          "run": null,
+          "operations": [],
+          "hint": null,
           "needs": null
         }
       ],
@@ -1004,7 +994,19 @@
       "device_kind": "ipad",
       "started_at": "2027-01-15T05:14:20Z",
       "finished_at": "2027-01-15T05:39:20Z",
-      "outcome": "partial",
+      "operations": [
+        {
+          "kind": "restore",
+          "state": "complete",
+          "status": "Complete"
+        },
+        {
+          "kind": "advance_setup",
+          "state": "failed",
+          "status": "Failed",
+          "detail": "The device does not support the requested region"
+        }
+      ],
       "run": {
         "ecid": "00100000a5150007",
         "steps": [
@@ -1050,7 +1052,13 @@
       "device_kind": "ipad",
       "started_at": "2027-01-15T05:15:20Z",
       "finished_at": "2027-01-15T05:40:20Z",
-      "outcome": "succeeded",
+      "operations": [
+        {
+          "kind": "advance_setup",
+          "state": "complete",
+          "status": "Complete"
+        }
+      ],
       "run": {
         "ecid": "00100000a5150007",
         "steps": [
@@ -1087,7 +1095,14 @@
       "device_kind": "ipad",
       "started_at": "2027-01-15T05:16:20Z",
       "finished_at": null,
-      "outcome": null,
+      "operations": [
+        {
+          "kind": "restore",
+          "state": "running",
+          "status": "42%",
+          "detail": "Uploading image"
+        }
+      ],
       "run": {
         "ecid": "00100000a5150007",
         "steps": [
@@ -1138,13 +1153,20 @@
       "device_kind": "ipad",
       "started_at": "2027-01-15T05:17:20Z",
       "finished_at": "2027-01-15T05:42:20Z",
-      "outcome": "unconfirmed",
+      "operations": [
+        {
+          "kind": "revive",
+          "state": "failed",
+          "status": "Failed",
+          "detail": "The device disconnected"
+        }
+      ],
       "run": {
         "ecid": "00100000a5150007",
         "steps": [
           {
             "kind": "revive",
-            "state": "unconfirmed",
+            "state": "failed",
             "error": "The device disconnected"
           }
         ]
@@ -1160,7 +1182,14 @@
       "device_kind": null,
       "started_at": "2027-01-15T05:18:20Z",
       "finished_at": "2027-01-15T05:43:20Z",
-      "outcome": "failed",
+      "operations": [
+        {
+          "kind": "restore",
+          "state": "failed",
+          "status": "Failed",
+          "detail": "Installation complete. Erase failed: The data volume still holds user files"
+        }
+      ],
       "run": {
         "ecid": "00100000a5150007",
         "steps": [
@@ -1171,6 +1200,287 @@
               "status": "failed",
               "evidence": "The data volume still holds user files"
             }
+          }
+        ]
+      }
+    },
+    {
+      "id": 6,
+      "kind": "restore",
+      "hub": "80000000a515000f",
+      "port": 1,
+      "device": "iPad (10th generation)",
+      "serial": "TESTDEVICE23",
+      "device_kind": "ipad",
+      "started_at": "2027-01-15T05:19:20Z",
+      "finished_at": "2027-01-15T05:44:20Z",
+      "operations": [
+        {
+          "kind": "restore",
+          "state": "complete",
+          "status": "Complete"
+        },
+        {
+          "kind": "advance_setup",
+          "state": "complete",
+          "status": "Complete"
+        }
+      ],
+      "run": {
+        "ecid": "00100000a5150007",
+        "steps": [
+          {
+            "kind": "restore",
+            "state": "complete",
+            "erase": {
+              "status": "confirmed",
+              "evidence": "The device reported its erase checkpoint"
+            }
+          },
+          {
+            "kind": "check_setup",
+            "state": "complete"
+          },
+          {
+            "kind": "set_region",
+            "state": "skipped",
+            "language": {
+              "language": "en-AU",
+              "locale": "en_AU"
+            }
+          },
+          {
+            "kind": "activate",
+            "state": "complete"
+          }
+        ]
+      }
+    },
+    {
+      "id": 7,
+      "kind": "advance_setup",
+      "hub": "80000000a515000f",
+      "port": 2,
+      "device": "iPad (10th generation)",
+      "serial": "TESTDEVICE23",
+      "device_kind": "ipad",
+      "started_at": "2027-01-15T05:20:20Z",
+      "finished_at": "2027-01-15T05:45:20Z",
+      "operations": [
+        {
+          "kind": "advance_setup",
+          "state": "failed",
+          "status": "Failed",
+          "detail": "Invalid Profile (MCProfileErrorDomain 1000)"
+        }
+      ],
+      "run": {
+        "ecid": "00100000a5150007",
+        "steps": [
+          {
+            "kind": "check_setup",
+            "state": "complete"
+          },
+          {
+            "kind": "set_region",
+            "state": "skipped",
+            "language": {
+              "language": "en-AU",
+              "locale": "en_AU"
+            }
+          },
+          {
+            "kind": "activate",
+            "state": "skipped"
+          },
+          {
+            "kind": "request_enrollment",
+            "state": "failed",
+            "error": "Invalid Profile (MCProfileErrorDomain 1000)"
+          }
+        ]
+      }
+    },
+    {
+      "id": 8,
+      "kind": "restore",
+      "hub": "80000000a515000f",
+      "port": 3,
+      "device": "iPad (10th generation)",
+      "serial": "TESTDEVICE23",
+      "device_kind": "ipad",
+      "started_at": "2027-01-15T05:21:20Z",
+      "finished_at": "2027-01-15T05:46:20Z",
+      "operations": [
+        {
+          "kind": "restore",
+          "state": "unconfirmed",
+          "status": "Unconfirmed",
+          "detail": "Installation complete. Erase not confirmed."
+        },
+        {
+          "kind": "advance_setup",
+          "state": "failed",
+          "status": "Failed",
+          "detail": "Invalid Profile (MCProfileErrorDomain 1000)"
+        }
+      ],
+      "run": {
+        "ecid": "00100000a5150007",
+        "steps": [
+          {
+            "kind": "restore",
+            "state": "complete",
+            "erase": {
+              "status": "unconfirmed"
+            }
+          },
+          {
+            "kind": "check_setup",
+            "state": "complete"
+          },
+          {
+            "kind": "set_region",
+            "state": "skipped",
+            "language": {
+              "language": "en-AU",
+              "locale": "en_AU"
+            }
+          },
+          {
+            "kind": "activate",
+            "state": "complete"
+          },
+          {
+            "kind": "request_enrollment",
+            "state": "failed",
+            "error": "Invalid Profile (MCProfileErrorDomain 1000)"
+          }
+        ]
+      }
+    },
+    {
+      "id": 9,
+      "kind": "advance_setup",
+      "hub": "80000000a515000f",
+      "port": 4,
+      "device": "iPad (10th generation)",
+      "serial": "TESTDEVICE23",
+      "device_kind": "ipad",
+      "started_at": "2027-01-15T05:22:20Z",
+      "finished_at": "2027-01-15T05:47:20Z",
+      "operations": [
+        {
+          "kind": "advance_setup",
+          "state": "complete",
+          "status": "Complete"
+        }
+      ],
+      "run": {
+        "ecid": "00100000a5150007",
+        "steps": [
+          {
+            "kind": "check_setup",
+            "state": "complete"
+          },
+          {
+            "kind": "set_region",
+            "state": "skipped",
+            "language": {
+              "language": "en-AU",
+              "locale": "en_AU"
+            }
+          },
+          {
+            "kind": "activate",
+            "state": "skipped"
+          }
+        ]
+      }
+    },
+    {
+      "id": 10,
+      "kind": "revive",
+      "hub": "80000000a515000f",
+      "port": 5,
+      "device": "iPad (10th generation)",
+      "serial": "TESTDEVICE23",
+      "device_kind": "ipad",
+      "started_at": "2027-01-15T05:23:20Z",
+      "finished_at": "2027-01-15T05:48:20Z",
+      "operations": [
+        {
+          "kind": "revive",
+          "state": "unconfirmed",
+          "status": "Unconfirmed",
+          "detail": "Check the device before trying again."
+        }
+      ],
+      "run": {
+        "ecid": "00100000a5150007",
+        "steps": [
+          {
+            "kind": "revive",
+            "state": "unconfirmed",
+            "error": "Check the device before trying again."
+          }
+        ]
+      }
+    },
+    {
+      "id": 11,
+      "kind": "restore",
+      "hub": "80000000a515000f",
+      "port": 2,
+      "device": "iPad (10th generation)",
+      "serial": "TESTDEVICE23",
+      "device_kind": "ipad",
+      "started_at": "2027-01-15T05:24:20Z",
+      "finished_at": "2027-01-15T05:49:20Z",
+      "operations": [
+        {
+          "kind": "restore",
+          "state": "complete",
+          "status": "Complete"
+        },
+        {
+          "kind": "advance_setup",
+          "state": "failed",
+          "status": "Failed",
+          "detail": "Invalid Profile (MCProfileErrorDomain 1000)"
+        }
+      ],
+      "run": {
+        "ecid": "00100000a5150007",
+        "steps": [
+          {
+            "kind": "restore",
+            "state": "complete",
+            "erase": {
+              "status": "confirmed",
+              "evidence": "The device reported its erase checkpoint"
+            }
+          },
+          {
+            "kind": "check_setup",
+            "state": "complete"
+          },
+          {
+            "kind": "set_region",
+            "state": "skipped",
+            "language": {
+              "language": "en-AU",
+              "locale": "en_AU"
+            }
+          },
+          {
+            "kind": "activate",
+            "state": "complete"
+          },
+          {
+            "kind": "request_enrollment",
+            "state": "failed",
+            "error": "Invalid Profile (MCProfileErrorDomain 1000)"
           }
         ]
       }

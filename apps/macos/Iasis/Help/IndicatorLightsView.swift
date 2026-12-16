@@ -98,3 +98,17 @@ private struct LightSample: View {
         }
     }
 }
+
+private extension AgentState.Hue {
+    var color: NSColor {
+        switch self {
+        case .red: .systemRed
+        case .green: .systemGreen
+        case .blue: .systemBlue
+        case .amber: .systemOrange
+        case .purple: .systemPurple
+        case .white: .secondaryLabelColor
+        case .off: .tertiaryLabelColor
+        }
+    }
+}

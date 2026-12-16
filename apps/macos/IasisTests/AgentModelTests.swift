@@ -69,7 +69,7 @@ struct AgentModelTests {
             state.updatingHubs.removeAll()
         } else {
             state.jobs[1].finishedAt = .now
-            state.jobs[1].outcome = .succeeded
+            state.jobs[1].operations = [.init(kind: .restore, state: .complete, status: "Complete")]
         }
         await agent.publish(state)
         try await waitUntil { model.hasActiveWork == false }

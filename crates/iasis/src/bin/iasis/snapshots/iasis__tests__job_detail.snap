@@ -2,18 +2,19 @@
 source: crates/iasis/src/bin/iasis/tests.rs
 expression: "jobs::detail(&state, &state.jobs[0], &screen(100))"
 ---
-Job 1  Restore
-  Device    iPad (10th generation)
-  Status    Restored · Region failed
-  Port      Bench A · Port 2
-  Serial    TESTDEVICE23
-  ECID      00100000a5150007
-  Started   05:14
-  Finished  05:39
+Job 1
+  Device         iPad (10th generation)
+  Restore        Complete
+  Advance Setup  Failed
+  Port           Bench A · Port 2
+  Serial         TESTDEVICE23
+  ECID           00100000a5150007
+  Started        05:14
+  Finished       05:39
   Steps
-    Restore             Done
+    Restore             Complete
                         Erase confirmed
-    Check setup         Done
+    Check setup         Complete
     Set region          Failed
                         The device does not support the requested region
                         en-AU, en_AU

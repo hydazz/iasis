@@ -1,4 +1,4 @@
-//! Wire examples shared by Rust and Swift contract tests. Set `IASIS_FIXTURES=write` to
+//! Wire examples shared by the agent and desktop clients. Set `IASIS_FIXTURES=write` to
 //! regenerate them.
 
 use std::{env, fs, path::Path};
@@ -77,7 +77,8 @@ fn port(number: u8) -> PortView {
         restore: true,
         job: None,
         awaiting: None,
-        run: None,
+        operations: vec![],
+        hint: None,
         needs: None,
     }
 }
@@ -107,10 +108,10 @@ fn restoring() -> Vec<OperationStep> {
 
 /// Hub A combines facts that can hold at once. The other hubs show one port per status.
 fn state() -> State {
-    let bench_a = vec![
+    let mut bench_a = vec![
         PortView {
             status: PortStatus::Working {
-                step: StepKind::Restore,
+                kind: JobKind::Restore,
                 percent: Some(42),
                 finish_at: Some(at(1_800_000_000)),
             },
@@ -119,7 +120,7 @@ fn state() -> State {
             model: Some("iPad13,18".into()),
             mode: Some(DeviceMode::Restore),
             job: Some(3),
-            run: Some(run(restoring())),
+            operations: run(restoring()).operations(),
             power: Some(PortPower {
                 agreement: PowerAgreement::Pd,
                 millivolts: 15_000,
@@ -229,7 +230,9 @@ fn state() -> State {
             "iMac (24-inch, 2024)",
         ),
         (
-            PortStatus::ContinueOnDevice,
+            PortStatus::Finished {
+                kind: JobKind::AdvanceSetup,
+            },
             Some(K::IPod),
             "iPod touch (7th generation)",
         ),
@@ -263,7 +266,7 @@ fn state() -> State {
     ];
     let mode = |status| match status {
         PortStatus::Recovery => Some(DeviceMode::Recovery),
-        PortStatus::Idle | PortStatus::ContinueOnDevice => Some(DeviceMode::Booted),
+        PortStatus::Idle | PortStatus::Finished { .. } => Some(DeviceMode::Booted),
         PortStatus::Dfu => Some(DeviceMode::Dfu),
         PortStatus::Restarting => Some(DeviceMode::Restore),
         PortStatus::NotDfuPort | PortStatus::WaitingForDevice | PortStatus::Empty => None,
@@ -303,23 +306,26 @@ fn state() -> State {
             awaiting: (status == PortStatus::WaitingForImage)
                 .then(|| "UniversalMac_27.2.1_26B131_Restore.ipsw".into()),
             advance_setup: (status == PortStatus::Idle).then_some(SetupAction::Complete),
-            run: (status == PortStatus::ContinueOnDevice).then(|| {
+            operations: if matches!(status, PortStatus::Finished { .. }) {
                 run(vec![
-                    OperationStep {
-                        erase: Some(EraseVerdict::Unconfirmed),
-                        ..step(StepKind::Restore, StepState::Complete)
-                    },
+                    step(StepKind::Restore, StepState::Complete),
                     step(StepKind::CheckSetup, StepState::Complete),
                     OperationStep {
-                        error: Some("Choose a Wi-Fi network on the device".into()),
-                        ..step(StepKind::SetRegion, StepState::OnDevice)
+                        error: Some("Invalid Profile (MCProfileErrorDomain 1000)".into()),
+                        ..step(StepKind::RequestEnrollment, StepState::Failed)
                     },
                 ])
-            }),
+                .operations()
+            } else {
+                Vec::new()
+            },
             light: light(Hue::Purple, true, false),
             ..port(1)
         }
     });
+    for row in bench_a.iter_mut().chain(&mut ports) {
+        row.hint = row.connection_hint();
+    }
     // Bench B, wired to this hub by its host port.
     ports[14] = PortView {
         usb: Some(Usb::Other),
@@ -488,11 +494,10 @@ fn state() -> State {
     }
 }
 
-/// One job per outcome, and one still running.
+/// Jobs with installation, setup and device evidence in different combinations.
 fn jobs() -> Vec<JobRecord> {
     let job = |id, kind, port: usize, steps| {
         let run = run(steps);
-        let outcome = run.outcome();
         JobRecord {
             id,
             kind,
@@ -502,24 +507,32 @@ fn jobs() -> Vec<JobRecord> {
             serial: Some("TESTDEVICE23".into()),
             device_kind: Some(DeviceKind::IPad),
             started_at: at(1_799_990_000 + id as i64 * 60),
-            finished_at: outcome.map(|_| at(1_799_991_500 + id as i64 * 60)),
-            outcome,
+            finished_at: run.finished().then(|| at(1_799_991_500 + id as i64 * 60)),
+            operations: run.operations(),
             run,
         }
     };
+    let profile = || OperationStep {
+        error: Some("Invalid Profile (MCProfileErrorDomain 1000)".into()),
+        ..step(StepKind::RequestEnrollment, StepState::Failed)
+    };
+    let installed = || OperationStep {
+        erase: Some(EraseVerdict::Confirmed {
+            evidence: "The device reported its erase checkpoint".into(),
+        }),
+        ..step(StepKind::Restore, StepState::Complete)
+    };
+    let checked = || step(StepKind::CheckSetup, StepState::Complete);
+    let skipped = || step(StepKind::SetRegion, StepState::Skipped);
+    let activated = || step(StepKind::Activate, StepState::Complete);
     vec![
         job(
             1,
             JobKind::Restore,
             2,
             vec![
-                OperationStep {
-                    erase: Some(EraseVerdict::Confirmed {
-                        evidence: "The device reported its erase checkpoint".into(),
-                    }),
-                    ..step(StepKind::Restore, StepState::Complete)
-                },
-                step(StepKind::CheckSetup, StepState::Complete),
+                installed(),
+                checked(),
                 OperationStep {
                     error: Some("The device does not support the requested region".into()),
                     ..step(StepKind::SetRegion, StepState::Failed)
@@ -546,7 +559,7 @@ fn jobs() -> Vec<JobRecord> {
             2,
             vec![OperationStep {
                 error: Some("The device disconnected".into()),
-                ..step(StepKind::Revive, StepState::Unconfirmed)
+                ..step(StepKind::Revive, StepState::Failed)
             }],
         ),
         JobRecord {
@@ -565,6 +578,63 @@ fn jobs() -> Vec<JobRecord> {
                 }],
             )
         },
+        job(
+            6,
+            JobKind::Restore,
+            1,
+            vec![installed(), checked(), skipped(), activated()],
+        ),
+        job(
+            7,
+            JobKind::AdvanceSetup,
+            2,
+            vec![
+                checked(),
+                skipped(),
+                step(StepKind::Activate, StepState::Skipped),
+                profile(),
+            ],
+        ),
+        job(
+            8,
+            JobKind::Restore,
+            3,
+            vec![
+                OperationStep {
+                    erase: Some(EraseVerdict::Unconfirmed),
+                    ..installed()
+                },
+                checked(),
+                skipped(),
+                activated(),
+                profile(),
+            ],
+        ),
+        job(
+            9,
+            JobKind::AdvanceSetup,
+            4,
+            vec![
+                checked(),
+                skipped(),
+                step(StepKind::Activate, StepState::Skipped),
+            ],
+        ),
+        job(
+            10,
+            JobKind::Revive,
+            5,
+            vec![OperationStep {
+                error: Some("Check the device before trying again.".into()),
+                ..step(StepKind::Revive, StepState::Unconfirmed)
+            }],
+        ),
+        job(
+            11,
+            JobKind::Restore,
+            2,
+            vec![installed(), checked(), skipped(), activated(), profile()],
+        ),
     ]
 }
 
@@ -906,39 +976,91 @@ fn every_message_matches_its_fixture() {
 }
 
 #[test]
-fn a_run_reports_one_outcome() {
-    let outcome = |steps| run(steps).outcome();
-    let restored = || step(StepKind::Restore, StepState::Complete);
+fn operations_retain_independent_results() {
+    use OperationState::*;
+    let jobs = jobs();
+    let states = |job: &JobRecord| job.operations.iter().map(|op| op.state).collect::<Vec<_>>();
+    assert_eq!(states(&jobs[0]), [Complete, Failed]);
+    assert_eq!(states(&jobs[2]), [Running]);
+    assert_eq!(states(&jobs[3]), [Failed]);
+    assert_eq!(states(&jobs[4]), [Failed]);
+    assert_eq!(states(&jobs[5]), [Complete, Complete]);
+    assert!(jobs[5].succeeded());
+    assert_eq!(states(&jobs[7]), [Unconfirmed, Failed]);
+    assert_eq!(states(&jobs[9]), [Unconfirmed]);
+    assert_eq!(jobs[6].operations[0], jobs[7].operations[1]);
+    assert_eq!(jobs[6].operations[0], jobs[10].operations[1]);
+    // A check that found nothing left to do has exactly the same result as applying setup.
+    assert_eq!(jobs[8].operations, jobs[1].operations);
+    assert_ne!(jobs[8].run.steps, jobs[1].run.steps);
+    assert!(jobs[8].succeeded());
+    let mut batch = run(vec![
+        step(StepKind::Restore, StepState::Active),
+        step(StepKind::CheckSetup, StepState::Pending),
+    ]);
+    assert_eq!(batch.operations().len(), 1);
+    batch.steps[0].state = StepState::Complete;
+    assert_eq!(batch.operations()[1].state, Running);
+    batch.steps[0].erase = Some(EraseVerdict::Unconfirmed);
+    batch.steps[1].state = StepState::Complete;
+    assert_eq!(batch.operations()[0].state, Unconfirmed);
+    batch.steps[0].state = StepState::Failed;
+    batch.steps[1].state = StepState::Skipped;
+    assert_eq!(batch.operations().len(), 1);
+    assert_eq!(batch.operations()[0].state, Failed);
     assert_eq!(
-        outcome(vec![step(StepKind::Restore, StepState::Active)]),
-        None
+        batch.operations()[0].detail.as_deref(),
+        Some("No erase checkpoint reported")
     );
-    assert_eq!(outcome(vec![restored()]), Some(Outcome::Succeeded));
+    batch.steps[0].erase = Some(EraseVerdict::Confirmed {
+        evidence: "Data volume erased".into(),
+    });
+    batch.steps[0].error = Some("The device disconnected".into());
     assert_eq!(
-        outcome(vec![
-            restored(),
-            step(StepKind::SetRegion, StepState::OnDevice)
-        ]),
-        Some(Outcome::Partial)
+        batch.operations()[0].detail.as_deref(),
+        Some("Erase confirmed. The device disconnected")
     );
-    assert_eq!(
-        outcome(vec![
-            step(StepKind::Restore, StepState::NotStarted),
-            step(StepKind::SetRegion, StepState::NotStarted)
-        ]),
-        Some(Outcome::Failed)
-    );
-    let erase_failed = OperationStep {
-        erase: Some(EraseVerdict::Failed {
-            evidence: String::new(),
-        }),
-        ..restored()
+    batch.steps[0].state = StepState::Active;
+    batch.steps[0].error = None;
+    batch.steps[0].erase = Some(EraseVerdict::Failed {
+        evidence: "Failed to erase volume".into(),
+    });
+    assert_eq!(batch.operations()[0].state, Running);
+}
+
+#[test]
+fn port_operations_keep_device_errors_and_distinguish_a_live_prompt_from_a_handoff() {
+    let mut run = OperationRun {
+        ecid: None,
+        steps: vec![
+            step(StepKind::Restore, StepState::Complete),
+            step(StepKind::CheckSetup, StepState::Complete),
+            step(StepKind::SetRegion, StepState::Skipped),
+            step(StepKind::Activate, StepState::Active),
+            step(StepKind::RequestEnrollment, StepState::Pending),
+        ],
     };
-    assert_eq!(outcome(vec![erase_failed]), Some(Outcome::Failed));
+    run.steps[3].prompt = Some(PairingPrompt::Trust);
+    let operations = run.operations();
+    assert_eq!(operations.len(), 2);
+    assert_eq!(operations[0].state, OperationState::Complete);
+    assert_eq!(operations[1].kind, JobKind::AdvanceSetup);
+    assert_eq!(operations[1].state, OperationState::Intervention);
     assert_eq!(
-        outcome(vec![step(StepKind::Revive, StepState::Unconfirmed)]),
-        Some(Outcome::Unconfirmed)
+        operations[1].detail.as_deref(),
+        Some("Tap Trust on the device.")
     );
+    assert!(!run.finished());
+    run.steps[3] = step(StepKind::Activate, StepState::Complete);
+    let message = "Invalid Profile (MCProfileErrorDomain 1000)";
+    run.steps[4].state = StepState::Failed;
+    run.steps[4].error = Some(message.into());
+    assert_eq!(run.operations()[1].detail.as_deref(), Some(message));
+    assert_eq!(run.operations()[1].state, OperationState::Failed);
+    run.steps[4].state = StepState::OnDevice;
+    run.steps[4].error = Some("Sign in on the device.".into());
+    assert_eq!(run.operations()[1].state, OperationState::Intervention);
+    assert!(run.finished());
 }
 
 #[test]

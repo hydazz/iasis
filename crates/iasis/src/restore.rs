@@ -434,7 +434,14 @@ impl RestoreEngine {
             .spawn(move || {
                 let _awake = crate::awake::hold(&format!("{operation:?} of {ecid:016x}"));
                 let (state, message) = run_worker(command, &running, &changes, timing)
-                    .unwrap_or_else(|error| (RestoreState::Failed, format!("{error:#}")));
+                    .unwrap_or_else(|error| {
+                        let state = if running.status.lock().unwrap().pid.is_some() {
+                            RestoreState::Unconfirmed
+                        } else {
+                            RestoreState::Failed
+                        };
+                        (state, format!("{error:#}"))
+                    });
                 let (level, outcome) = match state {
                     RestoreState::RestoreReported => (Level::Info, "reported success"),
                     // The operation's own failure is an error if it isn't retried.
@@ -460,7 +467,7 @@ impl RestoreEngine {
             });
         if let Err(error) = spawn {
             self.active.lock().unwrap().remove(&ecid);
-            bail!("starting the restore of {ecid:016x}: {error}");
+            bail!("Couldn't start the {operation} for {ecid:016x}: {error}");
         }
         Ok(worker)
     }
@@ -542,7 +549,7 @@ fn run_worker(
     #[cfg(windows)]
     command.wrap(JobObject);
     command.wrap(KillOnDrop);
-    let mut child = command.spawn().context("starting the restore")?;
+    let mut child = command.spawn().context("Couldn't start the worker")?;
     let estimate = Estimate::new(timing, worker.active.clone());
     let status = &worker.status;
     {
@@ -565,13 +572,15 @@ fn run_worker(
             let _ = ended.send(());
         });
     }
-    let exit = child.wait().context("waiting for the restore outcome")?;
+    let exit = child
+        .wait()
+        .context("Waiting for the operation to finish")?;
     // Drain pending records before interpreting the exit code.
     let _ = records.recv_timeout(RECORDS_AFTER_EXIT);
     status.lock().unwrap().exit_code = exit.code();
     Ok(match terminal.lock().unwrap().take() {
         Some(Record::Finished) if exit.success() => {
-            (RestoreState::RestoreReported, "Restore completed".into())
+            (RestoreState::RestoreReported, "Complete".into())
         }
         Some(Record::Failed {
             summary,
@@ -599,8 +608,7 @@ fn run_worker(
             log::warn!("{ecid:016x}: the worker ended {when} ({exit})");
             (
                 RestoreState::Unconfirmed,
-                "The restore process ended without a confirmed result. Check the device before trying again."
-                    .into(),
+                "Check the device before trying again.".into(),
             )
         }
     })
