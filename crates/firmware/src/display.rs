@@ -296,7 +296,7 @@ fn label(port: &PortStatus, now: u64, restore_ready: bool) -> &'static str {
             Preflight | Preparing | Running | Restarting => "REST",
             Setup(_) => "SET",
             Trust | Unlock | OnDevice(_) => "USER",
-            Complete => "DONE",
+            Complete | ShuttingDown => "DONE",
             Unconfirmed(_) => "UNKN",
             EraseFailed | NotStarted | Failed(_) => "FAIL",
         };
@@ -354,6 +354,7 @@ fn operation_line(port: &PortStatus, job: iasis_protocol::OperationStatus) -> &'
         Running if revive => "Reviving",
         Running => "Restoring",
         Restarting => "Restarting",
+        ShuttingDown => "Shutting down",
         Trust => "Tap Trust on device",
         Unlock => "Unlock device",
         Setup(StepKind::SetRegion) => "Setting region",
@@ -1267,6 +1268,7 @@ mod tests {
                 "Requesting enrollment",
             ),
             (Complete, "DONE", "", "Restore complete"),
+            (ShuttingDown, "DONE", "", "Shutting down"),
             (Failed(StepKind::Restore), "FAIL", "", "Restore failed"),
             (
                 Failed(StepKind::Activate),

@@ -13,7 +13,7 @@ use embassy_rp::{clocks::RoscRng, gpio::Input};
 use embassy_sync::{blocking_mutex::raw::NoopRawMutex, signal::Signal};
 use embassy_time::{Duration, Instant, Timer, with_deadline};
 use iasis_firmware::{
-    host_session::power_requirements,
+    host_session::{power_requirements, shutting_down},
     power,
     rail::{Change, HostRail, Load, OutOfRange},
     request::{self, Tracker},
@@ -161,6 +161,12 @@ enum End {
     Withdrawn,
     NotEnabled,
     DebugUsbHeld,
+}
+
+enum Hold {
+    Shutdown,
+    Protection,
+    Strikes(Supply),
 }
 
 /// When the comparator read CC open.
@@ -622,11 +628,15 @@ impl Ports {
 
         if matches!(command.action, PortAction::Enable | PortAction::Disable) {
             self.rail.borrow_mut().forget(port.index);
+            // Either power command supersedes an automatic shutdown hold.
+            port.rearm.set(
+                status.state == PortState::Disabled
+                    || (status.state == PortState::Fault && command.action == PortAction::Enable),
+            );
         }
         status.command_result = match command.action {
             PortAction::Enable => {
                 status.enabled = true;
-                port.rearm.set(status.state == PortState::Fault);
                 CommandResult::Complete
             }
             PortAction::Disable => {
@@ -1989,38 +1999,51 @@ impl Port<'_> {
         int: &mut Input<'static>,
     ) {
         let input = self.shared.grant.get().input_supply();
-        let Some((error, orientation)) = self.finish(outcome).await else {
-            return;
-        };
-        // A new supply can clear repeated negotiation failures. A protection trip needs
-        // a physical disconnect or explicit re-enable.
-        let protection = holds_off(error);
-        if strikes.strike(now_ms()) || protection {
-            self.hold_off(orientation, (!protection).then_some(input), int)
-                .await;
+        let before = self.shared.snapshot();
+        if let Some((error, orientation)) = self.finish(outcome).await {
+            let reason = if holds_off(error) {
+                Hold::Protection
+            } else if strikes.strike(now_ms()) {
+                Hold::Strikes(input)
+            } else {
+                return;
+            };
+            self.hold_off(orientation, reason, int).await;
             strikes.clear();
+        } else if matches!(outcome, Ok(End::CcOpen(_)))
+            && shutting_down(&before)
+            && self.status().enabled
+            && self.status().command_id == before.command_id
+        {
+            self.hold_off(before.orientation, Hold::Shutdown, int).await;
         }
     }
 
-    /// A supply change releases a strike hold. Protection faults require re-enabling the
-    /// port or detecting an unplug.
     async fn hold_off(
         &self,
         orientation: Option<Orientation>,
-        supply: Option<Supply>,
+        reason: Hold,
         int: &mut Input<'static>,
     ) {
-        log!(
-            Error,
-            port self.index,
-            "held off after {}",
-            if supply.is_some() {
-                "repeated faults"
-            } else {
-                "a fault that isn't retried"
+        let debounce = match reason {
+            Hold::Shutdown => {
+                log!(Info, port self.index, "held off until unplug after Mac shutdown");
+                self.update(|status| {
+                    status.enabled = false;
+                    status.state = PortState::Disabled;
+                });
+                Duration::from_millis(power::SHUTDOWN_UNPLUG_MS)
             }
-        );
-        self.update(|status| status.state = PortState::Fault);
+            Hold::Protection | Hold::Strikes(_) => {
+                let why = match reason {
+                    Hold::Strikes(_) => "repeated faults",
+                    _ => "a fault that isn't retried",
+                };
+                log!(Error, port self.index, "held off after {why}");
+                self.update(|status| status.state = PortState::Fault);
+                CC_DEBOUNCE
+            }
+        };
         self.publish();
         self.shared.rearm.set(false);
         // Rp on the sink's CC line shows the unplug without powering VBUS.
@@ -2032,14 +2055,16 @@ impl Port<'_> {
         };
         let mut open_since = None;
         while !self.shared.rearm.take() {
-            if supply.is_some_and(|held| self.shared.grant.get().input_supply() != held) {
+            if let Hold::Strikes(held) = reason
+                && self.shared.grant.get().input_supply() != held
+            {
                 break;
             }
             if !watching {
                 self.shared.wake.wait().await;
                 continue;
             }
-            let detached = open_since.map(|since| Instant::from_millis(since) + CC_DEBOUNCE);
+            let detached = open_since.map(|since| Instant::from_millis(since) + debounce);
             watching = self.attend(int, detached).await.is_ok();
             let pins = self.shared.pins.get();
             let clear =
@@ -2048,8 +2073,11 @@ impl Port<'_> {
                 &mut open_since,
                 watching && clear && self.phy.cc_open(),
                 now_ms(),
-                CC_DEBOUNCE.as_millis(),
+                debounce.as_millis(),
             ) {
+                if matches!(reason, Hold::Shutdown) && !self.shared.rearm.get() {
+                    self.update(|status| status.enabled = true);
+                }
                 break;
             }
         }

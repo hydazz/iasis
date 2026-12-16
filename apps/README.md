@@ -30,6 +30,8 @@ If **Restore…** is unavailable after an interruption, use the buttons on the [
 
 **Settings > Restore** sets the defaults for the app, [CLI](../crates/iasis/README.md#cli) and [hub button](../hardware/boards/iasis/README.md#controls). The button prefers local IPSWs. To power off restored Macs, enable **After Erasing a Mac > Shut Down**.
 
+After a confirmed erase, the hub stops charging the Mac as it shuts down. Leave the cable unplugged for at least a second before connecting another device. Reconnecting power or restarting the hub can start the Mac.
+
 ## Images
 
 Iasis downloads signed IPSWs from Apple as needed and verifies their SHA-256. To stage a batch in **Settings > Images**, choose **Add Image > Download…** or import an IPSW with **From File…**. **Get Info** lists supported models.

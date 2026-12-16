@@ -83,7 +83,9 @@ The port retains its last known target ECID across USB mode changes and host dis
 
 After DFU or reboot, `request` records what the hub sent and when. Confirmed DFU clears it. A reboot clears after 15 seconds. After 15 seconds a DFU request clears when the host sees another mode or the settled attachment changes. A sustained unplug, port fault, disable or running restore also clears the request.
 
-Report `operation` with the target ECID, job kind and phase. Report installation progress below 100, and include `fetch` only while a `Preparing` job waits for its image. Reserve 100 and `Complete` for the whole job, including requested setup.
+Report `operation` with the target ECID, job kind and phase. Report installation progress below 100, and include `fetch` only while a `Preparing` job waits for its image. Report 100 and `Complete` when the whole job succeeds, including requested setup.
+
+For a successful Mac restore with a confirmed erase and shutdown requested, report 100 and `ShuttingDown` on the attachment that finished. When that Mac opens CC, the hub keeps the port off until unplug or an explicit power command.
 
 Only two phases require power protection. `Preparing` keeps the host feed while the agent gets the image and enters DFU or recovery. `Running` also protects the contract and blocks DFU and reboot. Preflight, Trust, unlock, restart, setup and results impose no power reservation. The button skips active jobs.
 
