@@ -347,7 +347,8 @@ pub fn dfu(client: &mut Client, args: cli::Act) -> Result<()> {
         })?;
     }
     let waiting = progress::waiting("Waiting for DFU");
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let timeout = Duration::from_secs(30);
+    let deadline = Instant::now() + timeout;
     let mut failed = Vec::new();
     let mut reply = Some(client.ask(&Request::Watch)?);
     while let Some(update) = reply {
@@ -357,25 +358,12 @@ pub fn dfu(client: &mut Client, args: cli::Act) -> Result<()> {
             _ => bail!("The agent sent no state"),
         };
         pending.retain(|target| {
-            let Some((hub, row)) = find(&state, &selection, target) else {
-                return true;
-            };
-            if in_dfu(row) {
-                waiting.suspend(|| {
-                    println!("{} port {}: in DFU", hub.title, row.number.number());
-                });
-                return false;
+            match dfu_result(&state, &selection, target) {
+                Ok(None) => return true,
+                Ok(Some(message)) => waiting.suspend(|| println!("{message}")),
+                Err(error) => failed.push(error.to_string()),
             }
-            if matches!(row.status, PortStatus::Fault | PortStatus::DfuUnconfirmed) {
-                failed.push(format!(
-                    "{} port {}: {}",
-                    hub.title,
-                    row.number.number(),
-                    words::status(row, Screen::current().now)
-                ));
-                return false;
-            }
-            true
+            false
         });
         if pending.is_empty() {
             break;
@@ -384,45 +372,167 @@ pub fn dfu(client: &mut Client, args: cli::Act) -> Result<()> {
     }
     waiting.finish_and_clear();
     for target in pending {
+        let port = target.port.number();
+        let reason = match target.ecid {
+            Some(ecid) => format!("couldn't confirm DFU for ECID {ecid:016x}"),
+            None => "the device didn't appear in DFU".into(),
+        };
         failed.push(format!(
-            "Port {}: the device didn't appear in DFU within 30 seconds",
-            target.port.number()
+            "Port {port}: {reason} within {} seconds",
+            timeout.as_secs()
         ));
     }
     ensure!(failed.is_empty(), "{}", failed.join("\n"));
     Ok(())
 }
 
-fn find<'a>(
-    state: &'a State,
-    selected: &Selection,
-    target: &Target,
-) -> Option<(&'a HubView, &'a PortView)> {
-    if let Some(expected) = target.ecid {
-        let expected = format!("{expected:016x}");
-        let mut matches = state.hubs.iter().flat_map(|hub| {
-            hub.ports
-                .iter()
-                .filter(|row| {
-                    row.mode.is_some_and(|mode| mode != DeviceMode::PortDfu)
-                        && row.ecid.as_ref() == Some(&expected)
-                })
-                .map(move |row| (hub, row))
-        });
-        let found = matches.next()?;
-        return matches.next().is_none().then_some(found);
+/// Return a message for a confirmed device, an error for a failed check or None to keep watching.
+fn dfu_result(state: &State, selected: &Selection, target: &Target) -> Result<Option<String>> {
+    let (hub, row) = if let Some(ecid) = target.ecid {
+        let Some(found) = find_ecid(state, ecid) else {
+            return Ok(None);
+        };
+        found
+    } else {
+        let port = target.port.number();
+        let Some(hub) = state
+            .hubs
+            .iter()
+            .find(|hub| hub.serial == selected.hub && hub.session == Some(selected.session))
+        else {
+            bail!("Port {port}: lost the hub session before DFU could be confirmed");
+        };
+        let Some(row) = hub.ports.get(target.port.index()) else {
+            return Ok(None);
+        };
+        // A restart and a replacement can both start a new attachment.
+        if row.generation != target.generation {
+            if !in_dfu(row) {
+                return Ok(None);
+            }
+            let id = row
+                .ecid
+                .as_ref()
+                .map(|id| format!(" (ECID {id})"))
+                .unwrap_or_default();
+            bail!(
+                "{} port {port}: a device appeared in DFU{id} after the connection changed. \
+                 Iasis can't confirm it's the same device.",
+                hub.title
+            );
+        }
+        (hub, row)
+    };
+    if in_dfu(row) {
+        return Ok(Some(format!(
+            "{} port {}: in DFU",
+            hub.title,
+            row.number.number()
+        )));
     }
-    let hub = state
-        .hubs
-        .iter()
-        .find(|hub| hub.serial == selected.hub && hub.session == Some(selected.session))?;
-    let row = hub.ports.get(target.port.index())?;
-    (row.generation == target.generation).then_some((hub, row))
+    if matches!(row.status, PortStatus::Fault | PortStatus::DfuUnconfirmed) {
+        bail!(
+            "{} port {}: {}",
+            hub.title,
+            row.number.number(),
+            words::status(row, Screen::current().now)
+        );
+    }
+    Ok(None)
+}
+
+fn find_ecid(state: &State, ecid: u64) -> Option<(&HubView, &PortView)> {
+    let expected = format!("{ecid:016x}");
+    let mut matches = state.hubs.iter().flat_map(|hub| {
+        hub.ports
+            .iter()
+            .filter(|row| {
+                row.mode.is_some_and(|mode| mode != DeviceMode::PortDfu)
+                    && row.ecid.as_ref() == Some(&expected)
+            })
+            .map(move |row| (hub, row))
+    });
+    let found = matches.next()?;
+    matches.next().is_none().then_some(found)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn select_for_dfu(ecid: Option<u64>) -> (State, Selection) {
+        let mut state = crate::tests::two_hubs();
+        let row = &mut state.hubs[0].ports[0];
+        row.status = PortStatus::WaitingForUsb;
+        row.mode = None;
+        row.ecid = ecid.map(|id| format!("{id:016x}"));
+        let port = row.number;
+        let selection = target::selection(&state.hubs[0], &[port]).unwrap();
+        (state, selection)
+    }
+
+    #[test]
+    fn dfu_after_reattachment_cannot_identify_an_unknown_device() {
+        let (mut state, selection) = select_for_dfu(None);
+        let result = |state: &State| dfu_result(state, &selection, &selection.targets[0]);
+        assert_eq!(result(&state).unwrap(), None);
+
+        let row = &mut state.hubs[0].ports[0];
+        row.generation += 2;
+        row.status = PortStatus::EnteringDfu;
+        row.debug_usb = true;
+        assert_eq!(result(&state).unwrap(), None);
+        state.hubs[0].ports[0].mode = Some(DeviceMode::PortDfu);
+        assert_eq!(result(&state).unwrap(), None);
+
+        let row = &mut state.hubs[0].ports[0];
+        row.mode = Some(DeviceMode::Dfu);
+        row.ecid = Some("000000000000002a".into());
+        let error = result(&state).unwrap_err().to_string();
+        assert!(error.contains("appeared in DFU (ECID 000000000000002a)"));
+        assert!(error.contains("can't confirm it's the same device"));
+    }
+
+    #[test]
+    fn an_unknown_device_needs_the_original_attachment_and_hub_session() {
+        let (mut state, selection) = select_for_dfu(None);
+        let result = |state: &State| dfu_result(state, &selection, &selection.targets[0]);
+        state.hubs[0].ports[0].mode = Some(DeviceMode::Dfu);
+        assert_eq!(
+            result(&state).unwrap().as_deref(),
+            Some("Bench A port 1: in DFU")
+        );
+        for session in [None, Some(selection.session + 1)] {
+            state.hubs[0].session = session;
+            assert!(
+                result(&state)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("hub session")
+            );
+        }
+    }
+
+    #[test]
+    fn dfu_follows_a_unique_known_ecid_even_when_another_device_takes_its_port() {
+        let (mut state, selection) = select_for_dfu(Some(42));
+        let result = |state: &State| dfu_result(state, &selection, &selection.targets[0]);
+        let row = &mut state.hubs[0].ports[0];
+        row.generation += 2;
+        row.mode = Some(DeviceMode::Dfu);
+        row.ecid = Some("000000000000002b".into());
+        assert_eq!(result(&state).unwrap(), None);
+
+        let moved = &mut state.hubs[1].ports[1];
+        moved.mode = Some(DeviceMode::Dfu);
+        moved.ecid = Some("000000000000002a".into());
+        assert_eq!(
+            result(&state).unwrap().as_deref(),
+            Some("Bench B port 2: in DFU")
+        );
+        state.hubs[0].ports[0].ecid = Some("000000000000002a".into());
+        assert_eq!(result(&state).unwrap(), None);
+    }
 
     #[test]
     fn every_setting_is_resolved_and_setup_only_when_it_is_advanced() {
