@@ -375,7 +375,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     container:
-      image: kicad/kicad:10.0.8-full@sha256:4ae56a2c3202334383ab70ad698c649d7a9e2b7ba207088b2a38eca40a2b4e84
+      image: kicad/kicad:10.0.9-full@sha256:75ea7f8653b64b81df7c48a551b75fc5cc7bb5b477ebd3d7a5eff981763c9178
       # The image's default user, kicad, can't write the runner's workspace.
       options: --user root
     permissions:
