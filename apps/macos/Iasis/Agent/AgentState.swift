@@ -107,6 +107,10 @@ nonisolated struct AgentState: Codable, Equatable {
         var power: PortPower?
         /// Reserved power, in milliwatts.
         var allocatedMw: Int
+        var switchable: Bool
+        var reconnect: Bool
+        var priorityW: Int?
+        var limitW: Int?
         var fault: String?
         var dfu: Bool
         var reboot: Bool

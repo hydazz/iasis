@@ -39,6 +39,7 @@ public class ContractTests
             new RebootRequest(selection),
             new AdvanceSetupRequest(selection),
             new PowerRequest(hub, 2, true),
+            new ReconnectRequest(selection),
             new DebugUsbRequest(hub, 1, true),
             new RenameRequest(hub, "Bench A"),
             new BrightnessRequest(hub, 50),

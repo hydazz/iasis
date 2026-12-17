@@ -285,6 +285,8 @@ impl PortSlot {
             row.advance_setup = None;
             row.reboot = false;
             row.dfu = false;
+            row.switchable = false;
+            row.reconnect = false;
         }
     }
 

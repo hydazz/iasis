@@ -50,6 +50,10 @@ fn port(number: u8) -> PortView {
         number: Port::ALL[usize::from(number) - 1],
         generation: 7,
         enabled: true,
+        switchable: true,
+        reconnect: true,
+        priority_w: None,
+        limit_w: None,
         occupied: true,
         status: PortStatus::Dfu,
         device: Some("MacBook Air (M1, 2020)".into()),
@@ -121,13 +125,15 @@ fn state() -> State {
             model: Some("iPad13,18".into()),
             mode: Some(DeviceMode::Restore),
             job: Some(3),
+            switchable: false,
+            reconnect: false,
             operations: run(restoring()).operations(),
             power: Some(PortPower {
                 agreement: PowerAgreement::Pd,
                 millivolts: 15_000,
                 milliamps: 3_000,
             }),
-            allocated_mw: 45_000,
+            allocated_mw: 46_440,
             light: light(Hue::Purple, true, true),
             ..port(1)
         },
@@ -147,7 +153,8 @@ fn state() -> State {
                 millivolts: 5_000,
                 milliamps: 1_500,
             }),
-            allocated_mw: 7_500,
+            allocated_mw: 8_010,
+            limit_w: Some(10),
             reboot: false,
             restore: false,
             light: light(Hue::White, false, true),
@@ -155,6 +162,7 @@ fn state() -> State {
         },
         PortView {
             status: PortStatus::Fault,
+            reconnect: false,
             serial: Some("TESTDEVICE03".into()),
             ecid: Some("00100000a5150003".into()),
             usb: Some(Usb::Ambiguous),
@@ -185,13 +193,15 @@ fn state() -> State {
                 millivolts: 9_000,
                 milliamps: 3_000,
             }),
-            allocated_mw: 27_000,
+            allocated_mw: 30_360,
+            priority_w: Some(30),
             needs: Some("apple-devices".into()),
             light: light(Hue::White, false, true),
             ..port(4)
         },
         PortView {
             status: PortStatus::Off,
+            reconnect: false,
             fault: Some("Overcurrent".into()),
             enabled: false,
             occupied: false,
@@ -283,8 +293,14 @@ fn state() -> State {
     let mut ports = one_each.map(|(status, kind, device)| {
         let empty = status == PortStatus::Empty;
         let named = !device.is_empty();
+        let switchable = !matches!(
+            status,
+            PortStatus::Restarting | PortStatus::WaitingForImage | PortStatus::EnteringDfu
+        );
         PortView {
             status,
+            switchable,
+            reconnect: switchable && !empty && status != PortStatus::WaitingForPower,
             occupied: !empty,
             device: named.then(|| device.into()),
             model: None,
@@ -295,12 +311,8 @@ fn state() -> State {
             usb: (!empty).then_some(Usb::Apple),
             link: (!empty).then_some(UsbLink::Usb2),
             link_mbps: (!empty).then_some(480),
-            power: (!empty).then_some(PortPower {
-                agreement: PowerAgreement::Pd,
-                millivolts: 5_000,
-                milliamps: 3_000,
-            }),
-            allocated_mw: if empty { 0 } else { 15_000 },
+            power: None,
+            allocated_mw: 0,
             kind,
             mode: mode(status),
             debug_usb: debug_usb(status),
@@ -336,13 +348,10 @@ fn state() -> State {
         mode: None,
         serial: Some("a0000000a5150010".into()),
         downstream_hub: Some("a0000000a5150010".into()),
+        switchable: false,
+        reconnect: false,
         link: Some(UsbLink::Usb3),
         link_mbps: Some(10_000),
-        power: Some(PortPower {
-            agreement: PowerAgreement::TypeC,
-            millivolts: 5_000,
-            milliamps: 3_000,
-        }),
         reboot: false,
         restore: false,
         advance_setup: None,
@@ -395,7 +404,7 @@ fn state() -> State {
                 shortage: None,
                 pool: Some(Pool {
                     budget_mw: 90_000,
-                    allocated_mw: 79_500,
+                    allocated_mw: bench_a.iter().map(|port| port.allocated_mw).sum(),
                 }),
                 host: true,
                 restores: true,
@@ -698,6 +707,9 @@ fn requests() -> Vec<Request> {
             hub: hub(),
             port: Port::ALL[1],
             on: true,
+        },
+        Request::Reconnect {
+            hubs: vec![selection()],
         },
         Request::DebugUsb {
             hub: hub(),
@@ -1119,5 +1131,24 @@ fn a_request_with_an_unknown_member_is_rejected() {
         r#"{"op":"restore_settings","setup":{"region":"AU"}}"#,
     ] {
         assert!(serde_json::from_str::<Request>(wire).is_err(), "{wire}");
+    }
+}
+
+#[test]
+fn charging_uses_output_watts_or_automatic() {
+    for (charging, value) in [
+        (Charging::Priority(30), serde_json::json!({"priority":30})),
+        (Charging::Limit(10), serde_json::json!({"limit":10})),
+        (Charging::Automatic, serde_json::json!("automatic")),
+    ] {
+        let wire =
+            serde_json::json!({"op":"charge","hub":"80000000a515000f","port":2,"charging": value});
+        let request = Request::Charge {
+            hub: "80000000a515000f".into(),
+            port: Port::ALL[1],
+            charging,
+        };
+        assert_eq!(serde_json::to_value(&request).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<Request>(wire).unwrap(), request);
     }
 }

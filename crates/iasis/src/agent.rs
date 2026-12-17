@@ -433,6 +433,10 @@ fn send_signal(
     action: PortAction,
 ) -> Result<()> {
     let result = link.command_for_generation(command.port, target.generation, action)?;
+    if action == PortAction::Reconnect {
+        ensure!(result == CommandResult::Complete, "Power did not return");
+        return Ok(());
+    }
     let known = || {
         let port = link.status()?.ports[command.port.index()];
         port.ecid.filter(|_| port.generation == target.generation)
@@ -723,6 +727,38 @@ fn check_targets(status: &iasis_protocol::Status, selected: &[Target]) -> Result
     Ok(())
 }
 
+fn reconnect_targets(
+    status: &iasis_protocol::Status,
+    snapshot: &crate::topology::Snapshot,
+    selected: &[Target],
+) -> Result<()> {
+    check_targets(status, selected)?;
+    let ready = status.ready_mask();
+    for target in selected {
+        let port = target.port;
+        let state = &status.ports[port.index()];
+        // A replacement behind an active cable can keep the same generation.
+        let known = snapshot
+            .target(port)
+            .and_then(|d| d.apple.as_ref())
+            .and_then(|apple| apple.target_ecid());
+        ensure!(
+            target.ecid.zip(known).is_none_or(|(old, new)| old == new),
+            "A different device is on port {}. Check your selection.",
+            port.number()
+        );
+        ensure!(
+            state.enabled
+                && state.can_switch(status.uptime_ms)
+                && ready & (1 << port.index()) != 0
+                && snapshot.can_switch(port),
+            "Cannot reconnect power on port {}",
+            port.number()
+        );
+    }
+    Ok(())
+}
+
 /// The caller holds the reservation lock across hubs. Check all ports before replacing any result.
 fn reserve(
     hubs: &[(Arc<Attendance>, Vec<Target>)],
@@ -863,6 +899,12 @@ impl Agent {
                     link.hub_view(self.store.as_ref().ok(), restore_settings.setup.enroll)
                 }) {
                     Some(mut view) => {
+                        if updating_hubs.contains(&view.serial) {
+                            for port in &mut view.ports {
+                                port.switchable = false;
+                                port.reconnect = false;
+                            }
+                        }
                         view.notice = notice.or(view.notice);
                         view
                     }
@@ -944,17 +986,38 @@ impl Agent {
         hub.work.reserve_command(port)
     }
 
-    fn command(&self, serial: &str, port: Port, action: PortAction) -> Result<()> {
+    fn power(&self, serial: &str, port: Port, action: PortAction) -> Result<()> {
         let (hub, link) = self.hub(serial)?;
         let _command = self.reserve_command(&hub, port)?;
-        let mapping = matches!(action, PortAction::MapDebugUsb | PortAction::UnmapDebugUsb);
+        if action == PortAction::Enable {
+            link.command(port, action)?;
+            return Ok(());
+        }
+        let (status, snapshot) = link.observe()?;
+        ensure!(
+            snapshot.can_switch(port),
+            "Cannot switch power on a port that may connect another Iasis hub"
+        );
+        let state = &status.ports[port.index()];
+        link.command_for_generation(port, state.generation, action)?;
+        Ok(())
+    }
+
+    fn debug_usb(&self, serial: &str, port: Port, on: bool) -> Result<()> {
+        let (hub, link) = self.hub(serial)?;
+        let _command = self.reserve_command(&hub, port)?;
+        let action = if on {
+            PortAction::MapDebugUsb
+        } else {
+            PortAction::UnmapDebugUsb
+        };
         let result = link.command(port, action)?;
         ensure!(
             result != CommandResult::Unconfirmed,
             "{action} delivery is unconfirmed"
         );
         ensure!(
-            !mapping || result == CommandResult::Complete,
+            result == CommandResult::Complete,
             "the target acknowledged the request but did not confirm its Debug USB mapping"
         );
         Ok(())
@@ -966,10 +1029,18 @@ impl Agent {
         let mut hubs = HashSet::new();
         let mut reserved = Vec::new();
         for selection in selections {
-            let (hub, link, _, _snapshot) = self.checked(selection, |actions| match action {
-                PortAction::Dfu => actions.dfu,
-                _ => actions.reboot,
-            })?;
+            let (hub, link, _snapshot) = if action == PortAction::Reconnect {
+                let (hub, link) = self.selected_hub(selection)?;
+                let (status, snapshot) = link.observe()?;
+                reconnect_targets(&status, &snapshot, &selection.targets)?;
+                (hub, link, snapshot)
+            } else {
+                let (hub, link, _, snapshot) = self.checked(selection, |actions| match action {
+                    PortAction::Dfu => actions.dfu,
+                    _ => actions.reboot,
+                })?;
+                (hub, link, snapshot)
+            };
             ensure!(hubs.insert(hub.work.hub), "The same hub is selected twice");
             for &target in &selection.targets {
                 let command = self.reserve_command(&hub, target.port)?;
@@ -1084,17 +1155,22 @@ impl Agent {
         Ok(())
     }
 
+    fn selected_hub(&self, selection: &Selection) -> Result<(Arc<Attendance>, Arc<Link>)> {
+        let (hub, link) = self.hub(&selection.hub)?;
+        ensure!(
+            selection.session == link.session(),
+            "The hub reconnected. Select the devices again."
+        );
+        Ok((hub, link))
+    }
+
     /// Refuse stale selections and collect reasons for every unavailable target.
     fn checked(
         &self,
         selection: &Selection,
         takes: impl Fn(crate::dfu::Actions) -> Result<(), String>,
     ) -> Result<(Arc<Attendance>, Arc<Link>, iasis_protocol::Status, Snapshot)> {
-        let (hub, link) = self.hub(&selection.hub)?;
-        ensure!(
-            selection.session == link.session(),
-            "The hub reconnected. Select the devices again."
-        );
+        let (hub, link) = self.selected_hub(selection)?;
         let (status, snapshot) = link
             .sample()
             .context("The agent is waiting for the hub's status")?;
@@ -1653,7 +1729,7 @@ impl Agent {
                         .and_then(|setup| self.advance_setup(&hubs, &setup)),
                 );
             }
-            Request::Power { hub, port, on } => self.command(
+            Request::Power { hub, port, on } => self.power(
                 &hub,
                 port,
                 if on {
@@ -1662,15 +1738,13 @@ impl Agent {
                     PortAction::Disable
                 },
             ),
-            Request::DebugUsb { hub, port, on } => self.command(
-                &hub,
+            Request::Reconnect { hubs } => self.signal(&hubs, PortAction::Reconnect),
+            Request::Charge {
+                hub,
                 port,
-                if on {
-                    PortAction::MapDebugUsb
-                } else {
-                    PortAction::UnmapDebugUsb
-                },
-            ),
+                charging,
+            } => self.power(&hub, port, PortAction::Charge(charging)),
+            Request::DebugUsb { hub, port, on } => self.debug_usb(&hub, port, on),
             Request::Brightness { hub, percent } => self.hub(&hub).and_then(|(_, link)| {
                 link.hub().brightness(percent)?;
                 link.wait_for_setting(|settings| settings.brightness == percent)
@@ -2850,6 +2924,37 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("Skipped port 1.") && error.contains("Skipped port 2."));
+    }
+
+    #[test]
+    fn reconnect_accepts_a_device_without_usb_but_rejects_a_known_replacement() {
+        use crate::dfu::tests::{apple, snapshot, status};
+        use iasis_protocol::{AppleMode, PortState};
+
+        let mut status = status();
+        status.ports[0].state = PortState::Ready;
+        let target = Target {
+            port: Port::ALL[0],
+            generation: status.ports[0].generation,
+            ecid: None,
+        };
+        let mut usb = snapshot();
+        assert!(reconnect_targets(&status, &usb, &[target]).is_ok());
+        let mut device = apple(AppleMode::Booted, 0x12ab, Some(2));
+        device.topology = usb.ports[0].usb2.clone();
+        usb.ports[0].devices.push(device);
+        let selected = Target {
+            ecid: Some(2),
+            ..target
+        };
+        assert!(reconnect_targets(&status, &usb, &[selected]).is_ok());
+        let replaced = Target {
+            ecid: Some(1),
+            ..target
+        };
+        assert!(reconnect_targets(&status, &usb, &[replaced]).is_err());
+        status.ports[0].pd_transition = true;
+        assert!(reconnect_targets(&status, &usb, &[selected]).is_err());
     }
 
     #[test]

@@ -107,6 +107,22 @@
     "on": true
   },
   {
+    "op": "reconnect",
+    "hubs": [
+      {
+        "hub": "80000000a515000f",
+        "session": 3,
+        "targets": [
+          {
+            "port": 2,
+            "generation": 7,
+            "ecid": "00020000a5150009"
+          }
+        ]
+      }
+    ]
+  },
+  {
     "op": "debug_usb",
     "hub": "80000000a515000f",
     "port": 1,

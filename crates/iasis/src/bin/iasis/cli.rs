@@ -37,7 +37,7 @@ pub enum Command {
     Dfu(Act),
     /// Restart devices
     Reboot(Act),
-    /// Show ports, or switch their power or Apple Debug USB
+    /// Show ports and control power, charging or Apple Debug USB
     #[command(subcommand)]
     Port(PortCommand),
     /// List, show, rename and update hubs
@@ -220,6 +220,23 @@ pub enum PortCommand {
     Power {
         #[arg(value_enum)]
         state: Switch,
+        #[command(flatten)]
+        act: Act,
+    },
+    /// Disconnect and restore power while keeping the port's allocation
+    Reconnect(Act),
+    /// Set a charging preference (5-60 W) for up to 10 minutes
+    #[command(group(clap::ArgGroup::new("charging").required(true).args(["priority", "limit", "auto"])))]
+    Charge {
+        /// Prefer this many watts after funding starts and protected contracts
+        #[arg(long, value_name = "WATTS", value_parser = clap::value_parser!(u8).range(5..=60))]
+        priority: Option<u8>,
+        /// Limit the offer in watts. Reconnect to lower an existing USB-C starting current
+        #[arg(long, value_name = "WATTS", value_parser = clap::value_parser!(u8).range(5..=60))]
+        limit: Option<u8>,
+        /// Return to automatic allocation
+        #[arg(long)]
+        auto: bool,
         #[command(flatten)]
         act: Act,
     },
@@ -427,6 +444,22 @@ mod tests {
     }
 
     #[test]
+    fn charging_takes_one_explicit_preference() {
+        for args in ["1 --priority 30", "1,2 --limit 10", "1 --auto"] {
+            assert!(parse(&format!("port charge {args}")).is_ok(), "{args}");
+        }
+        for args in [
+            "1",
+            "1 --priority 4",
+            "1 --limit 61",
+            "1 --auto --priority 10",
+            "1 --priority 20 --limit 10",
+        ] {
+            assert!(parse(&format!("port charge {args}")).is_err(), "{args}");
+        }
+    }
+
+    #[test]
     fn an_action_needs_its_ports_but_a_read_does_not() {
         for line in [
             "restore",
@@ -435,6 +468,8 @@ mod tests {
             "dfu",
             "reboot",
             "port power on",
+            "port reconnect",
+            "port charge --auto",
         ] {
             assert!(parse(line).is_err(), "{line}");
         }

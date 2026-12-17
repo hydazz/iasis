@@ -90,6 +90,16 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
                     link_mbps: None,
                     debug_usb: false,
                     power: port_power(state),
+                    switchable: false,
+                    reconnect: false,
+                    priority_w: match state.charging {
+                        api::Charging::Priority(w) => Some(w),
+                        _ => None,
+                    },
+                    limit_w: match state.charging {
+                        api::Charging::Limit(w) => Some(w),
+                        _ => None,
+                    },
                     allocated_mw: state.allocated_mw,
                     fault: state
                         .error
@@ -152,6 +162,7 @@ pub(crate) fn describe_devices(
 ) -> [bool; PORT_COUNT] {
     let mut unnamed = [false; PORT_COUNT];
     view.upstream_mbps = snapshot.upstream_mbps;
+    let ready = status.ready_mask();
     for (port, row) in Port::ALL.into_iter().zip(&mut view.ports) {
         let slot = &status.ports[port.index()];
         let actions = dfu::assess(serial, port, status, snapshot, None)
@@ -159,6 +170,10 @@ pub(crate) fn describe_devices(
         row.restore &= host.store.is_some() && actions.restore.is_ok();
         row.dfu = actions.dfu.is_ok();
         row.reboot = actions.reboot.is_ok();
+        row.switchable = status.host.is_some()
+            && slot.can_switch(status.uptime_ms)
+            && (!slot.enabled || snapshot.can_switch(port));
+        row.reconnect = row.switchable && slot.enabled && ready & (1 << port.index()) != 0;
         if !row.occupied {
             continue;
         }
@@ -784,6 +799,12 @@ pub(crate) mod tests {
         device.apple.as_mut().unwrap().model = Some("iPad13,18".into());
         usb.ports[0].devices.push(device);
         let mut status = status();
+        status.host = Some(iasis_protocol::HostSession {
+            id: 1,
+            restore_ready: false,
+            internet_sharing: false,
+            restore_remaining_secs: None,
+        });
         status.ports[0].observed = Some(observe(&usb, Port::ALL[0]));
         status.ports[0].ecid = Some(42);
         status.ports[0].restore_access = iasis_protocol::RestoreAccess::EnterDfu;
@@ -796,6 +817,7 @@ pub(crate) mod tests {
         let row = &overview.ports[0];
         assert_eq!(row.ecid.as_deref(), Some("000000000000002a"));
         assert!(row.dfu && row.reboot);
+        assert!(row.switchable && row.reconnect);
         assert!(!row.restore && !overview.restores);
     }
 
