@@ -34,15 +34,15 @@ struct FileCommands: Commands {
 
 /// Replaces InspectorCommands, which names the pane Inspector.
 struct DetailsCommands: Commands {
-    @FocusedValue(\.deviceBrowser) private var browser
+    @FocusedBinding(\.detailsVisibility) private var showsDetails
 
     var body: some Commands {
         CommandGroup(after: .sidebar) {
-            Button(browser?.showsDetails == false ? "Show Details" : "Hide Details") {
-                browser?.showsDetails.toggle()
+            Button(showsDetails == false ? "Show Details" : "Hide Details") {
+                showsDetails?.toggle()
             }
             .keyboardShortcut("i", modifiers: [.control, .command])
-            .disabled(browser == nil)
+            .disabled(showsDetails == nil)
         }
     }
 }

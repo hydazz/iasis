@@ -219,6 +219,14 @@ struct DeviceTests {
         #expect(state.devices[port].job == nil)
     }
 
+    @Test func jobDurationStopsAtTheRecordedFinish() throws {
+        let jobs = try Fixtures.state.jobs
+        let now = jobs[1].startedAt.addingTimeInterval(90)
+        #expect(jobs[0].duration(at: now) == .seconds(25 * 60))
+        #expect(jobs[1].duration(at: now) == .seconds(90))
+        #expect(jobs[1].duration(at: now.addingTimeInterval(-120)) == .zero)
+    }
+
     @Test func aStepDetailNamesItsSystemOrLanguage() throws {
         let steps = try Fixtures.state.jobs[1].run.steps
         #expect(steps[0].detail == "iPadOS 27.2.1 (24B156)")

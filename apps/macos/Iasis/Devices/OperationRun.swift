@@ -1,6 +1,11 @@
 import Foundation
 
 extension AgentState.RecordedJob {
+    func duration(at date: Date) -> Duration {
+        let elapsed = (finishedAt ?? date).timeIntervalSince(startedAt)
+        return .seconds(max(0, elapsed))
+    }
+
     var installedSystem: AgentState.SystemVersion? {
         guard let step = run.steps.first, step.kind == .restore, step.state == .complete else { return nil }
         return step.system
