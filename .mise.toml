@@ -4,7 +4,7 @@ monorepo_root = true
 [tools]
 python = "3.14.11"
 rust = { version = "1.100.1", components = "rustfmt,clippy", targets = "thumbv8m.main-none-eabihf" }
-uv = "0.13.16"
+uv = "0.13.17"
 ruff = "0.17.7"
 lefthook = "2.3.3"
 jactionlint = "v2.7.2"
