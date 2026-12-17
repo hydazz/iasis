@@ -33,7 +33,7 @@
                         </Flyout>
                     </AppBarButton.Flyout>
                 </AppBarButton>
-                <AppBarButton Label="Actions" ToolTipService.ToolTip="Actions for the selected devices">
+                <AppBarButton Label="Actions" ToolTipService.ToolTip="Actions for the selected ports">
                     <AppBarButton.Icon>
                         <FontIcon Glyph="&#xE712;" />
                     </AppBarButton.Icon>
@@ -64,6 +64,22 @@
                             <MenuFlyoutItem x:Name="AdvanceSetupItem" Text="Advance Setup" Click="AdvanceSetup_Click">
                                 <MenuFlyoutItem.Icon>
                                     <FontIcon Glyph="&#xE774;" />
+                                </MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutSeparator x:Name="PowerSeparator" />
+                            <MenuFlyoutItem x:Name="PowerOnItem" Click="PowerOn_Click">
+                                <MenuFlyoutItem.Icon>
+                                    <FontIcon Glyph="&#xE945;" />
+                                </MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem x:Name="ReconnectItem" Text="Reconnect Power" Click="Reconnect_Click">
+                                <MenuFlyoutItem.Icon>
+                                    <FontIcon Glyph="&#xE72C;" />
+                                </MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem x:Name="PowerOffItem" Click="PowerOff_Click">
+                                <MenuFlyoutItem.Icon>
+                                    <FontIcon Glyph="&#xE945;" />
                                 </MenuFlyoutItem.Icon>
                             </MenuFlyoutItem>
                             <MenuFlyoutSeparator />
@@ -173,6 +189,11 @@
                                     <Grid Width="18" ToolTipService.ToolTip="{x:Bind PowerHelp, Mode=OneWay}">
                                         <FontIcon Glyph="&#xE945;" FontSize="14" Visibility="{x:Bind PowerVisibility, Mode=OneWay}"
                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        <Viewbox Width="14" Height="14" Visibility="{x:Bind PowerOffVisibility, Mode=OneWay}">
+                                            <Path Width="24" Height="24" Stroke="{ThemeResource TextFillColorSecondaryBrush}"
+                                                  StrokeThickness="2" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                  Data="M2 2L22 22 M10 6L13.5 2.5A1.5 1.5 0 0 1 15.9 4.1L14 10H18.5A1.5 1.5 0 0 1 19.6 12.6L18 14 M14 18L10.5 21.5A1.5 1.5 0 0 1 8.1 19.9L10 14H5.5A1.5 1.5 0 0 1 4.4 11.4L8 8" />
+                                        </Viewbox>
                                     </Grid>
                                     <local:MarkView Mark="{x:Bind Mark, Mode=OneWay}" Activity="{x:Bind Activity, Mode=OneWay}" />
                                 </StackPanel>
@@ -201,15 +222,40 @@
                                                     <FontIcon Glyph="&#xECF0;" FontSize="12" Visibility="{x:Bind Usb3Visibility, Mode=OneWay}"
                                                               Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                                                 </Grid>
-                                                <StackPanel Orientation="Horizontal" Spacing="4" Visibility="{x:Bind PoolVisibility, Mode=OneWay}"
-                                                            ToolTipService.ToolTip="Power reserved for all ports">
-                                                    <!-- Segoe Fluent Icons has no plug. This is apps/linux's tools.iasis-plug-symbolic. -->
-                                                    <Viewbox Width="12" Height="12">
-                                                        <Path Width="24" Height="24" Fill="{ThemeResource TextFillColorSecondaryBrush}"
-                                                              Data="M8 8V2.5A1 1 0 0 1 10 2.5V8ZM14 8V2.5A1 1 0 0 1 16 2.5V8ZM5 8A1 1 0 0 1 6 7H18A1 1 0 0 1 19 8V12A5 5 0 0 1 14 17H10A5 5 0 0 1 5 12ZM7 9V12A3 3 0 0 0 10 15H14A3 3 0 0 0 17 12V9ZM13 16V21.5A1 1 0 0 1 11 21.5V16Z" />
-                                                    </Viewbox>
-                                                    <TextBlock Text="{x:Bind PoolText, Mode=OneWay}" Style="{StaticResource CaptionSecondary}" />
-                                                </StackPanel>
+                                                <Button Visibility="{x:Bind PoolVisibility, Mode=OneWay}" Padding="4,0"
+                                                        Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="Show power allocation by port">
+                                                    <Button.Flyout>
+                                                        <Flyout>
+                                                            <StackPanel Spacing="8">
+                                                                <TextBlock Text="{x:Bind PoolSummary, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                                <Grid ColumnDefinitions="44,210,80">
+                                                                    <TextBlock Text="Port" Style="{StaticResource CaptionSecondary}" />
+                                                                    <TextBlock Grid.Column="1" Text="Agreement" Style="{StaticResource CaptionSecondary}" />
+                                                                    <TextBlock Grid.Column="2" Text="Allocated" HorizontalAlignment="Right" Style="{StaticResource CaptionSecondary}" />
+                                                                </Grid>
+                                                                <ItemsControl ItemsSource="{x:Bind}">
+                                                                    <ItemsControl.ItemTemplate>
+                                                                        <DataTemplate x:DataType="local:PortRow">
+                                                                            <Grid ColumnDefinitions="44,210,80" Padding="0,4">
+                                                                                <TextBlock Text="{x:Bind Number, Mode=OneWay}" />
+                                                                                <TextBlock Grid.Column="1" Text="{x:Bind Agreement, Mode=OneWay}" TextWrapping="Wrap" />
+                                                                                <TextBlock Grid.Column="2" Text="{x:Bind Allocated, Mode=OneWay}" HorizontalAlignment="Right" />
+                                                                            </Grid>
+                                                                        </DataTemplate>
+                                                                    </ItemsControl.ItemTemplate>
+                                                                </ItemsControl>
+                                                            </StackPanel>
+                                                        </Flyout>
+                                                    </Button.Flyout>
+                                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                                        <!-- Segoe Fluent Icons has no plug. This is apps/linux's tools.iasis-plug-symbolic. -->
+                                                        <Viewbox Width="12" Height="12">
+                                                            <Path Width="24" Height="24" Fill="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                  Data="M8 8V2.5A1 1 0 0 1 10 2.5V8ZM14 8V2.5A1 1 0 0 1 16 2.5V8ZM5 8A1 1 0 0 1 6 7H18A1 1 0 0 1 19 8V12A5 5 0 0 1 14 17H10A5 5 0 0 1 5 12ZM7 9V12A3 3 0 0 0 10 15H14A3 3 0 0 0 17 12V9ZM13 16V21.5A1 1 0 0 1 11 21.5V16Z" />
+                                                        </Viewbox>
+                                                        <TextBlock Text="{x:Bind PoolText, Mode=OneWay}" Style="{StaticResource CaptionSecondary}" />
+                                                    </StackPanel>
+                                                </Button>
                                             </StackPanel>
                                         </Grid>
                                         <StackPanel Orientation="Horizontal" Spacing="8" Visibility="{x:Bind NoticeVisibility, Mode=OneWay}">

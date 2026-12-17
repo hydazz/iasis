@@ -71,7 +71,7 @@ struct DevicesView: View {
                     DeviceActionButtons(browser: browser, shortcuts: false)
                 }
                 .menuIndicator(.hidden)
-                .help("Actions for the selected devices")
+                .help("Actions for the selected ports")
             }
             ToolbarSpacer(.fixed)
             ToolbarItem {
@@ -86,7 +86,14 @@ struct DevicesView: View {
         .inspector(isPresented: $browser.showsDetails) {
             Group {
                 let inspected = browser.inspected
-                if let device = inspected, device.port.status != .empty {
+                if let device = inspected, !device.port.enabled, device.port.fault == nil {
+                    let requests = [device].powerRequests(on: true)
+                    Button("Turn On Port \(device.port.number)", systemImage: "bolt.fill") {
+                        model.perform(requests)
+                    }
+                    .disabled(requests.isEmpty)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let device = inspected, device.port.status != .empty {
                     DeviceInspector(device: device)
                         .id(device.id)
                 } else {
@@ -197,6 +204,7 @@ struct DevicesView: View {
 private struct HubHeader: View {
     let group: HubDevices
     let sharing: AgentState.Sharing?
+    @State private var showsPower = false
 
     var body: some View {
         HStack {
@@ -226,8 +234,16 @@ private struct HubHeader: View {
                         .accessibilityLabel(detail)
                 }
                 if let pool = group.hub.pool {
-                    Label("\(wholeWatts(pool.allocatedMw)) / \(wholeWatts(pool.budgetMw)) W", systemImage: "powerplug.portrait")
-                        .help("Power reserved for all ports")
+                    Button {
+                        showsPower.toggle()
+                    } label: {
+                        Label("\(wholeWatts(pool.allocatedMw)) / \(wholeWatts(pool.budgetMw)) W", systemImage: "powerplug.portrait")
+                    }
+                    .buttonStyle(.plain)
+                    .help("Show power allocation by port")
+                    .popover(isPresented: $showsPower) {
+                        PowerBreakdown(hub: group.hub, pool: pool)
+                    }
                 }
             }
             .labelStyle(.titleAndIcon)
@@ -235,6 +251,44 @@ private struct HubHeader: View {
             .monospacedDigit()
             .foregroundStyle(.secondary)
         }
+    }
+}
+
+private struct PowerBreakdown: View {
+    let hub: AgentState.Hub
+    let pool: AgentState.Pool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("\(allocatedPower(pool.allocatedMw)) allocated of \(allocatedPower(pool.budgetMw))")
+                .font(.headline)
+            Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 8) {
+                GridRow {
+                    Text("Port")
+                    Text("Agreement")
+                    Text("Allocated")
+                }
+                .foregroundStyle(.secondary)
+                ForEach(hub.ports) { port in
+                    GridRow {
+                        Text(port.number.formatted())
+                        VStack(alignment: .leading) {
+                            Text(port.enabled ? port.power?.reading ?? "—" : "Off")
+                            if let watts = port.priorityW {
+                                Text("Priority \(watts) W").foregroundStyle(.secondary)
+                            } else if let watts = port.limitW {
+                                Text("Limit \(watts) W").foregroundStyle(.secondary)
+                            }
+                        }
+                        Text(allocatedPower(port.allocatedMw)).gridColumnAlignment(.trailing)
+                    }
+                }
+            }
+        }
+        .font(.body)
+        .foregroundStyle(.primary)
+        .monospacedDigit()
+        .padding()
     }
 }
 

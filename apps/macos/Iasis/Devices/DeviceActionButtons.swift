@@ -50,6 +50,28 @@ struct DeviceActionButtons: View {
                 .disabled(actions.advanceSetup.isEmpty)
             }
         }
+        let turnOn = devices.powerRequests(on: true)
+        let turnOff = devices.powerRequests(on: false)
+        if !turnOn.isEmpty || !turnOff.isEmpty {
+            Section {
+                if !turnOn.isEmpty {
+                    let title = devices.retriesPower ? "Retry Power" : (turnOn.count == 1 ? "Turn Port On" : "Turn Ports On")
+                    Button(title, systemImage: "bolt.fill") {
+                        browser?.model.perform(turnOn)
+                    }
+                }
+                if let reconnect = devices.reconnectPower {
+                    Button("Reconnect Power", systemImage: "arrow.trianglehead.clockwise") {
+                        browser?.model.perform([reconnect])
+                    }
+                }
+                if !turnOff.isEmpty {
+                    Button(turnOff.count == 1 ? "Turn Port Off" : "Turn Ports Off", systemImage: "bolt.slash") {
+                        browser?.model.perform(turnOff)
+                    }
+                }
+            }
+        }
         if devices.count == 1, let job = devices.first?.job {
             Section {
                 Button("Show in Activity", systemImage: DeviceSymbol.activity) {

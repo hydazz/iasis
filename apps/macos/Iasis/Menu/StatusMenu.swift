@@ -206,11 +206,12 @@ extension Device {
     }
 
     var appearsInStatusMenu: Bool {
-        isPresent || !port.enabled
+        if case .working = port.status { return true }
+        return isPresent || port.fault != nil
     }
 
     fileprivate var menuTitle: String {
-        [String(port.number), name.map(Device.shortName)].compactMap(\.self).joined(separator: "  ")
+        name.map { "\(port.number)  \(Device.shortName($0))" } ?? "Port \(port.number)"
     }
 
     fileprivate var menuPercent: Int? {

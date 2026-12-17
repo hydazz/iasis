@@ -36,6 +36,7 @@ public sealed partial class MainWindow : Window
         this.app = app;
         this.model = model;
         InitializeComponent();
+        Inspector.TurnOn.Click += PowerOn_Click;
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
         Chrome.Decorate(this);
@@ -337,6 +338,15 @@ public sealed partial class MainWindow : Window
         DfuItem.IsEnabled = actions.Dfu is not null;
         RestartItem.IsEnabled = actions.Restart is not null;
         AdvanceSetupItem.IsEnabled = actions.AdvanceSetup is not null;
+        var on = selected.PowerRequests(true).Count;
+        var off = selected.PowerRequests(false).Count;
+        PowerOnItem.Text = selected.RetriesPower() ? "Retry Power" : on == 1 ? "Turn Port On" : "Turn Ports On";
+        PowerOffItem.Text = off == 1 ? "Turn Port Off" : "Turn Ports Off";
+        Make.Collapse(PowerOnItem, on == 0);
+        Make.Collapse(PowerOffItem, off == 0);
+        Make.Collapse(ReconnectItem, actions.Reconnect is null);
+        Make.Collapse(PowerSeparator, on == 0 && off == 0);
+        Inspector.TurnOn.IsEnabled = on > 0;
         ShowJobItem.IsEnabled = selected is [{ Job: not null }];
         Inspector.Show(selected, appleDevicesNotice);
     }
@@ -486,12 +496,25 @@ public sealed partial class MainWindow : Window
         {
             setups.Add(Item("Advance Setup", Glyphs.AdvanceSetup, () => model.Perform(setup)));
         }
+        var power = new List<MenuFlyoutItemBase>();
+        if (PowerOnItem.Visibility == Visibility.Visible)
+        {
+            power.Add(Item(PowerOnItem.Text, Glyphs.Bolt, () => SwitchPower(true)));
+        }
+        if (actions.Reconnect is { } reconnect)
+        {
+            power.Add(Item("Reconnect Power", Glyphs.Restart, () => model.Perform(reconnect)));
+        }
+        if (PowerOffItem.Visibility == Visibility.Visible)
+        {
+            power.Add(Item(PowerOffItem.Text, Glyphs.Bolt, () => SwitchPower(false)));
+        }
         var history = new List<MenuFlyoutItemBase>();
         if (Selected is [{ Job: { } job }])
         {
             history.Add(Item("Show in Activity", Glyphs.Activity, () => app.ShowJob(job)));
         }
-        foreach (var section in new[] { restores, devices, setups, history }.Where(section => section.Count > 0))
+        foreach (var section in new[] { restores, devices, setups, power, history }.Where(section => section.Count > 0))
         {
             if (menu.Items.Count > 0)
             {
@@ -536,6 +559,23 @@ public sealed partial class MainWindow : Window
     private void Restart_Click(object sender, RoutedEventArgs args) => model.Perform(Actions.Restart);
 
     private void AdvanceSetup_Click(object sender, RoutedEventArgs args) => model.Perform(Actions.AdvanceSetup);
+
+    private void PowerOn_Click(object sender, RoutedEventArgs args) => SwitchPower(true);
+
+    private void Reconnect_Click(object sender, RoutedEventArgs args) => model.Perform(Actions.Reconnect);
+
+    private void PowerOff_Click(object sender, RoutedEventArgs args) => SwitchPower(false);
+
+    private async void SwitchPower(bool on)
+    {
+        foreach (var request in Selected.PowerRequests(on))
+        {
+            if (!await model.Send(request))
+            {
+                return;
+            }
+        }
+    }
 
     private void RestoreAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
