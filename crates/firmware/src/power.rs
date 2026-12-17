@@ -244,6 +244,18 @@ pub struct PortLoad {
     pub demand: PortDemand,
 }
 
+/// Carry the funded share into the next start. With the switch open, this
+/// reservation must yield to live contracts if the input budget shrinks.
+pub fn reconnecting(demand: PortDemand, mw: u32) -> PortDemand {
+    PortDemand {
+        attached: true,
+        priority_mw: mw,
+        // Until Rd returns, asking for a full share can force peers to renegotiate.
+        limit_mw: (!demand.attached).then_some(mw),
+        ..demand
+    }
+}
+
 pub fn allocate(
     brick_mw: u32,
     input_mv: u16,
@@ -438,6 +450,79 @@ mod tests {
                 assert!(u32::from(tier.upper_ma) + BOARD_MA <= u32::from(allowance));
             }
         }
+    }
+
+    #[test]
+    fn reconnect_retains_a_funded_start_without_spending_it_twice() {
+        let pool = 86_457;
+        let mut loads = [PortLoad::default(); 5];
+        for load in &mut loads {
+            load.demand.attached = true;
+        }
+        let held = iasis_pd::offer_budget_mw(19_400, 30);
+        loads[4].demand = reconnecting(loads[4].demand, held);
+        let allocation = allocate(pool, 19_400, None, None, loads);
+        assert_eq!(loads[4].demand.held_mw(), 0);
+        assert!(
+            matches!(allocation.shares[4], Grant::Brick { start, .. } if start.limit_ma == 3000)
+        );
+        let mut total = held;
+        for share in &allocation.shares[..4] {
+            let Grant::Brick { mw, .. } = share else {
+                panic!()
+            };
+            total += mw;
+        }
+        assert!(total <= pool);
+        // Booking 5 V must cover the live start without returning the rest of
+        // the allocation to the other ports before the initial PD offer.
+        loads[4].demand.active = Some(Contract::USB_DEFAULT);
+        loads[4].demand = reconnecting(loads[4].demand, held);
+        assert_eq!(loads[4].demand.held_mw(), Contract::USB_DEFAULT.cost_mw());
+        let booked = allocate(pool, 19_400, None, None, loads);
+        assert!(matches!(booked.shares[4], Grant::Brick {mw, ..} if mw == held));
+    }
+
+    #[test]
+    fn an_open_reconnect_preserves_peer_offers() {
+        let mut loads = [PortLoad::default(); 5];
+        let held = Contract::TYPE_C[1].cost_mw();
+        let peer = iasis_pd::offer_budget_mw(19_400, 45);
+        loads[0].demand = reconnecting(PortDemand::default(), held);
+        loads[1].demand = PortDemand {
+            attached: true,
+            advertised_mw: peer,
+            ..Default::default()
+        };
+        let allocation = allocate(held + peer, 19_400, None, None, loads);
+        assert!(matches!(allocation.shares[1], Grant::Brick { mw, .. } if mw == peer));
+        loads[0].demand = reconnecting(
+            PortDemand {
+                attached: true,
+                ..Default::default()
+            },
+            held,
+        );
+        let connected = allocate(held + peer, 19_400, None, None, loads);
+        assert!(matches!(connected.shares[1], Grant::Brick { mw, .. } if mw == (held + peer) / 2));
+    }
+
+    #[test]
+    fn an_open_reconnect_yields_to_a_live_contract_on_a_smaller_supply() {
+        let mut loads = [PortLoad::default(); 5];
+        loads[0].demand = reconnecting(loads[0].demand, 16_740);
+        loads[1].demand = PortDemand {
+            attached: true,
+            active: Some(Contract {
+                millivolts: 20_000,
+                operating_ma: 1000,
+                limit_ma: 1000,
+            }),
+            ..Default::default()
+        };
+        let reduced = allocate(21_160, 19_400, None, None, loads);
+        assert!(matches!(reduced.shares[1], Grant::Brick {mw, ..} if mw >= 20_160));
+        assert_eq!(reduced.shares[0], Grant::Off);
     }
 
     #[test]

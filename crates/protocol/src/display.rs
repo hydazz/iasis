@@ -99,6 +99,8 @@ named! {
     PortAction {
         Enable => "power on",
         Disable => "power off",
+        Reconnect => "reconnect power",
+        Charge(_) => "set charging preference",
         Dfu => "DFU",
         Reboot => "reboot",
         MapDebugUsb => "map Debug USB",

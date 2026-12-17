@@ -92,18 +92,30 @@ fn supports_voltage(mv: u16, input_mv: u16) -> bool {
 
 /// Shared budget that funds the port's largest profile on this input.
 pub fn max_port_cost_mw(input_mv: u16) -> u32 {
+    offer_budget_mw(input_mv, 60)
+}
+
+/// Fixed offers put the highest nominal power on the highest rail. Round down
+/// to its 10 mA steps, then account for the losses between bus and connector.
+pub fn offer_budget_mw(input_mv: u16, watts: u8) -> u32 {
+    let Some(millivolts) = highest_rail(input_mv) else {
+        return 0;
+    };
+    let steps = u32::from(watts) * 100_000 / u32::from(millivolts);
+    let ma = steps.min(300) as u16 * 10;
+    Contract {
+        millivolts,
+        operating_ma: ma,
+        limit_ma: ma,
+    }
+    .cost_mw()
+}
+
+fn highest_rail(input_mv: u16) -> Option<u16> {
     RAILS_MV
         .into_iter()
         .rev()
         .find(|&mv| supports_voltage(mv, input_mv))
-        .map_or(0, |millivolts| {
-            Contract {
-                millivolts,
-                operating_ma: 3000,
-                limit_ma: 3000,
-            }
-            .cost_mw()
-        })
 }
 
 /// The TPS55288 has a 10 mΩ shunt and 50 mA steps. Leave 250 mA of headroom above the
@@ -226,7 +238,7 @@ pub fn fixed_offers(budget_mw: u32, input_mv: u16, unconstrained: bool) -> Offer
         return Offers::default();
     }
     let supported = |mv: u16| supports_voltage(mv, input_mv);
-    let Some(highest) = RAILS_MV.into_iter().rev().find(|&mv| supported(mv)) else {
+    let Some(highest) = highest_rail(input_mv) else {
         return Offers::default();
     };
     let ceiling_mw = u32::from(highest) / 1000 * u32::from(funded_ma(highest, budget_mw));
