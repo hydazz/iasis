@@ -3,10 +3,10 @@ import { defineConfig } from "oxlint";
 export default defineConfig({
   ignorePatterns: [
     "dist/**",
+    ".cloudflare/**",
     ".tanstack/**",
     ".wrangler/**",
     "src/routeTree.gen.ts",
-    "worker-configuration.d.ts",
   ],
   plugins: ["eslint", "typescript", "unicorn", "oxc", "import", "react"],
   categories: { correctness: "error", suspicious: "error" },
