@@ -4079,7 +4079,7 @@ snapshots:
       '@cloudflare/build-output-utils': 1.0.3
       '@cloudflare/config': 1.2.0
       '@cloudflare/runtime-types': 1.0.5(@types/node@26.6.12)
-      miniflare: 5.20261210.0(@types/node@26.6.12)
+      miniflare: 5.20261210.1(@types/node@26.6.12)
     transitivePeerDependencies:
       - '@types/node'
       - bufferutil
