@@ -41,7 +41,7 @@ struct IasisApp: App {
         Window("Activity", id: ActivityView.windowID) {
             ActivityView(browser: browser)
         }
-        .defaultSize(width: 690, height: 440)
+        .defaultSize(width: 1180, height: 570)
         .defaultLaunchBehavior(.suppressed)
 
         Window("Indicator Lights", id: IndicatorLightsView.windowID) {

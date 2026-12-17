@@ -122,5 +122,6 @@ enum RestorePrompt {
 }
 
 extension FocusedValues {
+    @Entry var detailsVisibility: Binding<Bool>?
     @Entry var deviceBrowser: DeviceBrowser?
 }

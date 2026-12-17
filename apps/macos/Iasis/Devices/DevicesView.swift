@@ -151,6 +151,7 @@ struct DevicesView: View {
             Text(prompt.message)
         }
         .focusedSceneValue(\.deviceBrowser, browser)
+        .focusedSceneValue(\.detailsVisibility, $browser.showsDetails)
         .frame(minWidth: 400, minHeight: 260)
     }
 
