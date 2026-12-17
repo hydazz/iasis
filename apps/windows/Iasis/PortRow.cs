@@ -24,6 +24,10 @@ public sealed partial class PortRow(Device device) : INotifyPropertyChanged
 
     public string Name => Device.Name ?? "";
 
+    public string Agreement => Device.Port.Agreement();
+
+    public string Allocated => PowerReadings.Allocated(Device.Port.AllocatedMw);
+
     /// The name reads secondary until the agent identifies a device.
     public Style? NameStyle => Device.Port.Device is null ? Theme.Style("Secondary") : null;
 
@@ -31,15 +35,19 @@ public sealed partial class PortRow(Device device) : INotifyPropertyChanged
 
     public Style NoteStyle => Theme.Style(Device.Note?.Alert == true ? "Critical" : "Secondary");
 
-    public Visibility Usb2Visibility => Visible(Device.Port.Link is UsbLink.Usb or UsbLink.Usb2);
+    private UsbLink? Link => Device.Port.Enabled ? Device.Port.Link : null;
 
-    public Visibility Usb3Visibility => Visible(Device.Port.Link == UsbLink.Usb3);
+    public Visibility Usb2Visibility => Visible(Link is UsbLink.Usb or UsbLink.Usb2);
 
-    public string LinkHelp => Device.Port.Link?.Title(Device.Port.LinkMbps) ?? "";
+    public Visibility Usb3Visibility => Visible(Link == UsbLink.Usb3);
 
-    public Visibility PowerVisibility => Visible(Device.Port.Power is { Agreement: PowerAgreement.Pd, Milliamps: > 0 });
+    public string LinkHelp => Link?.Title(Device.Port.LinkMbps) ?? "";
 
-    public string PowerHelp => Device.Port.Power is { } power ? $"Powered, {power.Reading()}" : "";
+    public Visibility PowerVisibility => Visible(Device.Port.Enabled && Device.Port.Power is { Agreement: PowerAgreement.Pd, Milliamps: > 0 });
+
+    public Visibility PowerOffVisibility => Visible(!Device.Port.Enabled);
+
+    public string PowerHelp => !Device.Port.Enabled ? "Port Off" : Device.Port.Power is { } power ? $"Powered, {power.Reading()}" : "";
 
     public Mark Mark => Device.Mark;
 
@@ -54,7 +62,7 @@ public sealed partial class PortRow(Device device) : INotifyPropertyChanged
     /// Names the list item for screen readers.
     public override string ToString()
     {
-        var label = $"Port {Number}, {Device.Name ?? "not connected"}";
+        var label = $"Port {Number}, {Device.Name ?? (Device.Port.Enabled ? "not connected" : "off")}";
         return Device.Summary is { } status ? $"{label}, {status}" : label;
     }
 
@@ -82,6 +90,8 @@ public sealed partial class HubGroup(string serial) : ObservableCollection<PortR
 
     public string PoolText { get; private set; } = "";
 
+    public string PoolSummary { get; private set; } = "";
+
     public Visibility PoolVisibility => PoolText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
     public string Notice { get; private set; } = "";
@@ -105,6 +115,8 @@ public sealed partial class HubGroup(string serial) : ObservableCollection<PortR
         upstream = hub.Hub.Upstream();
         UpstreamDetail = hub.Hub.UpstreamDetail() ?? "";
         PoolText = hub.Hub.PoolText() ?? "";
+        PoolSummary = hub.Hub.Pool is { } pool
+            ? $"{PowerReadings.Allocated(pool.AllocatedMw)} allocated of {PowerReadings.Allocated(pool.BudgetMw)}" : "";
         Notice = hub.Hub.Message() ?? "";
         UpdateVisibility = hub.Hub.Update?.Required == true ? Visibility.Visible : Visibility.Collapsed;
         CanUpdate = !updating;

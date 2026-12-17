@@ -168,6 +168,26 @@ struct DeviceTests {
         #expect(one.restore == [RestoreSelection(hub: hub, session: 77, targets: [mac])])
     }
 
+    /// One port the hub can't switch blocks the group. Only a fault on its own retries.
+    @Test func powerRequestsChangeOnlyPortsTheHubCanSwitch() throws {
+        var state = try Fixtures.state
+        let hub = "a0000000a5150010"
+        let selected = { (ports: [Int]) in state.devices.filter { ports.contains($0.port.number) } }
+        #expect(selected([2]).powerRequests(on: false) == [.power(hub: hub, port: 2, on: false)])
+        #expect(selected([2]).powerRequests(on: true).isEmpty)
+        #expect(selected([2, 3]).powerRequests(on: false).isEmpty)
+        #expect(selected([5]).powerRequests(on: true) == [.power(hub: hub, port: 5, on: true)])
+
+        state.hubs[0].ports[0].enabled = false
+        #expect(selected([1, 2, 5]).powerRequests(on: true) == [.power(hub: hub, port: 1, on: true)])
+        state.hubs[0].ports[0].switchable = false
+        #expect(selected([1, 2]).powerRequests(on: true).isEmpty)
+
+        let mac = RestoreTarget(port: 2, generation: 2, ecid: "00100000a5150007")
+        #expect(selected([2]).reconnectPower == .reconnect(hubs: [RestoreSelection(hub: hub, session: 77, targets: [mac])]))
+        #expect(selected([2, 4]).reconnectPower == nil)
+    }
+
     @Test func advanceSetupLeavesOutDevicesWithNothingLeftToSetUp() throws {
         var state = try Fixtures.state
         let offered = { (ports: [Int]) in

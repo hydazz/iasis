@@ -19,11 +19,11 @@ public sealed record Device(
     /// During a restart the agent retains the identity while the port is unoccupied.
     public bool IsPresent => Port.Enabled && (Port.Occupied || Port.Device is not null);
 
-    public string? Name => Port.Status switch
+    public string? Name => Port switch
     {
-        PortStatus.Off => "Off",
-        _ when Port.Device is { } device => device,
-        PortStatus.Identifying => "Identifying…",
+        { Enabled: false } => null,
+        { Device: { } device } => device,
+        { Status: PortStatus.Identifying } => "Identifying…",
         _ => Port.Occupied ? "Unknown Device" : null,
     };
 
@@ -59,7 +59,7 @@ public sealed record Device(
 
     public Note? Note => Port.Fault is { } fault ? new Note(fault, Alert: true)
         : Port.Hint is { } hint ? new Note(hint.Title, hint.Detail)
-        : Port.Usb == Agent.Usb.InterfaceUnavailable ? Note.WaitingForDriver : null;
+        : Port.Enabled && Port.Usb == Agent.Usb.InterfaceUnavailable ? Note.WaitingForDriver : null;
 
     private OperationSummary? Operation => Port.Status switch
     {
@@ -96,7 +96,7 @@ public sealed record Device(
 
     public bool HasIdentity => Port.Mode is not null || Port.System is not null || Port.Serial is not null || Ecid is not null;
 
-    public bool AppearsInTrayMenu => IsPresent || Port.Status is PortStatus.Off or PortStatus.Working;
+    public bool AppearsInTrayMenu => IsPresent || Port.Fault is not null || Port.Status is PortStatus.Working;
 
     public string? Summary => Activity ?? Note?.Text;
 
@@ -187,6 +187,24 @@ public static class StateDevices
 
     public static Image? Fetching(this ImageStore store) => store.Images.FirstOrDefault(image => image.Id == store.Fetch?.Id);
 
+    /// Only retry a fault on its own. A group power-on skips enabled ports.
+    public static bool RetriesPower(this IReadOnlyList<Device> devices) =>
+        devices is [{ Port: { Enabled: true, Fault: not null } }];
+
+    public static List<PowerRequest> PowerRequests(this IReadOnlyList<Device> devices, bool on)
+    {
+        var requests = new List<PowerRequest>();
+        foreach (var device in devices.Where(d => d.Port.Enabled != on || (on && devices.RetriesPower())))
+        {
+            if (!device.Port.Switchable)
+            {
+                return [];
+            }
+            requests.Add(new PowerRequest(device.Serial, device.Port.Number, on));
+        }
+        return requests;
+    }
+
     /// Capture the hub session and port generation so replacements can't inherit pending actions.
     public static List<Selection>? Selections(this IEnumerable<Device> devices)
     {
@@ -215,6 +233,7 @@ public sealed class DeviceActions
 {
     public DfuRequest? Dfu { get; }
     public RebootRequest? Restart { get; }
+    public ReconnectRequest? Reconnect { get; }
     public AdvanceSetupRequest? AdvanceSetup { get; }
     public List<Selection>? Revive { get; }
     public List<Selection>? Restore { get; }
@@ -223,13 +242,18 @@ public sealed class DeviceActions
 
     public DeviceActions(IEnumerable<Device> rows)
     {
-        var devices = rows.Where(device => device.IsPresent).ToList();
+        var selected = rows.ToList();
+        var devices = selected.Where(device => device.IsPresent).ToList();
         if (devices.Count == 0 || !devices.All(device => device.Port.Occupied))
         {
             return;
         }
         if (devices.Selections() is { } hubs)
         {
+            if (selected is [var single] && single.Port.Reconnect)
+            {
+                Reconnect = new ReconnectRequest(hubs);
+            }
             if (devices.All(device => device.Port.Restore))
             {
                 Restore = hubs;
@@ -330,6 +354,18 @@ public static class PowerReadings
         var watts = Scaled((long)power.Millivolts * power.Milliamps, 1_000_000);
         return $"{(power.Agreement == PowerAgreement.Pd ? "" : "USB-C ")}{volts} V {current} ({watts} W)";
     }
+
+    public static string Agreement(this Port port)
+    {
+        var agreement = port.Enabled ? port.Power?.Reading() ?? "—" : "Off";
+        if (port.PriorityW is { } priority)
+        {
+            return $"{agreement}\nPriority {priority} W";
+        }
+        return port.LimitW is { } limit ? $"{agreement}\nLimit {limit} W" : agreement;
+    }
+
+    public static string Allocated(uint mw) => $"{mw / 1000m:0.#} W";
 
     public static int WholeWatts(uint milliwatts) => (int)((milliwatts + 500) / 1000);
 

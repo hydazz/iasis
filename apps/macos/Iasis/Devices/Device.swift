@@ -28,11 +28,9 @@ struct Device: Identifiable, Equatable {
     }
 
     var name: String? {
-        switch port.status {
-        case .off: "Off"
-        case .identifying: "Identifying…"
-        default: port.device ?? (port.occupied ? "Unknown Device" : nil)
-        }
+        guard port.enabled else { return nil }
+        if port.status == .identifying { return "Identifying…" }
+        return port.device ?? (port.occupied ? "Unknown Device" : nil)
     }
 
     static func shortName(_ name: String) -> String {
@@ -164,6 +162,25 @@ extension AgentState.JobKind {
 }
 
 extension [Device] {
+    var reconnectPower: AgentRequest? {
+        guard count == 1, let device = first, device.port.occupied, device.port.reconnect, let selections else { return nil }
+        return .reconnect(hubs: selections)
+    }
+
+    var retriesPower: Bool {
+        count == 1 && first?.port.enabled == true && first?.port.fault != nil
+    }
+
+    /// Only retry a fault on its own. A group power-on skips enabled ports.
+    func powerRequests(on: Bool) -> [AgentRequest] {
+        var requests: [AgentRequest] = []
+        for device in self where device.port.enabled != on || (on && retriesPower) {
+            guard device.port.switchable else { return [] }
+            requests.append(.power(hub: device.serial, port: device.port.number, on: on))
+        }
+        return requests
+    }
+
     /// Capture the hub session and port generation so replacements cannot inherit pending actions.
     var selections: [RestoreSelection]? {
         var hubs: [RestoreSelection] = []
@@ -300,6 +317,10 @@ extension AgentState.PortPower {
 private func scaled(_ value: Int, by divisor: Int) -> String {
     (Decimal(value) / Decimal(divisor))
         .formatted(.number.grouping(.never).precision(.fractionLength(0 ... 6)))
+}
+
+func allocatedPower(_ milliwatts: Int) -> String {
+    (Decimal(milliwatts) / 1000).formatted(.number.precision(.fractionLength(0 ... 1))) + " W"
 }
 
 func wholeWatts(_ milliwatts: Int) -> Int {
