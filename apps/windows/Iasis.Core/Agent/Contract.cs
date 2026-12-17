@@ -97,6 +97,10 @@ public sealed class Port
     public bool DebugUsb { get; set; }
     public PortPower? Power { get; set; }
     public uint AllocatedMw { get; set; }
+    public bool Switchable { get; set; }
+    public bool Reconnect { get; set; }
+    public byte? PriorityW { get; set; }
+    public byte? LimitW { get; set; }
     public string? Fault { get; set; }
     public bool Dfu { get; set; }
     public SetupAction? AdvanceSetup { get; set; }
@@ -485,6 +489,7 @@ public sealed class UtcTimestamp : JsonConverter<DateTimeOffset>
 [JsonDerivedType(typeof(RebootRequest), "reboot")]
 [JsonDerivedType(typeof(AdvanceSetupRequest), "advance_setup")]
 [JsonDerivedType(typeof(PowerRequest), "power")]
+[JsonDerivedType(typeof(ReconnectRequest), "reconnect")]
 [JsonDerivedType(typeof(DebugUsbRequest), "debug_usb")]
 [JsonDerivedType(typeof(RenameRequest), "rename")]
 [JsonDerivedType(typeof(BrightnessRequest), "brightness")]
@@ -528,6 +533,8 @@ public sealed record RebootRequest(List<Selection> Hubs) : Request;
 public sealed record AdvanceSetupRequest(List<Selection> Hubs) : Request;
 
 public sealed record PowerRequest(string Hub, int Port, bool On) : Request;
+
+public sealed record ReconnectRequest(List<Selection> Hubs) : Request;
 
 /// Map Apple Debug USB to the primary USB 2 pair when enabled.
 public sealed record DebugUsbRequest(string Hub, int Port, bool On) : Request;

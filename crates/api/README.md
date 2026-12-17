@@ -22,19 +22,19 @@ printf '{"op":"state"}\n' | nc -U /run/iasis/agent.sock
 
 Each reply occupies a single line and contains `"ok"`, an object with an `error` string, or a named result such as `{"state":{…}}`. A `watch` request streams the initial state and each change on the same connection. Open another connection to issue further commands.
 
-| Requests                                              | Use                                                                           |
-| ----------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `state`, `watch`, `diagnostics`                       | Read agent state or query one hub's live USB and firmware diagnostics         |
-| `report`                                              | Read recent events as a [report](../iasis/README.md#save-a-diagnostic-report) |
-| `plan`, `restore`, `revive`, `advance_setup`          | Identify devices, submit work and follow its progress                         |
-| `dfu`, `reboot`, `power`, `debug_usb`                 | Control a device or port                                                      |
-| `rename`, `brightness`, `update`                      | Change hub settings or write firmware                                         |
-| `catalog`, `releases`, `download`, `import`, `remove` | Find, fetch, import or remove an IPSW                                         |
-| `cancel_download`, `retry_download`                   | Cancel a transfer, dismiss its error or retry it                              |
-| `sharing`, `restore_settings`                         | Turn USB internet sharing on or off, or change the restore settings           |
-| `create_supervision`                                  | Generate a supervision identity when the agent has none                       |
-| `check_supervision_access`                            | Check import or export access before asking for the archive password          |
-| `import_supervision`, `export_supervision`            | Replace or export the supervision identity                                    |
+| Requests                                                     | Use                                                                           |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------------- |
+| `state`, `watch`, `diagnostics`                              | Read agent state or query one hub's live USB and firmware diagnostics         |
+| `report`                                                     | Read recent events as a [report](../iasis/README.md#save-a-diagnostic-report) |
+| `plan`, `restore`, `revive`, `advance_setup`                 | Identify devices, submit work and follow its progress                         |
+| `dfu`, `reboot`, `reconnect`, `power`, `charge`, `debug_usb` | Control a device or port                                                      |
+| `rename`, `brightness`, `update`                             | Change hub settings or write firmware                                         |
+| `catalog`, `releases`, `download`, `import`, `remove`        | Find, fetch, import or remove an IPSW                                         |
+| `cancel_download`, `retry_download`                          | Cancel a transfer, dismiss its error or retry it                              |
+| `sharing`, `restore_settings`                                | Turn USB internet sharing on or off, or change the restore settings           |
+| `create_supervision`                                         | Generate a supervision identity when the agent has none                       |
+| `check_supervision_access`                                   | Check import or export access before asking for the archive password          |
+| `import_supervision`, `export_supervision`                   | Replace or export the supervision identity                                    |
 
 Wait for `"ok"` from `check_supervision_access` before prompting. Linux may ask for administrator approval at this point. The agent checks access again on each import or export. Both operations require a nonempty backup password.
 
@@ -95,6 +95,18 @@ Use the ordered `operations` on jobs and ports for presentation. Each operation 
 An enrollment acknowledgement means the device accepted the request. `advance_setup` can offer enrollment before the agent knows whether a configuration is assigned. A refusal includes the error description, domain and code supplied by the device.
 
 A restore estimate is an optional UTC timestamp, also in a `working` status as `finish_at`. For a batch, show the latest estimate only while every active restore or revive has a future estimate.
+
+## Port Power
+
+Use `power` with `hub`, `port` and `on` for a physical port, including an empty one. Check `switchable` before offering this action. For a connected device with `reconnect` set, send `reconnect` with the same `hubs` selections as `reboot`. This cycles the connection and waits for valid VBUS. It can complete before USB enumeration.
+
+The hub's `pool` gives the available and allocated budgets in milliwatts. A port's `allocated_mw` includes conversion losses. Its `power` gives the Type-C allowance or negotiated agreement. Neither is a current measurement.
+
+Send `charge` to change a port's [temporary charging preference](../iasis/README.md#port-power). For `charging`, use `{"priority":30}`, `{"limit":10}` or `"automatic"`. A port reports the active preference as `priority_w` or `limit_w`. Acknowledgement confirms the setting. Read the agreement separately.
+
+```json
+{ "op": "charge", "hub": "80000000a515000f", "port": 2, "charging": { "priority": 30 } }
+```
 
 ## Change the API
 
