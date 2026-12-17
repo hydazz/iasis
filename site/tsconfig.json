@@ -16,5 +16,11 @@
       "@/*": ["./src/*"]
     }
   },
-  "include": ["src", "vite.config.ts", "oxlint.config.ts", "worker-configuration.d.ts"]
+  "include": [
+    "src",
+    "vite.config.ts",
+    "oxlint.config.ts",
+    "cloudflare.config.ts",
+    ".cloudflare/types"
+  ]
 }
