@@ -37,6 +37,7 @@ struct ContractTests {
             .reboot(hubs: selection),
             .advanceSetup(hubs: selection),
             .power(hub: hub, port: 2, on: true),
+            .reconnect(hubs: selection),
             .debugUsb(hub: hub, port: 1, on: true),
             .rename(hub: hub, name: "Bench A"),
             .brightness(hub: hub, percent: 50),

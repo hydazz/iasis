@@ -301,6 +301,21 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    /// Losing the USB mapping is not evidence that a downstream hub has gone.
+    pub(crate) fn can_switch(&self, port: Port) -> bool {
+        let devices = &self.ports[port.index()];
+        // Either USB7206 function can enumerate before the management device.
+        self.unmapped.is_none()
+            && devices.hub().is_none()
+            && !devices.devices.iter().any(|device| {
+                devices.direct(device)
+                    && matches!(
+                        (device.vendor_id, device.product_id),
+                        USB2_HUB | SUPERSPEED_HUB
+                    )
+            })
+    }
+
     pub(crate) fn vacant(management: &Topology) -> Self {
         let mut hub = management.clone();
         hub.port_chain.pop();
@@ -931,6 +946,21 @@ mod tests {
 
         let port = place([&ours[..], &theirs, &attached, &[iasis(&[1, 5, 6])]].concat());
         assert_eq!(port.hub(), Some(0xa0e0_1219_2cdf_db67));
+        let mut snapshot = Snapshot::vacant(&management);
+        assert!(snapshot.can_switch(port.port));
+        snapshot.ports[4] = port.clone();
+        assert!(!snapshot.can_switch(port.port));
+        let mut bootloader = device("00", &[1, 5, 6], Speed::Full);
+        (bootloader.vendor_id, bootloader.product_id) = (0x2e8a, 0x000f);
+        snapshot.ports[4] = place([&ours[..], &theirs, &[bootloader]].concat());
+        assert_eq!(snapshot.ports[4].hub(), None);
+        assert!(!snapshot.can_switch(port.port));
+        for function in &theirs {
+            snapshot.ports[4] = place([&ours[..], std::slice::from_ref(function)].concat());
+            assert!(!snapshot.can_switch(port.port));
+        }
+        snapshot.unmapped = Some("USB inventory unavailable".into());
+        assert!(!snapshot.can_switch(Port::ALL[0]));
         assert_eq!(port.devices.len(), 3);
         assert_eq!(port.target().unwrap().topology, location("00", &[2, 5]));
 

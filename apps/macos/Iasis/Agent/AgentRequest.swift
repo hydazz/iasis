@@ -15,6 +15,7 @@ nonisolated enum AgentRequest: Encodable, Equatable {
     case reboot(hubs: [RestoreSelection])
     case advanceSetup(hubs: [RestoreSelection])
     case power(hub: String, port: Int, on: Bool)
+    case reconnect(hubs: [RestoreSelection])
     case debugUsb(hub: String, port: Int, on: Bool)
     case rename(hub: String, name: String)
     case brightness(hub: String, percent: Int)
@@ -93,6 +94,9 @@ nonisolated enum AgentRequest: Encodable, Equatable {
             try fields.encode(hub, forKey: .hub)
             try fields.encode(port, forKey: .port)
             try fields.encode(on, forKey: .on)
+        case let .reconnect(hubs):
+            try fields.encode("reconnect", forKey: .op)
+            try fields.encode(hubs, forKey: .hubs)
         case let .debugUsb(hub, port, on):
             try fields.encode("debug_usb", forKey: .op)
             try fields.encode(hub, forKey: .hub)

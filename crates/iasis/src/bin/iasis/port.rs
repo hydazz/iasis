@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use iasis::agent::Client;
-use iasis_api::{HubView, PortStatus, PortView, Request, SetupAction, State, Usb};
+use iasis_api::{Charging, HubView, PortStatus, PortView, Request, SetupAction, State, Usb};
 
 use crate::{
     cli::{self, PortCommand},
@@ -42,6 +42,40 @@ pub fn run(client: &mut Client, command: PortCommand) -> Result<()> {
                 format!("Port {}: {}", port.number(), words::switch(state.on())),
             )
         }),
+        PortCommand::Reconnect(act) => {
+            let state = client.state()?;
+            let hub = target::hub(&state, act.hub.hub.as_deref())?;
+            let hubs = vec![target::selection(hub, &act.ports)?];
+            client.request(&Request::Reconnect { hubs })?;
+            for port in act.ports {
+                println!("Port {}: power reconnected", port.number());
+            }
+            Ok(())
+        }
+        PortCommand::Charge {
+            priority,
+            limit,
+            act,
+            ..
+        } => {
+            let (charging, setting) = if let Some(w) = priority {
+                (Charging::Priority(w), format!("priority {w} W"))
+            } else if let Some(w) = limit {
+                (Charging::Limit(w), format!("limit {w} W"))
+            } else {
+                (Charging::Automatic, "automatic".into())
+            };
+            switch(client, &act, |hub, port| {
+                (
+                    Request::Charge {
+                        hub,
+                        port,
+                        charging,
+                    },
+                    format!("Port {}: {setting}", port.number()),
+                )
+            })
+        }
         PortCommand::DebugUsb { state, act } => switch(client, &act, |hub, port| {
             let request = Request::DebugUsb {
                 hub,
@@ -93,6 +127,12 @@ pub fn show(state: &State, hub: &HubView, port: &PortView, screen: &Screen) -> S
         port.power
             .map(|power| format!("{} ({})", words::power(power), words::watts(power))),
     );
+    if let Some(w) = port.priority_w {
+        details.add("Priority", format!("{w} W"));
+    }
+    if let Some(w) = port.limit_w {
+        details.add("Limit", format!("{w} W"));
+    }
     if port.allocated_mw > 0 {
         details.add(
             "Allocated",

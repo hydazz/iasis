@@ -61,6 +61,29 @@ Options given to `restore` or `advance-setup` apply to that operation.
 
 `iasis supervision create` generates an identity when the host has none. `iasis supervision certificate <file>` saves the host's supervision certificate for an enrollment profile. `iasis supervision export <file>` backs up the identity with its private key in a password-protected PKCS #12 file, and `import` replaces it. On Linux, approve the export or import when prompted, or run it with `sudo`. On Windows, use a terminal opened as administrator.
 
+### Port Power
+
+On external power, give a port first claim on spare capacity. This example prioritises port 2, shows its agreement and returns it to automatic allocation.
+
+```sh
+iasis port charge 2 --priority 30
+iasis port show 2
+iasis port charge 2 --auto
+```
+
+Priority is a target. The hub funds starts and protected restore contracts first. It can offer more than the target if power remains. The device chooses what to request.
+
+A limit caps new offers. Set it before plugging in the device, or reconnect power to lower an existing USB-C starting current.
+
+```sh
+iasis port charge 1 --limit 10
+iasis port reconnect 1
+```
+
+`reconnect` cycles power and holds the port's allocation for the next start while the supply allows. Success means power returned. USB may still be absent.
+
+Priority and limit take 5-60 W and replace each other. You can set either on an empty enabled port without reserving power. The setting clears after 10 minutes, 3 seconds after unplugging a device, or when you turn off the port or restart the hub.
+
 ### Scripts
 
 `--json` prints the [agent's own messages](../api/README.md), so scripts and the apps read the same fields. With `--watch`, it prints each new state as one line. Without `--json`, `iasis status --watch` into a pipe prints a timestamped line each time a port or notice changes.

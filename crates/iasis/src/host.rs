@@ -1428,8 +1428,8 @@ impl Link {
         action: PortAction,
     ) -> Result<CommandResult> {
         let hub = self.hub();
-        // Power commands address the physical port. Device commands bind to an attachment.
-        let attachment = !matches!(action, PortAction::Enable | PortAction::Disable);
+        // Enabling an empty port is independent of its preceding attachment.
+        let attachment = action != PortAction::Enable;
         let _turn = self.shared.commands[port.index()]
             .try_lock()
             .map_err(|_| Error::Command(CommandError::Busy))?;
@@ -1447,7 +1447,13 @@ impl Link {
             action,
         };
         hub.port_command(&command)?;
-        let deadline = Instant::now() + Duration::from_secs(3);
+        // Reconnect includes discharge, CC detection and confirmation of valid VBUS.
+        let timeout = if action == PortAction::Reconnect {
+            5
+        } else {
+            3
+        };
+        let deadline = Instant::now() + Duration::from_secs(timeout);
         loop {
             let status = hub.status()?;
             let state = status.ports[port.index()];
@@ -1753,9 +1759,12 @@ mod tests {
                 .held_on(row.generation, row.occupied, observe(&usb, port))
                 .map(|ecid| format!("{ecid:016x}"));
             row.dfu = true;
+            row.switchable = true;
+            row.reconnect = true;
             slot.describe(&mut row);
             assert!(row.operations.last().unwrap().state == iasis_api::OperationState::Complete);
             assert!(!row.dfu && !row.restore && !row.reboot);
+            assert!(!row.switchable && !row.reconnect);
             assert!(restarting(&slot, &row, &status.ports[0]));
         }
         let mut target = device(port, 0x05ac, 0x1281, Some(42));

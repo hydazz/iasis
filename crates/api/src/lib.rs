@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
-pub use iasis_protocol::{AppleMode, Hue, JobKind, Light, Port, Status, StepKind};
+pub use iasis_protocol::{AppleMode, Charging, Hue, JobKind, Light, Port, Status, StepKind};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -50,6 +50,15 @@ pub enum Request {
         hub: String,
         port: Port,
         on: bool,
+    },
+    /// Cycle power on the selected attachments, retaining their funded shares.
+    Reconnect {
+        hubs: Vec<Selection>,
+    },
+    Charge {
+        hub: String,
+        port: Port,
+        charging: Charging,
     },
     /// Map Apple Debug USB to the primary USB 2 pair when enabled.
     DebugUsb {
@@ -538,6 +547,13 @@ pub struct PortView {
     /// doesn't say how `link` is carried.
     pub debug_usb: bool,
     pub power: Option<PortPower>,
+    /// The physical port is available for power commands, even if empty.
+    pub switchable: bool,
+    pub reconnect: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub priority_w: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit_w: Option<u8>,
     pub allocated_mw: u32,
     /// Fault text shared with the hub screen.
     pub fault: Option<String>,
