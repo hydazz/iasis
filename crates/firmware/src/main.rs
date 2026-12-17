@@ -461,7 +461,7 @@ async fn main(_spawner: Spawner) {
             let sources =
                 input_attempt.sources(&next, isolated, inputs, qualified_mw, admission, blocked);
             let input_mv = qualified_mv.unwrap_or(0) as u16;
-            let loads = ports.loads();
+            let loads = ports.loads(input_mv);
             let mut allocation = power::allocate(
                 sources.brick_mw,
                 input_mv,
