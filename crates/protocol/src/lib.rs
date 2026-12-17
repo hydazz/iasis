@@ -255,6 +255,8 @@ pub struct PortStatus {
     pub pd_request: Option<u32>,
     /// Brick capacity committed to this port, including the stage and output path loss.
     pub allocated_mw: u32,
+    /// Temporary preference for new charging offers.
+    pub charging: Charging,
     /// What the sink can draw at 5 V from the external supply while it has no PD contract.
     /// Otherwise 0.
     pub type_c_ma: u16,
@@ -529,6 +531,18 @@ impl PortStatus {
     pub fn restoring(&self) -> bool {
         self.operation
             .is_some_and(|job| job.phase == OperationPhase::Running)
+    }
+
+    pub fn can_switch(&self, now_ms: u64) -> bool {
+        !self.operating()
+            && self.command_result != CommandResult::Pending
+            && self.request.is_none_or(|r| !r.pending(now_ms))
+    }
+
+    pub fn powered_attachment(&self) -> bool {
+        matches!(self.state, PortState::Ready | PortState::Contract)
+            && self.faults.is_none_or(|f| !f.cc)
+            && self.error.is_none()
     }
 
     pub fn latch_fault(&mut self, error: PortError, sample: FaultSample) {
@@ -875,10 +889,22 @@ pub enum I2cFailure {
     Timeout,
 }
 
+/// Nominal watts at the connector. The sink still chooses its contract.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+#[serde(rename_all = "snake_case")]
+pub enum Charging {
+    #[default]
+    Automatic,
+    Priority(u8),
+    Limit(u8),
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum PortAction {
     Enable,
     Disable,
+    Reconnect,
+    Charge(Charging),
     Dfu,
     Reboot,
     /// Carry the target's Apple Debug USB on its primary USB 2 pair.
@@ -895,7 +921,7 @@ impl PortAction {
     /// The Apple debug action ID a target must list to take this command.
     pub fn debug_action(self) -> Option<u16> {
         match self {
-            Self::Enable | Self::Disable => None,
+            Self::Enable | Self::Disable | Self::Reconnect | Self::Charge(_) => None,
             Self::Dfu => Some(0x0106),
             Self::Reboot => Some(0x0105),
             Self::MapDebugUsb | Self::UnmapDebugUsb => Some(DEBUG_USB),
@@ -1072,11 +1098,7 @@ impl Status {
         }
         let mut mask = 0;
         for (i, port) in self.ports.iter().enumerate() {
-            if matches!(port.state, PortState::Ready | PortState::Contract)
-                && port.faults.is_none_or(|f| !f.cc)
-                && port.error.is_none()
-                && !port.restoring()
-            {
+            if port.powered_attachment() && !port.restoring() {
                 mask |= 1 << i;
             }
         }
@@ -1218,6 +1240,7 @@ mod tests {
                 pd_source_pdos: [u32::MAX; 4],
                 pd_request: Some(u32::MAX),
                 allocated_mw: u32::MAX,
+                charging: Charging::Limit(u8::MAX),
                 type_c_ma: u16::MAX,
                 contract_mv: u16::MAX,
                 contract_ma: u16::MAX,
@@ -1254,7 +1277,7 @@ mod tests {
                 }),
                 ecid: Some(u64::MAX),
                 request: Some(Request {
-                    action: PortAction::Reboot,
+                    action: PortAction::Charge(Charging::Priority(u8::MAX)),
                     at_ms: u64::MAX,
                 }),
                 fetch: Some(u8::MAX),

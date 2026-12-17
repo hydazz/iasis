@@ -57,7 +57,9 @@ An empty port reserves no power. A new target starts as soon as the pool can fun
 
 A powered target without a PD contract keeps its Type-C allowance. The hub can raise Rp while VBUS stays on if more power becomes available. A later arrival waits if existing reservations leave too little power to start. The first PD offer must cover the advertised Type-C current. The hub keeps sending offers so a slow PD target can negotiate without a power cycle.
 
-The allocator divides spare power equally among ports that can use it. Several targets dropping voltage together can drive the power input above its limit. The hub waits 200 ms between updates to existing PD offers. Accepting a new or changed contract on any port restarts that wait. Initial offers and replies to target requests don't wait. A port raises its offer only after the extra capacity holds.
+After funding starts and protected contracts, the allocator funds [temporary priorities](../iasis/README.md#port-power) up to their targets, then divides spare power equally among ports that can use it. A limit cannot withdraw a live Type-C allowance. Reconnect opens the switch and releases CC while carrying the funded share into the next start. If input power falls during the break, live contracts take precedence.
+
+The allocator keeps outstanding offers funded during renegotiation. Several targets dropping voltage together can drive the power input above its limit. The hub waits 200 ms between updates to existing PD offers. Accepting a new or changed contract on any port restarts that wait. Initial offers and replies to target requests don't wait. A port raises its offer only after the extra capacity holds.
 
 If a new port still needs power after the connector check, it shows amber unless other targets have already agreed to free enough power for it. In that case it shows normal startup while their limits change.
 
