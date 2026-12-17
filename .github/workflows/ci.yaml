@@ -101,12 +101,13 @@ jobs:
               - site/src/**
               - site/public/**
               - site/migrations/**
+              - site/scripts/migrate.mjs
               - site/package.json
               - site/pnpm-lock.yaml
               - site/pnpm-workspace.yaml
               - site/tsconfig.json
               - site/vite.config.ts
-              - site/wrangler.toml
+              - site/cloudflare.config.ts
               - .github/workflows/site.yaml
 
   site:
