@@ -224,6 +224,7 @@ pub fn set_class(widget: &impl IsA<gtk::Widget>, class: &str, on: bool) {
 pub const SHARING_ICON: &str = "network-wired-symbolic";
 pub const LINK_ICON: &str = "tools.iasis-usb-symbolic";
 pub const POWER_ICON: &str = "tools.iasis-zap-symbolic";
+pub const POWER_OFF_ICON: &str = "tools.iasis-zap-off-symbolic";
 pub const PLUG_ICON: &str = "tools.iasis-plug-symbolic";
 pub const WARNING_ICON: &str = "dialog-warning-symbolic";
 pub const INFO_ICON: &str = "dialog-information-symbolic";
@@ -311,8 +312,12 @@ impl PortRow {
         let name = device.name();
         self.name.set_label(name.unwrap_or_default());
         self.name.set_tooltip_text(name);
-        if port.status == iasis_api::PortStatus::Empty {
-            let label = format!("Port {}, not connected", port.number.number());
+        if !port.enabled || port.status == iasis_api::PortStatus::Empty {
+            let state = if port.enabled { "not connected" } else { "off" };
+            let mut label = format!("Port {}, {state}", port.number.number());
+            if let Some(fault) = &port.fault {
+                label.push_str(&format!(", {fault}"));
+            }
             self.row
                 .update_property(&[gtk::accessible::Property::Label(&label)]);
         } else {
@@ -330,7 +335,7 @@ impl PortRow {
             }
         }
 
-        match &device.sharing {
+        match device.sharing.as_ref().filter(|_| port.enabled) {
             Some(sharing) if sharing.problem.is_some() => {
                 self.sharing.set_icon_name(Some(WARNING_ICON));
                 self.sharing.set_css_classes(&["warning"]);
@@ -347,24 +352,28 @@ impl PortRow {
                 self.sharing.set_tooltip_text(None);
             }
         }
-        self.link.set_icon_name(port.link.map(|_| LINK_ICON));
+        let link = port.link.filter(|_| port.enabled);
+        self.link.set_icon_name(link.map(|_| LINK_ICON));
         self.link.set_tooltip_text(
-            port.link
-                .map(|link| model::link_title(link, port.link_mbps))
+            link.map(|link| model::link_title(link, port.link_mbps))
                 .as_deref(),
         );
-        self.link
-            .set_css_classes(if port.link == Some(UsbLink::Usb3) {
-                &["accent"]
-            } else {
-                &["dimmed"]
-            });
-        let power = port
-            .power
-            .filter(|power| power.agreement == PowerAgreement::Pd && power.milliamps > 0);
-        self.power.set_icon_name(power.map(|_| POWER_ICON));
-        self.power
-            .set_tooltip_text(power.map(|power| model::power_reading(&power)).as_deref());
+        self.link.set_css_classes(if link == Some(UsbLink::Usb3) {
+            &["accent"]
+        } else {
+            &["dimmed"]
+        });
+        if !port.enabled {
+            self.power.set_icon_name(Some(POWER_OFF_ICON));
+            self.power.set_tooltip_text(Some("Port Off"));
+        } else {
+            let power = port
+                .power
+                .filter(|power| power.agreement == PowerAgreement::Pd && power.milliamps > 0);
+            self.power.set_icon_name(power.map(|_| POWER_ICON));
+            self.power
+                .set_tooltip_text(power.map(|power| model::power_reading(&power)).as_deref());
+        }
         let mark = device.mark();
         let summary = device.summary().filter(|_| mark != Mark::None);
         self.mark.show(mark.into(), summary.as_deref());
@@ -372,79 +381,138 @@ impl PortRow {
     }
 }
 
-/// A hub's section header: its title, then its host link, power pool and, while it's on,
-/// internet sharing.
-pub fn hub_header(hub: &HubView, sharing: Option<&Sharing>) -> gtk::Box {
-    let header = gtk::Box::builder()
-        .spacing(12)
-        .margin_top(12)
-        .margin_bottom(4)
-        .margin_start(12)
-        .margin_end(12)
-        .css_classes(["hub-header"])
-        .build();
-    let title = gtk::Label::builder()
-        .label(&hub.title)
-        .xalign(0.0)
-        .hexpand(true)
-        .ellipsize(gtk::pango::EllipsizeMode::End)
-        .css_classes(["heading"])
-        .tooltip_text(format!("IasisOS {}, serial {}", hub.firmware, hub.serial))
-        .build();
-    header.append(&title);
-    let caption = |icon: &str, text: Option<&str>, tooltip: &str| {
-        let item = gtk::Box::builder()
-            .spacing(4)
-            .css_classes(["caption", "dimmed", "numeric"])
-            .tooltip_text(tooltip)
+pub struct HubHeader {
+    pub widget: gtk::Box,
+    pool: gtk::Label,
+    rows: Vec<(gtk::Label, gtk::Label)>,
+}
+
+impl HubHeader {
+    pub fn new(hub: &HubView, sharing: Option<&Sharing>) -> Self {
+        let header = gtk::Box::builder()
+            .spacing(12)
+            .margin_top(12)
+            .margin_bottom(4)
+            .margin_start(12)
+            .margin_end(12)
+            .css_classes(["hub-header"])
             .build();
-        item.append(&gtk::Image::from_icon_name(icon));
-        if let Some(text) = text {
-            item.append(&gtk::Label::new(Some(text)));
-        }
-        header.append(&item);
-        item
-    };
-    if let Some(sharing) = sharing {
-        match &sharing.problem {
-            Some(problem) => {
-                let item = caption(WARNING_ICON, None, problem);
-                item.remove_css_class("dimmed");
-                item.add_css_class("warning");
-            }
-            None => {
-                caption(SHARING_ICON, None, "Sharing internet over USB");
-            }
-        }
-    }
-    if let Some(speed) = hub.upstream_mbps {
-        let link = if speed >= 5000 {
-            UsbLink::Usb3
-        } else {
-            UsbLink::Usb2
+        let title = gtk::Label::builder()
+            .label(&hub.title)
+            .xalign(0.0)
+            .hexpand(true)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .css_classes(["heading"])
+            .tooltip_text(format!("IasisOS {}, serial {}", hub.firmware, hub.serial))
+            .build();
+        header.append(&title);
+        let caption = |icon: &str, tooltip: &str| {
+            let item = gtk::Box::builder()
+                .spacing(4)
+                .css_classes(["caption", "dimmed", "numeric"])
+                .tooltip_text(tooltip)
+                .build();
+            item.append(&gtk::Image::from_icon_name(icon));
+
+            item
         };
-        let item = caption(
-            LINK_ICON,
-            None,
-            &format!("Connected at {}", model::link_title(link, Some(speed))),
-        );
-        if link == UsbLink::Usb3 {
-            item.remove_css_class("dimmed");
-            item.add_css_class("accent");
+        if let Some(sharing) = sharing {
+            match &sharing.problem {
+                Some(problem) => {
+                    let item = caption(WARNING_ICON, problem);
+                    header.append(&item);
+                    item.remove_css_class("dimmed");
+                    item.add_css_class("warning");
+                }
+                None => {
+                    header.append(&caption(SHARING_ICON, "Sharing internet over USB"));
+                }
+            }
+        }
+        if let Some(speed) = hub.upstream_mbps {
+            let link = if speed >= 5000 {
+                UsbLink::Usb3
+            } else {
+                UsbLink::Usb2
+            };
+            let item = caption(
+                LINK_ICON,
+                &format!("Connected at {}", model::link_title(link, Some(speed))),
+            );
+            header.append(&item);
+            if link == UsbLink::Usb3 {
+                item.remove_css_class("dimmed");
+                item.add_css_class("accent");
+            }
+        }
+        let pool = gtk::Label::new(None);
+        let mut rows = Vec::new();
+        if hub.pool.is_some() {
+            let label = caption(PLUG_ICON, "Show power allocation by port");
+            label.append(&pool);
+            let grid = gtk::Grid::builder()
+                .column_spacing(18)
+                .row_spacing(8)
+                .margin_top(8)
+                .margin_bottom(8)
+                .margin_start(8)
+                .margin_end(8)
+                .build();
+            let cell = |column, row, text: Option<&str>| {
+                let label = gtk::Label::new(text);
+                label.set_xalign(if column == 2 { 1.0 } else { 0.0 });
+                label.add_css_class(if row == 0 { "dimmed" } else { "numeric" });
+                grid.attach(&label, column, row, 1, 1);
+                label
+            };
+            cell(0, 0, Some("Port"));
+            cell(1, 0, Some("Agreement"));
+            cell(2, 0, Some("Allocated"));
+            for port in &hub.ports {
+                let row = i32::from(port.number.number());
+                cell(0, row, Some(&row.to_string()));
+                rows.push((cell(1, row, None), cell(2, row, None)));
+            }
+            let button = gtk::MenuButton::builder()
+                .child(&label)
+                .css_classes(["flat"])
+                .popover(&gtk::Popover::builder().child(&grid).build())
+                .build();
+            button.update_property(&[gtk::accessible::Property::Label("Power allocation")]);
+            header.append(&button);
+        }
+        Self {
+            widget: header,
+            pool,
+            rows,
         }
     }
-    if let Some(pool) = hub.pool {
-        caption(
-            PLUG_ICON,
-            Some(&format!(
-                "{} / {} W",
-                model::whole_watts(pool.allocated_mw),
-                model::whole_watts(pool.budget_mw)
-            )),
-            "Power reserved for all ports",
-        );
+
+    pub fn update(&self, hub: &HubView) {
+        let Some(pool) = hub.pool else { return };
+        self.pool.set_label(&format!(
+            "{} / {} W",
+            model::whole_watts(pool.allocated_mw),
+            model::whole_watts(pool.budget_mw)
+        ));
+        for (port, (reading, allocated)) in hub.ports.iter().zip(&self.rows) {
+            let mut agreement = if port.enabled {
+                port.power
+                    .as_ref()
+                    .map(model::power_reading)
+                    .unwrap_or_else(|| "—".into())
+            } else {
+                "Off".into()
+            };
+            if let Some(w) = port.priority_w {
+                agreement.push_str(&format!("\nPriority {w} W"));
+            } else if let Some(w) = port.limit_w {
+                agreement.push_str(&format!("\nLimit {w} W"));
+            }
+            reading.set_label(&agreement);
+            allocated.set_label(&format!("{:.1} W", f64::from(port.allocated_mw) / 1000.0));
+        }
     }
-    header
 }
 
 /// A message row under a hub's header, which can't be selected.

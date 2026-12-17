@@ -19,6 +19,11 @@ public sealed partial class DeviceInspector : UserControl
     };
     private readonly TextBlock emptyTitle = Make.Text("No Selection", "Secondary");
     private readonly TextBlock emptyTime = Make.Text("", "Secondary");
+    public Button TurnOn { get; } = new()
+    {
+        HorizontalAlignment = HorizontalAlignment.Center,
+        Margin = new Thickness(0, 6, 0, 0),
+    };
 
     private readonly Grid header = new() { ColumnSpacing = 10, Margin = new Thickness(0, 4, 0, 4) };
     private readonly KindIcon kind = new() { Glyph = Glyphs.Unknown, Size = 28 };
@@ -55,6 +60,7 @@ public sealed partial class DeviceInspector : UserControl
     public DeviceInspector()
     {
         empty.Children.Add(emptyTitle);
+        empty.Children.Add(TurnOn);
         empty.Children.Add(emptyTime);
         emptyTitle.HorizontalAlignment = HorizontalAlignment.Center;
         emptyTime.HorizontalAlignment = HorizontalAlignment.Center;
@@ -134,7 +140,14 @@ public sealed partial class DeviceInspector : UserControl
 
     public void Show(IReadOnlyList<Device> selected, AppleDevicesNotice? notice)
     {
-        var device = selected is [var single] && single.Port.Status is not PortStatus.Empty ? single : null;
+        var off = selected is [{ Port: { Enabled: false, Fault: null } }];
+        var device = !off && selected is [var single] && single.Port.Status is not PortStatus.Empty ? single : null;
+        Make.Collapse(emptyTitle, off);
+        Make.Collapse(TurnOn, !off);
+        if (off)
+        {
+            TurnOn.Content = $"Turn On Port {selected[0].Port.Number}";
+        }
         Make.Collapse(scroller, device is null);
         Make.Collapse(empty, device is not null);
         if (device is null)

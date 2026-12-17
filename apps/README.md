@@ -38,6 +38,14 @@ If **Restore…** is unavailable after an interruption, use the buttons on the [
 
 After a confirmed erase, the hub stops charging the Mac as it shuts down. Leave the cable unplugged for at least a second before connecting another device. Reconnecting power or restarting the hub can start the Mac.
 
+## Port Power
+
+A slashed bolt means the port is off. Select it and choose **Turn On Port** in **Details**. To switch one or more ports, use **Actions** or right-click the selection. You can switch empty ports too. Select a single faulted port to **Retry Power**. A port you turn off stays off until you turn it on or restart the hub.
+
+**Reconnect Power** briefly removes power from one connected device and starts the connection again. This can interrupt USB or wake a Mac. Wait for active jobs to finish.
+
+Choose the hub's wattage to see each port's agreement and allocation. The agreement shows the voltage and current available to the device. The allocation includes the hub's conversion losses and can cover a larger offer. Neither measures consumption. The [CLI](../crates/iasis/README.md#port-power) can temporarily prioritise or limit an offer.
+
 ## Images
 
 Iasis downloads signed IPSWs from Apple as needed and verifies their SHA-256. To stage a batch in **Settings > Images**, choose **Add Image > Download…** or import an IPSW with **From File…**.

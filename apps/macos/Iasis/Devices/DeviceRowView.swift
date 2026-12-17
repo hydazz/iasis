@@ -44,19 +44,19 @@ private struct ConnectionMarks: View {
     var body: some View {
         HStack(spacing: 4) {
             MarkPlace {
-                if let problem = device.sharing?.problem {
+                if device.port.enabled, let problem = device.sharing?.problem {
                     Image(systemName: "exclamationmark.triangle")
                         .foregroundStyle(.orange)
                         .help(problem)
                         .accessibilityLabel("USB internet sharing. \(problem)")
-                } else if device.sharesInternet {
+                } else if device.port.enabled, device.sharesInternet {
                     Image(systemName: DeviceSymbol.lan)
                         .help("Sharing internet over USB")
                         .accessibilityLabel("Sharing internet over USB")
                 }
             }
             MarkPlace {
-                if let link = device.port.link {
+                if device.port.enabled, let link = device.port.link {
                     let title = link.title(mbps: device.port.linkMbps)
                     Image(systemName: "cable.connector")
                         .symbolRenderingMode(.palette)
@@ -66,7 +66,11 @@ private struct ConnectionMarks: View {
                 }
             }
             MarkPlace {
-                if let power = device.port.power, power.agreement == .pd, power.milliamps > 0 {
+                if !device.port.enabled {
+                    Image(systemName: "bolt.slash")
+                        .help("Port Off")
+                        .accessibilityLabel("Off")
+                } else if let power = device.port.power, power.agreement == .pd, power.milliamps > 0 {
                     Image(systemName: "bolt.fill")
                         .help(power.reading)
                         .accessibilityLabel("Powered, \(power.reading)")

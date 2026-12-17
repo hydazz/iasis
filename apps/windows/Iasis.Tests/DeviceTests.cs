@@ -177,6 +177,28 @@ public class DeviceTests
         Assert.Null(Actions(Chosen()).Dfu);
     }
 
+    /// One port the hub can't switch blocks the group. Only a fault on its own retries.
+    [Fact]
+    public void PowerRequestsChangeOnlyPortsTheHubCanSwitch()
+    {
+        var state = Fixtures.State;
+        var hub = state.Hubs[0];
+        var rows = state.Devices();
+        Assert.Equal([new PowerRequest(hub.Serial, 2, false)], rows[1..2].PowerRequests(false));
+        Assert.Empty(rows[1..2].PowerRequests(true));
+        Assert.Empty(rows[1..3].PowerRequests(false));
+        Assert.Equal([new PowerRequest(hub.Serial, 5, true)], rows[4..5].PowerRequests(true));
+
+        hub.Ports[0].Enabled = false;
+        rows = state.Devices();
+        Assert.Equal([new PowerRequest(hub.Serial, 1, true)], new[] { rows[0], rows[1], rows[4] }.PowerRequests(true));
+        hub.Ports[0].Switchable = false;
+        Assert.Empty(state.Devices()[..2].PowerRequests(true));
+
+        Assert.Equal(2, Assert.Single(Assert.Single(Actions(rows[1..2]).Reconnect!.Hubs).Targets).Port);
+        Assert.Null(Actions(new[] { rows[1], rows[3] }).Reconnect);
+    }
+
     [Fact]
     public void AdvanceSetupLeavesOutDevicesWithNothingLeftToSetUp()
     {

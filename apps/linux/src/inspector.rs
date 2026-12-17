@@ -252,6 +252,8 @@ struct Status {
 pub struct Inspector {
     pub widget: gtk::Stack,
     summary: gtk::Label,
+    turn_on: gtk::Button,
+    off_icon: gtk::Image,
     remaining: gtk::Label,
     /// When each selected restore in progress should finish, if known.
     finishes: RefCell<Vec<Option<DateTime<Utc>>>>,
@@ -291,7 +293,19 @@ impl Inspector {
         let remaining = gtk::Label::builder()
             .css_classes(["dimmed", "numeric"])
             .build();
+        let turn_on = gtk::Button::builder()
+            .action_name("win.power-on")
+            .halign(gtk::Align::Center)
+            .margin_top(6)
+            .build();
+        let off_icon = gtk::Image::builder()
+            .icon_name(crate::row::POWER_OFF_ICON)
+            .pixel_size(28)
+            .css_classes(["dimmed"])
+            .build();
+        empty.append(&off_icon);
         empty.append(&summary);
+        empty.append(&turn_on);
         empty.append(&remaining);
 
         let page = gtk::Box::builder()
@@ -364,6 +378,8 @@ impl Inspector {
         Self {
             widget,
             summary,
+            turn_on,
+            off_icon,
             remaining,
             finishes: RefCell::default(),
             header,
@@ -387,8 +403,16 @@ impl Inspector {
     }
 
     pub fn show(&self, selected: &[Device]) {
+        let off =
+            matches!(selected, [device] if !device.port.enabled && device.port.fault.is_none());
+        self.turn_on.set_visible(off);
+        self.off_icon.set_visible(off);
+        self.summary.set_visible(!off);
         match selected {
             [] => self.summary.set_label("No Selection"),
+            [device] if off => self
+                .turn_on
+                .set_label(&format!("Turn On Port {}", device.port.number.number())),
             [device] if device.port.status == PortStatus::Empty => {
                 self.summary.set_label("No Device Connected");
             }

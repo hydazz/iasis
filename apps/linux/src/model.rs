@@ -50,7 +50,7 @@ impl Device {
 
     pub fn name(&self) -> Option<&str> {
         if !self.port.enabled {
-            Some("Off")
+            None
         } else if self.port.status == PortStatus::Identifying {
             Some("Identifying…")
         } else {
@@ -174,7 +174,9 @@ impl Device {
     }
 
     pub fn appears_in_status_menu(&self) -> bool {
-        self.is_present() || !self.port.enabled
+        self.is_present()
+            || self.port.fault.is_some()
+            || matches!(self.port.status, PortStatus::Working { .. })
     }
 }
 
@@ -361,12 +363,36 @@ impl Download {
     }
 }
 
+/// Only retry a fault on its own. A group power-on skips enabled ports.
+pub fn retries_power(rows: &[Device]) -> bool {
+    matches!(rows, [device] if device.port.enabled && device.port.fault.is_some())
+}
+
+pub fn power_requests(rows: &[Device], on: bool) -> Vec<Request> {
+    let mut requests = Vec::new();
+    for device in rows
+        .iter()
+        .filter(|d| d.port.enabled != on || (on && retries_power(rows)))
+    {
+        if !device.port.switchable {
+            return Vec::new();
+        }
+        requests.push(Request::Power {
+            hub: device.hub.clone(),
+            port: device.port.number,
+            on,
+        });
+    }
+    requests
+}
+
 /// What a selection allows.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DeviceActions {
     pub job: Option<u64>,
     pub dfu: Option<Request>,
     pub restart: Option<Request>,
+    pub reconnect: Option<Request>,
     pub advance_setup: Option<Request>,
     pub revive: Option<Vec<Selection>>,
     pub restore: Option<Vec<Selection>>,
@@ -383,6 +409,9 @@ impl DeviceActions {
             return actions;
         }
         if let Some(hubs) = selections(&devices) {
+            if rows.len() == 1 && rows[0].port.reconnect {
+                actions.reconnect = Some(Request::Reconnect { hubs: hubs.clone() });
+            }
             if devices.iter().all(|device| device.port.restore) {
                 actions.restore = Some(hubs.clone());
                 actions.revive = Some(hubs.clone());
@@ -827,6 +856,42 @@ mod tests {
 
     fn at(seconds: i64) -> DateTime<Utc> {
         DateTime::from_timestamp(seconds, 0).unwrap()
+    }
+
+    /// One port the hub can't switch blocks the group. Only a fault on its own retries.
+    #[test]
+    fn power_requests_change_only_ports_the_hub_can_switch() {
+        let mut state = fixtures::state();
+        let hub = state.hubs[0].serial.clone();
+        let command = |index: usize, on| Request::Power {
+            hub: hub.clone(),
+            port: Port::ALL[index],
+            on,
+        };
+        let list = devices(&state);
+        assert_eq!(power_requests(&list[1..2], false), [command(1, false)]);
+        assert!(power_requests(&list[1..2], true).is_empty());
+        assert!(power_requests(&list[1..3], false).is_empty());
+        assert_eq!(power_requests(&list[4..5], true), [command(4, true)]);
+
+        state.hubs[0].ports[0].enabled = false;
+        let list = devices(&state);
+        let group = [list[0].clone(), list[1].clone(), list[4].clone()];
+        assert_eq!(power_requests(&group, true), [command(0, true)]);
+        state.hubs[0].ports[0].switchable = false;
+        assert!(power_requests(&devices(&state)[..2], true).is_empty());
+
+        assert_eq!(
+            actions(&list[1..2]).reconnect,
+            Some(Request::Reconnect {
+                hubs: selections(&[&list[1]]).unwrap()
+            })
+        );
+        assert!(
+            actions(&[list[1].clone(), list[3].clone()])
+                .reconnect
+                .is_none()
+        );
     }
 
     #[test]
