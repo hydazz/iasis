@@ -592,6 +592,7 @@ pub fn state_title(step: &OperationStep) -> String {
     };
     match step.state {
         StepState::Pending => format!("{kind} Pending"),
+        StepState::Active if step.restarting() => "Restarting".into(),
         StepState::Active => kind_active_title(step.kind).into(),
         StepState::Complete => kind_completed_title(step.kind).into(),
         StepState::OnDevice => "Incomplete".into(),
@@ -603,7 +604,9 @@ pub fn state_title(step: &OperationStep) -> String {
 }
 
 pub fn is_active_restore(step: &OperationStep) -> bool {
-    step.state == StepState::Active && matches!(step.kind, StepKind::Restore | StepKind::Revive)
+    step.state == StepState::Active
+        && step.installed_at.is_none()
+        && matches!(step.kind, StepKind::Restore | StepKind::Revive)
 }
 
 pub fn active_restore_progress(step: &OperationStep) -> Option<&Progress> {

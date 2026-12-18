@@ -210,6 +210,7 @@ public sealed class OperationStep
 {
     public StepKind Kind { get; set; }
     public StepState State { get; set; }
+    public DateTimeOffset? InstalledAt { get; set; }
     public EraseVerdict? Erase { get; set; }
     public SystemVersion? System { get; set; }
     public SetupLanguage? Language { get; set; }

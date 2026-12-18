@@ -1013,6 +1013,7 @@
           {
             "kind": "restore",
             "state": "complete",
+            "installed_at": "2027-01-15T05:30:00Z",
             "erase": {
               "status": "confirmed",
               "evidence": "The device reported its erase checkpoint"
@@ -1232,6 +1233,7 @@
           {
             "kind": "restore",
             "state": "complete",
+            "installed_at": "2027-01-15T05:30:00Z",
             "erase": {
               "status": "confirmed",
               "evidence": "The device reported its erase checkpoint"
@@ -1331,6 +1333,7 @@
           {
             "kind": "restore",
             "state": "complete",
+            "installed_at": "2027-01-15T05:30:00Z",
             "erase": {
               "status": "unconfirmed"
             }
@@ -1456,6 +1459,7 @@
           {
             "kind": "restore",
             "state": "complete",
+            "installed_at": "2027-01-15T05:30:00Z",
             "erase": {
               "status": "confirmed",
               "evidence": "The device reported its erase checkpoint"

@@ -13,7 +13,7 @@ struct OperationStepRow: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(step.state == .notStarted ? "\(step.kind.title) Didn't Start" : step.kind.title)
+                    Text(title)
                         .foregroundStyle(step.state == .pending || step.state == .skipped ? .secondary : .primary)
                         .layoutPriority(1)
                     if let detail = step.detail {
@@ -42,6 +42,12 @@ struct OperationStepRow: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityValue(step.state.title)
+    }
+
+    private var title: String {
+        if step.restarting { return "Restarting" }
+        if step.state == .notStarted { return "\(step.kind.title) Didn't Start" }
+        return step.kind.title
     }
 
     @ViewBuilder private var mark: some View {

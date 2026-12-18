@@ -50,8 +50,12 @@ extension AgentState.OperationStep {
         isActiveRestore ? progress : nil
     }
 
+    var restarting: Bool {
+        state == .active && installedAt != nil
+    }
+
     var isActiveRestore: Bool {
-        state == .active && prompt == nil && (kind == .restore || kind == .revive)
+        state == .active && installedAt == nil && prompt == nil && (kind == .restore || kind == .revive)
     }
 }
 

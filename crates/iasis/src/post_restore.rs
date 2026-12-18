@@ -229,6 +229,12 @@ impl Plist {
         self.flag(c"SetupDone") || self.flag(c"SetupFinishedAllSteps")
     }
 
+    fn prepared_launch(&self) -> bool {
+        unsafe {
+            !sys::plist_dict_get_item(self.0, c"lastPrepareLaunchSentinel".as_ptr()).is_null()
+        }
+    }
+
     fn string(&self) -> Option<String> {
         let string = unsafe { sys::plist_get_string_ptr(self.0, ptr::null_mut()) };
         if string.is_null() {
@@ -469,19 +475,66 @@ pub(crate) fn supports(product_type: &str) -> bool {
     matches!(crate::images::system(product_type), Some("iOS" | "iPadOS"))
 }
 
+// Lockdown is available minutes before Hello. Writing the region that early can cause
+// "iPad Partially Set Up". Only use the launch marker on a fresh restore, before writes.
+fn wait_for_startup(session: &Session, connected: impl Fn() -> Result<bool>) -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(300);
+    loop {
+        let ready = session.buddy()?.prepared_launch();
+        ensure!(connected()?, "The selected device or port changed.");
+        if ready {
+            return Ok(());
+        }
+        ensure!(
+            Instant::now() < deadline,
+            "Setup Assistant didn't report startup."
+        );
+        thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// Restoring without Advance Setup never authorises a new pairing.
+pub(crate) fn observe_startup(target: impl Fn() -> Result<Option<String>>) -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        if let Some(udid) = target()?
+            && let Some(result) = restorekit::recovery::with_existing_session(&udid, |paired| {
+                wait_for_startup(&Session(paired), || Ok(target()?.as_ref() == Some(&udid)))
+            })
+        {
+            return result;
+        }
+        ensure!(
+            Instant::now() < deadline,
+            "Couldn't confirm startup over USB."
+        );
+        thread::sleep(Duration::from_secs(1));
+    }
+}
+
 pub(crate) fn advance(
     target: impl Fn() -> Result<Option<u64>>,
     supervision: &crate::supervision::Supervision,
     run: &crate::job::Run,
     done: impl Fn(StepKind),
 ) -> Result<()> {
-    run.start();
+    let installed = run.snapshot().installed();
+    if !installed {
+        run.start();
+    }
     with_session(
-        target,
+        &target,
         supervision,
-        run.snapshot().installed(),
+        installed,
         |prompt| run.prompt(prompt),
-        |session| advance_session(session, run, &done),
+        |session| {
+            if installed {
+                wait_for_startup(session, || Ok(target()? == run.ecid()))?;
+                run.complete();
+                run.start();
+            }
+            advance_session(session, run, &done)
+        },
     )
 }
 

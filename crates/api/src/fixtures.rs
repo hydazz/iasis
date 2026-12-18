@@ -17,6 +17,7 @@ fn step(kind: StepKind, state: StepState) -> OperationStep {
     OperationStep {
         kind,
         state,
+        installed_at: None,
         erase: None,
         language: (kind == StepKind::SetRegion).then(|| SetupLanguage {
             language: "en-AU".into(),
@@ -522,6 +523,7 @@ fn jobs() -> Vec<JobRecord> {
         ..step(StepKind::RequestEnrollment, StepState::Failed)
     };
     let installed = || OperationStep {
+        installed_at: Some(at(1_799_991_000)),
         erase: Some(EraseVerdict::Confirmed {
             evidence: "The device reported its erase checkpoint".into(),
         }),

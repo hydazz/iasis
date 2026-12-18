@@ -314,7 +314,6 @@ fn apple(ecid: Option<u64>, live: Option<&Device>, debug: DebugActions) -> bool 
 pub(crate) struct Context {
     pub identifying_ms: u64,
     pub uptime_ms: u64,
-    pub busy: bool,
     pub restarting: bool,
     pub job: Option<JobKind>,
     /// The hub reports [`api::Shortage::NoPower`], so the hub, not the port, waits for power.
@@ -335,7 +334,7 @@ pub(crate) fn status(row: &PortView, port: &PortStatus, context: &Context) -> ap
     if row.awaiting.is_some() {
         return S::WaitingForImage;
     }
-    let working = context.busy || context.job.is_some();
+    let working = matches!(row.status, S::Working { .. } | S::Restarting) || context.job.is_some();
     if !working && let Some(request) = port.request {
         return match request.action {
             PortAction::Reboot => S::Restarting,
@@ -354,7 +353,7 @@ pub(crate) fn status(row: &PortView, port: &PortStatus, context: &Context) -> ap
     }
     if working && !matches!(row.status, S::Finished { .. }) {
         return match row.status {
-            S::Working { .. } => row.status,
+            S::Working { .. } | S::Restarting => row.status,
             _ => S::Working {
                 kind: context.job.unwrap_or(JobKind::Restore),
                 percent: None,
@@ -447,10 +446,14 @@ pub(crate) fn describe_run(row: &mut PortView, run: &OperationRun) {
             .steps
             .iter()
             .find(|s| matches!(s.state, StepState::Active | StepState::Pending));
-        row.status = api::PortStatus::Working {
-            kind: step.map_or_else(|| job_kind(run), |s| s.kind.operation()),
-            percent: step.and_then(|s| s.progress.as_ref().map(|p| p.percent)),
-            finish_at: step.and_then(|s| s.estimated_completion_at),
+        row.status = if step.is_some_and(|s| s.restarting() && s.prompt.is_none()) {
+            api::PortStatus::Restarting
+        } else {
+            api::PortStatus::Working {
+                kind: step.map_or_else(|| job_kind(run), |s| s.kind.operation()),
+                percent: step.and_then(|s| s.progress.as_ref().map(|p| p.percent)),
+                finish_at: step.and_then(|s| s.estimated_completion_at),
+            }
         };
     }
 }
@@ -931,7 +934,6 @@ pub(crate) mod tests {
         Context {
             identifying_ms,
             uptime_ms: 0,
-            busy: false,
             restarting: false,
             job: None,
             unpowered: false,
@@ -1086,6 +1088,7 @@ pub(crate) mod tests {
         let step = |kind, state| OperationStep {
             kind,
             state,
+            installed_at: None,
             erase: None,
             system: None,
             language: None,
@@ -1131,14 +1134,7 @@ pub(crate) mod tests {
         run.steps[1].state = StepState::Active;
         describe_run(&mut row, &run);
         assert_eq!(
-            super::status(
-                &row,
-                port,
-                &Context {
-                    busy: true,
-                    ..quiet
-                }
-            ),
+            super::status(&row, port, &quiet),
             S::Working {
                 kind: JobKind::AdvanceSetup,
                 percent: None,

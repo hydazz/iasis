@@ -282,7 +282,7 @@ public sealed partial class StepRow : Grid
     private readonly TextBlock erase = Make.Text("", "CaptionSecondary", wrap: true);
     private readonly TextBlock error = new() { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Style = Theme.Style("CaptionTextBlockStyle") };
     private OperationStep step = new();
-    private (StepState, bool)? shownMark;
+    private (StepState, bool, bool)? shownMark;
 
     public StepRow()
     {
@@ -307,7 +307,8 @@ public sealed partial class StepRow : Grid
     public void Show(OperationStep step)
     {
         this.step = step;
-        title.Text = step.State == StepState.NotStarted ? step.StateTitle() : step.Kind.Title();
+        title.Text = step.State == StepState.NotStarted || step is { State: StepState.Active, InstalledAt: not null }
+            ? step.StateTitle() : step.Kind.Title();
         title.Style = step.State is StepState.Pending or StepState.Skipped ? Theme.Style("Secondary") : null;
         var stepDetail = step.Detail();
         detail.Text = stepDetail ?? "";
@@ -335,7 +336,7 @@ public sealed partial class StepRow : Grid
 
     private void ShowMark()
     {
-        var key = (step.State, step.Prompt is not null);
+        var key = (step.State, step.Prompt is not null, step.IsActiveRestore());
         if (shownMark == key)
         {
             return;

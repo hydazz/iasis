@@ -846,6 +846,9 @@ pub struct OperationRun {
 pub struct OperationStep {
     pub kind: StepKind,
     pub state: StepState,
+    /// When installation succeeded, if the restore continues through first boot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub installed_at: Option<DateTime<Utc>>,
     /// The device's erase checkpoint, independent of the installation result.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub erase: Option<EraseVerdict>,
@@ -917,9 +920,19 @@ impl std::fmt::Display for StepState {
     }
 }
 
+impl OperationStep {
+    pub fn restarting(&self) -> bool {
+        self.state == StepState::Active && self.installed_at.is_some()
+    }
+}
+
 impl std::fmt::Display for OperationStep {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}: {}", self.kind, self.state)?;
+        if self.restarting() {
+            write!(f, "{}: restarting", self.kind)?;
+        } else {
+            write!(f, "{}: {}", self.kind, self.state)?;
+        }
         if let Some(os) = &self.system {
             write!(f, " · {} {} ({})", os.os, os.version, os.build)?;
         }
@@ -987,6 +1000,7 @@ impl OperationSummary {
                 (S::Intervention, waiting.into())
             }
             StepState::Pending => (S::Running, "Preparing…".into()),
+            StepState::Active if step.restarting() => (S::Running, "Restarting".into()),
             StepState::Active => {
                 detail = step
                     .progress
@@ -1003,6 +1017,9 @@ impl OperationSummary {
             StepState::OnDevice => (S::Intervention, "Incomplete".into()),
             StepState::Failed => (S::Failed, "Failed".into()),
             StepState::NotStarted => (S::Failed, "Didn't start".into()),
+            StepState::Unconfirmed if step.installed_at.is_some() => {
+                (S::Unconfirmed, "Check device".into())
+            }
             StepState::Unconfirmed => (S::Unconfirmed, "Unconfirmed".into()),
             StepState::Skipped | StepState::Complete => unreachable!(),
         };
@@ -1062,6 +1079,7 @@ impl OperationRun {
     pub fn active_restore(&self) -> Option<&OperationStep> {
         self.steps.iter().find(|step| {
             step.state == StepState::Active
+                && step.installed_at.is_none()
                 && matches!(step.kind, StepKind::Restore | StepKind::Revive)
         })
     }
@@ -1073,9 +1091,10 @@ impl OperationRun {
     }
 
     pub fn installed(&self) -> bool {
-        self.steps
-            .first()
-            .is_some_and(|step| step.kind == StepKind::Restore && step.state == StepState::Complete)
+        self.steps.first().is_some_and(|step| {
+            step.kind == StepKind::Restore
+                && (step.state == StepState::Complete || step.installed_at.is_some())
+        })
     }
 
     pub fn erase_unconfirmed(&self) -> bool {

@@ -60,6 +60,7 @@ public static class OperationRuns
     public static string StateTitle(this OperationStep step) => step.State switch
     {
         StepState.Pending => $"{step.Kind.Title()} Pending",
+        StepState.Active when step.InstalledAt is not null => "Restarting",
         StepState.Active => step.Kind.ActiveTitle(),
         StepState.Complete => step.Kind.CompletedTitle(),
         StepState.OnDevice => "Incomplete",
@@ -72,7 +73,7 @@ public static class OperationRuns
     public static Progress? ActiveRestoreProgress(this OperationStep step) => step.IsActiveRestore() ? step.Progress : null;
 
     public static bool IsActiveRestore(this OperationStep step) =>
-        step.State == StepState.Active && step.Kind is StepKind.Restore or StepKind.Revive;
+        step.State == StepState.Active && step.InstalledAt is null && step.Kind is StepKind.Restore or StepKind.Revive;
 
     public static string Title(this StepKind kind) => kind switch
     {

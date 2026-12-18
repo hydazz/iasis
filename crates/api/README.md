@@ -88,6 +88,8 @@ In a `diagnostics` reply, a port's `assessment` can be null. Read the USB descri
 
 A job can include more than one operation. For example, Restore and Advance Setup report their results independently. The restore step records installation and the media-key erase verdict separately. An explicit erase failure skips automatic setup. An unconfirmed erase stays unconfirmed even when setup succeeds.
 
+On iPhone and iPad, `installed_at` records successful installation while the restore step stays `active` through first boot. Show `restarting` without a percentage or estimate. If startup can't be confirmed, the step ends `unconfirmed` with `installed_at` intact and automatic setup is skipped.
+
 Use the ordered `operations` on jobs and ports for presentation. Each operation has a `kind`, a `state`, a short `status` and optional `detail`. On a working port, an `intervention` waits for input and resumes automatically. On a finished port the operation has stopped. Setup that was already complete counts as successful. Setup skipped because installation failed is absent. The job's `run` keeps the individual steps, prompts and diagnostic details for history.
 
 An enrollment acknowledgement means the device accepted the request. `advance_setup` can offer enrollment before the agent knows whether a configuration is assigned. A refusal includes the error description, domain and code supplied by the device.
