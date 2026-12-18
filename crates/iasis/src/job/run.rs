@@ -62,6 +62,7 @@ fn step(kind: StepKind) -> OperationStep {
     OperationStep {
         kind,
         state: StepState::Pending,
+        installed_at: None,
         erase: None,
         system: None,
         language: None,
@@ -254,6 +255,9 @@ impl Run {
             return;
         };
         let message = match next.kind {
+            StepKind::Restore if next.restarting() => {
+                "Installation complete. The agent stopped during restart. Check the device."
+            }
             StepKind::Restore => {
                 "The Iasis agent stopped during the restore. Check the device before restoring it again."
             }
@@ -274,6 +278,7 @@ impl Run {
         let run = &self.state.lock().unwrap().run;
         let step = run.steps.first()?;
         if matches!(step.kind, StepKind::Restore | StepKind::Revive)
+            && step.installed_at.is_none()
             && matches!(step.state, StepState::Pending | StepState::Active)
         {
             run.device_ecid()
@@ -310,10 +315,11 @@ impl Run {
         let mut save = state.ecid != before.ecid
             || state.steps[0].system != before.steps[0].system
             || state.steps[0].erase != before.steps[0].erase;
-        let states = before.steps.iter().map(|step| step.state);
-        let states = states.chain(std::iter::repeat(StepState::Pending));
-        for (step, before) in state.steps.iter().zip(states) {
-            if step.state != before {
+        for (index, step) in state.steps.iter().enumerate() {
+            let previous = before.steps.get(index);
+            if step.state != previous.map_or(StepState::Pending, |s| s.state)
+                || step.installed_at != previous.and_then(|s| s.installed_at)
+            {
                 save = true;
                 let level = match step.state {
                     StepState::Failed
@@ -386,8 +392,20 @@ impl Run {
     pub fn installed(&self) {
         self.update(|run| {
             let install = &mut run.steps[0];
-            install.state = StepState::Complete;
             install.estimated_completion_at = None;
+            if install.kind == StepKind::Restore
+                && install
+                    .system
+                    .as_ref()
+                    .is_some_and(|s| matches!(s.os.as_str(), "iOS" | "iPadOS"))
+                && !matches!(install.erase, Some(EraseVerdict::Failed { .. }))
+            {
+                install.state = StepState::Active;
+                install.installed_at = Some(Utc::now());
+                install.progress = None;
+                return;
+            }
+            install.state = StepState::Complete;
             install.progress = Some(Progress {
                 percent: 100,
                 name: "Complete".into(),
@@ -478,7 +496,19 @@ impl Run {
     }
 
     pub fn fail(&self, error: &anyhow::Error) {
-        let state = if self.snapshot().steps[0].state == StepState::Pending {
+        let run = self.snapshot();
+        if run.steps[0].restarting() {
+            log::warn!("{}: {error:#}", hub_port(self.hub, self.port));
+            self.stop(
+                StepState::Unconfirmed,
+                format!(
+                    "Installation complete. Check the device. {}",
+                    crate::post_restore::message(error)
+                ),
+            );
+            return;
+        }
+        let state = if run.steps[0].state == StepState::Pending {
             StepState::NotStarted
         } else {
             crate::post_restore::error_state(error)
@@ -581,6 +611,108 @@ mod tests {
             );
             assert!(
                 run.snapshot().steps[1..]
+                    .iter()
+                    .all(|s| s.state == StepState::Skipped)
+            );
+        }
+    }
+
+    #[test]
+    fn first_boot_is_part_of_restore_even_without_automatic_setup() {
+        let target = Target {
+            port: Port::ALL[0],
+            generation: 1,
+            ecid: Some(42),
+        };
+        let make = |operation, os: &str| {
+            let run = Run::restore(1, target, operation, None, Default::default());
+            run.image(
+                SystemVersion {
+                    os: os.into(),
+                    version: "27.3".into(),
+                    build: "24C69".into(),
+                },
+                None,
+            );
+            run.progress(
+                &Progress {
+                    percent: 98,
+                    name: "Installing".into(),
+                },
+                Some(Utc::now()),
+            );
+            run.installed();
+            run
+        };
+        for os in ["iOS", "iPadOS"] {
+            let run = make(Operation::Restore, os);
+            let (boot, finished) = run.record();
+            assert!(finished.is_none() && boot.installed() && !boot.finished());
+            assert!(boot.active_restore().is_none() && run.restoring_ecid().is_none());
+            assert!(
+                boot.steps[0].progress.is_none() && boot.steps[0].estimated_completion_at.is_none()
+            );
+            assert_eq!(boot.operations()[0].status, "Restarting");
+            run.complete();
+            assert!(run.finished_at().is_some());
+            assert_eq!(
+                run.snapshot().operations()[0].state,
+                iasis_api::OperationState::Complete
+            );
+        }
+        assert!(!make(Operation::Restore, "macOS").busy());
+        assert!(!make(Operation::Revive, "iPadOS").busy());
+    }
+
+    #[test]
+    fn interrupted_first_boot_preserves_the_installation_and_skips_setup() {
+        let dir = tempfile::tempdir().unwrap();
+        let job = dir.path().join("job");
+        let models = Arc::new(Models::open(dir.path().join("models")));
+        let setup = SetupOptions {
+            region: SetupLanguage {
+                language: "en".into(),
+                locale: "en_AU".into(),
+            },
+            enroll: false,
+        };
+        let run = Run::restore(
+            1,
+            Target {
+                port: Port::ALL[0],
+                generation: 1,
+                ecid: Some(42),
+            },
+            Operation::Restore,
+            Some(&setup),
+            Default::default(),
+        );
+        run.assign(1, job.clone(), models.clone()).unwrap();
+        run.image(
+            SystemVersion {
+                os: "iOS".into(),
+                version: "27.3".into(),
+                build: "24C69".into(),
+            },
+            Some(&setup),
+        );
+        run.start();
+        let erase = EraseVerdict::Confirmed {
+            evidence: "confirmed".into(),
+        };
+        run.erase(&erase);
+        run.installed();
+        let reopened = Run::reopen(1, &job, models).unwrap();
+        assert_eq!(reopened.snapshot(), run.snapshot());
+        reopened.interrupt();
+        run.fail(&anyhow::anyhow!("The selected device or port changed."));
+        for result in [reopened.snapshot(), run.snapshot()] {
+            assert!(result.installed() && result.finished());
+            assert_eq!(result.steps[0].erase, Some(erase.clone()));
+            assert_eq!(result.steps[0].state, StepState::Unconfirmed);
+            assert_eq!(result.operations()[0].status, "Check device");
+            assert!(
+                result.steps[1..]
                     .iter()
                     .all(|s| s.state == StepState::Skipped)
             );

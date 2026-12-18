@@ -1335,7 +1335,6 @@ impl Link {
                     .uptime_ms
                     .saturating_sub(view.observer.identify_from_ms[index]),
                 uptime_ms: status.uptime_ms,
-                busy: matches!(row.status, iasis_api::PortStatus::Working { .. }),
                 restarting: slot.restarting() && held.is_some(),
                 job: hub_job,
                 unpowered,
@@ -1698,7 +1697,6 @@ mod tests {
         let context = crate::view::Context {
             identifying_ms: crate::view::IDENTIFYING_MS,
             uptime_ms: 0,
-            busy: slot.busy(),
             restarting: slot.restarting(),
             job: None,
             unpowered: false,
@@ -1897,6 +1895,14 @@ mod tests {
             assert!(run.busy() && run.snapshot().active_restore().is_none());
         }
         run.prompt(None);
+        run.image(
+            iasis_api::SystemVersion {
+                os: "iPadOS".into(),
+                version: "27.3".into(),
+                build: "24C69".into(),
+            },
+            Some(&setup),
+        );
         run.progress(
             &iasis_api::Progress {
                 percent: 99,
@@ -1936,6 +1942,24 @@ mod tests {
         port.ecid = target.ecid;
         port.observed = Some(seen);
         assert!(slots[0].observe(target.port, &port, &usb, now));
+        assert!(!slots[0].restarting());
+        assert_eq!(feedback(&slots).phase, Phase::Restarting);
+        assert!(slots[0].require_idle(target.port).is_err());
+        let mut status = Status::default();
+        status.ports[0] = port;
+        status.ports[0].operation = Some(feedback(&slots));
+        assert!(!status.ports[0].restoring());
+        #[cfg(unix)]
+        assert!(crate::sharing::apple::target(&status, &usb, target.port).is_some());
+        let mut row = crate::view::hub(1, &crate::view::tests::info(), &status)
+            .ports
+            .remove(0);
+        slots[0].describe(&mut row);
+        assert!(restarting(&slots[0], &row, &port));
+        assert!(!row.restore && row.advance_setup.is_none() && !row.reboot && !row.dfu);
+        run.complete();
+        slots[0].describe(&mut row);
+        assert!(!restarting(&slots[0], &row, &port));
         assert_eq!(feedback(&slots).phase, Phase::Setup(StepKind::CheckSetup));
         run.start();
         run.checked_setup(&[StepKind::SetRegion]);
@@ -2206,7 +2230,6 @@ mod tests {
             let settled = crate::view::Context {
                 identifying_ms: crate::view::IDENTIFYING_MS,
                 uptime_ms: 0,
-                busy: false,
                 restarting: false,
                 job: None,
                 unpowered: false,

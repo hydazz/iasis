@@ -417,6 +417,7 @@ nonisolated struct AgentState: Codable, Equatable {
     struct OperationStep: Codable, Equatable {
         var kind: StepKind
         var state: StepState
+        var installedAt: Date?
         var system: SystemVersion?
         var language: SetupLanguage?
         var progress: Progress?

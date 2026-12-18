@@ -148,11 +148,13 @@ pub fn step_row(step: &OperationStep) -> (gtk::Box, Option<ProgressDetail>) {
     let column = column();
     row.append(&column);
     let line = gtk::Box::builder().spacing(6).build();
-    let title = gtk::Label::new(Some(if step.state == StepState::NotStarted {
-        &status
-    } else {
-        model::kind_title(step.kind)
-    }));
+    let title = gtk::Label::new(Some(
+        if step.state == StepState::NotStarted || step.restarting() {
+            &status
+        } else {
+            model::kind_title(step.kind)
+        },
+    ));
     set_class(
         &title,
         "dimmed",

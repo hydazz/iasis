@@ -58,6 +58,10 @@ Set the language and region in **Settings > Restore**. Enable **Request Enrollme
 
 Choose **Advance Setup** from the selection's context menu, or enable **Advance Setup After Erase** to run it after each restore. Iasis applies any outstanding language and region choices, activates the device and requests enrollment if enabled.
 
+After installation, each iPhone or iPad stays on **Restarting** until Setup Assistant starts. This can take several minutes. USB internet sharing can resume during this step. With automatic setup off, Iasis only checks startup over an existing trusted connection.
+
+If Iasis can't confirm startup, check the device for Hello. You can run **Advance Setup** once it appears. If you see **iPad Partially Set Up**, choose **Continue with Partial Set-Up** to keep the current setup.
+
 If prompted, unlock the device and tap **Trust**. Other devices can continue with setup.
 
 **Restore** and **Advance Setup** have separate results. If setup stops after a successful restore, finish on the device or run **Advance Setup** again. You don't need to repeat the restore. Some setup screens may remain even after the requested work completes.

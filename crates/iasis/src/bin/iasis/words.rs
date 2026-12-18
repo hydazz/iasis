@@ -126,6 +126,7 @@ pub fn step(step: &OperationStep, now: DateTime<Utc>) -> Vec<String> {
     let mut parts = vec![match step.state {
         StepState::Pending => "Pending".into(),
         StepState::NotStarted => "Didn't start".into(),
+        StepState::Active if step.restarting() => "Restarting".into(),
         StepState::Active => match &step.progress {
             Some(progress) if !progress.name.is_empty() => {
                 let mut caption = format!("{} {}%", progress.name, progress.percent);
