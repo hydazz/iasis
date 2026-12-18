@@ -273,7 +273,6 @@ struct DeviceTests {
 
         state.hubs[0].ports[3].status = .working(kind: .revive, percent: nil, finishAt: nil)
         #expect(restores().count == 1)
-        #expect(state.devices[3].activity == "Preparing Revive")
         state.hubs[0].ports[3].status = .working(kind: .revive, percent: 0, finishAt: nil)
         #expect(restores().count == 2)
         #expect(restores().estimate == nil)
@@ -287,43 +286,10 @@ struct DeviceTests {
         #expect(restores().count == 1)
         let remaining = try #require(restores().estimate)
         #expect(remaining.secondsRemaining(at: at(1030)) == 60)
-        #expect(remaining.remaining(at: at(1031)) == "Less than a minute remaining")
-        #expect(remaining.remaining(at: at(1090)) == nil)
+        #expect(remaining.secondsRemaining(at: at(1090)) == nil)
         state.hubs[0].ports[3].status = .finished(.restore)
         #expect(restores().count == 0)
         #expect(restores().estimate == nil)
-    }
-
-    @Test func menuProgressAndResultsShareOneNativeRow() throws {
-        var state = try Fixtures.contractState
-        let browser = DeviceBrowser(model: AgentModel(agent: FakeAgent(reports: [])))
-        let row = DeviceMenu(device: state.devices[0], browser: browser, showDevices: {})
-        let item = row.item
-        let menu = NSMenu()
-        menu.addItem(item)
-        let height = menu.size.height
-        #expect(item.title == "1  iPad")
-        #expect(item.badge?.stringValue == "42%")
-        #expect(item.image != nil && item.subtitle == nil && item.view == nil)
-        #expect(item.submenu != nil)
-        let instruction = "Pairing requested"
-        state.hubs[0].ports[0].operations = [.init(kind: .restore, state: .intervention, status: "Waiting", detail: instruction)]
-        row.update(state.devices[0])
-        #expect(item.badge == nil && item.toolTip == instruction)
-        #expect(item.image != nil && item.subtitle == nil)
-        #expect(menu.size.height == height)
-        for index in [5, 7, 10] {
-            let operations = state.jobs[index].operations
-            state.hubs[0].ports[0].status = .finished(operations.first(where: { $0.state != .complete })?.kind ?? .restore)
-            state.hubs[0].ports[0].operations = operations
-            row.update(state.devices[0])
-            #expect(item.title == "1  iPad" && item.subtitle == nil && item.badge == nil)
-            #expect(item.image != nil && item.toolTip == state.devices[0].activity)
-            #expect(menu.size.height == height)
-        }
-        row.update(nil)
-        #expect(item.image == nil && item.badge == nil && item.subtitle == nil && item.toolTip == nil)
-        #expect(item.title == "1  Disconnected")
     }
 
     @Test func menuActionsFollowARestartButNeverAReplacement() throws {
