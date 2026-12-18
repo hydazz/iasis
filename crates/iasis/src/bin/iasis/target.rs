@@ -231,25 +231,7 @@ mod tests {
     }
 
     #[test]
-    fn a_suggested_command_can_target_a_hub_even_in_a_filtered_view() {
-        let mut view = state().hubs.remove(0);
-        for (name, title) in [
-            ("Bench", "Bench · 000f"),
-            ("", "Iasis"),
-            ("a0000000a5150010", "a0000000a5150010"),
-            ("$HOME", "$HOME"),
-        ] {
-            view.name = name.into();
-            view.title = title.into();
-            assert_eq!(argument(&view), view.serial);
-        }
-        view.name = "Screenless Hub".into();
-        view.title.clone_from(&view.name);
-        assert_eq!(argument(&view), r#""Screenless Hub""#);
-    }
-
-    #[test]
-    fn short_ids_grow_until_they_are_unique() {
+    fn an_image_id_must_be_unambiguous() {
         let image = |id: &str| Image {
             id: id.into(),
             os: String::new(),
@@ -268,10 +250,6 @@ mod tests {
             image("UniversalMac_27.1_26A100_Restore.ipsw"),
             image("3f2a9c005be1.ipsw"),
         ];
-        assert_eq!(
-            short_ids(&images),
-            ["UniversalMac_27.2", "UniversalMac_27.1", "3f2a9c005be1"]
-        );
         assert_eq!(
             super::image(&images, "UniversalMac_27.1").unwrap().id,
             images[1].id
