@@ -220,6 +220,7 @@ mod worker {
             let _ = io::copy(&mut io::stdin(), &mut io::sink());
             std::process::exit(2);
         });
+        let mut signing = Signing::default();
         let mut report = |event: Event| match event {
             Event::RestoreStep {
                 step,
@@ -248,13 +249,16 @@ mod worker {
                 };
                 send(&Record::Obliteration(erase));
             }
-            Event::LogLine { level, line } => log::log!(relayed(level, &line), "{line}"),
+            Event::LogLine { level, line } => {
+                signing.observe(&line);
+                log::log!(relayed(level, &line), "{line}");
+            }
             _ => {}
         };
         let result = restore_attempt(ipsw, ecid, Some(&cache), mode, after, false, &mut report);
         let record = match result {
             Ok(_) => Record::Finished,
-            Err(error) => failed(error),
+            Err(error) => failed(error, signing),
         };
         send(&record);
         match record {
@@ -296,12 +300,61 @@ mod worker {
         "Unable to restore device",
     ];
 
+    // The lines distinguishing a failed nonce read from a failed request are below
+    // warning level, so they don't reach RestoreKit's error tail.
+    #[derive(Default)]
+    pub(super) enum Signing {
+        #[default]
+        Unknown,
+        MissingNonce,
+        RequestFailed,
+    }
+
+    impl Signing {
+        pub(super) fn observe(&mut self, line: &str) {
+            match line {
+                "Unable to get nonce from device" => *self = Self::MissingNonce,
+                "ERROR: Unable to send TSS request" => *self = Self::RequestFailed,
+                "Received SHSH blobs" => *self = Self::Unknown,
+                _ => {}
+            }
+        }
+
+        fn advice(&self, tail: &str) -> Option<&'static str> {
+            let preceding = tail.strip_suffix("Unable to get SHSH blobs for this device")?;
+            match self {
+                // A first nonce read can fail harmlessly on older firmware.
+                Self::MissingNonce
+                    if preceding.ends_with("Unable to add img4 tags to TSS request\n") =>
+                {
+                    Some(
+                        "Couldn't read the device over USB before signing. Wait for the same device to return in DFU or recovery, then try again.",
+                    )
+                }
+                // A refusal and a network failure look identical without libtatsu debug output.
+                Self::RequestFailed => Some(
+                    "Couldn't get a signature from Apple. Check the internet connection and use a signed image for this device.",
+                ),
+                _ => None,
+            }
+        }
+    }
+
     /// Name a failure the device reported, else the error's last useful line.
-    pub(super) fn failed(error: restorekit::Error) -> Record {
+    pub(super) fn failed(error: restorekit::Error, signing: Signing) -> Record {
         let tail = error.to_string();
         let summary = match &error {
             restorekit::Error::DeviceReportedFailure { status, .. } => {
                 format!("The device reported {status}")
+            }
+            restorekit::Error::RestoreFailed { log_tail, .. }
+                if let Some(advice) = signing.advice(log_tail) =>
+            {
+                return Record::Failed {
+                    summary: advice.into(),
+                    tail,
+                    retryable: false,
+                };
             }
             // Keep the last useful device or library error with the failed result.
             _ => tail
@@ -353,11 +406,12 @@ mod tests {
     #[test]
     fn a_failed_restore_names_what_the_device_reported() {
         use restorekit::{DeviceStatus, Error};
+        let failed = |error| worker::failed(error, worker::Signing::default());
         let Record::Failed {
             summary,
             tail,
             retryable: false,
-        } = worker::failed(Error::DeviceReportedFailure {
+        } = failed(Error::DeviceReportedFailure {
             status: DeviceStatus(6),
             log_tail: "Could not read data (-256). Aborting.".into(),
         })
@@ -366,7 +420,7 @@ mod tests {
         };
         assert!(summary.contains("Disk Failure"), "{summary}");
         assert!(tail.ends_with("Aborting."));
-        let Record::Failed { summary, .. } = worker::failed(Error::RestoreFailed {
+        let Record::Failed { summary, .. } = failed(Error::RestoreFailed {
             status: -1,
             log_tail: "Unable to send iBEC\nUnable to place device into recovery mode".into(),
         }) else {
@@ -377,7 +431,7 @@ mod tests {
             summary,
             tail,
             retryable: true,
-        } = worker::failed(Error::RestoreFailed {
+        } = failed(Error::RestoreFailed {
             status: -11,
             log_tail: "Could not read data (-256). Aborting.\nUnable to restore device".into(),
         })
@@ -386,6 +440,51 @@ mod tests {
         };
         assert_eq!(summary, "Could not read data (-256). Aborting.");
         assert!(tail.ends_with("Unable to restore device"));
+    }
+
+    #[test]
+    fn a_lost_device_before_signing_and_a_failed_request_need_different_recovery() {
+        const NONCE: &str = "Unable to get nonce from device";
+        const REQUEST: &str = "ERROR: Unable to send TSS request";
+        const SHSH: &str = "Unable to get SHSH blobs for this device";
+        let lost = format!(
+            "Device is in an invalid state\nDevice is in an invalid state\n\
+             Unable to add img4 tags to TSS request\n{SHSH}"
+        );
+        let replay = |lines: &[&str], log_tail: &str| {
+            let mut signing = worker::Signing::default();
+            for line in lines {
+                signing.observe(line);
+            }
+            let error = restorekit::Error::RestoreFailed {
+                status: -1,
+                log_tail: log_tail.into(),
+            };
+            let Record::Failed {
+                summary,
+                tail,
+                retryable: false,
+            } = worker::failed(error, signing)
+            else {
+                panic!("signing failure must stop the job");
+            };
+            assert!(tail.ends_with(log_tail));
+            summary
+        };
+        let usb = replay(
+            &["Getting ApNonce failed", NONCE, "Getting SepNonce failed"],
+            &lost,
+        );
+        assert!(usb.contains("USB") && usb.contains("same device"), "{usb}");
+        let request = replay(&[REQUEST], SHSH);
+        assert!(
+            request.contains("signed image") && request.contains("internet"),
+            "{request}"
+        );
+        assert_eq!(replay(&[NONCE, REQUEST], SHSH), request);
+        assert_eq!(replay(&[NONCE, "Received SHSH blobs"], &lost), SHSH);
+        assert_eq!(replay(&[NONCE], SHSH), SHSH);
+        assert_eq!(replay(&[], &lost), SHSH);
     }
 
     #[test]
