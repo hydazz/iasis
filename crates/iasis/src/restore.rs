@@ -416,8 +416,8 @@ impl RestoreEngine {
             .prefix(&format!("{ecid:016x}-"))
             .tempdir_in(&scratch)
             .context("preparing temporary storage for the restore")?;
-        let worker = Worker::reserve(ecid, &timing, &self.active)?;
         let operation = timing.operation;
+        let worker = Worker::reserve(ecid, timing, &self.active)?;
         let mut command =
             crate::native::worker_command(&self.program, operation, after, ecid, ipsw.path());
         command.current_dir(directory.path());
@@ -433,8 +433,8 @@ impl RestoreEngine {
             .name(format!("restore-{ecid:x}"))
             .spawn(move || {
                 let _awake = crate::awake::hold(&format!("{operation:?} of {ecid:016x}"));
-                let (state, message) = run_worker(command, &running, &changes, timing)
-                    .unwrap_or_else(|error| {
+                let (state, message) =
+                    run_worker(command, &running, &changes).unwrap_or_else(|error| {
                         let state = if running.status.lock().unwrap().pid.is_some() {
                             RestoreState::Unconfirmed
                         } else {
@@ -481,16 +481,17 @@ pub struct Worker {
 }
 
 impl Worker {
-    fn reserve(ecid: u64, timing: &Timing, active: &Active) -> Result<Self> {
+    fn reserve(ecid: u64, timing: Timing, active: &Active) -> Result<Self> {
+        let operation = timing.operation;
         {
             let mut active = active.lock().unwrap();
             let std::collections::hash_map::Entry::Vacant(slot) = active.entry(ecid) else {
                 bail!("ECID {ecid:016x} already has an active restore");
             };
-            slot.insert(Some(timing.clone()));
+            slot.insert(Some(timing));
         }
         let status = Arc::new(Mutex::new(RestoreStatus {
-            operation: timing.operation,
+            operation,
             ecid,
             state: RestoreState::Starting,
             erase: None,
@@ -533,12 +534,11 @@ fn run_worker(
     mut command: Command,
     worker: &Worker,
     changes: &Arc<Watch>,
-    timing: Timing,
 ) -> Result<(RestoreState, String)> {
     use process_wrap::std::*;
 
     // The multiplexer serves this restore until its worker exits.
-    let _mux = crate::native::mux::lease(&mut command).context("reaching the USB multiplexer")?;
+    let mux = crate::native::mux::lease(&mut command).context("reaching the USB multiplexer")?;
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -550,18 +550,24 @@ fn run_worker(
     command.wrap(JobObject);
     command.wrap(KillOnDrop);
     let mut child = command.spawn().context("Couldn't start the worker")?;
-    let estimate = Estimate::new(timing, worker.active.clone());
     let status = &worker.status;
-    {
+    let (ecid, timing) = {
         let mut status = status.lock().unwrap();
+        let mut active = worker.active.lock().unwrap();
+        let timing = active
+            .get_mut(&status.ecid)
+            .and_then(Option::as_mut)
+            .expect("reserved until transfers finish");
+        timing.apple_devices = mux.uses_apple_devices();
         status.pid = Some(child.id());
         status.state = RestoreState::Running;
-    }
+        (status.ecid, timing.clone())
+    };
+    let estimate = Estimate::new(timing, worker.active.clone());
     changes.changed();
     let _stdin = child.stdin().take();
     let stdout = child.stdout().take().context("opening restore progress")?;
     let stderr = child.stderr().take().context("opening the restore log")?;
-    let ecid = status.lock().unwrap().ecid;
     thread::spawn(move || log_lines(stderr, ecid));
     let (ended, records) = mpsc::channel();
     let terminal = Arc::new(Mutex::new(None));
@@ -1102,20 +1108,20 @@ printf '%s\n' '{FINISHED}'
         let timing = Timing::new(Operation::Restore, true, 0x8103, Some(&usb));
         let active = Active::default();
         let start = |id| {
-            let worker = Worker::reserve(id, &timing, &active).unwrap();
+            let worker = Worker::reserve(id, timing.clone(), &active).unwrap();
             worker.status.lock().unwrap().state = RestoreState::Running;
             worker
         };
         let minutes =
             |w: &Worker| (w.status().estimated_completion_at.unwrap() - w.started).num_minutes();
         let first = start(1);
-        assert_eq!(minutes(&first), 13);
+        let solo = minutes(&first);
         let _others = [2, 3, 4, 5].map(start);
-        assert_eq!(minutes(&first), 45);
+        assert_eq!(minutes(&first), solo + 4 * 8);
         active.lock().unwrap().remove(&2);
-        assert_eq!(minutes(&first), 37);
+        assert_eq!(minutes(&first), solo + 3 * 8);
         let retry = start(2);
-        assert_eq!(minutes(&retry), 45);
+        assert_eq!(minutes(&retry), solo + 4 * 8);
         let records =
             br#"{"record":"device_operation","code":25,"name":"modifying persistent boot-args"}
 {"record":"step","step":7,"name":"uploading image","progress":0.01}"#;
@@ -1126,7 +1132,7 @@ printf '%s\n' '{FINISHED}'
             &Mutex::new(None),
             Estimate::new(timing.clone(), active.clone()),
         );
-        assert_eq!(minutes(&first), 45); // The second BaseSystem still competes.
+        assert_eq!(minutes(&first), solo + 4 * 8); // The second BaseSystem still competes.
         let mut estimate = Estimate::new(timing.clone(), active.clone());
         estimate.device_operation(25);
         estimate.step(
@@ -1142,8 +1148,8 @@ printf '%s\n' '{FINISHED}'
             &Mutex::new(None),
             estimate,
         );
-        assert_eq!(minutes(&first), 37);
-        assert!(Worker::reserve(2, &timing, &active).is_err());
+        assert_eq!(minutes(&first), solo + 3 * 8);
+        assert!(Worker::reserve(2, timing, &active).is_err());
         assert_eq!(retry.status().state, RestoreState::Running);
         assert!(retry.status().progress.percent < 100);
     }
@@ -1151,7 +1157,7 @@ printf '%s\n' '{FINISHED}'
     #[test]
     fn a_device_milestone_updates_the_forecast_without_completing_the_installation() {
         let timing = mac(Operation::Restore);
-        let worker = Worker::reserve(1, &timing, &Active::default()).unwrap();
+        let worker = Worker::reserve(1, timing.clone(), &Active::default()).unwrap();
         worker.status.lock().unwrap().state = RestoreState::Running;
         let records = br#"{"record":"step","step":3,"name":"verifying filesystem","progress":1.0}
 {"record":"device_operation","code":25,"name":"modifying persistent boot-args"}"#;
@@ -1211,8 +1217,8 @@ esac
             let mut cmd = Command::new(&program);
             cmd.arg(arg);
             let timing = mac(Operation::Restore);
-            let worker = Worker::reserve(1, &timing, &Active::default()).unwrap();
-            let (state, said) = run_worker(cmd, &worker, &Arc::default(), timing).unwrap();
+            let worker = Worker::reserve(1, timing, &Active::default()).unwrap();
+            let (state, said) = run_worker(cmd, &worker, &Arc::default()).unwrap();
             let status = worker.status();
             assert_eq!(state, expected, "{arg}");
             assert_eq!(
@@ -1269,10 +1275,9 @@ esac
         // Simulate a worker child inheriting its parent's stdout.
         let program = executable(temp.path(), &format!("echo '{FINISHED}'; sleep 30 &"));
         let timing = mac(Operation::Restore);
-        let worker = Worker::reserve(1, &timing, &Active::default()).unwrap();
+        let worker = Worker::reserve(1, timing, &Active::default()).unwrap();
         let started = Instant::now();
-        let (state, _) =
-            run_worker(Command::new(&program), &worker, &Arc::default(), timing).unwrap();
+        let (state, _) = run_worker(Command::new(&program), &worker, &Arc::default()).unwrap();
         assert!(started.elapsed() < Duration::from_secs(10));
         assert_eq!(state, RestoreState::RestoreReported);
     }

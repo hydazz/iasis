@@ -27,6 +27,7 @@ enum Transfer {
 pub(crate) struct Timing {
     pub(super) operation: Operation,
     transfer: Transfer,
+    pub(super) apple_devices: bool,
     root: Option<(String, u8)>,
 }
 
@@ -59,6 +60,7 @@ impl Timing {
         Self {
             operation,
             transfer,
+            apple_devices: false,
             root,
         }
     }
@@ -83,7 +85,12 @@ impl Timing {
         TimeDelta::minutes(match self.transfer {
             Transfer::Mobile => 7 + 4 * (mobile + macs),
             _ if self.operation == Operation::Revive => 2,
-            Transfer::Usb2Mac => 13 + 4 * mobile + 8 * macs,
+            Transfer::Usb2Mac if self.apple_devices => 21 + 3 * mobile + 8 * macs,
+            Transfer::Usb2Mac => {
+                let solo = if cfg!(windows) { 15 } else { 13 };
+                solo + 4 * mobile + 8 * macs
+            }
+            Transfer::SuperSpeedMac if self.apple_devices => 9,
             Transfer::SuperSpeedMac => 5,
         })
     }
@@ -228,7 +235,15 @@ impl Estimate {
         if macs == 0 {
             return full;
         }
-        full * macs as f64 / (macs + mobile) as f64
+        let shared = full * macs as f64 / (macs + mobile) as f64;
+        if self.timing.apple_devices {
+            // Even after the mobile devices finish, Apple Devices takes about
+            // ten minutes to send the Mac images over USB 2. Don't forecast
+            // a slower transfer than the filesystem we just measured.
+            shared.max(full.min(600.0))
+        } else {
+            shared
+        }
     }
 
     pub fn device_operation(&mut self, code: u32) -> Option<f64> {
@@ -262,38 +277,104 @@ mod tests {
     use std::time::Duration;
 
     #[test]
-    fn only_competing_workers_on_the_same_usb2_root_affect_the_start() {
+    fn only_competing_usb2_uploads_on_the_same_root_delay_the_start() {
         let mut usb = crate::dfu::tests::snapshot();
         usb.upstream_mbps = Some(10000);
         let m1 = Timing::new(Restore, true, 0x8103, Some(&usb));
         let ipad = Timing::new(Restore, false, 0x8103, Some(&usb));
-        let neo = Timing::new(Restore, true, 0x8140, Some(&usb));
-        let revive = Timing::new(Revive, true, 0x8103, Some(&usb));
-        let mobile = Timing::new(Revive, false, 0x8120, Some(&usb));
+        let superspeed_mac = Timing::new(Restore, true, 0x8140, Some(&usb));
+        let mac_revive = Timing::new(Revive, true, 0x8103, Some(&usb));
+        let mobile_revive = Timing::new(Revive, false, 0x8120, Some(&usb));
         usb.hub.port_chain.push(2);
-        let chained = Timing::new(Restore, false, 0x8101, Some(&usb));
+        let nested = Timing::new(Restore, false, 0x8101, Some(&usb));
         usb.hub.port_chain[0] = 3;
-        let separate = Timing::new(Restore, false, 0x8101, Some(&usb));
+        let other_port = Timing::new(Restore, false, 0x8101, Some(&usb));
         usb.hub.bus = "another".into();
         usb.hub.port_chain[0] = 1;
-        let another = Timing::new(Restore, true, 0x8103, Some(&usb));
-        let peers = [&neo, &revive, &chained, &separate, &another];
+        let other_bus = Timing::new(Restore, true, 0x8103, Some(&usb));
+        let start = |t: &Timing, peers: &[&Timing]| t.initial(peers.iter().copied());
+        let solo = start(&m1, &[]);
         assert_eq!(
-            m1.initial(peers.into_iter().chain([&ipad])).num_minutes(),
-            21
+            start(
+                &m1,
+                &[&superspeed_mac, &mac_revive, &other_port, &other_bus]
+            ),
+            solo
         );
-        assert_eq!(
-            ipad.initial(peers.into_iter().chain([&m1])).num_minutes(),
-            15
-        );
-        assert_eq!(mobile.initial([&m1].into_iter()).num_minutes(), 11);
-        assert_eq!(revive.initial(peers.into_iter()).num_minutes(), 2);
-        assert_eq!(neo.initial(peers.into_iter()).num_minutes(), 5);
+        for peer in [&ipad, &mobile_revive, &nested, &m1] {
+            assert!(start(&m1, &[peer]) > solo);
+        }
+        // Behind a USB 2 host link, any Mac uploads at USB 2 speed.
         usb.upstream_mbps = Some(480);
         let slow = Timing::new(Restore, true, 0x8142, Some(&usb));
-        assert_eq!(slow.initial([&another].into_iter()).num_minutes(), 21);
+        assert_eq!(start(&slow, &[]), solo);
+        assert!(start(&slow, &[&other_bus]) > solo);
+        // Without a USB location, no peer shares the root.
         let unknown = Timing::new(Restore, false, 0x8110, None);
-        assert_eq!(unknown.initial([&unknown].into_iter()).num_minutes(), 7);
+        assert_eq!(start(&unknown, &[&unknown]), start(&unknown, &[]));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn embedded_usb2_opening_covers_fast_and_slow_windows_hosts() {
+        let m1 = Timing::new(Restore, true, 0x8103, None);
+        let opening = m1.initial(std::iter::empty()).num_seconds();
+        // Same M1 and IPSW on a desktop and a laptop, each with two SuperSpeed peers.
+        for elapsed in [800, 964] {
+            assert!(
+                opening.abs_diff(elapsed) <= 120,
+                "{opening}s versus {elapsed}s"
+            );
+        }
+    }
+
+    #[test]
+    fn apple_devices_changes_the_mac_restore_forecast_until_the_rate_is_known() {
+        let mux = Timing::new(Restore, true, 0x8142, None);
+        let mut timing = mux.clone();
+        timing.apple_devices = true;
+        assert!(timing.initial(std::iter::empty()) > mux.initial(std::iter::empty()));
+        let mut e = Estimate::new(timing.clone(), Active::default());
+        e.step(FILESYSTEM_STREAM_STEP, 0.0, e.start);
+        let at = e.start + Duration::from_secs(40);
+        assert_eq!(e.step(FILESYSTEM_STREAM_STEP, 0.5, at), Some(200.0));
+
+        // Apple Devices changes only the Mac restore transfer.
+        timing.operation = Revive;
+        let mut revive = mux;
+        revive.operation = Revive;
+        assert_eq!(
+            timing.initial(std::iter::empty()),
+            revive.initial(std::iter::empty())
+        );
+        let plain = Timing::new(Restore, false, 0x8103, None);
+        let mut mobile = plain.clone();
+        mobile.apple_devices = true;
+        assert_eq!(
+            mobile.initial(std::iter::empty()),
+            plain.initial(std::iter::empty())
+        );
+    }
+
+    #[test]
+    fn apple_devices_limits_the_speedup_when_ipads_leave_a_usb2_mac() {
+        let usb = crate::dfu::tests::snapshot();
+        let mut mac = Timing::new(Restore, true, 0x8103, Some(&usb));
+        mac.apple_devices = true;
+        let ipad = Timing::new(Restore, false, 0x8101, Some(&usb));
+
+        let active = Active::default();
+        active.lock().unwrap().extend([
+            (1, Some(mac.clone())),
+            (2, Some(ipad.clone())),
+            (3, Some(ipad)),
+        ]);
+        let e = Estimate::new(mac, active.clone());
+        assert_eq!(e.mac_images(846.0), 600.0);
+        assert_eq!(e.mac_images(450.0), 450.0);
+        assert_eq!(e.mac_images(2100.0), 700.0);
+        active.lock().unwrap().retain(|&id, _| id == 1);
+        assert_eq!(e.mac_images(846.0), 846.0);
     }
 
     #[test]

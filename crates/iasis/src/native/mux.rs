@@ -27,5 +27,19 @@ pub(crate) fn probe() {
 
 pub(crate) struct Lease {
     #[cfg(windows)]
-    _server: Option<restorekit::usbmuxd::UsbmuxdGuard>,
+    server: Option<restorekit::usbmuxd::UsbmuxdGuard>,
+}
+
+impl Lease {
+    /// Apple's Windows listener needs no embedded server guard.
+    pub(crate) fn uses_apple_devices(&self) -> bool {
+        #[cfg(windows)]
+        {
+            self.server.is_none()
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
+    }
 }
