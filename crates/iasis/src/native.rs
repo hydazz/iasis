@@ -149,7 +149,13 @@ pub(crate) fn identify(snapshot: &mut Snapshot, mask: u8) {
             }
             continue;
         }
-        if let Some(identified) = AppleDevice::from_kis(device::from_usb(&info)) {
+        // A Linux job can reach the device before its new tunnel has identified it.
+        let read = if cfg!(target_os = "linux") {
+            device::from_usb_uncached(&info)
+        } else {
+            device::from_usb(&info)
+        };
+        if let Some(identified) = AppleDevice::from_kis(read) {
             *apple = identified;
         }
     }
