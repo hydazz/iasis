@@ -1470,6 +1470,152 @@ mod tests {
     }
 
     #[test]
+    fn each_port_light_means_what_the_board_readme_says() {
+        use Hue::*;
+        use OperationPhase::*;
+        let light = |hue, pulse| Light {
+            hue,
+            pulse,
+            dim: false,
+        };
+        // DFU over USB, DFU and reboot, as a Mac's DFU port lists them.
+        let ready = PortStatus {
+            state: PortState::Contract,
+            debug_actions: DebugActions::Listed([
+                0x0606, 0x0106, 0x0105, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            ]),
+            ..PortStatus::default()
+        };
+        let empty = |state| PortStatus {
+            state,
+            ..PortStatus::default()
+        };
+        let ready_in = |state| PortStatus { state, ..ready };
+        let listing = |debug_actions| PortStatus {
+            debug_actions,
+            ..ready
+        };
+        let seeing = |usb| PortStatus {
+            observed: Some(Observed { usb, ecid: Some(1) }),
+            ..ready
+        };
+        let asked = |action, port| PortStatus {
+            request: Some(Request { action, at_ms: 0 }),
+            ..port
+        };
+        let job = |phase, port| PortStatus {
+            operation: Some(OperationStatus {
+                kind: JobKind::Restore,
+                ecid: 1,
+                phase,
+                progress: 42,
+            }),
+            ..port
+        };
+        let faulted = |port| PortStatus {
+            error: Some(PortError::Voltage),
+            ..port
+        };
+        let (dfu, booted) = (Usb::Apple(AppleMode::Dfu), Usb::Apple(AppleMode::Booted));
+        // A Lightning iPad that answers no Apple debug but can enter recovery through its
+        // host.
+        let paired = PortStatus {
+            debug_actions: DebugActions::Silent,
+            restore_access: RestoreAccess::EnterRecovery,
+            ecid: Some(1),
+            ..seeing(booted)
+        };
+        // Details left over from the last device.
+        let stale = PortStatus {
+            state: PortState::Unattached,
+            ..asked(PortAction::Dfu, job(Complete, seeing(dfu)))
+        };
+        let waiting = PortStatus {
+            orientation: Some(Orientation::Cc1),
+            ..empty(PortState::WaitingPower)
+        };
+        let amber = Light {
+            hue: Amber,
+            pulse: false,
+            dim: true,
+        };
+        for (index, (port, restore_ready, shown)) in [
+            (stale, true, light(Off, false)),
+            (empty(PortState::Disabled), false, light(Off, false)),
+            (empty(PortState::Discharging), false, light(Off, false)),
+            (empty(PortState::WaitingPower), false, light(Off, false)),
+            (waiting, false, amber),
+            (
+                faulted(empty(PortState::Unattached)),
+                false,
+                light(Red, false),
+            ),
+            (empty(PortState::Fault), false, light(Red, false)),
+            (
+                faulted(job(Running, seeing(Usb::Absent))),
+                true,
+                light(Red, false),
+            ),
+            (listing(DebugActions::Pending), false, light(White, false)),
+            (ready_in(PortState::Ready), false, light(White, false)),
+            (ready, false, light(Green, false)),
+            (paired, true, light(Green, false)),
+            (paired, false, light(White, false)),
+            // Only DFU enumeration confirms a DFU request.
+            (asked(PortAction::Dfu, ready), false, light(White, true)),
+            (
+                asked(PortAction::Dfu, seeing(booted)),
+                false,
+                light(White, true),
+            ),
+            (
+                asked(PortAction::Dfu, seeing(Usb::Apple(AppleMode::PortDfu))),
+                false,
+                light(White, true),
+            ),
+            (
+                asked(PortAction::Dfu, seeing(Usb::Apple(AppleMode::Kis))),
+                false,
+                light(White, true),
+            ),
+            (
+                asked(PortAction::Dfu, seeing(Usb::Apple(AppleMode::KisDfu))),
+                false,
+                light(Green, false),
+            ),
+            (
+                asked(PortAction::Reboot, seeing(dfu)),
+                false,
+                light(White, true),
+            ),
+            (job(Preparing, seeing(dfu)), true, light(Purple, true)),
+            (job(Running, seeing(Usb::Absent)), true, light(Purple, true)),
+            // The host's report is missing. The job still owns the port.
+            (job(Running, ready), false, light(Purple, false)),
+            (
+                job(Complete, seeing(Usb::Absent)),
+                true,
+                light(Green, false),
+            ),
+            (
+                job(Failed(StepKind::Restore), seeing(Usb::Absent)),
+                true,
+                light(Green, false),
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(port.light(0, restore_ready), shown, "case {index}");
+        }
+        assert!(job(Running, ready).operating());
+        assert_eq!(
+            asked(PortAction::Dfu, ready).light(REQUEST_MS, false),
+            light(Green, false)
+        );
+    }
+
+    #[test]
     fn info_keeps_its_layout_and_skips_fields_added_later() {
         let info = Info {
             protocol: 0x1234,
