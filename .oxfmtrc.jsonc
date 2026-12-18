@@ -5,13 +5,7 @@
     ".release-please-manifest.json",
     ".mise/",
     "**/.mise.toml",
-    ".work/",
-    ".local/",
-    "AGENTS.md",
-    "build/",
     "crates/api/fixtures/",
-    "target/",
-    "**/uv.lock",
     "**/KICAD-LICENSE.md",
   ],
 }
