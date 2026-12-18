@@ -164,7 +164,7 @@ mod tests {
             .flat_map(|line| line.strip_prefix(&start).unwrap().split(' '))
             .collect();
         assert_eq!(readings.len(), READINGS);
-        let prefix = "18446744073709551615 I charging input ";
+        let prefix = "18446744073709551615 I power input ";
         let longest = lines.iter().map(|line| prefix.len() + line.len()).max();
         assert!(longest.unwrap() < iasis_protocol::LOG_ENTRY_MAX);
         let expected = (200 - 96..200 + 32).map(|number: u64| {

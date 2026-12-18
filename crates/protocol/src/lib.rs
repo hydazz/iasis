@@ -945,7 +945,7 @@ pub struct Status {
     pub retained_update: bool,
     pub side_power_enabled: bool,
     pub shift_outputs_enabled: bool,
-    /// Fault from the charging input protector.
+    /// Fault from the power input protector.
     pub brick_input_fault: bool,
     /// Shared eFuse fault output. It can indicate current limiting or shutdown. Each port
     /// monitors its own VBUS.

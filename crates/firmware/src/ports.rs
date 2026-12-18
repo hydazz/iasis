@@ -89,7 +89,7 @@ pub struct Grant {
 }
 
 impl Grant {
-    /// A qualified charging input can also fund ports on the host fallback branch.
+    /// A qualified power input can also fund ports on the host fallback branch.
     fn input_supply(self) -> Supply {
         if self.input_mv != 0 {
             Supply::Brick
@@ -441,7 +441,7 @@ impl Ports {
         self.rail.borrow().short()
     }
 
-    /// Record the charging input's voltage.
+    /// Record the power input's voltage.
     pub fn sample_input(&self, at: Instant, mv: Option<u16>) {
         self.record(&self.input, at, mv);
     }
@@ -456,7 +456,7 @@ impl Ports {
         if !self.input.borrow_mut().capture(Instant::now().as_micros()) {
             log!(
                 Info,
-                "charging input voltage not captured, less than 5 s after the last"
+                "power input voltage not captured, less than 5 s after the last"
             );
         }
     }
@@ -703,7 +703,7 @@ impl Ports {
 
 async fn log_capture(recorder: &RefCell<Recorder>, index: usize) {
     let what = if index == log::HUB {
-        "charging input"
+        "power input"
     } else {
         "VBUS"
     };
