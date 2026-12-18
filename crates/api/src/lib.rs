@@ -641,11 +641,15 @@ impl PortView {
             .map(|op| op.detail.as_deref().unwrap_or(&op.status))
     }
 
-    pub fn connection_hint(&self) -> Option<Hint> {
+    pub fn connection_hint(&self, supply: Supply) -> Option<Hint> {
         let (title, detail) = match self.status {
+            PortStatus::WaitingForPower if supply == Supply::Brick => (
+                "Not enough power",
+                "Disconnect another device or use a higher-wattage power supply.",
+            ),
             PortStatus::WaitingForPower => (
                 "Not enough power",
-                "Connect a charging supply or disconnect another device.",
+                "Connect external power or disconnect another device.",
             ),
             PortStatus::NotDfuPort => (
                 "Not the DFU port",

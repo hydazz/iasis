@@ -575,7 +575,7 @@
           "operations": [],
           "hint": {
             "title": "Not enough power",
-            "detail": "Connect a charging supply or disconnect another device."
+            "detail": "Connect external power or disconnect another device."
           },
           "needs": null
         },
