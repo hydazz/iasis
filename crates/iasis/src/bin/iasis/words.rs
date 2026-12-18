@@ -267,18 +267,21 @@ pub fn mode(mode: DeviceMode) -> &'static str {
 /// Where the hub's port power comes from, or why it has none to give.
 pub fn source(hub: &HubView) -> String {
     let source = match hub.supply {
-        Supply::Brick => "Power supply",
+        Supply::Brick => "External power",
         Supply::Host => "Host power",
         Supply::Off => "No power",
     };
     match hub.shortage {
         Some(Shortage::NoPower) => "Needs power".into(),
+        Some(Shortage::Limit) if hub.supply == Supply::Brick => {
+            format!("{source}, host limit reached")
+        }
         Some(Shortage::Limit) => format!("{source}, limit reached"),
         None => source.into(),
     }
 }
 
-/// The hub's power, such as `Power supply (68.25 of 90 W allocated)`.
+/// The hub's power, such as `External power (68.25 of 90 W allocated)`.
 pub fn supply(hub: &HubView) -> String {
     let mut text = source(hub);
     if let Some(pool) = hub.pool {

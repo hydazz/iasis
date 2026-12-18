@@ -1338,6 +1338,7 @@ impl Link {
                 restarting: slot.restarting() && held.is_some(),
                 job: hub_job,
                 unpowered,
+                supply: hub.supply,
             };
             crate::view::present(row, state, &context, unnamed[index]);
         }
@@ -1700,6 +1701,7 @@ mod tests {
             restarting: slot.restarting(),
             job: None,
             unpowered: false,
+            supply: iasis_api::Supply::Host,
         };
         crate::view::status(row, port, &context) == iasis_api::PortStatus::Restarting
     }
@@ -2207,6 +2209,7 @@ mod tests {
                 restarting: false,
                 job: None,
                 unpowered: false,
+                supply: hub.supply,
             };
             crate::view::present(&mut row, &status.ports[0], &settled, unnamed[0]);
             row
@@ -2703,6 +2706,7 @@ mod tests {
                 restarting: false,
                 job: None,
                 unpowered: false,
+                supply: iasis_api::Supply::Host,
             };
             crate::view::status(&row, &status.ports[0], &context)
         };

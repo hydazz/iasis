@@ -319,6 +319,7 @@ pub(crate) struct Context {
     pub job: Option<JobKind>,
     /// The hub reports [`api::Shortage::NoPower`], so the hub, not the port, waits for power.
     pub unpowered: bool,
+    pub supply: Supply,
 }
 
 /// Summarize what the port is doing, or the next step it needs. Allow time for USB
@@ -459,7 +460,7 @@ pub(crate) fn describe_run(row: &mut PortView, run: &OperationRun) {
 /// second before USB names the device.
 pub(crate) fn present(row: &mut PortView, port: &PortStatus, context: &Context, unnamed: bool) {
     row.status = status(row, port, context);
-    row.hint = row.connection_hint();
+    row.hint = row.connection_hint(context.supply);
     if row.status == api::PortStatus::Identifying {
         row.kind = None;
     } else if unnamed && row.device.is_none() {
@@ -948,13 +949,27 @@ pub(crate) mod tests {
         status.ports[0].enabled = true;
         status.ports[0].state = PortState::WaitingPower;
         status.ports[0].orientation = Some(Orientation::Cc1);
-        let view = hub(1, &info(), &status);
+        let mut view = hub(1, &info(), &status);
         assert_eq!(view.shortage, Some(api::Shortage::Limit));
-        let waiting = super::status(&view.ports[0], &status.ports[0], &context(IDENTIFYING_MS));
-        assert_eq!(waiting, S::WaitingForPower);
+        let row = &mut view.ports[0];
+        let mut context = context(IDENTIFYING_MS);
+        present(row, &status.ports[0], &context, false);
+        assert_eq!(row.status, S::WaitingForPower);
+        assert_eq!(
+            row.hint.as_ref().unwrap().detail,
+            "Connect external power or disconnect another device."
+        );
         // A supply that's already connected is too small instead.
         status.supply = Supply::Brick;
-        assert_eq!(hub(1, &info(), &status).shortage, None);
+        let mut view = hub(1, &info(), &status);
+        assert_eq!(view.shortage, None);
+        context.supply = view.supply;
+        let row = &mut view.ports[0];
+        present(row, &status.ports[0], &context, false);
+        assert_eq!(
+            row.hint.as_ref().unwrap().detail,
+            "Disconnect another device or use a higher-wattage power supply."
+        );
     }
 
     #[test]
@@ -1009,6 +1024,7 @@ pub(crate) mod tests {
             restarting: false,
             job: None,
             unpowered: false,
+            supply: Supply::Host,
         }
     }
 
