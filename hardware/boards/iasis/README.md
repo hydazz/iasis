@@ -16,9 +16,9 @@ Hold to open Actions. Tap to highlight the next action, or tap past the last one
 | Amber        | Reboot the selected devices.                               |
 | Purple       | Ask the host to identify the selected devices for restore. |
 
-DFU and reboot work without a host or screen. A Mac can also accept a reboot outside its DFU port. Restore requires the [host agent](../../../apps/README.md), which can use recovery for paired iPhones and iPads, including over Lightning.
+DFU and reboot work without a host or screen. A Mac can also accept a reboot outside its DFU port. Restore requires the [host agent](../../../apps/README.md), which can use recovery for paired mobile devices, including over Lightning.
 
-Restore may restart a device into DFU or recovery during identification. When the status light blinks purple, the screen shows the identified count. **Hold for 3 seconds to erase and restore, or tap to cancel.** Confirmation follows the identified devices if they move ports. The host skips absent devices and replacements.
+Restore may restart a device into DFU or recovery during identification. If preparation fails, check the Iasis app for the reason. When the status light blinks purple, the screen shows the identified count. **Hold for 3 seconds to erase and restore, or tap to cancel.** Confirmation follows the identified devices if they move ports. The host skips absent devices and replacements.
 
 At rest, the status light is green when the host agent is connected and white when the hub is on its own. Red means a charging input or controller bus fault. It can flash red briefly as the power supply disconnects.
 

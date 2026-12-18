@@ -193,7 +193,7 @@ impl HostRail {
             && self.overloaded_at.is_some_and(|at| now - at < HOST_MS)
     }
 
-    /// The rail has no room for this port yet. Charging power doesn't wait for it.
+    /// The rail has no room for this port yet. External power doesn't wait for it.
     pub fn waiting(&self, port: usize) -> bool {
         matches!(self.places[port], Place::Waiting(_))
     }
