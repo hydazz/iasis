@@ -9,7 +9,7 @@ ruff = "0.17.7"
 lefthook = "2.3.3"
 jactionlint = "v2.7.2"
 "github:oxc-project/oxc" = { version = "0.83.0", version_prefix = "oxfmt_v", matching_regex = "^oxfmt-", rename_exe = "oxfmt" }
-node = "26.15.0"
+node = "26.15.1"
 "npm:pyright" = "1.1.414"
 "github:raspberrypi/pico-sdk-tools" = { version = "2.3.1-0", matching = "picotool" }
 "cargo:cargo-deb" = { version = "3.8.0", os = ["linux"] }
