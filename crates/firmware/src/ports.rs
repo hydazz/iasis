@@ -84,7 +84,7 @@ pub struct Grant {
     pub supply: Supply,
     pub share: Share,
     pub input_mv: u16,
-    /// Propagate the charging supply's Unconstrained Power flag.
+    /// Propagate the external supply's Unconstrained Power flag.
     pub unconstrained: bool,
 }
 
@@ -524,7 +524,7 @@ impl Ports {
             let before = port.grant.replace(grant);
             if before != grant {
                 if share.waiting() && !before.share.waiting() {
-                    log!(Info, port port.index, "waiting for its share of charging power");
+                    log!(Info, port port.index, "waiting for its share of external power");
                 }
                 let path = port.status.get().supply;
                 if path != Supply::Off
@@ -828,7 +828,7 @@ impl Port<'_> {
         power::holds(supply, millivolts, self.vbus())
     }
 
-    /// The shared rail has no room for this port. Charging power doesn't wait for it.
+    /// The shared rail has no room for this port. External power doesn't wait for it.
     fn waiting(&self) -> bool {
         self.shared.grant.get().supply == Supply::HostPresence
             && self.rail.borrow().waiting(self.index)
@@ -1477,7 +1477,7 @@ impl Port<'_> {
             self.publish();
             self.shared.reoffer.signal(());
             self.shared.wake.signal(());
-            log!(Info, port self.index, "switched from host to charging power at 5 V");
+            log!(Info, port self.index, "switched from host to external power at 5 V");
         }
         Ok(())
     }

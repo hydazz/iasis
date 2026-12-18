@@ -1,4 +1,4 @@
-//! Allocate the charging supply across the target ports.
+//! Allocate the external supply across the target ports.
 
 use usbpd::protocol_layer::message::data::request::FixedVariableSupply;
 

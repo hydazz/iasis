@@ -204,7 +204,8 @@ pub fn view(status: &Status, button: &Button, now: u64) -> View {
     } else if let Some(fault) = selected.and_then(fault) {
         view.lines = pair(fault, "");
     } else if let Some(notice) = button.notice(now) {
-        view.lines = pair(notice, "");
+        let (first, second) = notice.split_once('\n').unwrap_or((notice, ""));
+        view.lines = pair(first, second);
     } else {
         if let Some(port) = selected
             && let Some(job) = port.operation
@@ -394,7 +395,7 @@ fn port_line(status: &Status, port: &PortStatus) -> String<32> {
             }
         }
     } else if port.state == PortState::WaitingPower && status.supply != Supply::Brick {
-        line.push_str("Connect power supply").unwrap();
+        line.push_str("Connect external power").unwrap();
     } else if port.supply == Supply::Brick {
         let (mv, ma) = if port.contract_mv > 0 {
             (port.contract_mv, port.contract_ma)
@@ -428,7 +429,7 @@ fn overview(status: &Status, restoring: bool) -> String<32> {
             write!(line, "About {minutes} min left").unwrap();
         }
     } else if status.supply == Supply::HostPresence && status.host_power_short {
-        line.push_str("Connect power supply").unwrap();
+        line.push_str("Connect external power").unwrap();
     } else if status.supply == Supply::Brick {
         if let Some(mv) = status.bus_mv {
             write!(line, "{}.{}V  ", mv / 1000, mv % 1000 / 100).unwrap();
