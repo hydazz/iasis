@@ -3474,7 +3474,7 @@ dependencies = [
 [[package]]
 name = "restorekit"
 version = "0.8.1"
-source = "git+https://github.com/hydazz/restorekit?branch=dev#be54c1b76ecc534d230c289e36b6118cea6631f5"
+source = "git+https://github.com/hydazz/restorekit?branch=dev#83b4c1c85bf77c8e1c2d62c82f6dc6cebc127b3e"
 dependencies = [
  "core-foundation",
  "dunce",
@@ -3498,12 +3498,12 @@ dependencies = [
 [[package]]
 name = "restorekit-dongle-proto"
 version = "0.8.1"
-source = "git+https://github.com/hydazz/restorekit?branch=dev#be54c1b76ecc534d230c289e36b6118cea6631f5"
+source = "git+https://github.com/hydazz/restorekit?branch=dev#83b4c1c85bf77c8e1c2d62c82f6dc6cebc127b3e"
 
 [[package]]
 name = "restorekit-sys"
 version = "0.8.1"
-source = "git+https://github.com/hydazz/restorekit?branch=dev#be54c1b76ecc534d230c289e36b6118cea6631f5"
+source = "git+https://github.com/hydazz/restorekit?branch=dev#83b4c1c85bf77c8e1c2d62c82f6dc6cebc127b3e"
 dependencies = [
  "cc",
  "cmake",
