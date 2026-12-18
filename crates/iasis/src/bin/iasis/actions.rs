@@ -107,7 +107,7 @@ pub fn resolve(settings: &RestoreSettings, overrides: RestoreOptions) -> Restore
 pub fn plan(state: &State, plan: &RestorePlan, options: &RestoreOptions, latest: bool) -> String {
     let mut text = String::new();
     text.push_str("Restore will erase:\n");
-    let mut newer = Vec::new();
+    let mut alternatives = Vec::new();
     let mut mac = false;
     let mut mobile = false;
     let rows: Vec<_> = plan
@@ -138,7 +138,7 @@ pub fn plan(state: &State, plan: &RestorePlan, options: &RestoreOptions, latest:
             if let Some(offer) = device.offer.as_ref().filter(|offer| offer.newer && !latest)
                 && let Some(release) = &offer.latest
             {
-                newer.push(format!(
+                alternatives.push(format!(
                     "{} {} ({})",
                     release.os, release.version, release.build
                 ));
@@ -171,12 +171,12 @@ pub fn plan(state: &State, plan: &RestorePlan, options: &RestoreOptions, latest:
             w2 = widths[2]
         ));
     }
-    newer.sort();
-    newer.dedup();
-    if !newer.is_empty() {
+    alternatives.sort();
+    alternatives.dedup();
+    if !alternatives.is_empty() {
         text.push_str(&format!(
-            "Apple signs a newer release: {}. Add --latest to download it.\n",
-            words::list(&newer)
+            "Use --latest to install {} instead.\n",
+            words::list(&alternatives)
         ));
     }
     let mut then = Vec::new();
