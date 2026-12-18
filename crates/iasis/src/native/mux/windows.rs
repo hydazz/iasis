@@ -10,7 +10,7 @@ use super::Lease;
 pub(crate) fn lease(command: &mut Command) -> io::Result<Lease> {
     let server = UsbmuxdGuard::for_worker(command, DriverBinding::External, &mut |_| {})
         .map_err(io::Error::other)?;
-    Ok(Lease { _server: server })
+    Ok(Lease { server })
 }
 
 /// Booted iPhones and iPads require Apple's service to enter recovery.
