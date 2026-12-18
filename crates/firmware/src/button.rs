@@ -205,7 +205,7 @@ impl Button {
                 self.notice = None;
             } else {
                 self.restore = RestorePrompt::Closed;
-                self.tell("No devices to restore", now);
+                self.tell("Preparation failed\nCheck the Iasis app", now);
             }
         }
 
@@ -766,6 +766,7 @@ mod tests {
         assert_eq!(r.button.confirmation(), None);
         assert!(!r.button.identifying());
         assert!(r.button.notice(r.now).is_some());
+        assert_eq!(r.button.notice(r.now + 2500), None);
     }
 
     #[test]
