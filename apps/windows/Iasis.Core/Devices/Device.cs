@@ -208,18 +208,6 @@ public static class StateDevices
         }
         return hubs;
     }
-
-    /// Which selected hubs have reached their host power limit, warned before a restore or
-    /// revive. Names each hub only when there's more than one.
-    public static string? PowerWarning(this AgentState state, IEnumerable<Selection> selections)
-    {
-        const string warning = "Power limit reached.";
-        var warnings = state.Hubs
-            .Where(hub => hub.Shortage == Shortage.Limit && selections.Any(selection => selection.Hub == hub.Serial))
-            .Select(hub => state.Hubs.Count > 1 ? $"{hub.Title}\n{warning}" : warning)
-            .ToList();
-        return warnings.Count == 0 ? null : string.Join("\n\n", warnings);
-    }
 }
 
 /// The requests a selection supports.

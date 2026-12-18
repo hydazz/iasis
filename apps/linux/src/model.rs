@@ -433,21 +433,6 @@ pub fn hub_message(hub: &HubView) -> Option<&str> {
         }))
 }
 
-/// The selected hubs that have reached their host power limit, warned before a restore or
-/// revive. Each names its hub when there's more than one.
-pub fn power_warnings(state: &State, restore: &[Selection]) -> Vec<(Option<String>, String)> {
-    state
-        .hubs
-        .iter()
-        .filter(|hub| restore.iter().any(|selection| selection.hub == hub.serial))
-        .filter(|hub| hub.shortage == Some(Shortage::Limit))
-        .map(|hub| {
-            let title = (state.hubs.len() > 1).then(|| hub.title.clone());
-            (title, "Power limit reached.".to_owned())
-        })
-        .collect()
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Choice {
     pub title: &'static str,
@@ -1187,37 +1172,6 @@ mod tests {
         // A device that can't take Advance Setup withholds it.
         state.hubs[0].ports[3].advance_setup = None;
         assert!(offered(&state, &[2, 4]).is_empty());
-    }
-
-    #[test]
-    fn a_power_warning_names_its_hub_only_among_several() {
-        let mut state = fixtures::state();
-        state.hubs[0].shortage = Some(Shortage::Limit);
-        let mut cart = state.hubs[0].clone();
-        cart.serial = "80000000a515000f".into();
-        cart.title = "Cart".into();
-        let mut spare = cart.clone();
-        spare.serial = "spare".into();
-        spare.title = "Spare".into();
-        state.hubs.extend([cart, spare]);
-        let selection = |hub: &str| Selection {
-            hub: hub.into(),
-            session: 77,
-            targets: Vec::new(),
-        };
-        let warnings = power_warnings(
-            &state,
-            &[selection("80000000a515000f"), selection("a0000000a5150010")],
-        );
-        assert_eq!(warnings.len(), 2);
-        assert_eq!(warnings[0].0.as_ref(), Some(&state.hubs[0].title));
-        assert_eq!(warnings[1].0.as_ref(), Some(&state.hubs[1].title));
-        state.hubs.truncate(1);
-        let warnings = power_warnings(&state, &[selection("a0000000a5150010")]);
-        assert!(matches!(warnings.as_slice(), [(None, _)]));
-        // A hub with no power for any port has nothing for a restore to share.
-        state.hubs[0].shortage = Some(Shortage::NoPower);
-        assert_eq!(power_warnings(&state, &[selection("a0000000a5150010")]), []);
     }
 
     #[test]

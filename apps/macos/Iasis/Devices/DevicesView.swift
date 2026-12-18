@@ -138,9 +138,6 @@ struct DevicesView: View {
             switch prompt {
             case .failure:
                 Button("OK") {}
-            case let .power(_, operation, restore):
-                Button("Continue") { browser.proceed(with: operation, on: restore) }
-                Button("Cancel", role: .cancel) {}
             case let .restore(confirmation):
                 ForEach(confirmation.choices) { choice in
                     Button(choice.title, role: .destructive) { model.perform([.restore(devices: confirmation.devices(latest: choice.latest), latest: choice.latest)]) }

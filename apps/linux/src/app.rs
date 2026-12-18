@@ -193,7 +193,7 @@ impl App {
         }
     }
 
-    /// Checks hub power, then plans and confirms a restore, or revives.
+    /// Prepare the selection and ask for confirmation before erasing.
     pub fn begin(
         self: &Rc<Self>,
         operation: Operation,
@@ -201,51 +201,15 @@ impl App {
         show: bool,
     ) {
         let Some(restore) = restore else { return };
-        let Some(warnings) = self
-            .state()
-            .as_ref()
-            .map(|state| model::power_warnings(state, &restore))
-        else {
+        if self.state().is_none() {
             return;
-        };
+        }
         if show {
             self.window.present();
         }
         if self.prompting.get() {
             return;
         }
-        if warnings.is_empty() {
-            return self.proceed(operation, restore);
-        }
-        self.prompting.set(true);
-        let body = warnings
-            .iter()
-            .map(|(hub, warning)| match hub {
-                Some(hub) => format!(
-                    "<b>{}</b>\n{}",
-                    glib::markup_escape_text(hub),
-                    glib::markup_escape_text(warning)
-                ),
-                None => glib::markup_escape_text(warning).into(),
-            })
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        let dialog = adw::AlertDialog::new(Some("Check Hub Power"), Some(&body));
-        dialog.set_body_use_markup(true);
-        dialog.add_responses(&[("cancel", "Cancel"), ("continue", "Continue")]);
-        dialog.set_close_response("cancel");
-        dialog.set_default_response(Some("continue"));
-        let this = self.clone();
-        glib::spawn_future_local(async move {
-            let response = dialog.choose_future(Some(&this.window.window)).await;
-            this.prompting.set(false);
-            if response == "continue" {
-                this.proceed(operation, restore);
-            }
-        });
-    }
-
-    fn proceed(self: &Rc<Self>, operation: Operation, restore: Vec<Selection>) {
         self.prompting.set(true);
         let this = self.clone();
         glib::spawn_future_local(async move {
@@ -286,7 +250,12 @@ impl App {
                     });
                 }
                 Ok(Ok(Reply::Plan(plan))) if operation == Operation::Restore => plan,
-                Ok(Err(message)) => return this.alert(Failure::new(message)),
+                Ok(Err(message)) => {
+                    return this.alert(Failure {
+                        title: "Preparation Failed",
+                        message,
+                    });
+                }
                 Ok(Ok(_)) => {
                     return this.alert(Failure::new("The agent sent an unexpected command reply."));
                 }
