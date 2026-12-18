@@ -50,7 +50,6 @@ zip = { version = "9.1.2", default-features = false, features = ["deflate-flate2
 
 [dev-dependencies]
 iasis-firmware = { path = "../firmware" }
-insta = "1.49.0"
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.32", features = ["fs", "net", "poll", "resource", "socket", "user"] }

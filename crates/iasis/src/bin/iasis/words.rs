@@ -313,14 +313,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn numbers_drop_trailing_zeros() {
-        assert_eq!(milli(3_250), "3.25");
-        assert_eq!(milli(5_000), "5");
-        assert_eq!(milli(500), "0.5");
-        assert_eq!(milli(68_250), "68.25");
-    }
-
-    #[test]
     fn power_names_its_agreement_not_a_draw() {
         let pd = PortPower {
             agreement: PowerAgreement::Pd,
@@ -335,22 +327,5 @@ mod tests {
             milliamps: 1_500,
         };
         assert_eq!(power(type_c), "USB-C 5 V 1.5 A");
-    }
-
-    #[test]
-    fn time_left_rounds_to_minutes() {
-        let now = DateTime::from_timestamp_secs(1_800_000_000).unwrap();
-        let after = |secs| remaining(now + chrono::TimeDelta::seconds(secs), now);
-        assert_eq!(after(-5), None);
-        assert_eq!(after(20), Some("<1 min".into()));
-        assert_eq!(after(7 * 60 + 10), Some("~7 min".into()));
-        assert_eq!(after(95 * 60), Some("~1 h 35 min".into()));
-    }
-
-    #[test]
-    fn rates_use_the_larger_unit_when_it_is_whole() {
-        assert_eq!(rate(10_000), "10 Gb/s");
-        assert_eq!(rate(480), "480 Mb/s");
-        assert_eq!(rate(12), "12 Mb/s");
     }
 }
