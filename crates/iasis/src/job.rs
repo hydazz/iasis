@@ -235,7 +235,7 @@ impl PortSlot {
             && matches!(state.steps[0].erase, Some(EraseVerdict::Confirmed { .. }))
         {
             Phase::ShuttingDown
-        } else if restarting {
+        } else if restarting || state.steps[0].restarting() {
             Phase::Restarting
         } else if state.finished() && state.erase_unconfirmed() {
             Phase::Unconfirmed(StepKind::Restore)
@@ -572,31 +572,39 @@ impl Job {
         self.hub.work.job(&self.run, None);
         drop(image);
         if self.run.busy() {
-            self.setup_device(&tracker)?;
+            self.first_boot(&tracker)?;
         }
         Ok(())
     }
 
-    fn setup_device(&self, tracker: &TargetTracker) -> Result<()> {
+    fn first_boot(&self, tracker: &TargetTracker) -> Result<()> {
+        let booted = || {
+            let Some(link) = self.hub.link() else {
+                return Ok(None);
+            };
+            let Some((_, snapshot)) = link.sample() else {
+                return Ok(None);
+            };
+            match tracker.observe(link.hub().serial(), &snapshot) {
+                Observation::Present {
+                    mode: AppleMode::Booted,
+                } => Ok(snapshot.target(self.port).cloned()),
+                Observation::Replaced { .. }
+                | Observation::Moved { .. }
+                | Observation::HubChanged
+                | Observation::Ambiguous => bail!("the selected device or port changed"),
+                _ => Ok(None),
+            }
+        };
+        if self.ask.after.setup.is_none() {
+            crate::post_restore::observe_startup(|| {
+                Ok(booted()?.and_then(|device| device.serial_number))
+            })?;
+            self.run.complete();
+            return Ok(());
+        }
         crate::post_restore::advance(
-            || {
-                let Some(link) = self.hub.link() else {
-                    return Ok(None);
-                };
-                let Some((_, snapshot)) = link.sample() else {
-                    return Ok(None);
-                };
-                match tracker.observe(link.hub().serial(), &snapshot) {
-                    Observation::Present {
-                        mode: AppleMode::Booted,
-                    } => Ok(Some(tracker.ecid)),
-                    Observation::Replaced { .. }
-                    | Observation::Moved { .. }
-                    | Observation::HubChanged
-                    | Observation::Ambiguous => bail!("the selected device or port changed"),
-                    _ => Ok(None),
-                }
-            },
+            || Ok(booted()?.map(|_| tracker.ecid)),
             &self.host.supervision,
             &self.run,
             |step| {

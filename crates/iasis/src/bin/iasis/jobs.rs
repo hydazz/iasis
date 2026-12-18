@@ -153,6 +153,7 @@ fn job_status(state: &State, job: &JobRecord, screen: Option<&Screen>) -> String
         .iter()
         .find(|step| matches!(step.state, StepState::Pending | StepState::Active))
     {
+        Some(step) if step.restarting() => "Restarting".into(),
         Some(step) => {
             let percent = step.progress.as_ref().map(|progress| progress.percent);
             match screen {
@@ -237,7 +238,10 @@ pub fn detail(state: &State, job: &JobRecord, screen: &Screen) -> String {
     }
     if !job.run.finished()
         && let Some(port) = current_port(state, job)
-        && !matches!(port.status, PortStatus::Working { .. } | PortStatus::Idle)
+        && !matches!(
+            port.status,
+            PortStatus::Working { .. } | PortStatus::Idle | PortStatus::Restarting
+        )
     {
         details.add("Connection", status::status(state, port, screen));
     }
