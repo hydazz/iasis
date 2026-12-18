@@ -600,7 +600,7 @@ async fn main(_spawner: Spawner) {
             if next.brick_input_fault != published.brick_input_fault {
                 log!(
                     Warning,
-                    "charging input fault flag {}",
+                    "power input fault flag {}",
                     if next.brick_input_fault {
                         "set"
                     } else {

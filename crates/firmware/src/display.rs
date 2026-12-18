@@ -377,7 +377,7 @@ fn operation_line(port: &PortStatus, job: iasis_protocol::OperationStatus) -> &'
     }
 }
 
-/// Current operation or power supplied from the charging input.
+/// Current operation or power delivered by the external supply.
 fn port_line(status: &Status, port: &PortStatus) -> String<32> {
     let mut line = String::new();
     if let Some(job) = port

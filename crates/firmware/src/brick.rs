@@ -1,4 +1,4 @@
-//! CH224Q fixed-supply negotiation on the charging input.
+//! CH224Q fixed-supply negotiation on the power input.
 
 use embassy_time::Instant;
 use iasis_firmware::power::{self, InputAttempt, Inputs};

@@ -57,7 +57,7 @@ An empty port reserves no power. A new target starts as soon as the pool can fun
 
 A powered target without a PD contract keeps its Type-C allowance. The hub can raise Rp while VBUS stays on if more power becomes available. A later arrival waits if existing reservations leave too little power to start. The first PD offer must cover the advertised Type-C current. The hub keeps sending offers so a slow PD target can negotiate without a power cycle.
 
-The allocator divides spare power equally among ports that can use it. Several targets dropping voltage together can drive the charging input above its limit. The hub waits 200 ms between updates to existing PD offers. Accepting a new or changed contract on any port restarts that wait. Initial offers and replies to target requests don't wait. A port raises its offer only after the extra capacity holds.
+The allocator divides spare power equally among ports that can use it. Several targets dropping voltage together can drive the power input above its limit. The hub waits 200 ms between updates to existing PD offers. Accepting a new or changed contract on any port restarts that wait. Initial offers and replies to target requests don't wait. A port raises its offer only after the extra capacity holds.
 
 If a new port still needs power after the connector check, it shows amber unless other targets have already agreed to free enough power for it. In that case it shows normal startup while their limits change.
 
@@ -74,7 +74,7 @@ A port running a restore keeps its supply path. On external power it keeps its c
 | Target FUSB302 Controllers | Mux channels 0–4, address `0x22`                    |
 | Host FUSB302 Controller    | Mux channel 5, address `0x22`                       |
 | USB Hub                    | Mux channel 6, address `0x2d`                       |
-| CH224Q Charging Input      | Mux channel 7, address `0x22`                       |
+| CH224Q Power Input         | Mux channel 7, address `0x22`                       |
 | Optional Screen            | Mux channel 7, address `0x3d` or `0x3c`             |
 | Port 1–5 VBUS Sense        | GPIO40, 41, 42, 43 and 45                           |
 | Input Bus Sense            | GPIO44                                              |
@@ -94,7 +94,7 @@ An I²C transaction times out after 20 ms. IasisOS resets the mux and I²C contr
 
 The hub logs PD traffic, attachment changes, power faults and USB events. Read it with [request 9](../protocol/README.md#read-the-log) or [save a diagnostic report](../iasis/README.md#save-a-diagnostic-report).
 
-A port fault, CC disconnect or loss of charging input can trigger a capture of up to 128 timestamped VBUS samples, including 32 after the event. Each input or port can trigger once every 5 seconds. After a USB reset, disconnect or suspend, the hub also reads the USB7206C registers and logs the delay between the event and the read.
+A port fault, CC disconnect or loss of external power can trigger a capture of up to 128 timestamped VBUS samples, including 32 after the event. Each input or port can trigger once every 5 seconds. After a USB reset, disconnect or suspend, the hub also reads the USB7206C registers and logs the delay between the event and the read.
 
 Each port and the hub have separate log allowances of 128 entries, replenished at 16 per second. The firmware counts dropped entries. Errors bypass the allowance.
 
