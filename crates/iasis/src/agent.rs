@@ -1,5 +1,7 @@
 //! Host service for hub sessions, restore jobs and the local client socket.
 
+mod power;
+
 use std::{
     collections::{BTreeMap, HashSet, VecDeque},
     fs,
@@ -479,6 +481,7 @@ fn submit_confirmed(
             crate::topology::Snapshot,
         ),
     >,
+    models: &Models,
     updating: &FirmwareUpdates,
     mut start: impl FnMut(Arc<Attendance>, Target) -> Result<u64>,
 ) -> Result<Submission> {
@@ -487,53 +490,77 @@ fn submit_confirmed(
         duplicate_ecids(ecids.iter().copied()).is_empty(),
         "The same ECID was confirmed twice"
     );
-    let mut ports = Vec::new();
+    let mut groups = Vec::new();
     for (hub, status, snapshot) in samples {
-        // Count each connector once, even when a Mac is visible both directly and
-        // through Debug USB. The settled identity alone hides ambiguous ECIDs.
+        let mut found = Vec::new();
         for slot in &snapshot.ports {
-            let port = slot.port;
             for &ecid in ecids {
-                if !slot.devices.iter().any(|device| {
-                    device.apple.as_ref().and_then(|apple| apple.target_ecid()) == Some(ecid)
-                }) {
-                    continue;
+                if slot.has_ecid(ecid) {
+                    found.push((slot.port, ecid));
                 }
-                let target = Target {
-                    port,
-                    generation: status.ports[port.index()].generation,
-                    ecid: Some(ecid),
-                };
-                let issue = if device_ecid(&snapshot, port, None) == Some(ecid) {
-                    crate::dfu::assess(hub.work.hub, port, &status, &snapshot, None)
-                        .can_confirm(&status.ports[port.index()], crate::native::mux::missing_for)
-                        .err()
-                } else {
-                    Some("The device can't be identified on this port.".to_owned())
-                };
-                ports.push((ecid, hub.clone(), target, issue));
             }
         }
+        groups.push((hub, status, snapshot, found));
     }
-    let duplicates = duplicate_ecids(ports.iter().map(|(id, ..)| *id));
+    let duplicates = duplicate_ecids(
+        groups
+            .iter()
+            .flat_map(|(.., found)| found.iter().map(|&(_, id)| id)),
+    );
     let mut jobs = BTreeMap::new();
     let mut skipped = BTreeMap::new();
-    for (ecid, hub, target, issue) in ports {
-        let key = format!("{ecid:016x}");
-        if duplicates.contains(&ecid) {
-            skipped.insert(key, "The same ECID appeared on multiple ports.".into());
-            continue;
-        }
-        if let Some(reason) = issue {
-            skipped.insert(key, reason);
-            continue;
-        }
-        match start(hub, target) {
-            Ok(id) => {
-                jobs.insert(key, id);
+    for (hub, status, snapshot, found) in groups {
+        let mut targets = Vec::new();
+        for (port, ecid) in found {
+            let key = format!("{ecid:016x}");
+            if duplicates.contains(&ecid) {
+                skipped.insert(key, "The same ECID appeared on multiple ports.".into());
+                continue;
             }
-            Err(error) => {
-                skipped.insert(key, crate::post_restore::message(&error));
+            if device_ecid(&snapshot, port, None) != Some(ecid) {
+                skipped.insert(key, "The device can't be identified on this port.".into());
+                continue;
+            }
+            if let Err(error) = hub.work.ports.lock().unwrap()[port.index()].require_idle(port) {
+                skipped.insert(key, error.to_string());
+                continue;
+            }
+            let state = &status.ports[port.index()];
+            if let Err(reason) = crate::dfu::assess(hub.work.hub, port, &status, &snapshot, None)
+                .can_confirm(state, crate::native::mux::missing_for)
+            {
+                skipped.insert(key, reason);
+                continue;
+            }
+            targets.push(Target {
+                port,
+                generation: state.generation,
+                ecid: Some(ecid),
+            });
+        }
+        // Confirmed devices can move. Budget only the jobs this hub can start,
+        // alongside devices already in recovery or restoring.
+        let power = power::check(
+            &hub,
+            &status,
+            &snapshot,
+            models,
+            Operation::Restore,
+            &targets,
+        );
+        for target in targets {
+            let key = format!("{:016x}", target.ecid.unwrap());
+            if let Err(error) = &power {
+                skipped.insert(key, error.to_string());
+                continue;
+            }
+            match start(hub.clone(), target) {
+                Ok(id) => {
+                    jobs.insert(key, id);
+                }
+                Err(error) => {
+                    skipped.insert(key, crate::post_restore::message(&error));
+                }
             }
         }
     }
@@ -1116,6 +1143,14 @@ impl Agent {
                 ecid: device_ecid(&snapshot, port, None),
             })
             .collect();
+        power::check(
+            hub,
+            &status,
+            &snapshot,
+            &self.models,
+            Operation::Restore,
+            &selected,
+        )?;
 
         let identify = |target: Target| -> Result<u64> {
             let port = target.port;
@@ -1190,7 +1225,15 @@ impl Agent {
         let mut ports = Vec::new();
         let multiple = groups.len() > 1;
         for group in &mut groups {
-            let (hub, link, status, _) = self.checked(group, |a| a.restore.map(drop))?;
+            let (hub, link, status, snapshot) = self.checked(group, |a| a.restore.map(drop))?;
+            power::check(
+                &hub,
+                &status,
+                &snapshot,
+                &self.models,
+                operation,
+                &group.targets,
+            )?;
             let label = if multiple {
                 let name = match status.settings.name.as_str() {
                     "" => "Iasis",
@@ -1279,7 +1322,7 @@ impl Agent {
         let updating = self.updating.lock().unwrap();
         for group in &groups {
             prep.check()?;
-            self.prepared(group, &updating)?;
+            self.prepared(group, operation, &updating)?;
         }
         Ok(match operation {
             Operation::Restore => Reply::Plan(RestorePlan { devices }),
@@ -1288,7 +1331,12 @@ impl Agent {
     }
 
     /// Probe only idle ports, with job admission locked until the last probe.
-    fn prepared(&self, group: &Selection, updating: &FirmwareUpdates) -> Result<Arc<Attendance>> {
+    fn prepared(
+        &self,
+        group: &Selection,
+        operation: Operation,
+        updating: &FirmwareUpdates,
+    ) -> Result<Arc<Attendance>> {
         let (hub, link) = self.hub(&group.hub)?;
         ensure!(link.session() == group.session, "The hub reconnected");
         available(updating, hub.work.hub)?;
@@ -1301,6 +1349,14 @@ impl Agent {
             }
         }
         check_prepared(&hub, &status, &snapshot, group)?;
+        power::check(
+            &hub,
+            &status,
+            &snapshot,
+            &self.models,
+            operation,
+            &group.targets,
+        )?;
         Ok(hub)
     }
 
@@ -1310,7 +1366,7 @@ impl Agent {
         let mut checked = Vec::new();
         let updating = self.updating.lock().unwrap();
         for selection in selections {
-            let hub = self.prepared(selection, &updating)?;
+            let hub = self.prepared(selection, Operation::Revive, &updating)?;
             checked.push((hub, selection.targets.clone()));
         }
         self.start_jobs(
@@ -1351,7 +1407,7 @@ impl Agent {
             Some((hub, status, snapshot))
         });
         let ecids: Vec<u64> = confirmed.iter().map(|(ecid, _)| *ecid).collect();
-        submit_confirmed(&ecids, samples, &updating, |hub, target| {
+        submit_confirmed(&ecids, samples, &self.models, &updating, |hub, target| {
             let (_, release) = confirmed
                 .iter()
                 .find(|(ecid, _)| Some(*ecid) == target.ecid)
@@ -2829,10 +2885,16 @@ mod tests {
             std::iter::once((Arc::new(Attendance::new(8, Arc::default())), status(), usb))
         };
         let submit = |ids: &[u64]| {
-            submit_confirmed(ids, sample(), &FirmwareUpdates::default(), |_, target| {
-                assert_eq!(target.port, Port::ALL[1]);
-                Ok(target.ecid.unwrap())
-            })
+            submit_confirmed(
+                ids,
+                sample(),
+                &Models::default(),
+                &FirmwareUpdates::default(),
+                |_, target| {
+                    assert_eq!(target.port, Port::ALL[1]);
+                    Ok(target.ecid.unwrap())
+                },
+            )
         };
         let result = submit(&[1, 2]).unwrap();
         assert_eq!(result.jobs, [("0000000000000002".into(), 2)].into());
@@ -2853,6 +2915,7 @@ mod tests {
         let result = submit_confirmed(
             &[0x1234],
             std::iter::once(sample),
+            &Models::default(),
             &FirmwareUpdates::default(),
             |_, target| {
                 started.push(target.port);
@@ -2898,6 +2961,7 @@ mod tests {
             let jobs = submit_confirmed(
                 &confirmed,
                 samples,
+                &Models::default(),
                 &FirmwareUpdates::default(),
                 |hub, target| {
                     let ecid = target.ecid.unwrap();

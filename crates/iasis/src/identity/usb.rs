@@ -38,6 +38,14 @@ impl UsbDevice {
 }
 
 impl PortDevices {
+    /// An ECID can appear on both USB paths of one connector, or be hidden
+    /// behind other devices that make the connector ambiguous.
+    pub(crate) fn has_ecid(&self, ecid: u64) -> bool {
+        self.devices
+            .iter()
+            .any(|device| device.apple.as_ref().and_then(AppleDevice::target_ecid) == Some(ecid))
+    }
+
     /// Prefer the direct SuperSpeed path when the same serial also appears underneath Apple
     /// Debug USB.
     pub fn target(&self) -> Option<&UsbDevice> {
@@ -104,11 +112,14 @@ impl Snapshot {
     }
 
     pub(crate) fn ecid_elsewhere(&self, port: Port, ecid: u64) -> bool {
+        self.matching_ports(ecid).any(|other| other != port)
+    }
+
+    pub(super) fn matching_ports(&self, ecid: u64) -> impl Iterator<Item = Port> {
         self.ports
             .iter()
-            .filter(|other| other.port != port)
-            .flat_map(|other| &other.devices)
-            .any(|device| device.apple.as_ref().and_then(AppleDevice::target_ecid) == Some(ecid))
+            .filter(move |slot| slot.has_ecid(ecid))
+            .map(|slot| slot.port)
     }
 
     pub fn query_identities(&mut self) {

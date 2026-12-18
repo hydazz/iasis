@@ -269,6 +269,19 @@ impl Run {
         self.state.lock().unwrap().run.device_ecid()
     }
 
+    /// Include admitted jobs before the worker starts, but exclude setup after an erase.
+    pub fn restoring_ecid(&self) -> Option<u64> {
+        let run = &self.state.lock().unwrap().run;
+        let step = run.steps.first()?;
+        if matches!(step.kind, StepKind::Restore | StepKind::Revive)
+            && matches!(step.state, StepState::Pending | StepState::Active)
+        {
+            run.device_ecid()
+        } else {
+            None
+        }
+    }
+
     /// Keep the run visible while the same device restarts.
     pub fn visible(&self, port: &PortView, held: bool) -> Option<OperationRun> {
         let state = &self.state.lock().unwrap().run;
