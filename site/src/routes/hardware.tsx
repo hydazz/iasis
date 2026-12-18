@@ -118,8 +118,8 @@ function Hardware() {
       >
         <h2 id="power-title">Power Delivery</h2>
         <Lead>
-          For charging, plug a USB-C PD supply into the back. Leave it connected during a restore.
-          Unplugging it cuts power to the ports using it.
+          For external power, plug a USB-C PD power supply into the back. Leave it connected during
+          a restore. Unplugging it cuts power to the ports using it.
         </Lead>
         <GuideLink href={`${guides.mainboard}#power`}>Power and Charging</GuideLink>
       </SplitSection>

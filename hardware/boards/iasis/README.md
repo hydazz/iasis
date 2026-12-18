@@ -1,6 +1,6 @@
 # Iasis Mainboard
 
-The mainboard uses a Microchip USB7206C for the 5-port USB-C hub and an RP2354 for per-port power control and USB PD signalling. It has a separate USB-C charging input and a side connector for the optional [CM5 carrier](../cm5/README.md).
+The mainboard uses a Microchip USB7206C for the 5-port USB-C hub and an RP2354 for per-port power control and USB PD signalling. It has a separate USB-C power input and a side connector for the optional [CM5 carrier](../cm5/README.md).
 
 <img src="../../renders/mainboard.webp" alt="Iasis mainboard" width="520">
 
@@ -20,7 +20,7 @@ DFU and reboot work without a host or screen. A Mac can also accept a reboot out
 
 Restore may restart a device into DFU or recovery during identification. If preparation fails, check the Iasis app for the reason. When the status light blinks purple, the screen shows the identified count. **Hold for 3 seconds to erase and restore, or tap to cancel.** Confirmation follows the identified devices if they move ports. The host skips absent devices and replacements.
 
-At rest, the status light is green when the host agent is connected and white when the hub is on its own. Red means a charging input or controller bus fault. It can flash red briefly as the power supply disconnects.
+At rest, the status light is green when the host agent is connected and white when the hub is on its own. Red means a fault at the power input or on the controller bus. It can flash red briefly as the power supply disconnects.
 
 | Port Light     | Meaning                 |
 | -------------- | ----------------------- |

@@ -1,4 +1,4 @@
-//! Board voltage sensing and power allocation between the host and charging input.
+//! Board voltage sensing and power allocation between the host and external supply.
 
 use core::ops::RangeInclusive;
 

@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 const chips = {
   rp2354: {
     title: "RP2354",
-    lead: "IasisOS runs on the RP2354. With Iasis on a charging supply, the button can put a device into DFU even with the host unplugged.",
+    lead: "IasisOS runs on the RP2354. With external power, the button can put a device into DFU even with the host unplugged.",
     groups: [
       {
         key: "usb-c",
@@ -19,12 +19,12 @@ const chips = {
       {
         key: "power",
         name: "Power",
-        text: "Each port can run from the host or the charging supply. A fault cuts power to that port.",
+        text: "Each port can run on host or external power. A fault cuts power to that port.",
       },
       {
         key: "sensing",
         name: "Sensing",
-        text: "The RP2354 reads the voltage at each port and at the charging input.",
+        text: "The RP2354 reads the voltage at each port and at the power input.",
       },
       {
         key: "controls",
