@@ -29,24 +29,9 @@ final class DeviceBrowser {
     }
 
     func begin(_ operation: DeviceOperation, on restore: [RestoreSelection]?, showDevices: () -> Void = {}) {
-        guard let restore, let state = model.state else { return }
-        // Name each hub only when there's more than one.
-        let warnings = state.hubs.compactMap { hub -> String? in
-            guard restore.contains(where: { $0.hub == hub.serial }), hub.shortage == .limit else { return nil }
-            let warning = "Power limit reached."
-            return state.hubs.count > 1 ? "\(hub.title)\n\(warning)" : warning
-        }
+        guard let restore, model.state != nil else { return }
         showDevices()
         guard restorePrompt == nil, planning == nil else { return }
-        if warnings.isEmpty {
-            proceed(with: operation, on: restore)
-        } else {
-            restorePrompt = .power(warnings.joined(separator: "\n\n"), operation, restore)
-        }
-    }
-
-    func proceed(with operation: DeviceOperation, on restore: [RestoreSelection]) {
-        guard planning == nil else { return }
         planning = Task {
             let delay = Task {
                 try await Task.sleep(for: .milliseconds(300))
@@ -100,14 +85,12 @@ final class DeviceBrowser {
 }
 
 enum RestorePrompt {
-    case power(String, DeviceOperation, [RestoreSelection])
     case restore(RestoreConfirmation)
     case failure(String)
 
     var title: String {
         switch self {
         case .failure: "Preparation Failed"
-        case .power: "Check Hub Power"
         case let .restore(confirmation): confirmation.title
         }
     }
@@ -115,7 +98,6 @@ enum RestorePrompt {
     var message: String {
         switch self {
         case let .failure(reason): reason
-        case let .power(warning, _, _): warning
         case .restore: RestoreConfirmation.message
         }
     }

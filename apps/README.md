@@ -16,9 +16,11 @@ Select devices by hub and port, then choose **Restore…** or **Revive** from **
 
 Mac restores and revives require Apple silicon. Connect the Mac's [DFU port](https://support.apple.com/en-us/120694). For an Intel Mac with the T2 chip, follow [Apple's firmware recovery procedure](https://support.apple.com/en-us/108900). Restoring its firmware erases the Mac and requires a separate macOS installation.
 
-If Iasis warns about host power, connect a PD supply or choose **Continue**.
+**Restore** and **Revive** check [host power limits](../hardware/boards/iasis/README.md#power) on each hub before preparing devices. If a selection needs more power, connect external power or try a smaller batch.
 
-Iasis prepares the whole selection together. If a running iPhone or iPad asks for trust, unlock it and tap **Trust** to let Iasis enter recovery automatically. You can also put it into recovery yourself on the same port. Recovery and DFU don't need trust.
+If you see **Power Limit Reached**, check for amber ports waiting for power. The warning can stay visible for 30 seconds after power returns while the hub checks that the supply is stable.
+
+Iasis prepares the whole selection together. If a device asks for trust, unlock it and tap **Trust** to let Iasis enter recovery automatically. You can also put it into recovery yourself on the same port. Recovery and DFU don't need trust.
 
 **Cancel** stops preparation for the entire selection. It doesn't undo pairing or restart a device that already entered recovery or DFU.
 
