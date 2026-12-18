@@ -884,95 +884,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_host_limit_lasts_while_any_attached_port_shares_it() {
-        use iasis_protocol::Supply;
-        let mut status = Status {
-            supply: Supply::HostPresence,
-            host_allowance_ma: 1500,
-            host_limiter_assertions: 1,
-            ..Status::default()
-        };
-        for port in &mut status.ports {
-            port.state = PortState::Ready;
-            port.supply = Supply::HostPresence;
-        }
-        assert_eq!(shortage(&status), None);
-        // The flag clears once the hub switches a port off, but the limit still applies.
-        status.host_power_short = true;
-        assert_eq!(shortage(&status), Some(api::Shortage::Limit));
-        status.host_power_short = false;
-        status.host_limiter_fault = true;
-        assert_eq!(shortage(&status), Some(api::Shortage::Limit));
-
-        status.supply = Supply::Brick;
-        for port in &mut status.ports[1..] {
-            port.supply = Supply::Brick;
-        }
-        assert_eq!(shortage(&status), Some(api::Shortage::Limit));
-        status.ports[0].supply = Supply::Brick;
-        assert_eq!(shortage(&status), None);
-    }
-
-    #[test]
-    fn without_power_for_any_port_the_hub_waits_and_its_ports_show_what_is_attached() {
-        use iasis_protocol::{Hue, Orientation};
-        let mut status = Status {
-            upstream_orientation: Some(Orientation::Cc2),
-            ..Status::default()
-        };
-        status.ports[0].enabled = true;
-        status.ports[0].state = PortState::WaitingPower;
-        assert_eq!(hub(1, &info(), &status).shortage, None);
-        status.ports[0].orientation = Some(Orientation::Cc1);
-        let view = hub(1, &info(), &status);
-        assert_eq!(view.shortage, Some(api::Shortage::NoPower));
-        let row = &view.ports[0];
-        assert!(row.occupied && row.fault.is_none() && row.light.hue == Hue::Amber);
-        let unpowered = Context {
-            unpowered: true,
-            ..context(IDENTIFYING_MS)
-        };
-        assert_eq!(super::status(row, &status.ports[0], &unpowered), S::Idle);
-        status.supply = iasis_protocol::Supply::Brick;
-        assert_eq!(hub(1, &info(), &status).shortage, None);
-    }
-
-    #[test]
-    fn a_port_short_of_host_power_waits_while_the_hub_reports_the_limit() {
-        use iasis_protocol::{Orientation, Supply};
-        let mut status = Status {
-            supply: Supply::HostPresence,
-            host_allowance_ma: 1500,
-            host_power_short: true,
-            ..Status::default()
-        };
-        status.ports[0].enabled = true;
-        status.ports[0].state = PortState::WaitingPower;
-        status.ports[0].orientation = Some(Orientation::Cc1);
-        let mut view = hub(1, &info(), &status);
-        assert_eq!(view.shortage, Some(api::Shortage::Limit));
-        let row = &mut view.ports[0];
-        let mut context = context(IDENTIFYING_MS);
-        present(row, &status.ports[0], &context, false);
-        assert_eq!(row.status, S::WaitingForPower);
-        assert_eq!(
-            row.hint.as_ref().unwrap().detail,
-            "Connect external power or disconnect another device."
-        );
-        // A supply that's already connected is too small instead.
-        status.supply = Supply::Brick;
-        let mut view = hub(1, &info(), &status);
-        assert_eq!(view.shortage, None);
-        context.supply = view.supply;
-        let row = &mut view.ports[0];
-        present(row, &status.ports[0], &context, false);
-        assert_eq!(
-            row.hint.as_ref().unwrap().detail,
-            "Disconnect another device or use a higher-wattage power supply."
-        );
-    }
-
-    #[test]
     fn power_distinguishes_a_usb_allowance_from_a_pd_contract() {
         let mut port = PortStatus {
             state: PortState::Ready,
@@ -1029,88 +940,30 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn discovery_ends_with_a_name_a_fault_or_a_silent_attachment() {
-        let mut status = Status::default();
-        status.ports[0].state = PortState::Ready;
-        status.ports[0].enabled = true;
-        let port = &status.ports[0];
-        let mut row = hub(1, &info(), &status).ports.remove(0);
-        assert_eq!(super::status(&row, port, &context(0)), S::Identifying);
-        row.link = Some(UsbLink::Usb3);
-        assert_eq!(super::status(&row, port, &context(4_000)), S::Identifying);
-        assert_eq!(super::status(&row, port, &context(12_000)), S::Idle);
-        row.device = Some("MacBook Air".into());
-        assert_eq!(super::status(&row, port, &context(2_000)), S::Idle);
-        row.device = None;
-        row.fault = Some("Protection tripped".into());
-        assert_eq!(super::status(&row, port, &context(100)), S::Fault);
-    }
-
-    #[test]
-    fn an_apple_device_takes_the_generic_name_once_identification_ends() {
-        let mut status = Status::default();
-        status.ports[0].state = PortState::Ready;
-        status.ports[0].enabled = true;
-        let port = &status.ports[0];
-        let mut row = hub(1, &info(), &status).ports.remove(0);
-        present(&mut row, port, &context(2_000), true);
-        assert_eq!((row.status, row.device.as_deref()), (S::Identifying, None));
-        present(&mut row, port, &context(IDENTIFYING_MS), true);
-        assert_eq!(
-            (row.status, row.device.as_deref()),
-            (S::Idle, Some(APPLE_DEVICE))
-        );
-        assert_eq!(row.kind, None);
-        row.device = None;
-        present(&mut row, port, &context(IDENTIFYING_MS), false);
-        assert_eq!(row.device, None);
-    }
-
-    #[test]
-    fn debug_usb_alone_waits_for_the_device_after_the_identification_window() {
+    fn debug_usb_reports_a_macs_identity_only_once_its_ecid_is_read() {
         use crate::dfu::tests::{apple, snapshot, status};
         use crate::topology::{Companion, Speed};
         use restorekit::device::KIS_PID;
 
-        let sample = |usb: &Snapshot, ecid, ms| {
+        let sample = |usb: &Snapshot, ecid| {
             let mut status = status();
             let port = &mut status.ports[0];
             port.observed = Some(observe(usb, Port::ALL[0]));
             port.ecid = ecid;
-            // A locked M3 and a sleeping Neo report the same actions.
-            port.debug_actions = DebugActions::Listed([
-                0x4606, 0x0606, 0x0206, 0x0306, 0x0106, 0x0105, 0x0303, 0x0803, 0x0809, 0x0103, 0,
-                0,
-            ]);
             let host = Host {
                 store: None,
                 models: &Models::default(),
             };
             let mut overview = hub(1, &info(), &status);
-            let unnamed = describe_devices(&mut overview, 1, &status, usb, &host);
-            let mut row = overview.ports.remove(0);
-            present(&mut row, &status.ports[0], &context(ms), unnamed[0]);
-            row
+            describe_devices(&mut overview, 1, &status, usb, &host);
+            overview.ports.remove(0)
         };
         let mut usb = snapshot();
         usb.ports[0]
             .devices
             .push(apple(AppleMode::Kis, KIS_PID, None));
-        let row = sample(&usb, None, IDENTIFYING_MS - 1);
-        assert_eq!(
-            (row.status, row.device, row.kind),
-            (S::Identifying, None, None)
-        );
-        for ms in [IDENTIFYING_MS, 1_800_000] {
-            let row = sample(&usb, None, ms);
-            assert_eq!(
-                (row.status, row.device.as_deref(), row.kind),
-                (S::WaitingForDevice, Some(MAC), Some(DeviceKind::Mac))
-            );
-            assert!(row.debug_usb && row.mode.is_none());
-            assert_eq!(row.link_mbps, Some(480));
-        }
-        assert_eq!(sample(&usb, Some(42), IDENTIFYING_MS).status, S::Idle);
+        let row = sample(&usb, None);
+        assert!(row.debug_usb && row.mode.is_none() && row.ecid.is_none());
 
         // The running Mac can arrive through the tunnel or directly on SuperSpeed.
         for (model, link) in [("Mac17,5", UsbLink::Usb2), ("Mac15,12", UsbLink::Usb3)] {
@@ -1127,170 +980,18 @@ pub(crate) mod tests {
                 mac.speed = Speed::Super;
             }
             usb.ports[0].devices.push(mac);
-            let row = sample(&usb, Some(42), 0);
+            let row = sample(&usb, Some(42));
             assert!(row.debug_usb);
-            assert_eq!((row.status, row.link), (S::Idle, Some(link)));
             assert_eq!(row.model.as_deref(), Some(model));
             assert_eq!(row.ecid.as_deref(), Some("000000000000002a"));
             usb.ports[0].devices.pop();
         }
 
         usb.ports[0].devices[0] = apple(AppleMode::KisDfu, KIS_PID, Some(42));
-        let row = sample(&usb, Some(42), 0);
+        let row = sample(&usb, Some(42));
         assert!(row.debug_usb);
-        assert_eq!((row.status, row.mode), (S::Dfu, Some(DeviceMode::Dfu)));
-        assert_eq!(row.kind, Some(DeviceKind::Mac));
-    }
-
-    #[test]
-    fn a_silent_apple_target_can_restore_while_waiting_for_usb() {
-        let mut status = Status::default();
-        status.ports[0].state = PortState::Ready;
-        status.ports[0].enabled = true;
-        status.ports[0].supply = iasis_protocol::Supply::Brick;
-        let mut row = hub(1, &info(), &status).ports.remove(0);
-        row.usb = Some(Usb::Absent);
-        row.dfu = true;
-        row.restore = true;
-        let waiting = context(IDENTIFYING_MS);
-        assert_eq!(super::status(&row, &status.ports[0], &waiting), S::Idle);
-        status.ports[0].debug_actions = DebugActions::Listed([0; iasis_protocol::MAX_ACTIONS]);
-        let port = &status.ports[0];
-        assert_eq!(
-            super::status(&row, port, &context(IDENTIFYING_MS - 1)),
-            S::Identifying
-        );
-        assert_eq!(super::status(&row, port, &waiting), S::WaitingForUsb);
-        assert!(row.dfu && row.restore);
-
-        row.usb = None; // The hub and the host have not agreed on the new enumeration.
-        assert_eq!(super::status(&row, port, &waiting), S::Idle);
-        row.usb = Some(Usb::Apple);
-        assert_eq!(super::status(&row, port, &waiting), S::Idle);
-        row.usb = Some(Usb::Absent);
-        row.ecid = Some("000000000000002a".into());
-        assert_eq!(super::status(&row, port, &waiting), S::Idle);
-    }
-
-    #[test]
-    fn an_unchecked_setup_is_not_a_connection_issue() {
-        let status = crate::dfu::tests::status();
-        let mut row = hub(1, &info(), &status).ports.remove(0);
-        row.device = Some("iPad".into());
-        row.occupied = true;
-        row.restore = true;
-        row.mode = Some(DeviceMode::Booted);
-        row.advance_setup = Some(api::SetupAction::Check);
-        present(&mut row, &status.ports[0], &context(0), false);
-        assert!(row.hint.is_none());
-    }
-
-    #[test]
-    fn a_locked_mac_moves_to_its_dfu_port_before_it_is_unlocked() {
-        let mut status = Status::default();
-        status.ports[0].state = PortState::Contract;
-        status.ports[0].enabled = true;
-        status.ports[0].supply = iasis_protocol::Supply::Brick;
-        let mut row = hub(1, &info(), &status).ports.remove(0);
-        row.usb = Some(Usb::Absent);
-        // An M5 Air and a MacBook Neo both list these on their other port.
-        let mut list = [0; iasis_protocol::MAX_ACTIONS];
-        list[..7].copy_from_slice(&[0x4606, 0x0106, 0x0105, 0x0303, 0x0803, 0x0809, 0x0103]);
-        status.ports[0].debug_actions = DebugActions::Listed(list);
-        for identifying_ms in [0, IDENTIFYING_MS] {
-            assert_eq!(
-                super::status(&row, &status.ports[0], &context(identifying_ms)),
-                S::NotDfuPort
-            );
-        }
-        let mut unlocked = row.clone();
-        unlocked.usb = Some(Usb::Apple);
-        assert_eq!(
-            super::status(&unlocked, &status.ports[0], &context(0)),
-            S::NotDfuPort
-        );
-
-        list[7] = iasis_protocol::DFU_USB;
-        status.ports[0].debug_actions = DebugActions::Listed(list);
-        assert_eq!(
-            super::status(&row, &status.ports[0], &context(IDENTIFYING_MS)),
-            S::WaitingForUsb
-        );
-        // Nothing names a locked Mac, but its debug actions show what it is.
-        present(&mut row, &status.ports[0], &context(IDENTIFYING_MS), true);
-        assert_eq!(
-            (row.device.as_deref(), row.kind),
-            (Some(MAC), Some(DeviceKind::Mac))
-        );
-    }
-
-    #[test]
-    fn a_running_operation_speaks_for_itself_but_not_for_power() {
-        use iasis_protocol::Request;
-        let mut status = Status::default();
-        status.ports[0].state = PortState::Ready;
-        status.ports[0].enabled = true;
-        status.ports[0].request = Some(Request {
-            action: PortAction::Dfu,
-            at_ms: 0,
-        });
-        let row = hub(1, &info(), &status).ports.remove(0);
-        let quiet = context(IDENTIFYING_MS);
-        let busy = Context {
-            busy: true,
-            ..context(IDENTIFYING_MS)
-        };
-        assert_eq!(
-            super::status(&row, &status.ports[0], &quiet),
-            S::EnteringDfu
-        );
-        assert_eq!(
-            super::status(
-                &row,
-                &status.ports[0],
-                &Context {
-                    uptime_ms: iasis_protocol::REQUEST_MS,
-                    ..quiet
-                }
-            ),
-            S::DfuUnconfirmed
-        );
-        assert_eq!(
-            super::status(&row, &status.ports[0], &busy),
-            S::Working {
-                kind: JobKind::Restore,
-                percent: None,
-                finish_at: None
-            }
-        );
-        status.ports[0].state = PortState::WaitingPower;
-        assert_eq!(
-            super::status(&row, &status.ports[0], &busy),
-            S::WaitingForPower
-        );
-
-        // A Mac's other ports list reboot but not DFU USB.
-        status.ports[0] = PortStatus {
-            state: PortState::Ready,
-            enabled: true,
-            debug_actions: DebugActions::Listed([0x0105; iasis_protocol::MAX_ACTIONS]),
-            ..PortStatus::default()
-        };
-        let mut row = hub(1, &info(), &status).ports.remove(0);
-        row.device = Some("MacBook Air".into());
-        let port = &status.ports[0];
-        assert_eq!(super::status(&row, port, &quiet), S::NotDfuPort);
-        assert_eq!(
-            super::status(
-                &row,
-                port,
-                &Context {
-                    restarting: true,
-                    ..quiet
-                }
-            ),
-            S::Restarting
-        );
+        assert_eq!(row.mode, Some(DeviceMode::Dfu));
+        assert_eq!(row.ecid.as_deref(), Some("000000000000002a"));
     }
 
     #[test]

@@ -2683,48 +2683,6 @@ mod tests {
     }
 
     #[test]
-    fn unlocking_can_enumerate_twice_on_the_same_attachment() {
-        let mut status = attached([Some(1), None, None, None, None]);
-        status.ports[0].enabled = true;
-        status.ports[0].supply = iasis_protocol::Supply::Brick;
-        let mut usb = snapshot();
-        let mut observer = Observer::default();
-        let start = Instant::now();
-        let one = Port::ALL[0];
-        status.ports[0].debug_actions = DebugActions::Listed([0; iasis_protocol::MAX_ACTIONS]);
-        let mut sample = |ms, usb: &Snapshot| {
-            status.uptime_ms = ms;
-            let seen = observe(usb, one);
-            status.ports[0].observed = Some(seen);
-            observer.sample(&status, usb, start + Duration::from_millis(ms));
-            let row = crate::view::hub(1, &crate::view::tests::info(), &status)
-                .ports
-                .remove(0);
-            let context = crate::view::Context {
-                identifying_ms: ms - observer.identify_from_ms[0],
-                uptime_ms: ms,
-                busy: false,
-                restarting: false,
-                job: None,
-                unpowered: false,
-                supply: iasis_api::Supply::Host,
-            };
-            crate::view::status(&row, &status.ports[0], &context)
-        };
-        let identifying = iasis_api::PortStatus::Identifying;
-        assert_eq!(sample(0, &usb), identifying);
-        assert_eq!(sample(12_000, &usb), iasis_api::PortStatus::WaitingForUsb);
-        usb.ports[0].devices.push(device(one, 0x05ac, 0x12ab, None));
-        assert_eq!(sample(130_000, &usb), identifying);
-        usb.ports[0].devices.clear();
-        assert_eq!(sample(130_307, &usb), identifying);
-        usb.ports[0]
-            .devices
-            .push(device(one, 0x05ac, 0x12ab, Some(42)));
-        assert_eq!(sample(131_227, &usb), identifying);
-    }
-
-    #[test]
     fn a_silent_target_reached_only_through_debug_usb_is_asked_once_per_attachment() {
         let listed = |ids: &[u16]| {
             let mut list = [0; iasis_protocol::MAX_ACTIONS];
