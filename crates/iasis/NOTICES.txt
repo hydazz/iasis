@@ -15,7 +15,7 @@ libzip                                 BSD-3-Clause
 curl                                   curl
 OpenSSL                                Apache-2.0
 zlib                                   Zlib
-usbmuxd (Linux, Windows)               GPL-3.0-or-later
+usbmuxd (Linux, Windows)               GPL-2.0-only OR GPL-3.0-only
 pktkit, pcap                           MIT
 Lucide Icons                           ISC
 
