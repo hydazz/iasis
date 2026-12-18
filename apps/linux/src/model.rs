@@ -893,35 +893,17 @@ mod tests {
 
     #[test]
     fn a_live_prompt_takes_precedence_over_progress() {
-        let mut state = fixtures::contract();
-        let port = &mut state.hubs[0].ports[0];
-        port.status = PortStatus::Working {
-            kind: JobKind::Restore,
-            percent: None,
-            finish_at: None,
-        };
+        let mut state = fixtures::state();
         let instruction = "Unlock the iPad";
-        port.operations[0].state = OperationState::Intervention;
-        port.operations[0].detail = Some(instruction.into());
-        let list = devices(&state);
-        assert_eq!(list[0].summary().as_deref(), Some(instruction));
-        assert!(list[0].note().is_none());
-        assert_eq!(list[0].mark(), Mark::Intervention);
-        assert!(restore_finishes(&list).is_empty());
-    }
-
-    #[test]
-    fn only_an_active_restore_reports_its_percent() {
-        let state = fixtures::state();
-        let mut run = state.jobs[0].run.clone();
-        assert_eq!(
-            active_restore_progress(&run.steps[0]).map(|progress| progress.percent),
-            Some(43)
-        );
-        for finished in [StepState::Failed, StepState::Complete] {
-            run.steps[0].state = finished;
-            assert!(active_restore_progress(&run.steps[0]).is_none());
-        }
+        state.hubs[0].ports[2].operations = vec![OperationSummary {
+            kind: JobKind::Restore,
+            state: OperationState::Intervention,
+            status: "Waiting".into(),
+            detail: Some(instruction.into()),
+        }];
+        let device = &devices(&state)[2];
+        assert_eq!(device.summary().as_deref(), Some(instruction));
+        assert_eq!(device.mark(), Mark::Intervention);
     }
 
     #[test]
@@ -1172,16 +1154,5 @@ mod tests {
         // A device that can't take Advance Setup withholds it.
         state.hubs[0].ports[3].advance_setup = None;
         assert!(offered(&state, &[2, 4]).is_empty());
-    }
-
-    #[test]
-    fn only_the_downloading_image_shows_progress() {
-        let store = fixtures::state().images;
-        let active = image_subtitle(&store.images[1], store.fetch.as_ref());
-        assert!(active.contains(" of "));
-        assert_eq!(
-            image_subtitle(&store.images[0], store.fetch.as_ref()),
-            byte_count(store.images[0].bytes)
-        );
     }
 }

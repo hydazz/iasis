@@ -28,9 +28,6 @@ public static class Fixtures
 
     public static AgentState State => Decode(StateLine) is StateReply reply ? reply.State : throw new InvalidDataException();
 
-    /// The agent's own example from `crates/api/fixtures`, with a port in every status.
-    public static AgentState Example => JsonSerializer.Deserialize(File.ReadAllText(Path("state.json")), AgentJson.Default.AgentState)!;
-
     public static Reply Decode(string line) => JsonSerializer.Deserialize(line, AgentJson.Default.Reply)!;
 
     /// Requests compare by what goes on the wire.

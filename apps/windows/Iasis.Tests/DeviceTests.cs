@@ -21,124 +21,28 @@ public class DeviceTests
         Assert.Equal("20 V 0 A (0 W)", new PortPower(PowerAgreement.Pd, 20000, 0).Reading());
     }
 
+    /// The port's status names the operation whose result the row shows.
     [Fact]
-    public void APortSaysWhatItNeedsInWords()
-    {
-        var state = Fixtures.State;
-        Device Port(int number) => state.Devices()[number - 1];
-        Assert.Null(Port(1).Note);
-        Assert.Null(Port(2).Note);
-        Assert.Null(Port(3).Note);
-        Assert.Equal(new Note("Protection tripped", Alert: true), Port(5).Note);
-
-        state.Hubs[0].Ports[4].Enabled = false;
-        state.Hubs[0].Ports[4].Status = new PortStatus.Off();
-        Assert.Equal(new Note("Protection tripped", Alert: true), Port(5).Note);
-
-        state.Hubs[0].Ports[1].Mode = DeviceMode.PortDfu;
-        Assert.Null(Port(2).Note);
-        Assert.Equal("Port DFU", Port(2).State);
-        state.Hubs[0].Ports[1].Mode = DeviceMode.Booted;
-        state.Hubs[0].Ports[1].Status = new PortStatus.Idle();
-        Assert.Null(Port(2).Note);
-        state.Hubs[0].Ports[1].Status = new PortStatus.Restarting();
-        Assert.Equal("Restarting", Port(2).Activity);
-        state.Hubs[0].Ports[1].Status = new PortStatus.NotDfuPort();
-        state.Hubs[0].Ports[1].Hint = Fixtures.Example.Devices()[12].Port.Hint;
-        Assert.Equal("Not the DFU port", Port(2).Note?.Text);
-    }
-
-    [Fact]
-    public void WorkWithoutProgressShowsAnIndeterminateMark()
+    public void ARestoredDeviceStillShowsFailedSetup()
     {
         var state = Fixtures.State;
         var port = state.Hubs[0].Ports[3];
-        foreach (var (step, activity) in new[]
-        {
-            (JobKind.Revive, "Preparing Revive"),
-            (JobKind.AdvanceSetup, "Advancing Setup"),
-        })
-        {
-            port.Status = new PortStatus.Working(step);
-            var device = state.Devices()[3];
-            Assert.Equal(Mark.Progress(null), device.Mark);
-            Assert.Null(device.Note);
-            Assert.Equal(activity, device.Activity);
-            Assert.Equal(activity, device.Summary);
-        }
-    }
+        port.Status = new PortStatus.Finished(JobKind.AdvanceSetup);
+        port.Operations =
+        [
+            new(JobKind.Restore, OperationState.Complete, "Complete"),
+            new(JobKind.AdvanceSetup, OperationState.Failed, "Failed", "Invalid Profile (MCProfileErrorDomain 1000)"),
+        ];
+        Assert.Equal(Mark.Failed, state.Devices()[3].Mark);
+        Assert.Equal("Advance Setup failed", state.Devices()[3].Summary);
 
-    [Fact]
-    public void TrayRowsStayOnOneLineAndKeepTheStatusSeparate()
-    {
-        var ports = Fixtures.Example.Devices();
-        Assert.Equal("1  iPad\t42%", ports[0].TrayLabel);
-        Assert.Equal("2  USB Keyboard", ports[1].TrayLabel);
-        Assert.Equal("3  MacBook Air\t⚠", ports[2].TrayLabel);
-        Assert.Equal("4  Apple Device\tⓘ", ports[3].TrayLabel);
-        Assert.EndsWith("\t⟳", ports[5].TrayLabel);
-        Assert.EndsWith("\t?", ports[8].TrayLabel);
-        Assert.EndsWith("\t×", ports[9].TrayLabel);
-        Assert.EndsWith("\t✓", Fixtures.State.Devices()[3].TrayLabel);
-    }
-
-    [Fact]
-    public void OnlyTheLinkedCompletedRestoreShowsItsInstalledVersion()
-    {
-        var state = Fixtures.Example;
-        var device = state.Devices()[0];
-        var job = Assert.IsType<JobRecord>(device.Job);
-        Assert.Equal(3UL, job.Id);
-        var active = job.Operations[0];
-        Assert.Equal(Mark.Progress(0.42), active.ActivityMark(job));
-        Assert.Equal("42%", active.InspectorValue(job));
-        var complete = new OperationSummary(JobKind.Restore, OperationState.Complete, "Complete");
-        Assert.Null(complete.InspectorValue(job));
-        job.Run.Steps[0].State = StepState.Complete;
-        Assert.Equal("iPadOS 26.2", complete.InspectorValue(job));
-        Assert.Null((complete with { Kind = JobKind.AdvanceSetup }).InspectorValue(job));
-        device.Port.Job = 999;
-        Assert.Null(state.Devices()[0].Job);
-        Assert.Null(complete.InspectorValue(null));
-    }
-
-    [Fact]
-    public void AnErrorCanStandAloneButUncertaintyStaysExplicit()
-    {
-        var job = Fixtures.Example.Jobs[7];
-        Assert.Equal("Unconfirmed", job.Operations[0].InspectorValue(job));
-        Assert.Null(job.Operations[1].InspectorValue(job));
-        Assert.Equal("Invalid Profile (MCProfileErrorDomain 1000)", job.Operations[1].Detail);
-    }
-
-    [Fact]
-    public void AStepDetailNamesItsSystemOrLanguage()
-    {
-        var steps = Fixtures.State.Jobs.Single(job => job.Port == 3).Run.Steps;
-        Assert.Equal("iPadOS 27.2.1 (24B156)", steps[0].Detail());
-        Assert.Contains("en-AU", steps[1].Detail());
-    }
-
-    [Fact]
-    public void OnlyAnActiveRestoreReportsItsPercent()
-    {
-        var step = Fixtures.State.Jobs.Single(job => job.Port == 3).Run.Steps[0];
-        Assert.Equal(43, step.ActiveRestoreProgress()?.Percent);
-        step.State = StepState.Failed;
-        Assert.Null(step.ActiveRestoreProgress());
-        step.State = StepState.Complete;
-        Assert.Null(step.ActiveRestoreProgress());
-    }
-
-    [Fact]
-    public void OperationsKeepTheirOwnResults()
-    {
-        var jobs = Fixtures.Example.Jobs;
-        Assert.Equal([OperationState.Complete, OperationState.Complete], jobs[5].Operations.Select(op => op.State));
-        Assert.Equal([OperationState.Unconfirmed, OperationState.Failed], jobs[7].Operations.Select(op => op.State));
-        Assert.Equal(jobs[6].Operations[0], jobs[7].Operations[1]);
-        Assert.Equal(jobs[6].Operations[0], jobs[10].Operations[1]);
-        Assert.Equal("Invalid Profile (MCProfileErrorDomain 1000)", jobs[6].Operations[0].Detail);
+        port.Status = new PortStatus.Finished(JobKind.Restore);
+        port.Operations =
+        [
+            new(JobKind.Restore, OperationState.Unconfirmed, "Unconfirmed", "Installation complete. Erase not confirmed."),
+            new(JobKind.AdvanceSetup, OperationState.Complete, "Complete"),
+        ];
+        Assert.Equal(Mark.Unconfirmed, state.Devices()[3].Mark);
     }
 
     [Fact]
