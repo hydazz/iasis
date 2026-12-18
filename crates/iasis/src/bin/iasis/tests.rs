@@ -68,5 +68,7 @@ fn the_erase_confirmation_names_each_device_and_the_build_it_installs() {
         assert!(stored.contains(&device.ecid) && latest.contains(&device.ecid));
     }
     assert!(stored.contains("26A100"));
+    assert!(stored.contains("Use --latest to install macOS 27.2.1 (26B131) instead."));
+    assert!(!latest.contains("--latest"));
     assert!(latest.contains("26B131") && !latest.contains("26A100"));
 }

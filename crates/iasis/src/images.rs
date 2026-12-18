@@ -1523,9 +1523,8 @@ impl Store {
         }
     }
 
-    /// Take the release the operator confirmed, or else prefer the newest eligible local image
-    /// unless `latest` requests a newer signed release. Fall back to a matching local image
-    /// when the catalog is unreachable.
+    /// Honor a confirmed build. Otherwise prefer a local image unless `latest`
+    /// requests the latest signed release and the catalog is reachable.
     fn pick(&self, chip: u32, board: u32, choice: &Choice) -> Result<Pick> {
         if let Some(reason) = crate::restore::restore_issue(chip) {
             bail!(reason);

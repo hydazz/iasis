@@ -126,7 +126,7 @@ pub struct Restore {
     /// Erase without asking. The devices must still be the ones identified
     #[arg(long, short)]
     pub yes: bool,
-    /// Download Apple's newest signed release even if an older signed image is stored
+    /// Prefer Apple's latest signed release over a stored image
     #[arg(long)]
     pub latest: bool,
     #[command(flatten)]
@@ -139,7 +139,7 @@ pub struct Restore {
 pub struct Revive {
     #[command(flatten)]
     pub act: Act,
-    /// Download Apple's newest signed release even if an older signed image is stored
+    /// Prefer Apple's latest signed release over a stored image
     #[arg(long)]
     pub latest: bool,
     #[command(flatten)]
