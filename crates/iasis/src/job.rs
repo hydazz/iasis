@@ -1013,6 +1013,24 @@ enum Next {
 }
 
 impl ModeEntry {
+    /// Waiting can span many polls. Verify only when this observation would
+    /// confirm the Mac, issue a command or start a worker.
+    #[cfg(target_os = "linux")]
+    fn verify_kis(
+        &self,
+        next: Next,
+        snapshot: &Snapshot,
+        verify: impl FnOnce(&crate::topology::UsbDevice, u64) -> Result<()>,
+    ) -> Result<Next> {
+        if !matches!(next, Next::Wait)
+            && let Some(ecid) = self.expected
+            && let Some(device) = snapshot.target(self.port).filter(|d| d.is_debug_usb())
+        {
+            verify(device, ecid)?;
+        }
+        Ok(next)
+    }
+
     fn observe(
         &mut self,
         serial: u64,
@@ -1176,12 +1194,17 @@ fn enter(
             {
                 snapshot.query_port_identity(port);
             }
-            match entry.observe(
+            let next = entry.observe(
                 hub.work.hub,
                 &status,
                 &snapshot,
                 crate::native::mux::missing_for,
-            )? {
+            )?;
+            #[cfg(target_os = "linux")]
+            let next = entry.verify_kis(next, &snapshot, |device, ecid| {
+                link.verify_kis(port, status.ports[port.index()].generation, device, ecid)
+            })?;
+            match next {
                 Next::Ready(located) => return Ok(located),
                 Next::Dfu { unmap } => {
                     check()?;
@@ -1450,6 +1473,62 @@ mod tests {
         state.ports[0].state = protocol::PortState::Ready;
         let error = entry.observe(8, &state, &usb, |_| None).err().unwrap();
         assert!(error.to_string().contains("No PD contract"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn cached_dfu_cannot_authorise_confirmation_unmap_or_a_worker() {
+        use crate::dfu::tests::{apple, snapshot, status};
+        use protocol::{DEBUG_USB, DebugActions};
+        let mut status = status();
+        let state = &mut status.ports[0];
+        state.debug_actions =
+            DebugActions::Listed([DEBUG_USB, 0x0606, 0x0106, 0x0105, 0, 0, 0, 0, 0, 0, 0, 0]);
+        state.debug_usb_mapped = Some(true);
+        state.generation = 8;
+        state.operation = Some(OperationStatus {
+            kind: protocol::JobKind::Restore,
+            ecid: 42,
+            phase: OperationPhase::Preparing,
+            progress: 0,
+        });
+        for (purpose, model) in [
+            (Purpose::Identify, "Mac17,5"),
+            (Purpose::Install, "Mac15,12"),
+            (Purpose::Install, "Mac17,5"),
+            (Purpose::Retry, "Mac17,5"),
+        ] {
+            let mut usb = snapshot();
+            let mut mac = apple(AppleMode::KisDfu, 0x1881, Some(42));
+            mac.apple.as_mut().unwrap().model = Some(model.into());
+            usb.ports[0].devices.push(mac);
+            let mut entry = ModeEntry {
+                port: Port::ALL[0],
+                generation: 7,
+                expected: Some(42),
+                purpose,
+                requested: None,
+            };
+            let mut decide = |answer| {
+                let next = entry.observe(8, &status, &usb, |_| None)?;
+                entry.verify_kis(next, &usb, |_, expected| {
+                    ensure!(answer == Some(expected), "unverified");
+                    Ok(())
+                })
+            };
+            for answer in [None, Some(43)] {
+                assert_eq!(decide(answer).err().unwrap().to_string(), "unverified");
+            }
+            // The selected Mac may legitimately have re-enumerated before this check.
+            if model == "Mac15,12" {
+                assert!(matches!(decide(Some(42)), Ok(Next::Dfu { unmap: Some(_) })));
+            } else {
+                assert!(matches!(decide(Some(42)), Ok(Next::Ready(_))));
+            }
+            entry
+                .verify_kis(Next::Wait, &usb, |_, _| panic!("poll"))
+                .unwrap();
+        }
     }
 
     #[test]

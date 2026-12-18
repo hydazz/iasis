@@ -1,6 +1,9 @@
 //! One host session reports USB identities and restore jobs to a hub. Periodic reports renew
 //! the lease even when no device has changed.
 
+#[cfg(target_os = "linux")]
+mod kis;
+
 use std::{
     hash::{BuildHasher, RandomState},
     sync::{
@@ -892,14 +895,12 @@ impl Shared {
                 (&known[index], &enumeration),
                 (Some((seen, apple)), Some(now)) if seen == now && apple.ecid().is_some()
             );
-            // Linux tunnels identify Macs behind Debug USB except while a restore job owns
-            // the port.
+            // The Linux tunnel or the job holding the port owns all KIS reads.
+            // A background claim can interrupt the job's identity check.
             #[cfg(target_os = "linux")]
             let settled = settled
                 || target.is_some_and(|device| {
-                    (device.product_id == restorekit::device::KIS_PID
-                        && !self.work.job_has_device(port))
-                        || self.tunnels.session(device).is_some()
+                    device.is_debug_usb() || self.tunnels.session(device).is_some()
                 });
             // Probing a target during a restore can interrupt its worker.
             if enumeration.is_some()

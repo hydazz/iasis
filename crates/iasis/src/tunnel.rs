@@ -271,8 +271,7 @@ impl Tunnel {
             };
             self.publish(None);
             if let Ok(Ended::Dfu(apple)) = result {
-                // DFU ends with this USB arrival. Polling again can race cache eviction
-                // on disconnect and hold up the next device while GET_INFO retries.
+                // Keep the identity for this tunnel without polling a Mac in DFU.
                 self.state.identity.set(apple).unwrap();
                 self.version.fetch_add(1, Ordering::Relaxed);
                 self.changes.changed();
@@ -300,8 +299,9 @@ impl Tunnel {
         let Some(_held) = self.work.tunnel(self.port) else {
             return Ok(Ended::Stopped);
         };
-        // Only open an RSM channel when RestoreKit has ruled out DFU.
-        let read = restorekit::device::from_usb(&self.info);
+        // USB persist can keep the same address across a Mac swap during sleep.
+        // A new tunnel must ask the endpoint before choosing DFU or RSM.
+        let read = restorekit::device::from_usb_uncached(&self.info);
         if self.stopped() {
             return Ok(Ended::Stopped);
         }
