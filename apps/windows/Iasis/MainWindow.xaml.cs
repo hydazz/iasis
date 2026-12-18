@@ -107,35 +107,17 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// Starts a restore or revive, checking hub power first. Restores also confirm the erase.
+    /// Prepares the selection and asks for confirmation before erasing.
     public async void Begin(Operation operation, List<Selection>? hubs)
     {
-        if (hubs is null || model.State is not { } state)
+        if (hubs is null || model.State is null)
         {
             return;
         }
-        var warning = state.PowerWarning(hubs);
         ShowWindow();
         if (prompting)
         {
             return;
-        }
-        if (warning is not null)
-        {
-            prompting = true;
-            var result = await Dialogs.Show(new ContentDialog
-            {
-                Title = "Check Hub Power",
-                Content = Message(warning),
-                PrimaryButtonText = "Continue",
-                CloseButtonText = "Cancel",
-                DefaultButton = ContentDialogButton.Primary,
-            }, this);
-            prompting = false;
-            if (result != ContentDialogResult.Primary)
-            {
-                return;
-            }
         }
         prompting = true;
         Reply? prepared;
@@ -145,7 +127,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception error)
         {
-            model.Report(error);
+            await model.Alert("Preparation Failed", error.Message);
             return;
         }
         finally

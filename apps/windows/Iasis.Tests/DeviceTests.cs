@@ -294,36 +294,6 @@ public class DeviceTests
     }
 
     [Fact]
-    public void APowerWarningNamesItsHubOnlyAmongSeveral()
-    {
-        var state = Fixtures.State;
-        state.Hubs[0].Shortage = Shortage.Limit;
-        var cart = Fixtures.State.Hubs[0];
-        cart.Serial = "80000000a515000f";
-        cart.Title = "Cart";
-        cart.Shortage = Shortage.Limit;
-        var spare = Fixtures.State.Hubs[0];
-        spare.Serial = "50000000a515000c";
-        spare.Title = "Spare";
-        spare.Shortage = Shortage.Limit;
-        state.Hubs.AddRange([cart, spare]);
-        List<Selection> chosen = [new("a0000000a5150010", 77, []), new("80000000a515000f", 77, [])];
-        var warning = state.PowerWarning(chosen);
-        Assert.Contains(state.Hubs[0].Title, warning);
-        Assert.Contains(cart.Title, warning);
-        Assert.DoesNotContain(spare.Title, warning);
-        var single = Fixtures.State;
-        single.Hubs[0].Shortage = Shortage.Limit;
-        var singleWarning = single.PowerWarning(chosen);
-        Assert.NotNull(singleWarning);
-        Assert.DoesNotContain(single.Hubs[0].Title, singleWarning);
-        // A hub with no power for any port has nothing for a restore to share.
-        state.Hubs[0].Shortage = Shortage.NoPower;
-        cart.Shortage = null;
-        Assert.Null(state.PowerWarning(chosen));
-    }
-
-    [Fact]
     public void AReplacementCannotInheritAnOpenMenusActions()
     {
         // Each state is decoded afresh, as each agent update is.
