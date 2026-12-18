@@ -90,6 +90,46 @@ impl Attendance {
             .filter(|link| link.alive())
     }
 
+    /// Confirmation can beat the tunnel's first DFU report. Borrow an idle
+    /// interface for discovery without stopping a peer's active tunnel.
+    #[cfg(target_os = "linux")]
+    fn probe_debug_usb(&self, snapshot: &mut Snapshot, mut missing: u8) -> u8 {
+        for port in Port::ALL {
+            let bit = 1 << port.index();
+            if missing & bit != 0 && snapshot.target(port).is_some_and(|d| d.is_debug_usb()) {
+                missing &= !bit;
+                if let Some(_held) = self.work.tunnel(port) {
+                    snapshot.query_port_identity(port);
+                }
+            }
+        }
+        missing
+    }
+
+    /// Admission holds the reservation lock, but a tunnel may still own the interface.
+    #[cfg(target_os = "linux")]
+    fn verify_idle_kis(
+        &self,
+        status: &iasis_protocol::Status,
+        snapshot: &Snapshot,
+        port: Port,
+        ecid: u64,
+    ) -> Result<()> {
+        let Some(device) = snapshot.target(port).filter(|d| d.is_debug_usb()) else {
+            return Ok(());
+        };
+        self.work.ports.lock().unwrap()[port.index()].require_idle(port)?;
+        let state = &status.ports[port.index()];
+        ensure!(!state.operating(), "The device is busy");
+        let link = self.link().context("The hub disconnected")?;
+        ensure!(
+            status.host.is_some_and(|host| host.id == link.session()),
+            "The hub reconnected"
+        );
+        let _taken = self.work.take(port)?;
+        link.verify_kis(port, state.generation, device, ecid)
+    }
+
     pub(crate) fn disconnects(&self) -> u64 {
         self.disconnects.load(Ordering::Relaxed)
     }
@@ -532,6 +572,11 @@ fn submit_confirmed(
                 skipped.insert(key, reason);
                 continue;
             }
+            #[cfg(target_os = "linux")]
+            if let Err(error) = hub.verify_idle_kis(&status, &snapshot, port, ecid) {
+                skipped.insert(key, error.to_string());
+                continue;
+            }
             targets.push(Target {
                 port,
                 generation: state.generation,
@@ -624,6 +669,8 @@ fn check_prepared(
             .actions(&status.ports[port.index()], crate::native::mux::missing_for)
             .restore
             .map_err(anyhow::Error::msg)?;
+        #[cfg(target_os = "linux")]
+        hub.verify_idle_kis(status, snapshot, port, ecid)?;
     }
     Ok(())
 }
@@ -926,6 +973,15 @@ impl Agent {
             ensure!(hubs.insert(hub.work.hub), "The same hub is selected twice");
             for &target in &selection.targets {
                 let command = self.reserve_command(&hub, target.port)?;
+                #[cfg(target_os = "linux")]
+                if let Some(device) = _snapshot.target(target.port).filter(|d| d.is_debug_usb())
+                    && let Some(ecid) = target
+                        .ecid
+                        .or_else(|| device_ecid(&_snapshot, target.port, None))
+                {
+                    let _taken = hub.work.take(target.port)?;
+                    link.verify_kis(target.port, target.generation, device, ecid)?;
+                }
                 reserved.push((command, link.clone(), target));
             }
         }
@@ -1175,6 +1231,8 @@ impl Agent {
                             )
                             .map_err(anyhow::Error::msg)?
                     {
+                        #[cfg(target_os = "linux")]
+                        hub.verify_idle_kis(&status, &snapshot, port, ecid)?;
                         return Ok(ecid);
                     }
                 }
@@ -1345,6 +1403,12 @@ impl Agent {
             let port = target.port;
             hub.work.ports.lock().unwrap()[port.index()].require_idle(port)?;
             if device_ecid(&snapshot, port, None).is_none() {
+                #[cfg(target_os = "linux")]
+                let _taken = snapshot
+                    .target(port)
+                    .filter(|device| device.is_debug_usb())
+                    .map(|_| hub.work.take(port))
+                    .transpose()?;
                 snapshot.query_port_identity(port);
             }
         }
@@ -1401,6 +1465,8 @@ impl Agent {
             let link = hub.link()?;
             let (status, mut snapshot) = link.observe().ok()?;
             let missing = missing_identities(&snapshot, &status, &hub.work.ports.lock().unwrap());
+            #[cfg(target_os = "linux")]
+            let missing = hub.probe_debug_usb(&mut snapshot, missing);
             if missing != 0 {
                 snapshot.query_port_identities(missing);
             }
@@ -2867,6 +2933,39 @@ mod tests {
         assert_eq!(found.ecids, [0, 2, 0, 0, 0]);
         assert_eq!(found.skipped.len(), 1);
         assert!(found.skipped[0].starts_with("Skipped port 1. A T2 firmware restore"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn confirmed_ecids_cannot_start_a_job_from_cached_kis_alone() {
+        use crate::dfu::tests::{apple, snapshot, status};
+        use iasis_protocol::AppleMode;
+        let mut usb = snapshot();
+        let mut status = status();
+        status.ports[0].generation = 8;
+        status.ports[1] = status.ports[0];
+        usb.ports[0]
+            .devices
+            .push(apple(AppleMode::KisDfu, 0x1881, Some(42)));
+        let mut peer = apple(AppleMode::Dfu, 0x1227, Some(43));
+        peer.topology = usb.ports[1].usb2.clone();
+        usb.ports[1].devices.push(peer);
+
+        // USB still shows the old ECID on a new generation. No live link can prove it.
+        let hub = Arc::new(Attendance::new(8, Arc::default()));
+        let result = submit_confirmed(
+            &[42, 43],
+            std::iter::once((hub, status, usb)),
+            &Models::default(),
+            &FirmwareUpdates::default(),
+            |_, target| {
+                assert_eq!(target.ecid, Some(43));
+                Ok(7)
+            },
+        )
+        .unwrap();
+        assert!(result.skipped["000000000000002a"].contains("disconnected"));
+        assert_eq!(result.jobs, [("000000000000002b".into(), 7)].into());
     }
 
     #[test]
