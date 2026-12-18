@@ -2,8 +2,8 @@ import Foundation
 
 struct Device: Identifiable, Equatable {
     struct ID: Hashable {
-        let hub: String
-        let port: Int
+        // periphery:ignore - Only the synthesised Hashable conformance reads them.
+        let hub: String, port: Int
     }
 
     let hubTitle: String

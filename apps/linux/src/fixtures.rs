@@ -29,9 +29,3 @@ pub fn state() -> State {
         reply => panic!("the fixture is {reply:?}"),
     }
 }
-
-/// The contract's example state, with a port in each status.
-pub fn contract() -> State {
-    serde_json::from_str(include_str!("../../../crates/api/fixtures/state.json"))
-        .expect("the contract's example is a state")
-}

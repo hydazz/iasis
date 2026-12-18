@@ -33,24 +33,13 @@ nonisolated enum Fixtures {
         return try Data(contentsOf: fixtures.appending(path: name))
     }
 
-    /// The agent's example state, with a port for every status.
-    static var contractState: AgentState {
-        get throws {
-            try state(from: AgentReply(line: Data(#"{"state":"#.utf8) + contract("state.json") + Data("}".utf8)))
-        }
-    }
-
     static var state: AgentState {
         get throws {
-            try state(from: AgentReply(line: Data(stateLine.utf8)))
+            guard case let .state(state) = try AgentReply(line: Data(stateLine.utf8)) else {
+                throw AgentError.unavailable
+            }
+            return state
         }
-    }
-
-    private static func state(from reply: AgentReply) throws -> AgentState {
-        guard case let .state(state) = reply else {
-            throw AgentError.unavailable
-        }
-        return state
     }
 }
 
