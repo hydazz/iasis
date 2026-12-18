@@ -167,7 +167,7 @@ impl TargetTracker {
     pub fn pin(hub_serial: u64, snapshot: &Snapshot, port: Port) -> Result<Self, SelectionError> {
         let Some(device) = snapshot.target(port).and_then(|d| d.apple.as_ref()) else {
             return Err(
-                if targets(&snapshot.ports[port.index()].devices).is_empty() {
+                if !has_apple_device(&snapshot.ports[port.index()].devices) {
                     SelectionError::Missing(port.number())
                 } else {
                     SelectionError::Ambiguous(port.number())
@@ -180,7 +180,7 @@ impl TargetTracker {
         let ecid = device
             .ecid()
             .ok_or(SelectionError::IdentityMissing(port.number()))?;
-        if matching_ports(snapshot, ecid).len() != 1 {
+        if snapshot.ecid_elsewhere(port, ecid) {
             return Err(SelectionError::Ambiguous(port.number()));
         }
         Ok(Self {
@@ -194,17 +194,17 @@ impl TargetTracker {
         if hub_serial != self.hub_serial {
             return Observation::HubChanged;
         }
-        let matches = matching_ports(snapshot, self.ecid);
-        if matches.len() > 1 {
-            return Observation::Ambiguous;
-        }
-        if let [port] = matches.as_slice()
-            && *port != self.port
-        {
-            return Observation::Moved { port: *port };
+        let mut matches = snapshot.matching_ports(self.ecid);
+        if let Some(port) = matches.next() {
+            if matches.next().is_some() {
+                return Observation::Ambiguous;
+            }
+            if port != self.port {
+                return Observation::Moved { port };
+            }
         }
         let Some(device) = snapshot.target(self.port).and_then(|d| d.apple.as_ref()) else {
-            return if targets(&snapshot.ports[self.port.index()].devices).is_empty() {
+            return if !has_apple_device(&snapshot.ports[self.port.index()].devices) {
                 Observation::Missing
             } else {
                 Observation::Ambiguous
@@ -218,24 +218,8 @@ impl TargetTracker {
     }
 }
 
-fn targets(devices: &[UsbDevice]) -> Vec<&AppleDevice> {
-    devices
-        .iter()
-        .filter_map(|device| device.apple.as_ref())
-        .collect()
-}
-
-fn matching_ports(snapshot: &Snapshot, ecid: u64) -> Vec<Port> {
-    snapshot
-        .ports
-        .iter()
-        .filter(|port| {
-            targets(&port.devices)
-                .iter()
-                .any(|device| device.target_ecid() == Some(ecid))
-        })
-        .map(|port| port.port)
-        .collect()
+fn has_apple_device(devices: &[UsbDevice]) -> bool {
+    devices.iter().any(|device| device.apple.is_some())
 }
 
 /// Confirmation can use an ECID reported by the current USB serial or DFU endpoint.

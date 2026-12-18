@@ -59,20 +59,28 @@ Tap to select a port and read its current step, instruction or result. When ther
 
 ## Power
 
-For charging, connect a USB-C PD supply with a fixed 9, 12, 15 or 20 V profile to the power input. Leave it connected throughout a restore. Unplugging it cuts power to every port using that supply, even at 5 V.
+For external power, connect a USB-C PD power supply with a fixed 9, 12, 15 or 20 V profile to the power input. Leave it connected throughout a restore. Unplugging it cuts power to every port using that supply, even at 5 V.
 
-| Supply                                                | Power Available to Targets                                             |
-| ----------------------------------------------------- | ---------------------------------------------------------------------- |
-| Host with Default USB power, including USB-A to USB-C | Target ports stay off. Connect a charging supply.                      |
-| USB-C host advertising 1.5 A                          | 5 V, up to 550 mA shared                                               |
-| USB-C host advertising 3 A                            | 5 V, up to 1890 mA shared                                              |
-| Charging supply                                       | 5, 9, 15 or 20 V, up to 3 A per port, within the supply's power budget |
+Check the host allowance and shared current limit with `iasis diagnostics`. The same USB-C host can advertise different currents on different connections.
 
-On host power, use charged devices. The hub offers 5 V at 0 mA over PD to signal `No charging`. USB peripherals and devices in recovery can still draw current. Connect a charging supply if the host enforces the USB 2 suspend-current limit. See the [mainboard versions](versions.md) for per-port limits and current measurements.
+| Supply                                      | Power Available to Targets                                      | Preflight for Batches With Lightning Devices   |
+| ------------------------------------------- | --------------------------------------------------------------- | ---------------------------------------------- |
+| Default USB power, including USB-A to USB-C | Target ports stay off                                           | Connect external power                         |
+| USB-C host advertising 1.5 A                | 5 V, up to 550 mA shared                                        | 1 Lightning and at most 1 USB-C mobile device  |
+| USB-C host advertising 3 A                  | 5 V, up to 1890 mA shared                                       | Up to 4 Lightning devices                      |
+| External power                              | 5, 9, 15 or 20 V, up to 3 A per port within the supply's budget | No Lightning limit on externally powered ports |
 
-An amber light means the port is waiting for power. If the devices reach the shared host limit, the newest port switches off first. Ports running a restore go last. Disconnect some devices or connect a charging supply. Otherwise the hub retries one port at a time once the rail recovers and host-powered restores finish.
+On host power, use charged devices. The hub offers 5 V at 0 mA over PD to signal `No charging`. USB peripherals and devices in recovery can still draw current. Connect external power if the host enforces the USB 2 suspend-current limit. See the [mainboard versions](versions.md) for per-port limits and current measurements.
 
-With a charging supply, the hub requests the highest-power fixed profile up to 20 V. A 9 or 12 V supply offers targets 5 or 9 V. A 20 V supply adds 15 and 20 V. The hub shares the power left after board and cable losses and reserves 35 W for a powered [CM5 carrier](../cm5/README.md).
+Entering recovery can trip the host power limit before installation starts. For **Restore** and **Revive**, Iasis counts mobile devices on host power that are selected, already restoring or in recovery or DFU. Macs don't count. If some ports stay on host power after you connect external power, the host limit still applies to those ports. Before starting another batch, wait for the first devices to finish and leave recovery.
+
+On a 1.5 A host, even a single Lightning iPad can lose port power as it restarts after a successful restore. Leave it connected for automatic retries. If you use **Advance Setup After Erase**, connect external power before starting the restore to avoid a disconnect during setup.
+
+USB-C-only batches have no count limit in preflight. We recommend external power for 5 USB-C iPads on a 1.5 A host.
+
+An amber light means the port is waiting for power. If the devices reach the shared host limit, the newest port switches off first. Ports running a restore go last. Disconnect some devices or connect external power. Otherwise the hub retries one port at a time once the rail recovers and host-powered restores finish.
+
+With external power, the hub requests the highest-power fixed profile up to 20 V. A 9 or 12 V supply offers targets 5 or 9 V. A 20 V supply adds 15 and 20 V. The hub shares the power left after board and cable losses and reserves 35 W for a powered [CM5 carrier](../cm5/README.md).
 
 A new device can wait a few seconds for its 5 V, 900 mA starting allowance. Devices without a PD contract can draw up to 3 A at 5 V when power allows. If a flat Lightning device starts at a lower current, cycle its port once more power is free.
 

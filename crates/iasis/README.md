@@ -28,7 +28,9 @@ iasis restore 1,2 --hub "Bench A" --shutdown-macs on
 
 With `--shutdown-macs on`, the hub keeps the port off when the Mac disconnects after a confirmed erase. Leave the cable unplugged for at least a second before connecting another device. If the port stays off, run `iasis port power on 1` for port 1. Restoring power can start the Mac.
 
-`restore` and `revive` prepare all selected devices before starting any jobs. If prompted, unlock the iPhone or iPad and tap **Trust**, or put it into recovery on the same port. Press Control-C during preparation to cancel the selection. Identifying a device can put it into recovery or DFU.
+`restore` and `revive` prepare all selected devices before starting any jobs. If prompted, unlock the device and tap **Trust**, or put it into recovery on the same port. Press Control-C during preparation to cancel the selection. Identifying a device can put it into recovery or DFU.
+
+The agent checks [host power limits per hub](../../hardware/boards/iasis/README.md#power) even with `--yes`. Check the host allowance with `iasis diagnostics`. If the selection needs more power, connect external power or try a smaller batch.
 
 `restore` shows the devices, images and settings before asking you to confirm erasure. Use `--yes` to skip the question. The agent looks for each confirmed ECID even if the device moved. If any confirmed device can't start, the CLI reports why and exits with a nonzero status, including with `--detach`. Other devices continue independently.
 
