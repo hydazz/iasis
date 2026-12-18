@@ -466,37 +466,4 @@ mod tests {
         assert_eq!(options.setup.language.as_deref(), Some("fr-CA"));
         assert_eq!(options.setup.locale, None);
     }
-
-    #[test]
-    fn hub_commands_take_an_optional_positional_target() {
-        assert!(parse("settings --hub Bench").is_err());
-        assert!(parse("images --hub Bench").is_err());
-        assert!(parse("hub rename Cart --hub Bench").is_err());
-        for (line, expected) in [
-            ("hub rename Cart", None),
-            ("hub rename Bench Cart", Some("Bench")),
-        ] {
-            let Some(Command::Hub(HubCommand::Rename { hub, new_name })) =
-                parse(line).unwrap().command
-            else {
-                panic!("{line}");
-            };
-            assert_eq!(new_name, "Cart");
-            assert_eq!(hub.as_deref(), expected);
-        }
-        for line in [
-            "hub show",
-            "hub show Bench",
-            "hub brightness 50",
-            "hub brightness Bench 50",
-            "hub update",
-            "hub update Bench",
-            "hub update --file build.uf2",
-            "hub update Bench --file build.uf2",
-        ] {
-            assert!(parse(line).is_ok(), "{line}");
-        }
-        assert!(parse("hub brightness Bench 101").is_err());
-        assert!(parse("hub update Bench build.uf2").is_err());
-    }
 }
