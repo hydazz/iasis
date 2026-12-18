@@ -255,7 +255,7 @@ pub struct PortStatus {
     pub pd_request: Option<u32>,
     /// Brick capacity committed to this port, including the stage and output path loss.
     pub allocated_mw: u32,
-    /// What the sink can draw at 5 V from the charging supply while it has no PD contract.
+    /// What the sink can draw at 5 V from the external supply while it has no PD contract.
     /// Otherwise 0.
     pub type_c_ma: u16,
     pub contract_mv: u16,

@@ -89,7 +89,7 @@ named! {
     Supply {
         Off => "off",
         HostPresence => "host power",
-        Brick => "charging power",
+        Brick => "external power",
     }
     Gesture {
         Dfu => "DFU",

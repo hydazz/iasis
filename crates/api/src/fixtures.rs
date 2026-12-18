@@ -323,8 +323,11 @@ fn state() -> State {
             ..port(1)
         }
     });
-    for row in bench_a.iter_mut().chain(&mut ports) {
-        row.hint = row.connection_hint();
+    for row in &mut bench_a {
+        row.hint = row.connection_hint(Supply::Brick);
+    }
+    for row in &mut ports {
+        row.hint = row.connection_hint(Supply::Host);
     }
     // Bench B, wired to this hub by its host port.
     ports[14] = PortView {
