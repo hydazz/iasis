@@ -166,3 +166,7 @@ private struct DeviceHeader: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
+
+#Preview("Active Restore") {
+    DeviceInspector(device: AgentState.preview.devices[0])
+}

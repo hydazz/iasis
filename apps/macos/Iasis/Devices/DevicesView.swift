@@ -305,3 +305,11 @@ private struct DownloadProgressIcon: View {
         .frame(width: 16, height: 16)
     }
 }
+
+#Preview("Five Ports") {
+    DevicesView(browser: .preview { $0.hubs = [$0.hubs[0]] })
+}
+
+#Preview("Unavailable Hubs") {
+    DevicesView(browser: .preview { $0.hubs.removeAll { $0.session != nil } })
+}
