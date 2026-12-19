@@ -32,12 +32,12 @@ const sections = [
       {
         title: "Controls",
         body: "The button, port lights and screen.",
-        url: `${guides.mainboard}#controls`,
+        url: `${guides.hub}#controls`,
       },
       {
         title: "Power and Charging",
         body: "Choose a supply for the devices you're charging.",
-        url: `${guides.mainboard}#power`,
+        url: `${guides.hub}#power`,
       },
     ],
   },
@@ -62,7 +62,7 @@ const sections = [
     name: "Build Files",
     links: [
       {
-        title: "Mainboard",
+        title: "Board",
         body: "Schematics, PCB layout and board exports.",
         url: guides.boardFiles,
       },

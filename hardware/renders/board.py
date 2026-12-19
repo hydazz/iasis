@@ -6,7 +6,7 @@ import bpy  # pyright: ignore[reportMissingImports]
 
 
 def board_surface(scene):
-    source = bpy.data.objects["mainboard"].copy()
+    source = bpy.data.objects["board"].copy()
     source.scale = (1, 1, 1)
     scene.collection.objects.link(source)
 
@@ -78,7 +78,7 @@ def bake_board(out):
             scene.view_settings.view_transform = "Standard" if colour else "Raw"
             scene.render.image_settings.file_format = "JPEG" if colour else "PNG"
             scene.render.filepath = str(
-                out / f"mainboard-{name}-{channel}.{'jpg' if colour else 'png'}"
+                out / f"board-{name}-{channel}.{'jpg' if colour else 'png'}"
             )
             tree.links.new(data, flat.inputs["Color"])
             bpy.ops.render.render(write_still=True)

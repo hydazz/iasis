@@ -44,7 +44,7 @@ def write_ply(name: str, points: list[Vector], lines: list[tuple[int, int]] | No
 
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
-    a = case.assemble(case.mainboard_layout())
+    a = case.assemble(case.standard_layout())
     lay, hub, plain = a.lay, a.lids["oled"], a.lids["plain"]
     display_lid = Compound([hub.part, *case.display_pins(lay)])
     shapes: dict[str, Shape] = {
@@ -60,7 +60,7 @@ def main() -> None:
         "display-lid": display_lid,
         "hub-lettering": hub.markings,
         "lid-lettering": plain.markings,
-        "mainboard": lay.board.body,
+        "board": lay.board.body,
         "lid": plain.part,
     }
     for name, shape in shapes.items():

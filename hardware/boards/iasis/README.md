@@ -1,8 +1,8 @@
-# Iasis Mainboard
+# Hub
 
-The mainboard uses a Microchip USB7206C for the 5-port USB-C hub and an RP2354 for per-port power control and USB PD signalling. It has a separate USB-C power input and a side connector for the optional [CM5 carrier](../cm5/README.md).
+The board uses a Microchip USB7206C for the 5-port USB-C hub and an RP2354 for per-port power control and USB PD signalling. It has a separate USB-C power input and a side connector for the optional [CM5 carrier](../cm5/README.md).
 
-<img src="../../renders/mainboard.webp" alt="Iasis mainboard" width="520">
+<img src="../../renders/board.webp" alt="Iasis board" width="520">
 
 ## Controls
 
@@ -74,7 +74,7 @@ Check the host allowance and shared current limit with `iasis diagnostics`. The 
 | USB-C host advertising 3 A                  | 5 V, up to 1890 mA shared                                       | Up to 4 Lightning devices                      |
 | External power                              | 5, 9, 15 or 20 V, up to 3 A per port within the supply's budget | No Lightning limit on externally powered ports |
 
-On host power, use charged devices. The hub offers 5 V at 0 mA over PD to signal `No charging`. USB peripherals and devices in recovery can still draw current. Connect external power if the host enforces the USB 2 suspend-current limit. See the [mainboard versions](versions.md) for per-port limits and current measurements.
+On host power, use charged devices. The hub offers 5 V at 0 mA over PD to signal `No charging`. USB peripherals and devices in recovery can still draw current. Connect external power if the host enforces the USB 2 suspend-current limit. See the [hardware versions](versions.md) for per-port limits and current measurements.
 
 Entering recovery can trip the host power limit before installation starts. For **Restore** and **Revive**, Iasis counts mobile devices on host power that are selected, already restoring or in recovery or DFU. Macs don't count. If some ports stay on host power after you connect external power, the host limit still applies to those ports. Before starting another batch, wait for the first devices to finish and leave recovery.
 
