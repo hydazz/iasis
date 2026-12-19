@@ -14,6 +14,7 @@ ROOT = SITE.parent
 BOARD = ROOT / "hardware/boards/iasis/iasis.kicad_pcb"
 BUILD = ROOT / "build/chips"
 MODELS = SITE / "src/assets/models"
+KICAD_CLI = os.environ.get("KICAD_CLI", "kicad-cli")
 
 # Distances are in mm from the chip centre. All pad centres of a part must fit inside
 # the radius. Copper is clipped to a rectangle with half-extents given by reach.
@@ -63,9 +64,16 @@ def children(node, key):
     return [child for child in node if isinstance(child, list) and child and child[0] == key]
 
 
-def child(node, key):
+def optional_child(node, key):
     found = children(node, key)
     return found[0] if found else None
+
+
+def child(node, key):
+    found = optional_child(node, key)
+    if found is None:
+        raise ValueError(f"Missing {key} in KiCad {node[0]}")
+    return found
 
 
 def point(node, key):
@@ -95,9 +103,9 @@ def pads(footprint):
         dx, dy = rotate(float(pad_at[1]), float(pad_at[2]), turn)
         width, height = point(pad, "size")
         shape = pad[3]
-        ratio = child(pad, "roundrect_rratio")
+        ratio = optional_child(pad, "roundrect_rratio")
         rounding = {"circle": 0.5, "oval": 0.5, "roundrect": float(ratio[1]) if ratio else 0}
-        net = child(pad, "net")
+        net = optional_child(pad, "net")
         yield {
             "x": x0 + dx,
             "y": y0 + dy,
@@ -167,8 +175,10 @@ def model_dir():
     """Fall back to the model library in the macOS app bundle."""
     if "KICAD10_3DMODEL_DIR" in os.environ:
         return os.environ["KICAD10_3DMODEL_DIR"]
-    cli = Path(shutil.which("kicad-cli")).resolve()
-    return str(cli.parents[1] / "SharedSupport/3dmodels")
+    cli = shutil.which(KICAD_CLI)
+    if cli is None:
+        raise FileNotFoundError(f"Cannot find KiCad executable {KICAD_CLI!r}")
+    return str(Path(cli).resolve().parents[1] / "SharedSupport/3dmodels")
 
 
 def export(name, chip, board):
@@ -200,7 +210,7 @@ def export(name, chip, board):
     for ref, footprint in footprints.items():
         if child(footprint, "layer")[1] != "F.Cu":
             continue
-        attributes = child(footprint, "attr") or []
+        attributes = optional_child(footprint, "attr") or []
         if "dnp" in attributes:
             continue
         found = list(pads(footprint))
@@ -208,7 +218,7 @@ def export(name, chip, board):
             continue
         parts.append(ref)
         # A visible part model stands in for solder coverage in the render.
-        soldered = int(any(not child(m, "hide") for m in children(footprint, "model")))
+        soldered = int(any(not optional_child(m, "hide") for m in children(footprint, "model")))
         for p in found:
             x, y = local(p["x"], p["y"])
             copper["pads"].append(
@@ -261,7 +271,7 @@ def export(name, chip, board):
     raw = BUILD / f"{name}.glb"
     subprocess.run(
         [
-            os.environ.get("KICAD_CLI", "kicad-cli"),
+            KICAD_CLI,
             "pcb",
             "export",
             "glb",
