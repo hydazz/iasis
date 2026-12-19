@@ -1,6 +1,6 @@
 # IasisOS
 
-IasisOS runs on the mainboard's RP2354. It supplies power to the target ports and sends Apple DFU and reboot commands over USB-C. Restore data goes directly through the USB hub. See the [mainboard controls](../../hardware/boards/iasis/README.md#controls) for the button, lights and screen.
+IasisOS runs on the hub's RP2354. It supplies power to the target ports and sends Apple DFU and reboot commands over USB-C. Restore data goes directly through the USB hub. See the [hub controls](../../hardware/boards/iasis/README.md#controls) for the button, lights and screen.
 
 Run `iasis hub show <hub-serial>` to see the hardware and IasisOS versions. The same firmware runs with or without a display. IasisOS reads the hardware ID from the RP2354's one-time programmable memory (OTP) before enabling the ports. Erasing flash preserves the ID.
 
@@ -39,11 +39,11 @@ If the hub appears in neither mode, check the power and host cable, then enter t
 2. Press and release RESET. Hold BOOTSEL for another 2 seconds, then release it.
 3. Run `iasis hub update <hub-serial>` and check the running version with `iasis hub list`.
 
-RESET restarts the USB hub and cuts CM5 power. The CM5 service port cannot power the hub. For RP2354 recovery over SWD, use the connection listed for your [mainboard version](../../hardware/boards/iasis/versions.md).
+RESET restarts the USB hub and cuts CM5 power. The CM5 service port cannot power the hub. For RP2354 recovery over SWD, use the connection listed for your [hardware version](../../hardware/boards/iasis/versions.md).
 
 ## Power Allocation
 
-For supply requirements, limits and recovery after a trip, see [mainboard power](../../hardware/boards/iasis/README.md#power). IasisOS enables the ports at startup. A port reserves power when a target attaches. Manually disabling the port removes Rp and discharges VBUS.
+For supply requirements, limits and recovery after a trip, see [hub power](../../hardware/boards/iasis/README.md#power). IasisOS enables the ports at startup. A port reserves power when a target attaches. Manually disabling the port removes Rp and discharges VBUS.
 
 After a confirmed Mac erase with **Shut Down**, the hub waits for the Mac to open CC. It discharges VBUS and monitors the same CC line with Rp. A full second of open CC with VBUS low and fault inputs clear returns the port to normal attachment detection. This lets the Mac reset its USB-C controller without reconnecting power. An explicit port power command overrides the hold. Restarting the hub clears it.
 

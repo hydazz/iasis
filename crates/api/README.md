@@ -82,7 +82,7 @@ The port's `status` describes current activity. For `working` and `finished`, us
 | `job`, `operations`   | Latest job ID and operation results for this attachment. A result survives an expected restart and clears when the device leaves or another job starts.                            |
 | `hint`                | Connection or capability limitation. Show its `title` alongside the device and `detail` in the inspector.                                                                          |
 | `awaiting`            | ID of an IPSW being fetched for this port. Match it to `images.fetch` for download progress. Use the image ID for removal too. Several archives can share a build number.          |
-| `light`, `fault`      | The physical light's colour, pulse and dimming, and any fault shown on the hub. See the [mainboard controls](../../hardware/boards/iasis/README.md#controls).                      |
+| `light`, `fault`      | The physical light's colour, pulse and dimming, and any fault shown on the hub. See the [hub controls](../../hardware/boards/iasis/README.md#controls).                            |
 
 In a `diagnostics` reply, a port's `assessment` can be null. Read the USB descriptors in `devices` independently of the DFU assessment.
 

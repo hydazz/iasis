@@ -47,7 +47,7 @@ def main() -> None:
     parser.add_argument("--output", type=Path, help="build output directory")
     args = parser.parse_args()
     output = args.output.resolve() if args.output else BUILD
-    layouts = {"": case.mainboard_layout(), "cm5-": case.cm5_layout()}
+    layouts = {"": case.standard_layout(), "cm5-": case.cm5_layout()}
     printing.export("display-pin", case.display_pin(), output)
     for prefix, lay in layouts.items():
         print(write(prefix, case.assemble(lay), output))

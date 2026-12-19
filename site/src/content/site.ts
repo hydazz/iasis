@@ -13,7 +13,7 @@ const source = `${siteSettings.repository}/blob/main`;
 export const guides = {
   operating: `${source}/apps/README.md`,
   sharing: `${source}/apps/README.md#usb-internet-sharing`,
-  mainboard: `${source}/hardware/boards/iasis/README.md`,
+  hub: `${source}/hardware/boards/iasis/README.md`,
   boardFiles: `${siteSettings.repository}/tree/main/hardware/boards/iasis`,
   case: `${source}/hardware/case/README.md`,
   setup: `${source}/apps/README.md#iphone-and-ipad-setup`,

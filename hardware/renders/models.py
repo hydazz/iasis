@@ -82,8 +82,8 @@ def connectors():
     return mesh
 
 
-def mainboard():
-    mesh = stl("mainboard", slots=3)
+def board_meshes():
+    mesh = stl("board", slots=3)
     lower, upper = bpy.context.object.bound_box[0], bpy.context.object.bound_box[6]
     width, height = upper[0] - lower[0], upper[1] - lower[1]
     uv = mesh.uv_layers.new()
@@ -154,7 +154,7 @@ def refresh_meshes():
     previous = bpy.context.scene
     stage = bpy.data.scenes.new("CAD import")
     bpy.context.window.scene = stage
-    board, substrate = mainboard()
+    board, substrate = board_meshes()
     meshes = {
         "Web enclosure": enclosure(),
         "Web lettering": stl("hub-lettering"),
@@ -162,7 +162,7 @@ def refresh_meshes():
         "Web LED bracket": stl("led-bracket"),
         "Web glass": glass(width, height),
         "Web connectors": connectors(),
-        "Web mainboard": board,
+        "Web board": board,
         "Web substrate": substrate,
         "Web components": ply("parts", slots=1),
         "Web display PCB": stl("display-pcb"),

@@ -801,7 +801,7 @@ BOARDS = Path(__file__).resolve().parents[4] / "build" / "boards" / "iasis"
 STEP = BOARDS / "board.step"
 
 
-def mainboard_layout() -> Layout:
+def standard_layout() -> Layout:
     return layout(load(STEP))
 
 

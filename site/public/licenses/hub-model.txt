@@ -7,8 +7,8 @@ GCT USB4105, sourced from the KiCad 3D model library (CC BY-SA 4.0 with the KiCa
 https://github.com/hydazz/iasis/blob/main/hardware/shared/Iasis.3dshapes/NOTICE
 https://www.kicad.org/libraries/license/
 
-Populated mainboard
-The Iasis models, the RP2354 and USB7206C views and the part pictures include simplified meshes and board artwork from the Iasis mainboard.
+Populated board
+The Iasis models, the RP2354 and USB7206C views and the part pictures include simplified meshes and board artwork from the Iasis board.
 Component models and their sources are listed in the project notice:
 https://github.com/hydazz/iasis/blob/main/hardware/shared/Iasis.3dshapes/NOTICE
 KiCad Library licence and design exception:

@@ -191,7 +191,7 @@ impl Image {
         let image = Self { runs };
         ensure!(
             image.program_name() == Some(c"IasisOS"),
-            "The UF2 program is not IasisOS for the Iasis mainboard"
+            "This file isn't an IasisOS firmware image."
         );
         Ok(image)
     }

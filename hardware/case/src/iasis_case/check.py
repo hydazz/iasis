@@ -347,7 +347,7 @@ def _oled(
             and all(_overlap(Pos(0, 0, -dz) * pin, lid.part) < 0.001 for dz in (0, 1, 2, 3))
             for pin in pins
         ),
-        f"{name}: both pins seat against the OLED PCB and clear the mainboard" + _names(hits),
+        f"{name}: both pins seat against the OLED PCB and clear the Iasis board" + _names(hits),
     )
 
 
@@ -409,9 +409,9 @@ def _corners(r: Report, lay: case.Layout) -> None:
 
 
 def _run(cm5: bool) -> tuple[str, list[str], int]:
-    lay = case.cm5_layout() if cm5 else case.mainboard_layout()
+    lay = case.cm5_layout() if cm5 else case.standard_layout()
     report = review(case.assemble(lay))
-    return f"{'CM5' if cm5 else 'Mainboard'} case", report.lines, len(report.failures)
+    return f"{'CM5' if cm5 else 'Standard'} case", report.lines, len(report.failures)
 
 
 def main() -> int:
@@ -420,9 +420,9 @@ def main() -> int:
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cm5", action="store_true", help="check only the CM5 case")
-    parser.add_argument("--mainboard", action="store_true", help="check only the mainboard case")
+    parser.add_argument("--standard", action="store_true", help="check only the standard case")
     args = parser.parse_args()
-    boards = [b for b in (False, True) if not (args.cm5 or args.mainboard) or b == args.cm5]
+    boards = [b for b in (False, True) if not (args.cm5 or args.standard) or b == args.cm5]
     with ProcessPoolExecutor(len(boards)) as pool:
         results = list(pool.map(_run, boards))
     failed = 0
