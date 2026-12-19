@@ -460,12 +460,13 @@ impl Run {
 
     /// Publish discovery and the steps it ruled out together. A skipped step
     /// should never appear as the next operation, even to a live subscriber.
+    /// A later session keeps the steps an earlier one completed.
     pub fn checked_setup(&self, skipped: &[StepKind]) {
         self.update(|run| {
             for step in &mut run.steps {
                 if step.kind == StepKind::CheckSetup {
                     step.state = StepState::Complete;
-                } else if skipped.contains(&step.kind) {
+                } else if skipped.contains(&step.kind) && step.state != StepState::Complete {
                     step.state = StepState::Skipped;
                 }
             }
@@ -615,6 +616,35 @@ mod tests {
                     .all(|s| s.state == StepState::Skipped)
             );
         }
+    }
+
+    #[test]
+    fn a_new_session_keeps_the_region_it_finds_accepted_by_the_first() {
+        let region = SetupLanguage {
+            language: "en-AU".into(),
+            locale: "en_AU".into(),
+        };
+        let options = SetupOptions {
+            region: region.clone(),
+            enroll: false,
+        };
+        let target = Target {
+            port: Port::ALL[0],
+            generation: 1,
+            ecid: Some(1),
+        };
+        let run = Run::setup(1, target, &options, Default::default());
+        run.start();
+        run.checked_setup(&[]);
+        run.start();
+        run.applied_language(region.clone());
+        run.start();
+        run.checked_setup(&[StepKind::SetRegion]);
+        run.start();
+        run.complete();
+        let steps = run.snapshot().steps;
+        assert!(steps.iter().all(|s| s.state == StepState::Complete));
+        assert_eq!(steps[1].language, Some(region));
     }
 
     #[test]
