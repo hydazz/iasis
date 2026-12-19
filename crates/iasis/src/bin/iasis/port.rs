@@ -59,9 +59,9 @@ pub fn run(client: &mut Client, command: PortCommand) -> Result<()> {
             ..
         } => {
             let (charging, setting) = if let Some(w) = priority {
-                (Charging::Priority(w), format!("priority {w} W"))
+                (Charging::Priority(w), format!("priority {w}W"))
             } else if let Some(w) = limit {
-                (Charging::Limit(w), format!("limit {w} W"))
+                (Charging::Limit(w), format!("limit {w}W"))
             } else {
                 (Charging::Automatic, "automatic".into())
             };
@@ -128,16 +128,13 @@ pub fn show(state: &State, hub: &HubView, port: &PortView, screen: &Screen) -> S
             .map(|power| format!("{} ({})", words::power(power), words::watts(power))),
     );
     if let Some(w) = port.priority_w {
-        details.add("Priority", format!("{w} W"));
+        details.add("Priority", format!("{w}W"));
     }
     if let Some(w) = port.limit_w {
-        details.add("Limit", format!("{w} W"));
+        details.add("Limit", format!("{w}W"));
     }
     if port.allocated_mw > 0 {
-        details.add(
-            "Allocated",
-            format!("{} W", words::milli(port.allocated_mw)),
-        );
+        details.add("Allocated", format!("{}W", words::milli(port.allocated_mw)));
     }
     let summary = status::status(state, port, screen);
     if !matches!(port.status, PortStatus::Finished { .. })

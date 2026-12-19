@@ -183,7 +183,7 @@ impl fmt::Display for End {
         f.write_str(match self {
             Self::CcOpen(When::Starting) => "CC read open once while VBUS was starting",
             Self::CcOpen(When::Transition) => "CC read open once during a contract change",
-            Self::CcOpen(When::Attached) => "CC read open for 10 ms",
+            Self::CcOpen(When::Attached) => "CC read open for 10ms",
             Self::Debouncing => "CC read open before VBUS was on",
             Self::NotRd => "CC wasn't Rd after the debounce",
             Self::Disabled => "port turned off",
@@ -444,7 +444,7 @@ impl Ports {
                 log!(
                     Warning,
                     port index,
-                    "host power cut, host eFuse fault pin asserted with the host rail about {} V",
+                    "host power cut, host eFuse fault pin asserted with the host rail about {}V",
                     Milli(rail_mv.into())
                 );
                 // A port that was already stopping has another reason to be off.
@@ -485,7 +485,7 @@ impl Ports {
         if !self.input.borrow_mut().capture(Instant::now().as_micros()) {
             log!(
                 Info,
-                "power input voltage not captured, less than 5 s after the last"
+                "power input voltage not captured, less than 5s after the last"
             );
         }
     }
@@ -1102,7 +1102,7 @@ impl Port<'_> {
         if grant.supply == Supply::Brick {
             self.update(|status| status.type_c_ma = start.limit_ma);
             let current = Milli(start.limit_ma.into());
-            log!(Info, port self.index, "allowing {current} A at 5 V without a contract");
+            log!(Info, port self.index, "allowing {current}A at 5V without a contract");
         }
         true
     }
@@ -1136,7 +1136,7 @@ impl Port<'_> {
                 }
             });
             let current = Milli(milliamps.into());
-            log!(Info, port self.index, "allowing {current} A at 5 V without a contract");
+            log!(Info, port self.index, "allowing {current}A at 5V without a contract");
         }
         Ok(())
     }
@@ -1559,7 +1559,7 @@ impl Port<'_> {
             self.publish();
             self.shared.reoffer.signal(());
             self.shared.wake.signal(());
-            log!(Info, port self.index, "switched from host to external power at 5 V");
+            log!(Info, port self.index, "switched from host to external power at 5V");
         }
         Ok(())
     }
@@ -1699,7 +1699,7 @@ impl Port<'_> {
             log!(
                 Info,
                 port self.index,
-                "contract {} V {} A, limit {} A",
+                "contract {}V {}A, limit {}A",
                 Milli(target.millivolts.into()),
                 Milli(target.operating_ma.into()),
                 Milli(target.limit_ma.into())
@@ -1724,7 +1724,7 @@ impl Port<'_> {
             stage::set_limit(io.port(self.index).await?, target.limit_ma).await?;
             drop(io);
             let limit = Milli(iasis_pd::nominal_limit_ma(target.limit_ma).into());
-            log!(Info, port self.index, "converter current limit {limit} A");
+            log!(Info, port self.index, "converter current limit {limit}A");
         }
         self.enforced.set(target);
         Ok(())
@@ -1752,7 +1752,7 @@ impl Port<'_> {
         log!(
             Info,
             port self.index,
-            "changing VBUS from {} to {} V",
+            "changing VBUS from {} to {}V",
             Milli(from_mv.into()),
             Milli(target.millivolts.into())
         );
@@ -1785,7 +1785,7 @@ impl Port<'_> {
                 log!(
                     Info,
                     port self.index,
-                    "VBUS not confirmed stable at {} V within {} ms",
+                    "VBUS not confirmed stable at {}V within {}ms",
                     Milli(target.millivolts.into()),
                     SETTLE.as_millis()
                 );
@@ -1913,7 +1913,7 @@ impl Port<'_> {
         if matches!(outcome, Err(_) | Ok(End::CcOpen(_)))
             && !self.shared.recorder.borrow_mut().capture(now.as_micros())
         {
-            log!(Info, port self.index, "VBUS not captured, less than 5 s after the last");
+            log!(Info, port self.index, "VBUS not captured, less than 5s after the last");
         }
         // A requested reconnect still has to report a protection or discharge fault.
         let wanted = self.shared.reconnect.get() == Reconnect::Idle

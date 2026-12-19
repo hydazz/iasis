@@ -174,7 +174,7 @@ impl Log {
         });
         let stepped = step(now.0 - wall, now.1 - steady).map(|moved| {
             note(format_args!(
-                "wall clock moved {:+.3} s against the monotonic clock (sleep or clock change)",
+                "wall clock moved {:+.3}s against the monotonic clock (sleep or clock change)",
                 moved.as_seconds_f64()
             ))
         });

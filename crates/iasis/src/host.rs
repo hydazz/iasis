@@ -712,7 +712,7 @@ impl Shared {
                         reached = now;
                         if let Some(since) = missed.take() {
                             log::info!(
-                                "Hub {:016x}: session reports work again after {:.3} s",
+                                "Hub {:016x}: session reports work again after {:.3}s",
                                 self.hub.serial(),
                                 Instant::elapsed(&since).as_secs_f64()
                             );

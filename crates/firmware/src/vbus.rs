@@ -107,7 +107,7 @@ impl fmt::Display for Line<'_> {
         let event_us = self.recorder.event_us.unwrap_or_default();
         write!(
             f,
-            "(ms:V, 0 = uptime {}.{:06} s)",
+            "(ms:V, 0 = uptime {}.{:06}s)",
             event_us / 1_000_000,
             event_us % 1_000_000
         )?;
@@ -158,7 +158,7 @@ mod tests {
         }
         let lines = lines(&recorder);
         let seconds = std::format!("{}.{:06}", event / 1_000_000, event % 1_000_000);
-        let start = std::format!("(ms:V, 0 = uptime {seconds} s) ");
+        let start = std::format!("(ms:V, 0 = uptime {seconds}s) ");
         let readings: Vec<_> = lines
             .iter()
             .flat_map(|line| line.strip_prefix(&start).unwrap().split(' '))

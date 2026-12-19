@@ -82,13 +82,13 @@ impl Rp {
         open: 0x26, // 1.64 V
     };
     const MEDIUM: Self = Self {
-        name: "1.5 A",
+        name: "1.5A",
         control: 0x08,
         ra: 9,      // 0.42 V
         open: 0x26, // 1.64 V
     };
     const HIGH: Self = Self {
-        name: "3 A",
+        name: "3A",
         control: 0x0c,
         ra: 18,     // 0.80 V
         open: 0x3d, // 2.60 V
@@ -550,7 +550,7 @@ impl<'a> Phy<'a> {
                     };
                     with_timeout(Duration::from_millis(20), completion)
                         .await
-                        .unwrap_or((Tx::Unanswered, "no result within 20 ms"))
+                        .unwrap_or((Tx::Unanswered, "no result within 20ms"))
                 }
                 Err(PortError::I2c {
                     failure: failure @ (I2cFailure::NoAcknowledge | I2cFailure::OtherAbort(_)),
@@ -783,7 +783,7 @@ impl Driver for PdPhy<'_, '_> {
             port self.phy.channel,
             "TX Hard Reset{}, {}",
             if answering { " in reply" } else { "" },
-            if sent.is_ok() { "sent" } else { "not confirmed within 5 ms" }
+            if sent.is_ok() { "sent" } else { "not confirmed within 5ms" }
         );
         Ok(())
     }

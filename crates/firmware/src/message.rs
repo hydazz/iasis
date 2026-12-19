@@ -104,7 +104,7 @@ fn power_data(f: &mut fmt::Formatter<'_>, kind: u16, objects: &[u32]) -> fmt::Re
             hex(f, objects)?;
             write!(
                 f,
-                ": PDO {}, {} A, maximum {} A{}",
+                ": PDO {}, {}A, maximum {}A{}",
                 request >> 28,
                 Milli((request >> 10 & 0x3ff) * 10),
                 Milli((request & 0x3ff) * 10),
@@ -205,7 +205,7 @@ mod tests {
         assert!(offers.ends_with("]: 5.00V/3.00A 20.00V/3.25A"), "{offers}");
         let request = message(2, &[0x2404_b0a0], false, false);
         assert!(
-            request.ends_with(": PDO 2, 3.00 A, maximum 1.60 A, capability mismatch"),
+            request.ends_with(": PDO 2, 3.00A, maximum 1.60A, capability mismatch"),
             "{request}"
         );
         let list = message(15, &LONGEST_LIST[..3], false, true);
