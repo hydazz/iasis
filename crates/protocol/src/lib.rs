@@ -96,8 +96,17 @@ impl From<Port> for u8 {
     }
 }
 
-/// Append new fields at the end. Existing readers use Info::decode to read their known
-/// prefix from any firmware version.
+/// Opaque hardware ID. Hosts must be able to read IDs they don't recognise.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+#[serde(transparent)]
+pub struct HardwareId(pub u16);
+
+impl HardwareId {
+    pub const V1_0_0: Self = Self(0x0001);
+}
+
+/// Append new fields at the end. [`Info::decode`] reads the known prefix when
+/// a hub runs a newer firmware version.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Info {
     pub protocol: u16,
@@ -105,6 +114,7 @@ pub struct Info {
     pub build: Build,
     pub debug_assertions: bool,
     pub name: HubName,
+    pub hardware: HardwareId,
 }
 
 impl Info {
@@ -1646,17 +1656,28 @@ mod tests {
             build: Build([0xab; 20]),
             debug_assertions: false,
             name: HubName::new("Desk").unwrap(),
+            hardware: HardwareId::V1_0_0,
         };
         let mut buffer = [0; MAX_PACKET];
         let length = encode(&info, &mut buffer).unwrap().len();
-        let mut expected = [0xab; 31];
+        let mut expected = [0xab; 32];
         expected[..5].copy_from_slice(&[0xb4, 0x24, 0, 1, 0]);
-        expected[25..].copy_from_slice(&[0, 4, b'D', b'e', b's', b'k']);
+        expected[25..].copy_from_slice(&[0, 4, b'D', b'e', b's', b'k', 1]);
         assert_eq!(&buffer[..length], &expected);
         buffer[length] = 7;
         assert_eq!(Info::decode(&buffer[..length + 1]), Ok(info));
         assert_eq!(decode::<Info>(&buffer[..length + 1]), Err(Malformed));
         assert_eq!(Info::decode(&buffer[..length - 1]), Err(Malformed));
+        buffer[length - 1] = 0x80;
+        assert_eq!(Info::decode(&buffer[..length]), Err(Malformed));
+        let newer = Info {
+            hardware: HardwareId(0x1234),
+            ..info
+        };
+        assert_eq!(
+            Info::decode(encode(&newer, &mut buffer).unwrap()),
+            Ok(newer)
+        );
     }
 
     #[test]

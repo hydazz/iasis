@@ -258,14 +258,21 @@ impl Image {
 /// power.
 pub fn write(serial: u64, image: &Image, inventory: &Inventory) -> Result<()> {
     let _awake = crate::awake::hold(&format!("Updating IasisOS on {serial:016x}"));
-    let rom = arrival(inventory, |devices| rom(devices, serial))
+    let bootloader = arrival(inventory, |devices| rom(devices, serial))
         .context("The hub didn't appear in USB bootloader mode")?;
-    pollster::block_on(flash(rom, image))?;
+    let previous = bootloader.id();
+    pollster::block_on(flash(bootloader, image))?;
     arrival(inventory, |devices| {
-        hubs(devices.to_vec(), Some(serial)).pop()
+        if !hubs(devices.to_vec(), Some(serial)).is_empty() {
+            return Some(Ok(()));
+        }
+        // The inventory may still list the bootloader we just rebooted.
+        let returned = rom(devices, serial)?;
+        (returned.id() != previous).then(|| {
+            Err(anyhow::anyhow!("The hub returned to the bootloader. Check that this IasisOS supports the hub's hardware."))
+        })
     })
-    .context("The hub didn't reconnect after writing IasisOS")?;
-    Ok(())
+    .context("The hub didn't reconnect after writing IasisOS")?
 }
 
 fn sectors(start: u32, bytes: &[u8]) -> impl Iterator<Item = (u32, &[u8])> {
@@ -300,7 +307,8 @@ async fn flash(rom: DeviceInfo, image: &Image) -> Result<()> {
     Ok(())
 }
 
-fn rom(devices: &[DeviceInfo], serial: u64) -> Option<DeviceInfo> {
+/// The named RP2354 in USB boot mode on the hub's internal management port.
+pub fn rom(devices: &[DeviceInfo], serial: u64) -> Option<DeviceInfo> {
     let chip = format!("{serial:016x}");
     devices
         .iter()

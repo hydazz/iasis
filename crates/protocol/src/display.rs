@@ -3,9 +3,18 @@
 use core::fmt;
 
 use crate::{
-    CommandError, CommandResult, DebugActions, Gesture, I2cFailure, I2cOperation, Link, LogLevel,
-    Orientation, PortAction, PortError, PortFaults, PortState, StepKind, Supply,
+    CommandError, CommandResult, DebugActions, Gesture, HardwareId, I2cFailure, I2cOperation, Link,
+    LogLevel, Orientation, PortAction, PortError, PortFaults, PortState, StepKind, Supply,
 };
+
+impl fmt::Display for HardwareId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::V1_0_0 => f.write_str("1.0.0"),
+            Self(id) => write!(f, "0x{id:04x}"),
+        }
+    }
+}
 
 /// Thousandths as a decimal, such as 20010 mV as `20.01`.
 pub struct Milli(pub u32);
