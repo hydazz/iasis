@@ -8,7 +8,7 @@ use core::{
     future::pending,
 };
 
-use embassy_futures::select::{Either4, select, select3, select4};
+use embassy_futures::select::{Either, Either4, select, select3, select4};
 use embassy_rp::{clocks::RoscRng, gpio::Input, mode::Async};
 use embassy_sync::{blocking_mutex::raw::NoopRawMutex, signal::Signal};
 use embassy_time::{Duration, Instant, Timer, with_deadline};
@@ -21,7 +21,7 @@ use iasis_firmware::{
     vbus::Recorder,
 };
 use iasis_pd::{
-    Contract, Funding, Offers,
+    Cable, Contract, Funding, Offers,
     apple::Discovery,
     power::{ContractHold, DemandState, Grant as Share, PortDemand, SinkDemand},
     strikes::Strikes,
@@ -49,7 +49,7 @@ use crate::{
     board,
     bus::{Io, SharedIo},
     log::{self, log},
-    phy::{self, PdPhy, Phy},
+    phy::{self, Marker, PdPhy, Phy},
     stage,
 };
 
@@ -77,6 +77,9 @@ const STAGE_REST: Duration = Duration::from_millis(250);
 const OFFER_SETTLE: Duration = Duration::from_secs(1);
 /// Allow a sink to follow its first contract with another Request.
 const REQUEST_QUIET: Duration = Duration::from_millis(200);
+/// How long the first offer waits for the allocator to fund a 5 A cable. The power loop
+/// allocates every few milliseconds.
+const CABLE_GRANT: Duration = Duration::from_millis(50);
 /// Let the shared budget settle after switching a port from presence to its converter.
 const PRESENCE_SETTLE: Duration = Duration::from_millis(400);
 #[derive(Clone, Copy, Default, Eq, PartialEq)]
@@ -757,6 +760,7 @@ impl Ports {
             transmitting: Cell::new(None),
             lowering: Cell::new(None),
             offers: Cell::new(Offers::default()),
+            cable: Cell::new(Cable::Standard),
             sink: Cell::new(SinkDemand::default()),
             rejected: Cell::new(0),
             discovery: Cell::new(Discovery::START),
@@ -854,6 +858,8 @@ struct Port<'a> {
     transmitting: Cell<Option<PortCommand>>,
     lowering: Cell<Option<(Instant, Contract)>>,
     offers: Cell<Offers>,
+    /// What this attachment's cable said of itself. Every new attachment asks again.
+    cable: Cell<Cable>,
     sink: Cell<SinkDemand>,
     rejected: Cell<u16>,
     discovery: Cell<Discovery>,
@@ -1001,8 +1007,12 @@ impl Port<'_> {
         let grant = self.shared.grant.get();
         match self.supply.get() {
             Supply::Brick => {
-                let available =
-                    iasis_pd::fixed_offers(grant.budget_mw(), grant.input_mv, grant.unconstrained);
+                let available = iasis_pd::fixed_offers(
+                    grant.budget_mw(),
+                    grant.input_mv,
+                    grant.unconstrained,
+                    self.cable.get(),
+                );
                 let protected = self
                     .contract
                     .get()
@@ -1056,6 +1066,7 @@ impl Port<'_> {
         };
         PortDemand {
             attached,
+            cable: self.cable.get(),
             priority_mw: 0,
             limit_mw: None,
             active: on_brick.then(|| self.enforced.get()),
@@ -1286,6 +1297,7 @@ impl Port<'_> {
     }
 
     async fn attachment(&self, int: &mut Input<'static, Async>) -> Result<End, PortError> {
+        self.cable.set(Cable::Standard);
         self.shared.withdrawn.set(false);
         self.leave_debug_dfu.set(false);
         self.hold(Supply::Off, None);
@@ -1414,6 +1426,31 @@ impl Port<'_> {
             self.pins()?;
             if Instant::now() >= deadline {
                 return Err(PortError::Voltage);
+            }
+        }
+        let marker = match select(self.phy.run(int), self.phy.identify_cable(orientation)).await {
+            Either::First(error) => return Err(error),
+            Either::Second(marker) => marker?,
+        };
+        if let Marker::Answered(cable) = marker {
+            self.cable.set(cable);
+        }
+        let found = match marker {
+            Marker::Absent => None,
+            Marker::Silent => Some("didn't answer, keeping 3 A"),
+            Marker::Answered(Cable::Standard) => Some("gave no 5 A rating, keeping 3 A"),
+            Marker::Answered(Cable::FiveAmp) => Some("identified a 5 A cable"),
+        };
+        if let Some(found) = found {
+            log!(Info, port self.index, "cable marker {found}");
+        }
+        if self.cable.get() == Cable::FiveAmp {
+            // Size the first offer for the cable rather than raising it once a contract settles.
+            let before = self.shared.grant.get();
+            self.publish();
+            let deadline = Instant::now() + CABLE_GRANT;
+            while self.shared.grant.get() == before && Instant::now() < deadline {
+                self.attend(int, Some(deadline)).await?;
             }
         }
         self.advertise(self.current_offers());
@@ -1974,6 +2011,7 @@ impl Port<'_> {
         self.unanswered.set(false);
         self.contract_hold.set(ContractHold::default());
         self.offers.set(Offers::default());
+        self.cable.set(Cable::Standard);
         self.lowering.set(None);
         self.sink.set(SinkDemand::default());
         self.fault.set(None);

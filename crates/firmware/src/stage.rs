@@ -106,7 +106,7 @@ pub async fn check_status(bus: &mut Bus) -> Result<(), PortError> {
 }
 
 fn current_limit(milliamps: u16) -> Result<u8, PortError> {
-    if milliamps > 3000 {
+    if milliamps > iasis_pd::Cable::MAX_MA {
         return Err(PortError::Protocol);
     }
     Ok(0x80 | (iasis_pd::nominal_limit_ma(milliamps) / 50) as u8)

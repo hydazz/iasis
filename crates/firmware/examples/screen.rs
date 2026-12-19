@@ -14,7 +14,7 @@ use embedded_graphics::{
 };
 use iasis_firmware::{button::Button, display};
 use iasis_pd::{
-    Contract, fixed_offers,
+    Cable, Contract, fixed_offers,
     power::{DemandState, Grant, PortDemand, allocate, charging_budget_mw},
 };
 use iasis_protocol::{DebugActions, HostSession, Link, Port, PortState, Status, Supply};
@@ -111,7 +111,7 @@ fn settle(budget: u32) -> [u32; 5] {
             let Grant::Brick { mw, .. } = grant else {
                 panic!("a port lost power");
             };
-            port.advertised_mw = fixed_offers(mw, CHARGER_MV, false).cost_mw();
+            port.advertised_mw = fixed_offers(mw, CHARGER_MV, false, Cable::Standard).cost_mw();
         }
     }
     ports.map(|port| port.allocated_mw(true))

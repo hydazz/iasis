@@ -13,7 +13,10 @@ use embassy_sync::{blocking_mutex::raw::NoopRawMutex, mutex::Mutex, signal::Sign
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use heapless::{Deque, Vec};
 use iasis_firmware::{message::Message, request::Tx};
-use iasis_pd::{Offers, apple};
+use iasis_pd::{
+    Offers, apple,
+    cable::{self, Cable},
+};
 use iasis_protocol::{CommandResult, I2cFailure, Orientation, PortAction, PortError};
 use usbpd_traits::{Driver, DriverRxError, DriverTxError};
 
@@ -51,12 +54,18 @@ const IDLE_ROLES: u8 = 0xb0;
 const PD_ROLES: u8 = 0xb4;
 /// Flush RX and enable SOP, SOP′ Debug and SOP″ Debug.
 const RECEIVE: u8 = 0x64;
+/// Also enable SOP′.
+const RECEIVE_CABLE: u8 = RECEIVE | 0x01;
+/// SOP′ role bits clear, revision 2.0 GoodCRC headers, automatic GoodCRC.
+const CABLE_ROLES: u8 = 0x24;
 /// Data message type.
 const SOURCE_CAPABILITIES: u8 = 1;
 const REJECT: u8 = 4;
 const PS_RDY: u8 = 6;
 const NOT_SUPPORTED: u8 = 16;
 const SOP: [u8; 4] = [0x12, 0x12, 0x12, 0x13];
+/// Sync-1, Sync-1, Sync-3, Sync-3.
+const SOP_PRIME: [u8; 4] = [0x12, 0x12, 0x1b, 0x1b];
 /// Sync-1, RST-2, Sync-3, Sync-2 (USB PD table 5.3).
 const SOP_DEBUG_PP: [u8; 4] = [0x12, 0x16, 0x1b, 0x13];
 /// JAM_CRC, EOP, TXOFF, TXON. Nothing transmits until TXON arrives.
@@ -95,10 +104,60 @@ impl Rp {
     };
 }
 
+/// Who a frame's SOP addresses.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Sop {
+    Port,
+    Cable,
+    Debug,
+}
+
+impl Sop {
+    /// From the token the controller queues ahead of a received frame.
+    fn received(token: u8) -> Self {
+        match token >> 5 {
+            0b110 => Self::Cable,
+            0b100 | 0b011 => Self::Debug,
+            _ => Self::Port,
+        }
+    }
+
+    fn sent(sop: [u8; 4]) -> Self {
+        match sop {
+            SOP => Self::Port,
+            SOP_PRIME => Self::Cable,
+            _ => Self::Debug,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Port => "",
+            Self::Cable => " SOP'",
+            Self::Debug => " SOP Debug",
+        }
+    }
+}
+
+/// What the unused CC line showed about the cable.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub enum Marker {
+    /// No Ra, so nothing to power or ask.
+    Absent,
+    Silent,
+    Answered(Cable),
+}
+
 type Packet = Vec<u8, 30>;
 pub type Objects = Vec<u32, 7>;
 /// tVDMSenderResponse, with margin for the service pass.
 const DEBUG_REPLY: Duration = Duration::from_millis(60);
+/// tVCONNStable. A cable marker can take this long to start.
+const MARKER_START: Duration = Duration::from_millis(50);
+/// Second attempt for a marker that started late.
+const MARKER_RETRY: Duration = Duration::from_millis(25);
+/// tVDMSenderResponse, with margin for the service pass.
+const CABLE_REPLY: Duration = Duration::from_millis(40);
 /// Poll before tVBUSOFF expires even if INT_N fails to signal a detach.
 const HEALTH: Duration = Duration::from_millis(250);
 /// Give the comparator time to settle on its new input.
@@ -141,6 +200,7 @@ pub struct Phy<'a> {
     replies: RefCell<apple::Replies>,
     debug_sent: Cell<bool>,
     debug_reply: Cell<Option<Objects>>,
+    cable: Cell<Option<Cable>>,
     rx_pending: Cell<bool>,
     read_due: Cell<Instant>,
     reasserted_due: Cell<Instant>,
@@ -148,6 +208,7 @@ pub struct Phy<'a> {
     received: Signal<NoopRawMutex, ()>,
     completed: Signal<NoopRawMutex, ()>,
     answered: Signal<NoopRawMutex, ()>,
+    identified: Signal<NoopRawMutex, ()>,
     transmitter: Mutex<NoopRawMutex, ()>,
 }
 
@@ -174,6 +235,7 @@ impl<'a> Phy<'a> {
             replies: RefCell::new(apple::Replies::default()),
             debug_sent: Cell::new(false),
             debug_reply: Cell::new(None),
+            cable: Cell::new(None),
             rx_pending: Cell::new(false),
             read_due: Cell::new(Instant::MIN),
             reasserted_due: Cell::new(Instant::MIN),
@@ -181,6 +243,7 @@ impl<'a> Phy<'a> {
             received: Signal::new(),
             completed: Signal::new(),
             answered: Signal::new(),
+            identified: Signal::new(),
             transmitter: Mutex::new(()),
         }
     }
@@ -203,6 +266,7 @@ impl<'a> Phy<'a> {
         self.inbox.borrow_mut().clear();
         *self.replies.borrow_mut() = apple::Replies::default();
         self.debug_reply.set(None);
+        self.cable.set(None);
         self.failure.set(None);
     }
 
@@ -279,6 +343,55 @@ impl<'a> Phy<'a> {
         Ok(above_ra && below_open)
     }
 
+    /// Ask the cable for its current rating before PD starts on an attachment. A marker
+    /// loads the unused CC line with Ra and runs from VCONN, which stays on only for this
+    /// exchange. The caller keeps [`Self::run`] going.
+    pub async fn identify_cable(&self, orientation: Orientation) -> Result<Marker, PortError> {
+        let (line, other) = match orientation {
+            Orientation::Cc1 => (1, 2),
+            Orientation::Cc2 => (2, 1),
+        };
+        let rp = self.rp.get();
+        let holding = 0xc0 | (line << 2);
+        {
+            let mut io = self.io.lock().await;
+            let bus = io.port(self.channel).await?;
+            write(bus, SWITCHES0, 0xc0 | (other << 2)).await?;
+            write(bus, MEASURE, rp.ra).await?;
+            Timer::after_micros(300).await;
+            let ra = bus.register(ADDRESS, STATUS0).await? & 0x20 == 0;
+            write(bus, SWITCHES0, holding).await?;
+            write(bus, MEASURE, rp.open).await?;
+            Timer::after_micros(300).await;
+            if !ra {
+                return Ok(Marker::Absent);
+            }
+            // VCONN replaces the pull-up on the marker's line.
+            let powering = (0x40 << (line - 1)) | (0x10 << (other - 1)) | (line << 2);
+            write(bus, SWITCHES0, powering).await?;
+            write(bus, SWITCHES1, CABLE_ROLES | line).await?;
+            write(bus, CONTROL1, RECEIVE_CABLE).await?;
+        }
+        self.cable.set(None);
+        self.identified.reset();
+        Timer::after(MARKER_START).await;
+        let request = cable::discover_identity(0);
+        let mut sent = self.send(SOP_PRIME, &request, false).await?;
+        if sent == Tx::Unanswered {
+            Timer::after(MARKER_RETRY).await;
+            sent = self.send(SOP_PRIME, &request, false).await?;
+        }
+        if sent == Tx::Sent {
+            let _ = with_timeout(CABLE_REPLY, self.identified.wait()).await;
+        }
+        let mut io = self.io.lock().await;
+        let bus = io.port(self.channel).await?;
+        write(bus, SWITCHES0, holding).await?;
+        write(bus, SWITCHES1, PD_ROLES | line).await?;
+        write(bus, CONTROL1, RECEIVE).await?;
+        Ok(self.cable.take().map_or(Marker::Silent, Marker::Answered))
+    }
+
     /// Reset PD but keep Rp, as a Hard Reset has to.
     pub async fn pd_reset(&self) -> Result<(), PortError> {
         let mut io = self.io.lock().await;
@@ -324,14 +437,14 @@ impl<'a> Phy<'a> {
     }
 
     pub async fn service(&self) -> Result<(), PortError> {
-        let mut frames = Vec::<(bool, Packet), 4>::new();
+        let mut frames = Vec::<(Sop, Packet), 4>::new();
         let mut hard_reset = false;
         let mut cc = None;
         let result = self.read(&mut frames, &mut hard_reset, &mut cc).await;
         // Format entries once the bus is free, including what a failed read had already
         // taken from the controller.
-        for (debug, packet) in &frames {
-            self.log_message("RX", *debug, packet, "");
+        for (sop, packet) in &frames {
+            self.log_message("RX", *sop, packet, "");
         }
         if hard_reset {
             log!(Warning, port self.channel, "RX Hard Reset");
@@ -348,7 +461,7 @@ impl<'a> Phy<'a> {
 
     async fn read(
         &self,
-        frames: &mut Vec<(bool, Packet), 4>,
+        frames: &mut Vec<(Sop, Packet), 4>,
         hard_reset: &mut bool,
         cc: &mut Option<bool>,
     ) -> Result<(), PortError> {
@@ -417,7 +530,8 @@ impl<'a> Phy<'a> {
                 let good_crc = header & 0xf01f == 1;
                 let vendor = header & 0x801f == 15 && body != 0;
                 // Apple debug replies arrive over SOP′ Debug or SOP″ Debug.
-                let debug = matches!(head[0] >> 5, 0b100 | 0b011);
+                let sop = Sop::received(head[0]);
+                let debug = sop == Sop::Debug;
                 let id = ((header >> 9) & 7) as u8;
                 let mut packet = Packet::new();
                 let _ = packet.extend_from_slice(&head[1..]);
@@ -436,8 +550,18 @@ impl<'a> Phy<'a> {
                     }
                     line |= replies.reported_mapping != previous;
                 }
-                if !good_crc && let Err((debug, packet)) = frames.push((debug, packet.clone())) {
-                    self.log_message("RX", debug, &packet, "");
+                // Only a reply that arrived intact can raise the cable's limit.
+                let crc = rest[body..]
+                    .first_chunk()
+                    .map(|crc| u32::from_le_bytes(*crc));
+                if sop == Sop::Cable && vendor && crc == Some(cable::crc32(&packet)) {
+                    let (words, _) = rest[..body].as_chunks::<4>();
+                    let objects: Objects = words.iter().copied().map(u32::from_le_bytes).collect();
+                    self.cable.set(Some(Cable::identified(header, &objects)));
+                    self.identified.signal(());
+                }
+                if !good_crc && let Err((sop, packet)) = frames.push((sop, packet.clone())) {
+                    self.log_message("RX", sop, &packet, "");
                 }
                 if head[0] & 0xe0 == 0xe0 && !good_crc && !vendor {
                     let mut inbox = self.inbox.borrow_mut();
@@ -471,15 +595,16 @@ impl<'a> Phy<'a> {
         Ok(())
     }
 
-    fn log_message(&self, direction: &str, debug: bool, message: &[u8], result: &str) {
+    fn log_message(&self, direction: &str, sop: Sop, message: &[u8], result: &str) {
         if let [low, high, body @ ..] = message {
             let header = u16::from_le_bytes([*low, *high]);
-            let sop = if debug { " SOP Debug" } else { "" };
+            let debug = sop == Sop::Debug;
             let before = if result.is_empty() { "" } else { ", " };
             log!(
                 Info,
                 port self.channel,
-                "{direction}{sop} {}{before}{result}",
+                "{direction}{} {}{before}{result}",
+                sop.label(),
                 Message { debug, header, body }
             );
         }
@@ -570,7 +695,7 @@ impl<'a> Phy<'a> {
                 Err(error) => return Err(error),
             };
             if !repeating || result != Tx::Unanswered {
-                self.log_message("TX", sop != SOP, message, text);
+                self.log_message("TX", Sop::sent(sop), message, text);
             }
             if result == Tx::Sent {
                 self.in_flight.set(false);

@@ -57,6 +57,8 @@ When a charger is connected, an idle port on the 5 V presence feed starts its is
 
 On external power, each port reserves the greater of its largest outstanding offer and the contract still in force. Some targets take time to reduce their draw. For a current reduction at the same voltage, the hub keeps the old limit for 500 ms and releases the difference only after verifying the new limit.
 
+When a target attaches through a cable whose unused CC line shows Ra, the port powers the cable's marker from VCONN and sends Discover Identity over SOP′ before its first offer. A cable that answers with a 5 A rating and carries VBUS raises that attachment's 20 V offer from 3 A to 4 A. An unmarked, silent or 3 A cable keeps 3 A on every rail. VCONN is off again before PD starts, and the next attachment asks again.
+
 An empty port reserves no power. A new target starts as soon as the pool can fund at least 900 mA at 5 V. Before turning on VBUS, the port advertises the highest funded current through Rp (900 mA, 1.5 A or 3 A) and sets the converter limit to match.
 
 A powered target without a PD contract keeps its Type-C allowance. The hub can raise Rp while VBUS stays on if more power becomes available. A later arrival waits if existing reservations leave too little power to start. The first PD offer must cover the advertised Type-C current. The hub keeps sending offers so a slow PD target can negotiate without a power cycle.
