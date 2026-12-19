@@ -12,11 +12,11 @@ pub(crate) fn known(value: Option<impl Display>, unit: &str) -> String {
 }
 
 fn volts(millivolts: Option<u16>) -> String {
-    known(millivolts.map(|mv| Milli(mv.into())), " V")
+    known(millivolts.map(|mv| Milli(mv.into())), "V")
 }
 
 fn seconds(milliseconds: u64) -> String {
-    format!("{}.{:03} s", milliseconds / 1000, milliseconds % 1000)
+    format!("{}.{:03}s", milliseconds / 1000, milliseconds % 1000)
 }
 
 fn yes(value: bool) -> &'static str {
@@ -44,7 +44,7 @@ pub fn hub(out: &mut String, view: &HubView, diagnostics: &Diagnostics) -> fmt::
     )?;
     writeln!(
         out,
-        "  supply: {}, {} of {} W allocated, input {} ({} V requested), input fault: {}",
+        "  supply: {}, {} of {}W allocated, input {} ({}V requested), input fault: {}",
         status.supply,
         Milli(status.allocated_mw()),
         Milli(status.charging_budget_mw),
@@ -54,7 +54,7 @@ pub fn hub(out: &mut String, view: &HubView, diagnostics: &Diagnostics) -> fmt::
     )?;
     writeln!(
         out,
-        "  host: Rp {}, current limit {} A, eFuse fault pin {} ({} assertions since boot), \
+        "  host: Rp {}, current limit {}A, eFuse fault pin {} ({} assertions since boot), \
          power short: {}",
         HostRp(status.host_allowance_ma),
         Milli(status.host_limit_ma.into()),
@@ -69,7 +69,7 @@ pub fn hub(out: &mut String, view: &HubView, diagnostics: &Diagnostics) -> fmt::
     writeln!(
         out,
         "  host USB: upstream {}, session: {}, USB 2 hub {}",
-        known(diagnostics.upstream_mbps, " Mb/s"),
+        known(diagnostics.upstream_mbps, "Mb/s"),
         yes(status.host.is_some()),
         path(&diagnostics.hub)
     )?;
@@ -84,7 +84,7 @@ pub fn hub(out: &mut String, view: &HubView, diagnostics: &Diagnostics) -> fmt::
     let [a, b] = status.thermistor_ratio_ppm.map(|ratio| {
         known(
             ratio.and_then(view::temperature).map(|c| c.round() as i32),
-            " °C",
+            "°C",
         )
     });
     writeln!(out, "  temperature: A {a}, B {b}")?;
@@ -132,19 +132,19 @@ fn port(out: &mut String, state: &PortStatus, row: &PortView) -> fmt::Result {
     }
     let contract_now = match state.contract_mv {
         0 if state.type_c_ma > 0 => format!(
-            "no contract, {} A allowed at 5 V",
+            "no contract, {}A allowed at 5V",
             Milli(state.type_c_ma.into())
         ),
         0 => "no contract".into(),
         mv => format!(
-            "contract {} V {} A",
+            "contract {}V {}A",
             Milli(mv.into()),
             Milli(state.contract_ma.into())
         ),
     };
     writeln!(
         out,
-        "    supply: {}, {contract_now}, VBUS {}, {} W allocated",
+        "    supply: {}, {contract_now}, VBUS {}, {}W allocated",
         state.supply,
         volts(state.vbus_mv),
         Milli(state.allocated_mw)
@@ -230,7 +230,7 @@ fn path(topology: &iasis_api::Topology) -> String {
 fn contract(contract: Option<FaultContract>) -> String {
     contract.map_or("none".into(), |contract| {
         format!(
-            "{} V {} A (limit {} A)",
+            "{}V {}A (limit {}A)",
             Milli(contract.millivolts.into()),
             Milli(contract.operating_ma.into()),
             Milli(contract.limit_ma.into())

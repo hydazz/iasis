@@ -988,7 +988,7 @@ impl Inner {
         }
         self.changes.changed();
         log::info!(
-            "Fetching {} ({}), {:.1} GB",
+            "Fetching {} ({}), {:.1}GB",
             firmware.version,
             firmware.build,
             firmware.bytes as f64 / 1e9

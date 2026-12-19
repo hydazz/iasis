@@ -77,7 +77,7 @@ pub fn list(state: &State, screen: &Screen) -> String {
         };
         let allocation = hub.pool.map(|pool| {
             format!(
-                "{}/{} W",
+                "{}/{}W",
                 words::milli(pool.allocated_mw),
                 words::milli(pool.budget_mw)
             )

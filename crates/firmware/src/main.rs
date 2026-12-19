@@ -556,7 +556,7 @@ async fn main(_spawner: Spawner) {
             }
             if let Some((selector, mv)) = asked {
                 let volts = Milli(mv);
-                log!(Info, "CH224Q request {selector:#04x}, input {volts} V");
+                log!(Info, "CH224Q request {selector:#04x}, input {volts}V");
             }
             if input_attempt != previous_attempt
                 || input_isolated != isolated
@@ -564,7 +564,7 @@ async fn main(_spawner: Spawner) {
             {
                 log!(
                     Info,
-                    "input {input_attempt:?}: bus {:?} mV, pins {:02x?}, qualified {qualified_mw:?} mW, admission {admission:?} mW, isolated {input_isolated}, host {} mA, limit fault {}",
+                    "input {input_attempt:?}: bus {:?}mV, pins {:02x?}, qualified {qualified_mw:?}mW, admission {admission:?}mW, isolated {input_isolated}, host {}mA, limit fault {}",
                     next.bus_mv,
                     inputs.map(|pins| pins.0),
                     next.host_allowance_ma,
@@ -574,7 +574,7 @@ async fn main(_spawner: Spawner) {
             if (next.supply, next.host_limit_ma) != (published.supply, published.host_limit_ma) {
                 log!(
                     Info,
-                    "target supply: {}, {} W for charging, host current limit {} A",
+                    "target supply: {}, {}W for charging, host current limit {}A",
                     next.supply,
                     Milli(next.charging_budget_mw),
                     Milli(next.host_limit_ma.into())
@@ -758,7 +758,7 @@ impl Run {
                 level,
                 log::HUB,
                 format_args!(
-                    "previous run of build {:08x} {} after {} s",
+                    "previous run of build {:08x} {} after {}s",
                     stopped.build,
                     Cause(stopped.cause),
                     stopped.uptime_s
