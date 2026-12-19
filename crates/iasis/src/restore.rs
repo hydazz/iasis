@@ -661,6 +661,14 @@ fn follow_records(
                     continue;
                 }
                 last_step = Some((step, fraction));
+                // Reservations affect the opening estimate. Only count a peer
+                // against measured throughput once its filesystem starts.
+                if step == restorekit::restore::FILESYSTEM_STREAM_STEP
+                    && fraction == 0.0
+                    && let Some(Some(timing)) = worker.active.lock().unwrap().get_mut(&ecid)
+                {
+                    timing.uploading = true;
+                }
                 state.progress.name = progress::caption(&name);
                 estimate.step(step, fraction, now)
             }
@@ -1122,16 +1130,22 @@ printf '%s\n' '{FINISHED}'
         assert_eq!(minutes(&first), solo + 3 * 8);
         let retry = start(2);
         assert_eq!(minutes(&retry), solo + 4 * 8);
-        let records =
-            br#"{"record":"device_operation","code":25,"name":"modifying persistent boot-args"}
-{"record":"step","step":7,"name":"uploading image","progress":0.01}"#;
+        let uploading = || active.lock().unwrap()[&2].as_ref().unwrap().uploading;
+        assert!(!uploading());
+        let records = format!(
+            r#"{{"record":"step","step":{},"name":"uploading filesystem","progress":0.0}}
+{{"record":"device_operation","code":25,"name":"modifying persistent boot-args"}}
+{{"record":"step","step":7,"name":"uploading image","progress":0.01}}"#,
+            restorekit::restore::FILESYSTEM_STREAM_STEP
+        );
         follow_records(
-            &records[..],
+            records.as_bytes(),
             &retry,
             &Watch::default(),
             &Mutex::new(None),
             Estimate::new(timing.clone(), active.clone()),
         );
+        assert!(uploading());
         assert_eq!(minutes(&first), solo + 4 * 8); // The second BaseSystem still competes.
         let mut estimate = Estimate::new(timing.clone(), active.clone());
         estimate.device_operation(25);

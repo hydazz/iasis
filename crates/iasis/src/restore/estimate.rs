@@ -28,6 +28,7 @@ pub(crate) struct Timing {
     pub(super) operation: Operation,
     transfer: Transfer,
     pub(super) apple_devices: bool,
+    pub(super) uploading: bool,
     root: Option<(String, u8)>,
 }
 
@@ -61,6 +62,7 @@ impl Timing {
             operation,
             transfer,
             apple_devices: false,
+            uploading: false,
             root,
         }
     }
@@ -101,11 +103,12 @@ struct Rate {
     previous: Option<(Instant, f64)>,
     elapsed: f64,
     fraction_per_second: f64,
+    image_fraction_per_second: f64,
 }
 
 impl Rate {
-    // Duration of a whole image at the recent rate. Each image has its own scale.
-    fn observe(&mut self, fraction: f64, now: Instant) -> Option<f64> {
+    // Whole transfer durations at the observed and projected rates.
+    fn observe(&mut self, fraction: f64, now: Instant, speedup: f64) -> Option<(f64, f64)> {
         let Some((at, previous)) = self.previous else {
             self.previous = Some((now, fraction));
             return None;
@@ -119,9 +122,16 @@ impl Rate {
         let measured = (fraction - previous) / seconds;
         // Normalize the exponential average over the time actually observed so far.
         let weight = |s: f64| -(-s / RATE_DECAY_SECS).exp_m1();
-        self.fraction_per_second +=
-            weight(seconds) / weight(self.elapsed) * (measured - self.fraction_per_second);
-        Some(1.0 / self.fraction_per_second)
+        let alpha = weight(seconds) / weight(self.elapsed);
+        self.fraction_per_second += alpha * (measured - self.fraction_per_second);
+        // Apply this sample's share before averaging. Older samples were
+        // measured with the peers that were uploading at the time.
+        self.image_fraction_per_second +=
+            alpha * (measured * speedup - self.image_fraction_per_second);
+        Some((
+            1.0 / self.fraction_per_second,
+            1.0 / self.image_fraction_per_second,
+        ))
     }
 }
 
@@ -173,18 +183,18 @@ impl Estimate {
             if step != FILESYSTEM_STREAM_STEP {
                 return None;
             }
-            let full = self.rate.observe(fraction, now);
+            let durations = self.rate.observe(fraction, now, self.mac_image_speedup());
             if fraction == 1.0 {
                 self.stage = System;
                 self.rate = Rate::default();
             } else if self.rate.elapsed < RATE_DECAY_SECS {
                 return None;
             }
-            let full = full?;
+            let (full, images) = durations?;
             let later = if mobile {
                 0.3 * full + 50.0
             } else {
-                self.mac_images(full) + 80.0
+                images + 80.0
             };
             return Some((1.0 - fraction) * full + later);
         }
@@ -194,7 +204,7 @@ impl Estimate {
 
         // RestoreKit emits the same fractional stream for every image. Ignore short
         // firmware transfers between the large images and reset at each boundary.
-        let full = self.rate.observe(fraction, now);
+        let durations = self.rate.observe(fraction, now, 1.0);
         let elapsed = self.rate.elapsed;
         if fraction == 1.0 {
             self.rate = Rate::default();
@@ -202,7 +212,7 @@ impl Estimate {
         if elapsed < LARGE_IMAGE_SECS {
             return None;
         }
-        let full = full?;
+        let (full, _) = durations?;
         // Approximate the following payloads in units of this image, plus time
         // for device work. A typical Mac sends 2.5 GB of SystemOS, 6.5 GB of
         // RosettaOS and two 1.3 GB BaseSystems, one after the boot-args step.
@@ -223,26 +233,26 @@ impl Estimate {
         Some((1.0 - fraction + images) * full + seconds)
     }
 
-    fn mac_images(&self, full: f64) -> f64 {
-        // A mobile restore sends about one Mac filesystem in total. For
-        // the next filesystem's worth of Mac images, allow for the Macs
-        // still sharing the link, including this one.
+    fn mac_image_speedup(&self) -> f64 {
+        // A mobile restore sends about one Mac filesystem in total. Assume
+        // the Macs share the link for the next filesystem's worth of images.
         if self.timing.transfer != Transfer::Usb2Mac {
-            return full;
+            return 1.0;
         }
         let active = self.active.lock().unwrap();
-        let (mobile, macs) = self.timing.usb2_uploads(active.values().flatten());
-        if macs == 0 {
-            return full;
+        let uploads = active.values().flatten().filter(|t| t.uploading);
+        let (mobile, macs) = self.timing.usb2_uploads(uploads);
+        if macs == 0 || mobile == 0 {
+            return 1.0;
         }
-        let shared = full * macs as f64 / (macs + mobile) as f64;
+        let speedup = (macs + mobile) as f64 / macs as f64;
         if self.timing.apple_devices {
-            // Through Apple Devices, a Mac alone on USB 2 sends its images at
-            // well under the link's shared rate. With two iPads, the later
-            // stages took 0.58 to 0.70 of the shared filesystem time on two hubs.
-            shared.max(0.64 * full)
+            // Apple Devices can limit each stream even on an idle link.
+            // The geometric mean of 1 and the fair-share speedup minimizes
+            // the worst factor by which we can miss either extreme.
+            speedup.sqrt()
         } else {
-            shared
+            speedup
         }
     }
 
@@ -357,24 +367,38 @@ mod tests {
     }
 
     #[test]
-    fn apple_devices_limits_the_speedup_when_ipads_leave_a_usb2_mac() {
+    fn each_filesystem_sample_projects_images_with_its_own_peers() {
         let usb = crate::dfu::tests::snapshot();
         let mut mac = Timing::new(Restore, true, 0x8103, Some(&usb));
         mac.apple_devices = true;
+        mac.uploading = true;
         let ipad = Timing::new(Restore, false, 0x8101, Some(&usb));
 
         let active = Active::default();
         active.lock().unwrap().extend([
             (1, Some(mac.clone())),
             (2, Some(ipad.clone())),
-            (3, Some(ipad)),
+            (3, Some(ipad.clone())),
+            (4, Some(ipad)),
         ]);
-        let e = Estimate::new(mac, active.clone());
-        // Measured: 749 s of shared filesystem left 516 s, and 846 s left 670 s.
-        assert!((e.mac_images(749.0) + 80.0 - 516.0).abs() < 60.0);
-        assert!((e.mac_images(846.0) + 80.0 - 670.0).abs() < 60.0);
+        let mut e = Estimate::new(mac, active.clone());
+        let start = e.start;
+        let mut send = |s, f| e.step(FILESYSTEM_STREAM_STEP, f, start + Duration::from_secs(s));
+
+        // The other workers are still preparing. A full transfer takes 240 s.
+        send(0, 0.0);
+        let solo = send(60, 0.25).unwrap();
+        assert_eq!(solo, 180.0 + 240.0 + 80.0);
+        for t in active.lock().unwrap().values_mut().flatten() {
+            t.uploading = true;
+        }
+        // With 4 uploads the filesystem slows by a factor of 2. The projected
+        // image rate should stay constant across both changes in sharing.
+        assert!(send(75, 0.28125).unwrap() + 15.0 > solo);
+        let shared = send(390, 0.9375).unwrap();
+        assert!((shared - (30.0 + 240.0 + 80.0)).abs() < 1.0);
         active.lock().unwrap().retain(|&id, _| id == 1);
-        assert_eq!(e.mac_images(846.0), 846.0);
+        assert_eq!(send(405, 1.0), Some(240.0 + 80.0));
     }
 
     #[test]
@@ -426,8 +450,10 @@ mod tests {
     #[test]
     fn mobile_peers_share_the_mac_filesystem_but_send_less_after_it() {
         let usb = crate::dfu::tests::snapshot();
-        let mac = Timing::new(Restore, true, 0x8103, Some(&usb));
-        let ipad = Timing::new(Restore, false, 0x8101, Some(&usb));
+        let mut mac = Timing::new(Restore, true, 0x8103, Some(&usb));
+        let mut ipad = Timing::new(Restore, false, 0x8101, Some(&usb));
+        mac.uploading = true;
+        ipad.uploading = true;
         let active = Active::default();
         active.lock().unwrap().extend([
             (1, Some(mac.clone())),
@@ -447,9 +473,9 @@ mod tests {
         // 390 s of shared filesystem, 260 s of images and 80 s of device work.
         assert!((left - 730.0).abs() < 1.0);
         active.lock().unwrap().insert(2, Some(mac));
-        assert_eq!(e.mac_images(780.0), 520.0);
+        assert_eq!(e.mac_image_speedup(), 1.5);
         active.lock().unwrap().insert(3, None);
-        assert_eq!(e.mac_images(780.0), 780.0);
+        assert_eq!(e.mac_image_speedup(), 1.0);
     }
 
     #[test]
