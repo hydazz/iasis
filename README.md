@@ -6,17 +6,17 @@ Iasis is an open-source 5-port USB-C hub with 10 Gbps connectivity, USB Power De
 
 ## What's Inside
 
-| Part                                               | What It's For                                                         |
-| -------------------------------------------------- | --------------------------------------------------------------------- |
-| [Iasis Mainboard](hardware/boards/iasis/README.md) | Using the hub, connecting power and getting a board made              |
-| [CM5 Carrier](hardware/boards/cm5/README.md)       | An optional onboard host with Ethernet and NVMe                       |
-| [Case](hardware/case/README.md)                    | Printed enclosures for either board combination, with a choice of lid |
-| [Apps](apps/README.md)                             | Restoring devices, managing images and advancing setup                |
-| [Host Tools](crates/iasis/README.md)               | The `iasis` command line and `iasisd` background service              |
-| [IasisOS](crates/firmware/README.md)               | Building, flashing and recovering the hub firmware                    |
-| [Agent API](crates/api/README.md)                  | Writing a client for the host service                                 |
-| [USB Protocol](crates/protocol/README.md)          | Communicating directly with the hub                                   |
-| [Board Tools](hardware/tools/README.md)            | Checking boards and exporting fabrication files                       |
+| Part                                         | What It's For                                                         |
+| -------------------------------------------- | --------------------------------------------------------------------- |
+| [Hub](hardware/boards/iasis/README.md)       | Using the hub, connecting power and getting a board made              |
+| [CM5 Carrier](hardware/boards/cm5/README.md) | An optional onboard host with Ethernet and NVMe                       |
+| [Case](hardware/case/README.md)              | Printed enclosures for either board combination, with a choice of lid |
+| [Apps](apps/README.md)                       | Restoring devices, managing images and advancing setup                |
+| [Host Tools](crates/iasis/README.md)         | The `iasis` command line and `iasisd` background service              |
+| [IasisOS](crates/firmware/README.md)         | Building, flashing and recovering the hub firmware                    |
+| [Agent API](crates/api/README.md)            | Writing a client for the host service                                 |
+| [USB Protocol](crates/protocol/README.md)    | Communicating directly with the hub                                   |
+| [Board Tools](hardware/tools/README.md)      | Checking boards and exporting fabrication files                       |
 
 ## Restore Times
 

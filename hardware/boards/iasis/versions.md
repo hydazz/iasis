@@ -1,4 +1,4 @@
-# Mainboard Versions
+# Hardware Versions
 
 The board version is printed on the PCB. Iasis samples the five target voltages and the charging rail directly. It reserves power from USB and PD contracts.
 

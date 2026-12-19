@@ -82,13 +82,13 @@ function Hardware() {
     <>
       <PageHero
         title="Inside Iasis"
-        visual={<Stage scene="clear" label="Iasis mainboard" className="absolute inset-0" />}
+        visual={<Stage scene="clear" label="Iasis board" className="absolute inset-0" />}
       >
         <Lead>
           Each USB-C port can switch its power independently and send Apple's DFU and reboot
           commands over the cable.
         </Lead>
-        <GuideLink href={guides.boardFiles}>Mainboard Files</GuideLink>
+        <GuideLink href={guides.boardFiles}>Board Files</GuideLink>
       </PageHero>
       <PortsSection />
       <ChipSection chip="rp2354" />
@@ -121,7 +121,7 @@ function Hardware() {
           For external power, plug a USB-C PD power supply into the back. Leave it connected during
           a restore. Unplugging it cuts power to the ports using it.
         </Lead>
-        <GuideLink href={`${guides.mainboard}#power`}>Power and Charging</GuideLink>
+        <GuideLink href={`${guides.hub}#power`}>Power and Charging</GuideLink>
       </SplitSection>
       <SplitSection aria-labelledby="controls-title" aside={<HubScreen />}>
         <h2 id="controls-title">Button and Screen</h2>
@@ -129,7 +129,7 @@ function Hardware() {
           Tap the button to select a port and see its charging limits or restore progress. Hold to
           open Actions.
         </Lead>
-        <GuideLink href={`${guides.mainboard}#controls`}>Controls</GuideLink>
+        <GuideLink href={`${guides.hub}#controls`}>Controls</GuideLink>
       </SplitSection>
     </>
   );

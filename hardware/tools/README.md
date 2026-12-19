@@ -9,7 +9,7 @@ mise install
 mise run deps
 ```
 
-The board tasks find `kicad-cli` on `PATH`. Set `KICAD_CLI` to use another executable. Run `mise run //hardware/boards/iasis:fab` for the mainboard, or replace `iasis` with `cm5` for the carrier.
+The board tasks find `kicad-cli` on `PATH`. Set `KICAD_CLI` to use another executable. Run `mise run //hardware/boards/iasis:fab` for the Iasis board, or replace `iasis` with `cm5` for the carrier.
 
 | Task   | Output                                                                                                        |
 | ------ | ------------------------------------------------------------------------------------------------------------- |

@@ -1,6 +1,6 @@
 # Renders
 
-Open the assembled hub in Blender with `mise run //hardware/renders:open`. The task builds the geometry from the board and case CAD. In the Hub scene, hide **Screen lid** in the Outliner to see the mounted board. The Mainboard and Carrier scenes show each board on its own.
+Open the assembled hub in Blender with `mise run //hardware/renders:open`. The task builds the geometry from the board and case CAD. In the Hub scene, hide **Screen lid** in the Outliner to see the mounted board. The Board and Carrier scenes show each board on its own.
 
 The cameras, lighting, materials and output paths live in `renders.blend`. **Case part** shows the empty enclosure for the parts list. **Hub** and **Share** show the assembled product.
 

@@ -21,7 +21,7 @@ export const Route = createFileRoute("/waitlist")({
 });
 
 const parts = [
-  { src: board, label: "Mainboard" },
+  { src: board, label: "Board" },
   { src: enclosure, label: "Case" },
   { src: display, label: "Screen" },
 ];

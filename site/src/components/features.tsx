@@ -193,7 +193,7 @@ export function CableSections() {
           A laptop can power Iasis and share its internet connection over USB-C. Even a table
           without a power point can be a restore bench.
         </Lead>
-        <GuideLink href={`${guides.mainboard}#power`}>Power and Charging</GuideLink>
+        <GuideLink href={`${guides.hub}#power`}>Power and Charging</GuideLink>
       </Feature>
     </FramedSection>
   );

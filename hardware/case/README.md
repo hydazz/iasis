@@ -1,13 +1,13 @@
 # Iasis Case
 
-The standard case fits the [mainboard](../boards/iasis/README.md). The CM5 case also fits the [carrier](../boards/cm5/README.md). Both take a plain or OLED lid.
+The standard case fits the [Iasis board](../boards/iasis/README.md). The CM5 case also fits the [carrier](../boards/cm5/README.md). Both take a plain or OLED lid.
 
 | Case          | Shell Dimensions        | STL Prefix |
 | ------------- | ----------------------- | ---------- |
 | Standard Case | 136.8 × 105.6 × 18.0 mm | None       |
 | CM5 Case      | 213.4 × 105.6 × 20.5 mm | `cm5-`     |
 
-<img src="../renders/case.webp" alt="Mainboard case" width="440">
+<img src="../renders/case.webp" alt="Standard case" width="440">
 
 ## Components
 
@@ -62,9 +62,9 @@ A light-coloured lid lets the port lights show through. Print the LED bracket in
 
 1. Heat-set the brass inserts flush with the post faces.
 2. For an OLED lid, seat the screen glass-down over the two locating pegs, flex toward the USB-C ports. Press the two printed pins through the remaining holes until their heads sit against the screen PCB.
-3. Seat the mainboard on the standard case standoffs. For the CM5 case, follow [CM5 Assembly](#cm5-assembly).
+3. Seat the Iasis board on the standard case standoffs. For the CM5 case, follow [CM5 Assembly](#cm5-assembly).
 4. Place the bracket over the six LEDs with the openings facing the front and the tabs pointing back.
-5. Fit the button skirt-down on the switch. If fitted, connect either OLED STEMMA QT socket to the mainboard's display connector.
+5. Fit the button skirt-down on the switch. If fitted, connect either OLED STEMMA QT socket to the Iasis board's display connector.
 6. Fit the lid and hold it against the base while turning the case over. Fasten through the base and board into the inserts, then fit the feet.
 
 Open the case lid-down to keep the button in place. BOOTSEL, RESET and the CM5 carrier's RPIBOOT button are under the lid.
