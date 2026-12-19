@@ -23,9 +23,7 @@ public sealed partial class MainWindow : Window
     private readonly DispatcherQueueTimer clock;
     private ActiveRestores restores = new([]);
     private readonly Dictionary<string, ImageCard> downloads = [];
-    private bool narrow;
-    private bool inspectorPreferred = true;
-    private bool openOnRelease;
+    private readonly DetailsPane details;
     private bool prompting;
     private bool? appleDevicesInstalled;
     private string missing = "";
@@ -42,10 +40,7 @@ public sealed partial class MainWindow : Window
         Chrome.Decorate(this);
         WindowLayout.Place(this, 960, 600, 420, 300);
         Ports.ItemsSource = new CollectionViewSource { IsSourceGrouped = true, Source = groups }.View;
-        // List items handle pointer input for selection, so these see only handled events.
-        Ports.AddHandler(UIElement.TappedEvent, new TappedEventHandler(Ports_Tapped), true);
-        Ports.AddHandler(UIElement.DoubleTappedEvent, new DoubleTappedEventHandler(Ports_DoubleTapped), true);
-        Ports.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(Ports_PointerReleased), true);
+        details = new DetailsPane(Root, Split, InspectorToggle, OverlayBase, Ports, 640, true);
         var settings = new KeyboardAccelerator { Modifiers = Windows.System.VirtualKeyModifiers.Control, Key = (Windows.System.VirtualKey)188 };
         settings.Invoked += SettingsAccelerator;
         Root.KeyboardAccelerators.Add(settings);
@@ -104,7 +99,7 @@ public sealed partial class MainWindow : Window
         {
             Ports.SelectedItem = row;
             Ports.ScrollIntoView(row);
-            OpenInspector();
+            details.Open();
         }
     }
 
@@ -386,78 +381,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void Root_SizeChanged(object sender, SizeChangedEventArgs args)
-    {
-        var isNarrow = args.NewSize.Width < 640;
-        if (isNarrow == narrow && args.PreviousSize.Width > 0)
-        {
-            return;
-        }
-        narrow = isNarrow;
-        Split.DisplayMode = narrow ? SplitViewDisplayMode.Overlay : SplitViewDisplayMode.Inline;
-        OverlayBase.Visibility = narrow ? Visibility.Visible : Visibility.Collapsed;
-        Split.IsPaneOpen = !narrow && inspectorPreferred;
-        InspectorToggle.IsChecked = Split.IsPaneOpen;
-    }
-
-    private void OpenInspector()
-    {
-        if (!narrow)
-        {
-            inspectorPreferred = true;
-        }
-        Split.IsPaneOpen = true;
-        InspectorToggle.IsChecked = true;
-    }
-
-    private void Inspector_Click(object sender, RoutedEventArgs args)
-    {
-        var open = InspectorToggle.IsChecked == true;
-        if (!narrow)
-        {
-            inspectorPreferred = open;
-        }
-        Split.IsPaneOpen = open;
-    }
-
-    private void Split_PaneClosed(SplitView sender, object args) => InspectorToggle.IsChecked = false;
-
     private void Ports_SelectionChanged(object sender, SelectionChangedEventArgs args) => RenderSelection();
-
-    private void Ports_Tapped(object sender, TappedRoutedEventArgs args)
-    {
-        if (!narrow && (args.OriginalSource as FrameworkElement)?.DataContext is PortRow)
-        {
-            OpenInspector();
-        }
-    }
-
-    private void Ports_DoubleTapped(object sender, DoubleTappedRoutedEventArgs args)
-    {
-        if ((args.OriginalSource as FrameworkElement)?.DataContext is not PortRow)
-        {
-            return;
-        }
-        // A mouse double-click arrives on the second press. Opened then, the overlay pane would
-        // take the release as a click outside it and close.
-        if (args.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse)
-        {
-            openOnRelease = true;
-        }
-        else
-        {
-            OpenInspector();
-        }
-    }
-
-    private void Ports_PointerReleased(object sender, PointerRoutedEventArgs args)
-    {
-        if (openOnRelease)
-        {
-            openOnRelease = false;
-            OpenInspector();
-        }
-    }
 
     /// Right-clicking an unselected row selects it alone. The menu lists only what the selection supports.
     private void Ports_ContextRequested(UIElement sender, ContextRequestedEventArgs args)
