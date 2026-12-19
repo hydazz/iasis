@@ -237,10 +237,10 @@ impl Estimate {
         }
         let shared = full * macs as f64 / (macs + mobile) as f64;
         if self.timing.apple_devices {
-            // Even after the mobile devices finish, Apple Devices takes about
-            // ten minutes to send the Mac images over USB 2. Don't forecast
-            // a slower transfer than the filesystem we just measured.
-            shared.max(full.min(600.0))
+            // Through Apple Devices, a Mac alone on USB 2 sends its images at
+            // well under the link's shared rate. With two iPads, the later
+            // stages took 0.58 to 0.70 of the shared filesystem time on two hubs.
+            shared.max(0.64 * full)
         } else {
             shared
         }
@@ -370,9 +370,9 @@ mod tests {
             (3, Some(ipad)),
         ]);
         let e = Estimate::new(mac, active.clone());
-        assert_eq!(e.mac_images(846.0), 600.0);
-        assert_eq!(e.mac_images(450.0), 450.0);
-        assert_eq!(e.mac_images(2100.0), 700.0);
+        // Measured: 749 s of shared filesystem left 516 s, and 846 s left 670 s.
+        assert!((e.mac_images(749.0) + 80.0 - 516.0).abs() < 60.0);
+        assert!((e.mac_images(846.0) + 80.0 - 670.0).abs() < 60.0);
         active.lock().unwrap().retain(|&id, _| id == 1);
         assert_eq!(e.mac_images(846.0), 846.0);
     }
