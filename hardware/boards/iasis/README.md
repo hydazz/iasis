@@ -20,6 +20,8 @@ DFU and reboot work without a host or screen. A Mac can also accept a reboot out
 
 Restore may restart a device into DFU or recovery during identification. If preparation fails, check the Iasis app for the reason. When the status light blinks purple, the screen shows the identified count. **Hold for 3 seconds to erase and restore, or tap to cancel.** Confirmation follows the identified devices if they move ports. The host skips absent devices and replacements.
 
+After 2 minutes without a press, the hub closes Actions and the erase prompt and returns to **All**.
+
 At rest, the status light is green when the host agent is connected and white when the hub is on its own. Red means a fault at the power input or on the controller bus. It can flash red briefly as the power supply disconnects.
 
 | Port Light     | Meaning                 |
@@ -42,6 +44,8 @@ Some cables keep the light white after you unplug the device. Check `iasis port 
 <img src="../../../crates/firmware/screen.svg" alt="Annotated hub screen" width="560">
 
 Tap to select a port and read its current step, instruction or result. When there is no job, a charging port shows the agreed voltage, current and power. With **All** selected, the time estimate covers active installations.
+
+The screen turns off after 2 minutes idle, unless an operation is running. A press, a new port label, a fault, or the host or power supply connecting or disconnecting wakes it. The press that wakes it does nothing else. The lights keep showing each port's state.
 
 | Port Label     | Meaning                               |
 | -------------- | ------------------------------------- |
