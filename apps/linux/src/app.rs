@@ -41,6 +41,8 @@ pub struct App {
     tray: Option<ksni::blocking::Handle<tray::Tray>>,
     preferences: RefCell<Weak<Preferences>>,
     activity: RefCell<Weak<Activity>>,
+    /// Whether Activity shows its details pane, kept while the window is closed.
+    pub activity_details: Cell<bool>,
     lights: glib::WeakRef<adw::Window>,
     /// Start the replaced program once this one has quit, in the background when its window
     /// was not showing.
@@ -61,6 +63,7 @@ impl App {
             tray,
             preferences: RefCell::default(),
             activity: RefCell::default(),
+            activity_details: Cell::new(true),
             lights: glib::WeakRef::new(),
             restart: Cell::new(None),
         });

@@ -4,6 +4,24 @@ namespace Iasis.Devices;
 
 public static class OperationRuns
 {
+    /// How long the job ran, or has run so far.
+    public static TimeSpan Duration(this JobRecord job, DateTimeOffset now)
+    {
+        var elapsed = (job.FinishedAt ?? now) - job.StartedAt;
+        return elapsed > TimeSpan.Zero ? elapsed : TimeSpan.Zero;
+    }
+
+    /// A duration in abbreviated units, as macOS writes it: "1 hr, 5 min, 3 sec".
+    public static string Abbreviated(this TimeSpan duration)
+    {
+        var seconds = Math.Max(0, (long)duration.TotalSeconds);
+        var parts = new[] { (seconds / 3600, "hr"), (seconds / 60 % 60, "min"), (seconds % 60, "sec") }
+            .Where(part => part.Item1 > 0)
+            .Select(part => $"{part.Item1} {part.Item2}")
+            .ToList();
+        return parts.Count == 0 ? "0 sec" : string.Join(", ", parts);
+    }
+
     public static string? InspectorValue(this OperationSummary operation, JobRecord? job) => operation.State switch
     {
         OperationState.Complete when operation.Kind == JobKind.Restore &&

@@ -219,7 +219,7 @@ pub fn operation_heading(op: &OperationSummary, value: Option<&str>) -> gtk::Box
     line
 }
 
-fn preferences_row(content: &gtk::Box) -> gtk::Widget {
+pub fn preferences_row(content: &gtk::Box) -> gtk::Widget {
     adw::PreferencesRow::builder()
         .child(content)
         .activatable(false)

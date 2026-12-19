@@ -29,6 +29,9 @@ public partial class App : Application
 
     public bool Quitting { get; private set; }
 
+    /// Whether Activity shows its details pane, kept while the window is closed.
+    public bool ActivityDetails { get; set; } = true;
+
     /// The Iasis window most recently in front, which hosts alerts.
     public Window? Front { get; set; }
 
@@ -60,9 +63,9 @@ public partial class App : Application
 
     public void ShowSettings() => Show(ref settings, () => new SettingsWindow(this, model));
 
-    public void ShowActivity() => Show(ref activity, () => new ActivityWindow(model));
+    public void ShowActivity() => Show(ref activity, () => new ActivityWindow(this, model));
 
-    public void ShowJob(JobRecord job) => Show(ref activity, () => new ActivityWindow(model)).Reveal(job);
+    public void ShowJob(JobRecord job) => Show(ref activity, () => new ActivityWindow(this, model)).Reveal(job);
 
     public void ShowLights() => Show(ref lights, () => new LightsWindow());
 
