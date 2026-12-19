@@ -529,7 +529,7 @@ impl HubHeader {
                 agreement.push_str(&format!("\nLimit {w} W"));
             }
             reading.set_label(&agreement);
-            allocated.set_label(&format!("{:.1} W", f64::from(port.allocated_mw) / 1000.0));
+            allocated.set_label(&model::allocated_power(port.allocated_mw));
         }
     }
 }
