@@ -441,6 +441,8 @@ pub struct HubView {
     /// tell apart connected hubs that share it.
     pub title: String,
     pub session: Option<u32>,
+    /// Hardware version, or the hardware ID if the agent doesn't recognise it.
+    pub hardware: Option<String>,
     /// Empty when the agent cannot read the firmware version.
     pub firmware: String,
     /// Bundled update, present when it differs from the installed firmware.
@@ -468,6 +470,7 @@ impl HubView {
             name: String::new(),
             title: String::new(),
             session: None,
+            hardware: None,
             firmware: String::new(),
             update: None,
             upstream_mbps: None,

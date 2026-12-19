@@ -48,6 +48,7 @@ public sealed class Hub
     /// hubs that share it.
     public string Title { get; set; } = "";
     public uint? Session { get; set; }
+    public string? Hardware { get; set; }
     /// Empty when the agent cannot read the firmware version.
     public string Firmware { get; set; } = "";
     /// Bundled update, present when it differs from the installed firmware.

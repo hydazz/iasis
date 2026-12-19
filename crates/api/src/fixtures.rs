@@ -366,6 +366,7 @@ fn state() -> State {
             name: name.into(),
             title: title.into(),
             session: Some(1),
+            hardware: Some("1.0.0".into()),
             firmware: "0.1.0".into(),
             supply: Supply::Host,
             host: true,
@@ -394,6 +395,7 @@ fn state() -> State {
                 name: "Bench A".into(),
                 title: "Bench A".into(),
                 session: Some(3),
+                hardware: Some("1.0.0".into()),
                 firmware: "0.1.0".into(),
                 update: Some(FirmwareUpdate {
                     version: "0.2.0".into(),
@@ -421,6 +423,7 @@ fn state() -> State {
             },
             HubView {
                 title: "Iasis".into(),
+                hardware: Some("1.0.0".into()),
                 firmware: "0.1.0".into(),
                 update: Some(FirmwareUpdate {
                     version: "0.2.0".into(),
