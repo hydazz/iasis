@@ -209,7 +209,7 @@ private struct HubHeader: View {
     var body: some View {
         HStack {
             Text(group.hub.title)
-                .help("IasisOS \(group.hub.firmware), serial \(group.hub.serial)")
+                .help("IasisOS \(group.hub.firmware), serial \(group.hub.serial.uppercased())")
             Spacer()
             Group {
                 if let sharing, sharing.enabled {

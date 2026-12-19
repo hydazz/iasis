@@ -31,6 +31,7 @@ nonisolated struct AgentState: Codable, Equatable {
         /// The name, or Iasis, with enough of the serial to tell apart hubs that share it.
         var title: String
         var session: UInt32?
+        var hardware: String?
         /// Empty if the agent could not read the hub firmware version.
         var firmware: String
         /// Present when the bundled firmware differs from the installed version.

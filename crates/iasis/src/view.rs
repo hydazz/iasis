@@ -44,6 +44,7 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
         name: status.settings.name.as_str().to_owned(),
         title: String::new(),
         session: status.host.map(|host| host.id),
+        hardware: Some(info.hardware.to_string()),
         firmware,
         update,
         upstream_mbps: None,
@@ -564,7 +565,7 @@ pub(crate) fn entitle(hubs: &mut [HubView]) {
         }
     };
     let bases: Vec<_> = hubs.iter().map(|hub| base(hub).to_lowercase()).collect();
-    let tail = |serial: &str| serial[serial.len().saturating_sub(4)..].to_owned();
+    let tail = |serial: &str| serial[serial.len().saturating_sub(4)..].to_ascii_uppercase();
     let titles: Vec<_> = hubs
         .iter()
         .zip(&bases)
@@ -578,7 +579,7 @@ pub(crate) fn entitle(hubs: &mut [HubView]) {
             if shared.is_empty() {
                 base(hub)
             } else if shared.contains(&tail(&hub.serial)) {
-                format!("{} · {}", base(hub), hub.serial)
+                format!("{} · {}", base(hub), hub.serial.to_ascii_uppercase())
             } else {
                 format!("{} · {}", base(hub), tail(&hub.serial))
             }
@@ -1251,6 +1252,9 @@ pub(crate) mod tests {
         entitle(&mut hubs);
         let titles: std::collections::HashSet<_> = hubs.iter().map(|hub| &hub.title).collect();
         assert_eq!(titles.len(), hubs.len());
+        assert_eq!(hubs[0].title, "Bench · 000F");
+        assert_eq!(hubs[1].title, "bench · A0000000A5150010");
+        assert_eq!(hubs[1].serial, "a0000000a5150010");
         assert_eq!(hubs[4].title, "Cart");
     }
 

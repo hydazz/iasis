@@ -28,6 +28,8 @@ public sealed partial class HubsPage : SettingsPage
     private readonly TextBlock aboutHeader = new() { Text = "About", Style = Theme.Style("SectionHeader") };
     private readonly SettingsCard serial;
     private readonly TextBlock serialText = new() { IsTextSelectionEnabled = true };
+    private readonly SettingsCard hardware;
+    private readonly TextBlock hardwareText = new() { IsTextSelectionEnabled = true };
     private readonly SettingsCard firmware;
     private readonly TextBlock firmwareText = new() { IsTextSelectionEnabled = true, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button update = new();
@@ -53,6 +55,7 @@ public sealed partial class HubsPage : SettingsPage
         brightnessCard = Card("Light Brightness", brightness);
         Children.Add(aboutHeader);
         serial = Card("Serial Number", serialText);
+        hardware = Card("Hardware Version", hardwareText);
         firmware = Card("IasisOS", new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { firmwareText, updating, update } });
 
         picker.SelectionChanged += (_, _) =>
@@ -106,7 +109,7 @@ public sealed partial class HubsPage : SettingsPage
         hub = hubs.FirstOrDefault(hub => hub.Serial == selected) ?? hubs.FirstOrDefault();
         Make.Collapse(empty, hub is not null);
         empty.Header = state is null ? "Agent Not Running" : "No Hubs Connected";
-        foreach (var card in new UIElement[] { pickerCard, unavailable, nameCard, brightnessCard, aboutHeader, serial, firmware })
+        foreach (var card in new UIElement[] { pickerCard, unavailable, nameCard, brightnessCard, aboutHeader, serial, hardware, firmware })
         {
             Make.Collapse(card, hub is null);
         }
@@ -152,7 +155,8 @@ public sealed partial class HubsPage : SettingsPage
         brightness.Value = level.Value(current.Brightness);
         placing = false;
 
-        serialText.Text = current.Serial;
+        serialText.Text = current.Serial.ToUpperInvariant();
+        hardwareText.Text = current.Hardware ?? "Unknown";
         Make.Collapse(firmware, current.Firmware.Length == 0);
         firmwareText.Text = current.Firmware;
         var installing = model.Updating.Contains(current.Serial);

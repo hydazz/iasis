@@ -403,7 +403,11 @@ impl HubHeader {
             .hexpand(true)
             .ellipsize(gtk::pango::EllipsizeMode::End)
             .css_classes(["heading"])
-            .tooltip_text(format!("IasisOS {}, serial {}", hub.firmware, hub.serial))
+            .tooltip_text(format!(
+                "IasisOS {}, serial {}",
+                hub.firmware,
+                hub.serial.to_ascii_uppercase()
+            ))
             .build();
         header.append(&title);
         let caption = |icon: &str, tooltip: &str| {

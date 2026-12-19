@@ -113,6 +113,7 @@ pub fn show(state: &State, hub: &HubView) -> String {
         details.add_some("Name", (!hub.name.is_empty()).then(|| hub.name.clone()));
     }
     details.add("Serial", hub.serial.clone());
+    details.add_some("Hardware", hub.hardware.as_deref());
     details.add("IasisOS", &hub.firmware);
     if !hub.ports.is_empty() {
         details.add("Power", words::supply(hub));
