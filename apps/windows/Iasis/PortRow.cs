@@ -100,7 +100,9 @@ public sealed partial class HubGroup(string serial) : ObservableCollection<PortR
 
     public Visibility UpdateVisibility { get; private set; } = Visibility.Collapsed;
 
-    public bool CanUpdate { get; private set; }
+    public Visibility RequiredVisibility { get; private set; } = Visibility.Collapsed;
+
+    public string UpdateHelp { get; private set; } = "";
 
     public Action<string>? UpdateFirmware { get; set; }
 
@@ -118,8 +120,10 @@ public sealed partial class HubGroup(string serial) : ObservableCollection<PortR
         PoolSummary = hub.Hub.Pool is { } pool
             ? $"{PowerReadings.Allocated(pool.AllocatedMw)} allocated of {PowerReadings.Allocated(pool.BudgetMw)}" : "";
         Notice = hub.Hub.Message() ?? "";
-        UpdateVisibility = hub.Hub.Update?.Required == true ? Visibility.Visible : Visibility.Collapsed;
-        CanUpdate = !updating;
+        var update = hub.Hub.Update;
+        UpdateVisibility = update is not null && !updating ? Visibility.Visible : Visibility.Collapsed;
+        RequiredVisibility = update?.Required == true ? Visibility.Visible : Visibility.Collapsed;
+        UpdateHelp = update is null ? "" : $"Installed: IasisOS {hub.Hub.Firmware}\nAvailable: IasisOS {update.Version}";
         OnPropertyChanged(All);
         var index = 0;
         foreach (var device in hub.Devices)
