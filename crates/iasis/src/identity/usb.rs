@@ -67,6 +67,38 @@ impl PortDevices {
             .position(|device| device.topology == self.usb2 && device.is_debug_usb())
     }
 
+    /// Whether the direct SuperSpeed path reports `ecid` and everything else is Apple Debug USB
+    /// or an Apple function behind it without another identity. Those functions are on this
+    /// connector, but the device can't be a target until they report their own identity.
+    pub(crate) fn carries(&self, ecid: u64) -> bool {
+        let Some(debug) = self.debug_index() else {
+            return false;
+        };
+        let tunnel = &self.devices[debug].topology;
+        let mut direct = false;
+        for (index, device) in self.devices.iter().enumerate() {
+            if index == debug {
+                continue;
+            }
+            let Some(apple) = &device.apple else {
+                return false;
+            };
+            let reported = apple.target_ecid();
+            if is_superspeed(device.speed) && self.direct(device) {
+                if direct || reported != Some(ecid) {
+                    return false;
+                }
+                direct = true;
+            } else if device.topology.port_chain.len() <= tunnel.port_chain.len()
+                || !below(&device.topology, tunnel)
+                || reported.is_some_and(|other| other != ecid)
+            {
+                return false;
+            }
+        }
+        direct
+    }
+
     fn target_index(&self) -> Option<usize> {
         if let Some(index) = self.direct_index() {
             return Some(index);
@@ -109,6 +141,11 @@ impl Snapshot {
 
     pub fn target(&self, port: Port) -> Option<&UsbDevice> {
         self.ports[port.index()].target()
+    }
+
+    /// See [`PortDevices::carries`].
+    pub(crate) fn carries(&self, port: Port, ecid: u64) -> bool {
+        self.ports[port.index()].carries(ecid) && !self.ecid_elsewhere(port, ecid)
     }
 
     pub(crate) fn ecid_elsewhere(&self, port: Port, ecid: u64) -> bool {

@@ -762,6 +762,57 @@ mod tests {
     }
 
     #[test]
+    fn an_anonymous_debug_usb_function_keeps_the_direct_ecid_on_the_port_without_a_target() {
+        let apple = |pid, chain: &[u8], speed, serial: Option<&str>| UsbDevice {
+            vendor_id: 0x05ac,
+            product_id: pid,
+            serial_number: serial.map(str::to_owned),
+            apple: AppleDevice::from_usb(0x05ac, pid, 0x1705, serial),
+            ..device("1", chain, speed)
+        };
+        let ecid = 0x000E_0000_A515_0015;
+        let restore = "00008140-000E0000A5150015";
+        let debug = apple(0x1881, &[1, 1], Speed::High, None);
+        let direct = apple(0x12ac, &[2, 1], Speed::SuperPlus, Some(restore));
+        // Apple Devices on Windows can't read the serial behind Debug USB.
+        let anonymous = apple(0x12ac, &[1, 1, 1], Speed::High, None);
+        let slot = |devices: Vec<UsbDevice>| PortDevices {
+            unbound: None,
+            port: Port::ALL[0],
+            usb2: location("1", &[1, 1]),
+            superspeed: Companion::Mapped {
+                topology: location("1", &[2, 1]),
+            },
+            devices,
+        };
+        let paths = slot(vec![debug.clone(), anonymous.clone(), direct.clone()]);
+        assert!(paths.target().is_none());
+        assert!(paths.carries(ecid));
+        assert!(!paths.carries(ecid + 1));
+
+        let named = apple(0x12ac, &[1, 1, 1], Speed::High, Some(restore));
+        assert!(slot(vec![debug.clone(), named, direct.clone()]).carries(ecid));
+        let other = apple(
+            0x12ac,
+            &[1, 1, 1],
+            Speed::High,
+            Some("00008140-000E0000A5150016"),
+        );
+        let usb2 = apple(0x12ac, &[1, 1], Speed::High, None);
+        let beside = apple(0x12ac, &[1, 2], Speed::High, None);
+        for devices in [
+            vec![debug.clone(), anonymous.clone()],
+            vec![anonymous.clone(), direct.clone()],
+            vec![usb2, direct.clone()],
+            vec![debug.clone(), other, direct.clone()],
+            vec![debug.clone(), beside, direct.clone()],
+            vec![debug, device("1", &[1, 1, 1], Speed::High), direct],
+        ] {
+            assert!(!slot(devices).carries(ecid));
+        }
+    }
+
+    #[test]
     fn usb2_siblings_and_nested_hubs_retain_the_physical_connector() {
         let management = location("1", &[4, 6]);
         for port in Port::ALL {
