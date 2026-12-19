@@ -1,10 +1,6 @@
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use embassy_rp::{
-    Peri,
-    gpio::{AnyPin, Pin},
-    pac,
-};
+use embassy_rp::pac;
 use embassy_time::{Duration, Instant};
 use iasis_protocol::Build;
 
@@ -26,7 +22,12 @@ const HOST_ENABLES: [u32; 2] = {
     }
     masks
 };
-const RETAINED_PINS: [usize; 3] = [22, 30, 32];
+const ORIENTATION: [usize; 5] = [6, 9, 12, 15, 18];
+const SIDE_POWER: usize = 22;
+const SHIFT_DISABLE: usize = 30;
+const EXPANDER_RESET: usize = 32;
+// Bit order in the bootloader handoff.
+const RETAINED_PINS: [usize; 3] = [SIDE_POWER, SHIFT_DISABLE, EXPANDER_RESET];
 
 unsafe extern "C" {
     // Defined by memory.x at the descriptor in the linker's build-ID note.
@@ -138,20 +139,12 @@ impl Handoff {
 }
 
 pub struct Controls {
-    _targets: [Peri<'static, AnyPin>; 10],
-    retained: [Peri<'static, AnyPin>; 3],
     levels: u32,
-    _orientation: [Peri<'static, AnyPin>; 5],
     pub shift: u16,
 }
 
 impl Controls {
-    pub fn new(
-        targets: [Peri<'static, AnyPin>; 10],
-        retained: [Peri<'static, AnyPin>; 3],
-        handoff: &Handoff,
-        orientation: [Peri<'static, AnyPin>; 5],
-    ) -> Self {
+    pub fn new(handoff: &Handoff) -> Self {
         // The shared external VCORE rail powers both the hub and RP2354B.
         pac::POWMAN.vreg_ctrl().modify(|w| {
             w.0 |= PASSWORD;
@@ -164,20 +157,17 @@ impl Controls {
         });
         wait_for_vreg();
         assert!(pac::POWMAN.vreg().read().hiz(), "VREG HIZ write failed");
-        for pin in &targets {
-            output(pin.pin().into(), false);
+        for pin in TARGET_ENABLES {
+            output(pin, false);
         }
-        for (index, pin) in retained.iter().enumerate() {
-            output(pin.pin().into(), handoff.levels & (1 << index) != 0);
+        for (index, pin) in RETAINED_PINS.into_iter().enumerate() {
+            output(pin, handoff.levels & (1 << index) != 0);
         }
-        for pin in &orientation {
-            output(pin.pin().into(), false);
+        for pin in ORIENTATION {
+            output(pin, false);
         }
         Self {
-            _targets: targets,
-            retained,
             levels: handoff.levels,
-            _orientation: orientation,
             shift: handoff.shift,
         }
     }
@@ -214,16 +204,16 @@ impl Controls {
 
     pub fn orientation(&mut self, index: usize, cc1: bool) {
         // CC1 is on mux bank C (SEL=1), CC2 on bank B.
-        output(self._orientation[index].pin().into(), cc1);
+        output(ORIENTATION[index], cc1);
     }
 
     pub fn enable_shift(&mut self) {
-        output(30, false);
+        output(SHIFT_DISABLE, false);
         self.levels &= !2;
     }
 
     pub fn release_expander(&mut self) {
-        output(self.retained[2].pin().into(), true);
+        output(EXPANDER_RESET, true);
         self.levels |= 4;
     }
 
@@ -363,9 +353,9 @@ fn stop(kind: u32, detail: [u32; 2]) -> ! {
     for pin in TARGET_ENABLES {
         output(pin, false);
     }
-    output(22, false);
-    output(30, true);
-    output(32, false);
+    output(SIDE_POWER, false);
+    output(SHIFT_DISABLE, true);
+    output(EXPANDER_RESET, false);
     Stopped::save(kind, detail);
     pac::POWMAN
         .wdsel()
