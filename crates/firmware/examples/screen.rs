@@ -121,7 +121,7 @@ fn draw(status: &Status, selected: Option<Port>) -> Frame {
     let now = 60_000;
     let mut button = Button::default();
     button.selected = selected;
-    button.sample(status, None, false, now);
+    button.sample(status, None, false, false, now);
     let mut frame = Frame::new();
     display::draw(&mut frame, &display::view(status, &button, now)).unwrap();
     frame

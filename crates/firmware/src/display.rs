@@ -18,7 +18,10 @@ use iasis_protocol::{
     Status, StepKind, Supply, Usb,
 };
 
-use crate::{button::Button, egg};
+use crate::{
+    button::{Button, IDLE_MS},
+    egg,
+};
 
 pub const SIZE: Size = Size::new(128, 64);
 pub const FRAME_MS: u64 = 200;
@@ -84,6 +87,44 @@ pub struct View {
     pub action: Option<(Vec<Gesture, 3>, Gesture)>,
     pub cells: [String<4>; 5],
     pub lines: [String<32>; 2],
+    live: bool,
+}
+
+/// A change here wakes the screen. Readings, progress and animation don't.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Headline {
+    labels: [&'static str; 5],
+    connected: bool,
+    brick: bool,
+    fault: bool,
+}
+
+/// Static OLED pixels age unevenly, so the screen sleeps when nothing needs it. The port
+/// lights keep showing state.
+#[derive(Default)]
+pub struct Sleep {
+    headline: Option<Headline>,
+    changed: u64,
+}
+
+impl Sleep {
+    /// Stay lit during a live operation or identification, and for `IDLE_MS` after a press
+    /// or a change to the headline.
+    pub fn lit(&mut self, view: &View, button: &Button, now: u64) -> bool {
+        let headline = Headline {
+            labels: view.columns.each_ref().map(|(label, _)| *label),
+            connected: view.connected,
+            brick: view.brick,
+            fault: view.face == Face::Fault,
+        };
+        if self.headline != Some(headline) {
+            self.headline = Some(headline);
+            self.changed = now;
+        }
+        view.live
+            || button.identifying()
+            || now.saturating_sub(self.changed.max(button.touched())) < IDLE_MS
+    }
 }
 
 impl View {
@@ -183,6 +224,7 @@ pub fn view(status: &Status, button: &Button, now: u64) -> View {
         action: None,
         cells: Default::default(),
         lines: pair("", ""),
+        live: restoring,
     };
     let selected = button.selected.map(|port| &status.ports[port.index()]);
     if status.i2c_root_fault {
@@ -892,6 +934,51 @@ mod tests {
     }
 
     #[test]
+    fn the_screen_sleeps_when_idle_and_wakes_for_a_press_or_a_new_state() {
+        let mut sleep = Sleep::default();
+        let mut lit = |status: &Status, button: &Button, now| {
+            sleep.lit(&view(status, button, now), button, now)
+        };
+        let mut status = Status::default();
+        let mut button = Button::default();
+        assert!(lit(&status, &button, 0));
+        assert!(lit(&status, &button, IDLE_MS - 1));
+        assert!(!lit(&status, &button, IDLE_MS));
+
+        status.ports[0] = contract(9000, 3000);
+        assert!(lit(&status, &button, 200_000));
+        assert!(lit(&status, &button, 200_000 + IDLE_MS - 1));
+        assert!(!lit(&status, &button, 200_000 + IDLE_MS));
+        status.bus_mv = Some(20_100);
+        status.supply = Supply::Brick;
+        assert!(lit(&status, &button, 400_000));
+        status.bus_mv = Some(19_900);
+        status.ports[0].vbus_mv = Some(8_950);
+        status.ports[0].contract_ma = 2000;
+        status.ports[0].link = Some(Link::Usb3);
+        assert!(!lit(&status, &button, 400_000 + IDLE_MS));
+
+        for (down, now) in [(true, 600_000), (true, 600_030)] {
+            button.sample(&status, None, down, true, now);
+        }
+        assert!(lit(&status, &button, 600_030 + IDLE_MS - 1));
+        assert!(!lit(&status, &button, 600_030 + IDLE_MS));
+
+        status.ports[1] = job(OperationPhase::Running);
+        assert!(lit(&status, &button, 800_000));
+        status.ports[1].operation.as_mut().unwrap().progress = 40;
+        assert!(lit(&status, &button, 800_000 + 10 * IDLE_MS));
+        status.ports[1].operation.as_mut().unwrap().phase = OperationPhase::Complete;
+        assert!(lit(&status, &button, 2_000_000));
+        assert!(lit(&status, &button, 2_000_000 + IDLE_MS - 1));
+        assert!(!lit(&status, &button, 2_000_000 + IDLE_MS));
+
+        status.brick_input_fault = true;
+        assert!(lit(&status, &button, 3_000_000));
+        assert!(!lit(&status, &button, 3_000_000 + IDLE_MS));
+    }
+
+    #[test]
     fn a_notice_cannot_hide_a_fault() {
         let mut status = Status::default();
         status.ports[0] = PortStatus {
@@ -900,7 +987,7 @@ mod tests {
         };
         let mut button = selecting(0);
         for (down, now) in [(false, 0), (true, 10), (true, 50), (true, 600)] {
-            button.sample(&status, None, down, now);
+            button.sample(&status, None, down, false, now);
         }
         let notice = button.notice(600).unwrap();
         let first = notice.split('\n').next().unwrap();
@@ -1009,7 +1096,7 @@ mod tests {
                 15_000 => {
                     status.ports[1].operation = None;
                     for at in [14_000, 14_100, 15_000] {
-                        button.sample(&status, None, true, at);
+                        button.sample(&status, None, true, false, at);
                     }
                 }
                 17_600 => {

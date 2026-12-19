@@ -283,7 +283,7 @@ mod tests {
         let mut now = 0;
         let mut sample = |button: &mut Button, status: &Status, selection, down, elapsed| {
             now += elapsed;
-            button.sample(status, selection, down, now);
+            button.sample(status, selection, down, false, now);
             now
         };
         sample(&mut button, &status, None, false, 1);
@@ -447,7 +447,7 @@ mod tests {
         status.ports[3].state = PortState::Fault;
         let mut button = Button::default();
         for (down, now) in [(false, 1), (true, 10), (true, 40), (true, 10_010)] {
-            button.sample(&status, None, down, now);
+            button.sample(&status, None, down, false, now);
         }
         assert!(button.egg(10_010).is_some());
         for now in (10_010..12_410).step_by(100) {
