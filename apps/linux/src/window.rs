@@ -43,14 +43,13 @@ struct Header {
 enum Entry {
     Port(Box<PortRow>, DeviceId),
     Message(gtk::ListBoxRow),
-    Update(gtk::ListBoxRow, gtk::Button, String),
 }
 
 impl Entry {
     fn row(&self) -> &gtk::ListBoxRow {
         match self {
             Self::Port(row, _) => &row.row,
-            Self::Message(row) | Self::Update(row, ..) => row,
+            Self::Message(row) => row,
         }
     }
 }
@@ -415,6 +414,7 @@ impl Window {
                 old.serial != new.serial
                     || old.title != new.title
                     || old.firmware != new.firmware
+                    || old.update != new.update
                     || old.upstream_mbps != new.upstream_mbps
                     || old.pool.is_some() != new.pool.is_some()
                     || old.ports.len() != new.ports.len()
@@ -424,31 +424,40 @@ impl Window {
         if rebuild {
             *self.headers.borrow_mut() = groups
                 .iter()
-                .map(|group| Header {
-                    hub: group.hub.clone(),
-                    sharing: sharing.clone(),
-                    view: row::HubHeader::new(&group.hub, sharing.as_ref()),
+                .map(|group| {
+                    let view = row::HubHeader::new(&group.hub, sharing.as_ref());
+                    let (owner, serial) = (self.owner.clone(), group.hub.serial.clone());
+                    view.install.connect_clicked(move |_| {
+                        if let Some(app) = owner.upgrade() {
+                            app.update_firmware(&serial);
+                        }
+                    });
+                    Header {
+                        hub: group.hub.clone(),
+                        sharing: sharing.clone(),
+                        view,
+                    }
                 })
                 .collect();
             self.list.invalidate_headers();
         }
+        let updating = app.updating();
         for (header, group) in self.headers.borrow().iter().zip(groups) {
+            header
+                .view
+                .install
+                .set_visible(group.hub.update.is_some() && !updating.contains(&group.hub.serial));
             header.view.update(&group.hub);
         }
         let devices: Vec<Device> = groups
             .iter()
             .flat_map(|group| group.devices.iter().cloned())
             .collect();
-        let updating = app.updating();
         for entry in self.entries.borrow().iter() {
-            match entry {
-                Entry::Port(row, id) => {
-                    if let Some(device) = devices.iter().find(|device| &device.id() == id) {
-                        row.update(device);
-                    }
-                }
-                Entry::Update(_, button, hub) => button.set_sensitive(!updating.contains(hub)),
-                Entry::Message(_) => {}
+            if let Entry::Port(row, id) = entry
+                && let Some(device) = devices.iter().find(|device| &device.id() == id)
+            {
+                row.update(device);
             }
         }
         *self.devices.borrow_mut() = devices;
@@ -466,9 +475,7 @@ impl Window {
         for group in groups {
             let serial = &group.hub.serial;
             if let Some(notice) = model::hub_message(&group.hub) {
-                let (row, _, label) = row::message_row(WARNING_ICON);
-                label.set_label(notice);
-                entries.push(Entry::Message(row));
+                entries.push(Entry::Message(row::message_row(WARNING_ICON, notice)));
                 hubs.push(serial.clone());
             }
             if group
@@ -477,20 +484,10 @@ impl Window {
                 .as_ref()
                 .is_some_and(|update| update.required)
             {
-                let (row, line, label) = row::message_row(DOWNLOAD_ICON);
-                label.set_label("Update IasisOS to use this hub");
-                let button = gtk::Button::builder()
-                    .label("Update")
-                    .valign(gtk::Align::Center)
-                    .build();
-                let (owner, hub) = (self.owner.clone(), serial.clone());
-                button.connect_clicked(move |_| {
-                    if let Some(app) = owner.upgrade() {
-                        app.update_firmware(&hub);
-                    }
-                });
-                line.append(&button);
-                entries.push(Entry::Update(row, button, serial.clone()));
+                entries.push(Entry::Message(row::message_row(
+                    DOWNLOAD_ICON,
+                    "Update IasisOS to use this hub",
+                )));
                 hubs.push(serial.clone());
             }
             for device in &group.devices {

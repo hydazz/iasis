@@ -383,6 +383,7 @@ impl PortRow {
 
 pub struct HubHeader {
     pub widget: gtk::Box,
+    pub install: gtk::Button,
     pool: gtk::Label,
     rows: Vec<(gtk::Label, gtk::Label)>,
 }
@@ -400,7 +401,6 @@ impl HubHeader {
         let title = gtk::Label::builder()
             .label(&hub.title)
             .xalign(0.0)
-            .hexpand(true)
             .ellipsize(gtk::pango::EllipsizeMode::End)
             .css_classes(["heading"])
             .tooltip_text(format!(
@@ -410,6 +410,20 @@ impl HubHeader {
             ))
             .build();
         header.append(&title);
+        let install = gtk::Button::builder()
+            .label("Update Available")
+            .css_classes(["flat", "accent"])
+            .valign(gtk::Align::Center)
+            .visible(false)
+            .build();
+        if let Some(update) = &hub.update {
+            install.set_tooltip_text(Some(&format!(
+                "Installed: IasisOS {}\nAvailable: IasisOS {}",
+                hub.firmware, update.version
+            )));
+        }
+        header.append(&install);
+        header.append(&gtk::Box::builder().hexpand(true).build());
         let caption = |icon: &str, tooltip: &str| {
             let item = gtk::Box::builder()
                 .spacing(4)
@@ -487,6 +501,7 @@ impl HubHeader {
         }
         Self {
             widget: header,
+            install,
             pool,
             rows,
         }
@@ -520,7 +535,7 @@ impl HubHeader {
 }
 
 /// A message row under a hub's header, which can't be selected.
-pub fn message_row(icon: &str) -> (gtk::ListBoxRow, gtk::Box, gtk::Label) {
+pub fn message_row(icon: &str, message: &str) -> gtk::ListBoxRow {
     let line = gtk::Box::builder()
         .spacing(8)
         .margin_top(6)
@@ -536,18 +551,18 @@ pub fn message_row(icon: &str) -> (gtk::ListBoxRow, gtk::Box, gtk::Label) {
             .build(),
     );
     let label = gtk::Label::builder()
+        .label(message)
         .xalign(0.0)
         .wrap(true)
         .hexpand(true)
         .css_classes(["dimmed"])
         .build();
     line.append(&label);
-    let row = gtk::ListBoxRow::builder()
+    gtk::ListBoxRow::builder()
         .child(&line)
         .selectable(false)
         .activatable(false)
-        .build();
-    (row, line, label)
+        .build()
 }
 
 /// Opens a menu at a point in a widget, and lets it go once it closes.

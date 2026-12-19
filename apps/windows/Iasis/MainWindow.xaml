@@ -212,8 +212,13 @@
                                 <DataTemplate x:DataType="local:HubGroup">
                                     <StackPanel Spacing="6">
                                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                                            <TextBlock Text="{x:Bind Title, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}"
-                                                       TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Detail, Mode=OneWay}" />
+                                            <Grid ColumnDefinitions="*,Auto" HorizontalAlignment="Left" ColumnSpacing="8">
+                                                <TextBlock Text="{x:Bind Title, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTipService.ToolTip="{x:Bind Detail, Mode=OneWay}" />
+                                                <HyperlinkButton Grid.Column="1" Content="Update Available" Padding="0" MinHeight="0"
+                                                                 Visibility="{x:Bind UpdateVisibility, Mode=OneWay}" Click="{x:Bind InstallUpdate}"
+                                                                 ToolTipService.ToolTip="{x:Bind UpdateHelp, Mode=OneWay}" />
+                                            </Grid>
                                             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
                                                 <Grid ToolTipService.ToolTip="{x:Bind UpstreamDetail, Mode=OneWay}"
                                                       AutomationProperties.Name="{x:Bind UpstreamDetail, Mode=OneWay}">
@@ -263,12 +268,10 @@
                                             <TextBlock Text="{x:Bind Notice, Mode=OneWay}" Style="{StaticResource Secondary}" TextWrapping="Wrap"
                                                        FontWeight="Normal" FontSize="14" />
                                         </StackPanel>
-                                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" Visibility="{x:Bind UpdateVisibility, Mode=OneWay}">
+                                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" Visibility="{x:Bind RequiredVisibility, Mode=OneWay}">
                                             <FontIcon Glyph="&#xE896;" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                             <TextBlock Grid.Column="1" Text="Update IasisOS to use this hub" Style="{StaticResource Secondary}"
                                                        VerticalAlignment="Center" FontWeight="Normal" FontSize="14" />
-                                            <Button Grid.Column="2" Content="Update" IsEnabled="{x:Bind CanUpdate, Mode=OneWay}"
-                                                    Click="{x:Bind InstallUpdate}" />
                                         </Grid>
                                     </StackPanel>
                                 </DataTemplate>

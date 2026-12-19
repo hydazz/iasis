@@ -102,4 +102,4 @@ Choose **Save Diagnostic Report…** from the **Help** menu on a Mac, the main m
 
 In **Settings > Hubs**, select a hub to set its name and LED brightness. Both are stored on the hub. **About** shows the serial number, hardware version and installed IasisOS version. The hardware version is unknown if the agent cannot read the hub.
 
-Finish active restores before installing a firmware update from **Settings > Hubs**. The hub disconnects and briefly cuts port power during installation.
+Hover over **Update Available** beside a hub's name to compare the installed and available IasisOS versions. Finish active restores before clicking it. Installation starts immediately and briefly disconnects the hub and cuts port power. You can also update from **Settings > Hubs**.

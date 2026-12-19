@@ -170,14 +170,9 @@ struct DevicesView: View {
                             .selectionDisabled()
                     }
                     if group.hub.update?.required == true {
-                        HStack {
-                            Label("Update IasisOS to use this hub", systemImage: "arrow.down.circle")
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            Button("Update") { model.updateFirmware(of: group.hub.serial) }
-                                .disabled(model.updating.contains(group.hub.serial))
-                        }
-                        .selectionDisabled()
+                        Label("Update IasisOS to use this hub", systemImage: "arrow.down.circle")
+                            .foregroundStyle(.secondary)
+                            .selectionDisabled()
                     }
                     ForEach(group.devices) { device in
                         DeviceRowView(device: device)
@@ -187,7 +182,7 @@ struct DevicesView: View {
                             })
                     }
                 } header: {
-                    HubHeader(group: group, sharing: model.sharingApproval == nil ? model.state?.sharing : nil)
+                    HubHeader(group: group, model: model)
                         .listRowSeparator(.hidden, edges: .bottom)
                 }
             }
@@ -203,16 +198,26 @@ struct DevicesView: View {
 
 private struct HubHeader: View {
     let group: HubDevices
-    let sharing: AgentState.Sharing?
+    let model: AgentModel
     @State private var showsPower = false
 
     var body: some View {
         HStack {
-            Text(group.hub.title)
-                .help("IasisOS \(group.hub.firmware), serial \(group.hub.serial.uppercased())")
+            let hub = group.hub
+            Text(hub.title)
+                .lineLimit(1)
+                .help("IasisOS \(hub.firmware), serial \(hub.serial.uppercased())")
+            if let update = hub.update, !model.updating.contains(hub.serial) {
+                Button("Update Available") { model.updateFirmware(of: hub.serial) }
+                    .buttonStyle(.link)
+                    .fontWeight(.regular)
+                    .fixedSize()
+                    .help("Installed: IasisOS \(hub.firmware)\nAvailable: IasisOS \(update.version)")
+                    .accessibilityHint("Install IasisOS \(update.version) on \(hub.title)")
+            }
             Spacer()
             Group {
-                if let sharing, sharing.enabled {
+                if model.sharingApproval == nil, let sharing = model.state?.sharing, sharing.enabled {
                     if let problem = sharing.problem {
                         Image(systemName: "exclamationmark.triangle")
                             .foregroundStyle(.orange)
