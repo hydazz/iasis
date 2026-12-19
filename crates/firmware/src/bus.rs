@@ -1,12 +1,13 @@
 use embassy_rp::{
     Peri,
     gpio::{Level, Output},
-    i2c::{AbortReason, Async, Config, Error, I2c},
-    pac,
+    i2c::{AbortReason, Config, Error, I2c},
+    mode::Async,
     peripherals::{I2C0, PIN_1, PIN_24, PIN_25},
+    time::Hertz,
 };
 use embassy_sync::{blocking_mutex::raw::NoopRawMutex, mutex::Mutex};
-use embassy_time::{Duration, Instant, Timer, with_timeout};
+use embassy_time::{Duration, Timer, with_timeout};
 use iasis_firmware::power::{InputAttempt, Inputs};
 use iasis_protocol::{I2cFailure, I2cOperation, PortError, Status};
 
@@ -77,25 +78,21 @@ impl Io {
 }
 
 const TRANSFER: Duration = Duration::from_millis(20);
-/// Time for queued commands to reach STOP.
-const SETTLE: Duration = Duration::from_millis(1);
 
-/// Recovery must be safe to restart if its own caller drops the future.
 #[derive(Clone, Copy)]
 enum Controller {
     Ready,
-    Abandoned { read: bool },
-    Stuck,
+    Recovering(PortError),
+    Stopped(PortError),
 }
 
 pub struct Bus {
-    i2c: Option<I2c<'static, I2C0, Async>>,
+    i2c: Option<I2c<'static, Async>>,
     peripheral: Peri<'static, I2C0>,
     scl: Peri<'static, PIN_25>,
     sda: Peri<'static, PIN_24>,
     mux_reset: Output<'static>,
     controller: Controller,
-    stopped: Option<PortError>,
     timeouts: u32,
     recoveries: u32,
     isolated: u8,
@@ -118,7 +115,6 @@ impl Bus {
             sda,
             mux_reset: Output::new(reset, Level::Low),
             controller: Controller::Ready,
-            stopped: None,
             timeouts: 0,
             recoveries: 0,
             isolated: 0,
@@ -138,11 +134,11 @@ impl Bus {
         let mut config = Config::default();
         config.sda_pullup = false;
         config.scl_pullup = false;
-        config.frequency = 400_000;
+        config.frequency = Hertz::khz(400);
         // Bus owns the pins and peripheral. Dropping the old driver releases the only live
         // copies before these tokens are cloned.
         self.i2c = Some(unsafe {
-            I2c::new_async(
+            I2c::new(
                 self.peripheral.clone_unchecked(),
                 self.scl.clone_unchecked(),
                 self.sda.clone_unchecked(),
@@ -153,7 +149,7 @@ impl Bus {
     }
 
     pub fn faulted(&self) -> bool {
-        self.stopped.is_some()
+        !matches!(self.controller, Controller::Ready)
     }
 
     fn error(&self, address: u8, operation: I2cOperation, failure: I2cFailure) -> PortError {
@@ -167,32 +163,25 @@ impl Bus {
 
     async fn prepare(&mut self) -> Result<(), PortError> {
         match self.controller {
-            Controller::Ready => {}
-            Controller::Abandoned { read } => {
-                // Cancellation leaves the channel usable. An interrupted mux write leaves
-                // the selection unknown.
-                settle(read).await;
-                self.restart();
-                self.controller = Controller::Ready;
-            }
-            Controller::Stuck => self.reset().await,
+            Controller::Ready => Ok(()),
+            // A caller may have dropped the future partway through the mux reset.
+            Controller::Recovering(error) => self.reset(error).await,
+            Controller::Stopped(error) => Err(error),
         }
-        self.stopped.map_or(Ok(()), Err)
     }
 
     /// Isolate every branch that could have been connected when the transfer stalled. The
     /// error names them.
-    async fn timeout(&mut self, error: PortError) {
+    async fn timeout(&mut self, error: PortError) -> Result<(), PortError> {
         log!(Warning, "{error}; isolating those mux channels");
         self.timeouts = self.timeouts.saturating_add(1);
         self.selected = None;
         self.isolated |= self.exposed;
-        self.stopped = Some(error);
-        self.controller = Controller::Stuck;
-        self.reset().await;
+        self.controller = Controller::Recovering(error);
+        self.reset(error).await
     }
 
-    async fn reset(&mut self) {
+    async fn reset(&mut self, error: PortError) -> Result<(), PortError> {
         self.mux_reset.set_low();
         self.restart();
         Timer::after_micros(10).await;
@@ -200,18 +189,17 @@ impl Bus {
         Timer::after_micros(10).await;
         self.exposed = 0;
         self.selected = None;
-        let probe = with_timeout(
-            TRANSFER,
-            self.i2c.as_mut().unwrap().write_async(0x70u8, [0]),
-        )
-        .await;
-        if matches!(probe, Ok(Ok(()))) && self.stopped.take().is_some() {
+        let probe = with_timeout(TRANSFER, self.i2c.as_mut().unwrap().write(0x70u8, &[0])).await;
+        if matches!(probe, Ok(Ok(()))) {
+            self.controller = Controller::Ready;
             self.recoveries = self.recoveries.saturating_add(1);
             log!(Info, "I2C mux answers again after its reset");
-        } else if self.stopped.is_some() {
+            Ok(())
+        } else {
+            self.controller = Controller::Stopped(error);
             log!(Error, "I2C mux doesn't answer after its reset");
+            Err(error)
         }
-        self.controller = Controller::Ready;
     }
 
     pub async fn select(&mut self, channel: Option<u8>) -> Result<(), PortError> {
@@ -248,36 +236,32 @@ impl Bus {
         Ok(())
     }
 
-    /// Mark the transfer before awaiting it so the next caller can finish an interrupted
-    /// transfer.
     async fn transfer(
         &mut self,
         address: u8,
         operation: I2cOperation,
-        read: bool,
-        mut run: impl AsyncFnMut(&mut I2c<'static, I2C0, Async>) -> Result<(), Error>,
+        mut run: impl AsyncFnMut(&mut I2c<'static, Async>) -> Result<(), Error>,
     ) -> Result<(), PortError> {
         self.prepare().await?;
-        for attempt in 0..2 {
-            self.controller = Controller::Abandoned { read };
-            let done = with_timeout(TRANSFER, run(self.i2c.as_mut().unwrap())).await;
-            let Ok(result) = done else {
-                let error = self.error(address, operation, I2cFailure::Timeout);
-                self.timeout(error).await;
-                // Repeating an expander write holds the same latch and clock levels.
-                if address != 0x20 || self.faulted() {
-                    return Err(error);
-                }
-                if attempt == 1 {
-                    self.stopped = Some(error);
-                    return Err(error);
-                }
-                continue;
-            };
-            self.controller = Controller::Ready;
-            return result.map_err(|e| self.error(address, operation, failure(e)));
+        let mut retried = false;
+        loop {
+            match with_timeout(TRANSFER, run(self.i2c.as_mut().unwrap())).await {
+                Ok(Ok(())) => return Ok(()),
+                Err(_) | Ok(Err(Error::Timeout | Error::SDAHeldLow | Error::SCLHeldLow)) => {}
+                Ok(Err(e)) => return Err(self.error(address, operation, failure(e))),
+            }
+            let error = self.error(address, operation, I2cFailure::Timeout);
+            self.timeout(error).await?;
+            // Repeating an expander write holds the same latch and clock levels.
+            if address != 0x20 {
+                return Err(error);
+            }
+            if retried {
+                self.controller = Controller::Stopped(error);
+                return Err(error);
+            }
+            retried = true;
         }
-        unreachable!()
     }
 
     pub async fn write(&mut self, address: u8, bytes: &[u8]) -> Result<(), PortError> {
@@ -286,8 +270,8 @@ impl Bus {
             (0x3c | 0x3d, Some(control)) => I2cOperation::DisplayWrite { control },
             (_, register) => I2cOperation::Write { register },
         };
-        self.transfer(address, operation, false, async |i2c| {
-            i2c.write_async(address, bytes.iter().copied()).await
+        self.transfer(address, operation, async |i2c| {
+            i2c.write(address, bytes).await
         })
         .await
     }
@@ -310,9 +294,8 @@ impl Bus {
         let operation = I2cOperation::Read {
             register: pointer[0],
         };
-        self.transfer(address, operation, true, async |i2c| {
-            i2c.write_read_async(address, pointer.iter().copied(), bytes)
-                .await
+        self.transfer(address, operation, async |i2c| {
+            i2c.write_read(address, pointer, bytes).await
         })
         .await
     }
@@ -322,38 +305,6 @@ impl Bus {
         self.read(address, register, &mut bytes).await?;
         Ok(bytes[0])
     }
-}
-
-/// A cancelled transfer may drain to STOP. If its FIFO empties between refills, the
-/// controller holds SCL low and cannot be disabled. Finish a read with a final byte and
-/// STOP, or abort a write.
-async fn settle(read: bool) {
-    let i2c = pac::I2C0;
-    i2c.ic_intr_mask()
-        .write_value(pac::i2c::regs::IcIntrMask(0));
-    if idle(SETTLE).await {
-        return;
-    }
-    if read {
-        i2c.ic_data_cmd().write(|w| {
-            w.set_cmd(true);
-            w.set_stop(true);
-        });
-    } else {
-        i2c.ic_enable().modify(|w| w.set_abort(true));
-    }
-    idle(SETTLE).await;
-}
-
-async fn idle(limit: Duration) -> bool {
-    let deadline = Instant::now() + limit;
-    while pac::I2C0.ic_status().read().mst_activity() {
-        if Instant::now() >= deadline {
-            return false;
-        }
-        Timer::after_micros(20).await;
-    }
-    true
 }
 
 fn failure(error: Error) -> I2cFailure {

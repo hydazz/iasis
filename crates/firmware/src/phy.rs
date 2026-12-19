@@ -8,7 +8,7 @@ use core::cell::{Cell, RefCell};
 use core::future::Future;
 
 use embassy_futures::select::{Either3, select3};
-use embassy_rp::gpio::Input;
+use embassy_rp::{gpio::Input, mode::Async};
 use embassy_sync::{blocking_mutex::raw::NoopRawMutex, mutex::Mutex, signal::Signal};
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use heapless::{Deque, Vec};
@@ -489,7 +489,7 @@ impl<'a> Phy<'a> {
     /// registers clears them.
     pub async fn wait(
         &self,
-        int: &mut Input<'static>,
+        int: &mut Input<'static, Async>,
         other: impl Future<Output = ()>,
     ) -> Result<(), PortError> {
         let due = Timer::at(self.read_due.get());
@@ -505,7 +505,7 @@ impl<'a> Phy<'a> {
         }
     }
 
-    pub async fn run(&self, int: &mut Input<'static>) -> PortError {
+    pub async fn run(&self, int: &mut Input<'static, Async>) -> PortError {
         loop {
             if let Err(error) = self.wait(int, core::future::pending()).await {
                 return error;

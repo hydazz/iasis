@@ -9,7 +9,7 @@ use core::{
 };
 
 use embassy_futures::select::{Either4, select, select3, select4};
-use embassy_rp::{clocks::RoscRng, gpio::Input};
+use embassy_rp::{clocks::RoscRng, gpio::Input, mode::Async};
 use embassy_sync::{blocking_mutex::raw::NoopRawMutex, signal::Signal};
 use embassy_time::{Duration, Instant, Timer, with_deadline};
 use iasis_firmware::{
@@ -662,7 +662,7 @@ impl Ports {
         Some(port.snapshot())
     }
 
-    pub async fn run(&self, io: &SharedIo, index: usize, mut int: Input<'static>) -> ! {
+    pub async fn run(&self, io: &SharedIo, index: usize, mut int: Input<'static, Async>) -> ! {
         let port = Port {
             shared: &self.ports[index],
             next_reoffer: &self.next_reoffer,
@@ -852,7 +852,7 @@ impl Port<'_> {
 
     async fn attend(
         &self,
-        int: &mut Input<'static>,
+        int: &mut Input<'static, Async>,
         deadline: Option<Instant>,
     ) -> Result<(), PortError> {
         let other = async {
@@ -1081,7 +1081,7 @@ impl Port<'_> {
 
     /// Use Rp alone to detect a waiting target. A disabled port must remove the
     /// controller's reset-default Rd or a dual-role target can drive VBUS.
-    async fn idle(&self, int: &mut Input<'static>) {
+    async fn idle(&self, int: &mut Input<'static, Async>) {
         let mut watch = Watch::Unset;
         let mut open_since = None;
         loop {
@@ -1207,7 +1207,7 @@ impl Port<'_> {
         Ok(())
     }
 
-    async fn attachment(&self, int: &mut Input<'static>) -> Result<End, PortError> {
+    async fn attachment(&self, int: &mut Input<'static, Async>) -> Result<End, PortError> {
         self.shared.withdrawn.set(false);
         self.leave_debug_dfu.set(false);
         self.hold(Supply::Off, None);
@@ -1996,7 +1996,7 @@ impl Port<'_> {
         &self,
         outcome: Result<End, PortError>,
         strikes: &mut Strikes,
-        int: &mut Input<'static>,
+        int: &mut Input<'static, Async>,
     ) {
         let input = self.shared.grant.get().input_supply();
         let before = self.shared.snapshot();
@@ -2023,7 +2023,7 @@ impl Port<'_> {
         &self,
         orientation: Option<Orientation>,
         reason: Hold,
-        int: &mut Input<'static>,
+        int: &mut Input<'static, Async>,
     ) {
         let debounce = match reason {
             Hold::Shutdown => {

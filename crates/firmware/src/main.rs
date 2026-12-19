@@ -24,17 +24,22 @@ use embassy_futures::join::{join, join_array, join4, join5};
 use embassy_rp::{
     adc::{Adc, Channel},
     bind_interrupts, dma,
-    flash::{Blocking, Flash},
-    gpio::{Input, Pull},
-    i2c, peripherals, pio,
+    flash::Flash,
+    gpio::{self, Input, Pull},
+    i2c,
+    mode::Blocking,
+    peripherals, pio,
     pio_programs::ws2812::{PioWs2812, PioWs2812Program},
     usb::Driver,
     watchdog::Watchdog,
 };
 use embassy_sync::{blocking_mutex::raw::NoopRawMutex, mutex::Mutex, signal::Signal};
 use embassy_time::{Duration, Instant, Timer};
-use embassy_usb::{Builder, Config, msos};
-use embassy_usb_driver::{Endpoint, EndpointIn};
+use embassy_usb::{
+    Builder, Config,
+    driver::{self, Endpoint, EndpointIn},
+    msos,
+};
 use iasis_firmware::button::{Button, Edges};
 use iasis_firmware::power::{self, HostLimit, Inputs};
 use iasis_firmware::{history, message::Pdos, thermal};
@@ -54,8 +59,7 @@ static PICOTOOL_ENTRIES: [embassy_rp::binary_info::EntryAddr; 2] = [
 ];
 
 const FLASH_BYTES: usize = 2 * 1024 * 1024;
-type SettingsStore =
-    iasis_firmware::settings::Store<Flash<'static, peripherals::FLASH, Blocking, FLASH_BYTES>>;
+type SettingsStore = iasis_firmware::settings::Store<Flash<'static, Blocking, FLASH_BYTES>>;
 
 #[derive(Clone, Copy, Default)]
 struct Measured {
@@ -66,7 +70,7 @@ struct Measured {
     host_limiter_assertions: u32,
 }
 
-fn winusb<'d, D: embassy_usb_driver::Driver<'d>>(
+fn winusb<'d, D: driver::Driver<'d>>(
     function: &mut embassy_usb::FunctionBuilder<'_, 'd, D>,
     guid: &str,
 ) {
@@ -78,6 +82,12 @@ fn winusb<'d, D: embassy_usb_driver::Driver<'d>>(
 }
 
 bind_interrupts!(struct Irqs {
+    IO_IRQ_BANK0 => gpio::InterruptHandler<peripherals::PIN_8>,
+        gpio::InterruptHandler<peripherals::PIN_10>,
+        gpio::InterruptHandler<peripherals::PIN_13>,
+        gpio::InterruptHandler<peripherals::PIN_16>,
+        gpio::InterruptHandler<peripherals::PIN_19>,
+        gpio::InterruptHandler<peripherals::PIN_21>;
     USBCTRL_IRQ => embassy_rp::usb::InterruptHandler<peripherals::USB>;
     I2C0_IRQ => i2c::InterruptHandler<peripherals::I2C0>;
     PIO0_IRQ_0 => pio::InterruptHandler<peripherals::PIO0>;
@@ -89,29 +99,7 @@ async fn main(_spawner: Spawner) {
     let handoff = board::Handoff::take();
     let p = embassy_rp::init(Default::default());
     log::start();
-    let mut controls = board::Controls::new(
-        [
-            p.PIN_3.into(),
-            p.PIN_39.into(),
-            p.PIN_38.into(),
-            p.PIN_37.into(),
-            p.PIN_34.into(),
-            p.PIN_35.into(),
-            p.PIN_29.into(),
-            p.PIN_31.into(),
-            p.PIN_26.into(),
-            p.PIN_27.into(),
-        ],
-        [p.PIN_22.into(), p.PIN_30.into(), p.PIN_32.into()],
-        &handoff,
-        [
-            p.PIN_6.into(),
-            p.PIN_9.into(),
-            p.PIN_12.into(),
-            p.PIN_15.into(),
-            p.PIN_18.into(),
-        ],
-    );
+    let mut controls = board::Controls::new(&handoff);
     let mut watchdog = Watchdog::new(p.WATCHDOG);
     watchdog.start(Duration::from_secs(2));
     let mut settings =
@@ -137,20 +125,19 @@ async fn main(_spawner: Spawner) {
         Input::new(p.PIN_17, Pull::None),
     ];
     let pd_interrupts = [
-        Input::new(p.PIN_8, Pull::None),
-        Input::new(p.PIN_10, Pull::None),
-        Input::new(p.PIN_13, Pull::None),
-        Input::new(p.PIN_16, Pull::None),
-        Input::new(p.PIN_19, Pull::None),
+        Input::new_async(p.PIN_8, Irqs, Pull::None),
+        Input::new_async(p.PIN_10, Irqs, Pull::None),
+        Input::new_async(p.PIN_13, Irqs, Pull::None),
+        Input::new_async(p.PIN_16, Irqs, Pull::None),
+        Input::new_async(p.PIN_19, Irqs, Pull::None),
     ];
     let host_limiter_fault = Input::new(p.PIN_4, Pull::None);
-    let mut button_pin = Input::new(p.PIN_21, Pull::None);
+    let mut button_pin = Input::new_async(p.PIN_21, Irqs, Pull::None);
     let pio::Pio {
         mut common, sm0, ..
     } = pio::Pio::new(p.PIO0, Irqs);
     let led_program = PioWs2812Program::new(&mut common);
-    let mut leds =
-        PioWs2812::<_, 0, 6, _>::new(&mut common, sm0, p.DMA_CH0, Irqs, p.PIN_20, &led_program);
+    let mut leds = PioWs2812::new(&mut common, sm0, p.PIN_20, p.DMA_CH0, Irqs, &led_program);
     let mut adc = Adc::new_blocking(p.ADC, Default::default());
     // Physical ports 1–5, HV bus.
     let mut channels = [
@@ -227,7 +214,7 @@ async fn main(_spawner: Spawner) {
     let mut msos = [0; 384];
     let mut control = [0; protocol::MAX_PACKET];
     let mut builder = Builder::new(
-        usb::Attentive(Driver::new(p.USB, Irqs)),
+        Driver::new(p.USB, Irqs),
         config,
         &mut configuration,
         &mut bos,
@@ -380,7 +367,12 @@ async fn main(_spawner: Spawner) {
             revised.wait().await;
             events.wait_enabled().await;
             let revision = status.get().revision;
-            if revision != announced && events.write(&revision.to_le_bytes()).await.is_ok() {
+            if revision != announced
+                && events
+                    .write_transfer(&revision.to_le_bytes(), false)
+                    .await
+                    .is_ok()
+            {
                 announced = revision;
             }
         }
@@ -681,7 +673,7 @@ async fn main(_spawner: Spawner) {
             let frame = lights.show(&next, &button, now);
             if last_led_frame != Some(frame) {
                 let colors = frame.map(|[r, g, b]| smart_leds::RGB8 { r, g, b });
-                leds.write(&colors).await;
+                leds.write_slice(&colors).await;
                 // The SK6812SIDE-A needs a reset pulse longer than 200 µs.
                 Timer::after_micros(400).await;
                 last_led_frame = Some(frame);
