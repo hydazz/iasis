@@ -300,9 +300,7 @@ fn read(interface: &Interface, request: u8, value: u16) -> Result<Vec<u8>, Error
         index: protocol::INTERFACE.into(),
         length: protocol::MAX_PACKET as u16,
     };
-    let ask = || interface.control_in(request, TIMEOUT).wait();
-    // A transfer an earlier holder abandoned can cost the next one its reply.
-    Ok(ask().or_else(|_| ask())?)
+    Ok(interface.control_in(request, TIMEOUT).wait()?)
 }
 
 fn decode<T: DeserializeOwned>(data: &[u8]) -> Result<T, Error> {
