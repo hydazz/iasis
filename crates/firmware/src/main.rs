@@ -98,7 +98,12 @@ bind_interrupts!(struct Irqs {
 async fn main(_spawner: Spawner) {
     let handoff = board::Handoff::take();
     let p = embassy_rp::init(Default::default());
+    board::use_external_vcore();
+    let Some(hardware) = board::identify() else {
+        board::bootloader();
+    };
     log::start();
+    log!(Info, "hardware {hardware}");
     let mut controls = board::Controls::new(&handoff);
     let mut watchdog = Watchdog::new(p.WATCHDOG);
     watchdog.start(Duration::from_secs(2));
@@ -164,6 +169,7 @@ async fn main(_spawner: Spawner) {
         build: board::build(),
         debug_assertions: cfg!(debug_assertions),
         name: protocol::HubName::default(),
+        hardware,
     };
     let run = Run {
         info,

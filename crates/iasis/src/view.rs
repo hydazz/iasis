@@ -779,7 +779,7 @@ pub fn die_temperature(mc: Option<i32>) -> String {
 pub(crate) mod tests {
     use super::*;
     use api::{Operation, PortStatus as S};
-    use iasis_protocol::{Observed, OperationPhase, OperationStatus};
+    use iasis_protocol::{HardwareId, Observed, OperationPhase, OperationStatus};
 
     pub(crate) fn info() -> Info {
         Info {
@@ -788,6 +788,7 @@ pub(crate) mod tests {
             build: iasis_protocol::Build([0; 20]),
             debug_assertions: false,
             name: iasis_protocol::HubName::default(),
+            hardware: HardwareId::V1_0_0,
         }
     }
 

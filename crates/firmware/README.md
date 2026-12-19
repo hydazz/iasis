@@ -2,6 +2,8 @@
 
 IasisOS runs on the mainboard's RP2354. It supplies power to the target ports and sends Apple DFU and reboot commands over USB-C. Restore data goes directly through the USB hub. See the [mainboard controls](../../hardware/boards/iasis/README.md#controls) for the button, lights and screen.
 
+Run `iasis hub show <hub-serial>` to see the hardware and IasisOS versions. The same firmware runs with or without a display. IasisOS reads the hardware ID from the RP2354's one-time programmable memory (OTP) before enabling the ports. Erasing flash preserves the ID.
+
 ## Build and Update
 
 Run these commands from the repository root to build the firmware, CLI and host agent.
@@ -28,6 +30,8 @@ After changing the display, run `mise run firmware:screen` to redraw [its diagra
 Keep the hub powered and connect its external host port to the computer. Run `iasis hub list`. If the hub appears, check its IasisOS version and repeat the update if needed.
 
 A blank RP2354 starts in its boot ROM. An interrupted update can also leave it there. The app and `iasis hub list` won't show it. If you see USB device `2e8a:000f` on the hub's internal port 6, leave the lid closed and run `iasis hub update <hub-serial>` with that device's 16-digit hexadecimal serial number.
+
+If the hub returns to the boot ROM after a verified update, check that the image supports the hub's hardware. A missing or invalid ID also prevents startup.
 
 If the hub appears in neither mode, check the power and host cable, then enter the boot ROM manually.
 

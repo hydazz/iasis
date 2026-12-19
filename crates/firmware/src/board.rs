@@ -1,10 +1,13 @@
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use embassy_rp::pac;
+use embassy_rp::{otp, pac};
 use embassy_time::{Duration, Instant};
-use iasis_protocol::Build;
+use iasis_firmware::hardware;
+use iasis_protocol::{Build, HardwareId};
 
 const PASSWORD: u32 = 0x5afe_0000;
+// A fault can happen before we know which GPIOs are safe to drive.
+static CONTROLS_STARTED: AtomicBool = AtomicBool::new(false);
 static HOST_ALLOWED: AtomicBool = AtomicBool::new(false);
 /// The first scratch register says what the others hold. Each use overwrites the last.
 const HANDOFF: u32 = 0x4941_5302;
@@ -138,6 +141,30 @@ impl Handoff {
     }
 }
 
+pub fn use_external_vcore() {
+    // The shared external VCORE rail powers both the hub and RP2354B.
+    pac::POWMAN.vreg_ctrl().modify(|w| {
+        w.0 |= PASSWORD;
+        w.set_unlock(true);
+    });
+    wait_for_vreg();
+    pac::POWMAN.vreg().modify(|w| {
+        w.0 |= PASSWORD;
+        w.set_hiz(true);
+    });
+    wait_for_vreg();
+    assert!(pac::POWMAN.vreg().read().hiz(), "VREG HIZ write failed");
+}
+
+pub fn identify() -> Option<HardwareId> {
+    let row = usize::from(hardware::ROW);
+    let pair = [
+        otp::read_ecc_word(row).ok()?,
+        otp::read_ecc_word(row + 1).ok()?,
+    ];
+    hardware::identify(pair)
+}
+
 pub struct Controls {
     levels: u32,
     pub shift: u16,
@@ -145,18 +172,7 @@ pub struct Controls {
 
 impl Controls {
     pub fn new(handoff: &Handoff) -> Self {
-        // The shared external VCORE rail powers both the hub and RP2354B.
-        pac::POWMAN.vreg_ctrl().modify(|w| {
-            w.0 |= PASSWORD;
-            w.set_unlock(true);
-        });
-        wait_for_vreg();
-        pac::POWMAN.vreg().modify(|w| {
-            w.0 |= PASSWORD;
-            w.set_hiz(true);
-        });
-        wait_for_vreg();
-        assert!(pac::POWMAN.vreg().read().hiz(), "VREG HIZ write failed");
+        CONTROLS_STARTED.store(true, Ordering::Relaxed);
         for pin in TARGET_ENABLES {
             output(pin, false);
         }
@@ -245,13 +261,20 @@ impl Controls {
         pac::POWMAN.scratch(4).write_value(!u32::from(self.shift));
         pac::POWMAN.scratch(0).write_value(HANDOFF);
         cortex_m::asm::dsb();
-        // Use PICOBOOT only. Suppress the ROM activity LED even if OTP assigns it a board
-        // pin.
-        let result = embassy_rp::rom_data::reboot(0x102, 10, 0x21, u32::MAX);
-        assert_eq!(result, 0, "ROM rejected reboot");
-        loop {
-            cortex_m::asm::wfi();
-        }
+        bootloader()
+    }
+}
+
+pub fn bootloader() -> ! {
+    // Use PICOBOOT only. Suppress the ROM activity LED even if OTP assigns it a board
+    // pin.
+    if embassy_rp::rom_data::reboot(0x102, 10, 0x21, u32::MAX) != 0 {
+        // Avoid recursing through the panic handler if the ROM rejects recovery.
+        configure_failure_reset();
+        pac::WATCHDOG.ctrl().write(|w| w.set_trigger(true));
+    }
+    loop {
+        cortex_m::asm::wfi();
     }
 }
 
@@ -350,6 +373,9 @@ pub fn faulted(pc: u32) -> ! {
 fn stop(kind: u32, detail: [u32; 2]) -> ! {
     cortex_m::interrupt::disable();
     pac::POWMAN.scratch(0).write_value(0);
+    if !CONTROLS_STARTED.load(Ordering::Relaxed) {
+        bootloader();
+    }
     for pin in TARGET_ENABLES {
         output(pin, false);
     }
