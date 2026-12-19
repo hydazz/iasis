@@ -17,7 +17,7 @@ The management device uses the development IDs `1209:0001`. Its USB serial numbe
 | 8, change a setting                             | OUT       | `Setting`     |
 | 9, [read the log](#read-the-log)                | IN        | Log entries   |
 
-Read `Info` first. It gives the firmware version, its 20-byte GNU build ID, the hub name and the protocol version. Requests 1 and 3 accept any protocol version. Request 9 uses `wValue` for the log position. Append new `Info` fields at the end and use `Info::decode` to read the known prefix. All other messages require an exact version match and consume the entire payload. A wire schema change updates `VERSION` automatically. Bump `REVISION` for a change of meaning, such as a change of units.
+Read `Info` first. It gives the firmware version, its 20-byte GNU build ID, the hub name, the protocol version and the hardware ID. The hardware ID is an opaque `u16`. A host can update a hub even when it does not recognise the ID. Requests 1 and 3 accept any protocol version. Request 9 uses `wValue` for the log position. Append new `Info` fields at the end. Use `Info::decode` to read the known prefix. All other messages require an exact version match and consume the entire payload. A wire schema change updates `VERSION` automatically. Bump `REVISION` for a change of meaning, such as a change of units.
 
 On macOS and Linux, reading `Info`, `Status` or the log requires no claim on interface 0. The same applies to holding a host session. Claim it for port commands, settings and updates.
 
