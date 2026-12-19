@@ -27,13 +27,21 @@ pub fn write_current(out: &mut impl core::fmt::Write, ma: u16) -> core::fmt::Res
     if (1..1000).contains(&ma) {
         return write!(out, "{ma}mA");
     }
-    let amps = ma / 1000;
-    let fraction = ma % 1000;
-    match fraction {
-        0 => write!(out, "{amps}A"),
-        n if n.is_multiple_of(100) => write!(out, "{amps}.{}A", n / 100),
-        n if n.is_multiple_of(10) => write!(out, "{amps}.{:02}A", n / 10),
-        n => write!(out, "{amps}.{n:03}A"),
+    write_thousandths(out, ma.into(), "A")
+}
+
+/// Write a power without rounding or trailing zeros.
+pub fn write_power(out: &mut impl core::fmt::Write, mw: u32) -> core::fmt::Result {
+    write_thousandths(out, mw, "W")
+}
+
+fn write_thousandths(out: &mut impl core::fmt::Write, value: u32, unit: &str) -> core::fmt::Result {
+    let whole = value / 1000;
+    match value % 1000 {
+        0 => write!(out, "{whole}{unit}"),
+        n if n.is_multiple_of(100) => write!(out, "{whole}.{}{unit}", n / 100),
+        n if n.is_multiple_of(10) => write!(out, "{whole}.{:02}{unit}", n / 10),
+        n => write!(out, "{whole}.{n:03}{unit}"),
     }
 }
 

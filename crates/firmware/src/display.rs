@@ -439,16 +439,18 @@ fn port_line(status: &Status, port: &PortStatus) -> String<32> {
     } else if port.state == PortState::WaitingPower && status.supply != Supply::Brick {
         line.push_str("Connect external power").unwrap();
     } else if port.supply == Supply::Brick {
-        let (mv, ma) = if port.contract_mv > 0 {
-            (port.contract_mv, port.contract_ma)
+        let (prefix, mv, ma) = if port.contract_mv > 0 {
+            ("", port.contract_mv, port.contract_ma)
         } else if port.type_c_ma > 0 {
-            (5000, port.type_c_ma)
+            ("USB-C ", 5000, port.type_c_ma)
         } else {
             return line;
         };
-        write!(line, "{}V ", mv / 1000).unwrap();
+        write!(line, "{prefix}{}V ", mv / 1000).unwrap();
         iasis_pd::write_current(&mut line, ma).unwrap();
-        write!(line, " {}W", watts(u32::from(mv) * u32::from(ma) / 1000)).unwrap();
+        line.push_str(" (").unwrap();
+        iasis_pd::write_power(&mut line, u32::from(mv) * u32::from(ma) / 1000).unwrap();
+        line.push(')').unwrap();
     }
     line
 }
@@ -912,12 +914,13 @@ mod tests {
             ..contract(0, 0)
         };
         for (port, row) in [
-            (contract(20_000, 2250), "20V 2.25A 45W"),
-            (contract(20_000, 780), "20V 780mA 16W"),
-            (contract(5000, 0), "5V 0A 0W"),
-            (usb(900), "5V 900mA 5W"),
-            (usb(1500), "5V 1.5A 8W"),
-            (usb(3000), "5V 3A 15W"),
+            (contract(20_000, 2250), "20V 2.25A (45W)"),
+            (contract(20_000, 780), "20V 780mA (15.6W)"),
+            (contract(5000, 0), "5V 0A (0W)"),
+            (usb(900), "USB-C 5V 900mA (4.5W)"),
+            (usb(1500), "USB-C 5V 1.5A (7.5W)"),
+            (usb(3000), "USB-C 5V 3A (15W)"),
+            (contract(9000, 2220), "9V 2.22A (19.98W)"),
             // The host's 5 V / 0 mA contract carries Apple commands, not charging.
             (
                 PortStatus {

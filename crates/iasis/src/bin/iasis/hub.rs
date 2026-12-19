@@ -78,8 +78,8 @@ pub fn list(state: &State, screen: &Screen) -> String {
         let allocation = hub.pool.map(|pool| {
             format!(
                 "{}/{}W",
-                words::milli(pool.allocated_mw),
-                words::milli(pool.budget_mw)
+                words::whole_watts(pool.allocated_mw),
+                words::whole_watts(pool.budget_mw)
             )
         });
         grid.row([

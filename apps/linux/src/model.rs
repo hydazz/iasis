@@ -570,6 +570,11 @@ pub fn whole_watts(milliwatts: u32) -> u32 {
     (milliwatts + 500) / 1000
 }
 
+/// Allocated power to a tenth of a watt, such as `28.4 W`.
+pub fn allocated_power(milliwatts: u32) -> String {
+    format!("{} W", scaled(u64::from((milliwatts + 50) / 100), 10))
+}
+
 /// The port's USB connection, such as `USB 3 (10 Gb/s) · Debug USB`.
 pub fn usb_title(port: &PortView) -> Option<String> {
     let Some(link) = port.link else {
