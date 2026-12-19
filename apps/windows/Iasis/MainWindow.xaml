@@ -4,7 +4,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:Iasis"
     Title="Iasis">
-    <Grid x:Name="Root" RowDefinitions="Auto,Auto,Auto,*" SizeChanged="Root_SizeChanged">
+    <Grid x:Name="Root" RowDefinitions="Auto,Auto,Auto,*">
         <Grid.KeyboardAccelerators>
             <KeyboardAccelerator Modifiers="Control" Key="R" Invoked="RestoreAccelerator" />
             <KeyboardAccelerator Modifiers="Control,Shift" Key="D" Invoked="DfuAccelerator" />
@@ -129,7 +129,7 @@
             </CommandBar>
             <CommandBar DefaultLabelPosition="Right" Background="Transparent" IsDynamicOverflowEnabled="False"
                         OverflowButtonVisibility="Collapsed">
-                <AppBarToggleButton x:Name="InspectorToggle" Label="Details" IsChecked="True" Click="Inspector_Click"
+                <AppBarToggleButton x:Name="InspectorToggle" Label="Details"
                                     ToolTipService.ToolTip="Show or hide details">
                     <AppBarToggleButton.Icon>
                         <FontIcon Glyph="&#xE90D;" />
@@ -144,15 +144,12 @@
             </InfoBar.ActionButton>
         </InfoBar>
 
-        <SplitView x:Name="Split" Grid.Row="3" PanePlacement="Right" DisplayMode="Inline" IsPaneOpen="True"
-                   OpenPaneLength="300" PaneClosed="Split_PaneClosed" PaneBackground="Transparent">
+        <SplitView x:Name="Split" Grid.Row="3" PanePlacement="Right" DisplayMode="Inline"
+                   OpenPaneLength="300" PaneBackground="Transparent">
             <SplitView.Pane>
                 <Grid>
-                    <!-- The overlay pane covers the list, so it needs an opaque base under the layer fill. -->
-                    <Border x:Name="OverlayBase" Visibility="Collapsed" CornerRadius="8,0,0,0"
-                            Background="{ThemeResource SolidBackgroundFillColorBaseBrush}" />
-                    <Border BorderThickness="1,1,0,0" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                            Background="{ThemeResource LayerFillColorDefaultBrush}" CornerRadius="8,0,0,0">
+                    <Border x:Name="OverlayBase" Visibility="Collapsed" Style="{StaticResource PaneBase}" />
+                    <Border Style="{StaticResource Pane}">
                         <local:DeviceInspector x:Name="Inspector" />
                     </Border>
                 </Grid>
