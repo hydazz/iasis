@@ -16,7 +16,7 @@ build-backend = "hatchling.build"
 packages = ["hardware/case/src/iasis_case"]
 
 [tool.pyright]
-include = ["hardware/case/src", "hardware/renders", "hardware/tools"]
+include = ["hardware/case/src", "hardware/renders", "hardware/tools", "site/scripts"]
 venvPath = "."
 venv = ".venv"
 pythonVersion = "3.14"
