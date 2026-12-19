@@ -1,6 +1,7 @@
 //! Activate a device through mobileactivationd and Apple's activation service.
 
 use std::{
+    cell::Cell,
     thread,
     time::{Duration, Instant},
 };
@@ -15,6 +16,59 @@ use super::{
 
 const ACTIVATION: &str = "https://albert.apple.com/deviceservices/deviceActivation";
 const HANDSHAKE: &str = "https://albert.apple.com/deviceservices/drmHandshake";
+/// MOBILEACTIVATION_E_PLIST_ERROR, returned when mobileactivationd sends no reply.
+const NO_REPLY: c_int = -2;
+// A freshly booted phone can answer lockdown before it can produce activation info.
+const DEADLINE: Duration = Duration::from_secs(120);
+// mobileactivationd has gone silent for a whole 120-second session after an erase,
+// then answered a new session's first request.
+const REOPEN_AFTER: Duration = Duration::from_secs(30);
+
+/// Activation across the sessions of one job, which share its deadline.
+#[derive(Default)]
+pub(super) struct Activation {
+    deadline: Cell<Option<Instant>>,
+    reopened: Cell<bool>,
+}
+
+impl Activation {
+    fn deadline(&self) -> Instant {
+        let deadline = self
+            .deadline
+            .get()
+            .unwrap_or_else(|| Instant::now() + DEADLINE);
+        self.deadline.set(Some(deadline));
+        deadline
+    }
+
+    /// Allow one new session.
+    fn reopen(&self) -> bool {
+        !self.reopened.replace(true)
+    }
+}
+
+/// Asks for a new paired session before anything has been sent to Apple.
+#[derive(Debug, thiserror::Error)]
+#[error("mobileactivationd stopped answering")]
+pub(super) struct Reopen;
+
+#[derive(Debug, thiserror::Error)]
+#[error("starting an activation session failed (mobileactivation error -2)")]
+struct NoReply;
+
+/// Since when every handshake request has gone without a reply.
+#[derive(Default)]
+struct Silence(Option<Instant>);
+
+impl Silence {
+    fn reopen(&mut self, error: &anyhow::Error, now: Instant) -> bool {
+        if !error.is::<NoReply>() {
+            self.0 = None;
+            return false;
+        }
+        now - *self.0.get_or_insert(now) >= REOPEN_AFTER
+    }
+}
 
 unsafe extern "C" {
     fn mobileactivation_client_new(
@@ -74,6 +128,7 @@ impl Session<'_> {
                 &mut handshake.0,
             )
         };
+        ensure!(code != NO_REPLY, NoReply);
         ensure!(
             code == 0,
             "starting an activation session failed (mobileactivation error {code})"
@@ -98,13 +153,27 @@ impl Session<'_> {
         Ok(info)
     }
 
-    pub(super) fn activate(&self) -> Result<()> {
+    pub(super) fn activate(&self, ecid: u64, activation: &Activation) -> Result<()> {
+        let reopened = activation.reopened.get();
+        let result = self.activate_once(activation);
+        if reopened {
+            match &result {
+                Ok(()) => log::info!("{ecid:016x}: the new session recovered activation"),
+                Err(error) => {
+                    log::warn!("{ecid:016x}: the new session didn't recover activation: {error:#}")
+                }
+            }
+        }
+        result
+    }
+
+    fn activate_once(&self, activation: &Activation) -> Result<()> {
         let http = Client::builder()
             .timeout(Duration::from_secs(45))
             .user_agent("iOS Device Activator (MobileActivation-20)")
             .build()?;
-        // A freshly booted phone can answer lockdown before it can produce activation info.
-        let deadline = Instant::now() + Duration::from_secs(120);
+        let deadline = activation.deadline();
+        let mut silence = Silence::default();
         let info = loop {
             let result = match self.start_handshake() {
                 Ok(handshake) => {
@@ -123,6 +192,9 @@ impl Session<'_> {
             match result {
                 Ok(info) => break info,
                 Err(error) if Instant::now() >= deadline => return Err(error),
+                Err(error) if silence.reopen(&error, Instant::now()) && activation.reopen() => {
+                    return Err(error.context(Reopen));
+                }
                 Err(error) => log::debug!("Waiting for device activation info: {error:#}"),
             }
             thread::sleep(Duration::from_secs(5));
@@ -185,5 +257,34 @@ impl Session<'_> {
             )
         })?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_silent_handshake_for_30_seconds_asks_for_one_new_session() {
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let silent = || anyhow::Error::from(NoReply);
+        let mut silence = Silence::default();
+        for seconds in [0, 5, 25] {
+            assert!(!silence.reopen(&silent(), at(seconds)));
+        }
+        assert!(!silence.reopen(&anyhow::anyhow!("other"), at(30)));
+        for seconds in [35, 60] {
+            assert!(!silence.reopen(&silent(), at(seconds)));
+        }
+        assert!(silence.reopen(&silent(), at(65)));
+        assert!(silence.reopen(&silent().context("wrapped"), at(70)));
+
+        let activation = Activation::default();
+        let deadline = activation.deadline();
+        assert!(activation.reopen());
+        assert!(!activation.reopen());
+        assert_eq!(activation.deadline(), deadline);
+        assert!(silent().context(Reopen).is::<Reopen>());
     }
 }

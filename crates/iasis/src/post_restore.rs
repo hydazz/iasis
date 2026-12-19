@@ -4,6 +4,7 @@ mod activation;
 mod enrollment;
 
 use std::{
+    cell::Cell,
     collections::BTreeSet,
     ffi::{CStr, CString, c_char, c_int, c_void},
     ptr, thread,
@@ -522,20 +523,35 @@ pub(crate) fn advance(
     if !installed {
         run.start();
     }
-    with_session(
-        &target,
-        supervision,
-        installed,
-        |prompt| run.prompt(prompt),
-        |session| {
-            if installed {
-                wait_for_startup(session, || Ok(target()? == run.ecid()))?;
-                run.complete();
-                run.start();
-            }
-            advance_session(session, run, &done)
-        },
-    )
+    let started = Cell::new(!installed);
+    let activation = activation::Activation::default();
+    let attempt = || {
+        with_session(
+            &target,
+            supervision,
+            installed,
+            |prompt| run.prompt(prompt),
+            |session| {
+                if !started.get() {
+                    wait_for_startup(session, || Ok(target()? == run.ecid()))?;
+                    run.complete();
+                    run.start();
+                    started.set(true);
+                }
+                advance_session(session, run, &done, &activation)
+            },
+        )
+    };
+    match attempt() {
+        // The new session checks the device and its setup again, so accepted
+        // steps aren't repeated.
+        Err(error) if error.is::<activation::Reopen>() => {
+            let ecid = run.ecid().unwrap_or_default();
+            log::info!("{ecid:016x}: {error:#}, opening a new session");
+            attempt()
+        }
+        result => result,
+    }
 }
 
 fn pairing_failure(error: restorekit::Error) -> anyhow::Error {
@@ -646,6 +662,7 @@ fn advance_session(
     session: &Session,
     run: &crate::job::Run,
     done: impl Fn(StepKind),
+    activation: &activation::Activation,
 ) -> Result<()> {
     let buddy = session.buddy()?;
     let plan = run.snapshot();
@@ -685,7 +702,7 @@ fn advance_session(
     }
     if !activated {
         run.start();
-        session.activate()?;
+        session.activate(run.ecid().unwrap_or_default(), activation)?;
         done(StepKind::Activate);
         run.complete();
     }
