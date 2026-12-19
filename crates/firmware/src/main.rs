@@ -624,7 +624,8 @@ async fn main(_spawner: Spawner) {
             next.ports = ports.statuses();
             next.host_power_short = ports.host_power_short();
             let identified = session.take_identified(now);
-            let events = button.replay(&next, identified, &mut edges.borrow_mut(), now);
+            let events =
+                button.replay(&next, identified, &mut edges.borrow_mut(), oled.dark(), now);
             for event in events {
                 match event {
                     iasis_firmware::button::Event::Confirmed(selection) => {

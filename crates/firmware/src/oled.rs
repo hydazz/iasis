@@ -1,7 +1,7 @@
 use display_interface::{AsyncWriteOnlyDataCommand, DataFormat, DisplayError};
 use iasis_firmware::{
     button::Button,
-    display::{self, View},
+    display::{self, Sleep, View},
 };
 use iasis_protocol::Status;
 use ssd1306::{
@@ -23,6 +23,9 @@ pub struct Oled {
     pending_pages: u8,
     due: u64,
     frame: Option<View>,
+    sleep: Sleep,
+    wanted: bool,
+    lit: bool,
 }
 
 impl Oled {
@@ -32,7 +35,15 @@ impl Oled {
             pending_pages: 0,
             due: 100,
             frame: None,
+            sleep: Sleep::default(),
+            wanted: false,
+            lit: false,
         }
+    }
+
+    /// A hub without a screen is never dark, so its presses still act.
+    pub fn dark(&self) -> bool {
+        self.address.is_some() && !self.lit
     }
 
     pub async fn tick(&mut self, io: &SharedIo, status: &Status, button: &Button, now: u64) {
@@ -47,8 +58,12 @@ impl Oled {
             if self.address.is_some() {
                 let next = display::view(status, button, now);
                 self.due = next.due;
-                self.pending_pages = next.changed_pages(self.frame.as_ref());
-                self.frame = Some(next);
+                self.wanted = self.sleep.lit(&next, button, now);
+                // The panel keeps its memory while off. Waking sends only what changed.
+                if self.wanted {
+                    self.pending_pages = next.changed_pages(self.frame.as_ref());
+                    self.frame = Some(next);
+                }
             }
         }
         {
@@ -60,14 +75,19 @@ impl Oled {
             }
         }
         let result = if let Some(address) = self.address {
-            if self.pending_pages == 0 {
-                // Detect an unplug on a static screen without sending pixels.
-                CommandAsync::Noop
-                    .send(&mut Transport { io, address })
-                    .await
-            } else {
+            let mut transport = Transport { io, address };
+            if self.pending_pages != 0 {
                 let index = self.pending_pages.trailing_zeros() as u8;
                 page(io, address, index, self.frame.as_ref().unwrap()).await
+            } else if self.lit != self.wanted {
+                let sent = CommandAsync::DisplayOn(self.wanted)
+                    .send(&mut transport)
+                    .await;
+                self.lit = self.wanted;
+                sent
+            } else {
+                // Detect an unplug on a static or dark screen without sending pixels.
+                CommandAsync::Noop.send(&mut transport).await
             }
         } else {
             // The Adafruit 938 defaults to 0x3d. Its address jumper selects 0x3c.
@@ -98,6 +118,7 @@ impl Oled {
         self.address = None;
         self.pending_pages = 0;
         self.frame = None;
+        self.lit = false;
         self.due = now + 5000;
     }
 }
@@ -123,11 +144,7 @@ async fn page(io: &SharedIo, address: u8, page: u8, view: &View) -> Result<(), D
     .into_buffered_graphics_mode();
     driver.set_addr_mode(AddrMode::Horizontal).await?;
     display::draw_page(&mut driver, page, view)?;
-    driver.flush().await?;
-    if page == 7 {
-        driver.set_display_on(true).await?;
-    }
-    Ok(())
+    driver.flush().await
 }
 
 struct Transport<'a> {

@@ -31,6 +31,9 @@ const DEBOUNCE_MS: u64 = 30;
 const HOLD_MS: u64 = 500;
 const CONFIRM_MS: u64 = 3000;
 const EGG_MS: u64 = 10_000;
+/// Untouched choices close after this long, so a later hold can't act on one. The screen
+/// sleeps after the same time without a wake event, so it never hides an open choice.
+pub const IDLE_MS: u64 = 120_000;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Event {
@@ -70,6 +73,7 @@ pub struct Button {
     next_id: u32,
     notice: Option<(&'static str, u64)>,
     egg: Option<u64>,
+    touched: u64,
 }
 
 impl Button {
@@ -135,6 +139,11 @@ impl Button {
         self.egg.map(|since| now.saturating_sub(since))
     }
 
+    /// The last press, release or answer to one.
+    pub fn touched(&self) -> u64 {
+        self.touched
+    }
+
     fn selected_mask(&self) -> u8 {
         self.selected.map_or(0x1f, |port| 1 << port.index())
     }
@@ -148,6 +157,7 @@ impl Button {
         status: &Status,
         identified: Option<RestoreSelection>,
         down: bool,
+        dark: bool,
         now: u64,
     ) -> Option<Event> {
         let session = status.restore_session();
@@ -166,6 +176,12 @@ impl Button {
                 self.press = Press::Consumed;
             }
             self.session = session;
+        }
+        if !busy && !self.identifying() && now.saturating_sub(self.touched) >= IDLE_MS {
+            self.selected = None;
+            self.action = None;
+            self.restore = RestorePrompt::Closed;
+            self.egg = None;
         }
         let mut decision = None;
         // An open action keeps its port, so the next hold can't reach ports it never showed.
@@ -200,6 +216,7 @@ impl Button {
             if busy {
                 self.press = Press::Consumed;
             }
+            self.touched = now;
             if selection.ecids.iter().any(|&id| id != 0) {
                 self.restore = RestorePrompt::Confirm(selection);
                 self.notice = None;
@@ -252,10 +269,12 @@ impl Button {
         }
         if down != self.pressed && now.saturating_sub(self.raw_since) >= DEBOUNCE_MS {
             self.pressed = down;
+            self.touched = now;
             if down {
                 self.pressed_since = self.raw_since;
                 self.notice = None;
-                if self.egg.take().is_some() {
+                // A press on a dark screen only wakes it.
+                if self.egg.take().is_some() || dark {
                     self.press = Press::Consumed;
                 }
             } else if self.press == Press::Ready
@@ -276,17 +295,18 @@ impl Button {
         status: &Status,
         identified: Option<RestoreSelection>,
         edges: &mut Edges,
+        dark: bool,
         now: u64,
     ) -> Vec<Event, 4> {
         let mut events = Vec::new();
         while let Some((down, at)) = edges.0.pop_front() {
             for level in [!down, down] {
-                if let Some(event) = self.sample(status, None, level, at.min(now)) {
+                if let Some(event) = self.sample(status, None, level, dark, at.min(now)) {
                     let _ = events.push(event);
                 }
             }
         }
-        if let Some(event) = self.sample(status, identified, self.raw, now) {
+        if let Some(event) = self.sample(status, identified, self.raw, dark, now) {
             let _ = events.push(event);
         }
         events
@@ -344,6 +364,7 @@ mod tests {
         status: Status,
         session: Option<u32>,
         pending: Option<RestoreSelection>,
+        dark: bool,
         now: u64,
     }
 
@@ -354,6 +375,7 @@ mod tests {
                 status: Status::default(),
                 session: None,
                 pending: None,
+                dark: false,
                 now: 0,
             };
             for (i, port) in rig.status.ports.iter_mut().enumerate() {
@@ -379,7 +401,7 @@ mod tests {
                 restore_remaining_secs: None,
             });
             self.button
-                .sample(&self.status, self.pending.take(), down, self.now)
+                .sample(&self.status, self.pending.take(), down, self.dark, self.now)
         }
 
         fn press(&mut self) {
@@ -452,7 +474,7 @@ mod tests {
         r.now += 100;
         assert!(
             r.button
-                .replay(&r.status, None, &mut edges, r.now)
+                .replay(&r.status, None, &mut edges, false, r.now)
                 .is_empty()
         );
         assert_eq!(r.selected(), Some(2));
@@ -461,7 +483,7 @@ mod tests {
         r.now += 100;
         assert!(
             r.button
-                .replay(&r.status, None, &mut edges, r.now)
+                .replay(&r.status, None, &mut edges, false, r.now)
                 .is_empty()
         );
         assert_eq!(r.selected(), Some(2));
@@ -470,14 +492,14 @@ mod tests {
         r.now += HOLD_MS + 100;
         assert!(
             r.button
-                .replay(&r.status, None, &mut edges, r.now)
+                .replay(&r.status, None, &mut edges, false, r.now)
                 .is_empty()
         );
         assert_eq!(r.button.action(), Some(Gesture::Dfu));
         edges.record(true, r.now + 1);
         edges.record(false, r.now + 1 + HOLD_MS);
         r.now += HOLD_MS + 100;
-        let events = r.button.replay(&r.status, None, &mut edges, r.now);
+        let events = r.button.replay(&r.status, None, &mut edges, false, r.now);
         assert_eq!(events.len(), 1);
         assert!(action(Gesture::Dfu, 0b00010, None)(events.first().copied()));
     }
@@ -767,6 +789,56 @@ mod tests {
         assert!(!r.button.identifying());
         assert!(r.button.notice(r.now).is_some());
         assert_eq!(r.button.notice(r.now + 2500), None);
+    }
+
+    #[test]
+    fn untouched_choices_close_but_identification_waits_for_the_host() {
+        let mut r = Rig::new(0b00011);
+        r.tap();
+        assert_eq!(r.hold(), None);
+        assert_eq!(r.sample(false, IDLE_MS - 1), None);
+        assert_eq!(r.button.action(), Some(Gesture::Dfu));
+        assert_eq!(r.sample(false, 1), None);
+        assert_eq!(r.button.action(), None);
+        assert_eq!(r.selected(), None);
+        assert_eq!(r.hold(), None);
+        assert_eq!(r.button.marked(&r.status), 0b00011);
+
+        let selection = r.identify();
+        assert_eq!(r.sample(false, 2 * IDLE_MS), None);
+        assert!(r.button.identifying());
+        r.pending = Some(selection);
+        r.sample(false, 1);
+        assert_eq!(r.sample(false, IDLE_MS - 1), None);
+        assert_eq!(r.button.confirmation(), Some(selection));
+        assert_eq!(r.sample(false, 1), None);
+        assert_eq!(r.button.confirmation(), None);
+        r.press();
+        assert_eq!(r.sample(true, CONFIRM_MS), None);
+        assert_eq!(r.release(), None);
+
+        let mut r = Rig::new(0);
+        r.press();
+        r.sample(true, EGG_MS);
+        r.release();
+        r.sample(false, IDLE_MS - 1);
+        assert!(r.button.egg(r.now).is_some());
+        r.sample(false, 1);
+        assert_eq!(r.button.egg(r.now), None);
+    }
+
+    #[test]
+    fn a_press_on_a_dark_screen_only_wakes_it() {
+        let mut r = Rig::new(0b00011);
+        r.dark = true;
+        assert_eq!(r.tap(), None);
+        assert_eq!(r.hold(), None);
+        assert_eq!(r.selected(), None);
+        assert_eq!(r.button.action(), None);
+        assert_eq!(r.button.touched(), r.now);
+        r.dark = false;
+        assert_eq!(r.tap(), None);
+        assert_eq!(r.selected(), Some(1));
     }
 
     #[test]
