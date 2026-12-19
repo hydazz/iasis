@@ -14,5 +14,5 @@ pub use cable::Cable;
 pub use source::{
     Contract, Funding, Offers, Refusal, RequestError, advertisement, evaluate, fixed_contract,
     fixed_offers, host_offers, max_port_cost_mw, nominal_limit_ma, offer_budget_mw, setpoint_mv,
-    valid_window, voltage_window, write_current,
+    valid_window, voltage_window, write_current, write_power,
 };

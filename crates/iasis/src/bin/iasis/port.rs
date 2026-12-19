@@ -122,11 +122,7 @@ pub fn show(state: &State, hub: &HubView, port: &PortView, screen: &Screen) -> S
         Some(Usb::Apple) if port.device.is_none() => details.add("Device", "Apple device"),
         _ => {}
     }
-    details.add_some(
-        "Power",
-        port.power
-            .map(|power| format!("{} ({})", words::power(power), words::watts(power))),
-    );
+    details.add_some("Power", port.power.map(words::power));
     if let Some(w) = port.priority_w {
         details.add("Priority", format!("{w}W"));
     }
@@ -134,7 +130,7 @@ pub fn show(state: &State, hub: &HubView, port: &PortView, screen: &Screen) -> S
         details.add("Limit", format!("{w}W"));
     }
     if port.allocated_mw > 0 {
-        details.add("Allocated", format!("{}W", words::milli(port.allocated_mw)));
+        details.add("Allocated", words::allocated(port.allocated_mw));
     }
     let summary = status::status(state, port, screen);
     if !matches!(port.status, PortStatus::Finished { .. })

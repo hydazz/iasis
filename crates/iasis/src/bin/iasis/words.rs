@@ -185,25 +185,38 @@ pub fn system(system: &SystemVersion) -> String {
     format!("{} {} ({})", system.os, system.version, system.build)
 }
 
-/// The power agreement, such as `PD 20V 3.25A` or `USB-C 5V 1.5A`. It never reads as draw.
+/// The power agreement, such as `20V 3.25A (65W)` or `USB-C 5V 900mA (4.5W)`. The watts are
+/// what it allows, not what the device draws.
 pub fn power(power: PortPower) -> String {
-    match power.agreement {
-        PowerAgreement::Pd => format!(
-            "PD {}V {}A",
-            milli(power.millivolts.into()),
-            milli(power.milliamps.into())
-        ),
-        PowerAgreement::TypeC => format!(
-            "USB-C {}V {}A",
-            milli(power.millivolts.into()),
-            milli(power.milliamps.into())
-        ),
-    }
+    let (millivolts, milliamps) = (u32::from(power.millivolts), u32::from(power.milliamps));
+    let current = if (1..1000).contains(&milliamps) {
+        format!("{milliamps}mA")
+    } else {
+        format!("{}A", milli(milliamps))
+    };
+    let prefix = match power.agreement {
+        PowerAgreement::Pd => "",
+        PowerAgreement::TypeC => "USB-C ",
+    };
+    format!(
+        "{prefix}{}V {current} ({}W)",
+        milli(millivolts),
+        milli(millivolts * milliamps / 1000)
+    )
 }
 
-pub fn watts(power: PortPower) -> String {
-    let milliwatts = u32::from(power.millivolts) * u32::from(power.milliamps) / 1000;
-    format!("{}W", milli(milliwatts))
+/// Power rounded to whole watts, for summaries.
+pub fn whole_watts(milliwatts: u32) -> u32 {
+    (milliwatts + 500) / 1000
+}
+
+/// Allocated power to a tenth of a watt, such as `28.4W`.
+pub fn allocated(milliwatts: u32) -> String {
+    let tenths = (milliwatts + 50) / 100;
+    match tenths % 10 {
+        0 => format!("{}W", tenths / 10),
+        tenth => format!("{}.{tenth}W", tenths / 10),
+    }
 }
 
 /// Thousandths as a short decimal: 3250 is `3.25`, 5000 is `5`.
@@ -282,14 +295,14 @@ pub fn source(hub: &HubView) -> String {
     }
 }
 
-/// The hub's power, such as `External power (68.25 of 90W allocated)`.
+/// The hub's power, such as `External power (69W allocated of 70.4W)`.
 pub fn supply(hub: &HubView) -> String {
     let mut text = source(hub);
     if let Some(pool) = hub.pool {
         text.push_str(&format!(
-            " ({} of {}W allocated)",
-            milli(pool.allocated_mw),
-            milli(pool.budget_mw)
+            " ({} allocated of {})",
+            allocated(pool.allocated_mw),
+            allocated(pool.budget_mw)
         ));
     }
     text
@@ -317,19 +330,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn power_names_its_agreement_not_a_draw() {
-        let pd = PortPower {
-            agreement: PowerAgreement::Pd,
-            millivolts: 20_000,
-            milliamps: 3_250,
-        };
-        assert_eq!(power(pd), "PD 20V 3.25A");
-        assert_eq!(watts(pd), "65W");
-        let type_c = PortPower {
-            agreement: PowerAgreement::TypeC,
-            millivolts: 5_000,
-            milliamps: 1_500,
-        };
-        assert_eq!(power(type_c), "USB-C 5V 1.5A");
+    fn power_shows_the_agreement_and_the_watts_it_allows() {
+        for (agreement, millivolts, milliamps, reading) in [
+            (PowerAgreement::Pd, 20_000, 3_250, "20V 3.25A (65W)"),
+            (PowerAgreement::Pd, 20_000, 780, "20V 780mA (15.6W)"),
+            (PowerAgreement::Pd, 9_000, 2_220, "9V 2.22A (19.98W)"),
+            (PowerAgreement::Pd, 5_000, 0, "5V 0A (0W)"),
+            (PowerAgreement::TypeC, 5_000, 900, "USB-C 5V 900mA (4.5W)"),
+            (PowerAgreement::TypeC, 5_000, 1_500, "USB-C 5V 1.5A (7.5W)"),
+        ] {
+            let power = PortPower {
+                agreement,
+                millivolts,
+                milliamps,
+            };
+            assert_eq!(super::power(power), reading);
+        }
     }
 }
