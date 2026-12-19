@@ -33,10 +33,10 @@ embassy-rp = { version = "0.10", features = [
   "critical-section-impl",
   "unstable-pac",
 ] }
-embassy-sync = "0.8"
+embassy-sync = "0.9"
 embassy-time = "0.5"
-embassy-usb = { version = "0.6", default-features = false }
-embassy-usb-driver = "0.2"
+embassy-usb = { version = "0.7", default-features = false }
+embassy-usb-driver = "0.3"
 smart-leds = "0.4"
 ssd1306 = { version = "0.10", features = ["async"] }
 usbpd.workspace = true
