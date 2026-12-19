@@ -67,12 +67,12 @@ For external power, connect a USB-C PD power supply with a fixed 9, 12, 15 or 20
 
 Check the host allowance and shared current limit with `iasis diagnostics`. The same USB-C host can advertise different currents on different connections.
 
-| Supply                                      | Power Available to Targets                                      | Preflight for Batches With Lightning Devices   |
-| ------------------------------------------- | --------------------------------------------------------------- | ---------------------------------------------- |
-| Default USB power, including USB-A to USB-C | Target ports stay off                                           | Connect external power                         |
-| USB-C host advertising 1.5 A                | 5 V, up to 550 mA shared                                        | 1 Lightning and at most 1 USB-C mobile device  |
-| USB-C host advertising 3 A                  | 5 V, up to 1890 mA shared                                       | Up to 4 Lightning devices                      |
-| External power                              | 5, 9, 15 or 20 V, up to 3 A per port within the supply's budget | No Lightning limit on externally powered ports |
+| Supply                                      | Power Available to Targets                                                                          | Preflight for Batches With Lightning Devices   |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| Default USB power, including USB-A to USB-C | Target ports stay off                                                                               | Connect external power                         |
+| USB-C host advertising 1.5 A                | 5 V, up to 550 mA shared                                                                            | 1 Lightning and at most 1 USB-C mobile device  |
+| USB-C host advertising 3 A                  | 5 V, up to 1890 mA shared                                                                           | Up to 4 Lightning devices                      |
+| External power                              | 5, 9, 15 or 20 V within the supply's budget, up to 3 A per port, or 4 A at 20 V through a 5 A cable | No Lightning limit on externally powered ports |
 
 On host power, use charged devices. The hub offers 5 V at 0 mA over PD to signal `No charging`. USB peripherals and devices in recovery can still draw current. Connect external power if the host enforces the USB 2 suspend-current limit. See the [hardware versions](versions.md) for per-port limits and current measurements.
 
@@ -84,7 +84,7 @@ USB-C-only batches have no count limit in preflight. We recommend external power
 
 An amber light means the port is waiting for power. If the devices reach the shared host limit, the newest port switches off first. Ports running a restore go last. Disconnect some devices or connect external power. Otherwise the hub retries one port at a time once the rail recovers and host-powered restores finish.
 
-With external power, the hub requests the highest-power fixed profile up to 20 V. A 9 or 12 V supply offers targets 5 or 9 V. A 20 V supply adds 15 and 20 V. The hub shares the power left after board and cable losses and reserves 35 W for a powered [CM5 carrier](../cm5/README.md).
+With external power, the hub requests the highest-power fixed profile up to 20 V. A 9 or 12 V supply offers targets 5 or 9 V. A 20 V supply adds 15 and 20 V. Through a cable marked for 5 A, one port can take up to 4 A at 20 V. That needs a 20 V supply of at least 4.5 A (90 W) with little else connected. Any other cable keeps 3 A. The hub shares the power left after board and cable losses and reserves 35 W for a powered [CM5 carrier](../cm5/README.md).
 
 A new device can wait a few seconds for its 5 V, 900 mA starting allowance. Devices without a PD contract can draw up to 3 A at 5 V when power allows. If a flat Lightning device starts at a lower current, cycle its port once more power is free.
 
