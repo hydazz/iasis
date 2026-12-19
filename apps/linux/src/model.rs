@@ -1,7 +1,7 @@
 //! Presentation rules shared by the window, the tray and the Activity window. They match the
 //! macOS app's `Device.swift` and `OperationRun.swift`.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use iasis_api::{
     Confirmed, DeviceKind, DeviceMode, EraseVerdict, HubView, Image, JobKind, JobRecord,
     OperationState, OperationStep, OperationSummary, Planned, Port, PortPower, PortStatus,
@@ -764,6 +764,38 @@ pub fn now() -> DateTime<Utc> {
     std::time::SystemTime::now().into()
 }
 
+/// How long a job ran, or has run so far.
+pub fn job_duration(job: &JobRecord, now: DateTime<Utc>) -> TimeDelta {
+    (job.finished_at.unwrap_or(now) - job.started_at).max(TimeDelta::zero())
+}
+
+/// A duration in abbreviated units, as macOS writes it: `1 hr, 5 min, 3 sec`.
+pub fn duration_text(duration: TimeDelta) -> String {
+    let seconds = duration.num_seconds().max(0);
+    let parts: Vec<String> = [
+        (seconds / 3600, "hr"),
+        (seconds / 60 % 60, "min"),
+        (seconds % 60, "sec"),
+    ]
+    .into_iter()
+    .filter(|(value, _)| *value > 0)
+    .map(|(value, unit)| format!("{value} {unit}"))
+    .collect();
+    if parts.is_empty() {
+        "0 sec".into()
+    } else {
+        parts.join(", ")
+    }
+}
+
+/// The local date and time to the second, in the locale's own formats.
+pub fn local_time(at: DateTime<Utc>) -> String {
+    gtk::glib::DateTime::from_unix_local(at.timestamp())
+        .and_then(|local| local.format("%x %X"))
+        .map(String::from)
+        .unwrap_or_default()
+}
+
 pub fn image_title(os: &str, version: &str) -> String {
     if os.is_empty() {
         version.to_owned()
@@ -861,6 +893,28 @@ mod tests {
 
     fn at(seconds: i64) -> DateTime<Utc> {
         DateTime::from_timestamp(seconds, 0).unwrap()
+    }
+
+    #[test]
+    fn job_duration_stops_at_the_recorded_finish() {
+        let jobs = fixtures::state().jobs;
+        let now = jobs[0].started_at + TimeDelta::seconds(90);
+        assert_eq!(job_duration(&jobs[1], now), TimeDelta::minutes(29));
+        assert_eq!(job_duration(&jobs[0], now), TimeDelta::seconds(90));
+        assert_eq!(
+            job_duration(&jobs[0], now - TimeDelta::seconds(120)),
+            TimeDelta::zero()
+        );
+    }
+
+    #[test]
+    fn durations_use_abbreviated_units() {
+        assert_eq!(
+            duration_text(TimeDelta::seconds(3903)),
+            "1 hr, 5 min, 3 sec"
+        );
+        assert_eq!(duration_text(TimeDelta::minutes(25)), "25 min");
+        assert_eq!(duration_text(TimeDelta::zero()), "0 sec");
     }
 
     /// One port the hub can't switch blocks the group. Only a fault on its own retries.

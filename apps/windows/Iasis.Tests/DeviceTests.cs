@@ -21,6 +21,25 @@ public class DeviceTests
         Assert.Equal("20 V 0 A (0 W)", new PortPower(PowerAgreement.Pd, 20000, 0).Reading());
     }
 
+    [Fact]
+    public void JobDurationStopsAtTheRecordedFinish()
+    {
+        var job = Fixtures.State.Jobs[0];
+        var now = job.StartedAt.AddSeconds(90);
+        Assert.Equal(TimeSpan.FromSeconds(90), job.Duration(now));
+        Assert.Equal(TimeSpan.Zero, job.Duration(now.AddSeconds(-120)));
+        job.FinishedAt = job.StartedAt.AddMinutes(25);
+        Assert.Equal(TimeSpan.FromMinutes(25), job.Duration(now));
+    }
+
+    [Fact]
+    public void DurationsUseAbbreviatedUnits()
+    {
+        Assert.Equal("1 hr, 5 min, 3 sec", TimeSpan.FromSeconds(3903).Abbreviated());
+        Assert.Equal("25 min", TimeSpan.FromMinutes(25).Abbreviated());
+        Assert.Equal("0 sec", TimeSpan.Zero.Abbreviated());
+    }
+
     /// The port's status names the operation whose result the row shows.
     [Fact]
     public void ARestoredDeviceStillShowsFailedSetup()
