@@ -772,7 +772,7 @@ pub fn temperature(ratio_ppm: u32) -> Option<f64> {
 pub fn die_temperature(mc: Option<i32>) -> String {
     mc.map_or_else(
         || "unavailable".into(),
-        |mc| format!("{:.1} °C", f64::from(mc) / 1000.0),
+        |mc| format!("{:.1}°C", f64::from(mc) / 1000.0),
     )
 }
 

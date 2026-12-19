@@ -160,7 +160,7 @@ impl fmt::Display for When {
             event,
             count,
         } = self;
-        write!(f, "{began}-{ended} ms after {event}")?;
+        write!(f, "{began}-{ended}ms after {event}")?;
         match count {
             0 | 1 => Ok(()),
             count => write!(f, ", the latest of {count} events"),

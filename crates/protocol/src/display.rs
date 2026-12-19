@@ -50,7 +50,7 @@ impl fmt::Display for HostRp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.0 {
             0 => f.write_str("default USB power or no valid reading"),
-            milliamps => write!(f, "{} A", Milli(milliamps.into())),
+            milliamps => write!(f, "{}A", Milli(milliamps.into())),
         }
     }
 }

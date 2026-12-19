@@ -185,16 +185,16 @@ pub fn system(system: &SystemVersion) -> String {
     format!("{} {} ({})", system.os, system.version, system.build)
 }
 
-/// The power agreement, such as `PD 20 V 3.25 A` or `USB-C 5 V 1.5 A`. It never reads as draw.
+/// The power agreement, such as `PD 20V 3.25A` or `USB-C 5V 1.5A`. It never reads as draw.
 pub fn power(power: PortPower) -> String {
     match power.agreement {
         PowerAgreement::Pd => format!(
-            "PD {} V {} A",
+            "PD {}V {}A",
             milli(power.millivolts.into()),
             milli(power.milliamps.into())
         ),
         PowerAgreement::TypeC => format!(
-            "USB-C {} V {} A",
+            "USB-C {}V {}A",
             milli(power.millivolts.into()),
             milli(power.milliamps.into())
         ),
@@ -203,7 +203,7 @@ pub fn power(power: PortPower) -> String {
 
 pub fn watts(power: PortPower) -> String {
     let milliwatts = u32::from(power.millivolts) * u32::from(power.milliamps) / 1000;
-    format!("{} W", milli(milliwatts))
+    format!("{}W", milli(milliwatts))
 }
 
 /// Thousandths as a short decimal: 3250 is `3.25`, 5000 is `5`.
@@ -229,9 +229,9 @@ pub fn link(port: &PortView) -> Option<String> {
 
 pub fn rate(mbps: u16) -> String {
     if mbps >= 1000 && mbps.is_multiple_of(1000) {
-        format!("{} Gb/s", mbps / 1000)
+        format!("{}Gb/s", mbps / 1000)
     } else {
-        format!("{mbps} Mb/s")
+        format!("{mbps}Mb/s")
     }
 }
 
@@ -282,12 +282,12 @@ pub fn source(hub: &HubView) -> String {
     }
 }
 
-/// The hub's power, such as `External power (68.25 of 90 W allocated)`.
+/// The hub's power, such as `External power (68.25 of 90W allocated)`.
 pub fn supply(hub: &HubView) -> String {
     let mut text = source(hub);
     if let Some(pool) = hub.pool {
         text.push_str(&format!(
-            " ({} of {} W allocated)",
+            " ({} of {}W allocated)",
             milli(pool.allocated_mw),
             milli(pool.budget_mw)
         ));
@@ -296,7 +296,7 @@ pub fn supply(hub: &HubView) -> String {
 }
 
 pub fn size(bytes: u64) -> String {
-    format!("{:.1} GB", bytes as f64 / 1e9)
+    format!("{:.1}GB", bytes as f64 / 1e9)
 }
 
 pub fn switch(on: bool) -> &'static str {
@@ -323,13 +323,13 @@ mod tests {
             millivolts: 20_000,
             milliamps: 3_250,
         };
-        assert_eq!(power(pd), "PD 20 V 3.25 A");
-        assert_eq!(watts(pd), "65 W");
+        assert_eq!(power(pd), "PD 20V 3.25A");
+        assert_eq!(watts(pd), "65W");
         let type_c = PortPower {
             agreement: PowerAgreement::TypeC,
             millivolts: 5_000,
             milliamps: 1_500,
         };
-        assert_eq!(power(type_c), "USB-C 5 V 1.5 A");
+        assert_eq!(power(type_c), "USB-C 5V 1.5A");
     }
 }
