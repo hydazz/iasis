@@ -917,6 +917,7 @@ impl Agent {
                             && update::carried().is_some()
                         {
                             view.name = info.name.as_str().to_owned();
+                            view.hardware = Some(info.hardware.to_string());
                             (view.firmware, view.update) =
                                 update::offer(info.firmware, &info.build, true);
                             view.notice = None;

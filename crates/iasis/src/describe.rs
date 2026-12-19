@@ -31,6 +31,9 @@ fn fault_pins(pins: Option<PortFaults>) -> String {
 /// USB devices and what the host can do with them.
 pub fn hub(out: &mut String, view: &HubView, diagnostics: &Diagnostics) -> fmt::Result {
     let status = &diagnostics.status;
+    if let Some(hardware) = &view.hardware {
+        writeln!(out, "  hardware: {hardware}")?;
+    }
     writeln!(
         out,
         "  uptime: {}, CHIP_RESET {:#x}, WATCHDOG_REASON {}, started by an update: {}",

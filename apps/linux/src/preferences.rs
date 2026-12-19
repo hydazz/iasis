@@ -517,6 +517,7 @@ impl Preferences {
             update_required: selected
                 .and_then(|hub| hub.update.as_ref())
                 .is_some_and(|update| update.required),
+            hardware: selected.and_then(|hub| hub.hardware.clone()),
             firmware: selected.map(|hub| hub.firmware.clone()),
             update: selected
                 .and_then(|hub| hub.update.as_ref())
@@ -926,6 +927,7 @@ struct HubShape {
     usable: bool,
     notice: Option<String>,
     update_required: bool,
+    hardware: Option<String>,
     firmware: Option<String>,
     update: Option<String>,
     updating: bool,
@@ -1066,8 +1068,11 @@ impl HubSettings {
 
         let about = group("About");
         let serial = property("Serial Number");
-        serial.set_subtitle(&hub.serial);
+        serial.set_subtitle(&hub.serial.to_ascii_uppercase());
         about.add(&serial);
+        let hardware = property("Hardware Version");
+        hardware.set_subtitle(hub.hardware.as_deref().unwrap_or("Unknown"));
+        about.add(&hardware);
         if !hub.firmware.is_empty() {
             let firmware = property("IasisOS");
             firmware.set_subtitle(&hub.firmware);
