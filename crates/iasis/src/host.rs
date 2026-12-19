@@ -1307,9 +1307,15 @@ impl Link {
             }
             let ecid = seen.identity(state.ecid);
             let slot = &slots[index];
+            // Apple Debug USB can add a function without an ECID. Keep showing the job, while
+            // the port's actions stay disabled.
             let held = slot
                 .held_on(state.generation, row.occupied, seen)
-                .filter(|held| ecid.is_none_or(|id| id == *held));
+                .filter(|held| ecid.is_none_or(|id| id == *held))
+                .or_else(|| {
+                    slot.held()
+                        .filter(|&id| seen.usb == Usb::Ambiguous && snapshot.carries(port, id))
+                });
             let hub_job = slot
                 .worker
                 .as_ref()
