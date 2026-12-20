@@ -7,7 +7,7 @@ rust = { version = "1.100.1", components = "rustfmt,clippy", targets = "thumbv8m
 uv = "0.13.17"
 ruff = "0.17.8"
 lefthook = "2.3.3"
-jactionlint = "v2.7.2"
+arbitre = "v3.1.0"
 "github:oxc-project/oxc" = { version = "0.83.0", version_prefix = "oxfmt_v", matching_regex = "^oxfmt-", rename_exe = "oxfmt" }
 node = "26.15.1"
 "npm:pyright" = "1.1.414"
@@ -78,7 +78,7 @@ depends = [
   "//hardware/boards/...:lint",
   "//site:lint",
 ]
-run = "jactionlint --shellcheck="
+run = "arbitre --shellcheck="
 
 [tasks.test]
 depends = ["host:test", "firmware:test", "python:test", "//hardware/case:test"]
