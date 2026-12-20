@@ -263,10 +263,11 @@ async fn main(_spawner: Spawner) {
         inputs: None,
         brick: brick::Brick::default(),
     });
+    let measured = Cell::new(Measured::default());
     let mut index = 0;
     let port_tasks = join_array(pd_interrupts.map(|int| {
         index += 1;
-        ports.run(&io, index - 1, int)
+        ports.run(&io, &measured, index - 1, int)
     }));
 
     let upstream = Cell::new(upstream::Reading::default());
@@ -277,7 +278,6 @@ async fn main(_spawner: Spawner) {
             limited.signal(());
         }
     };
-    let measured = Cell::new(Measured::default());
     let edges = RefCell::new(Edges::default());
     let revised = Signal::<NoopRawMutex, ()>::new();
     // Check allowance expiry independently of I²C so a blocked bus cannot leave the host
