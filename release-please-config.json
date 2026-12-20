@@ -2,16 +2,15 @@
   "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
   "release-type": "simple",
   "pull-request-title-pattern": "chore(release):${component} ${version}",
-  "separate-pull-requests": true,
+  "make-latest": false,
   "packages": {
     ".": {
-      "changelog-path": "CHANGELOG.md",
-      "release-type": "simple",
       "initial-version": "0.1.0",
       "bump-minor-pre-major": true,
       "bump-patch-for-minor-pre-major": true,
       "include-component-in-tag": false,
-      "exclude-paths": [".github", ".mise", ".mise.toml", "mise.lock", "hardware"],
+      "make-latest": true,
+      "exclude-paths": [".github", ".mise", "crates/firmware", "crates/pd", "hardware", "site"],
       "extra-files": [
         {
           "type": "toml",
@@ -21,7 +20,7 @@
         {
           "type": "toml",
           "path": "Cargo.lock",
-          "jsonpath": "$.package[?(@.name.value.startsWith('iasis'))].version"
+          "jsonpath": "$.package[?(@.name.value == 'iasis' || @.name.value == 'iasis-desktop')].version"
         },
         {
           "type": "generic",
@@ -33,17 +32,37 @@
         }
       ]
     },
+    "crates": {
+      "component": "iasisos",
+      "initial-version": "0.1.0",
+      "bump-minor-pre-major": true,
+      "bump-patch-for-minor-pre-major": true,
+      "exclude-paths": ["crates/api", "crates/iasis"],
+      "changelog-path": "firmware/CHANGELOG.md",
+      "extra-files": [
+        {
+          "type": "toml",
+          "path": "firmware/Cargo.toml",
+          "jsonpath": "$.package.version"
+        },
+        {
+          "type": "toml",
+          "path": "/Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value == 'iasis-firmware')].version"
+        }
+      ]
+    },
     "hardware/boards/iasis": {
       "component": "iasis-board",
-      "changelog-path": "CHANGELOG.md",
-      "release-type": "simple",
-      "include-component-in-tag": true
+      "separate-pull-requests": true
     },
     "hardware/boards/cm5": {
       "component": "cm5-board",
-      "changelog-path": "CHANGELOG.md",
-      "release-type": "simple",
-      "include-component-in-tag": true
+      "separate-pull-requests": true
+    },
+    "hardware/case": {
+      "component": "case",
+      "separate-pull-requests": true
     }
   }
 }

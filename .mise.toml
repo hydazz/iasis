@@ -64,7 +64,6 @@ run = ["uv sync --locked", "cargo fetch --locked"]
 [tasks.build]
 depends = [
   "host:build",
-  "firmware:build",
   "//hardware/case:build",
   "//hardware/boards/...:fab",
   "//site:build",
