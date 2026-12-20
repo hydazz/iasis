@@ -74,7 +74,7 @@ Check the host allowance and shared current limit with `iasis diagnostics`. The 
 | USB-C host advertising 3 A                  | 5 V, up to 1890 mA shared                                                                           | Up to 4 Lightning devices                      |
 | External power                              | 5, 9, 15 or 20 V within the supply's budget, up to 3 A per port, or 4 A at 20 V through a 5 A cable | No Lightning limit on externally powered ports |
 
-On host power, use charged devices. The hub offers 5 V at 0 mA over PD to signal `No charging`. USB peripherals and devices in recovery can still draw current. Connect external power if the host enforces the USB 2 suspend-current limit. See the [hardware versions](versions.md) for per-port limits and current measurements.
+On host power, use charged devices. The hub offers 5 V at 0 mA over PD to signal `No charging`. USB peripherals and devices in recovery can still draw current. See the [per-port current limit](versions.md).
 
 Entering recovery can trip the host power limit before installation starts. For **Restore** and **Revive**, Iasis counts mobile devices on host power that are selected, already restoring or in recovery or DFU. Macs don't count. If some ports stay on host power after you connect external power, the host limit still applies to those ports. Before starting another batch, wait for the first devices to finish and leave recovery.
 
