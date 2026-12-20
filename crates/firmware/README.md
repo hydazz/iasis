@@ -27,7 +27,7 @@ After changing the display, run `mise run firmware:screen` to redraw [its diagra
 
 ## Recover a Hub
 
-Keep the hub powered and connect its external host port to the computer. Run `iasis hub list`. If the hub appears, check its IasisOS version and repeat the update if needed.
+Keep the hub powered and connect its external host port to the computer. Run `iasis hub list`. If the hub appears after an interrupted update, repeat the update even if the version matches. The build ID alone can't confirm that the whole image was written.
 
 A blank RP2354 starts in its boot ROM. An interrupted update can also leave it there. The app and `iasis hub list` won't show it. If you see USB device `2e8a:000f` on the hub's internal port 6, leave the lid closed and run `iasis hub update <hub-serial>` with that device's 16-digit hexadecimal serial number.
 
