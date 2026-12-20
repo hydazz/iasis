@@ -29,12 +29,13 @@ fn word(bytes: &[u8], at: usize) -> u32 {
 const BUNDLED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/IasisOS.uf2"));
 
 pub(crate) fn bundled() -> Option<&'static [u8]> {
-    carried().map(|_| BUNDLED)
+    bundled_release().map(|_| BUNDLED)
 }
 
-fn carried() -> Option<([u16; 3], Build)> {
-    static CARRIED: std::sync::OnceLock<Option<([u16; 3], Build)>> = std::sync::OnceLock::new();
-    *CARRIED.get_or_init(|| Image::parse(BUNDLED).ok()?.compatible_release())
+/// Version and build ID of the bundled image if it speaks this host's USB protocol.
+pub fn bundled_release() -> Option<([u16; 3], Build)> {
+    static RELEASE: std::sync::OnceLock<Option<([u16; 3], Build)>> = std::sync::OnceLock::new();
+    *RELEASE.get_or_init(|| Image::parse(BUNDLED).ok()?.compatible_release())
 }
 
 fn release_text([major, minor, patch]: [u16; 3]) -> String {
@@ -47,7 +48,7 @@ pub fn describe(firmware: [u16; 3], build: &Build) -> String {
 
 /// Display and installation use the same decision for a running hub.
 pub(crate) fn offer(info: &Info) -> (String, Option<FirmwareUpdate>) {
-    compare(info, carried())
+    compare(info, bundled_release())
 }
 
 // A protocol mismatch can require a downgrade. Same-release rebuilds need a build ID
@@ -77,9 +78,10 @@ fn compare(info: &Info, bundled: Option<([u16; 3], Build)>) -> (String, Option<F
 }
 
 pub fn versions() -> String {
-    let firmware = carried().map_or("missing or incompatible".into(), |(release, build)| {
-        describe(release, &build)
-    });
+    let firmware = bundled_release()
+        .map_or("missing or incompatible".into(), |(release, build)| {
+            describe(release, &build)
+        });
     format!(
         "Iasis {}, bundled IasisOS {firmware}",
         env!("CARGO_PKG_VERSION")
@@ -559,16 +561,6 @@ mod tests {
         assert_eq!(
             compare(&info, None),
             (describe(info.firmware, &info.build), None)
-        );
-    }
-
-    #[test]
-    #[ignore = "requires a release image and its pinned version"]
-    fn packaged_firmware() {
-        let (version, _) = super::carried().expect("missing or incompatible IasisOS image");
-        assert_eq!(
-            super::release_text(version),
-            std::env::var("IASIS_OS_VERSION").unwrap()
         );
     }
 

@@ -1,0 +1,356 @@
+---
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
+name: Package
+
+on:
+  workflow_call:
+    inputs:
+      check-apps:
+        type: boolean
+      check-firmware:
+        type: boolean
+      app-tag:
+        type: string
+      firmware-tag:
+        type: string
+    secrets:
+      APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64:
+        required: false
+      APPLE_DEVELOPER_ID_P12_PASSWORD:
+        required: false
+      APPSTORE_API_PRIVATE_KEY:
+        required: false
+      SPARKLE_PRIVATE_KEY:
+        required: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  MISE_NO_HOOKS: "1"
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
+  RELEASE_TAG: ${{ inputs.app-tag }}
+
+jobs:
+  firmware:
+    name: IasisOS
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    outputs:
+      app-version: ${{ steps.versions.outputs.app }}
+    env:
+      IASIS_OS_UF2: ${{ github.workspace }}/target/thumbv8m.main-none-eabihf/release/IasisOS.uf2
+      FIRMWARE_TAG: ${{ inputs.firmware-tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.app-tag || inputs.firmware-tag || github.sha }}
+          persist-credentials: false
+
+      - name: Set up mise
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          cache: false
+          install_args: --locked rust github:raspberrypi/pico-sdk-tools
+
+      - name: Read Cargo versions
+        id: versions
+        run: |
+          packages=$(cargo metadata --locked --no-deps --format-version=1)
+          app=$(jq -er '.packages[] | select(.name == "iasis").version' <<< "$packages")
+          firmware=$(jq -er '.packages[] | select(.name == "iasis-firmware").version' <<< "$packages")
+          test -z "$RELEASE_TAG" || test "$RELEASE_TAG" = "v$app"
+          test -z "$FIRMWARE_TAG" || test "$FIRMWARE_TAG" = "iasisos-v$firmware"
+          echo "app=$app" >> "$GITHUB_OUTPUT"
+          echo "IASIS_OS_VERSION=$firmware" >> "$GITHUB_ENV"
+
+      - name: Build IasisOS
+        if: inputs.firmware-tag || inputs.check-firmware
+        run: mise run firmware:build
+
+      - name: Download pinned IasisOS
+        if: ${{ !inputs.firmware-tag && !inputs.check-firmware }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(jq -er .crates .release-please-manifest.json)" = "$IASIS_OS_VERSION"
+          mkdir -p "$(dirname "$IASIS_OS_UF2")"
+          gh release download "iasisos-v$IASIS_OS_VERSION" --pattern "IasisOS-$IASIS_OS_VERSION.uf2" --output "$IASIS_OS_UF2"
+
+      - name: Verify IasisOS
+        run: |
+          mise bootstrap packages apply --yes --update
+          cargo test --locked -p iasis --test packaged_firmware -- --include-ignored
+
+      - name: Publish IasisOS
+        if: inputs.firmware-tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          asset="IasisOS-$IASIS_OS_VERSION.uf2"
+          assets=$(gh release view "$FIRMWARE_TAG" --json assets --jq '.assets[].name')
+          if grep -Fxq "$asset" <<< "$assets"; then
+            gh release download "$FIRMWARE_TAG" --pattern "$asset" --output published.uf2
+            cmp "$IASIS_OS_UF2" published.uf2
+          else
+            cp "$IASIS_OS_UF2" "$asset"
+            gh release upload "$FIRMWARE_TAG" "$asset"
+          fi
+
+      - name: Share IasisOS
+        if: inputs.app-tag || inputs.check-apps
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: IasisOS
+          path: ${{ env.IASIS_OS_UF2 }}
+          retention-days: 7
+          if-no-files-found: error
+
+  linux:
+    name: Linux (${{ matrix.arch }})
+    needs: firmware
+    if: inputs.app-tag || inputs.check-apps
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-26.04
+            arch: amd64
+          - runner: ubuntu-26.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.app-tag || github.sha }}
+          persist-credentials: false
+
+      - name: Set up mise
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          cache: false
+          install: false
+
+      - name: Install system packages
+        run: mise -C apps/linux bootstrap packages apply --yes --update
+
+      - name: Install tools
+        run: mise install --locked rust cargo:cargo-deb
+
+      - name: Download IasisOS
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: IasisOS
+          path: target/thumbv8m.main-none-eabihf/release
+
+      - name: Build host tools
+        run: mise run --skip-deps host:build
+
+      - name: Build DEB
+        run: mise run --skip-deps //apps/linux:package
+
+      - name: Publish DEB
+        if: inputs.app-tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${RELEASE_TAG}" target/debian/iasis_*_${{ matrix.arch }}.deb --clobber --repo "${GITHUB_REPOSITORY}"
+
+  windows:
+    name: Windows
+    needs: firmware
+    if: inputs.app-tag || inputs.check-apps
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      VERSION: ${{ needs.firmware.outputs.app-version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.app-tag || github.sha }}
+          persist-credentials: false
+
+      - name: Select LLVM-MinGW
+        run: rustup set default-host x86_64-pc-windows-gnullvm
+
+      - name: Set up mise
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          cache: false
+          install: false
+
+      - name: Install tools
+        run: mise -C apps/windows install --locked rust dotnet
+
+      - name: Check Windows version
+        run: |
+          if ((mise -C apps/windows vars version) -ne $env:VERSION) {
+            throw "Expected Iasis $env:VERSION"
+          }
+
+      - name: Set up MSYS2
+        uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
+        with:
+          msystem: CLANG64
+          release: false
+          update: true
+          path-type: inherit
+
+      - name: Install MSYS2 packages
+        run: mise run bootstrap
+
+      - name: Download IasisOS
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: IasisOS
+          path: target/thumbv8m.main-none-eabihf/release
+
+      - name: Build host tools
+        shell: msys2 {0}
+        run: mise run --skip-deps host:build
+
+      - name: Build MSI
+        run: mise run //apps/windows:package
+
+      - name: Publish MSI
+        if: inputs.app-tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${RELEASE_TAG}" "apps/windows/build/Iasis-${VERSION}-x64.msi" --clobber --repo "${GITHUB_REPOSITORY}"
+
+  macos:
+    name: macOS
+    needs: firmware
+    if: inputs.app-tag || inputs.check-apps
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.firmware.outputs.app-version }}
+      APP_NAME: Iasis
+      PROJECT: apps/macos/Iasis.xcodeproj
+      SCHEME: Iasis
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.app-tag || github.sha }}
+          persist-credentials: false
+
+      - name: Import signing certificate
+        if: inputs.app-tag
+        uses: apple-actions/import-codesign-certs@288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c # v7.2.0
+        with:
+          p12-file-base64: ${{ secrets.APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64 }}
+          p12-password: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Set up mise
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          cache: false
+          install_args: --locked rust
+
+      - name: Install system packages
+        run: mise bootstrap packages apply --yes
+
+      - name: Download IasisOS
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: IasisOS
+          path: target/thumbv8m.main-none-eabihf/release
+
+      - name: Build host tools
+        run: mise run --skip-deps host:build
+
+      - name: Archive app
+        run: |
+          signing=(CODE_SIGNING_ALLOWED=NO)
+          if [[ -n "$RELEASE_TAG" ]]; then
+            signing=(DEVELOPMENT_TEAM=SMLKBTR495 CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Developer ID Application")
+          fi
+          xcodebuild \
+            -project "${PROJECT}" \
+            -scheme "${SCHEME}" \
+            -configuration Release \
+            -clonedSourcePackagesDirPath "${RUNNER_TEMP}/SourcePackages" \
+            -disableAutomaticPackageResolution \
+            -destination "generic/platform=macOS" \
+            -archivePath "${RUNNER_TEMP}/${APP_NAME}.xcarchive" \
+            ARCHS=arm64 \
+            "${signing[@]}" \
+            archive
+
+      - name: Check macOS version
+        run: |
+          plist="$RUNNER_TEMP/$APP_NAME.xcarchive/Products/Applications/$APP_NAME.app/Contents/Info.plist"
+          test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "$VERSION"
+
+      - name: Export app
+        if: inputs.app-tag
+        run: |
+          xcodebuild \
+            -exportArchive \
+            -archivePath "${RUNNER_TEMP}/${APP_NAME}.xcarchive" \
+            -exportPath "${RUNNER_TEMP}/export" \
+            -exportOptionsPlist apps/macos/Config/ExportOptions.plist
+
+      - name: Notarize app
+        if: inputs.app-tag
+        uses: woodleighschool/.github/actions/apple-notarize@a85ca6bcf210fe5e22e50da1d832f211c2b44605 # apple-notarize-v2.0.0
+        with:
+          product-path: ${{ runner.temp }}/export/${{ env.APP_NAME }}.app
+          issuer-id: ${{ vars.APPSTORE_ISSUER_ID }}
+          api-key-id: ${{ vars.APPSTORE_API_KEY_ID }}
+          api-private-key: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
+
+      - name: Verify app
+        if: inputs.app-tag
+        run: |
+          APP_PATH="${RUNNER_TEMP}/export/${APP_NAME}.app"
+
+          codesign --verify --deep --strict --verbose=2 "${APP_PATH}"
+          spctl --assess --type execute --verbose=2 "${APP_PATH}"
+
+      - name: Publish macOS archive
+        if: inputs.app-tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          asset="${APP_NAME}-${VERSION}.zip"
+          release_assets="$(gh release view "${RELEASE_TAG}" --json assets --jq '.assets[].name')"
+          mkdir -p dist
+          if grep -Fxq -- "${asset}" <<< "${release_assets}"; then
+            gh release download "${RELEASE_TAG}" --pattern "${asset}" --dir dist
+          else
+            ditto -c -k --keepParent "${RUNNER_TEMP}/export/${APP_NAME}.app" "dist/${asset}"
+            gh release upload "${RELEASE_TAG}" "dist/${asset}"
+          fi
+
+      - name: Generate appcast
+        if: inputs.app-tag && !contains(inputs.app-tag, '-')
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          mkdir -p pages
+          printf '%s\n' "${SPARKLE_PRIVATE_KEY:?Set the SPARKLE_PRIVATE_KEY repository secret}" |
+            "${RUNNER_TEMP}/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_appcast" --ed-key-file - --maximum-deltas 0 \
+              --download-url-prefix "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/" \
+              -o pages/appcast.xml dist
+          xmllint --xpath '//item/enclosure/@*[local-name()="edSignature"]' pages/appcast.xml >/dev/null
+
+      - name: Upload appcast for Pages
+        if: inputs.app-tag && !contains(inputs.app-tag, '-')
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: pages
