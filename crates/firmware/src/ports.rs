@@ -46,7 +46,7 @@ use usbpd::{
 };
 
 use crate::{
-    board,
+    Measured, board,
     bus::{Io, SharedIo},
     log::{self, log},
     phy::{self, Marker, PdPhy, Phy},
@@ -739,9 +739,16 @@ impl Ports {
         Some(port.snapshot())
     }
 
-    pub async fn run(&self, io: &SharedIo, index: usize, mut int: Input<'static, Async>) -> ! {
+    pub async fn run(
+        &self,
+        io: &SharedIo,
+        measured: &Cell<Measured>,
+        index: usize,
+        mut int: Input<'static, Async>,
+    ) -> ! {
         let port = Port {
             shared: &self.ports[index],
+            measured,
             next_reoffer: &self.next_reoffer,
             rail: &self.rail,
             io,
@@ -834,6 +841,7 @@ impl usbpd::timers::Timer for Clock {
 
 struct Port<'a> {
     shared: &'a Shared,
+    measured: &'a Cell<Measured>,
     next_reoffer: &'a Cell<Instant>,
     rail: &'a RefCell<HostRail>,
     io: &'a SharedIo,
@@ -906,6 +914,12 @@ impl Port<'_> {
     fn voltage_valid(&self) -> bool {
         let (supply, millivolts) = self.shared.expected.get();
         power::holds(supply, millivolts, self.vbus())
+    }
+
+    // The ADC can see the input collapse before the supply task withdraws the grant.
+    fn lost_input(&self) -> bool {
+        let (supply, millivolts) = self.shared.expected.get();
+        power::lost_input(supply, millivolts, self.vbus(), self.measured.get().bus_mv)
     }
 
     /// The shared rail has no room for this port. External power doesn't wait for it.
@@ -1945,6 +1959,7 @@ impl Port<'_> {
         // VBUS can also fail to start on an overloaded rail.
         let outcome = match outcome {
             Err(PortError::Voltage) if self.rail_low() => Ok(End::Unfunded),
+            Err(PortError::Voltage) if self.lost_input() => Ok(End::SupplyChanged),
             outcome => outcome,
         };
         if matches!(outcome, Err(_) | Ok(End::CcOpen(_)))

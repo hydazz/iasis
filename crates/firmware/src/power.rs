@@ -25,6 +25,18 @@ pub fn holds(supply: Supply, millivolts: u16, vbus_mv: Option<u16>) -> bool {
     }
 }
 
+/// A collapsing input can explain undervoltage on a converter-fed port.
+pub fn lost_input(
+    supply: Supply,
+    millivolts: u16,
+    vbus_mv: Option<u16>,
+    bus_mv: Option<u16>,
+) -> bool {
+    supply == Supply::Brick
+        && bus_mv.is_some_and(|mv| mv < MIN_BUS_MV)
+        && vbus_mv.is_some_and(|mv| mv < iasis_pd::voltage_window(millivolts).0)
+}
+
 /// vSafe0V at the connector.
 pub fn safe_zero(mv: Option<u16>) -> bool {
     mv.is_some_and(|mv| mv < 800)
@@ -865,6 +877,20 @@ mod tests {
         assert_eq!(presence_limit(3000, 11_000).unwrap().upper_ma, 1890);
         assert_eq!(presence_limit(1500, 11_000).unwrap().upper_ma, 550);
         assert_eq!(presence_limit(0, 11_000), None);
+    }
+
+    #[test]
+    fn input_loss_explains_only_a_low_converter_output() {
+        let collapsed = |supply, vbus, bus| lost_input(supply, 5000, vbus, bus);
+        assert!(collapsed(Supply::Brick, Some(184), Some(5968)));
+        assert!(lost_input(Supply::Brick, 9000, Some(5000), Some(5968)));
+        assert!(!collapsed(Supply::HostPresence, Some(474), Some(0)));
+        for bus in [Some(MIN_BUS_MV), Some(20_000), None] {
+            assert!(!collapsed(Supply::Brick, Some(184), bus));
+        }
+        for vbus in [Some(5000), Some(6100), None] {
+            assert!(!collapsed(Supply::Brick, vbus, Some(5968)));
+        }
     }
 
     #[test]
