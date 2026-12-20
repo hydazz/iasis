@@ -84,7 +84,7 @@ impl Preferences {
         let mac = group("After Erasing a Mac");
         let shutdown = adw::SwitchRow::builder().title("Shut Down").build();
         mac.add(&shutdown);
-        let setup = group("iPhone and iPad Setup");
+        let setup = group("iPhone & iPad Setup");
         setup.set_description(Some(
             "These settings apply to restores started from the app, the CLI or the hub.",
         ));

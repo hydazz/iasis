@@ -35,7 +35,7 @@ public sealed partial class RestorePage : SettingsPage
         shutDown = Toggle(on => Change(new RestoreSettingsRequest(ShutdownMacs: on)));
         Card("Shut Down", shutDown);
 
-        Section("iPhone and iPad Setup");
+        Section("iPhone & iPad Setup");
         advance = Toggle(on => Change(new RestoreSettingsRequest(AdvanceSetup: on)));
         Card("Advance Setup After Erase", advance);
         Card("Language", language);

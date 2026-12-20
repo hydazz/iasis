@@ -121,10 +121,10 @@ function Hardware() {
           For external power, plug a USB-C PD power supply into the back. Leave it connected during
           a restore. Unplugging it cuts power to the ports using it.
         </Lead>
-        <GuideLink href={`${guides.hub}#power`}>Power and Charging</GuideLink>
+        <GuideLink href={`${guides.hub}#power`}>Power</GuideLink>
       </SplitSection>
       <SplitSection aria-labelledby="controls-title" aside={<HubScreen />}>
-        <h2 id="controls-title">Button and Screen</h2>
+        <h2 id="controls-title">Controls</h2>
         <Lead>
           Tap the button to select a port and see its charging limits or restore progress. Hold to
           open Actions.

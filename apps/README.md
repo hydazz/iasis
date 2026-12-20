@@ -60,13 +60,13 @@ Allow about 26 GB for a Mac IPSW or 11 GB for an iPad IPSW, plus extraction spac
 
 If the catalog is offline, Iasis tries the newest matching local IPSW. Apple's signing service must still be reachable. Iasis keeps shared images when one model loses signing support.
 
-## iPhone and iPad Setup
+## iPhone & iPad Setup
 
 Set the language and region in **Settings > Restore**. Enable **Request Enrollment** for devices assigned an Automated Device Enrollment profile.
 
 Choose **Advance Setup** from the selection's context menu, or enable **Advance Setup After Erase** to run it after each restore. Iasis applies any outstanding language and region choices, activates the device and requests enrollment if enabled.
 
-After installation, each iPhone or iPad stays on **Restarting** until Setup Assistant starts. This can take several minutes. USB internet sharing can resume during this step. With automatic setup off, Iasis only checks startup over an existing trusted connection.
+After installation, each device stays on **Restarting** until Setup Assistant starts. This can take several minutes. USB internet sharing can resume during this step. With automatic setup off, Iasis only checks startup over an existing trusted connection.
 
 If Iasis can't confirm startup, check the device for Hello. You can run **Advance Setup** once it appears. If you see **iPad Partially Set Up**, choose **Continue with Partial Set-Up** to keep the current setup.
 

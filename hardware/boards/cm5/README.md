@@ -7,7 +7,7 @@ The carrier adds a Raspberry Pi Compute Module 5 host inside the [CM5 case](../.
 
 <img src="../../renders/carrier.webp" alt="CM5 carrier" width="520">
 
-## Parts and Power
+## Requirements
 
 | Part         | Requirement                                                                            |
 | ------------ | -------------------------------------------------------------------------------------- |

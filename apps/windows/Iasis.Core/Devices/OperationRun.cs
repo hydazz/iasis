@@ -108,7 +108,7 @@ public static class OperationRuns
         StepKind.Restore => "Restoring",
         StepKind.Revive => "Reviving",
         StepKind.CheckSetup => "Checking Setup",
-        StepKind.SetRegion => "Setting Language and Region",
+        StepKind.SetRegion => "Setting Language & Region",
         StepKind.Activate => "Activating",
         _ => "Requesting Enrollment",
     };
@@ -118,7 +118,7 @@ public static class OperationRuns
         StepKind.Restore => "Restore Complete",
         StepKind.Revive => "Revive Complete",
         StepKind.CheckSetup => "Setup Checked",
-        StepKind.SetRegion => "Language and Region Set",
+        StepKind.SetRegion => "Language & Region Set",
         StepKind.Activate => "Activated",
         _ => "Enrollment Requested",
     };

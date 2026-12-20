@@ -35,7 +35,7 @@ USB internet sharing needs administrator approval on first use. Choose **Options
 
 Internet access and the Mac's DNS server work with **Local Network** permission off. For other LAN services, enable Iasis in **System Settings > Privacy & Security > Local Network**.
 
-To stop Finder opening a window each time a device enters DFU or recovery, turn off **Open Finder for DFU and Recovery** in **Settings > General**. This setting applies even when Iasis is closed.
+To stop Finder opening a window each time a device enters DFU or recovery, turn off **Open Finder for DFU & Recovery** in **Settings > General**. This setting applies even when Iasis is closed.
 
 ## Build
 

@@ -186,7 +186,7 @@ pub fn plan(state: &State, plan: &RestorePlan, options: &RestoreOptions, latest:
     if mobile && options.advance_setup == Some(true) {
         let setup = &options.setup;
         then.push(format!(
-            "advance iPhone and iPad setup ({}, {})",
+            "advance setup ({}, {})",
             setup.language.as_deref().unwrap_or_default(),
             setup.locale.as_deref().unwrap_or_default()
         ));

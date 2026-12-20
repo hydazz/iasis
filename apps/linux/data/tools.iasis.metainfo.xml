@@ -10,7 +10,7 @@
       Revive or restore a batch of Apple devices across connected Iasis hubs. Choose a signed IPSW ahead of time or let Iasis download one for each model as needed.
     </p>
     <p>
-      After a restore, Iasis can activate iPhones and iPads, apply language and region settings and request Automated Device Enrollment.
+      After a restore, Iasis can activate an iPhone or iPad, set its language and region and request Automated Device Enrollment.
     </p>
   </description>
   <developer id="tools.iasis">

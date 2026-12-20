@@ -4,7 +4,7 @@ IasisOS runs on the hub's RP2354. It supplies power to the target ports and send
 
 Run `iasis hub show <hub-serial>` to see the hardware and IasisOS versions. The same firmware runs with or without a display. IasisOS reads the hardware ID from the RP2354's one-time programmable memory (OTP) before enabling the ports. Erasing flash preserves the ID.
 
-## Build and Update
+## Build & Update
 
 Run these commands from the repository root to build the firmware, CLI and host agent.
 
