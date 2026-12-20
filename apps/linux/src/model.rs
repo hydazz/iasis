@@ -663,7 +663,7 @@ fn kind_active_title(kind: StepKind) -> &'static str {
         StepKind::Restore => "Restoring",
         StepKind::Revive => "Reviving",
         StepKind::CheckSetup => "Checking Setup",
-        StepKind::SetRegion => "Setting Language and Region",
+        StepKind::SetRegion => "Setting Language & Region",
         StepKind::Activate => "Activating",
         StepKind::RequestEnrollment => "Requesting Enrollment",
     }
@@ -674,7 +674,7 @@ fn kind_completed_title(kind: StepKind) -> &'static str {
         StepKind::Restore => "Restore Complete",
         StepKind::Revive => "Revive Complete",
         StepKind::CheckSetup => "Setup Checked",
-        StepKind::SetRegion => "Language and Region Set",
+        StepKind::SetRegion => "Language & Region Set",
         StepKind::Activate => "Activated",
         StepKind::RequestEnrollment => "Enrollment Requested",
     }

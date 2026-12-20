@@ -13,7 +13,7 @@ pub(crate) fn lease(command: &mut Command) -> io::Result<Lease> {
     Ok(Lease { server })
 }
 
-/// Booted iPhones and iPads require Apple's service to enter recovery.
+/// A booted iPhone or iPad needs Apple's service to enter recovery.
 pub(crate) fn missing() -> Option<iasis_api::Prerequisite> {
     (mux_port() != MuxPort::Apple).then(|| iasis_api::Prerequisite {
         id: "apple-devices".into(),

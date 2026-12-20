@@ -120,7 +120,7 @@ export function ActivationSection() {
         <Stage scene="activation" className="aspect-[4/3] w-full md:aspect-auto md:min-h-[32rem]" />
       }
     >
-      <h2 id="activation-title">Activation and Enrollment</h2>
+      <h2 id="activation-title">Activation & Enrollment</h2>
       <Lead>
         Iasis can activate a batch of iPhones and iPads and start enrollment without someone tapping
         through Setup Assistant on each one. If Setup Assistant asks for a sign-in, finish
@@ -193,7 +193,7 @@ export function CableSections() {
           A laptop can power Iasis and share its internet connection over USB-C. Even a table
           without a power point can be a restore bench.
         </Lead>
-        <GuideLink href={`${guides.hub}#power`}>Power and Charging</GuideLink>
+        <GuideLink href={`${guides.hub}#power`}>Power</GuideLink>
       </Feature>
     </FramedSection>
   );

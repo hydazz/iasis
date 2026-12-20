@@ -31,7 +31,7 @@ pub enum Command {
     Restore(Restore),
     /// Revive devices without erasing user data
     Revive(Revive),
-    /// Advance setup on iPhones and iPads
+    /// Advance through Setup Assistant
     AdvanceSetup(AdvanceSetup),
     /// Put devices into DFU mode
     Dfu(Act),
@@ -163,7 +163,7 @@ pub struct RestoreFlags {
     /// Shut down Macs after erasing them
     #[arg(long, value_enum, value_name = "ON|OFF")]
     pub shutdown_macs: Option<Switch>,
-    /// Advance iPhone and iPad setup after erasing them
+    /// Advance setup after erasing them
     #[arg(long, value_enum, value_name = "ON|OFF")]
     pub advance_setup: Option<Switch>,
     #[command(flatten)]
