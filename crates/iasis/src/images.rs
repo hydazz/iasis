@@ -1794,7 +1794,7 @@ impl Store {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -1983,7 +1983,7 @@ mod tests {
         zip.finish().unwrap()
     }
 
-    struct Shelf {
+    pub(crate) struct Shelf {
         releases: Mutex<BTreeMap<String, Vec<(String, String)>>>,
         shared: Mutex<Vec<&'static str>>,
         fetches: AtomicUsize,
@@ -2009,6 +2009,13 @@ mod tests {
             shelf.release("Macmini9,1", "26.0", "25A354");
             shelf.release("iPad13,18", "26.0", "23A340");
             Arc::new(shelf)
+        }
+
+        /// Keeps the catalog a test writes into the index.
+        pub(crate) fn offline() -> Arc<Self> {
+            let shelf = Self::new();
+            shelf.offline.store(true, Ordering::SeqCst);
+            shelf
         }
 
         fn sign(&self, model: &str, releases: &[(&str, &str)]) {
@@ -2483,6 +2490,8 @@ mod tests {
     fn a_restore_fetches_the_newest_release_and_the_next_reuses_it() {
         let temp = tempfile::tempdir().unwrap();
         let shelf = Shelf::new();
+        // The fetch can't finish until the restore has been told it is waiting.
+        let (_staged, resume) = shelf.pause_before_return();
         let store = open(temp.path(), shelf.clone()).unwrap();
         assert!(store.model_for(0x8103, 99).is_err());
         assert_eq!(store.offer(0x8103, 34).held, None);
@@ -2490,6 +2499,7 @@ mod tests {
         let image = store
             .obtain(0x8103, 34, &Choice::Newest { latest: false }, |_, _| {
                 waits += 1;
+                let _ = resume.try_send(());
                 Ok(())
             })
             .unwrap();
