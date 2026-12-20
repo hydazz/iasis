@@ -1,5 +1,6 @@
 [
   "ok",
+  "firmware_current",
   {
     "error": "The hub reconnected. Select the devices again."
   },

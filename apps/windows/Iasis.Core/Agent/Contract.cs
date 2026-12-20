@@ -585,11 +585,13 @@ public sealed record DiagnosticsRequest(string Hub) : Request;
 
 public sealed record ReportRequest : Request;
 
-/// `"ok"`, or an object whose one member names what it carries.
+/// `"ok"`, `"firmware_current"`, or an object whose one member names what it carries.
 [JsonConverter(typeof(ReplyConverter))]
 public abstract record Reply;
 
 public sealed record OkReply : Reply;
+
+public sealed record FirmwareCurrentReply : Reply;
 
 public sealed record ErrorReply(string Message) : Reply;
 
@@ -621,7 +623,12 @@ public sealed class ReplyConverter : JsonConverter<Reply>
     {
         if (reader.TokenType == JsonTokenType.String)
         {
-            return reader.GetString() == "ok" ? new OkReply() : throw new JsonException("Unknown agent reply.");
+            return reader.GetString() switch
+            {
+                "ok" => new OkReply(),
+                "firmware_current" => new FirmwareCurrentReply(),
+                _ => throw new JsonException("Unknown agent reply."),
+            };
         }
         if (reader.TokenType != JsonTokenType.StartObject || !reader.Read() || reader.TokenType != JsonTokenType.PropertyName)
         {
@@ -656,6 +663,9 @@ public sealed class ReplyConverter : JsonConverter<Reply>
     {
         switch (value)
         {
+            case FirmwareCurrentReply:
+                writer.WriteStringValue("firmware_current");
+                return;
             case OkReply:
                 writer.WriteStringValue("ok");
                 return;

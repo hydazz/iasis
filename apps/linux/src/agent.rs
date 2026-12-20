@@ -181,6 +181,7 @@ pub async fn ask(mut request: Request) -> Result<Reply, String> {
 
 pub async fn perform(request: Request) -> Result<(), Failure> {
     let restore = matches!(request, Request::Restore { .. });
+    let update = matches!(request, Request::Update { .. });
     match ask(request).await.map_err(Failure::new)? {
         Reply::Submission(result) if restore => {
             if result.skipped.is_empty() {
@@ -195,6 +196,7 @@ pub async fn perform(request: Request) -> Result<(), Failure> {
                 message: result.warnings(),
             })
         }
+        Reply::FirmwareCurrent if update => Ok(()),
         Reply::Ok | Reply::Jobs(_) if !restore => Ok(()),
         _ => Err(Failure::new("The agent sent an unexpected command reply.")),
     }

@@ -6,6 +6,8 @@ Run `iasis hub show <hub-serial>` to see the hardware and IasisOS versions. The 
 
 ## Build & Update
 
+Run `iasis --version` to see which IasisOS image ships with Iasis. The agent and hub can run different releases as long as their [USB protocol](../protocol/README.md#open-a-hub) matches. If it differs, Iasis requires the bundled image before it can control the hub, even when that image is older.
+
 Run these commands from the repository root to build the firmware, CLI and host agent.
 
 ```sh
@@ -19,7 +21,7 @@ Start the matching [host agent](../iasis/README.md) and run `target/release/iasi
 target/release/iasis hub update <hub-serial>
 ```
 
-The agent restarts the RP2354 in its boot ROM, checks its chip ID and internal USB port, writes the bundled image and reads it back before restarting the hub. The hub keeps its name and brightness.
+If the hub already runs this image or a newer compatible release, the agent leaves it running. Otherwise it restarts the RP2354 in its boot ROM, checks its chip ID and internal USB port, writes the bundled image and reads it back before restarting the hub. The hub keeps its name and brightness.
 
 To build just the firmware, run `mise run firmware:build`. It produces `target/thumbv8m.main-none-eabihf/release/IasisOS.uf2`. To install a particular image, use `iasis hub update <hub-serial> --file path/to/IasisOS.uf2`.
 
@@ -27,7 +29,7 @@ After changing the display, run `mise run firmware:screen` to redraw [its diagra
 
 ## Recover a Hub
 
-Keep the hub powered and connect its external host port to the computer. Run `iasis hub list`. If the hub appears after an interrupted update, repeat the update even if the version matches. The build ID alone can't confirm that the whole image was written.
+Keep the hub powered and connect its external host port to the computer. Run `iasis hub list`. If the hub appears after an interrupted update, use `--file` to reinstall the image even if the version matches. The build ID alone can't confirm that the whole image was written.
 
 A blank RP2354 starts in its boot ROM. An interrupted update can also leave it there. The app and `iasis hub list` won't show it. If you see USB device `2e8a:000f` on the hub's internal port 6, leave the lid closed and run `iasis hub update <hub-serial>` with that device's 16-digit hexadecimal serial number.
 
