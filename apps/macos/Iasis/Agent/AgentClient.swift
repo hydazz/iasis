@@ -72,7 +72,7 @@ nonisolated struct AgentClient: AgentService {
             if !result.skipped.isEmpty {
                 throw AgentError.skipped(result)
             }
-        case (.revive, .jobs), (.advanceSetup, .jobs), (_, .ok): break
+        case (.revive, .jobs), (.advanceSetup, .jobs), (.update, .firmwareCurrent), (_, .ok): break
         default: throw AgentError.refused("The agent sent an unexpected command reply.")
         }
     }

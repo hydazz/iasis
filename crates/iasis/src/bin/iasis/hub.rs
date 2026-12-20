@@ -1,13 +1,12 @@
 //! Hubs: the list, one hub's details, and changing a hub.
 
 use std::{
-    fs::File,
     path::Path,
     time::{Duration, Instant},
 };
 
-use anyhow::{Context, Result};
-use iasis::{agent::Client, update};
+use anyhow::{Context, Result, bail};
+use iasis::agent::Client;
 use iasis_api::{HubView, Reply, Request, State};
 
 use crate::{
@@ -144,36 +143,29 @@ fn install(
     session: Option<u32>,
     file: Option<&Path>,
 ) -> Result<()> {
-    match file {
-        Some(file) => {
-            let bytes = std::fs::read(file).with_context(|| file.display().to_string())?;
-            update::Image::parse(&bytes)?;
-        }
-        None => {
-            update::bundled().context("This build has no bundled IasisOS. Name a UF2 file.")?;
+    let request = |bytes| Request::Update {
+        hub: serial.clone(),
+        bytes,
+    };
+    let writing = progress::waiting("Updating IasisOS");
+    if let Some(path) = file {
+        // The agent may run as another user, so the file goes over the socket.
+        let mut image = std::fs::File::open(path).with_context(|| path.display().to_string())?;
+        let bytes = image.metadata()?.len();
+        client.upload(&request(Some(bytes)), &mut image)?;
+    } else {
+        match client.ask(&request(None))? {
+            Reply::FirmwareCurrent => {
+                writing.finish_and_clear();
+                println!("{serial}: IasisOS is already current");
+                return Ok(());
+            }
+            Reply::Ok => {}
+            Reply::Error(error) => bail!(error),
+            _ => bail!("Unexpected reply from the agent"),
         }
     }
-    let writing = progress::waiting("Writing IasisOS");
-    let written = match file {
-        // The agent may run as another user, so the file goes over the socket.
-        Some(file) => {
-            let mut image = File::open(file)?;
-            let bytes = image.metadata()?.len();
-            client.upload(
-                &Request::Update {
-                    hub: serial.clone(),
-                    bytes: Some(bytes),
-                },
-                &mut image,
-            )
-        }
-        None => client.request(&Request::Update {
-            hub: serial.clone(),
-            bytes: None,
-        }),
-    };
     writing.finish_and_clear();
-    written?;
     let deadline = Instant::now() + Duration::from_secs(15);
     let mut reply = Some(client.ask(&Request::Watch)?);
     while let Some(Reply::State(state)) = reply {

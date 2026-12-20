@@ -53,9 +53,15 @@ include!(concat!(env!("OUT_DIR"), "/config.rs"));
 
 #[unsafe(link_section = ".bi_entries")]
 #[used]
-static PICOTOOL_ENTRIES: [embassy_rp::binary_info::EntryAddr; 2] = [
+static PICOTOOL_ENTRIES: [embassy_rp::binary_info::EntryAddr; 3] = [
     embassy_rp::binary_info::rp_program_name!(c"IasisOS"),
     embassy_rp::binary_info::rp_cargo_version!(),
+    // The host checks the USB protocol before offering this image to a hub.
+    embassy_rp::binary_info::int!(
+        embassy_rp::binary_info::make_tag(b"IA"),
+        1,
+        protocol::VERSION as u32
+    ),
 ];
 
 const FLASH_BYTES: usize = 2 * 1024 * 1024;

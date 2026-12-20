@@ -168,6 +168,7 @@ nonisolated enum AgentRequest: Encodable, Equatable {
 
 nonisolated enum AgentReply: Decodable, Equatable {
     case ok
+    case firmwareCurrent
     case error(String)
     case state(AgentState)
     case catalog([AgentState.CatalogModel])
@@ -218,10 +219,11 @@ nonisolated enum AgentReply: Decodable, Equatable {
             }
         } else {
             let value = try decoder.singleValueContainer()
-            guard try value.decode(String.self) == "ok" else {
-                throw DecodingError.dataCorruptedError(in: value, debugDescription: "Unknown agent reply.")
+            switch try value.decode(String.self) {
+            case "ok": self = .ok
+            case "firmware_current": self = .firmwareCurrent
+            default: throw DecodingError.dataCorruptedError(in: value, debugDescription: "Unknown agent reply.")
             }
-            self = .ok
         }
     }
 }

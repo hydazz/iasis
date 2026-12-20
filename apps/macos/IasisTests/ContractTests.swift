@@ -82,6 +82,7 @@ struct ContractTests {
     private func written(_ reply: AgentReply) throws -> Data {
         switch reply {
         case .ok: try written("ok")
+        case .firmwareCurrent: try written("firmware_current")
         case let .error(message): try written(["error": message])
         case let .state(state): try written(["state": state])
         case let .catalog(models): try written(["catalog": models])
