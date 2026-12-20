@@ -3,6 +3,12 @@
   extends: ["local>hydazz/.github:renovate-config"],
   packageRules: [
     {
+      description: "Keep firmware updates visible to Release Please when Cargo.lock changes",
+      matchManagers: ["cargo"],
+      matchFileNames: ["crates/{firmware,pd,protocol}/Cargo.toml"],
+      rangeStrategy: "bump",
+    },
+    {
       description: "Embassy crates share driver and time traits",
       matchManagers: ["cargo"],
       matchPackageNames: ["embassy-*"],

@@ -1,6 +1,5 @@
 [package]
 name = "iasis-api"
-version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
@@ -8,7 +7,7 @@ publish.workspace = true
 [dependencies]
 chrono = { workspace = true, features = ["serde", "std"] }
 iasis-protocol.workspace = true
-serde = { workspace = true, features = ["std"] }
+serde.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

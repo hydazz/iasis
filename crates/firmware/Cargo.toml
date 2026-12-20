@@ -15,10 +15,10 @@ bench = false
 crc = "3"
 embedded-graphics = "0.8"
 embedded-storage = "0.3"
-heapless.workspace = true
-iasis-pd.workspace = true
+heapless = "0.9"
+iasis-pd = { path = "../pd" }
 iasis-protocol.workspace = true
-postcard = { workspace = true, features = ["use-crc"] }
+postcard = { version = "1.1", default-features = false, features = ["use-crc"] }
 
 [target.'cfg(target_os = "none")'.dependencies]
 cortex-m = "0.7"
@@ -43,7 +43,7 @@ embassy-usb = { git = "https://github.com/hydazz/embassy", branch = "rp-i2c-canc
 ] }
 smart-leds = "0.4"
 ssd1306 = { version = "0.10", features = ["async"] }
-usbpd.workspace = true
+usbpd = "3"
 usbpd-traits = "2"
 
 [dev-dependencies]

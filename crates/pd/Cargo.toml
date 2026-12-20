@@ -1,13 +1,12 @@
 [package]
 name = "iasis-pd"
-version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [dependencies]
-heapless.workspace = true
-usbpd.workspace = true
+heapless = "0.9"
+usbpd = "3"
 
 [dev-dependencies]
 usbpd-traits = "2"

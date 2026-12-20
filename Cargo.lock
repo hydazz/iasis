@@ -2020,7 +2020,7 @@ dependencies = [
 
 [[package]]
 name = "iasis-api"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "chrono",
  "iasis-protocol",
@@ -2072,7 +2072,7 @@ dependencies = [
 
 [[package]]
 name = "iasis-pd"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "heapless",
  "usbpd",
@@ -2081,7 +2081,7 @@ dependencies = [
 
 [[package]]
 name = "iasis-protocol"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "postcard",
  "postcard-schema",

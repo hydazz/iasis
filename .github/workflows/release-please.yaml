@@ -19,8 +19,14 @@ jobs:
     name: Release Please
     runs-on: ubuntu-26.04
     timeout-minutes: 15
+    outputs:
+      app: ${{ steps.release.outputs.tag_name }}
+      firmware: ${{ steps.release.outputs['crates--tag_name'] }}
+      iasis-board: ${{ steps.release.outputs['hardware/boards/iasis--tag_name'] }}
+      cm5-board: ${{ steps.release.outputs['hardware/boards/cm5--tag_name'] }}
+      case: ${{ steps.release.outputs['hardware/case--tag_name'] }}
     steps:
-      # Release events need an app token to trigger the packaging workflow.
+      # Let release PRs trigger CI.
       - name: Generate app token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         id: app-token
@@ -32,8 +38,87 @@ jobs:
           permission-pull-requests: write
 
       - name: Release Please
+        id: release
         uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759 # v5.0.3
         with:
           token: ${{ steps.app-token.outputs.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+
+  package:
+    name: Software
+    needs: release-please
+    if: needs.release-please.outputs.app || needs.release-please.outputs.firmware
+    uses: ./.github/workflows/package.yaml
+    permissions:
+      contents: write
+    with:
+      app-tag: ${{ needs.release-please.outputs.app }}
+      firmware-tag: ${{ needs.release-please.outputs.firmware }}
+    secrets:
+      APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64 }}
+      APPLE_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
+      APPSTORE_API_PRIVATE_KEY: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
+      SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+
+  appcast:
+    name: Publish appcast
+    needs: [release-please, package]
+    if: needs.release-please.outputs.app && !contains(needs.release-please.outputs.app, '-')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    concurrency:
+      group: macos-appcast
+      queue: max
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check latest release
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          echo "tag=$latest" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy appcast to Pages
+        id: deployment
+        if: steps.latest.outputs.tag == needs.release-please.outputs.app
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  iasis-board:
+    name: Iasis board
+    needs: release-please
+    if: needs.release-please.outputs.iasis-board
+    uses: ./.github/workflows/hardware.yaml
+    permissions:
+      contents: write
+    with:
+      tag: ${{ needs.release-please.outputs.iasis-board }}
+      board: iasis
+
+  cm5-board:
+    name: CM5 board
+    needs: release-please
+    if: needs.release-please.outputs.cm5-board
+    uses: ./.github/workflows/hardware.yaml
+    permissions:
+      contents: write
+    with:
+      tag: ${{ needs.release-please.outputs.cm5-board }}
+      board: cm5
+
+  case:
+    name: Case
+    needs: release-please
+    if: needs.release-please.outputs.case
+    uses: ./.github/workflows/hardware.yaml
+    permissions:
+      contents: write
+    with:
+      tag: ${{ needs.release-please.outputs.case }}

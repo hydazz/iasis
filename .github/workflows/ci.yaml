@@ -35,10 +35,14 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
+      host: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.host == 'true' || steps.filter.outputs.firmware == 'true' }}
       linux: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.linux == 'true' }}
       macos: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.macos == 'true' }}
       windows: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.windows == 'true' }}
       firmware: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.firmware == 'true' }}
+      package: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && (steps.filter.outputs.check-apps == 'true' || steps.filter.outputs.check-firmware == 'true')) }}
+      check-apps: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.check-apps == 'true' }}
+      check-firmware: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.check-firmware == 'true' }}
       hardware: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.hardware == 'true' }}
       site: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.site == 'true' || steps.filter.outputs.site-deploy == 'true' }}
       site-deploy: ${{ steps.filter.outputs.site-deploy == 'true' }}
@@ -48,21 +52,29 @@ jobs:
         with:
           persist-credentials: false
 
-      # The host packages embed IasisOS and must rebuild when firmware changes.
       - name: Filter changes
         id: filter
         if: github.event_name != 'workflow_dispatch'
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         with:
           filters: |
-            host: &host
+            rust: &rust
               - Cargo.toml
               - Cargo.lock
               - .cargo/**
-              - crates/**
+              - crates/protocol/**
               - .mise.toml
               - mise.lock
               - .github/workflows/ci.yaml
+            host: &host
+              - *rust
+              - crates/api/**
+              - crates/iasis/**
+              - CHANGELOG.md
+            firmware:
+              - *rust
+              - crates/firmware/**
+              - crates/pd/**
             linux:
               - *host
               - apps/linux/**
@@ -72,20 +84,17 @@ jobs:
             windows:
               - *host
               - apps/windows/**
-            firmware:
-              - Cargo.toml
-              - Cargo.lock
-              - .cargo/**
-              - crates/firmware/**
-              - crates/pd/**
-              - crates/protocol/**
-              - .mise.toml
-              - mise.lock
-              - .github/workflows/ci.yaml
+            check-apps:
+              - CHANGELOG.md
+              - .github/workflows/package.yaml
+            check-firmware:
+              - crates/firmware/CHANGELOG.md
+              - .github/workflows/package.yaml
             hardware:
               - pyproject.toml
               - uv.lock
               - hardware/**
+              - .github/workflows/hardware.yaml
               - .mise.toml
               - mise.lock
               - .github/workflows/ci.yaml
@@ -121,19 +130,46 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
 
+  host:
+    name: Host
+    needs: changes
+    if: needs.changes.outputs.host == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up mise
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          install: false
+
+      - name: Install system packages
+        run: mise bootstrap packages apply --yes --update
+
+      - name: Install tools
+        run: mise install --locked rust
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      # The host tests also exercise the firmware library and shared crates.
+      - name: Lint host software
+        run: mise run host:lint
+
+      - name: Test host software
+        run: mise run host:test
+
   linux:
-    name: Linux (${{ matrix.arch }})
+    name: Linux
     needs: changes
     if: needs.changes.outputs.linux == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-26.04
-            arch: amd64
-          - runner: ubuntu-26.04-arm
-            arch: arm64
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     permissions:
       contents: read
@@ -152,19 +188,10 @@ jobs:
         run: mise -C apps/linux bootstrap packages apply --yes --update
 
       - name: Install tools
-        run: mise install --locked rust github:raspberrypi/pico-sdk-tools
+        run: mise install --locked rust
 
-      - name: Setup Rust cache
+      - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-
-      - name: Lint host software
-        run: mise run host:lint
-
-      - name: Test host software
-        run: mise run host:test
-
-      - name: Build host software
-        run: mise run host:build
 
       - name: Lint Linux app
         run: mise run //apps/linux:lint
@@ -192,25 +219,25 @@ jobs:
           install: false
 
       - name: Install system packages
+        if: needs.changes.outputs.host == 'true'
         run: mise bootstrap packages apply --yes
 
       - name: Install tools
-        run: mise -C apps/macos install --locked rust github:raspberrypi/pico-sdk-tools periphery swiftformat
+        run: mise -C apps/macos install --locked rust periphery swiftformat
 
-      - name: Setup Rust cache
+      - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Show Xcode version
         run: xcodebuild -version
 
       - name: Lint host software
-        run: mise run host:lint
+        if: needs.changes.outputs.host == 'true'
+        run: mise run host:lint -- -p iasis
 
       - name: Test host software
-        run: mise run host:test
-
-      - name: Build host software
-        run: mise run host:build
+        if: needs.changes.outputs.host == 'true'
+        run: mise run host:test -- -p iasis
 
       - name: Check macOS app formatting
         run: mise run //apps/macos:fmt-check
@@ -238,7 +265,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Use the LLVM-MinGW Rust host
+      - name: Select LLVM-MinGW
         run: rustup set default-host x86_64-pc-windows-gnullvm
 
       - name: Set up mise
@@ -247,9 +274,10 @@ jobs:
           install: false
 
       - name: Install tools
-        run: mise -C apps/windows install --locked rust github:raspberrypi/pico-sdk-tools dotnet
+        run: mise -C apps/windows install --locked rust dotnet
 
-      - name: Setup MSYS2
+      - name: Set up MSYS2
+        if: needs.changes.outputs.host == 'true'
         uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
         with:
           msystem: CLANG64
@@ -258,22 +286,21 @@ jobs:
           path-type: inherit
 
       - name: Install MSYS2 packages
+        if: needs.changes.outputs.host == 'true'
         run: mise run bootstrap
 
-      - name: Setup Rust cache
+      - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Lint host software
+        if: needs.changes.outputs.host == 'true'
         shell: msys2 {0}
-        run: mise run host:lint
+        run: mise run host:lint -- -p iasis
 
       - name: Test host software
+        if: needs.changes.outputs.host == 'true'
         shell: msys2 {0}
-        run: mise run host:test
-
-      - name: Build host software
-        shell: msys2 {0}
-        run: mise run host:build
+        run: mise run host:test -- -p iasis
 
       - name: Lint Windows app
         run: mise run //apps/windows:lint
@@ -303,7 +330,7 @@ jobs:
         with:
           install_args: --locked rust github:raspberrypi/pico-sdk-tools
 
-      - name: Setup Rust cache
+      - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Lint firmware
@@ -313,64 +340,23 @@ jobs:
         run: mise run firmware:test
 
       - name: Build IasisOS
+        if: needs.changes.outputs.package != 'true' || needs.changes.outputs.check-firmware != 'true'
         run: mise run firmware:build
+
+  package:
+    name: Package
+    needs: changes
+    if: needs.changes.outputs.package == 'true'
+    uses: ./.github/workflows/package.yaml
+    with:
+      check-apps: ${{ needs.changes.outputs.check-apps == 'true' }}
+      check-firmware: ${{ needs.changes.outputs.check-firmware == 'true' }}
 
   hardware:
     name: Hardware
     needs: changes
     if: needs.changes.outputs.hardware == 'true'
-    runs-on: ubuntu-26.04
-    timeout-minutes: 45
-    container:
-      # -full carries the stock 3D models the STEP exports and fit test need.
-      image: kicad/kicad:10.0.9-full@sha256:75ea7f8653b64b81df7c48a551b75fc5cc7bb5b477ebd3d7a5eff981763c9178
-      # The image's default user, kicad, can't write the runner's workspace.
-      options: --user root
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install dependencies
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends curl
-
-      - name: Set up mise
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-        with:
-          install_args: --locked python uv ruff node npm:pyright
-
-      - name: Lint Python
-        run: mise run python:lint
-
-      - name: Run Python tests
-        run: mise run python:test
-
-      - name: Lint schematics and boards
-        run: mise run //hardware/boards/...:lint
-
-      - name: Test enclosure fit
-        run: mise run //hardware/case:test
-
-      - name: Build fabrication files
-        run: mise run //hardware/boards/...:fab
-
-      - name: Build case
-        run: mise run //hardware/case:build
-
-      # Keep the DRC and ERC reports when a board check fails.
-      - name: Upload build
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: hardware
-          path: build/
-          retention-days: 14
-          if-no-files-found: ignore
+    uses: ./.github/workflows/hardware.yaml
 
   format:
     name: Formatting
@@ -419,10 +405,12 @@ jobs:
     name: Build Success
     needs:
       - changes
+      - host
       - linux
       - macos
       - windows
       - firmware
+      - package
       - hardware
       - site
       - format
@@ -439,7 +427,7 @@ jobs:
             . as $jobs |
             .changes.result == "success" and .format.result == "success" and
             .["workflow-lint"].result == "success" and
-            all(["site", "linux", "macos", "windows", "firmware", "hardware"][];
+            all(["site", "host", "linux", "macos", "windows", "firmware", "package", "hardware"][];
               . as $job |
               $jobs[$job].result ==
                 (if $jobs.changes.outputs[$job] == "true" then "success" else "skipped" end))
