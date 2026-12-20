@@ -5,20 +5,26 @@ MEMORY
   RAM   : ORIGIN = 0x20000000, LENGTH = 512K
 }
 
-/* RP2350 image placement follows Embassy's RP235x example (Apache-2.0).
+/* Based on Embassy's RP235x linker layout (Apache-2.0).
  * https://github.com/embassy-rs/embassy/blob/main/examples/rp235x/memory.x
  */
 SECTIONS
 {
-  .start_block : ALIGN(4)
+  .boot_info : ALIGN(4)
+  {
+    KEEP(*(.boot_info));
+  } > FLASH
+
+  /* The updater verifies the body before writing sector 0 in address order.
+     Keep code in the body and the ROM image definition on the last page. */
+  .start_block ORIGIN(FLASH) + 4096 - 256 :
   {
     __start_block_addr = .;
     KEEP(*(.start_block));
-    KEEP(*(.boot_info));
   } > FLASH
 } INSERT AFTER .vector_table;
 
-_stext = ALIGN(ADDR(.start_block) + SIZEOF(.start_block), ALIGNOF(.text));
+_stext = ORIGIN(FLASH) + 4096;
 
 SECTIONS
 {
@@ -49,5 +55,6 @@ SECTIONS
 
 PROVIDE(start_to_end = __end_block_addr - __start_block_addr);
 PROVIDE(end_to_start = __start_block_addr - __end_block_addr);
-ASSERT(__start_block_addr - ORIGIN(FLASH) < 4096, "RP2350 image definition must be in the first 4 KiB");
+ASSERT(SIZEOF(.start_block) > 0 && SIZEOF(.start_block) <= 256,
+       "RP2350 image definition must fit the last page of the first sector");
 ASSERT(SIZEOF(.note.gnu.build-id) == 36, "expected a GNU SHA-1 build ID");
