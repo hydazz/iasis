@@ -20,7 +20,7 @@ Write one JSON object per line. For a snapshot on Linux:
 printf '{"op":"state"}\n' | nc -U /run/iasis/agent.sock
 ```
 
-Each reply occupies a single line and contains `"ok"`, an object with an `error` string, or a named result such as `{"state":{…}}`. A `watch` request streams the initial state and each change on the same connection. Open another connection to issue further commands.
+Each reply occupies a single line and contains `"ok"`, `"firmware_current"`, an object with an `error` string, or a named result such as `{"state":{…}}`. A `watch` request streams the initial state and each change on the same connection. Open another connection to issue further commands.
 
 | Requests                                                     | Use                                                                           |
 | ------------------------------------------------------------ | ----------------------------------------------------------------------------- |
@@ -48,7 +48,7 @@ Use the [request examples](fixtures/requests.json) and [reply examples](fixtures
 
 Job IDs and recent results survive agent restarts. Reconnect and watch the same IDs. The agent marks an interrupted step `unconfirmed`, explains the interruption in `error` and skips later steps. It never resumes the operation automatically.
 
-Revive, DFU, reboot and standalone setup use physical port selections. A firmware update and device work on the same hub are mutually exclusive.
+Revive, DFU, reboot and standalone setup use physical port selections. A firmware update and device work on the same hub are mutually exclusive. A bundled update returns `"firmware_current"` without rebooting if the hub already runs that image or a newer compatible release. An explicit upload always requests a write.
 
 Use a model identifier from `catalog` to request its signed `releases`. Match each release's `image` to `state.images.images[].id` by SHA-256. Several models can use the same file, and a build number alone can identify several files.
 

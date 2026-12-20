@@ -914,12 +914,11 @@ impl Agent {
                             notice.unwrap_or_else(|| "Waiting for the agent to connect".into()),
                         );
                         if let Some(info) = *hub.outdated.lock().unwrap()
-                            && update::carried().is_some()
+                            && update::bundled().is_some()
                         {
                             view.name = info.name.as_str().to_owned();
                             view.hardware = Some(info.hardware.to_string());
-                            (view.firmware, view.update) =
-                                update::offer(info.firmware, &info.build, true);
+                            (view.firmware, view.update) = update::offer(&info);
                             view.notice = None;
                         }
                         view
@@ -1617,8 +1616,7 @@ impl Agent {
         Ok(ids)
     }
 
-    /// Wait for the hub to re-enumerate before opening a new session.
-    fn update(&self, serial: &str, bytes: Option<u64>, payload: &mut dyn Read) -> Result<()> {
+    fn update(&self, serial: &str, bytes: Option<u64>, payload: &mut dyn Read) -> Result<Reply> {
         // Validate the image before reserving the hub for flashing.
         let image = match bytes {
             Some(bytes) => {
@@ -1642,6 +1640,21 @@ impl Agent {
             .as_ref()
             .and_then(|hub| hub.link.lock().unwrap().clone())
             .filter(|link| link.alive());
+        // A live session owns the USB claim. Otherwise check the hub directly,
+        // unless it is already in the boot ROM.
+        let running = match &link {
+            Some(link) => Some(link.hub().clone()),
+            None => crate::hubs(self.inventory.devices(), Some(serial))
+                .pop()
+                .map(|device| Hub::open(&device))
+                .transpose()?,
+        };
+        if bytes.is_none()
+            && let Some(hub) = &running
+            && update::offer(hub.info()).1.is_none()
+        {
+            return Ok(Reply::FirmwareCurrent);
+        }
         {
             let mut updating = self.updating.lock().unwrap();
             begin_update(
@@ -1653,20 +1666,13 @@ impl Agent {
         }
         self.changes.changed();
         let result = (|| {
-            // A live session already owns the USB claim. A hub in the boot ROM needs no reboot
-            // command.
-            let asked = match &link {
-                Some(link) => Some(link.hub().enter_bootloader()),
-                None => crate::hubs(self.inventory.devices(), Some(serial))
-                    .pop()
-                    .map(|device| Hub::open(&device).and_then(|hub| hub.enter_bootloader())),
-            };
-            if let Some(asked) = asked {
-                asked.context("restarting the hub in its bootloader")?;
+            if let Some(hub) = running {
+                hub.enter_bootloader()
+                    .context("restarting the hub in its bootloader")?;
             }
             update::write(serial, &image, &self.inventory)?;
             log::info!("Hub {serial:016x}: IasisOS written and checked");
-            Ok(())
+            Ok(Reply::Ok)
         })();
         self.updating.lock().unwrap().remove(&serial);
         self.changes.changed();
@@ -1754,9 +1760,12 @@ impl Agent {
                 link.hub().rename(&name)?;
                 link.wait_for_setting(|settings| settings.name.as_str() == name)
             }),
-            Request::Update { hub, bytes } => self
-                .update(&hub, bytes, payload)
-                .inspect_err(|error| log::error!("Hub {hub}: IasisOS update failed: {error:#}")),
+            Request::Update { hub, bytes } => {
+                return self.update(&hub, bytes, payload).unwrap_or_else(|error| {
+                    log::error!("Hub {hub}: IasisOS update failed: {error:#}");
+                    Reply::Error(format!("{error:#}"))
+                });
+            }
             Request::Download { model, build } => self
                 .store()
                 .and_then(|store| store.download(&model, build.as_deref())),

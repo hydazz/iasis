@@ -9,7 +9,7 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use iasis_api::FirmwareUpdate;
-use iasis_protocol::Build;
+use iasis_protocol::{Build, Info};
 use nusb::DeviceInfo;
 use picoboot::{Picoboot, RebootType, UF2_RP2350_ARM_S_FAMILY_ID};
 use picoboot_nusb::UsbDevice;
@@ -26,24 +26,15 @@ fn word(bytes: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(bytes[at..at + 4].try_into().expect("four bytes"))
 }
 
-pub fn bundled() -> Option<&'static [u8]> {
-    const IMAGE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/IasisOS.uf2"));
-    (!IMAGE.is_empty()).then_some(IMAGE)
+const BUNDLED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/IasisOS.uf2"));
+
+pub(crate) fn bundled() -> Option<&'static [u8]> {
+    carried().map(|_| BUNDLED)
 }
 
-pub fn carried() -> Option<Build> {
-    static CARRIED: std::sync::OnceLock<Option<Build>> = std::sync::OnceLock::new();
-    *CARRIED.get_or_init(|| Image::parse(bundled()?).ok()?.build())
-}
-
-/// The bundled IasisOS comes from the same release as the agent.
-fn release() -> [u16; 3] {
-    [
-        env!("CARGO_PKG_VERSION_MAJOR"),
-        env!("CARGO_PKG_VERSION_MINOR"),
-        env!("CARGO_PKG_VERSION_PATCH"),
-    ]
-    .map(|part| part.parse().expect("a numeric release"))
+fn carried() -> Option<([u16; 3], Build)> {
+    static CARRIED: std::sync::OnceLock<Option<([u16; 3], Build)>> = std::sync::OnceLock::new();
+    *CARRIED.get_or_init(|| Image::parse(BUNDLED).ok()?.compatible_release())
 }
 
 fn release_text([major, minor, patch]: [u16; 3]) -> String {
@@ -54,28 +45,17 @@ pub fn describe(firmware: [u16; 3], build: &Build) -> String {
     format!("{}+{build}", release_text(firmware))
 }
 
-/// Installed version and optional install offer for the desktop clients.
-pub fn offer(
-    firmware: [u16; 3],
-    build: &Build,
-    required: bool,
-) -> (String, Option<FirmwareUpdate>) {
-    compare(
-        firmware,
-        build,
-        carried().map(|carried| (release(), carried)),
-        required,
-    )
+/// Display and installation use the same decision for a running hub.
+pub(crate) fn offer(info: &Info) -> (String, Option<FirmwareUpdate>) {
+    compare(info, carried())
 }
 
 // A protocol mismatch can require a downgrade. Same-release rebuilds need a build ID
 // so the installed and offered versions are distinguishable.
-fn compare(
-    firmware: [u16; 3],
-    build: &Build,
-    bundled: Option<([u16; 3], Build)>,
-    required: bool,
-) -> (String, Option<FirmwareUpdate>) {
+fn compare(info: &Info, bundled: Option<([u16; 3], Build)>) -> (String, Option<FirmwareUpdate>) {
+    let firmware = info.firmware;
+    let build = &info.build;
+    let required = info.protocol != iasis_protocol::VERSION;
     let Some((release, carried)) = bundled else {
         return (describe(firmware, build), None);
     };
@@ -97,8 +77,8 @@ fn compare(
 }
 
 pub fn versions() -> String {
-    let firmware = carried().map_or("missing or unreadable".into(), |build| {
-        describe(release(), &build)
+    let firmware = carried().map_or("missing or incompatible".into(), |(release, build)| {
+        describe(release, &build)
     });
     format!(
         "Iasis {}, bundled IasisOS {firmware}",
@@ -190,14 +170,14 @@ impl Image {
         }
         let image = Self { runs };
         ensure!(
-            image.program_name() == Some(c"IasisOS"),
+            image.program_string(0x0203_1c86) == Some(c"IasisOS"),
             "This file isn't an IasisOS firmware image."
         );
         Ok(image)
     }
 
     // Keep the ROM's image definition erased until the rest of IasisOS is in place.
-    // program_name requires a full first sector at FLASH.start.
+    // The binary-info header requires a full first sector at FLASH.start.
     fn writes(&self) -> impl Iterator<Item = (u32, &[u8])> {
         let (boot, body) = self.runs[0].1.split_at(SECTOR as usize);
         let rest = self.runs[1..]
@@ -217,7 +197,7 @@ impl Image {
         bytes.get((address - start) as usize..)
     }
 
-    fn program_name(&self) -> Option<&CStr> {
+    fn binary_info(&self, kind: u32, id: u32) -> Option<u32> {
         // picotool's binary-info header points to a table of entry addresses.
         let header = self
             .at(FLASH.start)?
@@ -234,15 +214,39 @@ impl Image {
         }
         for pointer in pointers {
             let entry = self.at(u32::from_le_bytes(*pointer))?.get(..12)?;
-            // ID-and-string entry (6), Raspberry Pi tag ("RP"), program name ID.
-            if word(entry, 0) == 0x5052_0006 && word(entry, 4) == 0x0203_1c86 {
-                return CStr::from_bytes_until_nul(self.at(word(entry, 8))?).ok();
+            if word(entry, 0) == kind && word(entry, 4) == id {
+                return Some(word(entry, 8));
             }
         }
         None
     }
 
-    pub fn build(&self) -> Option<Build> {
+    fn program_string(&self, id: u32) -> Option<&CStr> {
+        // ID-and-string entry (6), Raspberry Pi tag ("RP").
+        let address = self.binary_info(0x5052_0006, id)?;
+        CStr::from_bytes_until_nul(self.at(address)?).ok()
+    }
+
+    // Only the automatic update needs a matching protocol. A user-supplied
+    // file can still recover a hub or install an older release.
+    fn compatible_release(&self) -> Option<([u16; 3], Build)> {
+        // ID-and-integer entry (5), Iasis tag ("IA"), USB protocol ID 1.
+        if self.binary_info(0x4149_0005, 1)? != u32::from(iasis_protocol::VERSION) {
+            return None;
+        }
+        let mut parts = self.program_string(0x11a9_bc3a)?.to_str().ok()?.split('.');
+        let version = [
+            parts.next()?.parse().ok()?,
+            parts.next()?.parse().ok()?,
+            parts.next()?.parse().ok()?,
+        ];
+        if parts.next().is_some() {
+            return None;
+        }
+        Some((version, self.build()?))
+    }
+
+    fn build(&self) -> Option<Build> {
         const NOTE: &[u8] = b"\x04\0\0\0\x14\0\0\0\x03\0\0\0GNU\0";
         self.runs.iter().find_map(|(_, bytes)| {
             let offset = bytes
@@ -488,36 +492,83 @@ mod tests {
     }
 
     #[test]
-    fn the_build_id_shows_only_where_the_release_cannot_tell_images_apart() {
+    fn a_bundle_must_identify_its_own_release_and_speak_the_host_protocol() {
+        let mut uf2 = application(0);
+        let page = &mut uf2[32..32 + PAGE];
+        for (at, value) in [
+            (24, FLASH.start + 60),
+            (52, FLASH.start + 88),
+            (56, FLASH.start + 100),
+            (88, 0x5052_0006),
+            (92, 0x11a9_bc3a),
+            (96, FLASH.start + 112),
+            (100, 0x4149_0005),
+            (104, 1),
+            (108, u32::from(iasis_protocol::VERSION)),
+        ] {
+            page[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        page[112..120].copy_from_slice(b"1.23.45\0");
+        page[128..144].copy_from_slice(b"\x04\0\0\0\x14\0\0\0\x03\0\0\0GNU\0");
+        page[144..164].fill(0xcb);
+        let release = |uf2: &[u8]| Image::parse(uf2).unwrap().compatible_release();
+        assert_eq!(release(&uf2), Some(([1, 23, 45], Build([0xcb; 20]))));
+        for at in [92, 104, 108, 112, 119, 128] {
+            let mut broken = uf2.clone();
+            broken[32 + at] ^= 0xff;
+            assert_eq!(release(&broken), None, "metadata offset {at}");
+        }
+    }
+
+    #[test]
+    fn only_a_protocol_mismatch_offers_a_downgrade() {
         let (hub, bundle) = (Build([0xaa; 20]), Build([0xbb; 20]));
         let bundled = Some(([0, 2, 0], bundle));
-        let shown = |firmware, build: &Build, required| {
-            let (installed, offer) = compare(firmware, build, bundled, required);
+        let shown = |firmware, build, protocol| {
+            let info = Info {
+                firmware,
+                build,
+                protocol,
+                ..crate::view::tests::info()
+            };
+            let (installed, offer) = compare(&info, bundled);
             (
                 installed,
                 offer.map(|offer| (offer.version, offer.required)),
             )
         };
-        assert_eq!(shown([0, 2, 0], &bundle, false), ("0.2.0".into(), None));
+        let protocol = iasis_protocol::VERSION;
+        assert_eq!(shown([0, 2, 0], bundle, protocol), ("0.2.0".into(), None));
         assert_eq!(
-            shown([0, 1, 0], &hub, false),
+            shown([0, 1, 0], hub, protocol),
             ("0.1.0".into(), Some(("0.2.0".into(), false)))
         );
         assert_eq!(
-            shown([0, 2, 0], &hub, false),
+            shown([0, 2, 0], hub, protocol),
             (
                 "0.2.0+aaaaaaaa".into(),
                 Some(("0.2.0+bbbbbbbb".into(), false))
             )
         );
-        assert_eq!(shown([0, 3, 0], &hub, false), ("0.3.0".into(), None));
+        assert_eq!(shown([0, 3, 0], hub, protocol), ("0.3.0".into(), None));
         assert_eq!(
-            shown([0, 3, 0], &hub, true),
+            shown([0, 3, 0], hub, protocol + 1),
             ("0.3.0".into(), Some(("0.2.0".into(), true)))
         );
+        let info = crate::view::tests::info();
         assert_eq!(
-            compare([0, 2, 0], &hub, None, false),
-            ("0.2.0+aaaaaaaa".into(), None)
+            compare(&info, None),
+            (describe(info.firmware, &info.build), None)
+        );
+    }
+
+    #[test]
+    #[ignore = "requires a release image and its pinned version"]
+    fn packaged_firmware() {
+        let (version, _) = super::carried().expect("missing or incompatible IasisOS image");
+        assert_eq!(
+            super::release_text(version),
+            std::env::var("IASIS_OS_VERSION").unwrap()
         );
     }
 

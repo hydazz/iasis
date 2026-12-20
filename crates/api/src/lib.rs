@@ -146,6 +146,7 @@ impl Request {
 #[serde(rename_all = "snake_case")]
 pub enum Reply {
     Ok,
+    FirmwareCurrent,
     Error(String),
     State(Box<State>),
     Catalog(Vec<CatalogModel>),

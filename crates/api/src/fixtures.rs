@@ -808,6 +808,7 @@ fn macbook_air() -> CatalogModel {
 fn replies() -> Vec<Reply> {
     vec![
         Reply::Ok,
+        Reply::FirmwareCurrent,
         Reply::Error("The hub reconnected. Select the devices again.".into()),
         Reply::Catalog(vec![macbook_air()]),
         Reply::Releases(vec![release()]),

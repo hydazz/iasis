@@ -29,6 +29,7 @@ public static class AgentRequests
                 }
                 return;
             case JobsReply when request is ReviveRequest or AdvanceSetupRequest:
+            case FirmwareCurrentReply when request is UpdateRequest:
             case OkReply:
                 return;
             default:
