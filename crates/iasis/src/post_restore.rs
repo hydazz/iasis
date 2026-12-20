@@ -1,4 +1,4 @@
-//! iPhone and iPad setup over USB.
+//! Advance Setup over USB.
 
 mod activation;
 mod enrollment;

@@ -35,14 +35,14 @@ const sections = [
         url: `${guides.hub}#controls`,
       },
       {
-        title: "Power and Charging",
+        title: "Power",
         body: "Choose a supply for the devices you're charging.",
         url: `${guides.hub}#power`,
       },
     ],
   },
   {
-    name: "Tools and Firmware",
+    name: "Tools & Firmware",
     links: [
       {
         title: "Command Line",

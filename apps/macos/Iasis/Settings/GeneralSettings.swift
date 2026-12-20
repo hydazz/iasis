@@ -37,7 +37,7 @@ struct GeneralSettings: View {
                     Label(problem, systemImage: "exclamationmark.triangle")
                         .textSelection(.enabled)
                 }
-                Toggle("Open Finder for DFU and Recovery", isOn: Binding {
+                Toggle("Open Finder for DFU & Recovery", isOn: Binding {
                     revealsDevices
                 } set: { reveals in
                     FinderReveal.set(reveals)

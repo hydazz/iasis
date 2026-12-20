@@ -16,7 +16,7 @@ export const guides = {
   hub: `${source}/hardware/boards/iasis/README.md`,
   boardFiles: `${siteSettings.repository}/tree/main/hardware/boards/iasis`,
   case: `${source}/hardware/case/README.md`,
-  setup: `${source}/apps/README.md#iphone-and-ipad-setup`,
+  setup: `${source}/apps/README.md#iphone--ipad-setup`,
   mac: `${source}/apps/macos/README.md#install`,
   windows: `${source}/crates/iasis/README.md#windows`,
   linux: `${source}/crates/iasis/README.md#linux`,

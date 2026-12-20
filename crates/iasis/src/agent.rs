@@ -799,7 +799,7 @@ fn setup_target(link: &Link, target: &Target, models: &Models) -> Result<u64> {
             snapshot.target(target.port),
             models,
         ),
-        "Setup needs an idle iPhone or iPad running iOS or iPadOS on port {}",
+        "Advance Setup needs an idle, booted iPhone or iPad on port {}",
         target.port.number()
     );
     Ok(ecid)

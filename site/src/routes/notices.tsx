@@ -18,12 +18,12 @@ export const Route = createFileRoute("/notices")({
 const licences = [
   { label: "Iasis", detail: "Apache License 2.0", href: guides.license },
   {
-    label: "Models and Pictures",
+    label: "Models & Pictures",
     detail: "Component sources and licences",
     href: "/licenses/hub-model.txt",
   },
   {
-    label: "Geist and Geist Mono",
+    label: "Geist & Geist Mono",
     detail: "SIL Open Font License 1.1",
     href: "/licenses/geist.txt",
   },

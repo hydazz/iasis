@@ -143,7 +143,7 @@ extension AgentState.StepKind {
         case .restore: "Restoring"
         case .revive: "Reviving"
         case .checkSetup: "Checking Setup"
-        case .setRegion: "Setting Language and Region"
+        case .setRegion: "Setting Language & Region"
         case .activate: "Activating"
         case .requestEnrollment: "Requesting Enrollment"
         }

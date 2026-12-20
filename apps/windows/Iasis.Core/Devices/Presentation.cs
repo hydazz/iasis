@@ -127,8 +127,8 @@ public static class UsbLinks
     }
 }
 
-/// Apple's usbmuxd on Windows comes with Apple Devices, which restores and revives of running
-/// iPhones and iPads need.
+/// Restoring or reviving a running iPhone or iPad on Windows needs Apple's usbmuxd, which comes
+/// with Apple Devices.
 public sealed record AppleDevicesNotice(string Title, string Message, string Action, bool Installed, bool Warning)
 {
     public const string PrerequisiteId = "apple-devices";

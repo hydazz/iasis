@@ -353,7 +353,7 @@ impl JobRecord {
 #[serde(deny_unknown_fields)]
 pub struct RestoreSettings {
     pub shutdown_macs: bool,
-    /// Advance iPhone and iPad setup with `setup` after each erase.
+    /// Run Advance Setup with `setup` after each erase.
     pub advance_setup: bool,
     /// Also used by Advance Setup.
     pub setup: SetupOptions,

@@ -95,7 +95,7 @@ function Software() {
         aria-labelledby="cli-title"
         aside={
           <Terminal
-            title="Restore and Shut Down"
+            title="Restore & Shut Down"
             command="iasis restore 3,5 --latest --shutdown-macs on"
             prompt
             output={

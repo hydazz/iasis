@@ -14,7 +14,7 @@ struct RestoreSettings: View {
                     SetupPickers(setup: settings.setup) { model.perform([.restoreSettings(RestoreOptions(setup: $0))]) }
                     Toggle("Request Enrollment", isOn: change(settings.setup.enroll) { RestoreOptions(setup: .init(enroll: $0)) })
                 } header: {
-                    Text("iPhone and iPad Setup")
+                    Text("iPhone & iPad Setup")
                 } footer: {
                     Text("These settings apply to restores started from the app, the CLI or the hub.")
                 }
