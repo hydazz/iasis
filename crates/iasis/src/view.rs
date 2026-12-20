@@ -827,7 +827,7 @@ pub(crate) mod tests {
     fn windows_driver_provisioning_keeps_ports_visible_without_admitting_a_restore() {
         use crate::dfu::tests::{apple, snapshot, status};
         use crate::identity::AppleMode;
-        use crate::images::Network;
+        use crate::images::tests::Shelf;
         let mut usb = snapshot();
         let mut status = status();
         let occupied = status.ports[0];
@@ -845,7 +845,7 @@ pub(crate) mod tests {
         let store = Store::open(
             dir.path().join("cache"),
             dir.path(),
-            Network::new().unwrap(),
+            Shelf::offline(),
             Default::default(),
         )
         .unwrap();
