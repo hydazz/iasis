@@ -2212,7 +2212,7 @@ mod tests {
 
     #[test]
     fn a_target_keeps_its_identity_while_its_attachment_lasts() {
-        use crate::images::{Network, Store};
+        use crate::images::{Store, tests::Shelf};
         use iasis_api::PortView;
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("cache")).unwrap();
@@ -2220,7 +2220,7 @@ mod tests {
         let store = Store::open(
             dir.path().join("cache"),
             dir.path(),
-            Network::new().unwrap(),
+            Shelf::offline(),
             Arc::default(),
         )
         .unwrap();
