@@ -1,8 +1,8 @@
 [project]
 name = "iasis"
 version = "0.1.0"
-requires-python = ">=3.14,<3.15"
-dependencies = ["build123d>=0.13.0"]
+requires-python = ">=3.15,<3.16"
+dependencies = ["build123d>=0.15.0"]
 
 [project.scripts]
 iasis-case-build = "iasis_case.build:main"
@@ -12,6 +12,14 @@ iasis-case-check = "iasis_case.check:main"
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.uv]
+# Linux arm64 only builds host tools, and build123d's py-lib3mf there trails new Python releases
+environments = [
+  "sys_platform == 'darwin'",
+  "sys_platform == 'win32'",
+  "sys_platform == 'linux' and platform_machine == 'x86_64'",
+]
+
 [tool.hatch.build.targets.wheel]
 packages = ["hardware/case/src/iasis_case"]
 
@@ -19,4 +27,3 @@ packages = ["hardware/case/src/iasis_case"]
 include = ["hardware/case/src", "hardware/renders", "hardware/tools", "site/scripts"]
 venvPath = "."
 venv = ".venv"
-pythonVersion = "3.14"

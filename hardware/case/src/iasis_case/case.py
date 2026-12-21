@@ -448,7 +448,7 @@ def base(lay: Layout) -> Part:
     """The plate inside the shell, carrying the board on standoffs."""
     z0 = lay.z_bottom
     floor_top = lay.split
-    plate = Face(lay.cavity.outer_wire().offset_2d(-BASE_GAP))
+    plate = Face(Wire(lay.cavity.outer_wire().offset_2d(-BASE_GAP)))
     body = extrude(Pos(0, 0, z0) * plate, amount=FLOOR)
     body = chamfer(body.edges().group_by(Axis.Z)[0], BASE_CHAMFER)
     body = chamfer(body.edges().group_by(Axis.Z)[-1], 0.35)
@@ -622,7 +622,7 @@ def led_bracket(lay: Layout) -> Part:
 
     # Trim the end cups to the corner radii throughout the bracket's lateral travel.
     rail = Pos(0, wall, lay.seat) * rail
-    inside = Face(lay.cavity.outer_wire().offset_2d(-BRACKET_GAP))
+    inside = Face(Wire(lay.cavity.outer_wire().offset_2d(-BRACKET_GAP)))
     clearance = extrude(inside, amount=lay.top_inside, dir=Z_UP)
     for dx in (-TAB_GAP, TAB_GAP):
         rail &= Pos(dx) * clearance
