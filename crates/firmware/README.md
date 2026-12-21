@@ -45,7 +45,9 @@ RESET restarts the USB hub and cuts CM5 power. The CM5 service port cannot power
 
 ## Power Allocation
 
-For supply requirements, limits and recovery after a trip, see [hub power](../../hardware/boards/iasis/README.md#power). IasisOS enables the ports at startup. A port reserves power when a target attaches. Manually disabling the port removes Rp and discharges VBUS.
+For supply requirements, limits and recovery after a trip, see [hub power](../../hardware/boards/iasis/README.md#power). IasisOS enables the ports at startup. A port reserves power when a target attaches.
+
+On an ordinary disconnect the port keeps default Rp on both CC pins while VBUS discharges. A dual-role device can see the source again before the converter is ready. The port still waits for vSafe0V, debounces Rd and checks it again before applying power. Disabling the port, recovering from a fault or interrupting cable discovery removes Rp and VCONN.
 
 After a confirmed Mac erase with **Shut Down**, the hub waits for the Mac to open CC. It discharges VBUS and monitors the same CC line with Rp. A full second of open CC with VBUS low and fault inputs clear returns the port to normal attachment detection. This lets the Mac reset its USB-C controller without reconnecting power. An explicit port power command overrides the hold. Restarting the hub clears it.
 

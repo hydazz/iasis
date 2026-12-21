@@ -1953,7 +1953,7 @@ impl Port<'_> {
         Ok(())
     }
 
-    /// Remove Rp and discharge VBUS. Keep the original fault and CC pin for recovery.
+    /// Discharge VBUS. Keep the original fault and CC pin for recovery.
     async fn finish(
         &self,
         outcome: Result<End, PortError>,
@@ -1975,6 +1975,20 @@ impl Port<'_> {
             && (self.stopping().is_some()
                 || (self.powered.get() && !self.shared.grant.get().admitted()));
         let before = self.shared.snapshot();
+        // An ordinary detach returns to Unattached.SRC. During cable discovery the
+        // other pin may still be sourcing VCONN, so keep the full release path there.
+        let detached = match outcome {
+            Ok(End::CcOpen(When::Starting)) => true,
+            Ok(End::CcOpen(When::Attached)) => {
+                matches!(before.state, PortState::Ready | PortState::Contract)
+            }
+            _ => false,
+        };
+        let keep_rp = detached
+            && !wanted
+            && self.shared.reconnect.get() == Reconnect::Idle
+            && !shutting_down(&before)
+            && self.pins().is_ok();
         let snapshot = |contract: Contract| FaultContract {
             millivolts: contract.millivolts,
             operating_ma: contract.operating_ma,
@@ -2062,7 +2076,7 @@ impl Port<'_> {
                 request::complete(status, status.command_id, result);
             }
         });
-        let released = self.release().await;
+        let released = self.release(keep_rp).await;
         if let Err(error) = released {
             let level = if wanted {
                 LogLevel::Info
@@ -2094,7 +2108,7 @@ impl Port<'_> {
         Ok(())
     }
 
-    async fn release(&self) -> Result<(), PortError> {
+    async fn release(&self, keep_rp: bool) -> Result<(), PortError> {
         let mut io = self.io.lock().await;
         io.controls.target(self.index, Supply::Off);
         let powered = self.powered.replace(false);
@@ -2117,7 +2131,11 @@ impl Port<'_> {
         }
         let mut result = match io.port(self.index).await {
             Ok(bus) => {
-                let released = phy::release(bus).await;
+                let released = if keep_rp {
+                    phy::detach(bus).await
+                } else {
+                    phy::release(bus).await
+                };
                 if self.stage_on.get() {
                     let off = stage::off(bus).await;
                     self.stage_on.set(off.is_err());
@@ -2130,6 +2148,12 @@ impl Port<'_> {
         };
         if powered {
             result = result.and(io.discharge(self.index, true).await);
+            if keep_rp
+                && result.is_err()
+                && let Ok(bus) = io.port(self.index).await
+            {
+                let _ = phy::release(bus).await;
+            }
             drop(io);
             let quiet = self
                 .vbus_within(Duration::from_secs(1), power::safe_zero)
@@ -2143,6 +2167,14 @@ impl Port<'_> {
             }
         } else {
             drop(io);
+        }
+        if keep_rp {
+            if result.is_ok() {
+                return Ok(());
+            }
+            if let Ok(bus) = self.io.lock().await.port(self.index).await {
+                let _ = phy::release(bus).await;
+            }
         }
         // tErrorRecovery with Rp removed.
         Timer::after_millis(30).await;
