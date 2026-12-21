@@ -12,7 +12,7 @@ test = false
 bench = false
 
 [dependencies]
-crc = "3"
+crc = "3.4.0"
 embedded-graphics = "0.8"
 embedded-storage = "0.3"
 heapless = "0.9"
