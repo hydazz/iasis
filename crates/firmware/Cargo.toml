@@ -15,7 +15,7 @@ bench = false
 crc = "3.4.0"
 embedded-graphics = "0.8"
 embedded-storage = "0.3.2"
-heapless = "0.9"
+heapless = "0.9.4"
 iasis-pd = { path = "../pd" }
 iasis-protocol.workspace = true
 postcard = { version = "1.1", default-features = false, features = ["use-crc"] }
