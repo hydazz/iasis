@@ -23,7 +23,7 @@ export const Route = createFileRoute("/software")({
   head: () =>
     seo({
       title: "Software",
-      description: "A menu bar app for macOS, a CLI for macOS, Windows and Linux, and a local API.",
+      description: "Apps and a CLI for macOS, Windows and Linux, and a local API.",
       pathname: "/software",
     }),
   component: Software,
@@ -33,13 +33,13 @@ const installs = [
   {
     name: "macOS",
     href: guides.mac,
-    software: "Menu bar app and CLI for Apple silicon, macOS 26 or later",
+    software: "App, CLI and agent for Apple silicon, macOS 26 or later",
   },
-  { name: "Windows", href: guides.windows, software: "CLI, x64 MSI" },
+  { name: "Windows", href: guides.windows, software: "App, CLI and service, x64 MSI" },
   {
     name: "Linux",
     href: guides.linux,
-    software: "CLI, Debian 13 or Ubuntu 26.04, amd64 or arm64",
+    software: "App, CLI and service, Debian 13 or Ubuntu 26.04, amd64 or arm64",
   },
 ];
 
@@ -66,7 +66,7 @@ function ApiSection() {
       <Terminal
         ref={request}
         title="Set Brightness to 25%"
-        command={`{"op":"brightness","hub":"80000000a515000f","percent":25}`}
+        command={`{"op":"brightness","hub":"80000000A515000F","percent":25}`}
         output={`"ok"`}
         outputLabel="Reply"
       />
@@ -86,8 +86,7 @@ function Software() {
         }
       >
         <Lead>
-          Select devices in the Mac app to restore or revive them. Click a port to see how far it's
-          got. Use the command line on Windows or Linux.
+          Select devices in the app to restore or revive them. Click a port to see how far it's got.
         </Lead>
         <GuideLink href={guides.operating}>Operating Guide</GuideLink>
       </PageHero>
@@ -99,7 +98,7 @@ function Software() {
             command="iasis restore 3,5 --latest --shutdown-macs on"
             prompt
             output={
-              "Iasis 3  Job 12  Restore complete\nIasis 5  Job 13  Restore complete\n2 succeeded"
+              "Job 12  Iasis port 3  Restore complete\nJob 13  Iasis port 5  Restore complete\nRestore: 2 complete"
             }
             className="max-w-none"
           />
