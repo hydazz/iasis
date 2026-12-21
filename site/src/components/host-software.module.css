@@ -41,16 +41,32 @@
 .lamps i:nth-child(3) {
   background: light-dark(#78b28a, #70a984);
 }
+.titles {
+  min-width: 0;
+  line-height: 1.15;
+}
 .appTitle {
   font-size: 0.85rem;
   font-weight: 580;
   letter-spacing: -0.02em;
 }
-.bar > svg {
-  width: 15px;
-  height: 15px;
+.titles span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted-foreground);
+  font-size: 0.66rem;
+}
+.tools {
+  display: flex;
+  gap: 12px;
   margin-left: auto;
   color: var(--muted-foreground);
+}
+.tools svg {
+  width: 15px;
+  height: 15px;
 }
 .split {
   display: grid;
@@ -64,14 +80,14 @@
 .hub {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 3px;
+  gap: 8px;
   padding: 9px 5px 8px;
   border-bottom: 1px solid var(--border);
   color: var(--muted-foreground);
   font-size: 0.72rem;
 }
 .hub strong {
+  margin-right: auto;
   font-weight: 580;
 }
 .hub span {
@@ -83,6 +99,10 @@
 .hub svg {
   width: 12px;
   height: 12px;
+}
+.usb3,
+.marks [data-usb3] {
+  color: var(--mock-accent);
 }
 .deviceList {
   margin-top: 5px;
@@ -97,7 +117,7 @@
   min-height: 29px;
   width: 100%;
   display: grid;
-  grid-template-columns: auto auto 1fr auto;
+  grid-template-columns: 1.1em auto 1fr auto;
   gap: 6px;
   text-align: left;
   white-space: normal;
@@ -124,45 +144,32 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.note {
-  display: block;
-  color: var(--muted-foreground);
-  font-size: 0.7rem;
-}
-.device[data-active] .note {
-  color: #ffffffb0;
-}
 .port {
-  display: grid;
-  place-items: center;
-  min-width: 1.35em;
-  height: 1.35em;
-  border-radius: 50%;
-  color: light-dark(#155e40, #b4edc9);
-  background: light-dark(#d1ebdc, #345444);
-  font-size: 0.67rem;
-  font-weight: 650;
+  color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
+  text-align: center;
 }
-.port[data-light="purple"] {
-  color: light-dark(#6a3d9a, #dcc3f6);
-  background: light-dark(#ebdff8, #4b3963);
+.device[data-active] .port,
+.device[data-active] .marks {
+  color: #ffffffc0;
 }
-.port[data-light="white"] {
-  color: light-dark(#55555a, #d6d6da);
-  background: light-dark(#e5e5e8, #4a4a4e);
+.marks {
+  display: grid;
+  grid-template-columns: repeat(3, 13px);
+  gap: 5px;
+  place-items: center;
+  color: var(--muted-foreground);
 }
-.port:not([data-light="green"]) {
-  animation: pulse 1.4s ease-in-out infinite alternate;
+.marks svg {
+  width: 11px;
+  height: 11px;
 }
-.device[data-active] .port {
-  color: #fff;
-  background: #ffffff30;
+.marks > .done {
+  width: 13px;
+  height: 13px;
 }
-@keyframes pulse {
-  to {
-    opacity: 0.45;
-  }
+.device[data-active] .marks [data-usb3] {
+  color: white;
 }
 .device > .deviceIcon {
   width: 13px;
@@ -171,8 +178,7 @@
 .deviceIcon {
   opacity: 0.7;
 }
-.ring,
-.ringPlace {
+.ring {
   width: 11px;
   height: 11px;
   border-radius: 50%;
@@ -184,7 +190,8 @@
   background-image: conic-gradient(currentColor 28%, var(--track) 0);
   animation: spin 0.9s linear infinite;
 }
-.device[data-active] .ring {
+.device[data-active] .ring,
+.device[data-active] .done {
   color: white;
 }
 @keyframes spin {
@@ -246,12 +253,28 @@
   margin-top: 1px;
   color: var(--muted-foreground);
 }
+.done,
 .operation > .done {
   color: var(--green);
+}
+.operation > .ring {
+  margin: 1px;
 }
 .operation strong,
 .operation span {
   display: block;
+}
+.operation .estimate {
+  display: inline;
+  white-space: nowrap;
+}
+.operation .labeled {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+}
+.labeled span {
+  font-weight: 400;
 }
 .operation [data-slot="progress"] {
   margin-block: 6px;
@@ -293,12 +316,17 @@
   .listPane {
     padding: 0 3px;
   }
-  .hub span,
+  .titles span,
+  .tools svg:not(:last-child),
+  .marks > :not(:last-child),
   .device > .deviceIcon {
     display: none;
   }
+  .marks {
+    grid-template-columns: 13px;
+  }
   .device {
-    grid-template-columns: auto 1fr auto;
+    grid-template-columns: 1.1em 1fr auto;
     gap: 4px;
     font-size: 0.71rem;
   }
@@ -310,7 +338,6 @@
   .operation [data-slot="progress-indicator"] {
     transition: none;
   }
-  .port,
   .ring {
     animation: none;
   }
