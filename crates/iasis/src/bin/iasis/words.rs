@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, Utc};
 use iasis_api::{
-    DeviceMode, EraseVerdict, HubView, JobKind, OperationStep, OperationSummary, PortPower,
+    DeviceMode, EraseVerdict, HubView, JobKind, OperationStep, OperationSummary, Pool, PortPower,
     PortStatus, PortView, PowerAgreement, Shortage, StepKind, StepState, Supply, SystemVersion,
     UsbLink,
 };
@@ -205,18 +205,9 @@ pub fn power(power: PortPower) -> String {
     )
 }
 
-/// Power rounded to whole watts, for summaries.
-pub fn whole_watts(milliwatts: u32) -> u32 {
-    (milliwatts + 500) / 1000
-}
-
-/// Allocated power to a tenth of a watt, such as `28.4W`.
-pub fn allocated(milliwatts: u32) -> String {
-    let tenths = (milliwatts + 50) / 100;
-    match tenths % 10 {
-        0 => format!("{}W", tenths / 10),
-        tenth => format!("{}.{tenth}W", tenths / 10),
-    }
+pub fn allocation(pool: Pool) -> String {
+    let watts = |mw: u32| (mw + 500) / 1000;
+    format!("{}/{}W", watts(pool.allocated_mw), watts(pool.budget_mw))
 }
 
 /// Thousandths as a short decimal: 3250 is `3.25`, 5000 is `5`.
@@ -295,15 +286,11 @@ pub fn source(hub: &HubView) -> String {
     }
 }
 
-/// The hub's power, such as `External power (69W allocated of 70.4W)`.
+/// The hub's power, such as `External power (46/86W)`.
 pub fn supply(hub: &HubView) -> String {
     let mut text = source(hub);
     if let Some(pool) = hub.pool {
-        text.push_str(&format!(
-            " ({} allocated of {})",
-            allocated(pool.allocated_mw),
-            allocated(pool.budget_mw)
-        ));
+        text.push_str(&format!(" ({})", allocation(pool)));
     }
     text
 }

@@ -129,9 +129,6 @@ pub fn show(state: &State, hub: &HubView, port: &PortView, screen: &Screen) -> S
     if let Some(w) = port.limit_w {
         details.add("Limit", format!("{w}W"));
     }
-    if port.allocated_mw > 0 {
-        details.add("Allocated", words::allocated(port.allocated_mw));
-    }
     let summary = status::status(state, port, screen);
     if !matches!(port.status, PortStatus::Finished { .. })
         && port.intervention().is_none()

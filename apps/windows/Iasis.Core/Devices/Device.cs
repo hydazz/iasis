@@ -365,8 +365,6 @@ public static class PowerReadings
         return port.LimitW is { } limit ? $"{agreement}\nLimit {limit} W" : agreement;
     }
 
-    public static string Allocated(uint mw) => $"{mw / 1000m:0.#} W";
-
     public static int WholeWatts(uint milliwatts) => (int)((milliwatts + 500) / 1000);
 
     private static string Scaled(long value, long divisor) =>

@@ -26,8 +26,6 @@ public sealed partial class PortRow(Device device) : INotifyPropertyChanged
 
     public string Agreement => Device.Port.Agreement();
 
-    public string Allocated => PowerReadings.Allocated(Device.Port.AllocatedMw);
-
     /// The name reads secondary until the agent identifies a device.
     public Style? NameStyle => Device.Port.Device is null ? Theme.Style("Secondary") : null;
 
@@ -90,8 +88,6 @@ public sealed partial class HubGroup(string serial) : ObservableCollection<PortR
 
     public string PoolText { get; private set; } = "";
 
-    public string PoolSummary { get; private set; } = "";
-
     public Visibility PoolVisibility => PoolText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
     public string Notice { get; private set; } = "";
@@ -117,8 +113,6 @@ public sealed partial class HubGroup(string serial) : ObservableCollection<PortR
         upstream = hub.Hub.Upstream();
         UpstreamDetail = hub.Hub.UpstreamDetail() ?? "";
         PoolText = hub.Hub.PoolText() ?? "";
-        PoolSummary = hub.Hub.Pool is { } pool
-            ? $"{PowerReadings.Allocated(pool.AllocatedMw)} allocated of {PowerReadings.Allocated(pool.BudgetMw)}" : "";
         Notice = hub.Hub.Message() ?? "";
         var update = hub.Hub.Update;
         UpdateVisibility = update is not null && !updating ? Visibility.Visible : Visibility.Collapsed;

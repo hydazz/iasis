@@ -43,7 +43,7 @@ Some cables keep the light white after you unplug the device. Check `iasis port 
 
 <img src="../../../crates/firmware/screen.svg" alt="Annotated hub screen" width="560">
 
-Tap to select a port and read its current step, instruction or result. When there is no job, a charging port shows the agreed voltage, current and power. With **All** selected, the time estimate covers active installations.
+Tap to select a port and read its current step, instruction or result. When there is no job, a charging port shows the agreed voltage, current and power. With **All** selected, the screen shows the cost of active agreements, including estimated conversion losses, against the charging budget. During installation it shows the time remaining instead.
 
 The screen turns off after 2 minutes idle, unless an operation is running. A press, a new port label, a fault, or the host or power supply connecting or disconnecting wakes it. The press that wakes it does nothing else. The lights keep showing each port's state.
 

@@ -106,7 +106,7 @@ nonisolated struct AgentState: Codable, Equatable {
         /// The host sees Apple Debug USB on this port, possibly beside a direct link.
         var debugUsb: Bool
         var power: PortPower?
-        /// Reserved power, in milliwatts.
+        /// Cost of the agreement against the charging budget.
         var allocatedMw: Int
         var switchable: Bool
         var reconnect: Bool

@@ -2,8 +2,7 @@
 
 use iasis_api::{
     self as api, AppleMode, AppleUsb, DeviceKind, DeviceMode, Diagnostics, HubView, JobKind,
-    OperationRun, Pool, PortPower, PortUsb, PortView, PowerAgreement, StepState, Supply, Usb,
-    UsbDevice, UsbLink,
+    OperationRun, Pool, PortPower, PortUsb, PortView, StepState, Supply, Usb, UsbDevice, UsbLink,
 };
 use iasis_protocol::{
     DebugActions, Info, Link, Observed, PORT_COUNT, Port, PortAction, PortState, PortStatus, Status,
@@ -56,7 +55,7 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
         shortage: shortage(status),
         pool: (status.supply == iasis_protocol::Supply::Brick).then(|| Pool {
             budget_mw: status.charging_budget_mw,
-            allocated_mw: status.allocated_mw(),
+            allocated_mw: status.agreement_mw(),
         }),
         host: status.host.is_some(),
         restores: status.restore_session().is_some(),
@@ -64,6 +63,7 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
         ports: Port::ALL
             .map(|port| {
                 let state = &status.ports[port.index()];
+                let power = state.power();
                 PortView {
                     number: port,
                     generation: state.generation,
@@ -90,7 +90,7 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
                     },
                     link_mbps: None,
                     debug_usb: false,
-                    power: port_power(state),
+                    power,
                     switchable: false,
                     reconnect: false,
                     priority_w: match state.charging {
@@ -101,7 +101,7 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
                         api::Charging::Limit(w) => Some(w),
                         _ => None,
                     },
-                    allocated_mw: state.allocated_mw,
+                    allocated_mw: power.map_or(0, PortPower::cost_mw),
                     fault: state
                         .error
                         .map(|error| error.text().to_owned())
@@ -720,25 +720,6 @@ fn usb_device(device: &topology::UsbDevice) -> UsbDevice {
     }
 }
 
-/// PD contracts on host power can specify 0 mA while still allowing Apple signalling.
-fn port_power(port: &PortStatus) -> Option<PortPower> {
-    if !port.occupied() || port.supply != iasis_protocol::Supply::Brick {
-        return None;
-    }
-    if port.contract_mv > 0 {
-        return Some(PortPower {
-            agreement: PowerAgreement::Pd,
-            millivolts: port.contract_mv,
-            milliamps: port.contract_ma,
-        });
-    }
-    (port.type_c_ma > 0).then_some(PortPower {
-        agreement: PowerAgreement::TypeC,
-        millivolts: 5000,
-        milliamps: port.type_c_ma,
-    })
-}
-
 /// Invert the NCU18XH103 resistance curve from Murata's [NTC model library].
 ///
 /// [NTC model library]: https://www.murata.com/en-us/tool/data/librarydata/library-ltspice
@@ -911,7 +892,36 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_pool_counts_agreements_rather_than_reservations() {
+        use iasis_protocol::Supply::Brick;
+        let mut status = Status {
+            supply: Brick,
+            charging_budget_mw: 86_457,
+            ..Status::default()
+        };
+        status.ports[0] = PortStatus {
+            state: PortState::Contract,
+            supply: Brick,
+            contract_mv: 15_000,
+            contract_ma: 3000,
+            allocated_mw: 61_440,
+            ..PortStatus::default()
+        };
+        status.ports[1] = PortStatus {
+            state: PortState::Starting,
+            supply: Brick,
+            allocated_mw: 4720,
+            ..PortStatus::default()
+        };
+        let hub = hub(1, &info(), &status);
+        assert_eq!(hub.ports[0].allocated_mw, 46_440);
+        assert_eq!(hub.ports[1].allocated_mw, 0);
+        assert_eq!(hub.pool.unwrap().allocated_mw, 46_440);
+    }
+
+    #[test]
     fn power_distinguishes_a_usb_allowance_from_a_pd_contract() {
+        use iasis_api::PowerAgreement;
         let mut port = PortStatus {
             state: PortState::Ready,
             supply: iasis_protocol::Supply::Brick,
@@ -919,10 +929,10 @@ pub(crate) mod tests {
         };
         // The port is charging, but VBUS hasn't started.
         port.allocated_mw = 4720;
-        assert_eq!(port_power(&port), None);
+        assert_eq!(port.power(), None);
         port.type_c_ma = 3_000;
         assert_eq!(
-            port_power(&port),
+            port.power(),
             Some(PortPower {
                 agreement: PowerAgreement::TypeC,
                 millivolts: 5_000,
@@ -931,12 +941,12 @@ pub(crate) mod tests {
         );
         port.supply = iasis_protocol::Supply::HostPresence;
         port.contract_mv = 5_000;
-        assert_eq!(port_power(&port), None);
+        assert_eq!(port.power(), None);
         port.supply = iasis_protocol::Supply::Brick;
         port.contract_mv = 20_000;
         port.contract_ma = 780;
         assert_eq!(
-            port_power(&port),
+            port.power(),
             Some(PortPower {
                 agreement: PowerAgreement::Pd,
                 millivolts: 20_000,
@@ -944,7 +954,7 @@ pub(crate) mod tests {
             })
         );
         port.state = PortState::Unattached;
-        assert_eq!(port_power(&port), None);
+        assert_eq!(port.power(), None);
     }
 
     #[test]

@@ -44,7 +44,7 @@ A slashed bolt means the port is off. Select it and choose **Turn On Port** in *
 
 **Reconnect Power** briefly removes power from one connected device and starts the connection again. This can interrupt USB or wake a Mac. Wait for active jobs to finish.
 
-Choose the hub's wattage to see each port's agreement and allocation. The agreement shows the voltage and current available to the device. The allocation includes the hub's conversion losses and can cover a larger offer. Neither measures consumption. The [CLI](../crates/iasis/README.md#port-power) can temporarily prioritise or limit an offer.
+The hub shows how much of its charging budget goes to active agreements, including estimated conversion losses. Choose the wattage to see the voltage, current and power available to each device. Iasis doesn't measure consumption. The [CLI](../crates/iasis/README.md#port-power) can temporarily prioritise or limit an offer.
 
 ## Images
 

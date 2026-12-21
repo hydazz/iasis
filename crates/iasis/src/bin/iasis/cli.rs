@@ -223,7 +223,7 @@ pub enum PortCommand {
         #[command(flatten)]
         act: Act,
     },
-    /// Disconnect and restore power while keeping the port's allocation
+    /// Disconnect and restore power while keeping the port's reservation
     Reconnect(Act),
     /// Set a charging preference (5-60 W) for up to 10 minutes
     #[command(group(clap::ArgGroup::new("charging").required(true).args(["priority", "limit", "auto"])))]

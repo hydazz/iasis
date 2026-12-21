@@ -385,7 +385,7 @@ pub struct HubHeader {
     pub widget: gtk::Box,
     pub install: gtk::Button,
     pool: gtk::Label,
-    rows: Vec<(gtk::Label, gtk::Label)>,
+    rows: Vec<gtk::Label>,
 }
 
 impl HubHeader {
@@ -466,7 +466,7 @@ impl HubHeader {
         let pool = gtk::Label::new(None);
         let mut rows = Vec::new();
         if hub.pool.is_some() {
-            let label = caption(PLUG_ICON, "Show power allocation by port");
+            let label = caption(PLUG_ICON, "Show power agreements by port");
             label.append(&pool);
             let grid = gtk::Grid::builder()
                 .column_spacing(18)
@@ -478,25 +478,24 @@ impl HubHeader {
                 .build();
             let cell = |column, row, text: Option<&str>| {
                 let label = gtk::Label::new(text);
-                label.set_xalign(if column == 2 { 1.0 } else { 0.0 });
+                label.set_xalign(0.0);
                 label.add_css_class(if row == 0 { "dimmed" } else { "numeric" });
                 grid.attach(&label, column, row, 1, 1);
                 label
             };
             cell(0, 0, Some("Port"));
             cell(1, 0, Some("Agreement"));
-            cell(2, 0, Some("Allocated"));
             for port in &hub.ports {
                 let row = i32::from(port.number.number());
                 cell(0, row, Some(&row.to_string()));
-                rows.push((cell(1, row, None), cell(2, row, None)));
+                rows.push(cell(1, row, None));
             }
             let button = gtk::MenuButton::builder()
                 .child(&label)
                 .css_classes(["flat"])
                 .popover(&gtk::Popover::builder().child(&grid).build())
                 .build();
-            button.update_property(&[gtk::accessible::Property::Label("Power allocation")]);
+            button.update_property(&[gtk::accessible::Property::Label("Power agreements")]);
             header.append(&button);
         }
         Self {
@@ -514,7 +513,7 @@ impl HubHeader {
             model::whole_watts(pool.allocated_mw),
             model::whole_watts(pool.budget_mw)
         ));
-        for (port, (reading, allocated)) in hub.ports.iter().zip(&self.rows) {
+        for (port, reading) in hub.ports.iter().zip(&self.rows) {
             let mut agreement = if port.enabled {
                 port.power
                     .as_ref()
@@ -529,7 +528,6 @@ impl HubHeader {
                 agreement.push_str(&format!("\nLimit {w} W"));
             }
             reading.set_label(&agreement);
-            allocated.set_label(&model::allocated_power(port.allocated_mw));
         }
     }
 }

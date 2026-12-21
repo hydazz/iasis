@@ -319,10 +319,6 @@ private func scaled(_ value: Int, by divisor: Int) -> String {
         .formatted(.number.grouping(.never).precision(.fractionLength(0 ... 6)))
 }
 
-func allocatedPower(_ milliwatts: Int) -> String {
-    (Decimal(milliwatts) / 1000).formatted(.number.precision(.fractionLength(0 ... 1)).rounded(rule: .toNearestOrAwayFromZero)) + " W"
-}
-
 func wholeWatts(_ milliwatts: Int) -> Int {
     (milliwatts + 500) / 1000
 }

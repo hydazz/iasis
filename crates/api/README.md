@@ -100,7 +100,7 @@ A restore estimate is an optional UTC timestamp, also in a `working` status as `
 
 Use `power` with `hub`, `port` and `on` for a physical port, including an empty one. Check `switchable` before offering this action. For a connected device with `reconnect` set, send `reconnect` with the same `hubs` selections as `reboot`. This cycles the connection and waits for valid VBUS. It can complete before USB enumeration.
 
-The hub's `pool` gives the available and allocated budgets in milliwatts. A port's `allocated_mw` includes conversion losses. Its `power` gives the Type-C allowance or negotiated agreement. Neither is a current measurement.
+The hub's `pool.budget_mw` is the available charging budget. `pool.allocated_mw` sums each port's `allocated_mw`, the cost of its active `power` agreement including estimated conversion losses. This uses the PD operating current or Type-C allowance. It excludes pending offers, priorities and host-powered ports. The [raw diagnostics](../protocol/README.md#read-status) report reservations separately. Neither figure measures consumption.
 
 Send `charge` to change a port's [temporary charging preference](../iasis/README.md#port-power). For `charging`, use `{"priority":30}`, `{"limit":10}` or `"automatic"`. A port reports the active preference as `priority_w` or `limit_w`. Acknowledgement confirms the setting. Read the agreement separately.
 
