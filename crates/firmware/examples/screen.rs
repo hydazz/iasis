@@ -13,10 +13,7 @@ use embedded_graphics::{
     prelude::*,
 };
 use iasis_firmware::{button::Button, display};
-use iasis_pd::{
-    Cable, Contract, fixed_offers,
-    power::{DemandState, Grant, PortDemand, allocate, charging_budget_mw},
-};
+use iasis_pd::power::charging_budget_mw;
 use iasis_protocol::{DebugActions, HostSession, Link, Port, PortState, Status, Supply};
 
 const WIDTH: u32 = 128;
@@ -61,7 +58,6 @@ fn main() -> io::Result<()> {
 
 fn status() -> Status {
     let budget = charging_budget_mw(CHARGER_MV, CHARGER_50MA, false);
-    let reserved = settle(budget);
     let mut status = Status {
         supply: Supply::Brick,
         bus_mv: Some(20_040),
@@ -83,38 +79,10 @@ fn status() -> Status {
         port.debug_actions = DebugActions::Listed(READY);
         port.contract_mv = millivolts;
         port.contract_ma = milliamps;
-        port.allocated_mw = reserved[i];
         port.vbus_mv = Some(millivolts + OVER[i]);
         port.link = Some(LINKS[i]);
     }
     status
-}
-
-fn settle(budget: u32) -> [u32; 5] {
-    let mut ports = CONTRACTS.map(|(millivolts, milliamps)| {
-        let contract = Contract {
-            millivolts,
-            operating_ma: milliamps,
-            limit_ma: milliamps,
-        };
-        PortDemand {
-            attached: true,
-            active: Some(contract),
-            demand: DemandState::Satisfied(contract),
-            ..Default::default()
-        }
-    });
-    // Each round can shrink what the last one advertised.
-    for _ in 0..8 {
-        let grants = allocate(budget, CHARGER_MV, ports);
-        for (port, grant) in ports.iter_mut().zip(grants) {
-            let Grant::Brick { mw, .. } = grant else {
-                panic!("a port lost power");
-            };
-            port.advertised_mw = fixed_offers(mw, CHARGER_MV, false, Cable::Standard).cost_mw();
-        }
-    }
-    ports.map(|port| port.allocated_mw(true))
 }
 
 fn draw(status: &Status, selected: Option<Port>) -> Frame {

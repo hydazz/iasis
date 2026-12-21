@@ -245,9 +245,9 @@ private struct HubHeader: View {
                         Label("\(wholeWatts(pool.allocatedMw)) / \(wholeWatts(pool.budgetMw)) W", systemImage: "powerplug.portrait")
                     }
                     .buttonStyle(.plain)
-                    .help("Show power allocation by port")
+                    .help("Show power agreements by port")
                     .popover(isPresented: $showsPower) {
-                        PowerBreakdown(hub: group.hub, pool: pool)
+                        PowerBreakdown(ports: group.hub.ports)
                     }
                 }
             }
@@ -260,32 +260,25 @@ private struct HubHeader: View {
 }
 
 private struct PowerBreakdown: View {
-    let hub: AgentState.Hub
-    let pool: AgentState.Pool
+    let ports: [AgentState.Port]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("\(allocatedPower(pool.allocatedMw)) allocated of \(allocatedPower(pool.budgetMw))")
-                .font(.headline)
-            Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 8) {
+        Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 8) {
+            GridRow {
+                Text("Port")
+                Text("Agreement")
+            }
+            .foregroundStyle(.secondary)
+            ForEach(ports) { port in
                 GridRow {
-                    Text("Port")
-                    Text("Agreement")
-                    Text("Allocated")
-                }
-                .foregroundStyle(.secondary)
-                ForEach(hub.ports) { port in
-                    GridRow {
-                        Text(port.number.formatted())
-                        VStack(alignment: .leading) {
-                            Text(port.enabled ? port.power?.reading ?? "—" : "Off")
-                            if let watts = port.priorityW {
-                                Text("Priority \(watts) W").foregroundStyle(.secondary)
-                            } else if let watts = port.limitW {
-                                Text("Limit \(watts) W").foregroundStyle(.secondary)
-                            }
+                    Text(port.number.formatted())
+                    VStack(alignment: .leading) {
+                        Text(port.enabled ? port.power?.reading ?? "—" : "Off")
+                        if let watts = port.priorityW {
+                            Text("Priority \(watts) W").foregroundStyle(.secondary)
+                        } else if let watts = port.limitW {
+                            Text("Limit \(watts) W").foregroundStyle(.secondary)
                         }
-                        Text(allocatedPower(port.allocatedMw)).gridColumnAlignment(.trailing)
                     }
                 }
             }

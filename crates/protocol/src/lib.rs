@@ -263,7 +263,7 @@ pub struct PortStatus {
     pub operation: Option<OperationStatus>,
     pub pd_source_pdos: [u32; 4],
     pub pd_request: Option<u32>,
-    /// Brick capacity committed to this port, including the stage and output path loss.
+    /// Reservation for the allocator, including outstanding offers and funded starts.
     pub allocated_mw: u32,
     /// Temporary preference for new charging offers.
     pub charging: Charging,
@@ -403,7 +403,50 @@ pub struct Light {
 
 pub const IDENTIFY_MS: u32 = 3000;
 
+/// The power agreement with the attached device. Iasis doesn't measure what the device draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PortPower {
+    pub agreement: PowerAgreement,
+    pub millivolts: u16,
+    pub milliamps: u16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PowerAgreement {
+    /// A negotiated USB Power Delivery contract.
+    Pd,
+    /// The current the port advertises at 5 V to a device without a contract.
+    TypeC,
+}
+
+impl PortPower {
+    /// Cost at the agreed operating current. The allocator can reserve a higher limit.
+    pub fn cost_mw(self) -> u32 {
+        iasis_pd::port_cost_mw(self.millivolts, self.milliamps)
+    }
+}
+
 impl PortStatus {
+    /// Only the external supply funds charging. Host-powered PD can still carry Apple commands.
+    pub fn power(&self) -> Option<PortPower> {
+        if self.supply != Supply::Brick || !self.occupied() {
+            return None;
+        }
+        if self.contract_mv > 0 {
+            return Some(PortPower {
+                agreement: PowerAgreement::Pd,
+                millivolts: self.contract_mv,
+                milliamps: self.contract_ma,
+            });
+        }
+        (self.type_c_ma > 0).then_some(PortPower {
+            agreement: PowerAgreement::TypeC,
+            millivolts: 5000,
+            milliamps: self.type_c_ma,
+        })
+    }
+
     pub fn next_command_id(&self) -> u32 {
         self.command_id.wrapping_add(1).max(1)
     }
@@ -1040,7 +1083,15 @@ impl Status {
         self
     }
 
-    pub fn allocated_mw(&self) -> u32 {
+    pub fn agreement_mw(&self) -> u32 {
+        self.ports
+            .iter()
+            .filter_map(PortStatus::power)
+            .map(PortPower::cost_mw)
+            .sum()
+    }
+
+    pub fn reserved_mw(&self) -> u32 {
         self.ports.iter().map(|port| port.allocated_mw).sum()
     }
 

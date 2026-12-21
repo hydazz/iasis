@@ -44,9 +44,9 @@ pub fn hub(out: &mut String, view: &HubView, diagnostics: &Diagnostics) -> fmt::
     )?;
     writeln!(
         out,
-        "  supply: {}, {} of {}W allocated, input {} ({}V requested), input fault: {}",
+        "  supply: {}, {} of {}W reserved, input {} ({}V requested), input fault: {}",
         status.supply,
-        Milli(status.allocated_mw()),
+        Milli(status.reserved_mw()),
         Milli(status.charging_budget_mw),
         volts(status.bus_mv),
         Milli(status.brick_requested_mv.into()),
@@ -144,7 +144,7 @@ fn port(out: &mut String, state: &PortStatus, row: &PortView) -> fmt::Result {
     };
     writeln!(
         out,
-        "    supply: {}, {contract_now}, VBUS {}, {}W allocated",
+        "    supply: {}, {contract_now}, VBUS {}, {}W reserved",
         state.supply,
         volts(state.vbus_mv),
         Milli(state.allocated_mw)

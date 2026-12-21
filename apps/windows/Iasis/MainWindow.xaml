@@ -225,23 +225,20 @@
                                                               Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                                                 </Grid>
                                                 <Button Visibility="{x:Bind PoolVisibility, Mode=OneWay}" Padding="4,0"
-                                                        Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="Show power allocation by port">
+                                                        Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="Show power agreements by port">
                                                     <Button.Flyout>
                                                         <Flyout>
                                                             <StackPanel Spacing="8">
-                                                                <TextBlock Text="{x:Bind PoolSummary, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                                                <Grid ColumnDefinitions="44,210,80">
+                                                                <Grid ColumnDefinitions="44,210">
                                                                     <TextBlock Text="Port" Style="{StaticResource CaptionSecondary}" />
                                                                     <TextBlock Grid.Column="1" Text="Agreement" Style="{StaticResource CaptionSecondary}" />
-                                                                    <TextBlock Grid.Column="2" Text="Allocated" HorizontalAlignment="Right" Style="{StaticResource CaptionSecondary}" />
                                                                 </Grid>
                                                                 <ItemsControl ItemsSource="{x:Bind}">
                                                                     <ItemsControl.ItemTemplate>
                                                                         <DataTemplate x:DataType="local:PortRow">
-                                                                            <Grid ColumnDefinitions="44,210,80" Padding="0,4">
+                                                                            <Grid ColumnDefinitions="44,210" Padding="0,4">
                                                                                 <TextBlock Text="{x:Bind Number, Mode=OneWay}" />
                                                                                 <TextBlock Grid.Column="1" Text="{x:Bind Agreement, Mode=OneWay}" TextWrapping="Wrap" />
-                                                                                <TextBlock Grid.Column="2" Text="{x:Bind Allocated, Mode=OneWay}" HorizontalAlignment="Right" />
                                                                             </Grid>
                                                                         </DataTemplate>
                                                                     </ItemsControl.ItemTemplate>

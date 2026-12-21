@@ -63,6 +63,8 @@ Options given to `restore` or `advance-setup` apply to that operation.
 
 ### Port Power
 
+The hub total in `iasis status` includes the estimated conversion cost of each active PD agreement or USB-C allowance. `iasis port show` gives the power available to the device. `iasis diagnostics` shows how much the allocator reserves, which can include larger offers.
+
 On external power, give a port first claim on spare capacity. This example prioritises port 2, shows its agreement and returns it to automatic allocation.
 
 ```sh
@@ -80,7 +82,7 @@ iasis port charge 1 --limit 10
 iasis port reconnect 1
 ```
 
-`reconnect` cycles power and holds the port's allocation for the next start while the supply allows. Success means power returned. USB may still be absent.
+`reconnect` cycles power and holds the port's reservation for the next start while the supply allows. Success means power returned. USB may still be absent.
 
 Priority and limit take 5-60 W and replace each other. You can set either on an empty enabled port without reserving power. The setting clears after 10 minutes, 3 seconds after unplugging a device, or when you turn off the port or restart the hub.
 

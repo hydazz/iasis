@@ -12,14 +12,21 @@ use crate::cable::Cable;
 
 const RAILS_MV: [u16; 4] = [5000, 9000, 15_000, 20_000];
 
-/// Loss between the bus and the connector as a series resistance. The bench measured about
-/// I² × 0.16 Ω through the stage and output path on every rail.
+/// Model the stage and output path loss as a series resistance.
 const PATH_MOHM: u64 = 160;
 
 /// Converter setpoint for a nominal rail. 5 V is set 100 mV high for the drop to the
 /// connector.
 pub const fn setpoint_mv(mv: u16) -> u16 {
     if mv == 5000 { 5100 } else { mv }
+}
+
+/// Bus power budgeted for a nominal output voltage and current.
+pub fn port_cost_mw(millivolts: u16, milliamps: u16) -> u32 {
+    let ma = u64::from(milliamps);
+    let output_uw = u64::from(setpoint_mv(millivolts)) * ma;
+    let loss_uw = PATH_MOHM * ma * ma / 1000;
+    (output_uw + loss_uw).div_ceil(1000) as u32
 }
 
 /// Write an operating current without rounding or trailing zeros.
@@ -78,10 +85,7 @@ impl Contract {
     /// Bus power the contract can draw: the converter's setpoint at the current limit plus
     /// the stage and output path loss.
     pub fn cost_mw(self) -> u32 {
-        let ma = u64::from(self.limit_ma);
-        let output_uw = u64::from(setpoint_mv(self.millivolts)) * ma;
-        let loss_uw = PATH_MOHM * ma * ma / 1000;
-        (output_uw + loss_uw).div_ceil(1000) as u32
+        port_cost_mw(self.millivolts, self.limit_ma)
     }
 
     pub fn permitted(self, budget_mw: u32, input_mv: u16) -> bool {

@@ -15,7 +15,7 @@ use embedded_graphics::{
 use heapless::{String, Vec};
 use iasis_protocol::{
     AppleMode, CommandResult, Gesture, JobKind, Link, OperationPhase, Port, PortState, PortStatus,
-    Status, StepKind, Supply, Usb,
+    PowerAgreement, Status, StepKind, Supply, Usb,
 };
 
 use crate::{
@@ -419,7 +419,7 @@ fn operation_line(port: &PortStatus, job: iasis_protocol::OperationStatus) -> &'
     }
 }
 
-/// Current operation or power delivered by the external supply.
+/// Current operation or charging agreement.
 fn port_line(status: &Status, port: &PortStatus) -> String<32> {
     let mut line = String::new();
     if let Some(job) = port
@@ -438,13 +438,11 @@ fn port_line(status: &Status, port: &PortStatus) -> String<32> {
         }
     } else if port.state == PortState::WaitingPower && status.supply != Supply::Brick {
         line.push_str("Connect external power").unwrap();
-    } else if port.supply == Supply::Brick {
-        let (prefix, mv, ma) = if port.contract_mv > 0 {
-            ("", port.contract_mv, port.contract_ma)
-        } else if port.type_c_ma > 0 {
-            ("USB-C ", 5000, port.type_c_ma)
-        } else {
-            return line;
+    } else if let Some(power) = port.power() {
+        let (mv, ma) = (power.millivolts, power.milliamps);
+        let prefix = match power.agreement {
+            PowerAgreement::Pd => "",
+            PowerAgreement::TypeC => "USB-C ",
         };
         write!(line, "{prefix}{}V ", mv / 1000).unwrap();
         iasis_pd::write_current(&mut line, ma).unwrap();
@@ -481,7 +479,7 @@ fn overview(status: &Status, restoring: bool) -> String<32> {
         write!(
             line,
             "{}/{}W",
-            watts(status.allocated_mw()),
+            watts(status.agreement_mw()),
             watts(status.charging_budget_mw)
         )
         .unwrap();
@@ -742,12 +740,6 @@ mod tests {
                 0x0606, 0x0106, 0x0105, 0, 0, 0, 0, 0, 0, 0, 0, 0,
             ]),
             supply: Supply::Brick,
-            allocated_mw: iasis_pd::Contract {
-                millivolts: mv,
-                operating_ma: ma,
-                limit_ma: ma,
-            }
-            .cost_mw(),
             contract_mv: mv,
             contract_ma: ma,
             orientation: Some(Orientation::Cc2),
@@ -907,7 +899,7 @@ mod tests {
     }
 
     #[test]
-    fn a_selected_port_shows_the_power_its_supply_delivers() {
+    fn a_selected_port_shows_the_power_agreement() {
         let usb = |type_c_ma| PortStatus {
             state: PortState::Ready,
             type_c_ma,

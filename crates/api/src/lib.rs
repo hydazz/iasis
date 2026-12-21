@@ -4,7 +4,9 @@
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
-pub use iasis_protocol::{AppleMode, Charging, Hue, JobKind, Light, Port, Status, StepKind};
+pub use iasis_protocol::{
+    AppleMode, Charging, Hue, JobKind, Light, Port, PortPower, PowerAgreement, Status, StepKind,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -515,6 +517,7 @@ pub enum Shortage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pool {
     pub budget_mw: u32,
+    /// Bus cost of the active agreements, before rounding to whole watts.
     pub allocated_mw: u32,
 }
 
@@ -558,6 +561,7 @@ pub struct PortView {
     pub priority_w: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limit_w: Option<u8>,
+    /// Bus cost of `power`, or 0 without an agreement.
     pub allocated_mw: u32,
     /// Fault text shared with the hub screen.
     pub fault: Option<String>,
@@ -763,23 +767,6 @@ pub enum UsbLink {
     Usb,
     Usb2,
     Usb3,
-}
-
-/// The power agreement with the attached device. Iasis doesn't measure what the device draws.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PortPower {
-    pub agreement: PowerAgreement,
-    pub millivolts: u16,
-    pub milliamps: u16,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PowerAgreement {
-    /// A negotiated USB Power Delivery contract.
-    Pd,
-    /// The current the port advertises at 5 V to a device without a contract.
-    TypeC,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

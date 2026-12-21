@@ -74,19 +74,12 @@ pub fn list(state: &State, screen: &Screen) -> String {
         } else {
             words::source(hub)
         };
-        let allocation = hub.pool.map(|pool| {
-            format!(
-                "{}/{}W",
-                words::whole_watts(pool.allocated_mw),
-                words::whole_watts(pool.budget_mw)
-            )
-        });
         grid.row([
             hub.title.clone(),
             hub.serial.clone(),
             hub.firmware.clone(),
             power,
-            allocation.unwrap_or_default(),
+            hub.pool.map(words::allocation).unwrap_or_default(),
         ]);
         // A notice can include a command or URL that must survive a narrow terminal.
         let lines = status::notices(state, hub);

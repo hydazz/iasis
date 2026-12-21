@@ -17,7 +17,7 @@
       "shortage": null,
       "pool": {
         "budget_mw": 90000,
-        "allocated_mw": 84810
+        "allocated_mw": 82890
       },
       "host": true,
       "restores": true,
@@ -195,7 +195,7 @@
           "switchable": true,
           "reconnect": true,
           "priority_w": 30,
-          "allocated_mw": 30360,
+          "allocated_mw": 28440,
           "fault": null,
           "dfu": false,
           "advance_setup": null,
