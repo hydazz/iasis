@@ -29,7 +29,7 @@ import { guides } from "@/content";
 const specs: { icon: LucideIcon; value: string; label: string }[] = [
   { icon: UsbCPort, value: "5 × USB-C", label: "Device ports" },
   { icon: ArrowLeftRight, value: "10 Gbps", label: "Shared host link" },
-  { icon: PlugZap, value: "USB PD", label: "Up to 60 W per port" },
+  { icon: PlugZap, value: "USB PD", label: "Up to 80 W per port" },
   { icon: SlidersHorizontal, value: "Per-Port Control", label: "Power, DFU and reboot" },
 ];
 
@@ -55,8 +55,8 @@ export function Specs() {
 }
 
 const times = [
-  { model: "MacBook Air (M5)", link: "USB 3", one: "4 min", five: "7.5 min" },
-  { model: "MacBook Air (M1)", link: "USB 2", one: "13 min", five: "48 min" },
+  { model: "MacBook Air (M5)", link: "USB 3", one: "4–5 min", five: "7.5 min" },
+  { model: "MacBook Air (M1)", link: "USB 2", one: "13–15 min", five: "48–58 min" },
 ];
 
 function RestoreTimes() {
@@ -178,7 +178,7 @@ export function CableSections() {
                 Linux
               </Badge>
               <PopoverContent className="w-auto max-w-64 text-xs">
-                Shares with Macs recognised by the Linux USB network driver
+                Macs need support in the Linux USB network driver
               </PopoverContent>
             </Popover>
           </li>

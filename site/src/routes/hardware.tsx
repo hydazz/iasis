@@ -32,7 +32,7 @@ export const Route = createFileRoute("/hardware")({
 const limits = [
   { connection: "Input", power: "Up to 100 W" },
   { connection: "Device voltages", power: "5, 9, 15 or 20 V, depending on the supply" },
-  { connection: "Single port", power: "Up to 3 A (60 W at 20 V)" },
+  { connection: "Single port", power: "Up to 3 A, or 4 A (80 W) through a 5 A cable" },
   {
     connection: "Across all ports",
     power: "Available supply power after board and cable losses",
@@ -44,15 +44,15 @@ function PortsSection() {
   const [status, setStatus] = useState("");
   const run = () => {
     setOn(!on);
-    setStatus(on ? "Port 3: off" : "Port 3: on");
+    setStatus(on ? "Iasis port 3: off" : "Iasis port 3: on");
   };
   return (
     <FramedSection aria-labelledby="ports-title" className="grid md:grid-cols-2">
       <div className="site-cell flex flex-col gap-5 md:pb-8">
         <h2 id="ports-title">Programmable Ports</h2>
         <Lead>
-          Power-cycle a stuck peripheral or check the voltage it negotiated, from the command line
-          or the local API. There's a USB fan on port 3. Give it a break.
+          Power-cycle a stuck peripheral or check the voltage it negotiated, from the app, command
+          line or local API. There's a USB fan on port 3. Give it a break.
         </Lead>
         <GuideLink href={guides.cli}>Command Line</GuideLink>
       </div>
@@ -126,7 +126,7 @@ function Hardware() {
       <SplitSection aria-labelledby="controls-title" aside={<HubScreen />}>
         <h2 id="controls-title">Controls</h2>
         <Lead>
-          Tap the button to select a port and see its charging limits or restore progress. Hold to
+          Tap the button to select a port and see its power agreement or restore progress. Hold to
           open Actions.
         </Lead>
         <GuideLink href={`${guides.hub}#controls`}>Controls</GuideLink>
