@@ -13,7 +13,7 @@ bench = false
 
 [dependencies]
 crc = "3.4.0"
-embedded-graphics = "0.8"
+embedded-graphics = "0.8.2"
 embedded-storage = "0.3.2"
 heapless = "0.9"
 iasis-pd = { path = "../pd" }
