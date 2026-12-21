@@ -3,7 +3,7 @@ import screen from "@/assets/screen-port.svg";
 // Callout targets in screen pixels (128 × 64), from the frame that `mise run firmware:screen`
 // draws with port 1 selected.
 const port = { x: 2.5, y: 18.5 };
-const charging = { x: 33.5, y: 58 };
+const charging = { x: 26.5, y: 58 };
 
 const leader = "pointer-events-none absolute left-[calc(var(--bezel)/-2)] border-muted-foreground";
 const label = "ml-[calc(var(--bezel)/2)] text-sm text-muted-foreground";
