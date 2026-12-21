@@ -14,7 +14,7 @@ bench = false
 [dependencies]
 crc = "3"
 embedded-graphics = "0.8"
-embedded-storage = "0.3"
+embedded-storage = "0.3.2"
 heapless = "0.9"
 iasis-pd = { path = "../pd" }
 iasis-protocol.workspace = true
