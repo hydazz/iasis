@@ -169,7 +169,7 @@ pub async fn write(bus: &mut Bus, register: u8, value: u8) -> Result<(), PortErr
     bus.write(ADDRESS, &[register, value]).await
 }
 
-/// Remove Rp and stop PD on the selected branch.
+/// Stop PD and remove both Rp and VCONN, including after cancelled cable discovery.
 pub async fn release(bus: &mut Bus) -> Result<(), PortError> {
     write(bus, CONTROL0, TX_FLUSH | Rp::DEFAULT.control).await?;
     write(bus, CONTROL2, 0).await?;
@@ -182,7 +182,7 @@ pub struct Phy<'a> {
     channel: usize,
     toggling: Cell<bool>,
     toggle: Cell<Option<Orientation>>,
-    cc_open: Cell<bool>,
+    cc_open_since: Cell<Option<Instant>>,
     rp: Cell<Rp>,
     hard_reset: Cell<bool>,
     hard_sent: Cell<bool>,
@@ -219,7 +219,7 @@ impl<'a> Phy<'a> {
             channel,
             toggling: Cell::new(false),
             toggle: Cell::new(None),
-            cc_open: Cell::new(false),
+            cc_open_since: Cell::new(None),
             rp: Cell::new(Rp::DEFAULT),
             hard_reset: Cell::new(false),
             hard_sent: Cell::new(false),
@@ -256,7 +256,7 @@ impl<'a> Phy<'a> {
     fn forget(&self) {
         self.toggling.set(false);
         self.toggle.set(None);
-        self.cc_open.set(false);
+        self.cc_open_since.set(None);
         self.rp.set(Rp::DEFAULT);
         self.hard_reset.set(false);
         self.hard_sent.set(false);
@@ -409,7 +409,11 @@ impl<'a> Phy<'a> {
     }
 
     pub fn cc_open(&self) -> bool {
-        self.cc_open.get()
+        self.cc_open_since.get().is_some()
+    }
+
+    pub fn cc_open_since(&self) -> Option<Instant> {
+        self.cc_open_since.get()
     }
 
     pub fn retries(&self) -> u16 {
@@ -511,7 +515,9 @@ impl<'a> Phy<'a> {
             completed = true;
         }
         let open = comparator & 0x20 != 0;
-        if self.cc_open.replace(open) != open {
+        if self.cc_open() != open {
+            // Timestamp the edge before draining the FIFO or waking the port.
+            self.cc_open_since.set(open.then(Instant::now));
             *cc = Some(open);
             line = true;
         }
