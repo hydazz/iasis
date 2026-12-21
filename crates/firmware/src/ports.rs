@@ -8,7 +8,7 @@ use core::{
     future::pending,
 };
 
-use embassy_futures::select::{Either, Either4, select, select3, select4};
+use embassy_futures::select::{Either4, select, select3, select4};
 use embassy_rp::{clocks::RoscRng, gpio::Input, mode::Async};
 use embassy_sync::{blocking_mutex::raw::NoopRawMutex, signal::Signal};
 use embassy_time::{Duration, Instant, Timer, with_deadline};
@@ -1442,10 +1442,23 @@ impl Port<'_> {
                 return Err(PortError::Voltage);
             }
         }
-        let marker = match select(self.phy.run(int), self.phy.identify_cable(orientation)).await {
-            Either::First(error) => return Err(error),
-            Either::Second(marker) => marker?,
-        };
+        // Run disconnect supervision independently of controller I/O and cable discovery.
+        self.send_action.reset();
+        match select4(
+            self.run_pd(orientation),
+            self.supervise(),
+            self.phy.run(int),
+            self.send_actions(),
+        )
+        .await
+        {
+            Either4::First(result) | Either4::Second(result) => result,
+            Either4::Third(error) | Either4::Fourth(error) => Err(error),
+        }
+    }
+
+    async fn run_pd(&self, orientation: Orientation) -> Result<End, PortError> {
+        let marker = self.phy.identify_cable(orientation).await?;
         if let Marker::Answered(cable) = marker {
             self.cable.set(cable);
         }
@@ -1464,7 +1477,7 @@ impl Port<'_> {
             self.publish();
             let deadline = Instant::now() + CABLE_GRANT;
             while self.shared.grant.get() == before && Instant::now() < deadline {
-                self.attend(int, Some(deadline)).await?;
+                select(self.shared.reoffer.wait(), Timer::at(deadline)).await;
             }
         }
         self.advertise(self.current_offers());
@@ -1479,6 +1492,7 @@ impl Port<'_> {
             status.fault_sample = None;
         });
 
+        self.shared.wake.signal(());
         self.quiet.set(Instant::now());
         let policy = Policy {
             port: self,
@@ -1496,39 +1510,25 @@ impl Port<'_> {
             repeating: false,
         };
         let mut source = Source::<_, Clock, _>::new(driver, policy, false);
-        self.send_action.reset();
-        match select4(
-            source.run(),
-            self.supervise(),
-            self.phy.run(int),
-            self.send_actions(),
-        )
-        .await
-        {
-            Either4::First(stopped) => {
-                match stopped {
-                    Ok(_) => log!(Info, port self.index, "PD engine finished"),
-                    // The engine returns this if one of `Policy`'s power changes fails,
-                    // which sets `fault`, or if it runs out of Hard Resets.
-                    Err(usbpd::source::policy_engine::Error::PortPartnerUnresponsive) => {
-                        let why = match self.fault.get() {
-                            Some(_) => "power change failed",
-                            None => "Hard Reset limit reached",
-                        };
-                        log!(Info, port self.index, "PD engine stopped: {why}");
-                    }
-                    Err(usbpd::source::policy_engine::Error::ReconnectionRequired) => {
-                        log!(Info, port self.index, "PD engine stopped: error recovery");
-                    }
-                    Err(usbpd::source::policy_engine::Error::Protocol(error)) => {
-                        log!(Info, port self.index, "PD engine stopped: {error}");
-                    }
-                }
-                Err(self.fault.take().unwrap_or(PortError::PdTimeout))
+        match source.run().await {
+            Ok(_) => log!(Info, port self.index, "PD engine finished"),
+            // The engine returns this if one of `Policy`'s power changes fails,
+            // which sets `fault`, or if it runs out of Hard Resets.
+            Err(usbpd::source::policy_engine::Error::PortPartnerUnresponsive) => {
+                let why = match self.fault.get() {
+                    Some(_) => "power change failed",
+                    None => "Hard Reset limit reached",
+                };
+                log!(Info, port self.index, "PD engine stopped: {why}");
             }
-            Either4::Second(result) => result,
-            Either4::Third(error) | Either4::Fourth(error) => Err(error),
+            Err(usbpd::source::policy_engine::Error::ReconnectionRequired) => {
+                log!(Info, port self.index, "PD engine stopped: error recovery");
+            }
+            Err(usbpd::source::policy_engine::Error::Protocol(error)) => {
+                log!(Info, port self.index, "PD engine stopped: {error}");
+            }
         }
+        Err(self.fault.take().unwrap_or(PortError::PdTimeout))
     }
 
     /// Switch at the existing 5 V before publishing any offers funded by the brick.
@@ -1617,7 +1617,6 @@ impl Port<'_> {
 
     /// Monitor faults, detach and deadlines alongside the PD engine.
     async fn supervise(&self) -> Result<End, PortError> {
-        let mut open_since = None;
         let mut out_of_range = OutOfRange::default();
         let mut stage = StageStart::Off;
         loop {
@@ -1636,13 +1635,21 @@ impl Port<'_> {
                 return Ok(End::Unfunded);
             }
             let now = Instant::now();
-            let transition = self.status().pd_transition;
-            if !self.phy.cc_open() {
-                open_since = None;
-            } else if transition {
-                return Ok(End::CcOpen(When::Transition));
-            } else if now - *open_since.get_or_insert(now) >= DISCONNECT {
-                return Ok(End::CcOpen(When::Attached));
+            let status = self.status();
+            let transition = status.pd_transition;
+            let mut next = self.phy.cc_open_since().map(|since| since + DISCONNECT);
+            if let Some(deadline) = next {
+                if transition {
+                    return Ok(End::CcOpen(When::Transition));
+                }
+                if now >= deadline {
+                    return Ok(End::CcOpen(When::Attached));
+                }
+            }
+            // Let discovery finish before changing Rp or promoting a host-powered port.
+            if status.state == PortState::Starting {
+                select3(self.phy.changed(), self.shared.wake.wait(), until(next)).await;
+                continue;
             }
             let in_range = transition || self.voltage_valid();
             if out_of_range.take(now.as_micros(), supply, in_range, self.rail_low()) {
@@ -1667,7 +1674,6 @@ impl Port<'_> {
             });
             self.publish();
 
-            let mut next = None;
             if supply == Supply::HostPresence
                 && let Err(error) = self.promote(&mut stage, &mut next).await
             {
@@ -1688,9 +1694,6 @@ impl Port<'_> {
                 } else {
                     sooner(&mut next, deadline);
                 }
-            }
-            if let Some(since) = open_since {
-                sooner(&mut next, since + DISCONNECT);
             }
             if let Some(due) = out_of_range.due(supply) {
                 sooner(&mut next, Instant::from_micros(due));
