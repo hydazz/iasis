@@ -5,6 +5,6 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-postcard = { version = "1.1", default-features = false }
+postcard = { version = "1.2.0", default-features = false }
 postcard-schema = { version = "0.2.6", default-features = false, features = ["derive"] }
 serde = { version = "1", default-features = false, features = ["derive"] }
