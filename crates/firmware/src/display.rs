@@ -553,7 +553,7 @@ pub fn draw<D: DrawTarget<Color = BinaryColor>>(
         text(
             target,
             value,
-            x + (23 - value.len() as i32 * 5) / 2,
+            x + (23 - width(value, true)) / 2,
             26,
             true,
             ON,
@@ -599,7 +599,7 @@ pub fn draw<D: DrawTarget<Color = BinaryColor>>(
         return text(target, "<", x, top + 2, false, ON);
     }
     for (index, cell) in view.cells.iter().enumerate() {
-        let x = index as i32 * 26 + (23 - cell.len() as i32 * 5) / 2;
+        let x = index as i32 * 26 + (23 - width(cell, true)) / 2;
         text(target, cell, x, 42, true, ON)?;
     }
     let two = !view.lines[1].is_empty();
@@ -616,6 +616,20 @@ pub fn draw_page<D: DrawTarget<Color = BinaryColor>>(
     draw(&mut target.clipped(&area), view)
 }
 
+/// Width of a period in the small font: 1 pixel on the baseline, then 1 blank column. The font's
+/// own period is a 3 x 3 plus that reads as "+" and opens a 7-pixel gap between digits.
+const PERIOD: i32 = 2;
+
+fn width(value: &str, small: bool) -> i32 {
+    if !small {
+        return value.len() as i32 * 6;
+    }
+    value
+        .bytes()
+        .map(|byte| if byte == b'.' { PERIOD } else { 5 })
+        .sum()
+}
+
 fn text<D: DrawTarget<Color = BinaryColor>>(
     target: &mut D,
     value: &str,
@@ -624,13 +638,22 @@ fn text<D: DrawTarget<Color = BinaryColor>>(
     small: bool,
     color: BinaryColor,
 ) -> Result<(), D::Error> {
-    Text::with_baseline(
-        value,
-        Point::new(x, y),
-        MonoTextStyle::new(if small { &FONT_5X8 } else { &FONT_6X10 }, color),
-        Baseline::Top,
-    )
-    .draw(target)?;
+    let font = if small { &FONT_5X8 } else { &FONT_6X10 };
+    let style = MonoTextStyle::new(font, color);
+    if !small {
+        Text::with_baseline(value, Point::new(x, y), style, Baseline::Top).draw(target)?;
+        return Ok(());
+    }
+    let mut x = x;
+    for (index, part) in value.split('.').enumerate() {
+        if index > 0 {
+            Pixel(Point::new(x, y + font.baseline as i32), color).draw(target)?;
+            x += PERIOD;
+        }
+        x = Text::with_baseline(part, Point::new(x, y), style, Baseline::Top)
+            .draw(target)?
+            .x;
+    }
     Ok(())
 }
 
@@ -641,7 +664,7 @@ fn centered<D: DrawTarget<Color = BinaryColor>>(
     small: bool,
 ) -> Result<(), D::Error> {
     let small = small || value.len() > 21;
-    let width = value.len() as i32 * if small { 5 } else { 6 };
+    let width = width(value, small);
     text(
         target,
         value,
