@@ -45,6 +45,8 @@ const RX_EMPTY: u8 = 1 << 5;
 const FIFO: u8 = 0x43;
 
 const TX_FLUSH: u8 = 0x40;
+/// SWITCHES0 pull-ups on both CC pins.
+const BOTH_RP: u8 = 0xc0;
 /// Automatic retry with revision 2.0's nRetryCount = 3.
 const RETRIES: u8 = 0x07;
 const SEND_HARD_RESET: u8 = 0x40;
@@ -171,10 +173,19 @@ pub async fn write(bus: &mut Bus, register: u8, value: u8) -> Result<(), PortErr
 
 /// Stop PD and remove both Rp and VCONN, including after cancelled cable discovery.
 pub async fn release(bus: &mut Bus) -> Result<(), PortError> {
+    stop(bus, 0).await
+}
+
+/// Return to default source current without interrupting Rp during VBUS discharge.
+pub async fn detach(bus: &mut Bus) -> Result<(), PortError> {
+    stop(bus, BOTH_RP).await
+}
+
+async fn stop(bus: &mut Bus, switches: u8) -> Result<(), PortError> {
     write(bus, CONTROL0, TX_FLUSH | Rp::DEFAULT.control).await?;
     write(bus, CONTROL2, 0).await?;
     write(bus, SWITCHES1, IDLE_ROLES).await?;
-    write(bus, SWITCHES0, 0).await
+    write(bus, SWITCHES0, switches).await
 }
 
 pub struct Phy<'a> {
@@ -320,7 +331,7 @@ impl<'a> Phy<'a> {
         let bus = io.port(self.channel).await?;
         write(bus, CONTROL2, 0).await?;
         write(bus, RESET, 0x02).await?;
-        write(bus, SWITCHES0, 0xc0 | (line << 2)).await?;
+        write(bus, SWITCHES0, BOTH_RP | (line << 2)).await?;
         write(bus, MEASURE, Rp::DEFAULT.open).await?;
         write(bus, CONTROL0, TX_FLUSH | Rp::DEFAULT.control).await?;
         write(bus, CONTROL1, RECEIVE).await?;
@@ -352,11 +363,11 @@ impl<'a> Phy<'a> {
             Orientation::Cc2 => (2, 1),
         };
         let rp = self.rp.get();
-        let holding = 0xc0 | (line << 2);
+        let holding = BOTH_RP | (line << 2);
         {
             let mut io = self.io.lock().await;
             let bus = io.port(self.channel).await?;
-            write(bus, SWITCHES0, 0xc0 | (other << 2)).await?;
+            write(bus, SWITCHES0, BOTH_RP | (other << 2)).await?;
             write(bus, MEASURE, rp.ra).await?;
             Timer::after_micros(300).await;
             let ra = bus.register(ADDRESS, STATUS0).await? & 0x20 == 0;
