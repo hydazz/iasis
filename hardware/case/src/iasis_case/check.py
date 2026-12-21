@@ -12,6 +12,7 @@ from build123d import (
     Rectangle,
     RectangleRounded,
     Rot,
+    Wire,
     extrude,
 )
 from build123d.topology.shape_core import Shape
@@ -237,7 +238,7 @@ def _lid(
         f"{name} clears the base and components" + _names(hits),
     )
     outside = case._outline(lay).face().outer_wire()
-    ring = Face(outside.offset_2d(-0.3)) - Face(outside.offset_2d(-0.7))
+    ring = Face(Wire(outside.offset_2d(-0.3))) - Face(Wire(outside.offset_2d(-0.7)))
     skirt = extrude(Pos(0, 0, lay.z_bottom + 0.02) * ring.face(), amount=case.FLOOR + 0.8)
     r.check((skirt - part).volume < 0.001, f"{name} forms the whole outside wall")
     r.check(

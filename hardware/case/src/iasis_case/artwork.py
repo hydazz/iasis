@@ -3,9 +3,10 @@
 from functools import lru_cache
 from pathlib import Path
 
-from build123d import Align, Compound, Face, Pos, Sketch, Wire, import_svg
-from OCP.OCP.BRepOffsetAPI import BRepOffsetAPI_MakeOffset
-from OCP.OCP.GeomAbs import GeomAbs_Arc
+from build123d import Align, Face, Pos, Sketch, Wire, import_svg
+from build123d.topology.shape_core import Shape
+from nanocct.BRepOffsetAPI import BRepOffsetAPI_MakeOffset
+from nanocct.GeomAbs import GeomAbs_Arc
 
 
 @lru_cache
@@ -16,7 +17,7 @@ def icon(name: str, size: float = 7.0, stroke: float = 0.65) -> Sketch:
         if not isinstance(shape, Wire):
             raise TypeError(f"{name}: expected a stroke-only SVG")
         wire = shape.scale(size / 24)
-        outline = Face(wire.offset_2d(stroke / 2))
+        outline = Face(Wire(wire.offset_2d(stroke / 2)))
         if outline.normal_at().Z < 0:
             outline = -outline
         if wire.is_closed:
@@ -30,7 +31,7 @@ def icon(name: str, size: float = 7.0, stroke: float = 0.65) -> Sketch:
             inset.Perform(-stroke / 2)
             if not inset.IsDone():
                 raise ValueError(f"{name}: could not inset closed stroke")
-            for inner in Compound(inset.Shape()).wires():
+            for inner in Shape.cast(inset.Shape()).wires():
                 inner_size = inner.bounding_box().size
                 if min(inner_size.X, inner_size.Y) >= stroke:
                     outline -= Face(inner)

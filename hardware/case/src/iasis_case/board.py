@@ -7,20 +7,21 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from build123d import BoundBox, Compound, Face, GeomType, Location, Shell, Solid, Vector
+from build123d import BoundBox, Compound, Face, GeomType, Location, Solid, Vector
 from build123d.topology.shape_core import Shape
-from OCP.OCP.collections import Sequence_TDF_Label
-from OCP.OCP.Interface import Interface_Static
-from OCP.OCP.STEPCAFControl import STEPCAFControl_Reader, STEPCAFControl_Writer
-from OCP.OCP.STEPControl import STEPControl_AsIs
-from OCP.OCP.TCollection import TCollection_AsciiString, TCollection_ExtendedString
-from OCP.OCP.TDataStd import TDataStd_Name
-from OCP.OCP.TDF import TDF_Label
-from OCP.OCP.TDocStd import TDocStd_Document
-from OCP.OCP.TopAbs import TopAbs_SHELL, TopAbs_SOLID
-from OCP.OCP.TopExp import TopExp_Explorer
-from OCP.OCP.TopLoc import TopLoc_Location
-from OCP.OCP.XCAFDoc import XCAFDoc_ColorType, XCAFDoc_DocumentTool, XCAFDoc_ShapeTool
+from nanocct.IFSelect import IFSelect_RetDone
+from nanocct.Interface import Interface_Static
+from nanocct.NCollection import NCollection_Sequence__TDF_Label
+from nanocct.STEPCAFControl import STEPCAFControl_Reader, STEPCAFControl_Writer
+from nanocct.STEPControl import STEPControl_AsIs
+from nanocct.TCollection import TCollection_AsciiString, TCollection_ExtendedString
+from nanocct.TDataStd import TDataStd_Name
+from nanocct.TDF import TDF_Label
+from nanocct.TDocStd import TDocStd_Document
+from nanocct.TopAbs import TopAbs_SHELL, TopAbs_SOLID
+from nanocct.TopExp import TopExp_Explorer
+from nanocct.TopLoc import TopLoc_Location
+from nanocct.XCAFDoc import XCAFDoc_ColorType, XCAFDoc_DocumentTool, XCAFDoc_ShapeTool
 
 
 @dataclass
@@ -96,7 +97,7 @@ def export_assembly(
     for step, location in attach or []:
         known = _roots(tool)
         reader = STEPCAFControl_Reader()
-        if reader.ReadFile(str(step)) != 1 or not reader.Transfer(doc):
+        if reader.ReadFile(str(step)) != IFSelect_RetDone or not reader.Transfer(doc):
             raise RuntimeError(f"cannot read {step}")
         for label in _roots(tool):
             if not any(label.IsEqual(k) for k in known):
@@ -107,7 +108,7 @@ def export_assembly(
         part = shape.moved(board.origin.inverse()).wrapped
         label = tool.AddShape(part.Located(TopLoc_Location()), False)
         TDataStd_Name.Set_s(label, TCollection_ExtendedString(shape.label))
-        if shape.color is not None:
+        if shape.color is not None and shape.color.wrapped is not None:
             colors.SetColor(label, shape.color.wrapped, XCAFDoc_ColorType.XCAFDoc_ColorGen)
         tool.AddComponent(root, label, part.Location())
     tool.UpdateAssemblies()
@@ -121,13 +122,13 @@ def export_assembly(
 def _read(step: Path) -> tuple[TDocStd_Document, XCAFDoc_ShapeTool]:
     doc = TDocStd_Document(TCollection_ExtendedString("XCAF"))
     reader = STEPCAFControl_Reader()
-    if reader.ReadFile(str(step)) != 1 or not reader.Transfer(doc):
+    if reader.ReadFile(str(step)) != IFSelect_RetDone or not reader.Transfer(doc):
         raise RuntimeError(f"cannot read {step}")
     return doc, XCAFDoc_DocumentTool.ShapeTool_s(doc.Main())
 
 
 def _roots(tool: XCAFDoc_ShapeTool) -> list[TDF_Label]:
-    roots = Sequence_TDF_Label()
+    roots = NCollection_Sequence__TDF_Label()
     tool.GetFreeShapes(roots)
     return [roots.Value(i) for i in range(1, roots.Length() + 1)]
 
@@ -137,7 +138,7 @@ def _first_root(tool: XCAFDoc_ShapeTool) -> TDF_Label:
 
 
 def _children(tool: XCAFDoc_ShapeTool, label: TDF_Label) -> list[TDF_Label]:
-    seq = Sequence_TDF_Label()
+    seq = NCollection_Sequence__TDF_Label()
     tool.GetComponents_s(label, seq, False)
     return [seq.Value(i) for i in range(1, seq.Length() + 1)]
 
@@ -149,8 +150,8 @@ def _referred(tool: XCAFDoc_ShapeTool, label: TDF_Label) -> TDF_Label:
 
 
 def _name(label: TDF_Label) -> str:
-    attr = TDataStd_Name()
-    if label.FindAttribute(TDataStd_Name.GetID_s(), attr):
+    found, attr = label.FindAttribute(TDataStd_Name.GetID_s())
+    if found and isinstance(attr, TDataStd_Name):
         return TCollection_AsciiString(attr.Get()).ToCString()
     return ""
 
@@ -164,11 +165,11 @@ def _solids(tool: XCAFDoc_ShapeTool, label: TDF_Label, loc: TopLoc_Location) -> 
             yield from _solids(tool, child, loc)
     else:
         shape = XCAFDoc_ShapeTool.GetShape_s(label)
-        for kind, cls in ((TopAbs_SOLID, Solid), (TopAbs_SHELL, Shell)):
+        for kind in (TopAbs_SOLID, TopAbs_SHELL):
             exp = TopExp_Explorer(shape, kind)
             found = exp.More()
             while exp.More():
-                yield cls(exp.Current().Moved(loc))
+                yield Shape.cast(exp.Current().Moved(loc))
                 exp.Next()
             if found:
                 return
