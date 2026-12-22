@@ -913,13 +913,14 @@ impl Agent {
                             format!("{serial:016X}"),
                             notice.unwrap_or_else(|| "Waiting for the agent to connect.".into()),
                         );
-                        if let Some(info) = *hub.outdated.lock().unwrap()
-                            && update::bundled().is_some()
-                        {
+                        if let Some(info) = *hub.outdated.lock().unwrap() {
                             view.name = info.name.as_str().to_owned();
                             view.hardware = Some(info.hardware.to_string());
                             (view.firmware, view.update) = update::offer(&info);
-                            view.notice = None;
+                            view.notice = view
+                                .update
+                                .is_none()
+                                .then(|| "Update Iasis to use this hub.".into());
                         }
                         view
                     }
@@ -1656,11 +1657,11 @@ impl Agent {
                 .map(|device| Hub::open(&device))
                 .transpose()?,
         };
-        if bytes.is_none()
-            && let Some(hub) = &running
-            && update::offer(hub.info()).1.is_none()
-        {
-            return Ok(Reply::FirmwareCurrent);
+        if let Some(hub) = &running {
+            image.check_hardware(hub.info().hardware)?;
+            if bytes.is_none() && update::offer(hub.info()).1.is_none() {
+                return Ok(Reply::FirmwareCurrent);
+            }
         }
         {
             let mut updating = self.updating.lock().unwrap();

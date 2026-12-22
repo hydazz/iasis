@@ -2,10 +2,12 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use clap::Parser;
-use iasis_firmware::hardware::{self, ROW};
+use iasis_firmware::hardware;
 use iasis_protocol::HardwareId;
 use picoboot::{Connection, Picoboot};
 use picoboot_nusb::UsbDevice;
+
+const ROW: u16 = HardwareId::OTP_ROW;
 
 /// Inspect the hardware ID rows of an Iasis hub already in USB boot mode.
 #[derive(Parser)]
@@ -56,7 +58,7 @@ impl Record {
         match [id, check] {
             [0, 0] => Ok(Self::Blank),
             [id, 0] if id != u16::MAX => Ok(Self::Started(HardwareId(id))),
-            pair => hardware::decode(pair)
+            pair => HardwareId::from_otp(pair)
                 .map(Self::Complete)
                 .context("invalid hardware ID record"),
         }
