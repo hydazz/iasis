@@ -2,19 +2,18 @@
 
 mod actions;
 mod cli;
-mod diagnostics;
 mod hub;
 mod images;
 mod jobs;
 mod output;
 mod port;
 mod progress;
+mod report;
 mod settings;
 mod status;
 mod target;
 #[cfg(test)]
 mod tests;
-mod words;
 
 use std::process::ExitCode;
 
@@ -51,26 +50,23 @@ fn main() -> ExitCode {
 fn run(cli: Cli) -> Result<bool> {
     let mut client = Client::connect(&Home::locate()?)?;
     let client = &mut client;
-    let command = cli.command.unwrap_or(Command::Status(cli::Status {
-        hub: None,
-        watch: false,
-        json: false,
-    }));
-    match command {
+    match cli
+        .command
+        .unwrap_or(Command::Status(cli::Status::default()))
+    {
         Command::Status(args) => status::run(client, args)?,
-        Command::Jobs(args) => return jobs::run(client, args),
+        Command::Jobs { command, list } => return jobs::run(client, command, list),
         Command::Restore(args) => return actions::restore(client, args),
         Command::Revive(args) => return actions::revive(client, args),
         Command::AdvanceSetup(args) => return actions::advance_setup(client, args),
         Command::Dfu(args) => actions::dfu(client, args)?,
-        Command::Reboot(args) => actions::reboot(client, args)?,
+        Command::Restart(args) => actions::restart(client, args)?,
         Command::Port(command) => port::run(client, command)?,
-        Command::Hub(command) => hub::run(client, command)?,
-        Command::Images { command } => images::run(client, command)?,
+        Command::Hub { command, list } => hub::run(client, command, list)?,
+        Command::Images { command, list } => images::run(client, command, list)?,
         Command::Settings(args) => settings::run(client, args)?,
         Command::Supervision { command } => settings::supervision(client, command)?,
-        Command::Diagnostics(args) => diagnostics::run(client, args)?,
-        Command::Report { file } => diagnostics::report(client, file)?,
+        Command::Report { file } => report::save(client, file)?,
     }
     Ok(true)
 }

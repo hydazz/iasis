@@ -1,4 +1,4 @@
-//! Hubs: the list, one hub's details, and changing a hub.
+//! Hubs: the list, their details, and changing a hub.
 
 use std::{
     path::Path,
@@ -6,47 +6,49 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
-use iasis::agent::Client;
-use iasis_api::{HubView, Reply, Request, State};
+use iasis::{
+    agent::Client,
+    text::{self, Section, words},
+};
+use iasis_api::{Diagnostics, HubView, Reply, Request, State};
+use serde::Serialize;
 
 use crate::{
-    cli::HubCommand,
-    output::{self, Details, Grid, Screen},
-    progress, status, target, words,
+    cli::{self, HubCommand},
+    output::{self, Feed, Grid, Screen, Watch},
+    progress, target,
 };
 
-pub fn run(client: &mut Client, command: HubCommand) -> Result<()> {
-    let state = client.state()?;
-    match command {
-        HubCommand::List { json } => {
-            if json {
+pub fn run(client: &mut Client, command: Option<HubCommand>, list: cli::Json) -> Result<()> {
+    match command.unwrap_or(HubCommand::List(list)) {
+        HubCommand::List(json) => {
+            let state = client.state()?;
+            if json.json {
                 return output::json(&state.hubs);
             }
-            print!("{}", list(&state, &Screen::current()));
+            print!("{}", self::list(&state, &Screen::current()));
         }
-        HubCommand::Show { hub, json } => {
-            let hub = target::hub(&state, hub.as_deref())?;
-            if json {
-                return output::json(hub);
-            }
-            print!("{}", show(&state, hub));
+        HubCommand::Show { hub, verbose, view } => {
+            show(client, hub.as_deref(), verbose.verbose, view)?;
         }
         HubCommand::Rename {
             new_name: name,
             hub,
         } => {
+            let state = client.state()?;
             let hub = target::hub(&state, hub.as_deref())?;
             client.request(&Request::Rename {
                 hub: hub.serial.clone(),
                 name: name.clone(),
             })?;
             if name.is_empty() {
-                println!("Cleared the name of {}", hub.serial);
+                println!("{}: name cleared", hub.title);
             } else {
-                println!("Named {} {name:?}", hub.serial);
+                println!("{}: renamed {name:?}", hub.title);
             }
         }
         HubCommand::Brightness { percent, hub } => {
+            let state = client.state()?;
             let hub = target::hub(&state, hub.as_deref())?;
             client.request(&Request::Brightness {
                 hub: hub.serial.clone(),
@@ -55,8 +57,14 @@ pub fn run(client: &mut Client, command: HubCommand) -> Result<()> {
             println!("{}: brightness {percent}%", hub.title);
         }
         HubCommand::Update { file, hub } => {
+            let state = client.state()?;
             let (serial, session) = target::update(&state, hub.as_deref())?;
-            install(client, serial, session, file.as_deref())?;
+            let title = state
+                .hubs
+                .iter()
+                .find(|view| view.serial == serial)
+                .map_or_else(|| serial.clone(), |view| view.title.clone());
+            install(client, serial, title, session, file.as_deref())?;
         }
     }
     Ok(())
@@ -69,20 +77,16 @@ pub fn list(state: &State, screen: &Screen) -> String {
     let mut grid = Grid::new(["HUB", "SERIAL", "IASISOS", "POWER", "ALLOCATED"]).flexible(0);
     let mut notices = String::new();
     for hub in &state.hubs {
-        let power = if hub.ports.is_empty() {
-            String::new()
-        } else {
-            words::source(hub)
-        };
+        let readable = !hub.ports.is_empty();
         grid.row([
             hub.title.clone(),
             hub.serial.clone(),
             hub.firmware.clone(),
-            power,
+            if readable { words::supply(hub) } else { "" }.into(),
             hub.pool.map(words::allocation).unwrap_or_default(),
         ]);
         // A notice can include a command or URL that must survive a narrow terminal.
-        let lines = status::notices(state, hub);
+        let lines = text::notices(state, hub);
         if !lines.is_empty() {
             notices.push_str(&format!("\n{}\n  {}\n", hub.title, lines.join("\n  ")));
         }
@@ -99,40 +103,97 @@ pub fn list(state: &State, screen: &Screen) -> String {
     grid.render(0, &grid.widths(), screen.width) + &notices
 }
 
-pub fn show(state: &State, hub: &HubView) -> String {
-    let mut details = Details::default();
-    if hub.name != hub.title {
-        details.add_some("Name", (!hub.name.is_empty()).then(|| hub.name.clone()));
+/// A hub as `--json` prints it: the agent's view, with the diagnostics under `-v`.
+#[derive(Serialize)]
+pub struct Shown {
+    #[serde(flatten)]
+    pub hub: HubView,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diagnostics: Option<Diagnostics>,
+}
+
+/// The hubs a read covers, with their diagnostics under `-v`. A watch keeps going when a hub
+/// leaves between reads.
+pub fn read(
+    client: &mut Client,
+    state: &State,
+    named: Option<&str>,
+    verbose: bool,
+    watching: bool,
+) -> Result<Vec<Shown>> {
+    if watching && named.is_none() && state.hubs.is_empty() {
+        return Ok(Vec::new());
     }
-    details.add("Serial", hub.serial.clone());
-    details.add_some("Hardware", hub.hardware.as_deref());
-    details.add("IasisOS", &hub.firmware);
-    if !hub.ports.is_empty() {
-        details.add("Power", words::supply(hub));
-        details.add_some("Upstream", hub.upstream_mbps.map(words::rate));
-        details.add(
-            "Host",
-            if hub.host {
-                "Connected to this computer"
-            } else {
-                "Not connected"
-            },
-        );
-        details.add("Button restores", words::switch(hub.restores));
-        details.add("Brightness", format!("{}%", hub.brightness));
-        let used = hub.ports.iter().filter(|port| port.occupied).count();
-        details.add("Ports", format!("{used} of {} in use", hub.ports.len()));
+    let mut shown = Vec::new();
+    for hub in target::hubs(state, named)? {
+        let diagnostics = if verbose && !hub.ports.is_empty() {
+            match client.ask(&Request::Diagnostics {
+                hub: hub.serial.clone(),
+            })? {
+                Reply::Diagnostics(diagnostics) => Some(*diagnostics),
+                Reply::Error(_) if watching => None,
+                Reply::Error(error) => bail!(error),
+                _ => bail!("The agent sent no diagnostics."),
+            }
+        } else {
+            None
+        };
+        shown.push(Shown {
+            hub: hub.clone(),
+            diagnostics,
+        });
     }
-    for (index, notice) in status::notices(state, hub).into_iter().enumerate() {
-        details.add(if index == 0 { "Notice" } else { "" }, notice);
+    Ok(shown)
+}
+
+fn show(client: &mut Client, named: Option<&str>, verbose: bool, view: cli::View) -> Result<()> {
+    if !view.watch {
+        let state = client.state()?;
+        let shown = read(client, &state, named, verbose, false)?;
+        if view.json.json {
+            return output::json(&shown);
+        }
+        print!("{}", render(&sections(&state, &shown)));
+        return Ok(());
     }
-    format!("{}\n{}", hub.title, details.render(2))
+    let mut watch = Watch::new(view.json.json);
+    watch.start()?;
+    let mut feed = Feed::new(verbose);
+    loop {
+        let state = feed.next(client)?;
+        let shown = read(client, &state, named, verbose, true)?;
+        let sections = sections(&state, &shown);
+        watch.show(&shown, |_| render(&sections), |_| events(&sections))?;
+    }
+}
+
+fn sections(state: &State, shown: &[Shown]) -> Vec<Section> {
+    let cx = Screen::current().context(state);
+    shown
+        .iter()
+        .flat_map(|shown| match &shown.diagnostics {
+            Some(diagnostics) => text::hub_verbose(cx, &shown.hub, diagnostics),
+            None => vec![text::hub(cx, &shown.hub, None)],
+        })
+        .collect()
+}
+
+pub fn render(sections: &[Section]) -> String {
+    if sections.is_empty() {
+        return "No Iasis hubs are connected.\n".into();
+    }
+    text::render(sections)
+}
+
+pub fn events(sections: &[Section]) -> Vec<(String, String)> {
+    sections.iter().flat_map(Section::events).collect()
 }
 
 /// Write IasisOS, then wait for the agent to reach the hub's new session.
 fn install(
     client: &mut Client,
     serial: String,
+    title: String,
     session: Option<u32>,
     file: Option<&Path>,
 ) -> Result<()> {
@@ -150,12 +211,12 @@ fn install(
         match client.ask(&request(None))? {
             Reply::FirmwareCurrent => {
                 writing.finish_and_clear();
-                println!("{serial}: IasisOS is already current");
+                println!("{title}: IasisOS is already current");
                 return Ok(());
             }
             Reply::Ok => {}
             Reply::Error(error) => bail!(error),
-            _ => bail!("Unexpected reply from the agent"),
+            _ => bail!("Unexpected reply from the agent."),
         }
     }
     writing.finish_and_clear();
@@ -172,6 +233,6 @@ fn install(
         }
         reply = client.receive_by(deadline)?;
     }
-    println!("IasisOS is written. The agent hasn't reconnected to {serial} yet.");
+    println!("IasisOS is written. The agent hasn't reconnected to {title} yet.");
     Ok(())
 }

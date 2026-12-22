@@ -2,7 +2,6 @@
 
 pub mod agent;
 pub mod awake;
-pub mod describe;
 pub mod dfu;
 mod history;
 pub mod home;
@@ -19,6 +18,7 @@ pub mod restore;
 mod restore_settings;
 pub mod sharing;
 pub mod supervision;
+pub mod text;
 pub mod topology;
 #[cfg(target_os = "linux")]
 mod tunnel;

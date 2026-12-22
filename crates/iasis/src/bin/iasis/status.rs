@@ -2,44 +2,35 @@
 
 use std::fmt::Write as _;
 
-use anyhow::{Result, bail};
-use iasis::agent::Client;
-use iasis_api::{HubView, PortStatus, PortView, Reply, Request, SharingPort, State};
+use anyhow::Result;
+use iasis::{
+    agent::Client,
+    text::{self, Details, words},
+};
+use iasis_api::{HubView, PortStatus, PortView, State};
 
 use crate::{
     cli,
-    output::{self, Grid, Screen, Watch},
-    target, words,
+    output::{self, Feed, Grid, Screen, Watch},
+    target,
 };
 
 pub fn run(client: &mut Client, args: cli::Status) -> Result<()> {
-    if !args.watch {
-        let state = client.state()?;
-        return match (&args.hub, args.json) {
-            (Some(hub), true) => output::json(target::hub(&state, Some(hub))?),
-            (None, true) => output::json(&state),
-            (hub, false) => {
-                let shown = only(state, hub.as_deref())?;
-                print!("{}", view(&shown, &Screen::current()));
-                Ok(())
-            }
-        };
-    }
-    let mut watch = Watch::new(args.json);
-    watch.start()?;
-    let mut reply = client.ask(&Request::Watch)?;
-    loop {
-        let state = match reply {
-            Reply::State(state) => only(*state, args.hub.as_deref())?,
-            Reply::Error(error) => bail!(error),
-            _ => bail!("The agent sent no state"),
-        };
-        if args.json && args.hub.is_some() {
-            output::json_line(&state.hubs[0])?;
-        } else {
-            watch.show(&state, |state| view(state, &Screen::current()), rows)?;
+    let named = args.hub.hub.as_deref();
+    if !args.view.watch {
+        let state = only(client.state()?, named)?;
+        if args.view.json.json {
+            return output::json(&state);
         }
-        reply = client.receive()?;
+        print!("{}", view(&state, &Screen::current()));
+        return Ok(());
+    }
+    let mut watch = Watch::new(args.view.json.json);
+    watch.start()?;
+    let mut feed = Feed::new(false);
+    loop {
+        let state = only(feed.next(client)?, named)?;
+        watch.show(&state, |state| view(state, &Screen::current()), events)?;
     }
 }
 
@@ -78,7 +69,7 @@ pub fn view(state: &State, screen: &Screen) -> String {
         if !text.is_empty() {
             text.push('\n');
         }
-        header(&mut text, state, hub);
+        text.push_str(&header(state, hub));
         if !hub.ports.is_empty() {
             text.push('\n');
             text.push_str(&grid.render(2, &widths, screen.width));
@@ -88,7 +79,7 @@ pub fn view(state: &State, screen: &Screen) -> String {
         if !text.is_empty() {
             text.push('\n');
         }
-        writeln!(text, "{serial}\n  Updating IasisOS…").unwrap();
+        writeln!(text, "{serial}\n  Status  Updating IasisOS…").unwrap();
     }
     if let Some(fetch) = &state.images.fetch {
         let percent = fetch.done * 100 / fetch.bytes.max(1);
@@ -111,48 +102,16 @@ pub fn view(state: &State, screen: &Screen) -> String {
     text
 }
 
-fn header(text: &mut String, state: &State, hub: &HubView) {
-    writeln!(text, "{}  {}", hub.title, hub.serial).unwrap();
+/// The hub's title with its power, link and notices, as `hub show` words them.
+fn header(state: &State, hub: &HubView) -> String {
+    let mut details = Details::default();
     if !hub.ports.is_empty() {
-        let mut line = words::supply(hub);
-        if let Some(mbps) = hub.upstream_mbps {
-            line.push_str(&format!(" · upstream {}", words::rate(mbps)));
-        }
-        writeln!(text, "  {line}").unwrap();
+        details.add("Power", words::supply(hub));
+        details.add_some("Allocated", hub.pool.map(words::allocation));
+        details.add_some("Upstream", hub.upstream_mbps.map(words::rate));
     }
-    for notice in notices(state, hub) {
-        writeln!(text, "  {notice}").unwrap();
-    }
-}
-
-/// What needs doing on this hub, in the order it should be done.
-pub fn notices(state: &State, hub: &HubView) -> Vec<String> {
-    let mut notices = Vec::new();
-    if let Some(update) = &hub.update {
-        let run = format!("Run `iasis hub update {}`.", target::argument(hub));
-        notices.push(if update.required {
-            format!(
-                "IasisOS {} doesn't work with this version of Iasis. {run}",
-                hub.firmware
-            )
-        } else {
-            format!("IasisOS {} is available. {run}", update.version)
-        });
-    }
-    notices.extend(hub.notice.clone());
-    for missing in &state.missing {
-        if hub
-            .ports
-            .iter()
-            .any(|port| port.needs.as_ref() == Some(&missing.id))
-        {
-            notices.push(match &missing.url {
-                Some(url) => format!("{} Get it from {url}", missing.reason),
-                None => missing.reason.clone(),
-            });
-        }
-    }
-    notices
+    details.add_all("Notice", text::notices(state, hub));
+    format!("{}\n{}", hub.title, details.render(2))
 }
 
 fn grid(state: &State, hub: &HubView, screen: &Screen) -> Grid {
@@ -167,7 +126,7 @@ fn grid(state: &State, hub: &HubView, screen: &Screen) -> Grid {
         };
         grid.row([
             port.number.number().to_string(),
-            port.device.clone().unwrap_or_default(),
+            words::device(port).unwrap_or_default(),
             measurement(words::link(port)),
             measurement(port.power.map(words::power)),
             overview_status(state, hub, port, screen),
@@ -176,48 +135,24 @@ fn grid(state: &State, hub: &HubView, screen: &Screen) -> Grid {
     grid
 }
 
-/// The status cell, with what the overview knows beyond the port: a download it waits on, and
-/// internet sharing on an otherwise quiet port.
+/// The status cell. A port with nothing to report stays blank, so what needs attention stands
+/// out. Internet sharing shows on an otherwise quiet port.
 fn overview_status(state: &State, hub: &HubView, port: &PortView, screen: &Screen) -> String {
-    if port.status != PortStatus::Idle || port.hint.is_some() {
-        return status(state, port, screen);
+    match port.status {
+        PortStatus::Empty => String::new(),
+        PortStatus::Idle if port.hint.is_none() => {
+            sharing_status(state, hub, port).unwrap_or_default()
+        }
+        _ => text::status(screen.context(state), port),
     }
-    sharing_status(state, hub, port).unwrap_or_default()
 }
 
 fn sharing_status(state: &State, hub: &HubView, port: &PortView) -> Option<String> {
-    let shared = sharing(state, hub, port)?;
+    let shared = text::sharing(state, hub, port)?;
     match &shared.problem {
         Some(problem) => Some(format!("Internet sharing: {problem}")),
         None => shared.active.then(|| "Sharing internet".into()),
     }
-}
-
-pub fn status(state: &State, port: &PortView, screen: &Screen) -> String {
-    if port.status == PortStatus::WaitingForImage
-        && let Some(fetch) = &state.images.fetch
-        && port.awaiting.as_ref() == Some(&fetch.id)
-    {
-        let percent = fetch.done * 100 / fetch.bytes.max(1);
-        let mut text = format!("Downloading image {percent}%");
-        if let Some(left) = fetch
-            .estimated_completion_at
-            .and_then(|at| words::remaining(at, screen.now))
-        {
-            text.push_str(&format!(" — {left}"));
-        }
-        return text;
-    }
-    words::status(port, screen.now)
-}
-
-pub fn sharing<'a>(state: &'a State, hub: &HubView, port: &PortView) -> Option<&'a SharingPort> {
-    state
-        .sharing
-        .as_ref()?
-        .ports
-        .iter()
-        .find(|shared| shared.hub == hub.serial && shared.port == port.number)
 }
 
 /// Pipes report meaningful changes, without an event for every tick of an estimate.
@@ -230,7 +165,8 @@ pub fn event(port: &PortView) -> String {
     }
 }
 
-pub fn rows(state: &State) -> Vec<(String, String)> {
+/// Each port and notice as a pipe shows it, including a device leaving its port.
+pub fn events(state: &State) -> Vec<(String, String)> {
     let mut rows = Vec::new();
     for hub in &state.hubs {
         for port in &hub.ports {
@@ -238,7 +174,7 @@ pub fn rows(state: &State) -> Vec<(String, String)> {
             if words.is_empty() {
                 words = sharing_status(state, hub, port).unwrap_or_else(|| "Connected".into());
             }
-            let device = port.device.as_deref().map(|device| format!("  {device}"));
+            let device = words::device(port).map(|device| format!("  {device}"));
             rows.push((
                 format!("{}/{}", hub.serial, port.number.number()),
                 format!(
@@ -249,7 +185,7 @@ pub fn rows(state: &State) -> Vec<(String, String)> {
                 ),
             ));
         }
-        for notice in notices(state, hub) {
+        for notice in text::notices(state, hub) {
             rows.push((
                 format!("{}/{notice}", hub.serial),
                 format!("{}  {notice}", hub.title),

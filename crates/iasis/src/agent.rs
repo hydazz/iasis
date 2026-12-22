@@ -911,7 +911,7 @@ impl Agent {
                     None => {
                         let mut view = HubView::unreadable(
                             format!("{serial:016X}"),
-                            notice.unwrap_or_else(|| "Waiting for the agent to connect".into()),
+                            notice.unwrap_or_else(|| "Waiting for the agent to connect.".into()),
                         );
                         if let Some(info) = *hub.outdated.lock().unwrap()
                             && update::bundled().is_some()
@@ -1175,12 +1175,8 @@ impl Agent {
             .sample()
             .context("The agent is waiting for the hub's status")?;
         check_targets(&status, &selection.targets)?;
-        let host = view::Host {
-            store: self.store.as_ref().ok(),
-            models: &self.models,
-        };
         let serial = link.hub().serial();
-        let refusals: Vec<String> = selection
+        let refusals: Vec<_> = selection
             .targets
             .iter()
             .filter_map(|target| {
@@ -1188,22 +1184,24 @@ impl Agent {
                 let state = &status.ports[port.index()];
                 let actions = crate::dfu::assess(serial, port, &status, &snapshot, None)
                     .actions(state, crate::native::mux::missing_for);
-                takes(actions).err().map(|reason| {
-                    let name = view::name(
-                        state.ecid,
-                        snapshot.target(port),
-                        state.debug_actions,
-                        &host,
-                    );
-                    format!(
-                        "{} on port {}: {reason}",
-                        name.as_deref().unwrap_or("The device"),
-                        port.number()
-                    )
-                })
+                takes(actions).err().map(|reason| (port, reason))
             })
             .collect();
-        ensure!(refusals.is_empty(), "{}", refusals.join(" "));
+        if !refusals.is_empty() {
+            // Name the hub as the clients do, which can take the other hubs into account.
+            let key = format!("{serial:016X}");
+            let title = self
+                .state()
+                .hubs
+                .into_iter()
+                .find(|view| view.serial == key)
+                .map_or(key, |view| view.title);
+            let refusals: Vec<_> = refusals
+                .into_iter()
+                .map(|(port, reason)| format!("{title} port {}: {reason}", port.number()))
+                .collect();
+            bail!("{}", refusals.join("\n"));
+        }
         Ok((hub, link, status, snapshot))
     }
 
@@ -1215,6 +1213,7 @@ impl Agent {
 
     /// Read each hub's newest log entries first, so the report has them.
     fn report(&self) -> Result<String> {
+        let state = self.state();
         let hubs: Vec<_> = self.hubs.lock().unwrap().values().cloned().collect();
         let hubs: Vec<_> = hubs
             .into_iter()
@@ -1226,10 +1225,18 @@ impl Agent {
                 let info = link.as_ref().map(|link| *link.hub().info());
                 let latest = link.and_then(|link| {
                     let (status, snapshot) = link.sample()?;
-                    let view = link.hub_view(
-                        self.store.as_ref().ok(),
-                        self.restore_settings.get().setup.enroll,
-                    )?;
+                    // Prefer the clients' view, whose title accounts for the other hubs.
+                    let serial = format!("{:016X}", hub.work.hub);
+                    let view = match state.hubs.iter().find(|view| view.serial == serial) {
+                        Some(view) => view.clone(),
+                        None => HubView {
+                            title: serial,
+                            ..link.hub_view(
+                                self.store.as_ref().ok(),
+                                self.restore_settings.get().setup.enroll,
+                            )?
+                        },
+                    };
                     Some((
                         view,
                         view::diagnostics(link.hub().serial(), status, &snapshot),
@@ -1243,7 +1250,7 @@ impl Agent {
                 }
             })
             .collect();
-        history::report::report(&hubs)
+        history::report::report(&state, &hubs)
     }
 
     fn job_host(&self, store: &Store) -> job::Host {

@@ -8,70 +8,89 @@ use std::{
 };
 
 use anyhow::{Result, bail, ensure};
-use iasis::{agent::Client, home::Home};
+use iasis::{
+    agent::Client,
+    home::Home,
+    text::{self, Details, words},
+};
 use iasis_api::{
-    JobKind, JobRecord, OperationState, PortStatus, PortView, Reply, Request, State, StepState,
+    EraseVerdict, JobKind, JobRecord, OperationState, OperationStep, PortStatus, PortView, Reply,
+    Request, State, StepKind, StepState,
 };
 use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressStyle};
 
 use crate::{
-    cli,
-    output::{self, Details, Grid, Screen, Watch},
-    status, words,
+    cli::{self, JobsCommand},
+    output::{self, Feed, Grid, Screen, Watch},
 };
 
-/// Returns whether every followed job succeeded. Inspecting jobs always succeeds.
-pub fn run(client: &mut Client, args: cli::Jobs) -> Result<bool> {
-    for (index, id) in args.ids.iter().enumerate() {
-        ensure!(
-            !args.ids[..index].contains(id),
-            "Job {id} is selected twice"
-        );
-    }
-    if args.watch && !args.json && !args.ids.is_empty() {
-        return follow(client, &args.ids);
-    }
-    if args.watch {
-        let mut watch = Watch::new(args.json);
-        watch.start()?;
-        let mut next = watch_jobs(client, &args.ids);
-        loop {
-            let state = next()?;
-            if args.json && !args.ids.is_empty() {
-                let jobs = selected(&state, &args.ids)?;
-                output::json_line(&jobs)?;
-                if jobs.iter().all(|job| job.run.finished()) {
-                    return Ok(jobs.iter().all(|job| job.succeeded()));
+/// Returns whether every followed job succeeded. Listing and showing jobs always succeed.
+pub fn run(client: &mut Client, command: Option<JobsCommand>, list: cli::View) -> Result<bool> {
+    match command.unwrap_or(JobsCommand::List(list)) {
+        JobsCommand::List(view) => {
+            if !view.watch {
+                let state = client.state()?;
+                if view.json.json {
+                    return output::json(&state.jobs).map(|()| true);
                 }
-            } else {
+                print!("{}", self::list(&state, &Screen::current()));
+                return Ok(true);
+            }
+            let mut watch = Watch::new(view.json.json);
+            watch.start()?;
+            let mut feed = Feed::new(false);
+            loop {
+                let state = feed.next(client)?;
                 watch.show(
                     &state.jobs,
-                    |_| list(&state, &Screen::current()),
-                    |_| rows(&state),
+                    |_| self::list(&state, &Screen::current()),
+                    |_| events(&state),
                 )?;
             }
         }
-    }
-    let state = client.state()?;
-    if args.ids.is_empty() {
-        if args.json {
-            output::json(&state.jobs)?;
-        } else {
-            print!("{}", list(&state, &Screen::current()));
+        JobsCommand::Show { ids, json } => {
+            let ids = unique(&ids.ids)?;
+            let state = client.state()?;
+            let jobs = selected(&state, ids)?;
+            if json.json {
+                output::json(&jobs)?;
+            } else {
+                let views: Vec<_> = jobs
+                    .iter()
+                    .map(|job| detail(&state, job, &Screen::current()))
+                    .collect();
+                print!("{}", views.join("\n"));
+            }
+            Ok(true)
         }
-        return Ok(true);
+        JobsCommand::Follow { ids, json } => {
+            let ids = unique(&ids.ids)?;
+            if json {
+                return follow_json(client, ids);
+            }
+            follow(client, ids)
+        }
     }
-    let jobs = selected(&state, &args.ids)?;
-    if args.json {
-        output::json(&jobs)?;
-    } else {
-        let views: Vec<_> = jobs
-            .iter()
-            .map(|job| detail(&state, job, &Screen::current()))
-            .collect();
-        print!("{}", views.join("\n"));
+}
+
+fn unique(ids: &[u64]) -> Result<&[u64]> {
+    for (index, id) in ids.iter().enumerate() {
+        ensure!(!ids[..index].contains(id), "Job {id}: selected twice");
     }
-    Ok(true)
+    Ok(ids)
+}
+
+/// One line of JSON for each update, until every job finishes.
+fn follow_json(client: &mut Client, ids: &[u64]) -> Result<bool> {
+    let mut next = watch_jobs(client, ids);
+    loop {
+        let state = next()?;
+        let jobs = selected(&state, ids)?;
+        output::json_line(&jobs)?;
+        if jobs.iter().all(|job| job.run.finished()) {
+            return Ok(jobs.iter().all(|job| job.succeeded()));
+        }
+    }
 }
 
 /// Job IDs survive a restart. Reopen only the watch, never the request that started the jobs.
@@ -88,11 +107,9 @@ fn watch_jobs<'a>(
                 return Err(error);
             }
             if Instant::now() >= deadline {
-                let jobs = ids.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
-                let command = format!("iasis jobs {jobs}");
                 bail!(
-                    "Lost contact with the Iasis agent. When it's available, check the results with {}.",
-                    command.trim_end()
+                    "Lost contact with the Iasis agent. When it's available, run `iasis jobs show {}`.",
+                    numbers(ids)
                 );
             }
             thread::sleep(Duration::from_millis(250));
@@ -104,9 +121,13 @@ fn watch_jobs<'a>(
         match reply? {
             Reply::State(state) => Ok(state),
             Reply::Error(error) => bail!(error),
-            _ => bail!("The agent sent no state"),
+            _ => bail!("The agent sent no state."),
         }
     }
+}
+
+fn numbers(ids: &[u64]) -> String {
+    ids.iter().map(u64::to_string).collect::<Vec<_>>().join(",")
 }
 
 fn selected<'a>(state: &'a State, ids: &[u64]) -> Result<Vec<&'a JobRecord>> {
@@ -116,16 +137,20 @@ fn selected<'a>(state: &'a State, ids: &[u64]) -> Result<Vec<&'a JobRecord>> {
                 .jobs
                 .iter()
                 .find(|job| job.id == *id)
-                .ok_or_else(|| anyhow::anyhow!("Job {id} isn't in the agent's recent jobs."))
+                .ok_or_else(|| anyhow::anyhow!("Job {id}: not among the agent's recent jobs"))
         })
         .collect()
 }
 
-/// The port a job ran on, named by its hub's title while the hub is connected.
-pub fn place(state: &State, job: &JobRecord) -> String {
+/// The hub a job ran on, by its title while the hub is connected.
+fn hub<'a>(state: &'a State, job: &'a JobRecord) -> &'a str {
     let hub = state.hubs.iter().find(|hub| hub.serial == job.hub);
-    let hub = hub.map_or(job.hub.as_str(), |hub| hub.title.as_str());
-    format!("{hub} {}", job.port.number())
+    hub.map_or(job.hub.as_str(), |hub| hub.title.as_str())
+}
+
+/// The port a job ran on, as a sentence names it.
+pub fn place(state: &State, job: &JobRecord) -> String {
+    format!("{} port {}", hub(state, job), job.port.number())
 }
 
 /// What the job is doing, or how it ended.
@@ -143,8 +168,8 @@ fn job_status(state: &State, job: &JobRecord, screen: Option<&Screen>) -> String
         && port.status != PortStatus::Idle
     {
         return match screen {
-            Some(screen) => status::status(state, port, screen),
-            None => status::event(port),
+            Some(screen) => text::status(screen.context(state), port),
+            None => crate::status::event(port),
         };
     }
     match job
@@ -178,10 +203,11 @@ pub fn list(state: &State, screen: &Screen) -> String {
         .flexible(3)
         .wrap_last();
     for job in &state.jobs {
+        // The column names the port, so the cell needs only the hub and number.
         let mut identity = [
             job.id.to_string(),
             screen.time(job.started_at),
-            place(state, job),
+            format!("{} {}", hub(state, job), job.port.number()),
             job.device.clone().unwrap_or_default(),
         ];
         for op in &job.operations {
@@ -190,7 +216,7 @@ pub fn list(state: &State, screen: &Screen) -> String {
                 if let Some(port) = current_port(state, job)
                     && port.status == PortStatus::WaitingForImage
                 {
-                    status = status::status(state, port, screen);
+                    status = text::status(screen.context(state), port);
                 } else if let Some(left) = job
                     .run
                     .active_restore()
@@ -212,7 +238,7 @@ pub fn list(state: &State, screen: &Screen) -> String {
     grid.render(0, &grid.widths(), screen.width)
 }
 
-fn rows(state: &State) -> Vec<(String, String)> {
+fn events(state: &State) -> Vec<(String, String)> {
     state
         .jobs
         .iter()
@@ -232,9 +258,9 @@ fn rows(state: &State) -> Vec<(String, String)> {
 pub fn detail(state: &State, job: &JobRecord, screen: &Screen) -> String {
     let title = format!("Job {}", job.id);
     let mut details = Details::default();
-    details.add_some("Device", job.device.as_deref());
+    details.add_some("Device", job.device.clone());
     for op in &job.operations {
-        details.add(words::job_kind(op.kind), &op.status);
+        details.add(words::job_kind(op.kind), op.status.clone());
     }
     if !job.run.finished()
         && let Some(port) = current_port(state, job)
@@ -243,35 +269,88 @@ pub fn detail(state: &State, job: &JobRecord, screen: &Screen) -> String {
             PortStatus::Working { .. } | PortStatus::Idle | PortStatus::Restarting
         )
     {
-        details.add("Connection", status::status(state, port, screen));
+        details.add("Status", text::status(screen.context(state), port));
     }
-    let hub = state.hubs.iter().find(|hub| hub.serial == job.hub);
-    let hub = hub.map_or(job.hub.as_str(), |hub| hub.title.as_str());
-    details.add("Port", format!("{hub} · Port {}", job.port.number()));
+    details.add("Port", place(state, job));
     details.add_some("Serial", job.serial.clone());
-    details.add_some("ECID", job.run.ecid.clone());
+    details.add_some("ECID", job.run.ecid.as_deref().map(words::ecid));
     details.add("Started", screen.time(job.started_at));
     details.add_some("Finished", job.finished_at.map(|at| screen.time(at)));
     let mut steps = Details::default();
     for step in &job.run.steps {
-        for (i, line) in words::step(step, screen.now).into_iter().enumerate() {
-            steps.add(
-                if i == 0 {
-                    words::step_title(step.kind)
-                } else {
-                    ""
-                },
-                line,
-            );
-        }
+        steps.add_all(step_title(step.kind), self::step(step, screen.now));
     }
     format!("{title}\n{}  Steps\n{}", details.render(2), steps.render(4))
+}
+
+fn step_title(kind: StepKind) -> &'static str {
+    match kind {
+        StepKind::Restore => "Restore",
+        StepKind::Revive => "Revive",
+        StepKind::CheckSetup => "Check setup",
+        StepKind::SetRegion => "Set region",
+        StepKind::Activate => "Activate",
+        StepKind::RequestEnrollment => "Request enrollment",
+    }
+}
+
+/// A step's state with its details.
+fn step(step: &OperationStep, now: chrono::DateTime<chrono::Utc>) -> Vec<String> {
+    let erase_failed = matches!(step.erase, Some(EraseVerdict::Failed { .. }));
+    let mut parts = vec![match step.state {
+        StepState::Pending => "Pending".into(),
+        StepState::NotStarted => "Didn't start".into(),
+        StepState::Active if step.restarting() => "Restarting".into(),
+        StepState::Active => match &step.progress {
+            Some(progress) if !progress.name.is_empty() => {
+                let mut caption = format!("{} {}%", progress.name, progress.percent);
+                if let Some(left) = step
+                    .estimated_completion_at
+                    .and_then(|at| words::remaining(at, now))
+                {
+                    caption.push_str(&format!(" — {left}"));
+                }
+                caption
+            }
+            _ => words::working(
+                step.kind.operation(),
+                step.progress.as_ref().map(|progress| progress.percent),
+                step.estimated_completion_at,
+                now,
+            ),
+        },
+        StepState::Complete if erase_failed => "Installation complete".into(),
+        StepState::Complete => "Complete".into(),
+        StepState::Failed => "Failed".into(),
+        StepState::Unconfirmed => "Unconfirmed".into(),
+        StepState::OnDevice => "Incomplete".into(),
+        StepState::Skipped => "Skipped".into(),
+    }];
+    if let Some(message) = step
+        .prompt
+        .map(|prompt| prompt.instruction(step.kind))
+        .or(step.error.as_deref())
+    {
+        parts.push(message.to_owned());
+    }
+    if let Some(system) = &step.system {
+        parts.push(words::system(system));
+    }
+    if let Some(language) = &step.language {
+        parts.push(format!("{}, {}", language.language, language.locale));
+    }
+    if let Some(erase) = &step.erase
+        && (erase_failed || step.state != StepState::Active)
+    {
+        parts.push(erase.to_string());
+    }
+    parts
 }
 
 /// Follow jobs until they finish. A terminal shows a bar for each job. Otherwise each job
 /// gets a timestamped line when it moves on. Stopping early leaves the jobs running.
 pub fn follow(client: &mut Client, ids: &[u64]) -> Result<bool> {
-    let numbers = ids.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
+    let numbers = numbers(ids);
     let bars = MultiProgress::with_draw_target(ProgressDrawTarget::stderr());
     let interactive = io::stderr().is_terminal();
     {
@@ -280,7 +359,9 @@ pub fn follow(client: &mut Client, ids: &[u64]) -> Result<bool> {
         // Clearing the bars leaves the terminal tidy for the hint.
         ctrlc::set_handler(move || {
             let _ = bars.clear();
-            eprintln!("Stopped following. The jobs continue: iasis jobs {numbers} --watch");
+            eprintln!(
+                "Stopped following. The jobs continue. Run `iasis jobs follow {numbers}` to follow them again."
+            );
             std::process::exit(130);
         })?;
     }
@@ -387,9 +468,9 @@ fn summarize<'a>(state: &State, jobs: impl IntoIterator<Item = &'a JobRecord>) -
     let mut attention = Vec::new();
     for job in &jobs {
         println!(
-            "{}  Job {}  {}",
-            place(state, job),
+            "Job {}  {}  {}",
             job.id,
+            place(state, job),
             job_status(state, job, None)
         );
         if !job.succeeded() {
@@ -400,7 +481,7 @@ fn summarize<'a>(state: &State, jobs: impl IntoIterator<Item = &'a JobRecord>) -
         println!("{}", totals(&jobs));
     }
     if !attention.is_empty() {
-        println!("Details: iasis jobs {}", attention.join(","));
+        println!("Run `iasis jobs show {}` for details.", attention.join(","));
     }
     attention.is_empty()
 }

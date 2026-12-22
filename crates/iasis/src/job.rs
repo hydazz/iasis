@@ -29,6 +29,7 @@ use crate::{
     images::{Lease, Store},
     logging::hub_port,
     restore::{Operation, RestoreEngine, RestoreState, Timing, Worker},
+    text::words::capitalised,
     topology::{Attachment, Snapshot},
     watch::Watch,
 };
@@ -1104,7 +1105,7 @@ impl ModeEntry {
             {
                 let ready = assessment
                     .can_confirm(state, &missing)
-                    .map_err(anyhow::Error::msg)?;
+                    .map_err(|reason| anyhow::anyhow!(capitalised(&reason)))?;
                 return Ok(if ready { located(tracker) } else { Next::Wait });
             }
         } else if self.expected.is_some()
@@ -1132,7 +1133,7 @@ impl ModeEntry {
             Err(_) if self.requested.is_some() || assessment.signal == dfu::Signal::Settling => {
                 return Ok(Next::Wait);
             }
-            Err(reason) => bail!(reason),
+            Err(reason) => bail!(capitalised(&reason)),
         };
         if matches!(access, RestoreAccess::InDfu | RestoreAccess::InRecovery)
             && let Some(tracker) = tracker

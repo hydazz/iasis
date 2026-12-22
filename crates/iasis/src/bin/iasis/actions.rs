@@ -6,7 +6,7 @@ use std::{
 };
 
 use anyhow::{Result, bail, ensure};
-use iasis::agent::Client;
+use iasis::{agent::Client, text::words};
 use iasis_api::{
     Confirmed, DeviceKind, DeviceMode, HubView, Offer, Operation, Planned, PortStatus, PortView,
     Reply, Request, RestoreOptions, RestorePlan, RestoreSettings, Selection, SetupChoices,
@@ -16,7 +16,7 @@ use iasis_api::{
 use crate::{
     cli,
     output::{self, Screen},
-    progress, target, words,
+    progress, target,
 };
 
 /// Returns whether every job succeeded, or `true` when not following them.
@@ -29,7 +29,7 @@ pub fn restore(client: &mut Client, args: cli::Restore) -> Result<bool> {
     let hub = target::hub(&state, args.act.hub.hub.as_deref())?;
     let selection = target::selection(hub, &args.act.ports)?;
     if hub.shortage == Some(Shortage::Limit) {
-        output::warning(&format!("{}: power limit reached", hub.title));
+        output::warning(&format!("{}: host power limit reached", hub.title));
     }
     let Reply::Plan(restore_plan) = prepare(selection, Operation::Restore)? else {
         bail!("The agent returned no restore plan");
@@ -144,9 +144,9 @@ pub fn plan(state: &State, plan: &RestorePlan, options: &RestoreOptions, latest:
                 ));
             }
             [
-                format!("Port {}", device.port.number()),
+                place(state, &device.hub, device.port),
                 name,
-                device.ecid.clone(),
+                words::ecid(&device.ecid),
                 image(device.offer.as_ref(), latest),
             ]
         })
@@ -200,6 +200,13 @@ pub fn plan(state: &State, plan: &RestorePlan, options: &RestoreOptions, latest:
     text
 }
 
+/// A port as a sentence names it, by its hub's title while the hub is connected.
+fn place(state: &State, hub: &str, port: iasis_api::Port) -> String {
+    let title = state.hubs.iter().find(|view| view.serial == hub);
+    let title = title.map_or(hub, |view| view.title.as_str());
+    format!("{title} port {}", port.number())
+}
+
 fn port<'a>(state: &'a State, device: &Planned) -> Option<&'a PortView> {
     let hub = state.hubs.iter().find(|hub| hub.serial == device.hub)?;
     hub.ports.get(device.port.index())
@@ -208,13 +215,13 @@ fn port<'a>(state: &'a State, device: &Planned) -> Option<&'a PortView> {
 /// The image a device will get, as the confirmation shows it.
 fn image(offer: Option<&Offer>, latest: bool) -> String {
     let Some(offer) = offer else {
-        return "image chosen once the model is known".into();
+        return "Image chosen once the model is known".into();
     };
     let Some(release) = offer.chosen(latest) else {
         return offer
             .problem
             .clone()
-            .unwrap_or_else(|| "no signed release found".into());
+            .unwrap_or_else(|| "No signed release found".into());
     };
     let name = format!("{} {} ({})", release.os, release.version, release.build);
     if offer.held.as_ref() == Some(release) {
@@ -253,7 +260,7 @@ pub fn revive(client: &mut Client, args: cli::Revive) -> Result<bool> {
     let state = client.state()?;
     let hub = target::hub(&state, args.act.hub.hub.as_deref())?;
     if hub.shortage == Some(Shortage::Limit) {
-        output::warning(&format!("{}: power limit reached", hub.title));
+        output::warning(&format!("{}: host power limit reached", hub.title));
     }
     let selection = target::selection(hub, &args.act.ports)?;
     let Reply::Prepared(hubs) = prepare(selection, Operation::Revive)? else {
@@ -307,25 +314,25 @@ fn submit(client: &mut Client, request: &Request, follow: &cli::Follow) -> Resul
         return Ok(complete);
     }
     let numbers: Vec<_> = ids.iter().map(u64::to_string).collect();
-    let started = match numbers.as_slice() {
-        [one] => format!("job {one}"),
-        many => format!("jobs {}", words::list(many)),
+    let (started, them) = match numbers.as_slice() {
+        [one] => (format!("job {one}"), "it"),
+        many => (format!("jobs {}", words::list(many)), "them"),
     };
     eprintln!(
-        "Started {started}. To follow from elsewhere: iasis jobs {} --watch",
+        "Started {started}. Run `iasis jobs follow {}` to follow {them} from elsewhere.",
         numbers.join(",")
     );
     Ok(crate::jobs::follow(client, &ids)? && complete)
 }
 
-pub fn reboot(client: &mut Client, args: cli::Act) -> Result<()> {
+pub fn restart(client: &mut Client, args: cli::Act) -> Result<()> {
     let state = client.state()?;
     let hub = target::hub(&state, args.hub.hub.as_deref())?;
     client.request(&Request::Reboot {
         hubs: vec![target::selection(hub, &args.ports)?],
     })?;
     for port in args.ports {
-        println!("Port {}: asked the device to restart", port.number());
+        println!("{} port {}: restart requested", hub.title, port.number());
     }
     Ok(())
 }
@@ -345,7 +352,11 @@ pub fn dfu(client: &mut Client, args: cli::Act) -> Result<()> {
     for target in &selection.targets {
         let row = &hub.ports[target.port.index()];
         if in_dfu(row) {
-            println!("Port {}: already in DFU", target.port.number());
+            println!(
+                "{} port {}: already in DFU",
+                hub.title,
+                target.port.number()
+            );
             continue;
         }
         if row.mode != Some(DeviceMode::PortDfu) {
@@ -390,13 +401,14 @@ pub fn dfu(client: &mut Client, args: cli::Act) -> Result<()> {
     }
     waiting.finish_and_clear();
     for target in pending {
-        let port = target.port.number();
         let reason = match target.ecid {
             Some(ecid) => format!("couldn't confirm DFU for ECID {ecid:#X}"),
             None => "the device didn't appear in DFU".into(),
         };
         failed.push(format!(
-            "Port {port}: {reason} within {} seconds",
+            "{} port {}: {reason} within {} seconds",
+            hub.title,
+            target.port.number(),
             timeout.as_secs()
         ));
     }
@@ -418,7 +430,10 @@ fn dfu_result(state: &State, selected: &Selection, target: &Target) -> Result<Op
             .iter()
             .find(|hub| hub.serial == selected.hub && hub.session == Some(selected.session))
         else {
-            bail!("Port {port}: lost the hub session before DFU could be confirmed");
+            bail!(
+                "{}: lost the hub session before DFU could be confirmed",
+                place(state, &selected.hub, target.port)
+            );
         };
         let Some(row) = hub.ports.get(target.port.index()) else {
             return Ok(None);
@@ -430,12 +445,12 @@ fn dfu_result(state: &State, selected: &Selection, target: &Target) -> Result<Op
             }
             let id = row
                 .ecid
-                .as_ref()
-                .map(|id| format!(" (ECID {id})"))
+                .as_deref()
+                .map(|id| format!(" (ECID {})", words::ecid(id)))
                 .unwrap_or_default();
             bail!(
-                "{} port {port}: a device appeared in DFU{id} after the connection changed. \
-                 Iasis can't confirm it's the same device.",
+                "{} port {port}: a device appeared in DFU{id} after the connection changed, so \
+                 Iasis can't confirm it's the same device",
                 hub.title
             );
         }
@@ -453,7 +468,7 @@ fn dfu_result(state: &State, selected: &Selection, target: &Target) -> Result<Op
             "{} port {}: {}",
             hub.title,
             row.number.number(),
-            words::status(row, Screen::current().now)
+            words::phrase(&words::status(row, Screen::current().now))
         );
     }
     Ok(None)
@@ -507,7 +522,7 @@ mod tests {
         row.mode = Some(DeviceMode::Dfu);
         row.ecid = Some("000000000000002a".into());
         let error = result(&state).unwrap_err().to_string();
-        assert!(error.contains("appeared in DFU (ECID 000000000000002a)"));
+        assert!(error.contains("appeared in DFU (ECID 0x2A)"));
         assert!(error.contains("can't confirm it's the same device"));
     }
 
@@ -526,7 +541,7 @@ mod tests {
                 result(&state)
                     .unwrap_err()
                     .to_string()
-                    .contains("hub session")
+                    .contains("Bench A port 1: lost the hub session")
             );
         }
     }

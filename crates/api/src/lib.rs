@@ -890,7 +890,7 @@ impl std::fmt::Display for EraseVerdict {
         match self {
             Self::Confirmed { .. } => f.write_str("Erase confirmed"),
             Self::Failed { evidence } => write!(f, "Erase failed: {evidence}"),
-            Self::Unconfirmed => f.write_str("No erase checkpoint reported"),
+            Self::Unconfirmed => f.write_str("Erase not confirmed"),
         }
     }
 }
@@ -1197,7 +1197,9 @@ pub struct PortUsb {
     pub superspeed: Companion,
     /// USB enumeration can be empty even with a device physically attached.
     pub devices: Vec<UsbDevice>,
-    pub assessment: Option<String>,
+    /// Why `iasis dfu` would refuse this port, from the same check the command makes. Absent
+    /// when it would signal DFU.
+    pub dfu_refusal: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]

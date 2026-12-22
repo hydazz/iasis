@@ -3,13 +3,16 @@
 use std::{fs::File, path::Path};
 
 use anyhow::{Context, Result, bail};
-use iasis::agent::Client;
+use iasis::{
+    agent::Client,
+    text::{Details, words},
+};
 use iasis_api::{Image, Images, Release, Reply, Request};
 
 use crate::{
-    cli::ImagesCommand,
-    output::{self, Details, Grid, Screen},
-    progress, target, words,
+    cli::{self, ImagesCommand},
+    output::{self, Feed, Grid, Screen, Watch},
+    progress, target,
 };
 
 fn available(client: &mut Client) -> Result<Images> {
@@ -20,18 +23,31 @@ fn available(client: &mut Client) -> Result<Images> {
     Ok(images)
 }
 
-pub fn run(client: &mut Client, command: Option<ImagesCommand>) -> Result<()> {
-    match command.unwrap_or(ImagesCommand::List { json: false }) {
-        ImagesCommand::List { json } => {
-            if json {
+pub fn run(client: &mut Client, command: Option<ImagesCommand>, list: cli::View) -> Result<()> {
+    match command.unwrap_or(ImagesCommand::List(list)) {
+        ImagesCommand::List(view) if view.watch => {
+            let mut watch = Watch::new(view.json.json);
+            watch.start()?;
+            let mut feed = Feed::new(false);
+            loop {
+                let images = feed.next(client)?.images;
+                watch.show(
+                    &images,
+                    |images| self::list(images, &Screen::current()),
+                    events,
+                )?;
+            }
+        }
+        ImagesCommand::List(view) => {
+            if view.json.json {
                 return output::json(&client.state()?.images);
             }
-            print!("{}", list(&available(client)?, &Screen::current()));
+            print!("{}", self::list(&available(client)?, &Screen::current()));
         }
         ImagesCommand::Show { id, json } => {
             let images = available(client)?;
             let image = target::image(&images.images, &id)?;
-            if json {
+            if json.json {
                 return output::json(image);
             }
             print!("{}", show(&images, image, &Screen::current()));
@@ -40,9 +56,9 @@ pub fn run(client: &mut Client, command: Option<ImagesCommand>) -> Result<()> {
             let releases = match client.ask(&Request::Releases { model })? {
                 Reply::Releases(releases) => releases,
                 Reply::Error(error) => bail!(error),
-                _ => bail!("The agent sent no releases"),
+                _ => bail!("The agent sent no releases."),
             };
-            if json {
+            if json.json {
                 return output::json(&releases);
             }
             let images = available(client)?;
@@ -59,17 +75,17 @@ pub fn run(client: &mut Client, command: Option<ImagesCommand>) -> Result<()> {
         ImagesCommand::Cancel { id } => {
             let image = image_id(client, &id)?;
             client.request(&Request::CancelDownload { image })?;
-            println!("Cancelled download {id}");
+            println!("{id}: download cancelled");
         }
         ImagesCommand::Retry { id } => {
             let image = image_id(client, &id)?;
             client.request(&Request::RetryDownload { image })?;
-            println!("Queued download {id}");
+            println!("{id}: download queued");
         }
         ImagesCommand::Remove { id } => {
             let image = image_id(client, &id)?;
             client.request(&Request::Remove { image })?;
-            println!("Removed {id}");
+            println!("{id}: removed");
         }
     }
     Ok(())
@@ -89,6 +105,25 @@ fn state(images: &Images, image: &Image) -> String {
         (None, true, false) => "Ready".into(),
         (None, false, _) => "Waiting to download".into(),
     }
+}
+
+/// Each image's status as a pipe shows it, so a download reports as it moves on.
+fn events(images: &Images) -> Vec<(String, String)> {
+    images
+        .images
+        .iter()
+        .map(|image| {
+            let mut status = state(images, image);
+            if let Some(fetch) = images.fetch.as_ref().filter(|fetch| fetch.id == image.id) {
+                let percent = fetch.done * 100 / fetch.bytes.max(1);
+                status = format!("Downloading {}%", percent / 10 * 10);
+            }
+            (
+                image.id.clone(),
+                format!("{} {} ({})  {status}", image.os, image.version, image.build),
+            )
+        })
+        .collect()
 }
 
 pub fn list(images: &Images, screen: &Screen) -> String {
@@ -170,7 +205,7 @@ fn import(client: &mut Client, path: &Path) -> Result<()> {
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
-        .context("The file has no name")?;
+        .context("The file has no name.")?;
     let transfer = progress::transfer(bytes, format!("Sending {name}"), "Checking the IPSW".into());
     let sent = client.upload(
         &Request::Import {
@@ -181,6 +216,6 @@ fn import(client: &mut Client, path: &Path) -> Result<()> {
     );
     transfer.bar.finish_and_clear();
     sent?;
-    println!("Imported {name}");
+    println!("{name}: imported");
     Ok(())
 }

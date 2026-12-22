@@ -4,12 +4,16 @@ use std::{
     collections::BTreeMap,
     fmt::Write as _,
     io::{self, IsTerminal, Write},
+    thread,
+    time::Duration,
 };
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use chrono::{DateTime, Local, NaiveDateTime, Utc};
 use comfy_table::{ColumnConstraint, ContentArrangement, Row, Table, Width, presets::NOTHING};
 use console::{Term, style};
+use iasis::{agent::Client, text::Context};
+use iasis_api::{Reply, Request, State};
 use serde::Serialize;
 
 /// What a view needs from the world, so tests can fix it.
@@ -29,6 +33,13 @@ impl Screen {
             width: Term::stdout()
                 .size_checked()
                 .map_or(120, |(_, columns)| columns),
+        }
+    }
+
+    pub fn context<'a>(&self, state: &'a State) -> Context<'a> {
+        Context {
+            state,
+            now: self.now,
         }
     }
 
@@ -150,41 +161,6 @@ impl Grid {
     }
 }
 
-/// Labelled lines with the values lined up, for one object's details.
-#[derive(Default)]
-pub struct Details {
-    lines: Vec<(String, String)>,
-}
-
-impl Details {
-    pub fn add(&mut self, label: impl Into<String>, value: impl Into<String>) {
-        let value = value.into();
-        if !value.is_empty() {
-            self.lines.push((label.into(), value));
-        }
-    }
-
-    pub fn add_some(&mut self, label: &str, value: Option<impl Into<String>>) {
-        if let Some(value) = value {
-            self.add(label, value);
-        }
-    }
-
-    pub fn render(&self, indent: usize) -> String {
-        let width = self
-            .lines
-            .iter()
-            .map(|(label, _)| label.len())
-            .max()
-            .unwrap_or(0);
-        let mut text = String::new();
-        for (label, value) in &self.lines {
-            writeln!(text, "{:indent$}{label:width$}  {value}", "").unwrap();
-        }
-        text
-    }
-}
-
 pub fn json(value: &impl Serialize) -> Result<()> {
     let mut out = io::stdout().lock();
     serde_json::to_writer_pretty(&mut out, value)?;
@@ -282,5 +258,47 @@ impl Watch {
             term.clear_screen()?;
         }
         Ok(())
+    }
+}
+
+/// Where a watched view gets its updates. The agent's change stream leaves out continuous
+/// measurements, so a view that shows them reads again every second instead.
+pub enum Feed {
+    Changes { open: bool },
+    Poll { first: bool },
+}
+
+impl Feed {
+    pub fn new(measurements: bool) -> Self {
+        if measurements {
+            Self::Poll { first: true }
+        } else {
+            Self::Changes { open: false }
+        }
+    }
+
+    /// The next state. While the stream is open, the client takes no other requests.
+    pub fn next(&mut self, client: &mut Client) -> Result<State> {
+        match self {
+            Self::Changes { open } => {
+                let reply = if *open {
+                    client.receive()?
+                } else {
+                    *open = true;
+                    client.ask(&Request::Watch)?
+                };
+                match reply {
+                    Reply::State(state) => Ok(*state),
+                    Reply::Error(error) => bail!(error),
+                    _ => bail!("The agent sent no state."),
+                }
+            }
+            Self::Poll { first } => {
+                if !std::mem::take(first) {
+                    thread::sleep(Duration::from_secs(1));
+                }
+                client.state()
+            }
+        }
     }
 }

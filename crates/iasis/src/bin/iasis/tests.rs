@@ -1,9 +1,10 @@
-//! Check the output that operators act on: erase results and the erase confirmation.
+//! Check the output that operators act on: erase results, the erase confirmation and piped
+//! status.
 
 use chrono::DateTime;
 use iasis_api::{Reply, RestoreOptions, State};
 
-use crate::{actions, jobs, output::Screen};
+use crate::{actions, jobs, output::Screen, status};
 
 fn fixture<T: serde::de::DeserializeOwned>(name: &str) -> T {
     let path = format!("{}/../api/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
@@ -65,10 +66,21 @@ fn the_erase_confirmation_names_each_device_and_the_build_it_installs() {
     let stored = actions::plan(&state, &plan, &options, false);
     let latest = actions::plan(&state, &plan, &options, true);
     for device in &plan.devices {
-        assert!(stored.contains(&device.ecid) && latest.contains(&device.ecid));
+        let ecid = iasis::text::words::ecid(&device.ecid);
+        assert!(stored.contains(&ecid) && latest.contains(&ecid));
     }
     assert!(stored.contains("26A100"));
     assert!(stored.contains("Use --latest to install macOS 27.2.1 (26B131) instead."));
     assert!(!latest.contains("--latest"));
     assert!(latest.contains("26B131") && !latest.contains("26A100"));
+}
+
+#[test]
+fn a_pipe_reports_an_empty_port() {
+    let events = status::events(&state());
+    let (_, event) = events
+        .iter()
+        .find(|(key, _)| key == "A0000000A5150011/1")
+        .unwrap();
+    assert_eq!(event, "Bench · 0011 port 1  No device");
 }

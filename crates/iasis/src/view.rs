@@ -300,19 +300,9 @@ pub(crate) fn setup_ready(
         && models.supports_setup(seen.ecid, device)
 }
 
-pub(crate) fn name(
-    ecid: Option<u64>,
-    live: Option<&Device>,
-    debug: DebugActions,
-    host: &Host,
-) -> Option<String> {
-    known_name(ecid, live, host)
-        .or_else(|| apple(ecid, live, debug).then(|| APPLE_DEVICE.to_owned()))
-}
-
 /// Prefer the saved identity for this ECID to the current USB product name. The same device
 /// can report a generic product name after changing USB mode.
-fn known_name(ecid: Option<u64>, live: Option<&Device>, host: &Host) -> Option<String> {
+pub(crate) fn known_name(ecid: Option<u64>, live: Option<&Device>, host: &Host) -> Option<String> {
     let Host { store, models } = *host;
     ecid.and_then(|ecid| models.name(ecid, store))
         .or_else(|| live.and_then(|device| DeviceModel::read(device).name(store)))
@@ -680,7 +670,7 @@ pub(crate) fn diagnostics(serial: u64, status: Status, snapshot: &Snapshot) -> D
                     apple: None,
                 }))
                 .collect(),
-            assessment: dfu_assessment(serial, slot.port, &status, snapshot),
+            dfu_refusal: dfu_refusal(serial, slot.port, &status, snapshot),
         })
         .collect();
     Diagnostics {
@@ -692,16 +682,11 @@ pub(crate) fn diagnostics(serial: u64, status: Status, snapshot: &Snapshot) -> D
     }
 }
 
-fn dfu_assessment(serial: u64, port: Port, status: &Status, snapshot: &Snapshot) -> Option<String> {
-    let assessment = dfu::assess(serial, port, status, snapshot, None);
-    if assessment.signal == dfu::Signal::DifferentDevice {
-        return None;
-    }
-    let actions = assessment.actions(&status.ports[port.index()], crate::native::mux::missing_for);
-    Some(match actions.needs {
-        Some(needs) => format!("{} {}", assessment.describe(), needs.reason),
-        None => assessment.describe(),
-    })
+fn dfu_refusal(serial: u64, port: Port, status: &Status, snapshot: &Snapshot) -> Option<String> {
+    dfu::assess(serial, port, status, snapshot, None)
+        .actions(&status.ports[port.index()], crate::native::mux::missing_for)
+        .dfu
+        .err()
 }
 
 fn usb_device(device: &topology::UsbDevice) -> UsbDevice {
@@ -748,13 +733,6 @@ pub fn temperature(ratio_ppm: u32) -> Option<f64> {
         }
     }
     Some((cold + hot) / 2.0)
-}
-
-pub fn die_temperature(mc: Option<i32>) -> String {
-    mc.map_or_else(
-        || "unavailable".into(),
-        |mc| format!("{:.1}°C", f64::from(mc) / 1000.0),
-    )
 }
 
 #[cfg(test)]
@@ -1209,7 +1187,7 @@ pub(crate) mod tests {
             );
             assert!(!row.restore && !row.dfu);
         }
-        assert_eq!(diagnostics(1, status, &usb).ports[0].assessment, None);
+        assert!(diagnostics(1, status, &usb).ports[0].dfu_refusal.is_some());
     }
 
     #[test]
@@ -1298,7 +1276,7 @@ pub(crate) mod tests {
             function(superspeed, (0x0424, 0x7206), Speed::SuperPlus),
             Device {
                 product: Some("Iasis".into()),
-                serial_number: Some("A0E012192CDFDB67".into()),
+                serial_number: Some("a0e012192cdfdb67".into()),
                 ..function(&management, (0x1209, 0x0001), Speed::Full)
             },
         ];

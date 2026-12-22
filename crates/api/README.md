@@ -84,7 +84,7 @@ The port's `status` describes current activity. For `working` and `finished`, us
 | `awaiting`            | ID of an IPSW being fetched for this port. Match it to `images.fetch` for download progress. Use the image ID for removal too. Several archives can share a build number.          |
 | `light`, `fault`      | The physical light's colour, pulse and dimming, and any fault shown on the hub. See the [hub controls](../../hardware/boards/iasis/README.md#controls).                            |
 
-In a `diagnostics` reply, a port's `assessment` can be null. Read the USB descriptors in `devices` independently of the DFU assessment.
+In a `diagnostics` reply, a port's `dfu_refusal` says why `dfu` would be refused, from the same check the agent makes. It's absent when DFU would be signalled. Read the USB descriptors in `devices` independently of it.
 
 A job can include more than one operation. For example, Restore and Advance Setup report their results independently. The restore step records installation and the media-key erase verdict separately. An explicit erase failure skips automatic setup. An unconfirmed erase stays unconfirmed even when setup succeeds.
 

@@ -42,29 +42,30 @@ pub enum Signal {
 }
 
 impl Signal {
+    /// A phrase that follows the port it describes, as in `Bench port 1: no device`.
     pub fn description(self) -> &'static str {
         match self {
-            Self::Available => "DFU available.",
-            Self::AlreadyDfu => "Already in DFU.",
-            Self::AlreadyRecovery => "In recovery.",
-            Self::Recoverable => "Can restart into recovery.",
-            Self::PortDfu => "Switching from Port DFU to DFU.",
-            Self::Restoring => "Restore running or unconfirmed.",
-            Self::Disabled => "Port off.",
-            Self::NoAttachment => "Empty.",
-            Self::NoTargetPower => "Hub needs power.",
-            Self::HostPowerShort => "Power limit reached.",
-            Self::WaitingPower => "Waiting for power.",
-            Self::Fault => "Port fault.",
-            Self::Busy => "Command pending.",
-            Self::Settling => "Power settling.",
-            Self::NoPdContract => "No PD contract.",
-            Self::NoDebug => "DFU signalling unavailable.",
-            Self::NotOffered => "DFU not offered.",
-            Self::NotDfuPort => "Not the DFU port.",
-            Self::Ambiguous => "Several devices on this port.",
-            Self::InterfaceUnavailable => "USB driver unavailable.",
-            Self::DifferentDevice => "Not an Apple device.",
+            Self::Available => "DFU available",
+            Self::AlreadyDfu => "already in DFU",
+            Self::AlreadyRecovery => "in recovery",
+            Self::Recoverable => "can restart into recovery",
+            Self::PortDfu => "switching from Port DFU to DFU",
+            Self::Restoring => "restore running or unconfirmed",
+            Self::Disabled => "switched off",
+            Self::NoAttachment => "no device",
+            Self::NoTargetPower => "the hub needs power",
+            Self::HostPowerShort => "host power limit reached",
+            Self::WaitingPower => "waiting for power",
+            Self::Fault => "port fault",
+            Self::Busy => "command pending",
+            Self::Settling => "power settling",
+            Self::NoPdContract => "no PD contract",
+            Self::NoDebug => "DFU signalling unavailable",
+            Self::NotOffered => "DFU not offered",
+            Self::NotDfuPort => "not the DFU port",
+            Self::Ambiguous => "several devices on this port",
+            Self::InterfaceUnavailable => "USB driver unavailable",
+            Self::DifferentDevice => "not an Apple device",
         }
     }
 }
@@ -88,32 +89,6 @@ pub enum Outcome {
     IdentityChanged,
     TargetUnclear,
     IdentityUnverified,
-}
-
-impl Outcome {
-    pub fn description(self) -> &'static str {
-        match self {
-            Self::Dfu => "In DFU.",
-            Self::DfuAfterReattach => "Reconnected in DFU, ECID unmatched.",
-            Self::DebugUsb => "Apple Debug USB detected.",
-            Self::PortDfu => "In Port DFU.",
-            Self::Recovery => "In recovery.",
-            Self::StillBooted => "Still booted.",
-            Self::StillEnumerated => "USB mode unchanged.",
-            Self::UsbDisappeared | Self::CheckMacSocket => {
-                "Acknowledged, then left USB. Port powered."
-            }
-            Self::CheckMacAfterReattach => {
-                "Reconnected after acknowledging. Port powered, no data link."
-            }
-            Self::NoDfuObserved => "No DFU device detected.",
-            Self::HubRestarted => "Hub restarted.",
-            Self::AttachmentChanged => "USB-C connection changed.",
-            Self::IdentityChanged => "Device moved or ECID changed.",
-            Self::TargetUnclear => "No single Apple device on this port.",
-            Self::IdentityUnverified => "USB mode detected, ECID unmatched.",
-        }
-    }
 }
 
 #[derive(Debug, Serialize)]
@@ -173,7 +148,7 @@ impl Assessment {
             _ if port.debug_actions == DebugActions::Pending || !self.ready => {
                 refused(Signal::Settling)
             }
-            _ if !port.offers(PortAction::Reboot) => Err("Restart not offered.".into()),
+            _ if !port.offers(PortAction::Reboot) => Err("restart not offered".into()),
             _ => Ok(()),
         };
         let path = match self.signal {
@@ -192,7 +167,7 @@ impl Assessment {
                 Ok((RestoreAccess::EnterRecovery, AppleMode::Booted))
             }
             Signal::AlreadyDfu | Signal::AlreadyRecovery | Signal::Recoverable => {
-                Err("ECID unknown.".into())
+                Err("ECID unknown".into())
             }
             signal => Err(self.reason(signal)),
         };
@@ -229,7 +204,7 @@ impl Assessment {
 
     fn reason(&self, signal: Signal) -> String {
         match (signal, self.port_error) {
-            (Signal::Fault, Some(error)) => format!("Port fault: {error}."),
+            (Signal::Fault, Some(error)) => format!("port fault: {error}"),
             _ => signal.description().into(),
         }
     }
@@ -237,47 +212,6 @@ impl Assessment {
     /// A device behind Debug USB may disappear briefly on its way into DFU.
     pub fn unclear(&self) -> bool {
         self.outcome == Some(Outcome::TargetUnclear) && self.signal != Signal::DifferentDevice
-    }
-
-    pub fn describe(&self) -> String {
-        let mode = match self.usb_mode {
-            Some(AppleMode::Dfu) => "USB DFU (05ac:1227)",
-            Some(AppleMode::KisDfu) => "DFU over Apple Debug USB (05ac:1881)",
-            Some(AppleMode::Kis) => "Apple Debug USB (05ac:1881)",
-            Some(AppleMode::Recovery) => "Recovery mode",
-            Some(AppleMode::PortDfu) => "Port DFU",
-            Some(AppleMode::Booted) => "Booted",
-            Some(AppleMode::Restore) => "Restore",
-            None => "",
-        };
-        let mut parts = Vec::new();
-        if !mode.is_empty() {
-            parts.push(match self.ecid {
-                Some(ecid) => format!("{mode}, ECID {ecid:#X}."),
-                None if matches!(
-                    self.usb_mode,
-                    Some(AppleMode::Dfu | AppleMode::Kis | AppleMode::KisDfu)
-                ) =>
-                {
-                    format!("{mode}. ECID unavailable.")
-                }
-                None => format!("{mode}."),
-            });
-        }
-        match (self.signal, self.outcome) {
-            (Signal::AlreadyDfu, _) | (Signal::Available | Signal::PortDfu, Some(_)) => {}
-            _ => parts.push(self.reason(self.signal)),
-        }
-        if let Some(outcome) = self.outcome {
-            if outcome == Outcome::Dfu {
-                if self.prior_ecid.is_none() {
-                    parts.push("ECID unknown before the request.".into());
-                }
-            } else {
-                parts.push(outcome.description().into());
-            }
-        }
-        parts.join(" ")
     }
 }
 
