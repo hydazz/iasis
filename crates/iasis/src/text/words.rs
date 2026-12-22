@@ -5,6 +5,7 @@ use iasis_api::{
     DeviceMode, HubView, JobKind, OperationSummary, Pool, PortPower, PortStatus, PortView,
     PowerAgreement, Supply, SystemVersion, UsbLink,
 };
+use iasis_protocol::ThermistorLocation;
 
 /// The port's status in a few words. An idle device says nothing, so what needs attention
 /// stands out.
@@ -236,8 +237,16 @@ pub fn measured_volts(millivolts: u16) -> String {
     format!("{:.2}V", f64::from(millivolts) / 1000.0)
 }
 
-pub fn celsius(degrees: f64) -> String {
-    format!("{degrees:.1}°C")
+/// What a thermistor sits beside.
+pub fn beside(location: ThermistorLocation) -> &'static str {
+    match location {
+        ThermistorLocation::Ports1And2Switches => "Ports 1-2 switches",
+        ThermistorLocation::CoreRegulator => "Core regulator",
+    }
+}
+
+pub fn celsius(millidegrees: i32) -> String {
+    format!("{:.1}°C", f64::from(millidegrees) / 1000.0)
 }
 
 pub fn size(bytes: u64) -> String {

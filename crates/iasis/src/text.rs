@@ -10,9 +10,7 @@ use iasis_api::{
     AppleMode, Companion, Diagnostics, HubView, OperationState, PortStatus, PortUsb, PortView,
     SetupAction, SharingPort, Shortage, State, Topology, Usb, UsbDevice,
 };
-use iasis_protocol::{self as protocol, FaultSample, PortFaults, PortState};
-
-use crate::view;
+use iasis_protocol::{self as protocol, FaultSample, PortFaults, PortState, Thermistor};
 
 /// Labelled lines with the values lined up, for one object's details.
 #[derive(Default)]
@@ -229,19 +227,10 @@ fn hub_evidence(details: &mut Details, diagnostics: &Diagnostics) {
         },
     );
     details.add("I2C root fault", words::yes(status.i2c_root_fault));
-    for (name, ratio) in ["Thermistor A", "Thermistor B"]
-        .into_iter()
-        .zip(status.thermistor_ratio_ppm)
-    {
-        let celsius = ratio.and_then(view::temperature);
-        details.reading(name, celsius.map_or("Unknown".into(), words::celsius));
+    for Thermistor { location, mc } in status.thermistors {
+        details.reading(words::beside(location), temperature(mc));
     }
-    details.reading(
-        "RP2354 die",
-        status.rp_die_mc.map_or("Unknown".into(), |mc| {
-            words::celsius(f64::from(mc) / 1000.0)
-        }),
-    );
+    details.reading("RP2354 die", temperature(status.rp_die_mc));
 }
 
 /// A port's details. With its hub's diagnostics, the port's evidence follows.
@@ -501,6 +490,10 @@ fn first_fault(sample: FaultSample) -> Vec<String> {
 
 fn measured(millivolts: Option<u16>) -> String {
     millivolts.map_or("Unknown".into(), words::measured_volts)
+}
+
+fn temperature(millidegrees: Option<i32>) -> String {
+    millidegrees.map_or("Unknown".into(), words::celsius)
 }
 
 /// Hub uptime to the millisecond, so it lines up with the hub's log.

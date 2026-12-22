@@ -2,8 +2,8 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 use embassy_rp::{otp, pac};
 use embassy_time::{Duration, Instant};
-use iasis_firmware::hardware;
-use iasis_protocol::{Build, HardwareId};
+use iasis_firmware::hardware::{self, Hardware};
+use iasis_protocol::Build;
 
 const PASSWORD: u32 = 0x5afe_0000;
 // A fault can happen before we know which GPIOs are safe to drive.
@@ -156,7 +156,7 @@ pub fn use_external_vcore() {
     assert!(pac::POWMAN.vreg().read().hiz(), "VREG HIZ write failed");
 }
 
-pub fn identify() -> Option<HardwareId> {
+pub fn identify() -> Option<Hardware> {
     let row = usize::from(hardware::ROW);
     let pair = [
         otp::read_ecc_word(row).ok()?,
