@@ -4,7 +4,7 @@
 
 mod display;
 
-pub use display::{HostRp, Milli, PortMask};
+pub use display::{HostRp, Milli, PortMask, Reading};
 
 use postcard_schema::{
     Schema,

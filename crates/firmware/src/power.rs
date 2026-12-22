@@ -57,6 +57,12 @@ pub fn brick_overvoltage(bus_mv: Option<u16>) -> bool {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Inputs(pub u8);
 
+impl core::fmt::Display for Inputs {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{:02x}", self.0)
+    }
+}
+
 impl Inputs {
     pub fn brick_power_good(self) -> bool {
         self.0 & 0x40 == 0
