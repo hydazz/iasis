@@ -14,14 +14,14 @@ use crate::{
     target,
 };
 
-pub fn run(client: &mut Client, command: PortCommand) -> Result<()> {
+pub fn run(client: &mut Client, command: PortCommand) -> Result<bool> {
     match command {
         PortCommand::Show {
             ports,
             hub,
             verbose,
             view,
-        } => show(client, &ports, hub.hub.as_deref(), verbose.verbose, view),
+        } => return show(client, &ports, hub.hub.as_deref(), verbose.verbose, view),
         PortCommand::Power { state, act } => switch(client, &act, |hub, port| {
             let request = Request::Power {
                 hub,
@@ -71,7 +71,8 @@ pub fn run(client: &mut Client, command: PortCommand) -> Result<()> {
             let done = if state.on() { "mapped" } else { "unmapped" };
             (request, format!("Debug USB {done}"))
         }),
-    }
+    }?;
+    Ok(true)
 }
 
 /// Send each port its request, and confirm each as `{hub} port {n}: {result}`.
@@ -96,7 +97,7 @@ fn show(
     named: Option<&str>,
     verbose: bool,
     view: cli::View,
-) -> Result<()> {
+) -> Result<bool> {
     let selected = |mut shown: Vec<Shown>| {
         for shown in &mut shown {
             shown
@@ -104,17 +105,17 @@ fn show(
                 .ports
                 .retain(|row| ports.is_empty() || ports.contains(&row.number));
         }
-        shown.retain(|shown| !shown.hub.ports.is_empty());
         shown
     };
     if !view.watch {
         let state = client.state()?;
         let shown = selected(hub::read(client, &state, named, verbose, false)?);
         if view.json.json {
-            return output::json(&shown);
+            output::json(&shown)?;
+        } else {
+            print!("{}", hub::render(&sections(&state, &shown)));
         }
-        print!("{}", hub::render(&sections(&state, &shown)));
-        return Ok(());
+        return Ok(named.is_none() || shown.iter().any(|item| !item.hub.ports.is_empty()));
     }
     let mut watch = Watch::new(view.json.json);
     watch.start()?;
@@ -133,14 +134,14 @@ fn show(
 
 fn sections(state: &State, shown: &[Shown]) -> Vec<Section> {
     let cx = Screen::current().context(state);
-    shown
-        .iter()
-        .flat_map(|shown| {
-            shown
-                .hub
-                .ports
-                .iter()
-                .map(|row| text::port(cx, &shown.hub, row, shown.diagnostics.as_ref()))
-        })
-        .collect()
+    let mut sections = Vec::new();
+    for Shown { hub, diagnostics } in shown {
+        if hub.ports.is_empty() {
+            sections.push(text::hub(cx, hub, None));
+        }
+        for row in &hub.ports {
+            sections.push(text::port(cx, hub, row, diagnostics.as_ref()));
+        }
+    }
+    sections
 }

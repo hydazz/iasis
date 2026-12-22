@@ -15,11 +15,16 @@ use crate::{
     progress, target,
 };
 
+fn check_store(images: &Images) -> Result<()> {
+    if let Some(error) = &images.error {
+        bail!("{error}");
+    }
+    Ok(())
+}
+
 fn available(client: &mut Client) -> Result<Images> {
     let images = client.state()?.images;
-    if let Some(error) = images.error {
-        bail!(error);
-    }
+    check_store(&images)?;
     Ok(images)
 }
 
@@ -31,6 +36,9 @@ pub fn run(client: &mut Client, command: Option<ImagesCommand>, list: cli::View)
             let mut feed = Feed::new(false);
             loop {
                 let images = feed.next(client)?.images;
+                if !view.json.json {
+                    check_store(&images)?;
+                }
                 watch.show(
                     &images,
                     |images| self::list(images, &Screen::current()),
