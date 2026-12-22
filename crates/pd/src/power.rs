@@ -7,13 +7,15 @@ use crate::{
     source::{Contract, Offers},
 };
 
+/// Modeled resistance from the power input to the protected bus.
+pub(crate) const INPUT_MOHM: u32 = 60;
+
 /// Bus power for the charging stages from a qualified fixed input. `input_mv` is the
 /// voltage the gear is budgeted to hold at the input connector. Contracts are charged at
 /// the bus through [`Contract::cost_mw`].
 pub fn charging_budget_mw(input_mv: u16, current_50ma: u8, side_power: bool) -> u32 {
     let ma = u32::from(current_50ma) * 50;
-    // 60 mΩ from the input connector to the bus.
-    let bus_mv = u32::from(input_mv).saturating_sub((ma * 60).div_ceil(1000));
+    let bus_mv = u32::from(input_mv).saturating_sub((ma * INPUT_MOHM).div_ceil(1000));
     let bus_mw = bus_mv * ma / 1000;
     // 3 W board and UI at 5 V, 92.4% logic buck, 150 mW bus quiescent.
     let logic_mw = (3000_u32 * 1000).div_ceil(924) + 150;
@@ -417,9 +419,9 @@ mod tests {
     #[test]
     fn priority_shares_surplus_after_starts_and_cannot_spend_live_offers() {
         let mut ports = [sink(); 5];
-        let pool = 86_457;
+        let pool = charging_budget_mw(INPUT_MV, 94, false);
         let target = crate::offer_budget_mw(INPUT_MV, 30);
-        assert_eq!(target, 30_360);
+        assert_eq!(target, contract(20_000, 1500).cost_mw());
         ports[4].priority_mw = target;
         assert_eq!(
             shares(pool, INPUT_MV, ports),
@@ -438,14 +440,16 @@ mod tests {
             port.priority_mw = 0;
         }
         assert_eq!(shares(pool, INPUT_MV, ports)[4], pool - 80_000);
-        ports[0].active = Some(contract(20_000, 1000));
+        let active = contract(20_000, 1000);
+        ports[0].active = Some(active);
         ports[0].protect_contract = true;
-        assert_eq!(shares(pool, INPUT_MV, ports)[0], 20_160);
+        assert_eq!(shares(pool, INPUT_MV, ports)[0], active.cost_mw());
     }
 
     #[test]
     fn a_limit_caps_even_unanswered_offers_but_keeps_a_live_type_c_current() {
         for input in [INPUT_MV, LOW_INPUT_MV] {
+            let pool = charging_budget_mw(input, 94, false);
             for watts in 5..=60 {
                 let budget = crate::offer_budget_mw(input, watts);
                 let mut ports = [PortDemand::default(); 5];
@@ -454,7 +458,7 @@ mod tests {
                     limit_mw: Some(budget),
                     ..sink()
                 };
-                assert_eq!(shares(86_457, input, ports)[0], budget);
+                assert_eq!(shares(pool, input, ports)[0], budget);
                 for pdo in crate::fixed_offers(budget, input, false, Cable::Standard).iter() {
                     assert!(
                         u32::from(pdo.raw_voltage()) * u32::from(pdo.raw_max_current())
@@ -462,7 +466,7 @@ mod tests {
                     );
                 }
                 ports[0].active = Some(Contract::TYPE_C[0]);
-                assert!(shares(86_457, input, ports)[0] >= Contract::TYPE_C[0].cost_mw());
+                assert!(shares(pool, input, ports)[0] >= Contract::TYPE_C[0].cost_mw());
             }
         }
     }
@@ -1767,8 +1771,12 @@ mod tests {
                     } else {
                         Cable::Standard
                     },
-                    priority_mw: if i == phase { 30_360 } else { 0 },
-                    limit_mw: (i == 1).then_some(10_040),
+                    priority_mw: if i == phase {
+                        crate::offer_budget_mw(INPUT_MV, 30)
+                    } else {
+                        0
+                    },
+                    limit_mw: (i == 1).then_some(crate::offer_budget_mw(INPUT_MV, 10)),
                 });
                 let automatic = ports.map(|port| PortDemand {
                     priority_mw: 0,
