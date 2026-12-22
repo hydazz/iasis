@@ -46,7 +46,6 @@ fn main() -> ExitCode {
     }
 }
 
-/// Returns `false` when a followed job didn't succeed.
 fn run(cli: Cli) -> Result<bool> {
     let mut client = Client::connect(&Home::locate()?)?;
     let client = &mut client;
@@ -61,7 +60,7 @@ fn run(cli: Cli) -> Result<bool> {
         Command::AdvanceSetup(args) => return actions::advance_setup(client, args),
         Command::Dfu(args) => actions::dfu(client, args)?,
         Command::Restart(args) => actions::restart(client, args)?,
-        Command::Port(command) => port::run(client, command)?,
+        Command::Port(command) => return port::run(client, command),
         Command::Hub { command, list } => hub::run(client, command, list)?,
         Command::Images { command, list } => images::run(client, command, list)?,
         Command::Settings(args) => settings::run(client, args)?,

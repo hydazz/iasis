@@ -35,17 +35,20 @@ fn follow(id: u64, json: bool, frames: &[&[u8]]) -> Output {
 }
 
 fn jobs(ids: &str, follow: bool, json: bool, frames: &[&[u8]]) -> Output {
+    let verb = if follow { "follow" } else { "show" };
+    let mut args = vec!["jobs", verb, ids];
+    if json {
+        args.push("--json");
+    }
+    read(&args, follow, frames)
+}
+
+fn read(args: &[&str], watch: bool, frames: &[&[u8]]) -> Output {
     let home = tempfile::tempdir().unwrap();
     let listener = UnixListener::bind(home.path().join("agent.sock")).unwrap();
     listener.set_nonblocking(true).unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_iasis"));
-    let verb = if follow { "follow" } else { "show" };
-    command
-        .env("IASIS_HOME", home.path())
-        .args(["jobs", verb, ids]);
-    if json {
-        command.arg("--json");
-    }
+    command.env("IASIS_HOME", home.path()).args(args);
     let child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -58,7 +61,7 @@ fn jobs(ids: &str, follow: bool, json: bool, frames: &[&[u8]]) -> Output {
         input.read_line(&mut line).unwrap();
         let request: Request = serde_json::from_str(&line).unwrap();
         assert!(matches!(
-            (follow, request),
+            (watch, request),
             (true, Request::Watch) | (false, Request::State)
         ));
         stream.write_all(frame).unwrap();
@@ -66,7 +69,7 @@ fn jobs(ids: &str, follow: bool, json: bool, frames: &[&[u8]]) -> Output {
             assert_eq!(
                 input.read_line(&mut line).unwrap(),
                 0,
-                "a follow accepts no further requests"
+                "a read accepts no further requests"
             );
         }
     }
@@ -77,6 +80,36 @@ fn frame(state: &State) -> Vec<u8> {
     let mut bytes = serde_json::to_vec(&Reply::State(Box::new(state.clone()))).unwrap();
     bytes.push(b'\n');
     bytes
+}
+
+#[test]
+fn a_named_port_query_reports_the_hub_problem_and_fails() {
+    let mut state = State::default();
+    let serial = "E0000000A5150014";
+    let notice = "Waiting for the agent to connect.";
+    state
+        .hubs
+        .push(iasis_api::HubView::unreadable(serial.into(), notice.into()));
+    let reply = frame(&state);
+    let args = ["port", "show", "1", "--hub", serial];
+    let result = read(&args, false, &[&reply]);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stdout).contains(notice));
+    let result = read(&[&args[..], &["--json"]].concat(), false, &[&reply]);
+    assert!(!result.status.success());
+    let rows: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(rows[0]["notice"], notice);
+}
+
+#[test]
+fn watching_images_reports_store_failures_after_startup() {
+    let mut state = State::default();
+    let mut replies = frame(&state);
+    state.images.error = Some("Storage cannot be opened".into());
+    replies.extend(frame(&state));
+    let result = read(&["images", "--watch"], true, &[&replies]);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("Storage cannot be opened"));
 }
 
 #[test]
