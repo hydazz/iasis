@@ -472,7 +472,7 @@ mod tests {
 
     #[test]
     fn reconnect_retains_a_funded_start_without_spending_it_twice() {
-        let pool = 86_457;
+        let pool = pool::charging_budget_mw(19_400, 94, false);
         let mut loads = [PortLoad::default(); 5];
         for load in &mut loads {
             load.demand.attached = true;
@@ -528,18 +528,19 @@ mod tests {
     #[test]
     fn an_open_reconnect_yields_to_a_live_contract_on_a_smaller_supply() {
         let mut loads = [PortLoad::default(); 5];
-        loads[0].demand = reconnecting(loads[0].demand, 16_740);
+        loads[0].demand = reconnecting(loads[0].demand, Contract::TYPE_C[0].cost_mw());
+        let active = Contract {
+            millivolts: 20_000,
+            operating_ma: 1000,
+            limit_ma: 1000,
+        };
         loads[1].demand = PortDemand {
             attached: true,
-            active: Some(Contract {
-                millivolts: 20_000,
-                operating_ma: 1000,
-                limit_ma: 1000,
-            }),
+            active: Some(active),
             ..Default::default()
         };
-        let reduced = allocate(21_160, 19_400, None, None, loads);
-        assert!(matches!(reduced.shares[1], Grant::Brick {mw, ..} if mw >= 20_160));
+        let reduced = allocate(active.cost_mw() + 1000, 19_400, None, None, loads);
+        assert!(matches!(reduced.shares[1], Grant::Brick {mw, ..} if mw >= active.cost_mw()));
         assert_eq!(reduced.shares[0], Grant::Off);
     }
 
