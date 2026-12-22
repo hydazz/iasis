@@ -44,7 +44,7 @@ use iasis_firmware::button::{Button, Edges};
 use iasis_firmware::power::{self, HostLimit, Inputs};
 use iasis_firmware::{history, message::Pdos, thermal};
 use iasis_protocol::{
-    self as protocol, HostRp, Info, LogLevel, Milli, PortFaults, PortMask, Status, Supply,
+    self as protocol, HostRp, Info, LogLevel, Milli, PortFaults, PortMask, Reading, Status, Supply,
 };
 
 use log::log;
@@ -570,9 +570,11 @@ async fn main(_spawner: Spawner) {
             {
                 log!(
                     Info,
-                    "input {input_attempt:?}: bus {:?}mV, pins {:02x?}, qualified {qualified_mw:?}mW, admission {admission:?}mW, isolated {input_isolated}, host {}mA, limit fault {}",
-                    next.bus_mv,
-                    inputs.map(|pins| pins.0),
+                    "input {input_attempt:?}: bus {}, pins {}, qualified {}, admission {}, isolated {input_isolated}, host {}mA, limit fault {}",
+                    Reading(next.bus_mv, "mV"),
+                    Reading(inputs, ""),
+                    Reading(qualified_mw, "mW"),
+                    Reading(admission, "mW"),
                     next.host_allowance_ma,
                     next.host_limiter_fault,
                 );

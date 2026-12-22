@@ -25,6 +25,18 @@ impl fmt::Display for Milli {
     }
 }
 
+/// An optional reading with its unit, such as `5891mV`, or `none`.
+pub struct Reading<T>(pub Option<T>, pub &'static str);
+
+impl<T: fmt::Display> fmt::Display for Reading<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.0 {
+            Some(value) => write!(f, "{value}{}", self.1),
+            None => f.write_str("none"),
+        }
+    }
+}
+
 /// The ports in a mask, such as `ports 1, 3`.
 pub struct PortMask(pub u8);
 
