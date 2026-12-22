@@ -75,20 +75,7 @@ impl Oled {
             }
         }
         let result = if let Some(address) = self.address {
-            let mut transport = Transport { io, address };
-            if self.pending_pages != 0 {
-                let index = self.pending_pages.trailing_zeros() as u8;
-                page(io, address, index, self.frame.as_ref().unwrap()).await
-            } else if self.lit != self.wanted {
-                let sent = CommandAsync::DisplayOn(self.wanted)
-                    .send(&mut transport)
-                    .await;
-                self.lit = self.wanted;
-                sent
-            } else {
-                // Detect an unplug on a static or dark screen without sending pixels.
-                CommandAsync::Noop.send(&mut transport).await
-            }
+            self.flush(io, address).await
         } else {
             // The Adafruit 938 defaults to 0x3d. Its address jumper selects 0x3c.
             for address in [0x3d, 0x3c] {
@@ -109,9 +96,27 @@ impl Oled {
         let deselected = io.lock().await.bus.select(None).await.is_ok();
         if result.is_err() || !deselected {
             self.offline(now);
-        } else if self.pending_pages != 0 {
-            self.pending_pages &= self.pending_pages - 1;
         }
+    }
+
+    async fn flush(&mut self, io: &SharedIo, address: u8) -> Result<(), DisplayError> {
+        let mut transport = Transport { io, address };
+        if self.pending_pages != 0 {
+            let index = self.pending_pages.trailing_zeros() as u8;
+            page(io, address, index, self.frame.as_ref().unwrap()).await?;
+            self.pending_pages &= self.pending_pages - 1;
+        } else if self.lit == self.wanted {
+            // Detect an unplug on a static or dark screen without sending pixels.
+            return CommandAsync::Noop.send(&mut transport).await;
+        }
+        // Finish waking before an animation can queue another frame.
+        if self.pending_pages == 0 && self.lit != self.wanted {
+            CommandAsync::DisplayOn(self.wanted)
+                .send(&mut transport)
+                .await?;
+            self.lit = self.wanted;
+        }
+        Ok(())
     }
 
     fn offline(&mut self, now: u64) {
