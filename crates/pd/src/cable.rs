@@ -70,14 +70,9 @@ pub fn discover_identity(id: u8) -> [u8; 6] {
 
 /// The CRC a PD message carries after its header and data objects.
 pub fn crc32(message: &[u8]) -> u32 {
-    let mut crc = u32::MAX;
-    for &byte in message {
-        crc ^= u32::from(byte);
-        for _ in 0..8 {
-            crc = (crc >> 1) ^ (0xedb8_8320 & 0_u32.wrapping_sub(crc & 1));
-        }
-    }
-    !crc
+    const CRC: crc::Crc<u32, crc::NoTable> =
+        crc::Crc::<u32, crc::NoTable>::new(&crc::CRC_32_ISO_HDLC);
+    CRC.checksum(message)
 }
 
 #[cfg(test)]

@@ -5,6 +5,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+crc = "3.4.0"
 heapless = "0.9.4"
 usbpd = "3"
 
