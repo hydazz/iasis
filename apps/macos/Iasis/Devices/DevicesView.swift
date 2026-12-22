@@ -206,7 +206,7 @@ private struct HubHeader: View {
             let hub = group.hub
             Text(hub.title)
                 .lineLimit(1)
-                .help("IasisOS \(hub.firmware), serial \(hub.serial.uppercased())")
+                .help("IasisOS \(hub.firmware), serial \(hub.serial)")
             if let update = hub.update, !model.updating.contains(hub.serial) {
                 Button("Update Available") { model.updateFirmware(of: hub.serial) }
                     .buttonStyle(.link)

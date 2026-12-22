@@ -92,7 +92,7 @@ async fn run(args: Args) -> Result<()> {
     let devices = nusb::list_devices().await?.collect::<Vec<_>>();
     let device = iasis::update::rom(&devices, args.serial)
         .context("no matching Iasis bootloader on the internal management port")?;
-    println!("Hub {:016x}", args.serial);
+    println!("Hub {:016X}", args.serial);
     let mut device = Picoboot::new(UsbDevice::new(device).await?)?;
     let rom = device.connect().await?;
     let record = inspect(rom).await?;

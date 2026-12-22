@@ -32,7 +32,7 @@ struct HubsSettings: View {
                     }
                 }
                 Section("About") {
-                    LabeledContent("Serial Number", value: selected.serial.uppercased())
+                    LabeledContent("Serial Number", value: selected.serial)
                     LabeledContent("Hardware Version", value: selected.hardware ?? "Unknown")
                     if !selected.firmware.isEmpty {
                         LabeledContent("IasisOS") {

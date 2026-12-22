@@ -229,7 +229,10 @@ impl Submission {
     pub fn warnings(&self) -> String {
         self.skipped
             .iter()
-            .map(|(ecid, reason)| format!("Skipped {ecid}. {reason}"))
+            .map(|(ecid, reason)| match u64::from_str_radix(ecid, 16) {
+                Ok(id) => format!("Skipped {id:#X}. {reason}"),
+                Err(_) => format!("Skipped {ecid}. {reason}"),
+            })
             .collect::<Vec<_>>()
             .join("\n")
     }

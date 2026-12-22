@@ -165,7 +165,7 @@ impl PortSlot {
                 "the wait expired"
             };
             log::info!(
-                "{ecid:016x}: restart wait on port {} ended: {reason}",
+                "{ecid:#X}: restart wait on port {} ended: {reason}",
                 port.number()
             );
             self.restart = None;
@@ -865,7 +865,7 @@ impl Job {
                     .and_then(|()| {
                         relaunches += 1;
                         log::warn!(
-                            "{}: waiting for {:016x} in DFU or recovery to retry the {} ({relaunches} of {RELAUNCHES})",
+                            "{}: waiting for {:#X} in DFU or recovery to retry the {} ({relaunches} of {RELAUNCHES})",
                             self.hub_port(), tracker.ecid, job.operation
                         );
                         self.run.preparing();
@@ -1248,7 +1248,7 @@ fn enter(
                     check()?;
                     if host.engine.request_recovery(ecid)? {
                         log::info!(
-                            "{}: asked {ecid:016x} to enter recovery",
+                            "{}: asked {ecid:#X} to enter recovery",
                             hub_port(hub.work.hub, port)
                         );
                         entry.requested = Some(Requested::Recovery);

@@ -39,7 +39,7 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
     let restore = status.restore_mask();
     let (firmware, update) = crate::update::offer(info);
     HubView {
-        serial: format!("{serial:016x}"),
+        serial: format!("{serial:016X}"),
         name: status.settings.name.as_str().to_owned(),
         title: String::new(),
         session: status.host.map(|host| host.id),
@@ -235,7 +235,7 @@ pub(crate) fn describe_devices(
             row.link_mbps = crate::topology::mbps(device.speed);
         }
         if let Some(child) = connector.hub().filter(|&id| id != serial) {
-            row.downstream_hub = Some(format!("{child:016x}"));
+            row.downstream_hub = Some(format!("{child:016X}"));
             row.serial.clone_from(&row.downstream_hub);
             row.kind = Some(DeviceKind::Iasis);
             row.device = Some(IASIS.into());
@@ -1298,7 +1298,7 @@ pub(crate) mod tests {
             function(superspeed, (0x0424, 0x7206), Speed::SuperPlus),
             Device {
                 product: Some("Iasis".into()),
-                serial_number: Some("a0e012192cdfdb67".into()),
+                serial_number: Some("A0E012192CDFDB67".into()),
                 ..function(&management, (0x1209, 0x0001), Speed::Full)
             },
         ];
@@ -1317,7 +1317,7 @@ pub(crate) mod tests {
         describe_devices(&mut upstream, 1, &status, &usb, &host);
         let row = &upstream.ports[4];
         assert_eq!(row.kind, Some(DeviceKind::Iasis));
-        assert_eq!(row.downstream_hub.as_deref(), Some("a0e012192cdfdb67"));
+        assert_eq!(row.downstream_hub.as_deref(), Some("A0E012192CDFDB67"));
         assert!(row.ecid.is_none() && !row.restore && !row.dfu && !row.reboot);
     }
 

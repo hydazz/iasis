@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -211,7 +212,7 @@ public sealed class AgentUnavailableException(string message = "The Iasis agent 
 public sealed class AgentRefusedException(string message) : Exception(message);
 
 public sealed class SkippedDevicesException(Submission result)
-    : Exception(string.Join("\n", result.Skipped.Select(pair => $"Skipped {pair.Key}. {pair.Value}")))
+    : Exception(string.Join("\n", result.Skipped.Select(pair => $"Skipped {(ulong.TryParse(pair.Key, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var ecid) ? $"0x{ecid:X}" : pair.Key)}. {pair.Value}")))
 {
     public string Title { get; } = result.Jobs.Count == 0 ? "Nothing to Restore" : "Some Devices Skipped";
 }

@@ -346,8 +346,8 @@ fn state() -> State {
     ports[14] = PortView {
         usb: Some(Usb::Other),
         mode: None,
-        serial: Some("a0000000a5150010".into()),
-        downstream_hub: Some("a0000000a5150010".into()),
+        serial: Some("A0000000A5150010".into()),
+        downstream_hub: Some("A0000000A5150010".into()),
         switchable: false,
         reconnect: false,
         link: Some(UsbLink::Usb3),
@@ -379,19 +379,19 @@ fn state() -> State {
     let (c, d) = rest.split_at_mut(5);
     let bench_b = HubView {
         shortage: Some(Shortage::Limit),
-        ..hub("a0000000a5150010", "Bench B", "Bench B", b)
+        ..hub("A0000000A5150010", "Bench B", "Bench B", b)
     };
     // A port waits for power while the others share the host limit.
     let bench_c = HubView {
         shortage: Some(Shortage::Limit),
-        ..hub("a0000000a5150011", "Bench", "Bench · 0011", c)
+        ..hub("A0000000A5150011", "Bench", "Bench · 0011", c)
     };
-    let bench_d = hub("a0000000a5150012", "Bench", "Bench · 0012", d);
+    let bench_d = hub("A0000000A5150012", "Bench", "Bench · 0012", d);
     State {
         version: "0.2.0".into(),
         hubs: vec![
             HubView {
-                serial: "80000000a515000f".into(),
+                serial: "80000000A515000F".into(),
                 name: "Bench A".into(),
                 title: "Bench A".into(),
                 session: Some(3),
@@ -419,7 +419,7 @@ fn state() -> State {
             bench_d,
             HubView {
                 title: "Iasis".into(),
-                ..HubView::unreadable("e0000000a5150014".into(), "Waiting for the agent to connect".into())
+                ..HubView::unreadable("E0000000A5150014".into(), "Waiting for the agent to connect".into())
             },
             HubView {
                 title: "Iasis".into(),
@@ -430,10 +430,10 @@ fn state() -> State {
                     required: true,
                 }),
                 notice: None,
-                ..HubView::unreadable("50000000a515000c".into(), String::new())
+                ..HubView::unreadable("50000000A515000C".into(), String::new())
             },
         ],
-        updating_hubs: vec!["30000000a515000b".into()],
+        updating_hubs: vec!["30000000A515000B".into()],
         jobs: jobs(),
         images: Images {
             error: None,
@@ -482,7 +482,7 @@ fn state() -> State {
             ready: false,
             problem: Some("No route to the internet".into()),
             ports: vec![SharingPort {
-                hub: "a0000000a5150010".into(),
+                hub: "A0000000A5150010".into(),
                 port: Port::ALL[4],
                 active: true,
                 problem: Some("DHCP failed".into()),
@@ -519,7 +519,7 @@ fn jobs() -> Vec<JobRecord> {
         JobRecord {
             id,
             kind,
-            hub: "80000000a515000f".into(),
+            hub: "80000000A515000F".into(),
             port: Port::ALL[port - 1],
             device: Some("iPad (10th generation)".into()),
             serial: Some("TESTDEVICE23".into()),
@@ -659,7 +659,7 @@ fn jobs() -> Vec<JobRecord> {
 
 fn selection() -> Selection {
     Selection {
-        hub: "80000000a515000f".into(),
+        hub: "80000000A515000F".into(),
         session: 3,
         targets: vec![Target {
             port: Port::ALL[1],
@@ -670,7 +670,7 @@ fn selection() -> Selection {
 }
 
 fn requests() -> Vec<Request> {
-    let hub = || "80000000a515000f".to_owned();
+    let hub = || "80000000A515000F".to_owned();
     vec![
         Request::State,
         Request::Watch,
@@ -817,7 +817,7 @@ fn replies() -> Vec<Reply> {
             devices: vec![
                 Planned {
                     ecid: "00020000a5150009".into(),
-                    hub: "80000000a515000f".into(),
+                    hub: "80000000A515000F".into(),
                     port: Port::ALL[1],
                     device: Some("MacBook Air (13-inch, M5)".into()),
                     offer: Some(Offer {
@@ -834,7 +834,7 @@ fn replies() -> Vec<Reply> {
                 },
                 Planned {
                     ecid: "00100000a5150007".into(),
-                    hub: "80000000a515000f".into(),
+                    hub: "80000000A515000F".into(),
                     port: Port::ALL[2],
                     device: None,
                     offer: None,
@@ -920,7 +920,7 @@ fn diagnostics() -> Diagnostics {
         ports: vec![
             PortUsb {
                 assessment: Some(
-                    "USB DFU (05ac:1227), ECID 00100000a5150007. DFU is already present.".into(),
+                    "USB DFU (05ac:1227), ECID 0x100000A5150007. DFU is already present.".into(),
                 ),
                 ..port(
                     1,
@@ -1146,9 +1146,9 @@ fn charging_uses_output_watts_or_automatic() {
         (Charging::Automatic, serde_json::json!("automatic")),
     ] {
         let wire =
-            serde_json::json!({"op":"charge","hub":"80000000a515000f","port":2,"charging": value});
+            serde_json::json!({"op":"charge","hub":"80000000A515000F","port":2,"charging": value});
         let request = Request::Charge {
-            hub: "80000000a515000f".into(),
+            hub: "80000000A515000F".into(),
             port: Port::ALL[1],
             charging,
         };

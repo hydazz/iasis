@@ -109,7 +109,7 @@ impl fmt::Display for UsbDevice {
                 write!(f, ", {model}")?;
             }
             if let Some(ecid) = apple.ecid() {
-                write!(f, ", ECID {ecid:016x}")?;
+                write!(f, ", ECID {ecid:#X}")?;
             }
         }
         write!(f, ", {}", self.speed)?;

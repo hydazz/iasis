@@ -349,7 +349,7 @@ impl Run {
     pub fn identify(&self, ecid: u64) {
         if self.ecid() != Some(ecid) {
             log::info!(
-                "{}: device identified as {ecid:016x}",
+                "{}: device identified as {ecid:#X}",
                 hub_port(self.hub, self.port)
             );
         }

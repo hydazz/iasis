@@ -392,7 +392,7 @@ pub fn dfu(client: &mut Client, args: cli::Act) -> Result<()> {
     for target in pending {
         let port = target.port.number();
         let reason = match target.ecid {
-            Some(ecid) => format!("couldn't confirm DFU for ECID {ecid:016x}"),
+            Some(ecid) => format!("couldn't confirm DFU for ECID {ecid:#X}"),
             None => "the device didn't appear in DFU".into(),
         };
         failed.push(format!(

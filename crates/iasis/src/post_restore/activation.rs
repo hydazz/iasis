@@ -158,9 +158,9 @@ impl Session<'_> {
         let result = self.activate_once(activation);
         if reopened {
             match &result {
-                Ok(()) => log::info!("{ecid:016x}: the new session recovered activation"),
+                Ok(()) => log::info!("{ecid:#X}: the new session recovered activation"),
                 Err(error) => {
-                    log::warn!("{ecid:016x}: the new session didn't recover activation: {error:#}")
+                    log::warn!("{ecid:#X}: the new session didn't recover activation: {error:#}")
                 }
             }
         }

@@ -2,7 +2,7 @@
   "version": "0.2.0",
   "hubs": [
     {
-      "serial": "80000000a515000f",
+      "serial": "80000000A515000F",
       "name": "Bench A",
       "title": "Bench A",
       "session": 3,
@@ -254,7 +254,7 @@
       "notice": "The hub declined the restore request"
     },
     {
-      "serial": "a0000000a5150010",
+      "serial": "A0000000A5150010",
       "name": "Bench B",
       "title": "Bench B",
       "session": 1,
@@ -486,7 +486,7 @@
       "notice": null
     },
     {
-      "serial": "a0000000a5150011",
+      "serial": "A0000000A5150011",
       "name": "Bench",
       "title": "Bench · 0011",
       "session": 1,
@@ -714,7 +714,7 @@
       "notice": null
     },
     {
-      "serial": "a0000000a5150012",
+      "serial": "A0000000A5150012",
       "name": "Bench",
       "title": "Bench · 0012",
       "session": 1,
@@ -899,9 +899,9 @@
           },
           "device": "Bench B",
           "kind": "iasis",
-          "downstream_hub": "a0000000a5150010",
+          "downstream_hub": "A0000000A5150010",
           "model": null,
-          "serial": "a0000000a5150010",
+          "serial": "A0000000A5150010",
           "system": null,
           "ecid": null,
           "usb": "other",
@@ -933,7 +933,7 @@
       "notice": null
     },
     {
-      "serial": "e0000000a5150014",
+      "serial": "E0000000A5150014",
       "name": "",
       "title": "Iasis",
       "session": null,
@@ -951,7 +951,7 @@
       "notice": "Waiting for the agent to connect"
     },
     {
-      "serial": "50000000a515000c",
+      "serial": "50000000A515000C",
       "name": "",
       "title": "Iasis",
       "session": null,
@@ -973,13 +973,13 @@
     }
   ],
   "updating_hubs": [
-    "30000000a515000b"
+    "30000000A515000B"
   ],
   "jobs": [
     {
       "id": 1,
       "kind": "restore",
-      "hub": "80000000a515000f",
+      "hub": "80000000A515000F",
       "port": 2,
       "device": "iPad (10th generation)",
       "serial": "TESTDEVICE23",
@@ -1038,7 +1038,7 @@
     {
       "id": 2,
       "kind": "advance_setup",
-      "hub": "80000000a515000f",
+      "hub": "80000000A515000F",
       "port": 3,
       "device": "iPad (10th generation)",
       "serial": "TESTDEVICE23",
@@ -1081,7 +1081,7 @@
     {
       "id": 3,
       "kind": "restore",
-      "hub": "80000000a515000f",
+      "hub": "80000000A515000F",
       "port": 1,
       "device": "iPad (10th generation)",
       "serial": "TESTDEVICE23",
@@ -1139,7 +1139,7 @@
     {
       "id": 4,
       "kind": "revive",
-      "hub": "80000000a515000f",
+      "hub": "80000000A515000F",
       "port": 2,
       "device": "iPad (10th generation)",
       "serial": "TESTDEVICE23",
@@ -1168,7 +1168,7 @@
     {
       "id": 5,
       "kind": "restore",
-      "hub": "80000000a515000f",
+      "hub": "80000000A515000F",
       "port": 4,
       "device": null,
       "serial": null,
@@ -1200,7 +1200,7 @@
     {
       "id": 6,
       "kind": "restore",
-      "hub": "80000000a515000f",
+      "hub": "80000000A515000F",
       "port": 1,
       "device": "iPad (10th generation)",
       "serial": "TESTDEVICE23",
@@ -1253,7 +1253,7 @@
     {
       "id": 7,
       "kind": "advance_setup",
-      "hub": "80000000a515000f",
+      "hub": "80000000A515000F",
       "port": 2,
       "device": "iPad (10th generation)",
       "serial": "TESTDEVICE23",
@@ -1298,7 +1298,7 @@
     {
       "id": 8,
       "kind": "restore",
-      "hub": "80000000a515000f",
+      "hub": "80000000A515000F",
       "port": 3,
       "device": "iPad (10th generation)",
       "serial": "TESTDEVICE23",
@@ -1357,7 +1357,7 @@
     {
       "id": 9,
       "kind": "advance_setup",
-      "hub": "80000000a515000f",
+      "hub": "80000000A515000F",
       "port": 4,
       "device": "iPad (10th generation)",
       "serial": "TESTDEVICE23",
@@ -1396,7 +1396,7 @@
     {
       "id": 10,
       "kind": "revive",
-      "hub": "80000000a515000f",
+      "hub": "80000000A515000F",
       "port": 5,
       "device": "iPad (10th generation)",
       "serial": "TESTDEVICE23",
@@ -1425,7 +1425,7 @@
     {
       "id": 11,
       "kind": "restore",
-      "hub": "80000000a515000f",
+      "hub": "80000000A515000F",
       "port": 2,
       "device": "iPad (10th generation)",
       "serial": "TESTDEVICE23",
@@ -1534,7 +1534,7 @@
     "problem": "No route to the internet",
     "ports": [
       {
-        "hub": "a0000000a5150010",
+        "hub": "A0000000A5150010",
         "port": 5,
         "active": true,
         "problem": "DHCP failed"

@@ -168,7 +168,7 @@ fn a_partial_restore_reports_the_refusal_even_if_every_admitted_job_succeeds() {
             "restore",
             "2,3",
             "--hub",
-            "80000000a515000f",
+            "80000000A515000F",
             "--yes",
         ]);
         if detach {
@@ -215,7 +215,7 @@ fn a_partial_restore_reports_the_refusal_even_if_every_admitted_job_succeeds() {
         assert!(
             errors
                 .lines()
-                .any(|line| line.contains(refused) && line.contains(reason))
+                .any(|line| line.contains("0x100000A5150007") && line.contains(reason))
         );
         if detach {
             assert_eq!(

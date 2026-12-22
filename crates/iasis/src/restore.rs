@@ -422,7 +422,7 @@ impl RestoreEngine {
             crate::native::worker_command(&self.program, operation, after, ecid, ipsw.path());
         command.current_dir(directory.path());
         log::info!(
-            "{ecid:016x}: starting the {operation} from {} with {} ({})",
+            "{ecid:#X}: starting the {operation} from {} with {} ({})",
             mode_name(mode),
             ipsw.product_version,
             ipsw.build_version
@@ -432,7 +432,7 @@ impl RestoreEngine {
         let spawn = thread::Builder::new()
             .name(format!("restore-{ecid:x}"))
             .spawn(move || {
-                let _awake = crate::awake::hold(&format!("{operation:?} of {ecid:016x}"));
+                let _awake = crate::awake::hold(&format!("{operation:?} of {ecid:#X}"));
                 let (state, message) =
                     run_worker(command, &running, &changes).unwrap_or_else(|error| {
                         let state = if running.status.lock().unwrap().pid.is_some() {
@@ -449,7 +449,7 @@ impl RestoreEngine {
                     RestoreState::Unconfirmed => (Level::Error, "has no confirmed result"),
                     _ => (Level::Error, "failed"),
                 };
-                log::log!(level, "{ecid:016x}: {operation} {outcome}: {message}");
+                log::log!(level, "{ecid:#X}: {operation} {outcome}: {message}");
                 // Release the ECID and scratch directory before publishing the result.
                 drop(directory);
                 let mut status = running.status.lock().unwrap();
@@ -467,7 +467,7 @@ impl RestoreEngine {
             });
         if let Err(error) = spawn {
             self.active.lock().unwrap().remove(&ecid);
-            bail!("Couldn't start the {operation} for {ecid:016x}: {error}");
+            bail!("Couldn't start the {operation} for {ecid:#X}: {error}");
         }
         Ok(worker)
     }
@@ -486,7 +486,7 @@ impl Worker {
         {
             let mut active = active.lock().unwrap();
             let std::collections::hash_map::Entry::Vacant(slot) = active.entry(ecid) else {
-                bail!("ECID {ecid:016x} already has an active restore");
+                bail!("ECID {ecid:#X} already has an active restore");
             };
             slot.insert(Some(timing));
         }
@@ -594,7 +594,7 @@ fn run_worker(
             retryable,
         }) => {
             if tail != summary {
-                log::warn!("{ecid:016x}: {tail}");
+                log::warn!("{ecid:#X}: {tail}");
             }
             (
                 if retryable {
@@ -611,7 +611,7 @@ fn run_worker(
                 Some(Record::Finished) => "after it reported success",
                 _ => "without a result",
             };
-            log::warn!("{ecid:016x}: the worker ended {when} ({exit})");
+            log::warn!("{ecid:#X}: the worker ended {when} ({exit})");
             (
                 RestoreState::Unconfirmed,
                 "Check the device before trying again.".into(),
@@ -639,7 +639,7 @@ fn follow_records(
         let record = match serde_json::from_str::<Record>(&line) {
             Ok(record) => record,
             Err(error) => {
-                log::warn!("{ecid:016x}: unreadable worker record {line:?}: {error}");
+                log::warn!("{ecid:#X}: unreadable worker record {line:?}: {error}");
                 continue;
             }
         };
@@ -676,17 +676,17 @@ fn follow_records(
                 if last_operation == Some(code) {
                     continue;
                 }
-                log::info!("{ecid:016x}: device operation {code}: {name}");
+                log::info!("{ecid:#X}: device operation {code}: {name}");
                 last_operation = Some(code);
                 estimate.device_operation(code)
             }
             Record::Obliteration(erase) => {
                 match &erase {
                     EraseVerdict::Confirmed { evidence } => {
-                        log::info!("{ecid:016x}: erase confirmed: {evidence}");
+                        log::info!("{ecid:#X}: erase confirmed: {evidence}");
                     }
-                    EraseVerdict::Failed { .. } => log::error!("{ecid:016x}: {erase}"),
-                    EraseVerdict::Unconfirmed => log::info!("{ecid:016x}: {erase}"),
+                    EraseVerdict::Failed { .. } => log::error!("{ecid:#X}: {erase}"),
+                    EraseVerdict::Unconfirmed => log::info!("{ecid:#X}: {erase}"),
                 }
                 state.erase = Some(erase);
                 changes.changed();
@@ -745,7 +745,7 @@ fn log_lines(input: impl Read, ecid: u64) {
         let text = text.trim();
         if !text.is_empty() {
             let (level, text) = crate::logging::read(text);
-            log::log!(level, "{ecid:016x}: {text}");
+            log::log!(level, "{ecid:#X}: {text}");
         }
         line.clear();
     }

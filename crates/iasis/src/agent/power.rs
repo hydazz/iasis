@@ -80,7 +80,7 @@ pub(super) fn check<'a>(
         return Ok(());
     }
     let hub = match status.settings.name.as_str() {
-        "" => format!("Iasis ({:016x})", hub.work.hub),
+        "" => format!("Iasis ({:016X})", hub.work.hub),
         name => name.to_owned(),
     };
     if status.supply == Supply::Brick {

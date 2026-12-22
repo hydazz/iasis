@@ -167,7 +167,7 @@ impl Attendance {
                 None => "unknown",
             });
             log::info!(
-                "Hub {:016x}: USB devices listed: IasisOS {management}, last known USB 2 hub \
+                "Hub {:016X}: USB devices listed: IasisOS {management}, last known USB 2 hub \
                  {usb2}, last known SuperSpeed hub {superspeed}",
                 self.work.hub
             );
@@ -364,7 +364,7 @@ fn job_records(
             JobRecord {
                 id,
                 kind: work.kind,
-                hub: format!("{:016x}", work.hub),
+                hub: format!("{:016X}", work.hub),
                 port: work.port,
                 device_kind: crate::view::apple_kind(device.as_deref(), model.as_deref()),
                 device,
@@ -878,7 +878,7 @@ impl Agent {
             .lock()
             .unwrap()
             .keys()
-            .map(|serial| format!("{serial:016x}"))
+            .map(|serial| format!("{serial:016X}"))
             .collect();
         let hubs: Vec<_> = self
             .hubs
@@ -910,7 +910,7 @@ impl Agent {
                     }
                     None => {
                         let mut view = HubView::unreadable(
-                            format!("{serial:016x}"),
+                            format!("{serial:016X}"),
                             notice.unwrap_or_else(|| "Waiting for the agent to connect".into()),
                         );
                         if let Some(info) = *hub.outdated.lock().unwrap()
@@ -1332,7 +1332,7 @@ impl Agent {
                     let result = task.join().expect("identification worker");
                     let place = hub_port(hub.work.hub, port);
                     match &result {
-                        Ok(ecid) => log::info!("{place}: identified {ecid:016x} for restore"),
+                        Ok(ecid) => log::info!("{place}: identified {ecid:#X} for restore"),
                         Err(error) => {
                             log::warn!("{place}: couldn't identify the device: {error:#}")
                         }
@@ -1671,7 +1671,7 @@ impl Agent {
                     .context("restarting the hub in its bootloader")?;
             }
             update::write(serial, &image, &self.inventory)?;
-            log::info!("Hub {serial:016x}: IasisOS written and checked");
+            log::info!("Hub {serial:016X}: IasisOS written and checked");
             Ok(Reply::Ok)
         })();
         self.updating.lock().unwrap().remove(&serial);
@@ -1846,7 +1846,7 @@ impl Agent {
             self.restore_settings.clone(),
         )?);
         log::info!(
-            "Hub {:016x}: connected, IasisOS {}",
+            "Hub {:016X}: connected, IasisOS {}",
             link.hub().serial(),
             update::describe(info.firmware, &info.build)
         );
@@ -2066,7 +2066,7 @@ impl Agent {
                 if errors.get(&serial) != Some(&message)
                     || started.elapsed() > Duration::from_secs(5)
                 {
-                    log::warn!("Hub {serial:016x}: connection failed or ended: {message}");
+                    log::warn!("Hub {serial:016X}: connection failed or ended: {message}");
                 }
                 if let Some(hub) = self.hubs.lock().unwrap().get(&serial) {
                     *hub.notice.lock().unwrap() = Some(message.clone());
@@ -3016,7 +3016,7 @@ mod tests {
     fn preparation_and_revive_require_distinct_devices_across_hubs() {
         let models = Models::default();
         let group = |serial: u64, ecid| Selection {
-            hub: format!("{serial:016x}"),
+            hub: format!("{serial:016X}"),
             session: 1,
             targets: vec![Target {
                 port: Port::ALL[0],

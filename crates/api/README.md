@@ -105,7 +105,7 @@ The hub's `pool.budget_mw` is the available charging budget. `pool.allocated_mw`
 Send `charge` to change a port's [temporary charging preference](../iasis/README.md#port-power). For `charging`, use `{"priority":30}`, `{"limit":10}` or `"automatic"`. A port reports the active preference as `priority_w` or `limit_w`. Acknowledgement confirms the setting. Read the agreement separately.
 
 ```json
-{ "op": "charge", "hub": "80000000a515000f", "port": 2, "charging": { "priority": 30 } }
+{ "op": "charge", "hub": "80000000A515000F", "port": 2, "charging": { "priority": 30 } }
 ```
 
 ## Change the API

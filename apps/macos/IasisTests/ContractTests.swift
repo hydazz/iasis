@@ -21,7 +21,7 @@ struct ContractTests {
     }
 
     @Test func everyRequestIsWrittenAsTheAgentReadsIt() throws {
-        let hub = "80000000a515000f"
+        let hub = "80000000A515000F"
         let identity = "MIIJ4QIBAzCCCZcGCSqGSIb3DQEHAaCCCYgEggmEMIIJgDCCBDcGCSqGSIb3DQEH"
         let selection = [RestoreSelection(hub: hub, session: 3, targets: [.init(port: 2, generation: 7, ecid: "00020000a5150009")])]
         let requests: [AgentRequest] = [

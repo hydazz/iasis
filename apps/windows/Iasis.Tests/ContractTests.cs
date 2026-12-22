@@ -25,7 +25,7 @@ public class ContractTests
     [Fact]
     public void EveryRequestIsWrittenAsTheAgentReadsIt()
     {
-        const string hub = "80000000a515000f";
+        const string hub = "80000000A515000F";
         const string identity = "MIIJ4QIBAzCCCZcGCSqGSIb3DQEHAaCCCYgEggmEMIIJgDCCBDcGCSqGSIb3DQEH";
         List<Selection> selection = [new(hub, 3, [new(2, 7, "00020000a5150009")])];
         List<Request> requests =

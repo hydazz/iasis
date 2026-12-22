@@ -436,9 +436,9 @@ impl View {
             self.unmapped = snapshot.unmapped.clone();
             match &self.unmapped {
                 Some(error) => {
-                    log::warn!("Hub {hub:016x}: can't match USB devices to ports: {error}");
+                    log::warn!("Hub {hub:016X}: can't match USB devices to ports: {error}");
                 }
-                None => log::info!("Hub {hub:016x}: USB devices matched to ports again"),
+                None => log::info!("Hub {hub:016X}: USB devices matched to ports again"),
             }
         }
         if self.unmapped.is_some() {
@@ -712,7 +712,7 @@ impl Shared {
                         reached = now;
                         if let Some(since) = missed.take() {
                             log::info!(
-                                "Hub {:016x}: session reports work again after {:.3}s",
+                                "Hub {:016X}: session reports work again after {:.3}s",
                                 self.hub.serial(),
                                 Instant::elapsed(&since).as_secs_f64()
                             );
@@ -724,7 +724,7 @@ impl Shared {
                     Err(Unsent::Unreachable(error)) => {
                         if missed.replace(missed.unwrap_or(now)).is_none() {
                             log::warn!(
-                                "Hub {:016x}: session report failed: {error:#}",
+                                "Hub {:016X}: session report failed: {error:#}",
                                 self.hub.serial()
                             );
                         }
@@ -1108,7 +1108,7 @@ impl Link {
         let events = shared.hub.events();
         if let Err(error) = &events {
             log::warn!(
-                "Hub {:016x}: reading every {HEALTH:?} without its announcements: {error}",
+                "Hub {:016X}: reading every {HEALTH:?} without its announcements: {error}",
                 shared.hub.serial()
             );
         }

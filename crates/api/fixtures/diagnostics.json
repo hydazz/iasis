@@ -342,7 +342,7 @@
             }
           }
         ],
-        "assessment": "USB DFU (05ac:1227), ECID 00100000a5150007. DFU is already present."
+        "assessment": "USB DFU (05ac:1227), ECID 0x100000A5150007. DFU is already present."
       },
       {
         "number": 2,

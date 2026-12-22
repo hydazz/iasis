@@ -470,7 +470,7 @@ fn reconcile(
         let (active, problem) = entry.status(changes)?;
         entry.log(active, problem.as_deref());
         ports.push(PortState {
-            hub: format!("{serial:016x}"),
+            hub: format!("{serial:016X}"),
             port,
             active,
             problem,
