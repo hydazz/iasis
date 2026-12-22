@@ -1,7 +1,7 @@
 {
   ".": "0.0.0",
   "crates": "0.0.0",
-  "hardware/boards/iasis": "1.0.0",
+  "hardware/boards/iasis": "1.1.0",
   "hardware/boards/cm5": "0.0.0",
   "hardware/case": "1.0.0"
 }
