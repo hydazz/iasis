@@ -1442,11 +1442,11 @@ impl Port<'_> {
                 return Err(PortError::Voltage);
             }
         }
-        // Run disconnect supervision independently of controller I/O and cable discovery.
+        // Check faults and detach before polling discovery or starting PD.
         self.send_action.reset();
         match select4(
-            self.run_pd(orientation),
             self.supervise(),
+            self.run_pd(orientation),
             self.phy.run(int),
             self.send_actions(),
         )
@@ -1471,7 +1471,7 @@ impl Port<'_> {
         if let Some(found) = found {
             log!(Info, port self.index, "cable marker {found}");
         }
-        if self.cable.get() == Cable::FiveAmp {
+        if self.supply.get() == Supply::Brick && self.cable.get() == Cable::FiveAmp {
             // Size the first offer for the cable rather than raising it once a contract settles.
             let before = self.shared.grant.get();
             self.publish();
@@ -1480,6 +1480,14 @@ impl Port<'_> {
                 select(self.shared.reoffer.wait(), Timer::at(deadline)).await;
             }
         }
+        // Supervision owns the deadlines. A short dip or CC opening can still recover.
+        while self.phy.cc_open() || !self.voltage_valid() {
+            self.shared.converted.wait().await;
+        }
+        if let Some(end) = self.stopping() {
+            return Ok(end);
+        }
+        self.pins()?;
         self.advertise(self.current_offers());
         self.reset_debug_discovery();
         self.update(|status| {
@@ -1646,14 +1654,17 @@ impl Port<'_> {
                     return Ok(End::CcOpen(When::Attached));
                 }
             }
+            let in_range = transition || self.voltage_valid();
+            if out_of_range.take(now.as_micros(), supply, in_range, self.rail_low()) {
+                return Err(PortError::Voltage);
+            }
+            if let Some(due) = out_of_range.due(supply) {
+                sooner(&mut next, Instant::from_micros(due));
+            }
             // Let discovery finish before changing Rp or promoting a host-powered port.
             if status.state == PortState::Starting {
                 select3(self.phy.changed(), self.shared.wake.wait(), until(next)).await;
                 continue;
-            }
-            let in_range = transition || self.voltage_valid();
-            if out_of_range.take(now.as_micros(), supply, in_range, self.rail_low()) {
-                return Err(PortError::Voltage);
             }
             if !transition
                 && let Some((due, target)) = self.lowering.get()
@@ -1694,9 +1705,6 @@ impl Port<'_> {
                 } else {
                     sooner(&mut next, deadline);
                 }
-            }
-            if let Some(due) = out_of_range.due(supply) {
-                sooner(&mut next, Instant::from_micros(due));
             }
             if let Some((due, _)) = self.lowering.get().filter(|_| !transition) {
                 sooner(&mut next, due);
