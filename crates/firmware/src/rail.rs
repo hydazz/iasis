@@ -537,6 +537,23 @@ mod tests {
     }
 
     #[test]
+    fn a_voltage_dip_has_a_deadline_even_without_another_sample() {
+        for (supply, tolerance) in [(Supply::Brick, 20_000), (Supply::HostPresence, 30_000)] {
+            let mut voltage = OutOfRange::default();
+            assert!(!voltage.take(0, supply, false, false));
+            assert_eq!(voltage.due(supply), Some(tolerance));
+            assert!(!voltage.take(tolerance - 1, supply, true, false));
+            assert_eq!(voltage.due(supply), None);
+
+            assert!(!voltage.take(tolerance, supply, false, false));
+            let due = voltage.due(supply).unwrap();
+            assert_eq!(due, tolerance * 2);
+            assert!(!voltage.take(due - 1, supply, false, false));
+            assert!(voltage.take(due, supply, false, false));
+        }
+    }
+
+    #[test]
     fn a_brief_sag_changes_nothing() {
         // At 08:46:08 the same Macs recovered by themselves within 20 ms.
         let mut hub = Hub::started(&[0, 1, 2, 3, 4]);
