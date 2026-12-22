@@ -368,7 +368,8 @@ mod worker {
         Record::Failed {
             summary,
             tail,
-            retryable: error.is_transient_restore_failure(),
+            // A Mac retry starts from DFU, which is what an interrupted firmware command needs.
+            retryable: error.is_transient_restore_failure() || error.needs_fresh_dfu(),
         }
     }
 
@@ -440,6 +441,15 @@ mod tests {
         };
         assert_eq!(summary, "Could not read data (-256). Aborting.");
         assert!(tail.ends_with("Unable to restore device"));
+        assert!(matches!(
+            failed(Error::FirmwareInterrupted {
+                log_tail: "Unable to execute Ap,RestoreDCP2".into(),
+            }),
+            Record::Failed {
+                retryable: true,
+                ..
+            }
+        ));
     }
 
     #[test]
