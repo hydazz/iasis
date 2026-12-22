@@ -9,9 +9,11 @@ use iasis_api::{Port, RestoreOptions, SetupChoices};
 #[command(
     name = "iasis",
     about = "Control Iasis hubs and restore Apple devices",
-    after_help = "Run without a command to show hubs and ports.\n\nCommands that follow jobs exit \
-                  with status 1 if a job doesn't succeed. Jobs keep running if you stop \
-                  following them."
+    after_help = "Run without a command to show hubs and ports.\n\nReads cover every hub unless \
+                  you name one. Commands that change something need the hub named when several \
+                  are connected.\n\n`jobs follow`, and commands that start jobs, exit with \
+                  status 1 if a job doesn't succeed. Jobs keep running if you stop following \
+                  them."
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -22,8 +24,14 @@ pub struct Cli {
 pub enum Command {
     /// Show hubs, ports and what each port is doing (the default)
     Status(Status),
-    /// Show active and recent jobs, or follow them
-    Jobs(Jobs),
+    /// List, show and follow jobs
+    #[command(args_conflicts_with_subcommands = true)]
+    Jobs {
+        #[command(subcommand)]
+        command: Option<JobsCommand>,
+        #[command(flatten)]
+        list: View,
+    },
     /// Erase devices and reinstall their operating systems
     #[command(
         after_help = "To identify a device, Iasis may restart it in DFU or recovery before asking to erase it."
@@ -36,17 +44,25 @@ pub enum Command {
     /// Put devices into DFU mode
     Dfu(Act),
     /// Restart devices
-    Reboot(Act),
-    /// Show ports and control power, charging or Apple Debug USB
+    Restart(Act),
+    /// Show ports and control power, charging or Debug USB
     #[command(subcommand)]
     Port(PortCommand),
     /// List, show, rename and update hubs
-    #[command(subcommand)]
-    Hub(HubCommand),
-    /// Manage restore images
+    #[command(args_conflicts_with_subcommands = true)]
+    Hub {
+        #[command(subcommand)]
+        command: Option<HubCommand>,
+        #[command(flatten)]
+        list: Json,
+    },
+    /// List, download and manage restore images
+    #[command(args_conflicts_with_subcommands = true)]
     Images {
         #[command(subcommand)]
         command: Option<ImagesCommand>,
+        #[command(flatten)]
+        list: View,
     },
     /// Show or change this computer's settings and restore defaults
     Settings(Settings),
@@ -55,16 +71,16 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<SupervisionCommand>,
     },
-    /// Show a hub's power, PD and USB diagnostics
-    Diagnostics(Diagnostics),
-    /// Save a diagnostic report with recent host and hub events
+    /// Save a diagnostic report: every hub as `hub show -v` shows it, then recent host and hub
+    /// events
     Report {
         /// Where to save it (default: a dated file in this folder). Use - for standard output
         file: Option<PathBuf>,
     },
 }
 
-/// Selects one hub. It can be left out when only one hub is connected.
+/// Narrows a command to one hub. Reads leave it out to cover every hub. Changes can leave it
+/// out when only one hub is connected.
 #[derive(Args, Clone, Default)]
 pub struct HubArg {
     /// The hub's name or serial number
@@ -72,30 +88,64 @@ pub struct HubArg {
     pub hub: Option<String>,
 }
 
-#[derive(Args)]
-pub struct Status {
-    /// Show only this hub
-    #[arg(long, value_name = "NAME|SERIAL")]
-    pub hub: Option<String>,
-    /// Keep showing changes
-    #[arg(long)]
-    pub watch: bool,
+#[derive(Args, Clone, Copy, Default)]
+pub struct Json {
     /// Print JSON in the agent's own format
     #[arg(long)]
     pub json: bool,
 }
 
-#[derive(Args)]
-pub struct Jobs {
-    /// Job IDs (default: every job the agent still holds)
-    #[arg(value_delimiter = ',')]
-    pub ids: Vec<u64>,
-    /// Follow the selected jobs until they finish, or keep showing every job
+/// How a read shows what it reads.
+#[derive(Args, Clone, Copy, Default)]
+pub struct View {
+    /// Keep showing changes
     #[arg(long)]
     pub watch: bool,
-    /// Print JSON in the agent's own format
-    #[arg(long)]
-    pub json: bool,
+    #[command(flatten)]
+    pub json: Json,
+}
+
+#[derive(Args, Clone, Copy, Default)]
+pub struct Verbose {
+    /// Add the power, PD and USB evidence behind the details
+    #[arg(long, short)]
+    pub verbose: bool,
+}
+
+#[derive(Args, Default)]
+pub struct Status {
+    #[command(flatten)]
+    pub hub: HubArg,
+    #[command(flatten)]
+    pub view: View,
+}
+
+#[derive(Subcommand)]
+pub enum JobsCommand {
+    /// List active and recent jobs (the default)
+    List(View),
+    /// Show jobs' steps and results
+    Show {
+        #[command(flatten)]
+        ids: JobIds,
+        #[command(flatten)]
+        json: Json,
+    },
+    /// Follow jobs until they finish
+    Follow {
+        #[command(flatten)]
+        ids: JobIds,
+        /// Print the jobs as JSON, one line for each update
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Args)]
+pub struct JobIds {
+    /// Job IDs, such as 7,8 or 7 8
+    #[arg(value_delimiter = ',', required = true)]
+    pub ids: Vec<u64>,
 }
 
 /// Ports on one hub that an action applies to.
@@ -212,9 +262,10 @@ pub enum PortCommand {
         ports: Vec<Port>,
         #[command(flatten)]
         hub: HubArg,
-        /// Print JSON in the agent's own format
-        #[arg(long)]
-        json: bool,
+        #[command(flatten)]
+        verbose: Verbose,
+        #[command(flatten)]
+        view: View,
     },
     /// Switch ports on or off
     Power {
@@ -240,7 +291,7 @@ pub enum PortCommand {
         #[command(flatten)]
         act: Act,
     },
-    /// Map Apple Debug USB to the port's USB 2 pair, or unmap it
+    /// Map Debug USB to the port's USB 2 pair, or unmap it
     DebugUsb {
         #[arg(value_enum)]
         state: Switch,
@@ -251,19 +302,16 @@ pub enum PortCommand {
 
 #[derive(Subcommand)]
 pub enum HubCommand {
-    /// List connected hubs
-    List {
-        /// Print JSON in the agent's own format
-        #[arg(long)]
-        json: bool,
-    },
-    /// Show a hub's power supply, firmware and settings
+    /// List connected hubs (the default)
+    List(Json),
+    /// Show hubs' details (default: every hub)
     Show {
-        /// Hub name or serial number (optional with one hub)
+        /// Hub name or serial number
         hub: Option<String>,
-        /// Print JSON in the agent's own format
-        #[arg(long)]
-        json: bool,
+        #[command(flatten)]
+        verbose: Verbose,
+        #[command(flatten)]
+        view: View,
     },
     /// Name the hub. An empty name clears it
     #[command(allow_missing_positional = true)]
@@ -297,26 +345,20 @@ pub enum HubCommand {
 #[derive(Subcommand)]
 pub enum ImagesCommand {
     /// List stored images and downloads (the default)
-    List {
-        /// Print JSON in the agent's own format
-        #[arg(long)]
-        json: bool,
-    },
+    List(View),
     /// Show an image's details
     Show {
         /// The image ID, or enough of its start to identify it
         id: String,
-        /// Print JSON in the agent's own format
-        #[arg(long)]
-        json: bool,
+        #[command(flatten)]
+        json: Json,
     },
     /// List the releases Apple signs for a model, newest first
     Releases {
         /// A model identifier, such as iPad13,18
         model: String,
-        /// Print JSON in the agent's own format
-        #[arg(long)]
-        json: bool,
+        #[command(flatten)]
+        json: Json,
     },
     /// Download a signed release for a model
     Download {
@@ -333,12 +375,12 @@ pub enum ImagesCommand {
     },
     /// Cancel a download or dismiss its error
     Cancel {
-        /// The image ID or a unique prefix
+        /// The image ID, or enough of its start to identify it
         id: String,
     },
     /// Retry a failed download
     Retry {
-        /// The image ID or a unique prefix
+        /// The image ID, or enough of its start to identify it
         id: String,
     },
     /// Delete a stored image
@@ -355,9 +397,8 @@ pub struct Settings {
     pub sharing: Option<Switch>,
     #[command(flatten)]
     pub restore: RestoreFlags,
-    /// Print JSON in the agent's own format
-    #[arg(long)]
-    pub json: bool,
+    #[command(flatten)]
+    pub json: Json,
 }
 
 #[derive(Subcommand)]
@@ -370,18 +411,6 @@ pub enum SupervisionCommand {
     Export { file: PathBuf },
     /// Replace the identity with one from a PKCS #12 file
     Import { file: PathBuf },
-}
-
-#[derive(Args)]
-pub struct Diagnostics {
-    #[command(flatten)]
-    pub hub: HubArg,
-    /// Refresh every second
-    #[arg(long)]
-    pub watch: bool,
-    /// Print JSON in the agent's own format
-    #[arg(long)]
-    pub json: bool,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -466,14 +495,29 @@ mod tests {
             "revive",
             "advance-setup",
             "dfu",
-            "reboot",
+            "restart",
             "port power on",
             "port reconnect",
             "port charge --auto",
+            "jobs show",
+            "jobs follow",
         ] {
             assert!(parse(line).is_err(), "{line}");
         }
-        for line in ["", "status", "port show", "jobs", "hub list", "images"] {
+        for line in [
+            "",
+            "status",
+            "port show",
+            "port show -v --watch",
+            "jobs",
+            "jobs --watch",
+            "jobs list --json",
+            "hub",
+            "hub --json",
+            "hub show -v",
+            "images",
+            "images --watch",
+        ] {
             assert!(parse(line).is_ok(), "{line}");
         }
         let error = parse("restore 6").err().unwrap().to_string();

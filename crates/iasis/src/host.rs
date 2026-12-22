@@ -2170,7 +2170,7 @@ mod tests {
                 store: None,
                 models: &models,
             };
-            let name = crate::view::name(Some(42), Some(&booted), DebugActions::Silent, &host);
+            let name = crate::view::known_name(Some(42), Some(&booted), &host);
             assert_eq!(name.as_deref(), Some("iPad"));
             assert!(models.supports_setup(Some(42), Some(&booted)));
             assert_eq!(models.model(42).unwrap().hardware(), None);

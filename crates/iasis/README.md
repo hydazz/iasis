@@ -18,6 +18,8 @@ iasis dfu 1 --hub "Bench A"
 iasis port show 2 --hub "Bench A"
 ```
 
+Add `-v` to `hub show` or `port show` for the evidence behind the details, such as PD contracts, USB paths and board temperatures. With `--watch`, `-v` reads it again every second.
+
 `iasis dfu` follows a known ECID across ports and hubs. Without a starting ECID, it can confirm DFU only while the original connection and hub session last. If a device appears in DFU after the connection changes, the CLI reports what it saw and exits with status 1. Check the device before restoring it.
 
 Restore ports 1 and 2 and shut down any restored Macs:
@@ -30,15 +32,15 @@ With `--shutdown-macs on`, the hub keeps the port off when the Mac disconnects a
 
 `restore` and `revive` prepare all selected devices before starting any jobs. If prompted, unlock the device and tap **Trust**, or put it into recovery on the same port. Press Control-C during preparation to cancel the selection. Identifying a device can put it into recovery or DFU.
 
-The agent checks [host power limits per hub](../../hardware/boards/iasis/README.md#power) even with `--yes`. Check the host allowance with `iasis diagnostics`. If the selection needs more power, connect external power or try a smaller batch.
+The agent checks [host power limits per hub](../../hardware/boards/iasis/README.md#power) even with `--yes`. Check the host allowance with `iasis hub show -v`. If the selection needs more power, connect external power or try a smaller batch.
 
 `restore` shows the devices, images and settings before asking you to confirm erasure. Use `--yes` to skip the question. The agent looks for each confirmed ECID even if the device moved. If any confirmed device can't start, the CLI reports why and exits with a nonzero status, including with `--detach`. Other devices continue independently.
 
-The CLI follows the jobs it starts until they finish. Press Control-C to stop following and leave the jobs running. `--detach` prints the job IDs and returns at once. Use `iasis jobs` to list active and recent jobs, including those started by an app or the hub button, and `iasis jobs 12 13 --watch` to follow them from another terminal.
+The CLI follows the jobs it starts until they finish. Press Control-C to stop following and leave the jobs running. `--detach` prints the job IDs and returns at once. Use `iasis jobs` to list active and recent jobs, including those started by an app or the hub button, and `iasis jobs follow 12 13` to follow them from another terminal.
 
 If the agent restarts, use the same job IDs to check the results. The agent marks the interrupted step as unconfirmed and skips any remaining steps. Check the device and the erase result before starting another restore.
 
-`iasis status` keeps the latest job result beside the device until it leaves the port or a new job starts. `iasis jobs` lists Restore and any automatic Advance Setup separately under one job ID. If setup fails after a successful restore, inspect the device's response with `iasis jobs <id>` before retrying setup alone.
+`iasis status` keeps the latest job result beside the device until it leaves the port or a new job starts. `iasis jobs` lists Restore and any automatic Advance Setup separately under one job ID. If setup fails after a successful restore, inspect the device's response with `iasis jobs show <id>` before retrying setup alone.
 
 Installation and erase results are independent. A reported erase failure skips automatic setup.
 
@@ -63,7 +65,7 @@ Options given to `restore` or `advance-setup` apply to that operation.
 
 ### Port Power
 
-The hub total in `iasis status` includes the estimated conversion cost of each active PD agreement or USB-C allowance. `iasis port show` gives the power available to the device. `iasis diagnostics` shows how much the allocator reserves, which can include larger offers.
+The hub total in `iasis status` includes the estimated conversion cost of each active PD agreement or USB-C allowance. `iasis port show` gives the power available to the device. `iasis hub show -v` shows how much the allocator reserves, which can include larger offers.
 
 On external power, give a port first claim on spare capacity. This example prioritises port 2, shows its agreement and returns it to automatic allocation.
 

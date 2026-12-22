@@ -4,11 +4,14 @@ use std::fmt::{self, Write};
 
 use anyhow::Result;
 use chrono::Utc;
-use iasis_api::{Diagnostics, HubView};
+use iasis_api::{Diagnostics, HubView, State};
 use iasis_protocol::Info;
 
 use super::{time, timeline};
-use crate::{describe::known, update};
+use crate::{
+    text::{self, Context, Details, Section},
+    update,
+};
 
 pub(crate) struct HubNow {
     pub serial: u64,
@@ -19,9 +22,9 @@ pub(crate) struct HubNow {
     pub latest: Option<(HubView, Diagnostics)>,
 }
 
-pub(crate) fn report(hubs: &[HubNow]) -> Result<String> {
+pub(crate) fn report(state: &State, hubs: &[HubNow]) -> Result<String> {
     let mut report = String::new();
-    head(&mut report, hubs)?;
+    head(&mut report, state, hubs)?;
     for line in timeline()? {
         report.push_str(&line);
         report.push('\n');
@@ -29,48 +32,58 @@ pub(crate) fn report(hubs: &[HubNow]) -> Result<String> {
     Ok(report)
 }
 
-fn head(report: &mut String, hubs: &[HubNow]) -> fmt::Result {
+fn head(report: &mut String, state: &State, hubs: &[HubNow]) -> fmt::Result {
     writeln!(report, "{}", update::versions())?;
     writeln!(report, "{} on {}", system(), std::env::consts::ARCH)?;
     writeln!(report, "Report made {}\n", time(Utc::now()))?;
+    let cx = Context {
+        state,
+        now: Utc::now(),
+    };
     for hub in hubs {
-        describe(report, hub)?;
-        report.push('\n');
+        let sections = match &hub.latest {
+            // The same text as `iasis hub show -v`.
+            Some((view, diagnostics)) => text::hub_verbose(cx, view, diagnostics),
+            None => vec![unread(hub)],
+        };
+        writeln!(report, "{}", text::render(&sections))?;
     }
     Ok(())
 }
 
-fn describe(report: &mut String, hub: &HubNow) -> fmt::Result {
-    writeln!(report, "Hub {:016X}", hub.serial)?;
-    let latest = hub.latest.as_ref();
-    let name = latest
-        .map(|(_, diagnostics)| diagnostics.status.settings.name)
-        .or(hub.info.map(|info| info.name));
-    let name = match &name {
-        Some(name) if name.as_str().is_empty() => "none",
-        Some(name) => name.as_str(),
-        None => "unknown",
-    };
-    writeln!(report, "  name: {name}")?;
-    let firmware = hub.info.as_ref().map(|info| {
-        let protocol = if info.protocol == iasis_protocol::VERSION {
-            "compatible"
-        } else {
-            "incompatible"
-        };
-        let version = update::describe(info.firmware, &info.build);
-        format!("IasisOS {version}, {protocol} protocol")
-    });
-    writeln!(
-        report,
-        "  firmware: {}, USB device {}",
-        known(firmware, ""),
-        if hub.listed { "listed" } else { "not listed" }
-    )?;
-    let Some((view, diagnostics)) = latest else {
-        return writeln!(report, "  no current status");
-    };
-    crate::describe::hub(report, view, diagnostics)
+/// A hub the agent can't read, with what it knows from the hub's USB device.
+fn unread(hub: &HubNow) -> Section {
+    let mut details = Details::default();
+    let name = hub.info.map(|info| info.name);
+    details.add_some("Name", name.as_ref().map(|name| name.as_str().to_owned()));
+    details.add_some(
+        "IasisOS",
+        hub.info
+            .map(|info| update::describe(info.firmware, &info.build)),
+    );
+    details.add_some(
+        "Protocol",
+        hub.info.map(|info| {
+            if info.protocol == iasis_protocol::VERSION {
+                "Compatible"
+            } else {
+                "Incompatible"
+            }
+        }),
+    );
+    details.add(
+        "USB device",
+        if hub.listed { "Listed" } else { "Not listed" },
+    );
+    details.add("Status", "Unavailable");
+    Section {
+        heading: format!("{:016X}", hub.serial),
+        details,
+    }
+}
+
+fn known(value: Option<String>) -> String {
+    value.unwrap_or_else(|| "unknown".into())
 }
 
 #[cfg(target_os = "macos")]
@@ -78,7 +91,7 @@ fn system() -> String {
     let path = "/System/Library/CoreServices/SystemVersion.plist";
     let file = plist::Value::from_file(path).ok();
     let file = file.as_ref().and_then(plist::Value::as_dictionary);
-    let get = |key| known(file.and_then(|file| file.get(key)?.as_string()), "");
+    let get = |key: &str| known(file.and_then(|file| Some(file.get(key)?.as_string()?.to_owned())));
     format!(
         "macOS {} ({})",
         get("ProductVersion"),
@@ -96,7 +109,7 @@ fn system() -> String {
     let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").ok();
     format!(
         "{name}, kernel {}",
-        known(kernel.as_deref().map(str::trim), "")
+        known(kernel.as_deref().map(|kernel| kernel.trim().to_owned()))
     )
 }
 
@@ -116,7 +129,7 @@ fn system() -> String {
         let (major, minor) = (info.dwMajorVersion, info.dwMinorVersion);
         format!("{major}.{minor}.{}", info.dwBuildNumber)
     });
-    format!("Windows {}", known(version, ""))
+    format!("Windows {}", known(version))
 }
 
 #[cfg(test)]

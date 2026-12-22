@@ -333,7 +333,7 @@ public sealed class Diagnostics
 
 public sealed record Topology(string Bus, List<int> PortChain);
 
-public sealed record PortUsb(int Number, Topology Usb2, Companion Superspeed, List<UsbDevice> Devices, string Assessment);
+public sealed record PortUsb(int Number, Topology Usb2, Companion Superspeed, List<UsbDevice> Devices, string? DfuRefusal = null);
 
 public sealed record Companion(CompanionState State, Topology? Topology = null);
 

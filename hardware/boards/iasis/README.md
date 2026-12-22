@@ -65,7 +65,7 @@ The screen turns off after 2 minutes idle, unless an operation is running. A pre
 
 For external power, connect a USB-C PD power supply with a fixed 9, 12, 15 or 20 V profile to the power input. Leave it connected throughout a restore. Unplugging it cuts power to every port using that supply, even at 5 V.
 
-Check the host allowance and shared current limit with `iasis diagnostics`. The same USB-C host can advertise different currents on different connections.
+Check the host allowance and shared current limit with `iasis hub show -v`. The same USB-C host can advertise different currents on different connections.
 
 | Supply                                      | Power Available to Targets                                                                          | Preflight for Batches With Lightning Devices   |
 | ------------------------------------------- | --------------------------------------------------------------------------------------------------- | ---------------------------------------------- |

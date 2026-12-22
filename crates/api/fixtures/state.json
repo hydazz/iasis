@@ -251,7 +251,7 @@
           "needs": null
         }
       ],
-      "notice": "The hub declined the restore request"
+      "notice": "The hub declined the restore request."
     },
     {
       "serial": "A0000000A5150010",
@@ -948,7 +948,7 @@
       "restores": false,
       "brightness": 0,
       "ports": [],
-      "notice": "Waiting for the agent to connect"
+      "notice": "Waiting for the agent to connect."
     },
     {
       "serial": "50000000A515000C",

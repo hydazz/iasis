@@ -3,16 +3,22 @@
 use anyhow::{Context, Result, bail, ensure};
 use iasis_api::{HubView, Image, Port, Selection, State, Target};
 
-/// The selected hub, or the only one connected.
+/// The hubs a read covers: the one named, or every hub.
+pub fn hubs<'a>(state: &'a State, named: Option<&str>) -> Result<Vec<&'a HubView>> {
+    ensure!(!state.hubs.is_empty(), "No Iasis hubs are connected.");
+    Ok(match named {
+        Some(named) => vec![hub(state, Some(named))?],
+        None => state.hubs.iter().collect(),
+    })
+}
+
+/// The hub a change applies to: the one named, or the only one connected.
 pub fn hub<'a>(state: &'a State, named: Option<&str>) -> Result<&'a HubView> {
-    ensure!(!state.hubs.is_empty(), "No Iasis hubs are connected");
+    ensure!(!state.hubs.is_empty(), "No Iasis hubs are connected.");
     let Some(named) = named else {
         return match state.hubs.as_slice() {
             [hub] => Ok(hub),
-            hubs => bail!(
-                "Several hubs are connected. Choose one by name or serial:\n{}",
-                choices(hubs)
-            ),
+            hubs => bail!("Several hubs are connected. Name one:\n{}", choices(hubs)),
         };
     };
     if let Some(hub) = state
@@ -34,7 +40,7 @@ pub fn hub<'a>(state: &'a State, named: Option<&str>) -> Result<&'a HubView> {
             choices(&state.hubs)
         ),
         _ => bail!(
-            "Several hubs are named {named:?}. Choose one by its serial:\n{}",
+            "Several hubs are named {named:?}. Name one by its serial:\n{}",
             choices(matches.into_iter())
         ),
     }
@@ -56,32 +62,16 @@ pub fn update(state: &State, named: Option<&str>) -> Result<(String, Option<u32>
     Ok((hub.serial.clone(), hub.session))
 }
 
-/// Prefer a readable target in commands people can paste. Fall back to the serial if the
-/// name isn't unique or can't be quoted the same way in common shells.
-pub fn argument(view: &HubView) -> String {
-    let name = &view.name;
-    // The agent disambiguates titles before a command filters the list of hubs.
-    if name == &view.title
-        && !name.is_empty()
-        && iasis::parse_serial(name).is_err()
-        && !name.starts_with('-')
-        && name
-            .chars()
-            .all(|ch| ch.is_alphanumeric() || " ._-".contains(ch))
-    {
-        if name.contains(' ') {
-            format!("\"{name}\"")
-        } else {
-            name.clone()
-        }
-    } else {
-        view.serial.clone()
-    }
-}
-
+/// Hubs as `hub list` shows them, by title and then serial.
 fn choices<'a>(hubs: impl IntoIterator<Item = &'a HubView>) -> String {
-    hubs.into_iter()
-        .map(|hub| format!("  {}  {}", hub.serial, hub.title))
+    let hubs: Vec<_> = hubs.into_iter().collect();
+    let width = hubs
+        .iter()
+        .map(|hub| hub.title.chars().count())
+        .max()
+        .unwrap_or(0);
+    hubs.iter()
+        .map(|hub| format!("  {:width$}  {}", hub.title, hub.serial))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -91,18 +81,18 @@ fn choices<'a>(hubs: impl IntoIterator<Item = &'a HubView>) -> String {
 pub fn selection(hub: &HubView, ports: &[Port]) -> Result<Selection> {
     let session = hub
         .session
-        .with_context(|| format!("The agent isn't connected to {}", hub.title))?;
+        .with_context(|| format!("The agent isn't connected to {}.", hub.title))?;
     let mut targets: Vec<Target> = Vec::new();
     for &port in ports {
+        let subject = format!("{} port {}", hub.title, port.number());
         ensure!(
             !targets.iter().any(|target| target.port == port),
-            "Port {} is selected twice",
-            port.number()
+            "{subject}: selected twice"
         );
         let row = hub
             .ports
             .get(port.index())
-            .with_context(|| format!("{} has no port {}", hub.title, port.number()))?;
+            .with_context(|| format!("{subject}: not available"))?;
         targets.push(Target {
             port,
             generation: row.generation,
@@ -162,6 +152,14 @@ pub fn short_ids(images: &[Image]) -> Vec<String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_read_covers_every_hub_unless_one_is_named() {
+        let state = state();
+        assert_eq!(hubs(&state, None).unwrap().len(), 3);
+        assert_eq!(hubs(&state, Some("Cart")).unwrap()[0].title, "Cart");
+        assert!(hubs(&State::default(), None).is_err());
+    }
+
     fn state() -> State {
         let hub = |serial: &str, name: &str| HubView {
             name: name.into(),
@@ -186,15 +184,15 @@ mod tests {
             "B0000000A5150011"
         );
         assert_eq!(
-            hub(&state, Some("A0000000A5150010")).unwrap().serial,
+            hub(&state, Some("a0000000a5150010")).unwrap().serial,
             "A0000000A5150010"
         );
         let shared = hub(&state, Some("Bench")).unwrap_err().to_string();
         assert!(shared.contains("Several hubs are named"), "{shared}");
-        assert!(shared.contains("80000000A515000F") && shared.contains("A0000000A5150010"));
+        assert!(shared.contains("Bench  80000000A515000F") && shared.contains("A0000000A5150010"));
         let several = hub(&state, None).unwrap_err().to_string();
         assert!(
-            several.contains("Choose one by name or serial"),
+            several.contains("Several hubs are connected. Name one"),
             "{several}"
         );
         assert!(hub(&State::default(), None).is_err());
@@ -205,7 +203,7 @@ mod tests {
         let serial = "A0000000A5150010";
         let empty = State::default();
         assert_eq!(
-            update(&empty, Some("A0000000A5150010")).unwrap(),
+            update(&empty, Some("a0000000a5150010")).unwrap(),
             (serial.into(), None)
         );
         assert!(hub(&empty, Some(serial)).is_err());

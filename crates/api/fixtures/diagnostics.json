@@ -342,7 +342,7 @@
             }
           }
         ],
-        "assessment": "USB DFU (05ac:1227), ECID 0x100000A5150007. DFU is already present."
+        "dfu_refusal": "already in DFU"
       },
       {
         "number": 2,
@@ -377,7 +377,7 @@
             }
           }
         ],
-        "assessment": "No CC attachment."
+        "dfu_refusal": "no device"
       },
       {
         "number": 3,
@@ -424,7 +424,7 @@
             "apple": null
           }
         ],
-        "assessment": "No CC attachment."
+        "dfu_refusal": "no device"
       },
       {
         "number": 4,
@@ -455,7 +455,7 @@
             "apple": null
           }
         ],
-        "assessment": "No CC attachment."
+        "dfu_refusal": "no device"
       },
       {
         "number": 5,
@@ -486,7 +486,7 @@
             "apple": null
           }
         ],
-        "assessment": "No CC attachment."
+        "dfu_refusal": "no device"
       }
     ]
   }

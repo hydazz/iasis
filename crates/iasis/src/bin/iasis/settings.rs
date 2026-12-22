@@ -8,15 +8,14 @@ use std::{
 use anyhow::{Context, Result, bail};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use console::Term;
-use iasis::{agent::Client, supervision};
+use iasis::{agent::Client, supervision, text::Details};
 use iasis_api::{Reply, Request, RestoreOptions, State, Supervision};
 use serde::Serialize;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
     cli::{self, SupervisionCommand},
-    output::{self, Details},
-    words,
+    output,
 };
 
 /// The settings `iasis settings --json` prints.
@@ -37,7 +36,7 @@ pub fn run(client: &mut Client, args: cli::Settings) -> Result<()> {
         client.request(&Request::RestoreSettings(restore))?;
     }
     let state = client.state()?;
-    if args.json {
+    if args.json.json {
         return output::json(&Shown {
             sharing: state.sharing.as_ref(),
             restore_settings: &state.restore_settings,
@@ -47,7 +46,12 @@ pub fn run(client: &mut Client, args: cli::Settings) -> Result<()> {
     Ok(())
 }
 
-/// Each line is named for the option that changes it.
+/// A setting as the option that changes it takes it.
+fn switch(on: bool) -> &'static str {
+    if on { "on" } else { "off" }
+}
+
+/// Each line is named for the option that changes it, like `git config --list`.
 pub fn view(state: &State) -> String {
     let mut details = Details::default();
     if let Some(sharing) = &state.sharing {
@@ -60,11 +64,11 @@ pub fn view(state: &State) -> String {
         details.add("sharing", value);
     }
     let settings = &state.restore_settings;
-    details.add("shutdown-macs", words::switch(settings.shutdown_macs));
-    details.add("advance-setup", words::switch(settings.advance_setup));
+    details.add("shutdown-macs", switch(settings.shutdown_macs));
+    details.add("advance-setup", switch(settings.advance_setup));
     details.add("language", settings.setup.region.language.clone());
     details.add("locale", settings.setup.region.locale.clone());
-    details.add("enroll", words::switch(settings.setup.enroll));
+    details.add("enroll", switch(settings.setup.enroll));
     details.render(0)
 }
 
@@ -88,7 +92,7 @@ pub fn supervision(client: &mut Client, command: Option<SupervisionCommand>) -> 
             client.request(&Request::CheckSupervisionAccess)?;
             let password = read_password("New backup password: ")?;
             if *password != *read_password("Confirm backup password: ")? {
-                bail!("The passwords don't match");
+                bail!("The passwords don't match.");
             }
             let mut request = Request::ExportSupervision {
                 password: password.to_string(),
@@ -100,7 +104,7 @@ pub fn supervision(client: &mut Client, command: Option<SupervisionCommand>) -> 
             let archive = match reply? {
                 Reply::Supervision(archive) => Zeroizing::new(STANDARD.decode(archive)?),
                 Reply::Error(error) => bail!(error),
-                _ => bail!("The agent sent no identity"),
+                _ => bail!("The agent sent no identity."),
             };
             save(file, &archive)?;
         }
@@ -132,7 +136,7 @@ pub fn view_supervision(supervision: &Supervision) -> String {
 fn read_password(prompt: &str) -> Result<Zeroizing<String>> {
     let term = Term::stderr();
     if !term.is_term() || !io::stdin().is_terminal() {
-        bail!("Run this command in an interactive terminal");
+        bail!("Run this command in an interactive terminal.");
     }
     term.write_str(prompt)?;
     let password = Zeroizing::new(term.read_secure_line()?);

@@ -412,14 +412,14 @@ fn state() -> State {
                 restores: true,
                 brightness: 50,
                 ports: bench_a,
-                notice: Some("The hub declined the restore request".into()),
+                notice: Some("The hub declined the restore request.".into()),
             },
             bench_b,
             bench_c,
             bench_d,
             HubView {
                 title: "Iasis".into(),
-                ..HubView::unreadable("E0000000A5150014".into(), "Waiting for the agent to connect".into())
+                ..HubView::unreadable("E0000000A5150014".into(), "Waiting for the agent to connect.".into())
             },
             HubView {
                 title: "Iasis".into(),
@@ -910,7 +910,7 @@ fn diagnostics() -> Diagnostics {
         usb2: topology(&[2, number]),
         superspeed,
         devices,
-        assessment: Some("No CC attachment.".into()),
+        dfu_refusal: Some("no device".into()),
     };
     Diagnostics {
         status,
@@ -919,9 +919,7 @@ fn diagnostics() -> Diagnostics {
         unmapped: None,
         ports: vec![
             PortUsb {
-                assessment: Some(
-                    "USB DFU (05ac:1227), ECID 0x100000A5150007. DFU is already present.".into(),
-                ),
+                dfu_refusal: Some("already in DFU".into()),
                 ..port(
                     1,
                     Companion::Mapped {
@@ -1048,7 +1046,7 @@ fn operations_retain_independent_results() {
     assert_eq!(batch.operations()[0].state, Failed);
     assert_eq!(
         batch.operations()[0].detail.as_deref(),
-        Some("No erase checkpoint reported")
+        Some("Erase not confirmed")
     );
     batch.steps[0].erase = Some(EraseVerdict::Confirmed {
         evidence: "Data volume erased".into(),
