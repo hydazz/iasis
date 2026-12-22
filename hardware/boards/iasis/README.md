@@ -45,7 +45,7 @@ Some cables keep the light white after you unplug the device. Check `iasis port 
 
 Tap to select a port and read its current step, instruction or result. When there is no job, a charging port shows the agreed voltage, current and power. With **All** selected, the screen shows the cost of active agreements, including estimated conversion losses, against the charging budget. During installation it shows the time remaining instead.
 
-The screen turns off after 2 minutes idle, unless an operation is running. A press, a new port label, a fault, or the host or power supply connecting or disconnecting wakes it. The press that wakes it does nothing else. The lights keep showing each port's state.
+The screen turns off after 2 minutes idle, unless an operation is running. A press, attaching or removing a device, a job changing stage, a fault, or connecting or disconnecting the host or power supply wakes it. The press that wakes it does nothing else. The lights keep showing each port's state.
 
 | Port Label     | Meaning                               |
 | -------------- | ------------------------------------- |
