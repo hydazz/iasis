@@ -1014,6 +1014,22 @@ pub struct PortCommand {
     pub action: PortAction,
 }
 
+/// What a thermistor sits beside.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum ThermistorLocation {
+    /// The output switches for ports 1 and 2.
+    #[default]
+    Ports1And2Switches,
+    CoreRegulator,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Thermistor {
+    pub location: ThermistorLocation,
+    /// Millidegrees Celsius.
+    pub mc: Option<i32>,
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Status {
     pub uptime_ms: u64,
@@ -1037,9 +1053,8 @@ pub struct Status {
     pub ports: [PortStatus; PORT_COUNT],
     /// Uncalibrated input bus voltage from the ADC divider.
     pub bus_mv: Option<u16>,
-    /// Equivalent unloaded 10 kΩ divider fraction, in parts per million.
-    pub thermistor_ratio_ppm: [Option<u32>; 2],
-    /// RP2354 die temperature in millidegrees Celsius.
+    pub thermistors: [Thermistor; 2],
+    /// Uncalibrated RP2354 die temperature in millidegrees Celsius.
     pub rp_die_mc: Option<i32>,
     pub upstream_fusb_device_id: Option<u8>,
     pub upstream_cc: Option<[u8; 2]>,
@@ -1074,7 +1089,9 @@ impl Status {
         self.uptime_ms = 0;
         self.revision = 0;
         self.bus_mv = None;
-        self.thermistor_ratio_ppm = [None; 2];
+        for thermistor in &mut self.thermistors {
+            thermistor.mc = None;
+        }
         self.rp_die_mc = None;
         self.upstream_cc = None;
         for port in &mut self.ports {
@@ -1244,7 +1261,7 @@ mod tests {
         status.uptime_ms = 9;
         status.revision = 4;
         status.bus_mv = Some(1);
-        status.thermistor_ratio_ppm = [Some(2), None];
+        status.thermistors[0].mc = Some(2);
         status.rp_die_mc = Some(-2125);
         status.upstream_cc = Some([1, 0]);
         status.ports[3].vbus_mv = Some(7);
@@ -1344,7 +1361,10 @@ mod tests {
                 fetch: Some(u8::MAX),
             }; PORT_COUNT],
             bus_mv: Some(u16::MAX),
-            thermistor_ratio_ppm: [Some(u32::MAX); 2],
+            thermistors: [Thermistor {
+                location: ThermistorLocation::CoreRegulator,
+                mc: Some(i32::MIN),
+            }; 2],
             rp_die_mc: Some(i32::MIN),
             upstream_fusb_device_id: Some(u8::MAX),
             upstream_cc: Some([u8::MAX; 2]),

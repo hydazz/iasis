@@ -250,9 +250,15 @@
         }
       ],
       "bus_mv": 24030,
-      "thermistor_ratio_ppm": [
-        500000,
-        485958
+      "thermistors": [
+        {
+          "location": "Ports1And2Switches",
+          "mc": 25000
+        },
+        {
+          "location": "CoreRegulator",
+          "mc": null
+        }
       ],
       "rp_die_mc": 34200,
       "upstream_fusb_device_id": null,

@@ -5,7 +5,7 @@ use std::{env, fs, path::Path};
 
 use iasis_protocol::{
     AppleMode, CommandResult, DebugActions, HostSession, Hue, Light, Orientation, Port, PortState,
-    Status,
+    Status, Thermistor, ThermistorLocation,
 };
 use serde::Serialize;
 
@@ -867,7 +867,16 @@ fn diagnostics() -> Diagnostics {
             restore_remaining_secs: Some(720),
         }),
         bus_mv: Some(24_030),
-        thermistor_ratio_ppm: [Some(500_000), Some(485_958)],
+        thermistors: [
+            Thermistor {
+                location: ThermistorLocation::Ports1And2Switches,
+                mc: Some(25_000),
+            },
+            Thermistor {
+                location: ThermistorLocation::CoreRegulator,
+                mc: None,
+            },
+        ],
         rp_die_mc: Some(34_200),
         charging_budget_mw: 90_000,
         ..Status::default()

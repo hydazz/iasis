@@ -20,6 +20,7 @@ struct Args {
 
 fn version(value: &str) -> Result<HardwareId, String> {
     hardware::SUPPORTED
+        .map(|hardware| hardware.id)
         .into_iter()
         .find(|id| id.to_string() == value)
         .ok_or_else(|| format!("unsupported hardware version {value:?}"))

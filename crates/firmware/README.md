@@ -100,7 +100,7 @@ The [linker script](memory.x) uses Embassy's Apache-2.0 [RP235x layout](https://
 
 ## Diagnostics
 
-`iasis diagnostics --watch` shows port faults, the two board temperatures and the RP2354 die temperature. Sensor A (TH1191) is near the port 1 and 2 output switches. Sensor B (TH1192) is near the shared core regulator. The firmware samples temperatures once a second. The die reading uses the nominal 3.3 V ADC reference and is uncalibrated.
+`iasis hub show -v --watch` shows port faults and temperatures. The firmware samples temperatures once a second. A thermistor reads the board beside the part it's named after, and the part itself runs hotter. [`hardware.rs`](src/hardware.rs) places them for each board. The RP2354 die reading uses the nominal 3.3 V ADC reference and is uncalibrated.
 
 An I²C transaction times out after 20 ms. IasisOS resets the mux and I²C controller and isolates the affected branch until reboot. A timeout on channel 7 affects both the screen and charging-input controller. An unrecoverable root fault cuts target power and leaves USB diagnostics available.
 

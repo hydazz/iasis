@@ -705,36 +705,6 @@ fn usb_device(device: &topology::UsbDevice) -> UsbDevice {
     }
 }
 
-/// Invert the NCU18XH103 resistance curve from Murata's [NTC model library].
-///
-/// [NTC model library]: https://www.murata.com/en-us/tool/data/librarydata/library-ltspice
-pub fn temperature(ratio_ppm: u32) -> Option<f64> {
-    if !(1..1_000_000).contains(&ratio_ppm) {
-        return None;
-    }
-    let model = |celsius: f64| {
-        let inverse_k = (celsius + 273.15).recip();
-        -13.4216650868196
-            + inverse_k
-                * (4776.99089973359 + inverse_k * (-263775.610373273 + inverse_k * 9623280.8300004))
-    };
-    // Anchor the fitted curve at the part's nominal 10 kΩ at 25 °C.
-    let log_ratio = (f64::from(ratio_ppm) / f64::from(1_000_000 - ratio_ppm)).ln() + model(25.0);
-    let (mut cold, mut hot) = (-40.0, 125.0);
-    if !(model(hot)..=model(cold)).contains(&log_ratio) {
-        return None;
-    }
-    for _ in 0..20 {
-        let mid = (cold + hot) / 2.0;
-        if model(mid) > log_ratio {
-            cold = mid;
-        } else {
-            hot = mid;
-        }
-    }
-    Some((cold + hot) / 2.0)
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -1325,14 +1295,5 @@ pub(crate) mod tests {
             }];
             assert_eq!(overall(&hubs, &[], &images) == Overall::Attention, expected);
         }
-    }
-
-    #[test]
-    fn thermistor_matches_nominal_divider_and_rejects_rails() {
-        assert!((temperature(500_000).unwrap() - 25.0).abs() < 0.1);
-        assert!((temperature(293_900).unwrap() - 50.0).abs() < 0.2);
-        assert!((temperature(89_050).unwrap() - 100.0).abs() < 0.1);
-        assert_eq!(temperature(0), None);
-        assert_eq!(temperature(1_000_000), None);
     }
 }

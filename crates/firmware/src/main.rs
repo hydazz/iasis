@@ -45,6 +45,7 @@ use iasis_firmware::power::{self, HostLimit, Inputs};
 use iasis_firmware::{history, message::Pdos, thermal};
 use iasis_protocol::{
     self as protocol, HostRp, Info, LogLevel, Milli, PortFaults, PortMask, Reading, Status, Supply,
+    Thermistor,
 };
 
 use log::log;
@@ -70,7 +71,7 @@ type SettingsStore = iasis_firmware::settings::Store<Flash<'static, Blocking, FL
 #[derive(Clone, Copy, Default)]
 struct Measured {
     bus_mv: Option<u16>,
-    thermistor_ratio_ppm: [Option<u32>; 2],
+    thermistors_mc: [Option<i32>; 2],
     rp_die_mc: Option<i32>,
     host_limiter_fault: bool,
     host_limiter_assertions: u32,
@@ -109,7 +110,7 @@ async fn main(_spawner: Spawner) {
         board::bootloader();
     };
     log::start();
-    log!(Info, "hardware {hardware}");
+    log!(Info, "hardware {}", hardware.id);
     let mut controls = board::Controls::new(&handoff);
     let mut watchdog = Watchdog::new(p.WATCHDOG);
     watchdog.start(Duration::from_secs(2));
@@ -175,7 +176,7 @@ async fn main(_spawner: Spawner) {
         build: board::build(),
         debug_assertions: cfg!(debug_assertions),
         name: protocol::HubName::default(),
-        hardware,
+        hardware: hardware.id,
     };
     let run = Run {
         info,
@@ -192,6 +193,9 @@ async fn main(_spawner: Spawner) {
         retained_update: handoff.retained,
         side_power_enabled: controls.side_power_enabled(),
         shift_outputs_enabled: controls.shift_outputs_enabled(),
+        thermistors: hardware
+            .thermistors
+            .map(|location| Thermistor { location, mc: None }),
         ..Status::default()
     };
     let status = Cell::new(initial);
@@ -313,7 +317,7 @@ async fn main(_spawner: Spawner) {
         let mut asserted = false;
         let mut assertions = 0u32;
         let mut thermal_due = Instant::MIN;
-        let mut thermistor_ratio_ppm = [None; 2];
+        let mut thermistors_mc = [None; 2];
         let mut rp_die_mc = None;
         loop {
             for index in 0..protocol::PORT_COUNT {
@@ -342,16 +346,17 @@ async fn main(_spawner: Spawner) {
             ports.sample_input(Instant::now(), bus_mv);
             if Instant::now() >= thermal_due {
                 rp_die_mc = adc.blocking_read(&mut die).ok().map(thermal::rp_die_mc);
-                thermistor_ratio_ppm = thermistors.each_mut().map(|channel| {
+                thermistors_mc = thermistors.each_mut().map(|channel| {
                     adc.blocking_read(channel)
                         .ok()
-                        .and_then(thermal::adc_ratio_ppm)
+                        .and_then(thermal::adc_ohms)
+                        .and_then(thermal::thermistor_mc)
                 });
                 thermal_due = Instant::now() + Duration::from_secs(1);
             }
             measured.set(Measured {
                 bus_mv,
-                thermistor_ratio_ppm,
+                thermistors_mc,
                 rp_die_mc,
                 host_limiter_fault: fault,
                 host_limiter_assertions: assertions,
@@ -434,7 +439,9 @@ async fn main(_spawner: Spawner) {
                 state_due = Instant::now() + hublink::APART;
             }
             next.bus_mv = readings.bus_mv;
-            next.thermistor_ratio_ppm = readings.thermistor_ratio_ppm;
+            for (thermistor, mc) in next.thermistors.iter_mut().zip(readings.thermistors_mc) {
+                thermistor.mc = mc;
+            }
             next.rp_die_mc = readings.rp_die_mc;
 
             let mut guard = io.lock().await;
