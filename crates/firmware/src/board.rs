@@ -157,7 +157,7 @@ pub fn use_external_vcore() {
 }
 
 pub fn identify() -> Option<Hardware> {
-    let row = usize::from(hardware::ROW);
+    let row = usize::from(iasis_protocol::HardwareId::OTP_ROW);
     let pair = [
         otp::read_ecc_word(row).ok()?,
         otp::read_ecc_word(row + 1).ok()?,

@@ -2,15 +2,8 @@
 
 use iasis_protocol::{HardwareId, ThermistorLocation};
 
-/// An aligned pair of 16-bit ECC rows on page 3. The complement completes the record.
-pub const ROW: u16 = 0x0c0;
-
 pub fn words(HardwareId(id): HardwareId) -> [u16; 2] {
     [id, !id]
-}
-
-pub fn decode([id, check]: [u16; 2]) -> Option<HardwareId> {
-    (id != 0 && id != u16::MAX && check == !id).then_some(HardwareId(id))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -29,8 +22,21 @@ pub const SUPPORTED: [Hardware; 1] = [Hardware {
     ],
 }];
 
+/// The updater reads this from the UF2 before restarting a running hub.
+pub const SUPPORTED_MASK: u32 = {
+    let mut mask = 0;
+    let mut i = 0;
+    while i < SUPPORTED.len() {
+        let bit = SUPPORTED[i].id.bit();
+        assert!(bit != 0 && mask & bit == 0);
+        mask |= bit;
+        i += 1;
+    }
+    mask
+};
+
 pub fn identify(pair: [u16; 2]) -> Option<Hardware> {
-    let id = decode(pair)?;
+    let id = HardwareId::from_otp(pair)?;
     SUPPORTED.into_iter().find(|hardware| hardware.id == id)
 }
 
@@ -52,13 +58,13 @@ mod tests {
     #[test]
     fn both_rows_are_required() {
         assert_eq!(words(HardwareId::V1_0_0), [1, 0xfffe]);
-        assert_eq!(decode([1, 0xfffe]), Some(HardwareId::V1_0_0));
+        assert_eq!(HardwareId::from_otp([1, 0xfffe]), Some(HardwareId::V1_0_0));
         for pair in [[0, 0], [1, 0], [0, 0xfffe], [0, !0], [!0, 0]] {
-            assert_eq!(decode(pair), None);
+            assert_eq!(HardwareId::from_otp(pair), None);
         }
         for bit in 0..16 {
-            assert_eq!(decode([1 ^ (1 << bit), 0xfffe]), None);
-            assert_eq!(decode([1, 0xfffe ^ (1 << bit)]), None);
+            assert_eq!(HardwareId::from_otp([1 ^ (1 << bit), 0xfffe]), None);
+            assert_eq!(HardwareId::from_otp([1, 0xfffe ^ (1 << bit)]), None);
         }
     }
 }

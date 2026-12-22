@@ -69,7 +69,7 @@ pub enum Error {
     #[error("The hub's settings storage is full. Unplug the devices briefly, then try again.")]
     SettingsFull,
     /// Firmware version mismatch. Identification and bootloader entry remain available.
-    #[error("This hub's IasisOS doesn't work with this version of Iasis. Update the hub.")]
+    #[error("This hub's IasisOS doesn't work with this version of Iasis.")]
     Firmware(Info),
 }
 

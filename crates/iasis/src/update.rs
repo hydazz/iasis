@@ -9,7 +9,7 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use iasis_api::FirmwareUpdate;
-use iasis_protocol::{Build, Info};
+use iasis_protocol::{Build, HardwareId, Info};
 use nusb::DeviceInfo;
 use picoboot::{Picoboot, RebootType, UF2_RP2350_ARM_S_FAMILY_ID};
 use picoboot_nusb::UsbDevice;
@@ -32,9 +32,16 @@ pub(crate) fn bundled() -> Option<&'static [u8]> {
     bundled_release().map(|_| BUNDLED)
 }
 
-/// Version and build ID of the bundled image if it speaks this host's USB protocol.
-pub fn bundled_release() -> Option<([u16; 3], Build)> {
-    static RELEASE: std::sync::OnceLock<Option<([u16; 3], Build)>> = std::sync::OnceLock::new();
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Release {
+    pub version: [u16; 3],
+    pub build: Build,
+    pub hardware: u32,
+}
+
+/// The bundled release, if it speaks this host's USB protocol.
+pub fn bundled_release() -> Option<Release> {
+    static RELEASE: std::sync::OnceLock<Option<Release>> = std::sync::OnceLock::new();
     *RELEASE.get_or_init(|| Image::parse(BUNDLED).ok()?.compatible_release())
 }
 
@@ -51,13 +58,22 @@ pub(crate) fn offer(info: &Info) -> (String, Option<FirmwareUpdate>) {
     compare(info, bundled_release())
 }
 
+fn supports(mask: u32, id: HardwareId) -> bool {
+    mask & id.bit() != 0
+}
+
 // A protocol mismatch can require a downgrade. Same-release rebuilds need a build ID
 // so the installed and offered versions are distinguishable.
-fn compare(info: &Info, bundled: Option<([u16; 3], Build)>) -> (String, Option<FirmwareUpdate>) {
+fn compare(info: &Info, bundled: Option<Release>) -> (String, Option<FirmwareUpdate>) {
     let firmware = info.firmware;
     let build = &info.build;
     let required = info.protocol != iasis_protocol::VERSION;
-    let Some((release, carried)) = bundled else {
+    let Some(Release {
+        version: release,
+        build: carried,
+        ..
+    }) = bundled.filter(|image| supports(image.hardware, info.hardware))
+    else {
         return (describe(firmware, build), None);
     };
     let rebuilt = firmware == release && *build != carried;
@@ -78,10 +94,9 @@ fn compare(info: &Info, bundled: Option<([u16; 3], Build)>) -> (String, Option<F
 }
 
 pub fn versions() -> String {
-    let firmware = bundled_release()
-        .map_or("missing or incompatible".into(), |(release, build)| {
-            describe(release, &build)
-        });
+    let firmware = bundled_release().map_or("missing or incompatible".into(), |release| {
+        describe(release.version, &release.build)
+    });
     format!(
         "Iasis {}, bundled IasisOS {firmware}",
         env!("CARGO_PKG_VERSION")
@@ -231,7 +246,7 @@ impl Image {
 
     // Only the automatic update needs a matching protocol. A user-supplied
     // file can still recover a hub or install an older release.
-    fn compatible_release(&self) -> Option<([u16; 3], Build)> {
+    fn compatible_release(&self) -> Option<Release> {
         // ID-and-integer entry (5), Iasis tag ("IA"), USB protocol ID 1.
         if self.binary_info(0x4149_0005, 1)? != u32::from(iasis_protocol::VERSION) {
             return None;
@@ -245,7 +260,33 @@ impl Image {
         if parts.next().is_some() {
             return None;
         }
-        Some((version, self.build()?))
+        let hardware = self.hardware().filter(|mask| *mask != 0)?;
+        Some(Release {
+            version,
+            build: self.build()?,
+            hardware,
+        })
+    }
+
+    fn hardware(&self) -> Option<u32> {
+        self.binary_info(0x4149_0005, 2)
+    }
+
+    pub(crate) fn check_hardware(&self, id: HardwareId) -> Result<()> {
+        // Only explicit uploads can lack a hardware declaration.
+        if let Some(mask) = self.hardware() {
+            ensure!(
+                supports(mask, id),
+                "This IasisOS image doesn't support Iasis {id}. Update Iasis or supply a compatible UF2 file."
+            );
+        }
+        Ok(())
+    }
+
+    fn check_otp(&self, rows: &[u16]) -> Result<()> {
+        let pair = rows.try_into().context("Incomplete hardware ID read.")?;
+        let id = HardwareId::from_otp(pair).context("The hub has no valid hardware ID.")?;
+        self.check_hardware(id)
     }
 
     fn build(&self) -> Option<Build> {
@@ -290,6 +331,12 @@ fn sectors(start: u32, bytes: &[u8]) -> impl Iterator<Item = (u32, &[u8])> {
 
 async fn flash(rom: DeviceInfo, image: &Image) -> Result<()> {
     let mut device = Picoboot::new(UsbDevice::new(rom).await?)?;
+    let otp = device
+        .connect()
+        .await?
+        .otp_read_ecc(HardwareId::OTP_ROW, 2)
+        .await?;
+    image.check_otp(&otp)?;
     for (address, bytes) in &image.runs {
         device.flash_erase(*address, bytes.len() as u32).await?;
     }
@@ -498,7 +545,11 @@ mod tests {
         let mut uf2 = application(0);
         let page = &mut uf2[32..32 + PAGE];
         for (at, value) in [
-            (24, FLASH.start + 60),
+            (24, FLASH.start + 64),
+            (60, FLASH.start + 164),
+            (164, 0x4149_0005),
+            (168, 2),
+            (172, 1),
             (52, FLASH.start + 88),
             (56, FLASH.start + 100),
             (88, 0x5052_0006),
@@ -514,8 +565,27 @@ mod tests {
         page[128..144].copy_from_slice(b"\x04\0\0\0\x14\0\0\0\x03\0\0\0GNU\0");
         page[144..164].fill(0xcb);
         let release = |uf2: &[u8]| Image::parse(uf2).unwrap().compatible_release();
-        assert_eq!(release(&uf2), Some(([1, 23, 45], Build([0xcb; 20]))));
-        for at in [92, 104, 108, 112, 119, 128] {
+        assert_eq!(
+            release(&uf2),
+            Some(Release {
+                version: [1, 23, 45],
+                build: Build([0xcb; 20]),
+                hardware: 1
+            })
+        );
+        let image = Image::parse(&uf2).unwrap();
+        image.check_hardware(HardwareId(1)).unwrap();
+        assert!(image.check_hardware(HardwareId(2)).is_err());
+        assert!(image.check_hardware(HardwareId(33)).is_err());
+        image.check_otp(&[1, !1]).unwrap();
+        for rows in [&[1][..], &[0, 0], &[1, 0], &[2, !2]] {
+            assert!(image.check_otp(rows).is_err());
+        }
+        Image::parse(&application(0))
+            .unwrap()
+            .check_hardware(HardwareId(1))
+            .unwrap();
+        for at in [92, 104, 108, 112, 119, 128, 168] {
             let mut broken = uf2.clone();
             broken[32 + at] ^= 0xff;
             assert_eq!(release(&broken), None, "metadata offset {at}");
@@ -525,7 +595,19 @@ mod tests {
     #[test]
     fn only_a_protocol_mismatch_offers_a_downgrade() {
         let (hub, bundle) = (Build([0xaa; 20]), Build([0xbb; 20]));
-        let bundled = Some(([0, 2, 0], bundle));
+        let bundled = Some(Release {
+            version: [0, 2, 0],
+            build: bundle,
+            hardware: 1,
+        });
+        for protocol in [iasis_protocol::VERSION, iasis_protocol::VERSION ^ 1] {
+            let info = Info {
+                protocol,
+                hardware: HardwareId(2),
+                ..crate::view::tests::info()
+            };
+            assert_eq!(compare(&info, bundled).1, None);
+        }
         let shown = |firmware, build, protocol| {
             let info = Info {
                 firmware,

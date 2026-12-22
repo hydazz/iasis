@@ -6,7 +6,7 @@ Run `iasis hub show <hub-serial>` to see the hardware and IasisOS versions. The 
 
 ## Build & Update
 
-Run `iasis --version` to see which IasisOS image ships with Iasis. The agent and hub can run different releases as long as their [USB protocol](../protocol/README.md#open-a-hub) matches. If it differs, Iasis requires the bundled image before it can control the hub, even when that image is older.
+Run `iasis --version` to see which IasisOS image ships with Iasis. The agent and hub can run different releases as long as their [USB protocol](../protocol/README.md#open-a-hub) matches. If the protocols differ, install the bundled image even when it's older. If the image doesn't support the board, update Iasis.
 
 Run these commands from the repository root to build the firmware, CLI and host agent.
 
@@ -21,9 +21,9 @@ Start the matching [host agent](../iasis/README.md) and run `target/release/iasi
 target/release/iasis hub update <hub-serial>
 ```
 
-If the hub already runs this image or a newer compatible release, the agent leaves it running. Otherwise it restarts the RP2354 in its boot ROM, checks its chip ID and internal USB port, writes the bundled image and reads it back before restarting the hub. The hub keeps its name and brightness.
+If the hub already runs this image or a newer compatible release, the agent leaves it running. Otherwise it restarts the RP2354 in its boot ROM, checks its chip ID, hardware ID and internal USB port, writes the bundled image and reads it back before restarting the hub. The hub keeps its name and brightness.
 
-To build just the firmware, run `mise run firmware:build`. It produces `target/thumbv8m.main-none-eabihf/release/IasisOS.uf2`. To install a particular image, use `iasis hub update <hub-serial> --file path/to/IasisOS.uf2`.
+To build just the firmware, run `mise run firmware:build`. It produces `target/thumbv8m.main-none-eabihf/release/IasisOS.uf2`. To install a particular image, use `iasis hub update <hub-serial> --file path/to/IasisOS.uf2`. This allows reinstalls, downgrades and other protocol versions. If the image lists supported boards, the hub must be among them.
 
 After changing the display, run `mise run firmware:screen` to redraw [its diagram](screen.svg).
 
@@ -31,9 +31,9 @@ After changing the display, run `mise run firmware:screen` to redraw [its diagra
 
 Keep the hub powered and connect its external host port to the computer. Run `iasis hub list`. If the hub appears after an interrupted update, use `--file` to reinstall the image even if the version matches. The build ID alone can't confirm that the whole image was written.
 
-A blank RP2354 starts in its boot ROM. An interrupted update can also leave it there. The app and `iasis hub list` won't show it. If you see USB device `2e8a:000f` on the hub's internal port 6, leave the lid closed and run `iasis hub update <hub-serial>` with that device's 16-digit hexadecimal serial number.
+A provisioned RP2354 with blank flash starts in its boot ROM. An interrupted update can also leave it there. The app and `iasis hub list` won't show it. If you see USB device `2e8a:000f` on the hub's internal port 6, leave the lid closed and run `iasis hub update <hub-serial>` with that device's 16-digit hexadecimal serial number.
 
-If the hub returns to the boot ROM after a verified update, check that the image supports the hub's hardware. A missing or invalid ID also prevents startup.
+The updater reads the hardware ID from OTP before erasing flash. A missing or invalid ID prevents installation. If the hub returns to the boot ROM after a verified update, check that the image supports the board.
 
 If the hub appears in neither mode, check the power and host cable, then enter the boot ROM manually.
 

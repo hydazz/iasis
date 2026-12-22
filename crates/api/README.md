@@ -48,7 +48,7 @@ Use the [request examples](fixtures/requests.json) and [reply examples](fixtures
 
 Job IDs and recent results survive agent restarts. Reconnect and watch the same IDs. The agent marks an interrupted step `unconfirmed`, explains the interruption in `error` and skips later steps. It never resumes the operation automatically.
 
-Revive, DFU, reboot and standalone setup use physical port selections. A firmware update and device work on the same hub are mutually exclusive. A bundled update returns `"firmware_current"` without rebooting if the hub already runs that image or a newer compatible release. An explicit upload always requests a write.
+Revive, DFU, reboot and standalone setup use physical port selections. A firmware update and device work on the same hub are mutually exclusive. A bundled update returns `"firmware_current"` without rebooting if the hub already runs that image or a newer compatible release. An explicit upload bypasses version and protocol checks. The agent rejects an image that excludes the hub's hardware ID.
 
 Use a model identifier from `catalog` to request its signed `releases`. Match each release's `image` to `state.images.images[].id` by SHA-256. Several models can use the same file, and a build number alone can identify several files.
 

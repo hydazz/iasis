@@ -102,6 +102,22 @@ impl From<Port> for u8 {
 pub struct HardwareId(pub u16);
 
 impl HardwareId {
+    /// First pair of ECC rows on the RP2354's first user OTP page.
+    pub const OTP_ROW: u16 = 0x0c0;
+
+    pub fn from_otp([id, check]: [u16; 2]) -> Option<Self> {
+        (id != 0 && id != u16::MAX && check == !id).then_some(Self(id))
+    }
+
+    /// Bit in the IasisOS binary info hardware mask.
+    pub const fn bit(self) -> u32 {
+        if self.0 == 0 || self.0 > 32 {
+            0
+        } else {
+            1 << (self.0 - 1)
+        }
+    }
+
     pub const V1_0_0: Self = Self(0x0001);
 }
 
