@@ -253,7 +253,7 @@ impl Assessment {
         let mut parts = Vec::new();
         if !mode.is_empty() {
             parts.push(match self.ecid {
-                Some(ecid) => format!("{mode}, ECID {ecid:016x}."),
+                Some(ecid) => format!("{mode}, ECID {ecid:#X}."),
                 None if matches!(
                     self.usb_mode,
                     Some(AppleMode::Dfu | AppleMode::Kis | AppleMode::KisDfu)

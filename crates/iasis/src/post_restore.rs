@@ -547,7 +547,7 @@ pub(crate) fn advance(
         // steps aren't repeated.
         Err(error) if error.is::<activation::Reopen>() => {
             let ecid = run.ecid().unwrap_or_default();
-            log::info!("{ecid:016x}: {error:#}, opening a new session");
+            log::info!("{ecid:#X}: {error:#}, opening a new session");
             attempt()
         }
         result => result,
@@ -650,7 +650,7 @@ fn pairing_prompt(
             Err(OnDevice("The device declined to trust this computer.").into())
         }
         restorekit::Error::Lockdown { code, .. } if retries.remove(&code) => {
-            log::info!("{ecid:016x}: retrying the secure connection after restore: {error}");
+            log::info!("{ecid:#X}: retrying the secure connection after restore: {error}");
             Ok(None)
         }
         other => Err(pairing_failure(other)),

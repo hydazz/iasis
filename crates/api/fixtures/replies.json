@@ -36,7 +36,7 @@
       "devices": [
         {
           "ecid": "00020000a5150009",
-          "hub": "80000000a515000f",
+          "hub": "80000000A515000F",
           "port": 2,
           "device": "MacBook Air (13-inch, M5)",
           "offer": {
@@ -60,7 +60,7 @@
         },
         {
           "ecid": "00100000a5150007",
-          "hub": "80000000a515000f",
+          "hub": "80000000A515000F",
           "port": 3,
           "device": null,
           "offer": null
@@ -87,7 +87,7 @@
   {
     "prepared": [
       {
-        "hub": "80000000a515000f",
+        "hub": "80000000A515000F",
         "session": 3,
         "targets": [
           {

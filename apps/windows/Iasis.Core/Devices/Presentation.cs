@@ -93,7 +93,7 @@ public static class HubFacts
         ? $"{PowerReadings.WholeWatts(pool.AllocatedMw)} / {PowerReadings.WholeWatts(pool.BudgetMw)} W"
         : null;
 
-    public static string Detail(this Hub hub) => $"IasisOS {hub.Firmware}, serial {hub.Serial.ToUpperInvariant()}";
+    public static string Detail(this Hub hub) => $"IasisOS {hub.Firmware}, serial {hub.Serial}";
 
     public static string? TrayMessage(this Hub hub) =>
         hub.Notice is null ? hub.Message() : hub.Ports.Count == 0 ? "Hub Unavailable" : "Hub Needs Attention";

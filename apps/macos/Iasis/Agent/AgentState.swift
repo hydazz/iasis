@@ -502,7 +502,7 @@ nonisolated struct AgentState: Codable, Equatable {
 
         var warnings: String {
             skipped.sorted { $0.key < $1.key }
-                .map { "Skipped \($0.key). \($0.value)" }
+                .map { "Skipped \(UInt64($0.key, radix: 16).map { "0x" + String($0, radix: 16, uppercase: true) } ?? $0.key). \($0.value)" }
                 .joined(separator: "\n")
         }
     }

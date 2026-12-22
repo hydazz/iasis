@@ -263,7 +263,7 @@ impl Image {
 /// Flash the hub identified by serial and wait for IasisOS to reappear. The target ports lose
 /// power.
 pub fn write(serial: u64, image: &Image, inventory: &Inventory) -> Result<()> {
-    let _awake = crate::awake::hold(&format!("Updating IasisOS on {serial:016x}"));
+    let _awake = crate::awake::hold(&format!("Updating IasisOS on {serial:016X}"));
     let bootloader = arrival(inventory, |devices| rom(devices, serial))
         .context("The hub didn't appear in USB bootloader mode")?;
     let previous = bootloader.id();
@@ -315,7 +315,7 @@ async fn flash(rom: DeviceInfo, image: &Image) -> Result<()> {
 
 /// The named RP2354 in USB boot mode on the hub's internal management port.
 pub fn rom(devices: &[DeviceInfo], serial: u64) -> Option<DeviceInfo> {
-    let chip = format!("{serial:016x}");
+    let chip = format!("{serial:016X}");
     devices
         .iter()
         .find(|device| {

@@ -432,7 +432,7 @@ mod tests {
             assert_eq!(ports(&restore.act), [1, 3], "{line}");
         }
         let Some(Command::Port(PortCommand::Power { state, act })) =
-            parse("port power off 2,4 --hub 80000000a515000f")
+            parse("port power off 2,4 --hub 80000000A515000F")
                 .unwrap()
                 .command
         else {
@@ -440,7 +440,7 @@ mod tests {
         };
         assert!(!state.on());
         assert_eq!(ports(&act), [2, 4]);
-        assert_eq!(act.hub.hub.as_deref(), Some("80000000a515000f"));
+        assert_eq!(act.hub.hub.as_deref(), Some("80000000A515000F"));
     }
 
     #[test]

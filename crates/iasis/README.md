@@ -12,7 +12,7 @@ Run `iasis` to see each hub's ports and what they're doing. With multiple hubs, 
 
 ```sh
 iasis status --watch
-iasis hub rename 0123456789abcdef "Bench A"
+iasis hub rename 0123456789ABCDEF "Bench A"
 iasis hub show "Bench A"
 iasis dfu 1 --hub "Bench A"
 iasis port show 2 --hub "Bench A"

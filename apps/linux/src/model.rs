@@ -1054,7 +1054,7 @@ mod tests {
         let mut state = fixtures::state();
         state.hubs[0].ports[1].restore = true;
         let mut other = state.hubs[0].clone();
-        other.serial = "80000000a515000f".into();
+        other.serial = "80000000A515000F".into();
         other.name = "Cart".into();
         other.session = Some(9);
         state.hubs.push(other);
@@ -1067,12 +1067,12 @@ mod tests {
             actions(&on(&state, &[2, 4])).restore,
             Some(vec![
                 Selection {
-                    hub: "a0000000a5150010".into(),
+                    hub: "A0000000A5150010".into(),
                     session: 77,
                     targets: targets.clone()
                 },
                 Selection {
-                    hub: "80000000a515000f".into(),
+                    hub: "80000000A515000F".into(),
                     session: 9,
                     targets
                 },
@@ -1104,7 +1104,7 @@ mod tests {
         };
         let planned = |number: u8, ecid: &str, offer: Offer| Planned {
             ecid: ecid.into(),
-            hub: "a0000000a5150010".into(),
+            hub: "A0000000A5150010".into(),
             port: port(number),
             device: None,
             offer: Some(offer),
@@ -1171,7 +1171,7 @@ mod tests {
     #[test]
     fn actions_require_every_selected_device() {
         let mut state = fixtures::state();
-        let hub = "a0000000a5150010";
+        let hub = "A0000000A5150010";
         let all = actions(&devices(&state));
         let (mac, other) = (
             target(2, 2, 0x0010_0000_a515_0007),

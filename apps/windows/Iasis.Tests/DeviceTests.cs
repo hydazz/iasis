@@ -108,14 +108,14 @@ public class DeviceTests
         state.Hubs[0].Ports[1].Restore = true;
         var other = Fixtures.State.Hubs[0];
         other.Ports[1].Restore = true;
-        other.Serial = "80000000a515000f";
+        other.Serial = "80000000A515000F";
         other.Name = "Cart";
         other.Session = 9;
         state.Hubs.Add(other);
 
         var chosen = state.Devices().Where(device => device.Port.Number is 2 or 4);
         List<Target> targets = [new(2, 2, "00100000a5150007"), new(4, 4, "00020000a5150009")];
-        List<Selection> hubs = [new("a0000000a5150010", 77, targets), new("80000000a515000f", 9, targets)];
+        List<Selection> hubs = [new("A0000000A5150010", 77, targets), new("80000000A515000F", 9, targets)];
         Assert.Equal(Fixtures.Wire(new PlanRequest(hubs, Operation.Restore)), Fixtures.Wire(new PlanRequest(Actions(chosen).Restore!, Operation.Restore)));
 
         var mixed = Actions(state.Devices().Where(device => device.Port.Number is 3 or 4));
@@ -128,7 +128,7 @@ public class DeviceTests
     [Fact]
     public void ARestoreAsksWhichImageOnlyWhenTheStoreHasAnOlderOne()
     {
-        const string hub = "a0000000a5150010";
+        const string hub = "A0000000A5150010";
         static Release Release(string version, string build) => new("macOS", version, build, 25_600_000_000);
         var newest = Release("27.2.1", "26B131");
         var older = Release("26.6", "25G80");
@@ -156,7 +156,7 @@ public class DeviceTests
     public void ActionsRequireEverySelectedDevice()
     {
         var state = Fixtures.State;
-        const string hub = "a0000000a5150010";
+        const string hub = "A0000000A5150010";
         var all = Actions(state.Devices());
         Target mac = new(2, 2, "00100000a5150007");
         Target other = new(4, 4, "00020000a5150009");

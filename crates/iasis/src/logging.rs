@@ -82,7 +82,7 @@ pub(crate) fn read(line: &str) -> (Level, &str) {
 
 /// How a message names a hub's port.
 pub(crate) fn hub_port(hub: u64, port: Port) -> String {
-    format!("Hub {hub:016x} port {}", port.number())
+    format!("Hub {hub:016X} port {}", port.number())
 }
 
 struct Terminal;

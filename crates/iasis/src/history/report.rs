@@ -41,7 +41,7 @@ fn head(report: &mut String, hubs: &[HubNow]) -> fmt::Result {
 }
 
 fn describe(report: &mut String, hub: &HubNow) -> fmt::Result {
-    writeln!(report, "Hub {:016x}", hub.serial)?;
+    writeln!(report, "Hub {:016X}", hub.serial)?;
     let latest = hub.latest.as_ref();
     let name = latest
         .map(|(_, diagnostics)| diagnostics.status.settings.name)

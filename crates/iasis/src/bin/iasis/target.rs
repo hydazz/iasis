@@ -44,7 +44,7 @@ pub fn hub<'a>(state: &'a State, named: Option<&str>) -> Result<&'a HubView> {
 /// management port before writing, even when the hub isn't in the current list.
 pub fn update(state: &State, named: Option<&str>) -> Result<(String, Option<u32>)> {
     if let Some(serial) = named.and_then(|name| iasis::parse_serial(name).ok()) {
-        let serial = format!("{serial:016x}");
+        let serial = format!("{serial:016X}");
         let session = state
             .hubs
             .iter()
@@ -170,9 +170,9 @@ mod tests {
         };
         State {
             hubs: vec![
-                hub("80000000a515000f", "Bench"),
-                hub("a0000000a5150010", "bench"),
-                hub("b0000000a5150011", "Cart"),
+                hub("80000000A515000F", "Bench"),
+                hub("A0000000A5150010", "bench"),
+                hub("B0000000A5150011", "Cart"),
             ],
             ..State::default()
         }
@@ -183,15 +183,15 @@ mod tests {
         let state = state();
         assert_eq!(
             hub(&state, Some("cart")).unwrap().serial,
-            "b0000000a5150011"
+            "B0000000A5150011"
         );
         assert_eq!(
             hub(&state, Some("A0000000A5150010")).unwrap().serial,
-            "a0000000a5150010"
+            "A0000000A5150010"
         );
         let shared = hub(&state, Some("Bench")).unwrap_err().to_string();
         assert!(shared.contains("Several hubs are named"), "{shared}");
-        assert!(shared.contains("80000000a515000f") && shared.contains("a0000000a5150010"));
+        assert!(shared.contains("80000000A515000F") && shared.contains("A0000000A5150010"));
         let several = hub(&state, None).unwrap_err().to_string();
         assert!(
             several.contains("Choose one by name or serial"),
@@ -202,7 +202,7 @@ mod tests {
 
     #[test]
     fn only_updates_can_target_a_boot_rom_by_serial() {
-        let serial = "a0000000a5150010";
+        let serial = "A0000000A5150010";
         let empty = State::default();
         assert_eq!(
             update(&empty, Some("A0000000A5150010")).unwrap(),

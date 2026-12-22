@@ -403,11 +403,7 @@ impl HubHeader {
             .xalign(0.0)
             .ellipsize(gtk::pango::EllipsizeMode::End)
             .css_classes(["heading"])
-            .tooltip_text(format!(
-                "IasisOS {}, serial {}",
-                hub.firmware,
-                hub.serial.to_ascii_uppercase()
-            ))
+            .tooltip_text(format!("IasisOS {}, serial {}", hub.firmware, hub.serial))
             .build();
         header.append(&title);
         let install = gtk::Button::builder()

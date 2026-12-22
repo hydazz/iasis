@@ -168,7 +168,7 @@ async fn main(_spawner: Spawner) {
 
     let serial = embassy_rp::otp::get_chipid().expect("OTP chip ID unavailable");
     let mut serial_text = heapless::String::<16>::new();
-    write!(serial_text, "{serial:016x}").unwrap();
+    write!(serial_text, "{serial:016X}").unwrap();
     let info = Info {
         protocol: protocol::VERSION,
         firmware: FIRMWARE_VERSION,

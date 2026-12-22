@@ -155,7 +155,7 @@ public sealed partial class HubsPage : SettingsPage
         brightness.Value = level.Value(current.Brightness);
         placing = false;
 
-        serialText.Text = current.Serial.ToUpperInvariant();
+        serialText.Text = current.Serial;
         hardwareText.Text = current.Hardware ?? "Unknown";
         Make.Collapse(firmware, current.Firmware.Length == 0);
         firmwareText.Text = current.Firmware;

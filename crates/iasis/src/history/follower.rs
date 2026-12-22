@@ -197,7 +197,7 @@ impl Follower {
     }
 
     fn note(&self, at: DateTime<Utc>, level: Level, text: &str) -> String {
-        let text = format_args!("hub {:016x} {text}", self.hub);
+        let text = format_args!("hub {:016X} {text}", self.hub);
         entry(at, level, TARGET, text)
     }
 
@@ -245,7 +245,7 @@ impl Follower {
         let delay = reply.received.timestamp_millis() - estimate.at.timestamp_millis();
         let delay = delay as f64 / 1000.0;
         let line = format!(
-            "{} {level:<5} hub {:016x} {text} [boot={:08x} up={}.{:06}s log={}-{} \
+            "{} {level:<5} hub {:016X} {text} [boot={:08x} up={}.{:06}s log={}-{} \
              read={delay:+.3}s ±{:.1}ms]",
             time(estimate.at),
             self.hub,
@@ -264,7 +264,7 @@ impl Follower {
 pub(super) fn stored_cursor(line: &str, hub: u64) -> Option<Cursor> {
     let entry = line
         .get(TIME + " ERROR ".len()..)?
-        .strip_prefix(&format!("hub {hub:016x} "))?;
+        .strip_prefix(&format!("hub {hub:016X} "))?;
     let (_, stored) = entry.rsplit_once(" [boot=")?;
     let (boot, stored) = stored.split_once(' ')?;
     let (_, bytes) = stored.split_once(" log=")?;
@@ -352,7 +352,7 @@ mod tests {
         lines
             .iter()
             .filter_map(|line| {
-                let (_, text) = line.split_once(" hub 0123456789abcdef entry ")?;
+                let (_, text) = line.split_once(" hub 0123456789ABCDEF entry ")?;
                 text.split(' ').next()?.parse().ok()
             })
             .collect()
@@ -361,7 +361,7 @@ mod tests {
     fn notes(lines: &[String]) -> Vec<&str> {
         lines
             .iter()
-            .filter_map(|line| Some(line.split_once(" iasis::history: hub 0123456789abcdef ")?.1))
+            .filter_map(|line| Some(line.split_once(" iasis::history: hub 0123456789ABCDEF ")?.1))
             .collect()
     }
 
@@ -507,7 +507,7 @@ mod tests {
         assert_eq!(
             lines[1],
             format!(
-                "{first} INFO  hub 0123456789abcdef entry 0 [boot=5f3c2a91 up=1.001000s \
+                "{first} INFO  hub 0123456789ABCDEF entry 0 [boot=5f3c2a91 up=1.001000s \
                  log=0-18 read=+60.003s ±38.0ms]"
             )
         );
@@ -515,7 +515,7 @@ mod tests {
         assert_eq!(
             lines[2],
             format!(
-                "{second} INFO  hub 0123456789abcdef entry 1 [boot=5f3c2a91 up=61.002000s \
+                "{second} INFO  hub 0123456789ABCDEF entry 1 [boot=5f3c2a91 up=61.002000s \
                  log=18-37 read=+0.002s ±2.0ms]"
             )
         );
@@ -631,7 +631,7 @@ mod tests {
         );
         assert!(notes(&lines)[1].contains("3 unreadable"), "{lines:?}");
         assert_eq!(lines.len(), 3);
-        assert!(lines[2].contains(" ERROR hub 0123456789abcdef a??[2K2026 E host b [boot="));
+        assert!(lines[2].contains(" ERROR hub 0123456789ABCDEF a??[2K2026 E host b [boot="));
     }
 
     #[test]

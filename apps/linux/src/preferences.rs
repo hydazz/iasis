@@ -1068,7 +1068,7 @@ impl HubSettings {
 
         let about = group("About");
         let serial = property("Serial Number");
-        serial.set_subtitle(&hub.serial.to_ascii_uppercase());
+        serial.set_subtitle(&hub.serial);
         about.add(&serial);
         let hardware = property("Hardware Version");
         hardware.set_subtitle(hub.hardware.as_deref().unwrap_or("Unknown"));

@@ -59,7 +59,7 @@ struct AgentModelTests {
         // The fixture's second job is under way.
         if flashingHub {
             state.jobs.removeLast()
-            state.updatingHubs = ["a0000000a5150010"]
+            state.updatingHubs = ["A0000000A5150010"]
         }
         let agent = FakeAgent(reports: [state])
         let model = AgentModel(agent: agent)

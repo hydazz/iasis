@@ -10,7 +10,7 @@
     "operation": "restore",
     "hubs": [
       {
-        "hub": "80000000a515000f",
+        "hub": "80000000A515000F",
         "session": 3,
         "targets": [
           {
@@ -39,7 +39,7 @@
     "op": "revive",
     "hubs": [
       {
-        "hub": "80000000a515000f",
+        "hub": "80000000A515000F",
         "session": 3,
         "targets": [
           {
@@ -56,7 +56,7 @@
     "op": "dfu",
     "hubs": [
       {
-        "hub": "80000000a515000f",
+        "hub": "80000000A515000F",
         "session": 3,
         "targets": [
           {
@@ -72,7 +72,7 @@
     "op": "reboot",
     "hubs": [
       {
-        "hub": "80000000a515000f",
+        "hub": "80000000A515000F",
         "session": 3,
         "targets": [
           {
@@ -88,7 +88,7 @@
     "op": "advance_setup",
     "hubs": [
       {
-        "hub": "80000000a515000f",
+        "hub": "80000000A515000F",
         "session": 3,
         "targets": [
           {
@@ -102,7 +102,7 @@
   },
   {
     "op": "power",
-    "hub": "80000000a515000f",
+    "hub": "80000000A515000F",
     "port": 2,
     "on": true
   },
@@ -110,7 +110,7 @@
     "op": "reconnect",
     "hubs": [
       {
-        "hub": "80000000a515000f",
+        "hub": "80000000A515000F",
         "session": 3,
         "targets": [
           {
@@ -124,23 +124,23 @@
   },
   {
     "op": "debug_usb",
-    "hub": "80000000a515000f",
+    "hub": "80000000A515000F",
     "port": 1,
     "on": true
   },
   {
     "op": "rename",
-    "hub": "80000000a515000f",
+    "hub": "80000000A515000F",
     "name": "Bench A"
   },
   {
     "op": "brightness",
-    "hub": "80000000a515000f",
+    "hub": "80000000A515000F",
     "percent": 50
   },
   {
     "op": "update",
-    "hub": "80000000a515000f",
+    "hub": "80000000A515000F",
     "bytes": 518144
   },
   {
@@ -201,7 +201,7 @@
   },
   {
     "op": "diagnostics",
-    "hub": "80000000a515000f"
+    "hub": "80000000A515000F"
   },
   {
     "op": "report"

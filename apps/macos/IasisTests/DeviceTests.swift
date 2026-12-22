@@ -93,7 +93,7 @@ struct DeviceTests {
         var state = try Fixtures.state
         state.hubs[0].ports[1].restore = true
         var other = state.hubs[0]
-        other.serial = "80000000a515000f"
+        other.serial = "80000000A515000F"
         other.name = "Cart"
         other.session = 9
         state.hubs.append(other)
@@ -106,8 +106,8 @@ struct DeviceTests {
             RestoreTarget(port: 4, generation: 4, ecid: "00020000a5150009"),
         ]
         let hubs = [
-            RestoreSelection(hub: "a0000000a5150010", session: 77, targets: targets),
-            RestoreSelection(hub: "80000000a515000f", session: 9, targets: targets),
+            RestoreSelection(hub: "A0000000A5150010", session: 77, targets: targets),
+            RestoreSelection(hub: "80000000A515000F", session: 9, targets: targets),
         ]
         #expect(confirmation == hubs)
 
@@ -120,7 +120,7 @@ struct DeviceTests {
     }
 
     @Test func aRestoreAsksWhichImageOnlyWhenTheStoreHasAnOlderOne() {
-        let hub = "a0000000a5150010"
+        let hub = "A0000000A5150010"
         let release = { (version: String, build: String) in
             AgentState.Release(os: "macOS", version: version, build: build, bytes: 25_600_000_000)
         }
@@ -151,7 +151,7 @@ struct DeviceTests {
 
     @Test func actionsRequireEverySelectedDevice() throws {
         var state = try Fixtures.state
-        let hub = "a0000000a5150010"
+        let hub = "A0000000A5150010"
         let all = DeviceActions(state.devices)
         let mac = RestoreTarget(port: 2, generation: 2, ecid: "00100000a5150007")
         let other = RestoreTarget(port: 4, generation: 4, ecid: "00020000a5150009")
@@ -171,7 +171,7 @@ struct DeviceTests {
     /// One port the hub can't switch blocks the group. Only a fault on its own retries.
     @Test func powerRequestsChangeOnlyPortsTheHubCanSwitch() throws {
         var state = try Fixtures.state
-        let hub = "a0000000a5150010"
+        let hub = "A0000000A5150010"
         let selected = { (ports: [Int]) in state.devices.filter { ports.contains($0.port.number) } }
         #expect(selected([2]).powerRequests(on: false) == [.power(hub: hub, port: 2, on: false)])
         #expect(selected([2]).powerRequests(on: true).isEmpty)
