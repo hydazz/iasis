@@ -87,14 +87,15 @@ pub struct View {
     pub action: Option<(Vec<Gesture, 3>, Gesture)>,
     pub cells: [String<4>; 5],
     pub lines: [String<32>; 2],
-    live: bool,
 }
 
-/// A change here wakes the screen. Readings, progress and animation don't.
+/// A change here wakes the screen. Host sessions and device reports are left out because they
+/// come and go as the host sleeps and wakes. Its CC connection and jobs outlast them.
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct Headline {
-    labels: [&'static str; 5],
-    connected: bool,
+struct WakeState {
+    occupied: u8,
+    phases: [Option<OperationPhase>; 5],
+    host: bool,
     brick: bool,
     fault: bool,
 }
@@ -103,25 +104,29 @@ struct Headline {
 /// lights keep showing state.
 #[derive(Default)]
 pub struct Sleep {
-    headline: Option<Headline>,
+    state: Option<WakeState>,
     changed: u64,
 }
 
 impl Sleep {
     /// Stay lit during a live operation or identification, and for `IDLE_MS` after a press
-    /// or a change to the headline.
-    pub fn lit(&mut self, view: &View, button: &Button, now: u64) -> bool {
-        let headline = Headline {
-            labels: view.columns.each_ref().map(|(label, _)| *label),
-            connected: view.connected,
-            brick: view.brick,
-            fault: view.face == Face::Fault,
+    /// or a change to the wake state.
+    pub fn lit(&mut self, status: &Status, button: &Button, now: u64) -> bool {
+        let state = WakeState {
+            occupied: status.occupied_mask(),
+            phases: status
+                .ports
+                .each_ref()
+                .map(|port| port.operation.map(|job| job.phase)),
+            host: status.upstream_orientation.is_some(),
+            brick: status.supply == Supply::Brick,
+            fault: faulted(status),
         };
-        if self.headline != Some(headline) {
-            self.headline = Some(headline);
+        if self.state != Some(state) {
+            self.state = Some(state);
             self.changed = now;
         }
-        view.live
+        status.ports.iter().any(PortStatus::live_operation)
             || button.identifying()
             || now.saturating_sub(self.changed.max(button.touched())) < IDLE_MS
     }
@@ -188,10 +193,7 @@ pub fn view(status: &Status, button: &Button, now: u64) -> View {
         )
     });
     let restoring = status.ports.iter().any(PortStatus::live_operation);
-    let face = if status.i2c_root_fault
-        || status.brick_input_fault
-        || columns.iter().any(|(_, i)| *i == Indicator::Attention)
-    {
+    let face = if faulted(status) {
         Face::Fault
     } else if restoring {
         Face::Busy((now / FRAME_MS % 3) as u8)
@@ -224,7 +226,6 @@ pub fn view(status: &Status, button: &Button, now: u64) -> View {
         action: None,
         cells: Default::default(),
         lines: pair("", ""),
-        live: restoring,
     };
     let selected = button.selected.map(|port| &status.ports[port.index()]);
     if status.i2c_root_fault {
@@ -285,6 +286,10 @@ pub fn view(status: &Status, button: &Button, now: u64) -> View {
 
 fn pair(first: &str, second: &str) -> [String<32>; 2] {
     [first.try_into().unwrap(), second.try_into().unwrap()]
+}
+
+fn faulted(status: &Status) -> bool {
+    status.i2c_root_fault || status.brick_input_fault || status.ports.iter().any(attention)
 }
 
 fn attention(port: &PortStatus) -> bool {
@@ -954,9 +959,7 @@ mod tests {
     #[test]
     fn the_screen_sleeps_when_idle_and_wakes_for_a_press_or_a_new_state() {
         let mut sleep = Sleep::default();
-        let mut lit = |status: &Status, button: &Button, now| {
-            sleep.lit(&view(status, button, now), button, now)
-        };
+        let mut lit = |status: &Status, button: &Button, now| sleep.lit(status, button, now);
         let mut status = Status::default();
         let mut button = Button::default();
         assert!(lit(&status, &button, 0));
@@ -974,6 +977,17 @@ mod tests {
         status.ports[0].vbus_mv = Some(8_950);
         status.ports[0].contract_ma = 2000;
         status.ports[0].link = Some(Link::Usb3);
+        // The session and device reports come and go as the host sleeps and wakes.
+        status.host = Some(iasis_protocol::HostSession {
+            id: 1,
+            restore_ready: true,
+            internet_sharing: false,
+            restore_remaining_secs: None,
+        });
+        status.ports[0].observed = Some(Observed {
+            usb: Usb::Apple(AppleMode::Dfu),
+            ecid: Some(1),
+        });
         assert!(!lit(&status, &button, 400_000 + IDLE_MS));
 
         for (down, now) in [(true, 600_000), (true, 600_030)] {
@@ -994,6 +1008,12 @@ mod tests {
         status.brick_input_fault = true;
         assert!(lit(&status, &button, 3_000_000));
         assert!(!lit(&status, &button, 3_000_000 + IDLE_MS));
+
+        status.upstream_orientation = Some(Orientation::Cc1);
+        assert!(lit(&status, &button, 4_000_000));
+        assert!(!lit(&status, &button, 4_000_000 + IDLE_MS));
+        status.upstream_orientation = None;
+        assert!(lit(&status, &button, 5_000_000));
     }
 
     #[test]

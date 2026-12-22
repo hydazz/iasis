@@ -58,7 +58,7 @@ impl Oled {
             if self.address.is_some() {
                 let next = display::view(status, button, now);
                 self.due = next.due;
-                self.wanted = self.sleep.lit(&next, button, now);
+                self.wanted = self.sleep.lit(status, button, now);
                 // The panel keeps its memory while off. Waking sends only what changed.
                 if self.wanted {
                     self.pending_pages = next.changed_pages(self.frame.as_ref());
