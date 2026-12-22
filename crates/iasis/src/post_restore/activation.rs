@@ -1,7 +1,6 @@
 //! Activate a device through mobileactivationd and Apple's activation service.
 
 use std::{
-    cell::Cell,
     thread,
     time::{Duration, Instant},
 };
@@ -27,27 +26,23 @@ const REOPEN_AFTER: Duration = Duration::from_secs(30);
 /// Activation across the sessions of one job, which share its deadline.
 #[derive(Default)]
 pub(super) struct Activation {
-    deadline: Cell<Option<Instant>>,
-    reopened: Cell<bool>,
+    deadline: Option<Instant>,
+    reopened: bool,
 }
 
 impl Activation {
-    fn deadline(&self) -> Instant {
-        let deadline = self
+    fn deadline(&mut self) -> Instant {
+        *self
             .deadline
-            .get()
-            .unwrap_or_else(|| Instant::now() + DEADLINE);
-        self.deadline.set(Some(deadline));
-        deadline
+            .get_or_insert_with(|| Instant::now() + DEADLINE)
     }
 
-    /// Allow one new session.
-    fn reopen(&self) -> bool {
-        !self.reopened.replace(true)
+    fn reopen(&mut self) -> bool {
+        !std::mem::replace(&mut self.reopened, true)
     }
 }
 
-/// Asks for a new paired session before anything has been sent to Apple.
+/// Request another paired session to start the activation handshake.
 #[derive(Debug, thiserror::Error)]
 #[error("mobileactivationd stopped answering")]
 pub(super) struct Reopen;
@@ -153,8 +148,8 @@ impl Session<'_> {
         Ok(info)
     }
 
-    pub(super) fn activate(&self, ecid: u64, activation: &Activation) -> Result<()> {
-        let reopened = activation.reopened.get();
+    pub(super) fn activate(&self, ecid: u64, activation: &mut Activation) -> Result<()> {
+        let reopened = activation.reopened;
         let result = self.activate_once(activation);
         if reopened {
             match &result {
@@ -167,7 +162,7 @@ impl Session<'_> {
         result
     }
 
-    fn activate_once(&self, activation: &Activation) -> Result<()> {
+    fn activate_once(&self, activation: &mut Activation) -> Result<()> {
         let http = Client::builder()
             .timeout(Duration::from_secs(45))
             .user_agent("iOS Device Activator (MobileActivation-20)")
@@ -175,6 +170,10 @@ impl Session<'_> {
         let deadline = activation.deadline();
         let mut silence = Silence::default();
         let info = loop {
+            ensure!(
+                Instant::now() < deadline,
+                "Timed out waiting for activation information."
+            );
             let result = match self.start_handshake() {
                 Ok(handshake) => {
                     let reply = http
@@ -280,7 +279,7 @@ mod tests {
         assert!(silence.reopen(&silent(), at(65)));
         assert!(silence.reopen(&silent().context("wrapped"), at(70)));
 
-        let activation = Activation::default();
+        let mut activation = Activation::default();
         let deadline = activation.deadline();
         assert!(activation.reopen());
         assert!(!activation.reopen());
