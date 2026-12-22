@@ -53,6 +53,8 @@ pub(crate) struct PortSlot {
     pub command: bool,
     pub run: Option<PortWork>,
     pub worker: Option<PortJob>,
+    /// The direct path still identifies this job behind an anonymous Debug USB function.
+    carried: Option<u64>,
     restart: Option<Restart>,
     /// Shutdown applies only to the attachment that completed the erase.
     shutdown_generation: Option<u32>,
@@ -118,6 +120,21 @@ impl PortSlot {
         })
     }
 
+    fn matches(&self, generation: u32, current: u32, seen: protocol::Observed, ecid: u64) -> bool {
+        // Without a live ECID, only the original attachment can match.
+        seen.identity((generation == current).then_some(ecid)) == Some(ecid)
+            || (seen.usb == protocol::Usb::Ambiguous
+                && self.generation == current
+                && self.carried == Some(ecid)
+                && self.held() == Some(ecid))
+    }
+
+    pub fn worker_on(&self, current: u32, seen: protocol::Observed) -> Option<&PortJob> {
+        self.worker
+            .as_ref()
+            .filter(|job| self.matches(job.generation, current, seen, job.status.ecid))
+    }
+
     pub fn held_on(&self, current: u32, occupied: bool, seen: protocol::Observed) -> Option<u64> {
         let ecid = self.held()?;
         let generation = self
@@ -125,7 +142,7 @@ impl PortSlot {
             .map(|restart| restart.generation)
             .or_else(|| self.run.as_ref().map(|run| run.generation))?;
         // Keep the row while the restarting device is off USB.
-        (same_target(generation, current, seen, ecid)
+        (self.matches(generation, current, seen, ecid)
             || ((!occupied || self.restarting()) && seen.usb == protocol::Usb::Absent))
             .then_some(ecid)
     }
@@ -138,8 +155,18 @@ impl PortSlot {
         snapshot: &Snapshot,
         now: Instant,
     ) -> bool {
-        let mut changed = false;
         let seen = crate::identity::observe(snapshot, port);
+        let carried = if seen.usb == protocol::Usb::Ambiguous
+            && status.occupied()
+            && self.generation == status.generation
+        {
+            self.held().filter(|&id| {
+                status.ecid.is_none_or(|known| known == id) && snapshot.carries(port, id)
+            })
+        } else {
+            None
+        };
+        let mut changed = std::mem::replace(&mut self.carried, carried) != carried;
         if let Some(Restart { ecid, until, .. }) = self.restart {
             let live_ecid = seen.identity(None);
             // Only another identity ends the hold. A restarting Mac can briefly show other USB
@@ -154,7 +181,7 @@ impl PortSlot {
                 && status.ecid == Some(ecid)
                 && status.observed == Some(seen);
             if now < until && status.enabled && !replaced && !returned {
-                return false;
+                return changed;
             }
             let reason = if replaced {
                 "another device appeared, or this one is on another port"
@@ -215,7 +242,7 @@ impl PortSlot {
         // the expected restart bridges this gap, never an old result.
         let restarting = self.restart.is_some_and(|r| r.operation);
         let waiting = restarting && seen.usb == protocol::Usb::Absent;
-        if !waiting && !same_target(self.generation, generation, seen, ecid) {
+        if !waiting && !self.matches(self.generation, generation, seen, ecid) {
             return None;
         }
         if generation != self.generation && !self.restarting() && state.finished() {
@@ -958,16 +985,6 @@ enum Purpose {
     Identify,
     Install,
     Retry,
-}
-
-/// Without a live ECID, only the attachment on which the target was identified can match.
-pub(crate) fn same_target(
-    generation: u32,
-    current: u32,
-    observed: protocol::Observed,
-    ecid: u64,
-) -> bool {
-    observed.identity((generation == current).then_some(ecid)) == Some(ecid)
 }
 
 struct Located {

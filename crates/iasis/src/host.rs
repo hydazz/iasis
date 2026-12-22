@@ -29,7 +29,7 @@ use crate::{
     Error, Events, Hub, STALLED, dfu, history,
     identity::{AppleDevice, models::Models, observe},
     inventory::Inventory,
-    job::{PortSlot, PortSlots, same_target},
+    job::{PortSlot, PortSlots},
     logging::hub_port,
     post_restore::SetupRead,
     topology::{self, Attachment, Functions, Snapshot, UsbDevice},
@@ -499,10 +499,7 @@ fn compose(
 ) -> [Option<PortReport>; PORT_COUNT] {
     std::array::from_fn(|index| {
         let (generation, observed) = seen[index]?;
-        let job = slots[index]
-            .worker
-            .as_ref()
-            .filter(|job| same_target(job.generation, generation, observed, job.status.ecid));
+        let job = slots[index].worker_on(generation, observed);
         Some(PortReport {
             generation,
             observed,
@@ -632,12 +629,12 @@ impl Shared {
             view.log_usb(self.hub.serial(), &snapshot);
         }
         let now = Instant::now();
-        let mut reboot_ended = false;
+        let mut slot_changed = false;
         for (port, slot) in Port::ALL
             .into_iter()
             .zip(self.work.ports.lock().unwrap().iter_mut())
         {
-            reboot_ended |= slot.observe(port, &status.ports[port.index()], &snapshot, now);
+            slot_changed |= slot.observe(port, &status.ports[port.index()], &snapshot, now);
         }
         let seen = view.observer.sample(&status, &snapshot, now);
         let access = Port::ALL.map(|port| {
@@ -655,7 +652,7 @@ impl Shared {
         let aged = read.is_some() && ages(&status, &view.observer.identify_from_ms);
         view.sample = Some((status, snapshot));
         drop(view);
-        if unreported || reboot_ended {
+        if unreported || slot_changed {
             self.work.report_changed();
         } else if state_moved || usb_moved || aged {
             self.changes.changed();
@@ -1307,20 +1304,13 @@ impl Link {
             }
             let ecid = seen.identity(state.ecid);
             let slot = &slots[index];
-            // Apple Debug USB can add a function without an ECID. Keep showing the job, while
-            // the port's actions stay disabled.
             let held = slot
                 .held_on(state.generation, row.occupied, seen)
-                .filter(|held| ecid.is_none_or(|id| id == *held))
-                .or_else(|| {
-                    slot.held()
-                        .filter(|&id| seen.usb == Usb::Ambiguous && snapshot.carries(port, id))
-                });
+                .filter(|held| ecid.is_none_or(|id| id == *held));
             let hub_job = slot
-                .worker
-                .as_ref()
+                .worker_on(state.generation, seen)
                 .filter(|job| ecid.is_none_or(|id| id == job.status.ecid))
-                .and_then(|job| crate::view::describe_job(row, job, state.generation, seen));
+                .and_then(|job| crate::view::describe_job(row, job));
             // Keep the device identity through an operation and its restart unless another
             // device appears.
             if row.ecid.is_none()
@@ -2593,6 +2583,106 @@ mod tests {
         assert!(!work.restoring(port));
         let slots = work.ports.lock().unwrap();
         assert!(slots[0].run.is_none() && slots[0].worker.is_none());
+    }
+
+    #[test]
+    fn debug_usb_keeps_power_for_the_running_restore_only() {
+        use iasis_firmware::host_session::{entry, feedback, power_requirements};
+        let one = Port::ALL[0];
+        let ecid = 0x000E_0000_A515_0015;
+        let mut usb = snapshot();
+        let debug = device(one, 0x05ac, 0x1881, None);
+        let mut anonymous = descriptor(one, 0x05ac, 0x12ac, 0x1705, None, None);
+        anonymous.topology.port_chain.push(1);
+        let mut direct = descriptor(
+            one,
+            0x05ac,
+            0x12ac,
+            0x1705,
+            None,
+            Some("00008140-000E0000A5150015"),
+        );
+        direct.speed = Speed::SuperPlus;
+        direct.topology.port_chain[0] = 4;
+        usb.ports[0].superspeed = Companion::Mapped {
+            topology: direct.topology.clone(),
+        };
+        usb.ports[0].devices = vec![debug, anonymous, direct.clone()];
+        let mut status = attached([Some(7), None, None, None, None]);
+        let run = crate::job::Run::restore(
+            1,
+            iasis_api::Target {
+                port: one,
+                generation: 7,
+                ecid: Some(ecid),
+            },
+            iasis_api::Operation::Restore,
+            None,
+            Default::default(),
+        );
+        let mut slots = Port::ALL.map(|_| PortSlot::default());
+        slots[0] = PortSlot::new(run.clone());
+        slots[0].worker = Some(PortJob {
+            generation: 7,
+            status: OperationStatus {
+                kind: iasis_protocol::JobKind::Restore,
+                ecid,
+                phase: OperationPhase::Running,
+                progress: 40,
+            },
+            download: None,
+        });
+        let mut observer = Observer::default();
+        let mut now = Instant::now();
+        let mut check = |usb: &Snapshot, generation, protected: bool| {
+            status.ports[0].generation = generation;
+            slots[0].observe(one, &status.ports[0], usb, now);
+            observer.sample(&status, usb, now);
+            now += AGREE;
+            let seen = observer.sample(&status, usb, now);
+            let report = HostReport {
+                ports: compose(&seen, Default::default(), &slots),
+                session: HostSession {
+                    id: 1,
+                    restore_ready: true,
+                    internet_sharing: false,
+                    restore_remaining_secs: None,
+                },
+            };
+            let port = &mut status.ports[0];
+            let entry = entry(&report, 0, port).unwrap();
+            assert_eq!(entry.observed.usb, Usb::Ambiguous);
+            assert_eq!(entry.restore_access, RestoreAccess::Unavailable);
+            assert!(usb.target(one).is_none());
+            port.ecid = entry.observed.identity(port.ecid);
+            port.operation = feedback(port.ecid, entry);
+            let power = power_requirements(port);
+            assert_eq!(power.keep_host_feed, protected);
+            assert_eq!(power.protect_contract, protected);
+            assert_eq!(
+                slots[0].held_on(generation, true, entry.observed),
+                protected.then_some(ecid)
+            );
+        };
+        check(&usb, 7, true);
+        usb.ports[1].devices.push(direct.clone());
+        check(&usb, 7, false);
+        usb.ports[1].devices.clear();
+        usb.ports[0].devices[2].apple = descriptor(
+            one,
+            0x05ac,
+            0x12ac,
+            0x1705,
+            None,
+            Some("00008140-000E0000A5150016"),
+        )
+        .apple;
+        check(&usb, 7, false);
+        usb.ports[0].devices[2] = direct;
+        check(&usb, 8, false);
+        check(&usb, 7, true);
+        run.fail(&anyhow!("interrupted"));
+        check(&usb, 7, false);
     }
 
     #[test]

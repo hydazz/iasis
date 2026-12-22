@@ -522,17 +522,8 @@ pub(crate) fn apple_kind(name: Option<&str>, model: Option<&str>) -> Option<Devi
     name.and_then(classify).or_else(|| model.and_then(classify))
 }
 
-/// The hub's job on this port, if it's for the device there now.
-pub(crate) fn describe_job(
-    row: &mut PortView,
-    job: &PortJob,
-    generation: u32,
-    seen: Observed,
-) -> Option<JobKind> {
-    if !crate::job::same_target(job.generation, generation, seen, job.status.ecid)
-        || !row.occupied
-        || row.fault.is_some()
-    {
+pub(crate) fn describe_job(row: &mut PortView, job: &PortJob) -> Option<JobKind> {
+    if !row.occupied || row.fault.is_some() {
         return None;
     }
     row.awaiting = job.download.as_ref().map(|download| download.image.clone());
@@ -1034,10 +1025,12 @@ pub(crate) mod tests {
             usb: iasis_protocol::Usb::Apple(iasis_protocol::AppleMode::Booted),
             ecid,
         };
-        assert!(describe_job(&mut view.ports[0], &job, 9, seen(None)).is_none());
-        assert!(describe_job(&mut view.ports[0], &job, 8, seen(Some(77))).is_none());
+        let mut slot = crate::job::PortSlot::default();
+        slot.worker = Some(job);
+        assert!(slot.worker_on(9, seen(None)).is_none());
+        assert!(slot.worker_on(8, seen(Some(77))).is_none());
         assert!(view.ports[0].awaiting.is_none());
-        let described = describe_job(&mut view.ports[0], &job, 8, seen(None));
+        let described = describe_job(&mut view.ports[0], slot.worker_on(8, seen(None)).unwrap());
         assert_eq!(described, Some(JobKind::Revive));
         let row = &mut view.ports[0];
         assert_eq!(row.awaiting.as_deref(), Some("iPad.ipsw"));
