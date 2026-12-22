@@ -92,7 +92,6 @@ A port running a restore keeps its supply path. On external power it keeps its c
 | Input Bus Sense            | GPIO44                                              |
 | Thermistors A and B        | GPIO47 and GPIO46                                   |
 | Button and LEDs            | GPIO21 and GPIO20                                   |
-| Debug UART                 | GPIO0, 3.3 V TX. Header pin order is NC, GND, TX.   |
 
 The USB hub and RP2354 share an external core supply. IasisOS puts the internal regulator in high impedance and avoids POWMAN deep sleep. On a planned update it retains CM5 power, host selection, hub-run state and host orientation through the boot ROM. At startup it restores the retained pins before releasing isolation, then resets the hub to enable its I²C interface.
 
