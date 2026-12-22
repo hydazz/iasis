@@ -1916,6 +1916,8 @@ pub(crate) mod tests {
         let added = import(&store, &local).unwrap();
         assert_eq!(files(&dir.join("cache")), ["Mini.ipsw"]);
         assert_eq!(fs::read(added.path()).unwrap(), whole);
+        // The worker writes the index at startup. The models are listed once it has.
+        store.catalog().unwrap();
         fs::remove_dir_all(dir.join("cache")).unwrap();
         let again = import(&store, &local).unwrap();
         assert_eq!(fs::read(again.path()).unwrap(), whole);
@@ -2780,7 +2782,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn reopening_drops_an_image_whose_file_is_not_as_the_store_left_it() {
+    fn reopening_rechecks_an_image_changed_outside_the_store() {
         let temp = tempfile::tempdir().unwrap();
         let local = temp.path().join("Mini.ipsw");
         archive(&local, "25.0", "24A1", &["Macmini9,1"]);
@@ -2788,10 +2790,12 @@ pub(crate) mod tests {
         let store = open(&dir, Shelf::new()).unwrap();
         let added = import(&store, &local).unwrap();
         drop(store);
-        archive(added.path(), "25.0", "24A1", &["Macmini9,1"]);
+        archive(added.path(), "25.0", "24A100", &["Macmini9,1"]);
         until("the store to be free", || {
             open(&dir, Shelf::new()).is_ok_and(|store| {
-                assert!(store.snapshot().images.is_empty());
+                until("the new file to be checked", || {
+                    builds(&store) == ["24A100"]
+                });
                 true
             })
         });
