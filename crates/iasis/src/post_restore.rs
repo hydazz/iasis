@@ -4,7 +4,6 @@ mod activation;
 mod enrollment;
 
 use std::{
-    cell::Cell,
     collections::BTreeSet,
     ffi::{CStr, CString, c_char, c_int, c_void},
     ptr, thread,
@@ -523,34 +522,31 @@ pub(crate) fn advance(
     if !installed {
         run.start();
     }
-    let started = Cell::new(!installed);
-    let activation = activation::Activation::default();
-    let attempt = || {
-        with_session(
+    let mut wait_for_boot = installed;
+    let mut activation = activation::Activation::default();
+    loop {
+        let result = with_session(
             &target,
             supervision,
             installed,
             |prompt| run.prompt(prompt),
             |session| {
-                if !started.get() {
+                if wait_for_boot {
                     wait_for_startup(session, || Ok(target()? == run.ecid()))?;
                     run.complete();
                     run.start();
-                    started.set(true);
+                    wait_for_boot = false;
                 }
-                advance_session(session, run, &done, &activation)
+                advance_session(session, run, &done, &mut activation)
             },
-        )
-    };
-    match attempt() {
-        // The new session checks the device and its setup again, so accepted
-        // steps aren't repeated.
-        Err(error) if error.is::<activation::Reopen>() => {
-            let ecid = run.ecid().unwrap_or_default();
-            log::info!("{ecid:#X}: {error:#}, opening a new session");
-            attempt()
+        );
+        match result {
+            Err(error) if error.is::<activation::Reopen>() => {
+                let ecid = run.ecid().unwrap_or_default();
+                log::info!("{ecid:#X}: {error:#}, opening a new session");
+            }
+            result => return result,
         }
-        result => result,
     }
 }
 
@@ -569,7 +565,7 @@ pub(crate) fn with_session(
     supervision: &crate::supervision::Supervision,
     installed: bool,
     prompt: impl Fn(Option<PairingPrompt>),
-    operation: impl Fn(&Session) -> Result<()>,
+    mut operation: impl FnMut(&Session) -> Result<()>,
 ) -> Result<()> {
     let supervisor = supervision.supervisor()?;
     // Normal USB enumeration can precede lockdown during the first boot after an erase.
@@ -662,7 +658,7 @@ fn advance_session(
     session: &Session,
     run: &crate::job::Run,
     done: impl Fn(StepKind),
-    activation: &activation::Activation,
+    activation: &mut activation::Activation,
 ) -> Result<()> {
     let buddy = session.buddy()?;
     let plan = run.snapshot();
