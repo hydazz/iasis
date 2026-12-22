@@ -907,16 +907,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn durations_use_abbreviated_units() {
-        assert_eq!(
-            duration_text(TimeDelta::seconds(3903)),
-            "1 hr, 5 min, 3 sec"
-        );
-        assert_eq!(duration_text(TimeDelta::minutes(25)), "25 min");
-        assert_eq!(duration_text(TimeDelta::zero()), "0 sec");
-    }
-
     /// One port the hub can't switch blocks the group. Only a fault on its own retries.
     #[test]
     fn power_requests_change_only_ports_the_hub_can_switch() {

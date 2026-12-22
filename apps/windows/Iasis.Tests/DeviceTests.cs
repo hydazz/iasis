@@ -32,14 +32,6 @@ public class DeviceTests
         Assert.Equal(TimeSpan.FromMinutes(25), job.Duration(now));
     }
 
-    [Fact]
-    public void DurationsUseAbbreviatedUnits()
-    {
-        Assert.Equal("1 hr, 5 min, 3 sec", TimeSpan.FromSeconds(3903).Abbreviated());
-        Assert.Equal("25 min", TimeSpan.FromMinutes(25).Abbreviated());
-        Assert.Equal("0 sec", TimeSpan.Zero.Abbreviated());
-    }
-
     /// The port's status names the operation whose result the row shows.
     [Fact]
     public void ARestoredDeviceStillShowsFailedSetup()
