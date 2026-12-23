@@ -90,11 +90,11 @@ HEAD_RIM = 0.8  # solid perimeter around the screw pocket
 HEAD_RECESS = 2.0  # head bearing face above the base underside
 
 PORTS = {
-    "J401": ("usb-c", "1"),
-    "J501": ("usb-c", "2"),
-    "J601": ("usb-c", "3"),
-    "J701": ("usb-c", "4"),
-    "J801": ("usb-c", "5"),
+    "J1261": ("usb-c", "1"),
+    "J1361": ("usb-c", "2"),
+    "J1461": ("usb-c", "3"),
+    "J1561": ("usb-c", "4"),
+    "J1661": ("usb-c", "5"),
     "J901": ("usb-c", "HOST"),
     "J1001": ("usb-c", "POWER"),
 }
@@ -148,7 +148,7 @@ OLED = Display(
     locators=((-15.24, -13.97), (15.24, 13.97)),
     sockets=((-15.24, 13.97), (15.24, -13.97)),
 )
-DISPLAY_OVER = ("J501", "J601")  # centred between ports 2 and 3
+DISPLAY_OVER = ("J1361", "J1461")  # centred between ports 2 and 3
 WINDOW_MARGIN = 0.5  # window beyond the active area, each side and rear
 WINDOW_FRONT_MARGIN = 0.8  # shows the whole active area from 45 degrees in front
 WINDOW_BEVEL = 1.4  # 45 degree chamfer round the window's outer edge
@@ -700,7 +700,7 @@ def _usb_cut(o: Opening) -> Part:
 
 def _artwork(lay: Layout) -> list[Sketch]:
     """Two-colour inlays for the port icons, status mark and wordmark."""
-    host, power, first = (lay.board.box(ref).center() for ref in ("J901", "J1001", "J401"))
+    host, power, first = (lay.board.box(ref).center() for ref in ("J901", "J1001", "J1261"))
     status = lay.board.box("D1170").center()
     sw = lay.board.box(BUTTON).center()
     marks = [

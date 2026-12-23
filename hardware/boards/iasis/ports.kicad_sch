@@ -10,6 +10,17 @@
 		(rev "${VERSION}")
 	)
 	(lib_symbols)
+	(text "Port 1 uses 12xx. Add 100 per port for matching parts, up to 16xx on port 5.\n00-29  Output control       30-59  Charging and sensing       60-79  USB-C data and PD       80-99  Spare"
+		(exclude_from_sim no)
+		(at 25.4 27.94 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left top)
+		)
+		(uuid "15a23501-227b-4759-b640-549a49b5f32f")
+	)
 	(text "5 independent target ports"
 		(exclude_from_sim no)
 		(at 25.4 20.32 0)
