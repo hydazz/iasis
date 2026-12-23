@@ -1588,6 +1588,28 @@
 		)
 		(uuid "0bd9788f-5337-4883-92bc-9436756a77f3")
 	)
+	(text "An open CT delays reset release by 20 ms. AON_RESET_N resets the MCU, ADC switches and hub.\nThe VCORE divider gives 1.114–1.152 V at 25 °C before load transients.\nDisable the MCU's internal regulator. MCU reset disables the shift-register outputs."
+		(exclude_from_sim no)
+		(at 147.32 147.32 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left top)
+		)
+		(uuid "cb0e84c8-07aa-4c2a-be6b-53c6d13ba387")
+	)
+	(text "VCORE supplies USB7206 and RP2354 DVDD at 1.133 V nominal.\nR1060 is 4.53k and R1061 is 5.10k (0.1%). C1060 is 470 pF C0G.\nKeep local bulk and decoupling capacitors at each load."
+		(exclude_from_sim no)
+		(at 147.32 137.16 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left top)
+		)
+		(uuid "f0b3a5e2-fc5e-4b2f-85bb-98bc622a8fb1")
+	)
 	(junction
 		(at 137.16 119.38)
 		(diameter 0)
@@ -2416,16 +2438,6 @@
 			)
 		)
 	)
-  (text "VCORE supplies USB7206 and RP2354 DVDD at 1.133 V nominal.\nR1060 is 4.53k and R1061 is 5.10k (0.1%). C1060 is 470 pF C0G.\nKeep local bulk and decoupling capacitors at each load."
-    (at 147.32 137.16 0)
-    (effects (font (size 1.27 1.27)) (justify left top))
-    (uuid "f0b3a5e2-fc5e-4b2f-85bb-98bc622a8fb1")
-  )
-  (text "An open CT delays reset release by 20 ms. AON_RESET_N resets the MCU, ADC switches and hub.\nThe VCORE divider gives 1.114–1.152 V at 25 °C before load transients.\nDisable the MCU's internal regulator. MCU reset disables the shift-register outputs."
-    (at 147.32 147.32 0)
-    (effects (font (size 1.27 1.27)) (justify left top))
-    (uuid "cb0e84c8-07aa-4c2a-be6b-53c6d13ba387")
-  )
 	(symbol
 		(lib_id "power:GND")
 		(at 101.6 73.66 0)

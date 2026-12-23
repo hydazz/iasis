@@ -34,10 +34,22 @@
 		(uuid "d6f3471c-cfcd-4f3f-9c68-42f5f59f207f")
 	)
 	(junction
+		(at 137.16 106.68)
+		(diameter 0)
+		(color 0 0 0 0)
+		(uuid "0397443c-4aa9-49fd-925e-c1551a306a60")
+	)
+	(junction
 		(at 137.16 91.44)
 		(diameter 0)
 		(color 0 0 0 0)
 		(uuid "3e9aadae-fdba-487f-979f-644df76fb2d9")
+	)
+	(junction
+		(at 137.16 101.6)
+		(diameter 0)
+		(color 0 0 0 0)
+		(uuid "8e78d92d-68d5-468c-b666-df03f4b7b802")
 	)
 	(junction
 		(at 137.16 86.36)
@@ -47,13 +59,13 @@
 	)
 	(wire
 		(pts
-			(xy 66.04 91.44) (xy 63.5 91.44)
+			(xy 137.16 99.06) (xy 134.62 99.06)
 		)
 		(stroke
 			(width 0)
 			(type default)
 		)
-		(uuid "0d0ca10f-bde0-44ed-91d7-096c13413dc0")
+		(uuid "09c60041-cd33-405f-9e65-5a8fb8195012")
 	)
 	(wire
 		(pts
@@ -84,6 +96,16 @@
 			(type default)
 		)
 		(uuid "17ba755d-81ae-43ef-beb3-01cc421b97cf")
+	)
+	(wire
+		(pts
+			(xy 137.16 101.6) (xy 137.16 99.06)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "22bcd9c8-fd57-44ca-a566-13863fb79903")
 	)
 	(wire
 		(pts
@@ -147,13 +169,13 @@
 	)
 	(wire
 		(pts
-			(xy 203.2 111.76) (xy 205.74 111.76)
+			(xy 137.16 106.68) (xy 157.48 106.68)
 		)
 		(stroke
 			(width 0)
 			(type default)
 		)
-		(uuid "7fd7cd3f-9234-406c-9f68-df8b1f0e5644")
+		(uuid "7381df93-1b17-4468-acfe-f5f1cf714589")
 	)
 	(wire
 		(pts
@@ -164,6 +186,26 @@
 			(type default)
 		)
 		(uuid "807802df-e567-4755-99b8-401eeaf5b8b3")
+	)
+	(wire
+		(pts
+			(xy 137.16 101.6) (xy 157.48 101.6)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "88c4dd46-aacb-4f38-8885-11acecafd826")
+	)
+	(wire
+		(pts
+			(xy 111.76 101.6) (xy 137.16 101.6)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "91207469-c3df-4f31-a1df-c5f26816f72b")
 	)
 	(wire
 		(pts
@@ -257,13 +299,13 @@
 	)
 	(wire
 		(pts
-			(xy 203.2 116.84) (xy 205.74 116.84)
+			(xy 137.16 111.76) (xy 134.62 111.76)
 		)
 		(stroke
 			(width 0)
 			(type default)
 		)
-		(uuid "f1cd08be-8a72-4c3f-8f7d-60b433a0a2d5")
+		(uuid "c5d2a39f-630a-4f8a-807b-e4149fb58179")
 	)
 	(wire
 		(pts
@@ -287,13 +329,23 @@
 	)
 	(wire
 		(pts
-			(xy 66.04 86.36) (xy 63.5 86.36)
+			(xy 111.76 106.68) (xy 137.16 106.68)
 		)
 		(stroke
 			(width 0)
 			(type default)
 		)
-		(uuid "fb802df7-2220-40bd-a296-5abd5abca01b")
+		(uuid "f62e30c6-dc2b-41fa-800f-9a78c4885af9")
+	)
+	(wire
+		(pts
+			(xy 137.16 106.68) (xy 137.16 111.76)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "fdb83fcc-c733-48e2-9292-c862d42ff4a6")
 	)
 	(hierarchical_label "TX_RAW_N"
 		(shape input)
@@ -363,12 +415,12 @@
 	)
 	(hierarchical_label "SCL"
 		(shape input)
-		(at 205.74 116.84 0)
+		(at 134.62 111.76 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left)
+			(justify right)
 		)
 		(uuid "74ccd6a0-ca63-4a40-b618-c7a4a6c65e0c")
 	)
@@ -382,17 +434,6 @@
 			(justify left)
 		)
 		(uuid "7c44ef04-f07c-42f8-a853-4f9d9f9ad57d")
-	)
-	(hierarchical_label "SCL"
-		(shape input)
-		(at 63.5 91.44 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right)
-		)
-		(uuid "857e8eae-b235-4a0a-854e-7a022a0d5e39")
 	)
 	(hierarchical_label "USB2_D_P"
 		(shape bidirectional)
@@ -429,25 +470,14 @@
 	)
 	(hierarchical_label "SDA"
 		(shape bidirectional)
-		(at 205.74 111.76 0)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify left)
-		)
-		(uuid "a40c4806-6f88-4172-971d-5c28cce8387b")
-	)
-	(hierarchical_label "SDA"
-		(shape bidirectional)
-		(at 63.5 86.36 180)
+		(at 134.62 99.06 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
 			(justify right)
 		)
-		(uuid "c66d0ebd-6833-4964-8e34-ea8a05356421")
+		(uuid "a40c4806-6f88-4172-971d-5c28cce8387b")
 	)
 	(hierarchical_label "CC_FAULT_N"
 		(shape output)
@@ -602,23 +632,23 @@
 			)
 		)
 		(pin "SDA" bidirectional
-			(at 66.04 86.36 180)
+			(at 111.76 101.6 0)
 			(uuid "d7c8201e-e793-41f9-b085-96c96d560822")
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify left)
+				(justify right)
 			)
 		)
 		(pin "SCL" input
-			(at 66.04 91.44 180)
+			(at 111.76 106.68 0)
 			(uuid "a314cdd8-484a-4b46-b2c8-4ea69c882b98")
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify left)
+				(justify right)
 			)
 		)
 		(pin "ORIENTATION" input
@@ -789,23 +819,23 @@
 			)
 		)
 		(pin "SDA" bidirectional
-			(at 203.2 111.76 0)
+			(at 157.48 101.6 180)
 			(uuid "a5f44cc0-74f7-4136-aa4b-5aa436e2d255")
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify right)
+				(justify left)
 			)
 		)
 		(pin "SCL" input
-			(at 203.2 116.84 0)
+			(at 157.48 106.68 180)
 			(uuid "2c9bf2be-90f7-48bd-8d7b-6505d75cd000")
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify right)
+				(justify left)
 			)
 		)
 		(instances

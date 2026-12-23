@@ -100,6 +100,17 @@
 		)
 		(uuid "622eff87-52aa-4be5-9c8b-01e7c0b6064a")
 	)
+	(text "CM5 carrier power and USB"
+		(exclude_from_sim no)
+		(at 304.8 219.71 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left top)
+		)
+		(uuid "6c170c25-1858-476f-b844-d4b2ec8aaaf8")
+	)
 	(text "Per-port I2C, display and UART debug"
 		(exclude_from_sim no)
 		(at 157.48 118.11 0)
@@ -158,7 +169,7 @@
 	)
 	(text "Converter temperatures"
 		(exclude_from_sim no)
-		(at 157.48 219.71 0)
+		(at 121.92 219.71 0)
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -192,7 +203,7 @@
 	)
 	(text "Discharge, overvoltage and host current controls"
 		(exclude_from_sim no)
-		(at 284.48 219.71 0)
+		(at 213.36 219.71 0)
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -306,8 +317,8 @@
 		)
 	)
 	(sheet
-		(at 279.4 208.28)
-		(size 101.6 25.4)
+		(at 208.28 208.28)
+		(size 81.28 25.4)
 		(exclude_from_sim no)
 		(in_bom yes)
 		(on_board yes)
@@ -321,7 +332,7 @@
 		)
 		(uuid "0ac3c4af-eb8f-4e1d-a467-a9cb8c0e7942")
 		(property "Sheetname" "Power control outputs"
-			(at 279.4 207.5684 0)
+			(at 208.28 207.5684 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -332,7 +343,7 @@
 			)
 		)
 		(property "Sheetfile" "controller-power.kicad_sch"
-			(at 279.4 234.2684 0)
+			(at 208.28 234.2684 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -351,8 +362,8 @@
 		)
 	)
 	(sheet
-		(at 152.4 208.28)
-		(size 101.6 25.4)
+		(at 116.84 208.28)
+		(size 81.28 25.4)
 		(exclude_from_sim no)
 		(in_bom yes)
 		(on_board yes)
@@ -367,7 +378,7 @@
 		)
 		(uuid "24d22e7d-274a-4a90-9b61-33ad319e8970")
 		(property "Sheetname" "Converter temperatures"
-			(at 152.4 207.5684 0)
+			(at 116.84 207.5684 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -378,7 +389,7 @@
 			)
 		)
 		(property "Sheetfile" "controller-temperature.kicad_sch"
-			(at 152.4 234.2684 0)
+			(at 116.84 234.2684 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -398,7 +409,7 @@
 	)
 	(sheet
 		(at 25.4 208.28)
-		(size 101.6 25.4)
+		(size 81.28 25.4)
 		(exclude_from_sim no)
 		(in_bom yes)
 		(on_board yes)
@@ -489,8 +500,8 @@
 		)
 	)
 	(sheet
-		(at 355.6 228.6)
-		(size 38.1 20.32)
+		(at 299.72 208.28)
+		(size 81.28 25.4)
 		(exclude_from_sim no)
 		(in_bom yes)
 		(on_board yes)
@@ -504,23 +515,25 @@
 		)
 		(uuid "43596bee-318f-447c-b1d9-44ca766fe9e9")
 		(property "Sheetname" "Side link"
-			(at 355.6 227.8884 0)
+			(at 299.72 207.5684 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
+				(justify left bottom)
 			)
 		)
 		(property "Sheetfile" "side-link.kicad_sch"
-			(at 355.6 249.5084 0)
+			(at 299.72 234.2684 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
+				(justify left top)
 			)
 		)
 		(instances
