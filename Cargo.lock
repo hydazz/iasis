@@ -2987,9 +2987,9 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "pktkit"
-version = "0.1.14"
+version = "0.1.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9e33360a29f50b6af4e0ba22e72f41bebe77301d29de793d5ccda079acafac3b"
+checksum = "abb7de3c088e86f4dd55bfd806a72316b5c7ca69f333c5f7063c7dd76dbe1efd"
 
 [[package]]
 name = "plist"
