@@ -5,7 +5,7 @@
 	(uuid "5e6ffd40-7945-457a-afb2-52bf2eca12f7")
 	(paper "A3")
 	(title_block
-		(title "External USB-C host port")
+		(title "External USB-C Host Port")
 		(date "2026-10-19")
 		(rev "${VERSION}")
 	)
@@ -4917,7 +4917,7 @@
 			(embedded_fonts no)
 		)
 	)
-	(text "CC / USB 2 protection and sink PD"
+	(text "CC / USB 2 Protection & Sink PD"
 		(exclude_from_sim no)
 		(at 162.56 40.64 0)
 		(effects
@@ -4929,7 +4929,7 @@
 		)
 		(uuid "22a14661-011b-453e-83da-43ff025509ec")
 	)
-	(text "External USB-C host port"
+	(text "External USB-C Host Port"
 		(exclude_from_sim no)
 		(at 25.4 20.32 0)
 		(effects

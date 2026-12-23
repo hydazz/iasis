@@ -5,7 +5,7 @@
 	(uuid "0f967149-6c2d-478f-a8f9-00550eb47a44")
 	(paper "A4")
 	(title_block
-		(title "Management buses")
+		(title "Management Buses")
 		(date "2026-10-19")
 		(rev "${VERSION}")
 	)
@@ -1996,7 +1996,7 @@
 		)
 		(uuid "9c8accfc-4494-48ac-baa9-28817f2ef27d")
 	)
-	(text "Management buses"
+	(text "Management Buses"
 		(exclude_from_sim no)
 		(at 25.4 20.32 0)
 		(effects

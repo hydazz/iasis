@@ -5,7 +5,7 @@
 	(uuid "2ba9d856-ca02-489d-9200-a60c7e9c0522")
 	(paper "A4")
 	(title_block
-		(title "Repeated target port")
+		(title "Repeated Target Port")
 		(date "2026-10-19")
 		(rev "${VERSION}")
 	)
@@ -21,7 +21,7 @@
 		)
 		(uuid "317cbb12-dd61-4a0a-b27a-0c69e997de1b")
 	)
-	(text "Repeated target port"
+	(text "Repeated Target Port"
 		(exclude_from_sim no)
 		(at 25.4 20.32 0)
 		(effects
@@ -549,7 +549,7 @@
 			(color 0 0 0 0)
 		)
 		(uuid "090451a7-cc1e-49e1-a7d4-cdc873140e17")
-		(property "Sheetname" "USB-C data and PD"
+		(property "Sheetname" "USB-C Data & PD"
 			(at 66.04 50.0884 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -726,7 +726,7 @@
 			(color 0 0 0 0)
 		)
 		(uuid "7c1e1271-4607-4b20-87e9-40e766ed110f")
-		(property "Sheetname" "Output and charging"
+		(property "Sheetname" "Output & Charging"
 			(at 157.48 80.5684 0)
 			(show_name no)
 			(do_not_autoplace no)

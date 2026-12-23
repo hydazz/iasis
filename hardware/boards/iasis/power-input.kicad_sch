@@ -5,7 +5,7 @@
 	(uuid "f13dcd88-b208-4604-bf9f-f59c02da8fe0")
 	(paper "A2")
 	(title_block
-		(title "Charging input and logic supply")
+		(title "Charging Input & Logic Supply")
 		(date "2026-10-19")
 		(rev "${VERSION}")
 	)
@@ -4488,7 +4488,7 @@
 		)
 		(uuid "28d0b013-3d48-4d1b-9433-ae3baa08bcb9")
 	)
-	(text "Charging input and logic supply"
+	(text "Charging Input & Logic Supply"
 		(exclude_from_sim no)
 		(at 25.4 20.32 0)
 		(effects

@@ -5,7 +5,7 @@
 	(uuid "3d46c67c-224e-432c-894a-bc59d3c0001a")
 	(paper "A4")
 	(title_block
-		(title "Converter temperature sensing")
+		(title "Converter Temperature Sensing")
 		(date "2026-10-19")
 		(rev "${VERSION}")
 	)
@@ -833,7 +833,7 @@
 			(embedded_fonts no)
 		)
 	)
-	(text "Converter temperature sensing"
+	(text "Converter Temperature Sensing"
 		(exclude_from_sim no)
 		(at 25.4 20.32 0)
 		(effects

@@ -5,7 +5,7 @@
 	(uuid "b130570d-6a4e-4372-87ec-b59b9ddf65ec")
 	(paper "A3")
 	(title_block
-		(title "RP2354B port controller")
+		(title "RP2354 Brain")
 		(date "2026-10-19")
 		(rev "${VERSION}")
 	)
@@ -3340,7 +3340,7 @@
 			(embedded_fonts no)
 		)
 	)
-	(text "RP2354B port controller"
+	(text "RP2354 Brain"
 		(exclude_from_sim no)
 		(at 25.4 20.32 0)
 		(effects

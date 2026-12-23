@@ -5,7 +5,7 @@
 	(uuid "55fd89f0-bbbd-45c1-bbe4-7bc7ae827651")
 	(paper "A3")
 	(title_block
-		(title "Host power and target budget")
+		(title "Host Power & Target Budget")
 		(date "2026-10-19")
 		(rev "${VERSION}")
 	)
@@ -1718,7 +1718,7 @@
 			(embedded_fonts no)
 		)
 	)
-	(text "Host power and shared current limit"
+	(text "Host Power & Target Budget"
 		(exclude_from_sim no)
 		(at 25.4 20.32 0)
 		(effects

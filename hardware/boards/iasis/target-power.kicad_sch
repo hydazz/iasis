@@ -5,7 +5,7 @@
 	(uuid "061bf2e7-9acf-4632-9d49-354156a932df")
 	(paper "A3")
 	(title_block
-		(title "Target output, protection and discharge")
+		(title "Target Output, Protection & Discharge")
 		(date "2026-10-19")
 		(rev "${VERSION}")
 	)
@@ -1680,7 +1680,7 @@
 			(embedded_fonts no)
 		)
 	)
-	(text "Target output, protection and discharge"
+	(text "Target Output, Protection & Discharge"
 		(exclude_from_sim no)
 		(at 25.4 20.32 0)
 		(effects
@@ -7012,7 +7012,7 @@
 			(color 0 0 0 0)
 		)
 		(uuid "42bf7062-60f9-4e10-8fdf-2895ab8c3e6f")
-		(property "Sheetname" "Charging stage"
+		(property "Sheetname" "Charging Stage"
 			(at 279.4 100.8884 0)
 			(show_name no)
 			(do_not_autoplace no)

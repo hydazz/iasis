@@ -5,7 +5,7 @@
 	(uuid "e973f45d-2764-46a2-b7c7-27a716b538b3")
 	(paper "A3")
 	(title_block
-		(title "Target PD converter and output protection")
+		(title "Target PD Converter & Output Protection")
 		(date "2026-10-19")
 		(rev "${VERSION}")
 	)
@@ -3790,7 +3790,7 @@
 			(embedded_fonts no)
 		)
 	)
-	(text "Target PD converter and output protection"
+	(text "Target PD Converter & Output Protection"
 		(exclude_from_sim no)
 		(at 25.4 20.32 0)
 		(effects

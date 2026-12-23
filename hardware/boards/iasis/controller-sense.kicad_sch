@@ -5,7 +5,7 @@
 	(uuid "b312a26a-3af5-4f50-8d8e-11facdf1cc4b")
 	(paper "A4")
 	(title_block
-		(title "Port voltage measurement")
+		(title "Port Voltage Measurement")
 		(date "2026-10-19")
 		(rev "${VERSION}")
 	)
@@ -1064,7 +1064,7 @@
 			(embedded_fonts no)
 		)
 	)
-	(text "Port voltage measurement"
+	(text "Port Voltage Measurement"
 		(exclude_from_sim no)
 		(at 25.4 20.32 0)
 		(effects

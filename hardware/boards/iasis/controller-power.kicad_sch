@@ -5,7 +5,7 @@
 	(uuid "720a5082-c791-42a3-afd7-6ac9c4da2532")
 	(paper "A4")
 	(title_block
-		(title "Power control registers")
+		(title "Power Control Registers")
 		(date "2026-10-19")
 		(rev "${VERSION}")
 	)
@@ -968,7 +968,7 @@
 		)
 		(uuid "dbe27e6f-919f-421a-8e8e-4293440247a4")
 	)
-	(text "Power control registers"
+	(text "Power Control Registers"
 		(exclude_from_sim no)
 		(at 25.4 20.32 0)
 		(effects

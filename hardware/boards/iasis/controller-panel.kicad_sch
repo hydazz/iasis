@@ -5,7 +5,7 @@
 	(uuid "22ac32e2-0344-4b40-bd5c-9bb228353f61")
 	(paper "A3")
 	(title_block
-		(title "Port lights and button")
+		(title "Port Lights & Button")
 		(date "2026-10-19")
 		(rev "${VERSION}")
 	)
@@ -2201,7 +2201,7 @@
 		)
 		(uuid "269de7c7-c373-462e-9ad0-d13aea0ecc18")
 	)
-	(text "Port lights and button"
+	(text "Port Lights & Button"
 		(exclude_from_sim no)
 		(at 25.4 20.32 0)
 		(effects
