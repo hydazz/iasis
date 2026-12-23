@@ -8,7 +8,7 @@ uv = "0.14.0"
 ruff = "0.17.8"
 lefthook = "2.3.3"
 arbitre = "v3.1.0"
-"github:oxc-project/oxc" = { version = "0.83.0", version_prefix = "oxfmt_v", matching_regex = "^oxfmt-", rename_exe = "oxfmt" }
+"github:oxc-project/oxc" = { version = "0.84.0", version_prefix = "oxfmt_v", matching_regex = "^oxfmt-", rename_exe = "oxfmt" }
 node = "26.15.1"
 "npm:pyright" = "1.1.414"
 "github:raspberrypi/pico-sdk-tools" = { version = "2.3.1-0", matching = "picotool" }
