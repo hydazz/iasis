@@ -5840,7 +5840,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Package_SO:Vishay_PowerPAK_1212-8_Single"
+		(property "Footprint" "Iasis:PDFN-8_3.3x3.3mm_P0.65mm"
 			(at 355.6 53.34 0)
 			(hide yes)
 			(show_name no)
@@ -9272,7 +9272,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Package_SO:Vishay_PowerPAK_1212-8_Single"
+		(property "Footprint" "Iasis:PDFN-8_3.3x3.3mm_P0.65mm"
 			(at 177.8 114.3 0)
 			(hide yes)
 			(show_name no)
@@ -9501,7 +9501,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_SO:Vishay_PowerPAK_1212-8_Single"
+		(property "Footprint" "Iasis:PDFN-8_3.3x3.3mm_P0.65mm"
 			(at 332.74 53.34 0)
 			(hide yes)
 			(show_name no)
@@ -11342,7 +11342,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Package_SO:Vishay_PowerPAK_1212-8_Single"
+		(property "Footprint" "Iasis:PDFN-8_3.3x3.3mm_P0.65mm"
 			(at 177.8 93.98 0)
 			(hide yes)
 			(show_name no)

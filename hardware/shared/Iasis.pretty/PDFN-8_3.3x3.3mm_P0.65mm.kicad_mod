@@ -1,0 +1,301 @@
+(footprint "PDFN-8_3.3x3.3mm_P0.65mm"
+	(version 20260206)
+	(generator "pcbnew")
+	(generator_version "10.0")
+	(layer "F.Cu")
+	(descr "3.3 x 3.3 mm power MOSFET, 0.65 mm pitch, drain pad 0.69 mm from the source pins. Siliup PDFN3X3-8L and Tritech DFN3x3-8L")
+	(tags "PDFN DFN3x3 power MOSFET")
+	(property "Reference" "REF**"
+		(at 0 -2.8 0)
+		(layer "F.SilkS")
+		(uuid "44702443-8e19-5ba7-b742-c1993e45115e")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Value" "PDFN-8_3.3x3.3mm_P0.65mm"
+		(at 0 2.8 0)
+		(layer "F.Fab")
+		(uuid "6a078b4d-3d8e-53aa-9575-c78f3aed7d4b")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Datasheet" ""
+		(at 0 0 0)
+		(unlocked yes)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "17f2433c-cbf2-5af4-a120-36315f1c25ff")
+		(effects
+			(font
+				(size 1.27 1.27)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Description" ""
+		(at 0 0 0)
+		(unlocked yes)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "7354a8c1-fdae-5c5a-961a-a6e8064bc52c")
+		(effects
+			(font
+				(size 1.27 1.27)
+				(thickness 0.15)
+			)
+		)
+	)
+	(attr smd)
+	(duplicate_pad_numbers_are_jumpers no)
+	(fp_line
+		(start -1.635 -1.685)
+		(end -1.635 -1.44)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "0896eeed-5ed9-5021-a257-a00c1187c36e")
+	)
+	(fp_line
+		(start -1.635 -1.685)
+		(end 1.635 -1.685)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "f678806d-196c-5559-9557-650ca661d128")
+	)
+	(fp_line
+		(start -1.635 1.685)
+		(end -1.635 1.44)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "d87630b0-81b4-5b2f-9f43-8bdcac96ee88")
+	)
+	(fp_line
+		(start -1.635 1.685)
+		(end 1.635 1.685)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "a08e74db-fcad-5f3a-a2dd-716ee3ec7f8b")
+	)
+	(fp_line
+		(start 1.635 -1.685)
+		(end 1.635 -1.44)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "9e1ab6fb-3180-5cfa-a7e2-fd9b4ba88d15")
+	)
+	(fp_line
+		(start 1.635 1.685)
+		(end 1.635 1.44)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "f4aa3cde-f3cb-59e8-9e5d-0af453cbf19b")
+	)
+	(fp_poly
+		(pts
+			(xy -2.355 -1.46) (xy -1.955 -1.86) (xy -1.955 -1.46)
+		)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(fill yes)
+		(layer "F.SilkS")
+		(uuid "e3068e29-c8e0-5887-808e-e2df65382ef0")
+	)
+	(fp_line
+		(start -2.15 -1.78)
+		(end 2.15 -1.78)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "3ce321d5-835b-563a-8fe1-9a06ec05e2c9")
+	)
+	(fp_line
+		(start -2.15 1.78)
+		(end -2.15 -1.78)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "68463533-4a1c-5fa8-b4d1-3afb654ce84a")
+	)
+	(fp_line
+		(start 2.15 -1.78)
+		(end 2.15 1.78)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "d3baed6c-36b0-5ecd-b5d9-4495de0281be")
+	)
+	(fp_line
+		(start 2.15 1.78)
+		(end -2.15 1.78)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "db70f85f-b72d-5a35-96ba-e7b0589407e4")
+	)
+	(fp_poly
+		(pts
+			(xy -1.525 -0.8) (xy -0.8 -1.525) (xy 1.525 -1.525) (xy 1.525 1.525) (xy -1.525 1.525)
+		)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(fill no)
+		(layer "F.Fab")
+		(uuid "0865badf-ad44-52c7-ae61-7769212bcf8e")
+	)
+	(fp_text user "${REFERENCE}"
+		(at 0 0 0)
+		(layer "F.Fab")
+		(uuid "20bc3513-435f-5919-9f81-4dcdc4ddde98")
+		(effects
+			(font
+				(size 0.7 0.7)
+				(thickness 0.105)
+			)
+		)
+	)
+	(pad "" smd rect
+		(at -0.125 -0.6)
+		(size 0.7 1)
+		(layers "F.Paste")
+		(uuid "15e4ac03-5b08-5b19-9afa-0fad1e242293")
+	)
+	(pad "" smd rect
+		(at -0.125 0.6)
+		(size 0.7 1)
+		(layers "F.Paste")
+		(uuid "f4f6b98d-92bd-5264-8fc4-8060748a266d")
+	)
+	(pad "" smd rect
+		(at 0.775 -0.6)
+		(size 0.7 1)
+		(layers "F.Paste")
+		(uuid "2d16353e-45a7-53cb-90b3-9a3812e7cde3")
+	)
+	(pad "" smd rect
+		(at 0.775 0.6)
+		(size 0.7 1)
+		(layers "F.Paste")
+		(uuid "aee77921-6f78-5bf7-aa2b-21786ff20559")
+	)
+	(pad "" smd rect
+		(at 1.6 -0.975)
+		(size 0.6 0.4)
+		(layers "F.Paste")
+		(uuid "77453010-f666-5e64-a5fe-2b89baf8ba65")
+	)
+	(pad "" smd rect
+		(at 1.6 -0.325)
+		(size 0.6 0.4)
+		(layers "F.Paste")
+		(uuid "eb567d59-4d5d-5c16-a579-22468a050d28")
+	)
+	(pad "" smd rect
+		(at 1.6 0.325)
+		(size 0.6 0.4)
+		(layers "F.Paste")
+		(uuid "bf94b68d-44a0-5333-937f-cf65a5c1c651")
+	)
+	(pad "" smd rect
+		(at 1.6 0.975)
+		(size 0.6 0.4)
+		(layers "F.Paste")
+		(uuid "d72357a5-e6bb-5f53-863b-9503753896ac")
+	)
+	(pad "1" smd rect
+		(at -1.5 -0.975)
+		(size 0.8 0.4)
+		(layers "F.Cu" "F.Mask" "F.Paste")
+		(uuid "30545cca-c622-5787-9908-c9d42b84e32a")
+	)
+	(pad "2" smd rect
+		(at -1.5 -0.325)
+		(size 0.8 0.4)
+		(layers "F.Cu" "F.Mask" "F.Paste")
+		(uuid "ff523852-9ef3-53f2-9d98-8e8f1c62ad78")
+	)
+	(pad "3" smd rect
+		(at -1.5 0.325)
+		(size 0.8 0.4)
+		(layers "F.Cu" "F.Mask" "F.Paste")
+		(uuid "7c8343e4-5f61-5a4b-a138-823164d21ce4")
+	)
+	(pad "4" smd rect
+		(at -1.5 0.975)
+		(size 0.8 0.4)
+		(layers "F.Cu" "F.Mask" "F.Paste")
+		(uuid "a34f690e-8c5b-5d07-981e-6ec8feeb5349")
+	)
+	(pad "5" smd custom
+		(at 0.325 0)
+		(size 1.85 2.5)
+		(layers "F.Cu" "F.Mask")
+		(zone_connect 2)
+		(thermal_bridge_angle 45)
+		(options
+			(clearance outline)
+			(anchor rect)
+		)
+		(primitives
+			(gr_poly
+				(pts
+					(xy 0.925 -1.25) (xy 0.925 -1.175) (xy 1.575 -1.175) (xy 1.575 -0.775) (xy 0.925 -0.775) (xy 0.925 -0.525)
+					(xy 1.575 -0.525) (xy 1.575 -0.125) (xy 0.925 -0.125) (xy 0.925 0.125) (xy 1.575 0.125) (xy 1.575 0.525)
+					(xy 0.925 0.525) (xy 0.925 0.775) (xy 1.575 0.775) (xy 1.575 1.175) (xy 0.925 1.175) (xy 0.925 1.25)
+					(xy 0.325 1.25) (xy 0.325 -1.25)
+				)
+				(width 0)
+				(fill yes)
+			)
+		)
+		(uuid "7c38bd1b-2a38-52a5-adce-b93990d78f13")
+	)
+	(embedded_fonts no)
+	(model "${KIPRJMOD}/../../shared/Iasis.3dshapes/Siliup_PDFN3x3-8L.step"
+		(offset
+			(xyz 0 0 0.02)
+		)
+		(scale
+			(xyz 1 1 1)
+		)
+		(rotate
+			(xyz 0 0 90)
+		)
+	)
+)

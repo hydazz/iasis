@@ -9334,7 +9334,7 @@
 				(justify right)
 			)
 		)
-		(property "Footprint" "Package_SO:Vishay_PowerPAK_1212-8_Single"
+		(property "Footprint" "Iasis:PDFN-8_3.3x3.3mm_P0.65mm"
 			(at 248.92 91.44 0)
 			(hide yes)
 			(show_name no)
@@ -16359,7 +16359,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Package_SO:Vishay_PowerPAK_1212-8_Single"
+		(property "Footprint" "Iasis:PDFN-8_3.3x3.3mm_P0.65mm"
 			(at 269.24 91.44 0)
 			(hide yes)
 			(show_name no)

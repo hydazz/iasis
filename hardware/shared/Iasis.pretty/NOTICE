@@ -35,6 +35,7 @@ Iasis footprints (Apache-2.0)
 
     Bourns_SRP5030CC.kicad_mod          Bourns SRP5030CC recommended land
     OPSCO_SK6812SIDE-A.kicad_mod        OPSCO SK6812SIDE-A-012 rev B/2 drawing and land pattern
+    PDFN-8_3.3x3.3mm_P0.65mm.kicad_mod  Siliup SP60N05GNJ v1.7 and Tritech TMGN4060DF package drawings
     PSTMAA666460.kicad_mod              PROD Technology PSTMAA666460-6R8MB specification A2.0, page 3
     SolderPads_1x03_P2.54mm.kicad_mod   Iasis wire and header solder pads
     TI_DRR0012G.kicad_mod               TI DRR0012G land pattern, LMR51450 datasheet
