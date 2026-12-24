@@ -78,7 +78,7 @@ On host power, use charged devices. The hub offers 5 V at 0 mA over PD to signal
 
 Entering recovery can trip the host power limit before installation starts. For **Restore** and **Revive**, Iasis counts mobile devices on host power that are selected, already restoring or in recovery or DFU. Macs don't count. If some ports stay on host power after you connect external power, the host limit still applies to those ports. Before starting another batch, wait for the first devices to finish and leave recovery.
 
-On a 1.5 A host, even a single Lightning iPad can lose port power as it restarts after a successful restore. Leave it connected for automatic retries. If you use **Advance Setup After Erase**, connect external power before starting the restore to avoid a disconnect during setup.
+On a 1.5 A host, even a single Lightning iPad can lose port power as it restarts after a successful restore. Leave it connected so the hub can restore port power. If you use **Advance Setup After Erase**, connect external power before starting the restore to avoid a disconnect during setup.
 
 USB-C-only batches have no count limit in preflight. We recommend external power for 5 USB-C iPads on a 1.5 A host.
 

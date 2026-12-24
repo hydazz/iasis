@@ -2077,10 +2077,12 @@ mod tests {
         let mut slot = PortSlot::default();
         slot.signalled(42, 29, now);
         assert_eq!(slot.held(), Some(42));
+        assert!(!slot.busy());
         assert!(slot.require_idle(port).is_ok());
         let mut operation = reported(restorekit::PostRestoreAction::Reboot, now);
         operation.signalled(43, 29, now);
         assert_eq!(operation.held(), Some(42));
+        assert!(operation.busy());
         assert!(operation.require_idle(port).is_err());
     }
 

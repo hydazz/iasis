@@ -38,7 +38,9 @@ The agent checks [host power limits per hub](../../hardware/boards/iasis/README.
 
 The CLI follows the jobs it starts until they finish. Press Control-C to stop following and leave the jobs running. `--detach` prints the job IDs and returns at once. Use `iasis jobs` to list active and recent jobs, including those started by an app or the hub button, and `iasis jobs follow 12 13` to follow them from another terminal.
 
-If the agent restarts, use the same job IDs to check the results. The agent marks the interrupted step as unconfirmed and skips any remaining steps. Check the device and the erase result before starting another restore.
+Iasis can retry the initial handoff through DFU or recovery. Once it asks the device to start installing, it can retry individual transfers within that session. If the connection can't be recovered, the operation fails. Check the device and the erase result before starting another restore.
+
+If the agent restarts, use the same job IDs to check the results. The agent marks the interrupted step as unconfirmed and skips any remaining steps.
 
 `iasis status` keeps the latest job result beside the device until it leaves the port or a new job starts. `iasis jobs` lists Restore and any automatic Advance Setup separately under one job ID. If setup fails after a successful restore, inspect the device's response with `iasis jobs show <id>` before retrying setup alone.
 

@@ -286,6 +286,15 @@ fn manifest_id(value: &plist::Value) -> Option<u32> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Failure {
+    /// The initial DFU or recovery handoff failed before StartRestore.
+    Handoff,
+    Transport,
+    Other,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RestoreState {
@@ -295,15 +304,14 @@ pub enum RestoreState {
     /// erase verification are separate outcomes.
     RestoreReported,
     Unconfirmed,
-    TransportLost,
-    Failed,
+    Failed(Failure),
 }
 
 impl RestoreState {
     pub fn is_terminal(self) -> bool {
         matches!(
             self,
-            Self::RestoreReported | Self::TransportLost | Self::Failed | Self::Unconfirmed
+            Self::RestoreReported | Self::Failed(_) | Self::Unconfirmed
         )
     }
 }
@@ -438,14 +446,13 @@ impl RestoreEngine {
                         let state = if running.status.lock().unwrap().pid.is_some() {
                             RestoreState::Unconfirmed
                         } else {
-                            RestoreState::Failed
+                            RestoreState::Failed(Failure::Other)
                         };
                         (state, format!("{error:#}"))
                     });
                 let (level, outcome) = match state {
                     RestoreState::RestoreReported => (Level::Info, "reported success"),
-                    // The operation's own failure is an error if it isn't retried.
-                    RestoreState::TransportLost => (Level::Warn, "failed and can be retried"),
+                    RestoreState::Failed(Failure::Handoff) => (Level::Warn, "handoff failed"),
                     RestoreState::Unconfirmed => (Level::Error, "has no confirmed result"),
                     _ => (Level::Error, "failed"),
                 };
@@ -591,19 +598,12 @@ fn run_worker(
         Some(Record::Failed {
             summary,
             tail,
-            retryable,
+            kind,
         }) => {
             if tail != summary {
                 log::warn!("{ecid:#X}: {tail}");
             }
-            (
-                if retryable {
-                    RestoreState::TransportLost
-                } else {
-                    RestoreState::Failed
-                },
-                summary,
-            )
+            (RestoreState::Failed(kind), summary)
         }
         ended => {
             // A worker can still fail after it reports success.
@@ -1199,14 +1199,17 @@ printf '%s\n' '{FINISHED}'
             temp.path(),
             &format!(
                 r#"
+if [ "$1" = handoff ]; then
+    echo '{{"record":"failed","summary":"USB disconnected","tail":"USB disconnected","kind":"handoff"}}'
+    exit 1
+fi
 printf '%s\n' '{{"record":"step","step":2,"name":"uploading filesystem","progress":0.5}}' '{{"record":"step","step":7,"name":"uploading image","progress":1.0}}'
 echo '{{"record":"device_operation","code":25,"name":"modifying persistent boot-args"}}'
 case "$1" in
     confirmed) echo '{{"record":"obliteration","status":"failed","evidence":"result=-1"}}'; echo '{FINISHED}' ;;
     diagnostic) echo '{FINISHED}' >&2 ;;
     exit) echo '{FINISHED}'; exit 1 ;;
-    failed) echo '{{"record":"obliteration","status":"confirmed","evidence":"result=0"}}'; echo '{{"record":"failed","summary":"Unable to discover device mode","tail":"restore failed","retryable":false}}'; exit 1 ;;
-    dropped) echo '{{"record":"failed","summary":"USB disconnected","tail":"USB disconnected","retryable":true}}'; exit 1 ;;
+    failed) echo '{{"record":"obliteration","status":"confirmed","evidence":"result=0"}}'; echo '{{"record":"failed","summary":"Unable to send filesystem","tail":"restore failed","kind":"transport"}}'; exit 1 ;;
     silent) exit 0 ;;
 esac
 "#
@@ -1217,14 +1220,14 @@ esac
             ("diagnostic", RestoreState::Unconfirmed, None),
             ("exit", RestoreState::Unconfirmed, None),
             (
-                "dropped",
-                RestoreState::TransportLost,
+                "handoff",
+                RestoreState::Failed(Failure::Handoff),
                 Some("USB disconnected"),
             ),
             (
                 "failed",
-                RestoreState::Failed,
-                Some("Unable to discover device mode"),
+                RestoreState::Failed(Failure::Transport),
+                Some("Unable to send filesystem"),
             ),
             ("silent", RestoreState::Unconfirmed, None),
         ] {
@@ -1248,7 +1251,9 @@ esac
                 },
                 "{arg}"
             );
-            assert_eq!(status.progress.name, "Uploading image", "{arg}");
+            if arg != "handoff" {
+                assert_eq!(status.progress.name, "Uploading image", "{arg}");
+            }
             if let Some(reason) = reason {
                 assert!(said.contains(reason), "{arg}: {said}");
             }
@@ -1277,7 +1282,7 @@ esac
                     )
                     .unwrap(),
             );
-            assert_eq!(status.state, RestoreState::Failed);
+            assert_eq!(status.state, RestoreState::Failed(Failure::Other));
             assert_eq!(status.pid, None);
         }
     }

@@ -30,7 +30,7 @@ A tick stays on the port until the device leaves or another job starts. **Detail
 
 **Activity** keeps recent jobs after devices disconnect or the agent restarts. Open it from the toolbar, menu bar or system tray. Choose **Restores** to see only erase and reinstall jobs.
 
-If the hub disconnects during a restore, reconnect the host cable and leave the devices in place. Iasis can retry while the job is active. If the agent stops, check **Activity** and the device before starting another restore. An interrupted job never restarts on its own.
+If the hub disconnects, reconnect the host cable and leave the devices in place. Iasis can retry entry into DFU or recovery and recover interrupted transfers within a restore. Once it asks the device to start installing, it won't start another installation automatically. If the job fails or the agent stops, check **Activity** and the device before trying again.
 
 If **Restore…** is unavailable after an interruption, use the buttons on the [iPhone](https://support.apple.com/en-us/118106) or [iPad](https://support.apple.com/en-us/108925) to enter recovery mode, then choose **Restore…** in Iasis.
 

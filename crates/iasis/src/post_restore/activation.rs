@@ -8,10 +8,7 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use reqwest::blocking::Client;
 
-use super::{
-    Handle, OnDevice, Plist, Session, Unconfirmed, c_int, check, lockdownd_set_value,
-    matches_string, ptr, sys,
-};
+use super::{Handle, OnDevice, Plist, Session, Unconfirmed, c_int, lockdown, ptr, sys};
 
 const ACTIVATION: &str = "https://albert.apple.com/deviceservices/deviceActivation";
 const HANDSHAKE: &str = "https://albert.apple.com/deviceservices/drmHandshake";
@@ -98,15 +95,15 @@ impl Drop for ActivationClient {
 
 impl Session<'_> {
     pub(super) fn activation_state(&self) -> Result<bool> {
-        let state = self.get(None, Some(c"ActivationState"))?;
-        if matches_string(state.0, c"Unactivated") {
-            return Ok(false);
+        let state = self
+            .0
+            .get_value(None, Some(c"ActivationState"))
+            .map_err(lockdown)?;
+        match state.as_string() {
+            Some("Unactivated") => Ok(false),
+            Some("Activated" | "FactoryActivated") => Ok(true),
+            _ => Err(Unconfirmed("The device hasn't confirmed whether it's activated.").into()),
         }
-        ensure!(
-            matches_string(state.0, c"Activated") || matches_string(state.0, c"FactoryActivated"),
-            Unconfirmed("The device hasn't confirmed whether it's activated.")
-        );
-        Ok(true)
     }
 
     // mobileactivationd closes its service connection after each command.
@@ -247,14 +244,9 @@ impl Session<'_> {
                 .context(Unconfirmed("The device has not confirmed activation."))?,
             Unconfirmed("The device has not confirmed activation.")
         );
-        check(unsafe {
-            lockdownd_set_value(
-                self.0.lockdown_ptr().cast(),
-                ptr::null(),
-                c"ActivationStateAcknowledged".as_ptr(),
-                sys::plist_new_bool(1),
-            )
-        })?;
+        self.0
+            .set_value(None, c"ActivationStateAcknowledged", &true.into())
+            .map_err(lockdown)?;
         Ok(())
     }
 }

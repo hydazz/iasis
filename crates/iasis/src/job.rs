@@ -28,7 +28,7 @@ use crate::{
     },
     images::{Lease, Store},
     logging::hub_port,
-    restore::{Operation, RestoreEngine, RestoreState, Timing, Worker},
+    restore::{Failure, Operation, RestoreEngine, RestoreState, Timing, Worker},
     text::words::capitalised,
     topology::{Attachment, Snapshot},
     watch::Watch,
@@ -39,8 +39,7 @@ const ABSENCE: Duration = Duration::from_secs(30);
 const DFU_ENTRY: Duration = Duration::from_secs(30);
 const RECOVERY_ENTRY: Duration = Duration::from_secs(120);
 const LOOK: Duration = Duration::from_secs(1);
-/// Retry transport failures that leave the target in a restorable mode.
-const RELAUNCHES: u32 = 3;
+const HANDOFF_RETRIES: u32 = 3;
 
 const BOOTED_UNREACHABLE: &str =
     "The host can't reach the running device. Unlock it or put it in recovery, then try again.";
@@ -308,7 +307,7 @@ impl PortSlot {
             row.operations.clear();
             row.status = iasis_api::PortStatus::Idle;
         }
-        if self.busy() || self.restart.is_some_and(|restart| restart.operation) {
+        if self.busy() {
             row.restore = false;
             row.advance_setup = None;
             row.reboot = false;
@@ -318,26 +317,26 @@ impl PortSlot {
         }
     }
 
+    fn busy_reason(&self) -> Option<&'static str> {
+        if self.command {
+            Some("is busy with a command")
+        } else if self.run.as_ref().is_some_and(|run| run.busy()) {
+            Some("has an active operation")
+        } else if self.restart.is_some_and(|restart| restart.operation) {
+            Some("has a restarting device")
+        } else {
+            None
+        }
+    }
+
     pub fn busy(&self) -> bool {
-        self.command || self.run.as_ref().is_some_and(|run| run.busy())
+        self.busy_reason().is_some()
     }
 
     pub fn require_idle(&self, port: Port) -> Result<()> {
-        ensure!(
-            !self.command,
-            "port {} is busy with a command",
-            port.number()
-        );
-        ensure!(
-            !self.busy(),
-            "port {} has an active operation",
-            port.number()
-        );
-        ensure!(
-            self.restart.is_none_or(|restart| !restart.operation),
-            "the device on port {} is restarting",
-            port.number()
-        );
+        if let Some(reason) = self.busy_reason() {
+            bail!("port {} {reason}", port.number());
+        }
         Ok(())
     }
 }
@@ -572,6 +571,9 @@ impl Job {
         drop(awake);
         let job = self.follow(worker, &tracker, &image);
         drop(taken);
+        if let Some(erase) = &job.erase {
+            self.run.erase(erase);
+        }
         if job.state != RestoreState::RestoreReported {
             self.run.stop(
                 if job.pid.is_none() {
@@ -828,33 +830,32 @@ impl Job {
         );
     }
 
-    /// Report progress against the current attachment. Retry transport failures at most
-    /// [`RELAUNCHES`] times.
+    /// Follow a live worker across disconnects. Only a failed handoff can start another.
     fn follow(
         &mut self,
         mut worker: Worker,
         tracker: &TargetTracker,
         image: &TargetImage,
     ) -> crate::restore::RestoreStatus {
-        let mut relaunches = 0;
+        let mut retries = 0;
         let mut disconnects = self.hub.disconnects();
         let mut previous_failure: Option<crate::restore::RestoreStatus> = None;
         let mut seen = self.host.changes.count();
         loop {
             let mut job = worker.status();
-            if job.state.is_terminal()
+            if job.state != RestoreState::Starting
                 && let Some(mut failure) = previous_failure.take()
+                && job.pid.is_none()
             {
-                if job.pid.is_none() {
-                    log::warn!("{}: retry did not start: {}", self.hub_port(), job.message);
-                    retry_failed(&mut failure.message, &job.message);
-                    return failure;
-                }
-                job.erase = retry_erase(failure.erase, job.erase);
+                log::warn!("{}: retry did not start: {}", self.hub_port(), job.message);
+                retry_failed(&mut failure.message, &job.message);
+                return failure;
             }
-            let erase_failed = matches!(job.erase, Some(EraseVerdict::Failed { .. }));
-            if let Some(erase) = &job.erase
-                && (job.state.is_terminal() || !matches!(erase, EraseVerdict::Unconfirmed))
+            // Save live evidence before the worker exits. Only the final attempt
+            // can report that no checkpoint arrived.
+            if !job.state.is_terminal()
+                && let Some(erase) = &job.erase
+                && !matches!(erase, EraseVerdict::Unconfirmed)
             {
                 self.run.erase(erase);
             }
@@ -882,19 +883,19 @@ impl Job {
                 });
             // A retry belongs to the same job. Publishing Failed here would flash red
             // and release the port before the next attempt.
-            if job.state == RestoreState::TransportLost && !erase_failed {
+            if retry_handoff(job.state, job.erase.as_ref()) {
                 // A cached USB observation can outlive the physical attachment.
                 let attached = link
                     .as_ref()
                     .and_then(|link| link.hub().status().ok())
                     .is_none_or(|status| status.ports[self.port.index()].occupied());
-                let retry = restart(observed.as_ref(), attached, relaunches)
+                let retry = restart(observed.as_ref(), attached, retries)
                     .map_err(anyhow::Error::msg)
                     .and_then(|()| {
-                        relaunches += 1;
+                        retries += 1;
                         log::warn!(
-                            "{}: waiting for {:#X} in DFU or recovery to retry the {} ({relaunches} of {RELAUNCHES})",
-                            self.hub_port(), tracker.ecid, job.operation
+                            "{}: waiting for {:#X} in DFU or recovery to retry the handoff ({retries} of {HANDOFF_RETRIES})",
+                            self.hub_port(), tracker.ecid
                         );
                         self.run.preparing();
                         self.preparing(tracker.ecid, None);
@@ -906,7 +907,7 @@ impl Job {
                 if now != disconnects {
                     retry_failed(
                         &mut job.message,
-                        &hub_disconnected(job.operation, image.ipsw.os),
+                        &interrupted(job.operation, image.ipsw.os, true),
                     );
                 }
                 match retry {
@@ -923,6 +924,12 @@ impl Job {
                         }
                     }
                 }
+            } else if job.state == RestoreState::Failed(Failure::Transport) {
+                job.message = interrupted(
+                    job.operation,
+                    image.ipsw.os,
+                    self.hub.disconnects() != disconnects,
+                );
             }
             // Never follow a selected device to another port.
             let moved = matches!(
@@ -968,16 +975,9 @@ fn retry_failed(original: &mut String, reason: &str) {
     }
 }
 
-/// A retry needn't repeat a confirmed erase. A missing checkpoint says nothing about
-/// the next attempt and a reported failure always wins.
-fn retry_erase(
-    previous: Option<EraseVerdict>,
-    current: Option<EraseVerdict>,
-) -> Option<EraseVerdict> {
-    match (&previous, &current) {
-        (Some(EraseVerdict::Confirmed { .. }), None | Some(EraseVerdict::Unconfirmed)) => previous,
-        _ => current,
-    }
+fn retry_handoff(state: RestoreState, erase: Option<&EraseVerdict>) -> bool {
+    state == RestoreState::Failed(Failure::Handoff)
+        && matches!(erase, None | Some(EraseVerdict::Unconfirmed))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1134,7 +1134,7 @@ impl ModeEntry {
             return Ok(Next::Wait);
         }
         if self.purpose == Purpose::Retry && assessment.usb_mode == Some(AppleMode::Booted) {
-            bail!("The device booted before the installation retry");
+            bail!("The device booted instead of returning to DFU or recovery.");
         }
         // Wait for this port to acknowledge preparation before signalling DFU again.
         if self.purpose == Purpose::Retry
@@ -1286,10 +1286,16 @@ fn enter(
     }
 }
 
-fn hub_disconnected(operation: Operation, os: &str) -> String {
-    let mut message = format!(
-        "The hub disconnected from this computer. Check the host cable, then {operation} the device again."
-    );
+fn interrupted(operation: Operation, os: &str, hub_disconnected: bool) -> String {
+    let mut message = if hub_disconnected {
+        format!(
+            "The hub disconnected from this computer. Check the host cable, then {operation} the device again."
+        )
+    } else {
+        format!(
+            "The USB connection was interrupted during the {operation}. Check power and the USB cable before trying again."
+        )
+    };
     // A Lightning device left in the restore OS can't take a recovery request over USB.
     if operation == Operation::Restore && matches!(os, "iOS" | "iPadOS") {
         message.push_str(" If Restore is unavailable, put the device in recovery mode first.");
@@ -1353,13 +1359,13 @@ fn moved(port: Port) -> String {
 }
 
 /// USB can disappear during a mode change. An empty connector ends the job.
-fn restart(observed: Option<&Observation>, attached: bool, relaunches: u32) -> Result<(), String> {
+fn restart(observed: Option<&Observation>, attached: bool, retries: u32) -> Result<(), String> {
     if !attached {
         return Err("The device disconnected. Check its cable and try again.".into());
     }
-    if relaunches >= RELAUNCHES {
+    if retries >= HANDOFF_RETRIES {
         return Err(format!(
-            "The device lost its connection after {relaunches} retries. Check its cable and try again."
+            "The device lost its connection after {retries} retries. Check its cable and try again."
         ));
     }
     Err(match observed {
@@ -1434,18 +1440,28 @@ mod tests {
     }
 
     #[test]
-    fn a_retry_keeps_evidence_but_not_the_absence_of_evidence() {
-        let confirmed = Some(EraseVerdict::Confirmed {
-            evidence: "erased".into(),
-        });
-        let failed = Some(EraseVerdict::Failed {
-            evidence: "couldn't erase".into(),
-        });
-        let unknown = Some(EraseVerdict::Unconfirmed);
-        assert_eq!(retry_erase(unknown.clone(), None), None);
-        assert_eq!(retry_erase(unknown.clone(), confirmed.clone()), confirmed);
-        assert_eq!(retry_erase(confirmed.clone(), unknown), confirmed);
-        assert_eq!(retry_erase(confirmed, failed.clone()), failed);
+    fn only_an_interrupted_handoff_without_an_erase_result_can_start_another_worker() {
+        for erase in [None, Some(&EraseVerdict::Unconfirmed)] {
+            assert!(retry_handoff(RestoreState::Failed(Failure::Handoff), erase));
+            assert!(!retry_handoff(
+                RestoreState::Failed(Failure::Transport),
+                erase
+            ));
+            assert!(!retry_handoff(RestoreState::Unconfirmed, erase));
+        }
+        for erase in [
+            EraseVerdict::Confirmed {
+                evidence: "erased".into(),
+            },
+            EraseVerdict::Failed {
+                evidence: "couldn't erase".into(),
+            },
+        ] {
+            assert!(!retry_handoff(
+                RestoreState::Failed(Failure::Handoff),
+                Some(&erase)
+            ));
+        }
     }
 
     #[test]
@@ -1965,17 +1981,17 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_restore_starts_again_after_each_drop_until_its_limit() {
+    fn a_handoff_retry_requires_the_same_target_and_has_a_limit() {
         let recovery = Observation::Present {
             mode: AppleMode::Recovery,
         };
-        for relaunches in 0..RELAUNCHES {
+        for retries in 0..HANDOFF_RETRIES {
             for observed in [None, Some(&Observation::Missing), Some(&recovery)] {
-                assert_eq!(restart(observed, true, relaunches), Ok(()));
-                assert!(restart(observed, false, relaunches).is_err());
+                assert_eq!(restart(observed, true, retries), Ok(()));
+                assert!(restart(observed, false, retries).is_err());
             }
         }
-        assert!(restart(Some(&recovery), true, RELAUNCHES).is_err());
+        assert!(restart(Some(&recovery), true, HANDOFF_RETRIES).is_err());
         for gone in [
             Observation::Moved { port: Port::ALL[1] },
             Observation::Replaced { ecid: 43 },

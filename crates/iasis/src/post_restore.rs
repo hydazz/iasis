@@ -14,6 +14,7 @@ use anyhow::{Context, Result, ensure};
 use iasis_api::{
     PairingPrompt, SetupAction, SetupLanguage, SetupOptions, StepKind, StepState, SystemVersion,
 };
+use plist::Value;
 use restorekit_sys as sys;
 
 #[derive(Debug, thiserror::Error)]
@@ -48,8 +49,8 @@ pub(crate) fn error_state(error: &anyhow::Error) -> StepState {
 
 const INTERNATIONAL: &CStr = c"com.apple.international";
 /// Setup Assistant's record of the values it accepted over USB.
-const LANGUAGE: &CStr = c"LockdownSetLanguage";
-const LOCALE: &CStr = c"LockdownSetLocale";
+const LANGUAGE: &str = "LockdownSetLanguage";
+const LOCALE: &str = "LockdownSetLocale";
 
 pub(crate) fn validate(setup: &SetupOptions) -> Result<()> {
     let region = &setup.region;
@@ -70,23 +71,8 @@ type Handle = *mut c_void;
 
 // These functions live in the libimobiledevice and libplist that RestoreKit links.
 unsafe extern "C" {
-    fn lockdownd_start_service(
-        client: sys::lockdownd_client_t,
-        name: *const c_char,
-        service: *mut Handle,
-    ) -> c_int;
-    fn lockdownd_service_descriptor_free(service: Handle) -> c_int;
     fn plist_to_xml(node: sys::plist_t, data: *mut *mut c_char, length: *mut u32) -> c_int;
-    fn lockdownd_set_value(
-        client: sys::lockdownd_client_t,
-        domain: *const c_char,
-        key: *const c_char,
-        value: sys::plist_t,
-    ) -> c_int;
     fn plist_new_string(value: *const c_char) -> sys::plist_t;
-    fn plist_get_bool_val(node: sys::plist_t, value: *mut u8);
-    fn plist_array_get_size(array: sys::plist_t) -> u32;
-    fn plist_array_get_item(array: sys::plist_t, index: u32) -> sys::plist_t;
 }
 
 pub(crate) struct Session<'a>(&'a restorekit::recovery::PairedSession<'a>);
@@ -99,23 +85,16 @@ impl Drop for Plist {
     }
 }
 
-fn check(code: c_int) -> Result<()> {
-    let interaction = match code {
-        sys::LOCKDOWN_E_PASSWORD_PROTECTED => Some("Unlock the device to continue setup."),
-        sys::LOCKDOWN_E_USER_DENIED_PAIRING | sys::LOCKDOWN_E_PAIRING_DIALOG_RESPONSE_PENDING => {
-            Some("Pair the device with this host to continue setup.")
+fn lockdown(error: restorekit::Error) -> anyhow::Error {
+    use restorekit::Error;
+    let reason = match error {
+        Error::DeviceLocked => "Unlock the device to continue setup.",
+        Error::TrustDenied | Error::TrustPending => {
+            "Pair the device with this host to continue setup."
         }
-        _ => None,
+        other => return other.into(),
     };
-    if let Some(reason) = interaction {
-        return Err(anyhow::anyhow!("lockdown error {code}").context(OnDevice(reason)));
-    }
-    ensure!(
-        code == sys::LOCKDOWN_E_SUCCESS,
-        "{} (lockdown error {code})",
-        unsafe { CStr::from_ptr(sys::lockdownd_strerror(code)) }.display()
-    );
-    Ok(())
+    anyhow::Error::new(error).context(OnDevice(reason))
 }
 
 impl Session<'_> {
@@ -124,16 +103,18 @@ impl Session<'_> {
         name: &CStr,
         connect: unsafe extern "C" fn(sys::idevice_t, Handle, *mut Handle) -> c_int,
     ) -> Result<Handle> {
-        let mut descriptor = ptr::null_mut();
-        check(unsafe {
-            lockdownd_start_service(self.0.lockdown_ptr().cast(), name.as_ptr(), &mut descriptor)
-        })
-        .inspect_err(|error| log::warn!("Opening {}: {error:#}", name.display()))?;
+        let descriptor = self
+            .0
+            .start_service(name)
+            .map_err(lockdown)
+            .inspect_err(|error| log::warn!("Opening {}: {error:#}", name.display()))?;
         let mut client = ptr::null_mut();
         let code = unsafe {
-            let code = connect(self.0.idevice_ptr().cast(), descriptor, &mut client);
-            lockdownd_service_descriptor_free(descriptor);
-            code
+            connect(
+                self.0.idevice_ptr().cast(),
+                descriptor.as_ptr(),
+                &mut client,
+            )
         };
         ensure!(
             code == 0,
@@ -143,50 +124,19 @@ impl Session<'_> {
         Ok(client)
     }
 
-    fn get(&self, domain: Option<&CStr>, key: Option<&CStr>) -> Result<Plist> {
-        let mut node = Plist(ptr::null_mut());
-        check(unsafe {
-            sys::lockdownd_get_value(
-                self.0.lockdown_ptr().cast(),
-                domain.map_or(ptr::null(), CStr::as_ptr),
-                key.map_or(ptr::null(), CStr::as_ptr),
-                &mut node.0,
-            )
-        })?;
-        ensure!(
-            !node.0.is_null(),
-            "the device did not return {}",
-            key.or(domain).unwrap_or(c"lockdown values").display()
-        );
-        Ok(node)
+    fn buddy(&self) -> Result<Buddy> {
+        self.0
+            .get_value(Some(c"com.apple.PurpleBuddy"), None)
+            .map_err(lockdown)?
+            .into_dictionary()
+            .map(Buddy)
+            .context("the device did not report its setup preferences")
     }
 
-    fn buddy(&self) -> Result<Plist> {
-        let state = self.get(Some(c"com.apple.PurpleBuddy"), None)?;
-        ensure!(
-            unsafe { sys::plist_get_node_type(state.0) } == sys::PLIST_DICT,
-            "the device did not report its setup preferences"
-        );
-        Ok(state)
-    }
-
-    fn international(&self, key: &CStr) -> Result<Plist> {
-        self.get(Some(INTERNATIONAL), Some(key))
-    }
-
-    fn set(&self, key: &CStr, value: &CStr) -> Result<()> {
-        let node = unsafe { plist_new_string(value.as_ptr()) };
-        ensure!(!node.is_null(), "could not allocate a plist string");
-        // lockdownd_set_value takes ownership through its request dictionary.
-        check(unsafe {
-            lockdownd_set_value(
-                self.0.lockdown_ptr().cast(),
-                INTERNATIONAL.as_ptr(),
-                key.as_ptr(),
-                node,
-            )
-        })
-        .inspect_err(|error| log::warn!("Setting {}: {error:#}", key.display()))
+    fn international(&self, key: &CStr) -> Result<Value> {
+        self.0
+            .get_value(Some(INTERNATIONAL), Some(key))
+            .map_err(lockdown)
     }
 }
 
@@ -222,66 +172,36 @@ impl Plist {
         }
         Ok(dict)
     }
-
-    fn setup_finished(&self) -> bool {
-        self.flag(c"SetupDone") || self.flag(c"SetupFinishedAllSteps")
-    }
-
-    fn prepared_launch(&self) -> bool {
-        unsafe {
-            !sys::plist_dict_get_item(self.0, c"lastPrepareLaunchSentinel".as_ptr()).is_null()
-        }
-    }
-
-    fn string(&self) -> Option<String> {
-        let string = unsafe { sys::plist_get_string_ptr(self.0, ptr::null_mut()) };
-        if string.is_null() {
-            return None;
-        }
-        let value = unsafe { CStr::from_ptr(string) }.to_str().ok()?;
-        (!value.is_empty()).then(|| value.to_owned())
-    }
-
-    fn needs(&self, acceptance_flag: &CStr) -> bool {
-        !self.setup_finished() && !self.flag(acceptance_flag)
-    }
-
-    fn flag(&self, key: &CStr) -> bool {
-        let mut value = 0;
-        unsafe {
-            let field = sys::plist_dict_get_item(self.0, key.as_ptr());
-            if !field.is_null() {
-                plist_get_bool_val(field, &mut value);
-            }
-        }
-        value != 0
-    }
-
-    fn contains(&self, value: &CStr) -> bool {
-        // The array owns its items and their string storage.
-        unsafe {
-            (0..plist_array_get_size(self.0))
-                .any(|i| matches_string(plist_array_get_item(self.0, i), value))
-        }
-    }
 }
 
-fn matches_string(node: sys::plist_t, value: &CStr) -> bool {
-    unsafe {
-        let string = sys::plist_get_string_ptr(node, ptr::null_mut());
-        !string.is_null() && CStr::from_ptr(string) == value
+#[derive(Default)]
+struct Buddy(plist::Dictionary);
+
+impl Buddy {
+    fn setup_finished(&self) -> bool {
+        self.flag("SetupDone") || self.flag("SetupFinishedAllSteps")
+    }
+
+    fn needs(&self, flag: &str) -> bool {
+        !self.setup_finished() && !self.flag(flag)
+    }
+
+    fn flag(&self, key: &str) -> bool {
+        self.0.get(key).and_then(Value::as_boolean) == Some(true)
     }
 }
 
 impl Session<'_> {
-    fn supported_language(&self, language: &str) -> Result<CString> {
+    fn supported_language(&self, language: &str) -> Result<String> {
         let languages = self.international(c"SupportedLanguages")?;
+        let languages = languages
+            .as_array()
+            .context("missing supported languages")?;
         // The host may use a regional tag where iOS offers only the parent language.
         let mut tag = language;
         loop {
-            let value = CString::new(tag)?;
-            if languages.contains(&value) {
-                return Ok(value);
+            if languages.iter().any(|v| v.as_string() == Some(tag)) {
+                return Ok(tag.to_owned());
             }
             tag = tag
                 .rsplit_once('-')
@@ -290,19 +210,21 @@ impl Session<'_> {
         }
     }
 
-    fn supported_locale(&self, locale: &str) -> Result<CString> {
-        let value = CString::new(locale)?;
+    fn supported_locale(&self, locale: &str) -> Result<String> {
         ensure!(
-            self.international(c"SupportedLocales")?.contains(&value),
+            self.international(c"SupportedLocales")?
+                .as_array()
+                .is_some_and(|list| list.iter().any(|v| v.as_string() == Some(locale))),
             "the device does not support regional format {locale}"
         );
-        Ok(value)
+        Ok(locale.to_owned())
     }
 
     fn effective_language(&self) -> Result<SetupLanguage> {
         let read = |key: &CStr| -> Result<String> {
             self.international(key)?
-                .string()
+                .into_string()
+                .filter(|s| !s.is_empty())
                 .with_context(|| format!("missing {}", key.display()))
         };
         Ok(SetupLanguage {
@@ -311,7 +233,7 @@ impl Session<'_> {
         })
     }
 
-    fn set_region(&self, settings: &SetupLanguage, buddy: &Plist) -> Result<SetupLanguage> {
+    fn set_region(&self, settings: &SetupLanguage, buddy: &Buddy) -> Result<SetupLanguage> {
         let unconfirmed = || Unconfirmed("The device has not confirmed its language and region.");
         // Validate all outstanding choices before changing either one.
         let language = buddy
@@ -329,7 +251,10 @@ impl Session<'_> {
             if let Some(value) = value
                 && self.buddy().with_context(unconfirmed)?.needs(flag)
             {
-                self.set(key, &value)?;
+                self.0
+                    .set_value(Some(INTERNATIONAL), key, &Value::String(value))
+                    .map_err(lockdown)
+                    .inspect_err(|error| log::warn!("Setting {}: {error:#}", key.display()))?;
             }
         }
         // Setup Assistant records acceptance after lockdown acknowledges the write.
@@ -389,12 +314,12 @@ impl SetupRead {
 
     fn observe(
         &mut self,
-        buddy: Option<&Plist>,
+        buddy: Option<&Buddy>,
         activated: Option<bool>,
         enrollment_left: impl FnOnce() -> Option<bool>,
     ) {
         self.check = false;
-        if buddy.is_some_and(Plist::setup_finished) {
+        if buddy.is_some_and(Buddy::setup_finished) {
             for step in StepKind::SETUP {
                 self.finished(step);
             }
@@ -420,7 +345,13 @@ pub(crate) fn read(
     let existing = || {
         restorekit::recovery::with_existing_session(udid, |paired| {
             let session = Session(paired);
-            let text = |key: &CStr| session.get(None, Some(key)).ok()?.string();
+            let text = |key: &CStr| {
+                paired
+                    .get_value(None, Some(key))
+                    .ok()?
+                    .into_string()
+                    .filter(|s| !s.is_empty())
+            };
             let system = text(c"ProductType")
                 .and_then(|kind| crate::images::system(&kind))
                 .zip(text(c"ProductVersion"))
@@ -478,7 +409,7 @@ pub(crate) fn supports(product_type: &str) -> bool {
 fn wait_for_startup(session: &Session, connected: impl Fn() -> Result<bool>) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(300);
     loop {
-        let ready = session.buddy()?.prepared_launch();
+        let ready = session.buddy()?.0.contains_key("lastPrepareLaunchSentinel");
         ensure!(connected()?, "The selected device or port changed.");
         if ready {
             return Ok(());
@@ -719,27 +650,21 @@ mod tests {
 
     #[test]
     fn setup_keeps_each_field_once_accepted_and_both_when_finished() {
-        let buddy = Plist(unsafe { sys::plist_new_dict() });
-        let language = LANGUAGE;
-        let locale = LOCALE;
-        let set = |key: &CStr, value: bool| unsafe {
-            sys::plist_dict_set_item(buddy.0, key.as_ptr(), sys::plist_new_bool(value.into()));
-        };
+        let mut buddy = Buddy::default();
         for (accepted_language, accepted_locale) in
             [(false, false), (true, false), (false, true), (true, true)]
         {
-            set(language, accepted_language);
-            set(locale, accepted_locale);
-            assert_eq!(buddy.needs(language), !accepted_language);
-            assert_eq!(buddy.needs(locale), !accepted_locale);
+            buddy.0.insert(LANGUAGE.into(), accepted_language.into());
+            buddy.0.insert(LOCALE.into(), accepted_locale.into());
+            assert_eq!(buddy.needs(LANGUAGE), !accepted_language);
+            assert_eq!(buddy.needs(LOCALE), !accepted_locale);
         }
-        set(language, false);
-        set(locale, false);
-        for finished in [c"SetupDone", c"SetupFinishedAllSteps"] {
-            set(finished, true);
-            assert!(!buddy.needs(language));
-            assert!(!buddy.needs(locale));
-            set(finished, false);
+        buddy.0.clear();
+        for finished in ["SetupDone", "SetupFinishedAllSteps"] {
+            buddy.0.insert(finished.into(), true.into());
+            assert!(!buddy.needs(LANGUAGE));
+            assert!(!buddy.needs(LOCALE));
+            buddy.0.clear();
         }
     }
 
@@ -793,14 +718,8 @@ mod tests {
         assert_eq!(read.action(false), None);
         assert!(read.needs_read(true));
 
-        let buddy = Plist(unsafe { sys::plist_new_dict() });
-        unsafe {
-            sys::plist_dict_set_item(
-                buddy.0,
-                c"SetupFinishedAllSteps".as_ptr(),
-                sys::plist_new_bool(1),
-            );
-        }
+        let mut buddy = Buddy::default();
+        buddy.0.insert("SetupFinishedAllSteps".into(), true.into());
         read.observe(Some(&buddy), None, || unreachable!());
         assert_eq!(read.action(true), Some(SetupAction::Complete));
     }
@@ -808,10 +727,7 @@ mod tests {
     #[test]
     fn setup_requires_the_next_answer_and_retries_unknowns() {
         use SetupAction::{Advance, Complete};
-        let buddy = Plist(unsafe { sys::plist_new_dict() });
-        let set = |key: &CStr| unsafe {
-            sys::plist_dict_set_item(buddy.0, key.as_ptr(), sys::plist_new_bool(1));
-        };
+        let mut buddy = Buddy::default();
         let mut read = SetupRead {
             system: Some(SystemVersion {
                 os: "iPadOS".into(),
@@ -826,8 +742,8 @@ mod tests {
         assert_eq!(read.action(true), None);
         read.observe(Some(&buddy), None, || unreachable!());
         assert_eq!(read.action(true), Some(Advance));
-        set(LANGUAGE);
-        set(LOCALE);
+        buddy.0.insert(LANGUAGE.into(), true.into());
+        buddy.0.insert(LOCALE.into(), true.into());
         read.observe(Some(&buddy), Some(false), || unreachable!());
         assert_eq!(read.action(true), Some(Advance));
         read.observe(Some(&buddy), Some(true), || None);
@@ -840,7 +756,7 @@ mod tests {
         read.observe(Some(&buddy), Some(true), || Some(false));
         assert_eq!(read.action(true), Some(Complete));
         assert!(!read.needs_read(true));
-        set(c"SetupDone");
+        buddy.0.insert("SetupDone".into(), true.into());
         read.observe(Some(&buddy), Some(false), || unreachable!());
         assert_eq!(read.action(true), Some(Complete));
     }
