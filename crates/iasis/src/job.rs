@@ -313,7 +313,7 @@ impl PortSlot {
             row.reboot = false;
             row.dfu = false;
             row.switchable = false;
-            row.reconnect = false;
+            row.power_cycle = false;
         }
     }
 

@@ -229,6 +229,13 @@ impl Hub {
         self.setting(protocol::Setting::Name(name))
     }
 
+    pub fn set_power_policy(&self, change: protocol::PolicyChange) -> Result<(), Error> {
+        if !change.policy.valid() {
+            return Err(Error::InvalidSetting("Power must be between 5 and 80 W"));
+        }
+        self.write(protocol::SET_POWER_POLICY, &change)
+    }
+
     pub fn brightness(&self, percent: u8) -> Result<(), Error> {
         if !(protocol::BRIGHTNESS_MIN..=protocol::BRIGHTNESS_MAX).contains(&percent) {
             return Err(Error::InvalidSetting(

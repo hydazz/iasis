@@ -16,7 +16,7 @@ use iasis_firmware::{
     host_session::{power_requirements, shutting_down},
     power,
     rail::{Change, HostRail, Load, OutOfRange},
-    request::{self, ChargeSetting, Tracker},
+    request::{self, Tracker},
     settle::{Settle, Settling},
     vbus::Recorder,
 };
@@ -28,8 +28,8 @@ use iasis_pd::{
 };
 use iasis_protocol::{
     CommandError, CommandResult, DebugActions, FaultContract, FaultSample, HostReport, Link,
-    LogLevel, Milli, Orientation, PORT_COUNT, PortAction, PortCommand, PortError, PortFaults,
-    PortReport, PortState, PortStatus, Supply,
+    LogLevel, Milli, Orientation, PORT_COUNT, PolicyChange, PortAction, PortCommand, PortError,
+    PortFaults, PortReport, PortState, PortStatus, PowerPolicy, Supply,
 };
 use usbpd::{
     protocol_layer::message::data::{
@@ -73,6 +73,9 @@ const RECOVER: Duration = Duration::from_millis(700);
 const SINK_SETTLE: Duration = Duration::from_millis(500);
 /// The TPS55288 output discharges before it restarts.
 const STAGE_REST: Duration = Duration::from_millis(250);
+/// A sink can miss the first few offers while its PD controller starts.
+/// Keep its initial share until it has had a chance to answer.
+const PD_SILENT: Duration = Duration::from_secs(1);
 /// Wait for sustained headroom before raising an offer.
 const OFFER_SETTLE: Duration = Duration::from_secs(1);
 /// Allow a sink to follow its first contract with another Request.
@@ -95,19 +98,19 @@ impl Grant {
     /// A qualified power input can also fund ports on the host fallback branch.
     fn input_supply(self) -> Supply {
         if self.input_mv != 0 {
-            Supply::Brick
+            Supply::External
         } else {
             self.supply
         }
     }
 
     fn admitted(self) -> bool {
-        matches!(self.share, Share::Brick { .. } | Share::Presence)
+        matches!(self.share, Share::External { .. } | Share::Presence)
     }
 
     fn budget_mw(self) -> u32 {
         match self.share {
-            Share::Brick { mw, .. } => mw,
+            Share::External { mw, .. } => mw,
             _ => 0,
         }
     }
@@ -115,7 +118,7 @@ impl Grant {
     /// What a sink can draw without PD if the port starts or its current rises now.
     fn start(self) -> Contract {
         match self.share {
-            Share::Brick { start, .. } => start,
+            Share::External { start, .. } => start,
             _ => Contract::USB_DEFAULT,
         }
     }
@@ -158,7 +161,7 @@ enum End {
     Debouncing,
     NotRd,
     Disabled,
-    Reconnect,
+    Cycled,
     NoSupply,
     SupplyChanged,
     Unfunded,
@@ -190,7 +193,7 @@ impl fmt::Display for End {
             Self::Debouncing => "CC read open before VBUS was on",
             Self::NotRd => "CC wasn't Rd after the debounce",
             Self::Disabled => "port turned off",
-            Self::Reconnect => "reconnecting power",
+            Self::Cycled => "cycling power",
             Self::NoSupply => "no target supply",
             Self::SupplyChanged => "supply changed",
             Self::Unfunded => "supply can't cover the port",
@@ -234,7 +237,7 @@ fn sooner(next: &mut Option<Instant>, at: Instant) {
 
 /// Hold the grant through discharge and startup until VBUS is valid again.
 #[derive(Clone, Copy, Default, PartialEq)]
-enum Reconnect {
+enum PowerCycle {
     #[default]
     Idle,
     Opening,
@@ -257,8 +260,8 @@ struct Shared {
     demand: Cell<PortDemand>,
     action: Cell<Option<(PortCommand, Instant)>>,
     rearm: Cell<bool>,
-    charge: Cell<ChargeSetting>,
-    reconnect: Cell<Reconnect>,
+    power_policy: Cell<PowerPolicy>,
+    power_cycle: Cell<PowerCycle>,
     withdrawn: Cell<bool>,
     precharge_failed: Cell<bool>,
     report: Cell<Option<PortReport>>,
@@ -287,11 +290,11 @@ impl Shared {
         }
     }
 
-    /// A new charging grant can wait on the existing 5 V attachment only while the host
+    /// A new power grant can wait on the existing 5 V attachment only while the host
     /// switch is still closed. The allowance guard can open it independently.
     fn can_keep_host_attachment(&self, grant: Grant) -> bool {
         let port = self.status.get();
-        matches!(grant.share, Share::Brick { .. })
+        matches!(grant.share, Share::External { .. })
             && port.supply == Supply::HostPresence
             && matches!(port.state, PortState::Ready | PortState::Contract)
             && board::host_switches()[self.index]
@@ -314,10 +317,10 @@ impl Shared {
 
     fn load(&self) -> PortDemand {
         let demand = self.demand.get();
-        if let Reconnect::Starting { mw, .. } = self.reconnect.get()
+        if let PowerCycle::Starting { mw, .. } = self.power_cycle.get()
             && mw > 0
         {
-            return power::reconnecting(demand, mw);
+            return power::cycling(demand, mw);
         }
         demand
     }
@@ -331,9 +334,9 @@ impl Shared {
             .get()
             .filter(|entry| entry.generation == status.generation);
         PortStatus {
-            charging: self.charge.get().charging,
-            allocated_mw: demand
-                .allocated_mw(matches!(grant.share, Share::Brick { .. }))
+            power_policy: self.power_policy.get(),
+            reserved_mw: demand
+                .reserved_mw(matches!(grant.share, Share::External { .. }))
                 .max(demand.priority_mw.min(grant.budget_mw())),
             vbus_mv: self.vbus.get().mv,
             vbus_ok: {
@@ -518,14 +521,14 @@ impl Ports {
         self.ports.each_ref().map(|port| {
             let status = port.status.get();
             let mut demand = port.load();
-            match port.charge.get().charging {
-                iasis_protocol::Charging::Automatic => {}
-                iasis_protocol::Charging::Priority(watts) => {
+            match port.power_policy.get() {
+                PowerPolicy::Automatic => {}
+                PowerPolicy::Priority(watts) => {
                     demand.priority_mw = demand
                         .priority_mw
                         .max(iasis_pd::offer_budget_mw(input_mv, watts))
                 }
-                iasis_protocol::Charging::Limit(watts) => {
+                PowerPolicy::Limit(watts) => {
                     let limit = iasis_pd::offer_budget_mw(input_mv, watts);
                     demand.limit_mw = Some(demand.limit_mw.unwrap_or(limit).min(limit));
                 }
@@ -558,7 +561,7 @@ impl Ports {
             let grant = Grant {
                 supply: match share {
                     Share::Presence => Supply::HostPresence,
-                    Share::Brick { .. } => Supply::Brick,
+                    Share::External { .. } => Supply::External,
                     _ => supply,
                 },
                 share,
@@ -641,17 +644,14 @@ impl Ports {
             } else if !present {
                 port.report.set(None);
             }
-            if let Reconnect::Starting { deadline, .. } = port.reconnect.get()
+            if let PowerCycle::Starting { deadline, .. } = port.power_cycle.get()
                 && now >= deadline
             {
-                port.reconnect.set(Reconnect::Idle);
+                port.power_cycle.set(PowerCycle::Idle);
                 port.update(|status| {
                     status.command_result = CommandResult::Failed(CommandError::NotReady)
                 });
             }
-            let mut charge = port.charge.get();
-            charge.update(&port.status.get(), now);
-            port.charge.set(charge);
             let mut tracker = port.tracker.get();
             tracker.update(&port.snapshot(), now);
             if tracker.request() != port.tracker.get().request() {
@@ -665,6 +665,24 @@ impl Ports {
         self.ports
             .iter()
             .any(|port| port.status.get().command_result == CommandResult::Pending)
+    }
+
+    pub fn set_power_policy(&self, PolicyChange { mask, policy }: PolicyChange) -> bool {
+        if mask == 0 || mask >> PORT_COUNT != 0 || !policy.valid() {
+            return false;
+        }
+        for port in self
+            .ports
+            .iter()
+            .filter(|port| mask & (1 << port.index) != 0)
+        {
+            if port.power_policy.replace(policy) != policy {
+                // A limit can change the advertised profiles without changing the grant.
+                port.reoffer.signal(());
+                log!(Info, port port.index, "power policy: {policy}");
+            }
+        }
+        true
     }
 
     pub fn command(&self, command: PortCommand) -> Option<PortStatus> {
@@ -681,10 +699,8 @@ impl Ports {
             command.action
         );
 
-        if matches!(
-            command.action,
-            PortAction::Disable | PortAction::Reconnect | PortAction::Charge(_)
-        ) && let Err(error) = request::check_power(&port.snapshot(), now_ms(), command)
+        if matches!(command.action, PortAction::Disable | PortAction::PowerCycle)
+            && let Err(error) = request::check_power(&port.snapshot(), now_ms(), command)
         {
             status.command_result = CommandResult::Failed(error);
             port.status.set(status);
@@ -704,7 +720,6 @@ impl Ports {
                 CommandResult::Complete
             }
             PortAction::Disable => {
-                port.charge.set(ChargeSetting::default());
                 status.enabled = false;
                 if matches!(status.state, PortState::Disabled | PortState::Fault) {
                     CommandResult::Complete
@@ -712,17 +727,9 @@ impl Ports {
                     CommandResult::Pending
                 }
             }
-            PortAction::Reconnect => {
-                port.reconnect.set(Reconnect::Opening);
+            PortAction::PowerCycle => {
+                port.power_cycle.set(PowerCycle::Opening);
                 CommandResult::Pending
-            }
-            PortAction::Charge(charging) => {
-                port.charge.set(ChargeSetting::new(
-                    charging,
-                    status.orientation.is_some(),
-                    now_ms(),
-                ));
-                CommandResult::Complete
             }
             _ => match request::check_device_action(&status, command) {
                 Err(error) => CommandResult::Failed(error),
@@ -760,7 +767,6 @@ impl Ports {
             pending: Cell::new(None),
             offered: Cell::new(false),
             sent_mw: Cell::new(None),
-            unanswered: Cell::new(false),
             contract_hold: Cell::default(),
             leave_debug_dfu: Cell::new(false),
             send_action: Signal::new(),
@@ -805,14 +811,14 @@ async fn log_capture(recorder: &RefCell<Recorder>, index: usize) {
     recorder.borrow_mut().release();
 }
 
-pub async fn shutdown(io: &mut Io, brick: bool) {
+pub async fn shutdown(io: &mut Io, external: bool) {
     for index in 0..PORT_COUNT {
-        io.controls.charge(index, false);
+        io.controls.external(index, false);
     }
     for index in 0..PORT_COUNT {
         if let Ok(bus) = io.port(index).await {
             let _ = phy::release(bus).await;
-            if brick {
+            if external {
                 let _ = stage::off(bus).await;
             }
         }
@@ -859,7 +865,6 @@ struct Port<'a> {
     offered: Cell<bool>,
     /// The previous offer stays reserved until the sink acknowledges its replacement.
     sent_mw: Cell<Option<u32>>,
-    unanswered: Cell<bool>,
     contract_hold: Cell<ContractHold>,
     leave_debug_dfu: Cell<bool>,
     send_action: Signal<NoopRawMutex, PortCommand>,
@@ -960,8 +965,8 @@ impl Port<'_> {
         let supplied = self.supply.get() != Supply::Off;
         if !self.status().enabled {
             Some(End::Disabled)
-        } else if self.shared.reconnect.get() == Reconnect::Opening {
-            Some(End::Reconnect)
+        } else if self.shared.power_cycle.get() == PowerCycle::Opening {
+            Some(End::Cycled)
         } else if grant.supply == Supply::Off {
             Some(End::NoSupply)
         } else if supplied
@@ -987,7 +992,7 @@ impl Port<'_> {
         };
         // On host power the eFuse limits current and blocks reverse current. Judge VBUS
         // at the connector even while the isolated converter is starting.
-        let power = pins.power && self.supply.get() == Supply::Brick && self.stage_on.get();
+        let power = pins.power && self.supply.get() == Supply::External && self.stage_on.get();
         if pins.cc || power {
             return Err(PortError::PortProtection {
                 pins: PortFaults { cc: pins.cc, power },
@@ -1002,7 +1007,7 @@ impl Port<'_> {
         let grant = self.shared.grant.get();
         match self.supply.get() {
             Supply::HostPresence => Funding::Host,
-            _ => Funding::Brick {
+            _ => Funding::External {
                 budget_mw: grant.budget_mw().max(self.demand().held_mw()),
                 input_mv: grant.input_mv,
             },
@@ -1020,13 +1025,16 @@ impl Port<'_> {
     fn current_offers(&self) -> Offers {
         let grant = self.shared.grant.get();
         match self.supply.get() {
-            Supply::Brick => {
-                let available = iasis_pd::fixed_offers(
+            Supply::External => {
+                let mut available = iasis_pd::fixed_offers(
                     grant.budget_mw(),
                     grant.input_mv,
                     grant.unconstrained,
                     self.cable.get(),
                 );
+                if let PowerPolicy::Limit(watts) = self.shared.power_policy.get() {
+                    available = available.limited_to(watts);
+                }
                 let protected = self
                     .contract
                     .get()
@@ -1051,8 +1059,11 @@ impl Port<'_> {
 
     fn publish(&self) {
         let mut hold = self.contract_hold.get();
+        // A sink that stops acknowledging offers can't claim more than its contract, because
+        // every Request is checked against the grant. Its old offer mustn't hold back a peer.
+        let unanswered = self.contract.get().is_some() && !self.offered.get();
         hold.update(
-            power_requirements(&self.status()).protect_contract,
+            unanswered || power_requirements(&self.status()).protect_contract,
             self.sent_mw.get().unwrap_or(0),
             self.offering_mw(),
             self.shared.grant.get().budget_mw(),
@@ -1067,7 +1078,7 @@ impl Port<'_> {
             && status.orientation.is_some()
             && !matches!(status.state, PortState::Fault | PortState::Discharging);
         // Keep budgeting for a withdrawn port until its switch opens.
-        let on_brick = self.booked.get() && self.supply.get() == Supply::Brick;
+        let external = self.booked.get() && self.supply.get() == Supply::External;
         // Reserve increases immediately. A reduction can fund a future start only
         // once Accept is acknowledged and the transition has begun.
         let pending = match self.pending.get() {
@@ -1083,17 +1094,17 @@ impl Port<'_> {
             cable: self.cable.get(),
             priority_mw: 0,
             limit_mw: None,
-            active: on_brick.then(|| self.enforced.get()),
-            pending: pending.filter(|_| on_brick),
-            advertised_mw: if on_brick {
+            active: external.then(|| self.enforced.get()),
+            pending: pending.filter(|_| external),
+            advertised_mw: if external {
                 self.sent_mw.get().unwrap_or(0)
             } else {
                 0
             },
-            offering_mw: if on_brick { self.offering_mw() } else { 0 },
-            demand: if on_brick && self.contract.get().is_some() {
+            offering_mw: if external { self.offering_mw() } else { 0 },
+            demand: if external && self.contract.get().is_some() {
                 self.sink.get().state()
-            } else if self.unanswered.get() {
+            } else if status.state == PortState::Ready && self.quiet.get().elapsed() >= PD_SILENT {
                 DemandState::Silent
             } else {
                 DemandState::Unknown
@@ -1117,14 +1128,14 @@ impl Port<'_> {
         let start = self.enforced.get();
         if self.stopping().is_some()
             || !grant.admitted()
-            || (grant.supply == Supply::Brick
+            || (grant.supply == Supply::External
                 && !start.permitted(grant.budget_mw(), grant.input_mv))
         {
             return false;
         }
         self.powered.set(true);
         io.controls.target(self.index, grant.supply);
-        if grant.supply == Supply::Brick {
+        if grant.supply == Supply::External {
             self.update(|status| status.type_c_ma = start.limit_ma);
             let current = Milli(start.limit_ma.into());
             log!(Info, port self.index, "allowing {current}A at 5V without a contract");
@@ -1132,26 +1143,40 @@ impl Port<'_> {
         true
     }
 
-    /// The grant covers a higher Type-C current, and nothing else is changing the limit.
-    fn can_rise(&self) -> bool {
-        self.supply.get() == Supply::Brick
+    /// The Type-C current to advertise next, unless a contract is in charge of the limit.
+    fn next_type_c(&self) -> Option<Contract> {
+        let grant = self.shared.grant.get();
+        let advertised = self
+            .lowering
+            .get()
+            .map_or(self.enforced.get(), |(_, target)| target);
+        (self.supply.get() == Supply::External
+            && grant.admitted()
             && self.contract.get().is_none()
             && self.pending.get().is_none()
             && !self.status().pd_transition
-            && self.shared.grant.get().start().limit_ma > self.enforced.get().limit_ma
+            && grant.start().limit_ma != advertised.limit_ma)
+            .then(|| grant.start())
     }
 
-    /// Raise the converter limit before advertising the higher current on CC.
-    async fn rise(&self) -> Result<(), PortError> {
+    /// Follow the grant without interrupting VBUS. The converter limit rises before Rp and
+    /// falls after it, since a sink has tSinkAdj (60 ms) to follow a lower current.
+    async fn update_type_c(&self) -> Result<(), PortError> {
         let mut io = self.io.lock().await;
         let bus = io.port(self.index).await?;
         // A Request or Hard Reset can arrive before the bus is free.
-        if !self.can_rise() {
+        let Some(target) = self.next_type_c() else {
             return Ok(());
+        };
+        let milliamps = target.limit_ma;
+        if self.powered.get() && milliamps < self.enforced.get().limit_ma {
+            self.lowering
+                .set(Some((Instant::now() + SINK_SETTLE, target)));
+        } else {
+            self.lowering.set(None);
+            self.book();
+            stage::set_limit(bus, milliamps).await?;
         }
-        self.book();
-        let milliamps = self.enforced.get().limit_ma;
-        stage::set_limit(bus, milliamps).await?;
         drop(io);
         self.phy.set_current(milliamps).await?;
         if self.powered.get() {
@@ -1386,7 +1411,7 @@ impl Port<'_> {
             }
             let supply = grant.supply;
             if self.supply.get() == Supply::Off {
-                if supply == Supply::Brick {
+                if supply == Supply::External {
                     self.rail.borrow_mut().forget(self.index);
                 }
                 self.hold(supply, None);
@@ -1394,13 +1419,13 @@ impl Port<'_> {
                 self.update(|status| status.supply = supply);
             }
             let start_ma = self.enforced.get().limit_ma;
-            if supply == Supply::Brick {
+            if supply == Supply::External {
                 self.prepare_stage(&mut io, &mut stage, start_ma).await?;
             }
             drop(io);
             // Some sinks read Rp as soon as VBUS starts.
             self.phy.set_current(start_ma).await?;
-            let stage_due = stage.due().filter(|_| supply == Supply::Brick);
+            let stage_due = stage.due().filter(|_| supply == Supply::External);
             if let Some(due) = stage_due {
                 sooner(&mut next, due);
             }
@@ -1408,8 +1433,8 @@ impl Port<'_> {
                 sooner(&mut next, debounced);
             } else if quiet && stage_due.is_none() {
                 // A peer can free more current while the converter is starting.
-                if self.can_rise() {
-                    self.rise().await?;
+                if self.next_type_c().is_some() {
+                    self.update_type_c().await?;
                 }
                 break;
             }
@@ -1471,7 +1496,7 @@ impl Port<'_> {
         if let Some(found) = found {
             log!(Info, port self.index, "cable marker {found}");
         }
-        if self.supply.get() == Supply::Brick && self.cable.get() == Cable::FiveAmp {
+        if self.supply.get() == Supply::External && self.cable.get() == Cable::FiveAmp {
             // Size the first offer for the cable rather than raising it once a contract settles.
             let before = self.shared.grant.get();
             self.publish();
@@ -1492,8 +1517,8 @@ impl Port<'_> {
         self.reset_debug_discovery();
         self.update(|status| {
             status.state = PortState::Ready;
-            if matches!(self.shared.reconnect.get(), Reconnect::Starting { .. }) {
-                self.shared.reconnect.set(Reconnect::Idle);
+            if matches!(self.shared.power_cycle.get(), PowerCycle::Starting { .. }) {
+                self.shared.power_cycle.set(PowerCycle::Idle);
                 status.command_result = CommandResult::Complete;
             }
             status.error = None;
@@ -1514,7 +1539,6 @@ impl Port<'_> {
             offered: &self.offered,
             offers: &self.offers,
             sent_mw: &self.sent_mw,
-            unanswered: &self.unanswered,
             repeating: false,
         };
         let mut source = Source::<_, Clock, _>::new(driver, policy, false);
@@ -1539,7 +1563,7 @@ impl Port<'_> {
         Err(self.fault.take().unwrap_or(PortError::PdTimeout))
     }
 
-    /// Switch at the existing 5 V before publishing any offers funded by the brick.
+    /// Switch at the existing 5 V before publishing any offers funded by the supply.
     async fn promote(
         &self,
         stage: &mut StageStart,
@@ -1606,10 +1630,10 @@ impl Port<'_> {
             if !can_switch() {
                 return Ok(());
             }
-            io.controls.charge(self.index, true);
-            self.hold(Supply::Brick, self.contract.get());
+            io.controls.external(self.index, true);
+            self.hold(Supply::External, self.contract.get());
             self.update(|status| {
-                status.supply = Supply::Brick;
+                status.supply = Supply::External;
                 if self.contract.get().is_none() {
                     status.type_c_ma = start_ma;
                 }
@@ -1673,8 +1697,8 @@ impl Port<'_> {
                 self.apply_limit(target).await?;
                 self.lowering.set(None);
             }
-            if self.can_rise() {
-                self.rise().await?;
+            if self.next_type_c().is_some() {
+                self.update_type_c().await?;
             }
             let pd_silent_at = self.debug_silence_deadline();
             self.update(|status| {
@@ -1689,7 +1713,7 @@ impl Port<'_> {
                 && let Err(error) = self.promote(&mut stage, &mut next).await
             {
                 self.shared.precharge_failed.set(true);
-                log!(Warning, port self.index, "keeping host power after charging stage failed: {error}");
+                log!(Warning, port self.index, "keeping host power after converter failed: {error}");
                 if let Err(error) = self.stop_stage(&mut *self.io.lock().await).await {
                     log!(Error, port self.index, "isolated stage shutdown failed: {error}");
                 }
@@ -1893,7 +1917,7 @@ impl Port<'_> {
         // Discard the old offers and any silence along with the contract.
         self.offered.set(false);
         self.sent_mw.set(None);
-        self.unanswered.set(false);
+        self.quiet.set(Instant::now());
         self.offers.set(Offers::default());
         self.lowering.set(None);
         self.sink.set(SinkDemand::default());
@@ -1941,13 +1965,13 @@ impl Port<'_> {
             let mut io = self.io.lock().await;
             io.high_voltage(self.index, false).await?;
             io.discharge(self.index, false).await?;
-            if supply == Supply::Brick {
+            if supply == Supply::External {
                 self.stage_on.set(true);
                 stage::five_volts(io.port(self.index).await?, start_ma).await?;
             }
         }
         self.phy.pd_reset().await?;
-        if supply == Supply::Brick {
+        if supply == Supply::External {
             Timer::after_millis(20).await;
             let mut io = self.io.lock().await;
             stage::check_status(io.port(self.index).await?).await?;
@@ -1978,8 +2002,8 @@ impl Port<'_> {
         {
             log!(Info, port self.index, "VBUS not captured, less than 5s after the last");
         }
-        // A requested reconnect still has to report a protection or discharge fault.
-        let wanted = self.shared.reconnect.get() == Reconnect::Idle
+        // A requested cycle still has to report a protection or discharge fault.
+        let wanted = self.shared.power_cycle.get() == PowerCycle::Idle
             && (self.stopping().is_some()
                 || (self.powered.get() && !self.shared.grant.get().admitted()));
         let before = self.shared.snapshot();
@@ -1994,7 +2018,7 @@ impl Port<'_> {
         };
         let keep_rp = detached
             && !wanted
-            && self.shared.reconnect.get() == Reconnect::Idle
+            && self.shared.power_cycle.get() == PowerCycle::Idle
             && !shutting_down(&before)
             && self.pins().is_ok();
         let snapshot = |contract: Contract| FaultContract {
@@ -2010,14 +2034,14 @@ impl Port<'_> {
             contract: self.contract.get().map(snapshot),
             target: self.pending.get().map(|(target, _)| snapshot(target)),
         };
-        let brick = self.supply.get() == Supply::Brick;
+        let external = self.supply.get() == Supply::External;
         let mut error = outcome.err();
         if let Some(PortError::PortProtection {
             pins,
             converter_status,
         }) = &mut error
             && pins.power
-            && brick
+            && external
             && self.stage_on.get()
         {
             // FB/INT is shared with the host eFuse and STATUS clears on read.
@@ -2048,7 +2072,6 @@ impl Port<'_> {
         self.pending.set(None);
         self.offered.set(false);
         self.sent_mw.set(None);
-        self.unanswered.set(false);
         self.contract_hold.set(ContractHold::default());
         self.offers.set(Offers::default());
         self.cable.set(Cable::Standard);
@@ -2073,7 +2096,7 @@ impl Port<'_> {
             status.contract_mv = 0;
             status.contract_ma = 0;
             if status.enabled
-                && self.shared.reconnect.get() == Reconnect::Idle
+                && self.shared.power_cycle.get() == PowerCycle::Idle
                 && status.command_result == CommandResult::Pending
             {
                 let result = match transmitting {
@@ -2097,7 +2120,7 @@ impl Port<'_> {
         self.update(|status| {
             status.supply = Supply::Off;
             status.operation = None;
-            if error.is_some() && self.shared.reconnect.take() != Reconnect::Idle {
+            if error.is_some() && self.shared.power_cycle.take() != PowerCycle::Idle {
                 status.command_result = CommandResult::Failed(CommandError::Hardware);
             }
             if let Some(error) = error {
@@ -2120,20 +2143,20 @@ impl Port<'_> {
         let mut io = self.io.lock().await;
         io.controls.target(self.index, Supply::Off);
         let powered = self.powered.replace(false);
-        if self.shared.reconnect.get() == Reconnect::Opening {
+        if self.shared.power_cycle.get() == PowerCycle::Opening {
             let mw = self
                 .shared
                 .snapshot()
-                .allocated_mw
+                .reserved_mw
                 .min(self.shared.grant.get().budget_mw());
-            self.shared.reconnect.set(Reconnect::Starting {
+            self.shared.power_cycle.set(PowerCycle::Starting {
                 mw,
                 deadline: now_ms() + request::VACANT_MS,
             });
         }
         self.booked.set(false);
         self.publish();
-        // The shared enable holds every converter in reset off brick power.
+        // The shared enable holds every converter in reset without external power.
         if io.controls.shift & crate::outputs::PORT_STAGES_OFF != 0 {
             self.stage_on.set(false);
         }
@@ -2315,12 +2338,11 @@ impl DevicePolicyManager for Policy<'_, '_> {
     }
 
     async fn evaluate_request(&mut self, request: &PowerSource) -> CapabilityResponse {
-        self.port.unanswered.set(false);
+        self.port.quiet.set(Instant::now());
         self.port.publish();
         let PowerSource::FixedVariableSupply(request) = request else {
             return CapabilityResponse::Reject;
         };
-        self.port.quiet.set(Instant::now());
         self.accepted = self.port.accept(*request);
         if self.accepted {
             CapabilityResponse::Accept

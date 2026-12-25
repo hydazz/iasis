@@ -60,9 +60,9 @@ struct DeviceActionButtons: View {
                         browser?.model.perform(turnOn)
                     }
                 }
-                if let reconnect = devices.reconnectPower {
-                    Button("Reconnect Power", systemImage: "arrow.trianglehead.clockwise") {
-                        browser?.model.perform([reconnect])
+                if let powerCycle = devices.powerCycle {
+                    Button("Cycle Power", systemImage: "arrow.trianglehead.clockwise") {
+                        browser?.model.perform([powerCycle])
                     }
                 }
                 if !turnOff.isEmpty {

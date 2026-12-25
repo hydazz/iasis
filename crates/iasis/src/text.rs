@@ -154,7 +154,7 @@ pub fn hub(cx: Context, hub: &HubView, diagnostics: Option<&Diagnostics>) -> Sec
     details.add("IasisOS", hub.firmware.clone());
     if !hub.ports.is_empty() {
         details.add("Power", words::supply(hub));
-        details.add_some("Allocated", hub.pool.map(words::allocation));
+        details.add_some("Reserved", hub.pool.map(words::reserved));
         details.add_some("Upstream", hub.upstream_mbps.map(words::rate));
         details.add("Session", if hub.host { "This computer" } else { "None" });
         details.add("Button restores", words::switch(hub.restores));
@@ -193,14 +193,14 @@ fn hub_evidence(details: &mut Details, diagnostics: &Diagnostics) {
         ),
     );
     details.add("Started by update", words::yes(status.retained_update));
-    details.add("Charging budget", words::watts(status.charging_budget_mw));
+    details.add("Budget", words::watts(status.power_budget_mw));
     details.add("Reserved", words::watts(status.reserved_mw()));
     details.reading("Input voltage", measured(status.bus_mv));
     details.add(
         "Input requested",
-        words::volts(status.brick_requested_mv.into()),
+        words::volts(status.input_requested_mv.into()),
     );
-    details.add("Input fault", words::yes(status.brick_input_fault));
+    details.add("Input fault", words::yes(status.input_fault));
     details.add(
         "Host Rp",
         match status.host_allowance_ma {
@@ -272,8 +272,7 @@ pub fn port(
         details.add("Power", words::power(power));
         details.add("Agreement", words::agreement(power.agreement));
     }
-    details.add_some("Priority", port.priority_w.map(|w| format!("{w}W")));
-    details.add_some("Limit", port.limit_w.map(|w| format!("{w}W")));
+    details.add("Policy", port.power_policy.to_string());
     let summary = status(cx, port);
     if !matches!(port.status, PortStatus::Finished { .. })
         && port.intervention().is_none()
@@ -358,7 +357,7 @@ fn port_evidence(
     details.add(
         "Source",
         match state.supply {
-            protocol::Supply::Brick => "External",
+            protocol::Supply::External => "External",
             protocol::Supply::HostPresence => "Host",
             protocol::Supply::Off => "Off",
         },
@@ -371,7 +370,7 @@ fn port_evidence(
         details.add("Type-C current", words::amps(state.type_c_ma.into()));
     }
     details.reading("VBUS", measured(state.vbus_mv));
-    details.add("Reserved", words::watts(state.allocated_mw));
+    details.add("Reserved", words::watts(state.reserved_mw));
     details.add(
         "Hub link",
         match state.link {

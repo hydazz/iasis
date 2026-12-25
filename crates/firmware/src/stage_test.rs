@@ -90,7 +90,7 @@ fn a_falling_transition_keeps_the_old_limit_through_the_slew() {
         stage::settled(&mut bus, 3000).await.unwrap();
         assert_eq!(bus.registers[2], 0x80 | 65);
 
-        // A charging sink at 20 V / 3 A asked to move to 15 V / 2.23 A.
+        // A sink at 20 V / 3 A asked to move to 15 V / 2.23 A.
         stage::set_contract(&mut bus, 15_000, 2230).await.unwrap();
         assert_eq!(bus.registers[2], 0x80 | 65);
         stage::settled(&mut bus, 3000).await.unwrap();

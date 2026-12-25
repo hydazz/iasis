@@ -42,9 +42,17 @@ After a confirmed erase, the hub stops charging the Mac as it shuts down. Leave 
 
 A slashed bolt means the port is off. Select it and choose **Turn On Port** in **Details**. To switch one or more ports, use **Actions** or right-click the selection. You can switch empty ports too. Select a single faulted port to **Retry Power**. A port you turn off stays off until you turn it on or restart the hub.
 
-**Reconnect Power** briefly removes power from one connected device and starts the connection again. This can interrupt USB or wake a Mac. Wait for active jobs to finish.
+**Cycle Power** briefly removes power from one connected device and starts the connection again. This can interrupt USB or wake a Mac. Wait for active jobs to finish.
 
-The hub shows how much of its charging budget goes to active agreements, including estimated conversion losses. Choose the wattage to see the voltage, current and power available to each device. Iasis doesn't measure consumption. The [CLI](../crates/iasis/README.md#port-power) can temporarily prioritise or limit an offer.
+The hub shows how much of its power budget is reserved, including outstanding offers and estimated conversion losses. Choose the wattage to see the voltage, current and power available to each device. Iasis doesn't measure consumption.
+
+Each port follows a policy, which you can change with the [CLI](../crates/iasis/README.md#port-power):
+
+- **Automatic** shares power according to demand.
+- **Limit** caps the power on offer.
+- **Priority** favours the port up to a target when devices compete. Spare power can take it above the target.
+
+The hub funds starts and active restores first.
 
 ## Images
 

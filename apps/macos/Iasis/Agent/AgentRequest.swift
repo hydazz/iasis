@@ -15,7 +15,8 @@ nonisolated enum AgentRequest: Encodable, Equatable {
     case reboot(hubs: [RestoreSelection])
     case advanceSetup(hubs: [RestoreSelection])
     case power(hub: String, port: Int, on: Bool)
-    case reconnect(hubs: [RestoreSelection])
+    case setPowerPolicy(hub: String, ports: [Int], policy: PowerPolicy)
+    case powerCycle(hubs: [RestoreSelection])
     case debugUsb(hub: String, port: Int, on: Bool)
     case rename(hub: String, name: String)
     case brightness(hub: String, percent: Int)
@@ -51,7 +52,7 @@ nonisolated enum AgentRequest: Encodable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case op, operation, hub, hubs, devices, port, name, on, percent, bytes, model, build, enabled, image, latest, pkcs12, password, setup
+        case op, operation, hub, hubs, devices, port, ports, policy, name, on, percent, bytes, model, build, enabled, image, latest, pkcs12, password, setup
         case shutdownMacs = "shutdown_macs", advanceSetup = "advance_setup"
     }
 
@@ -94,8 +95,13 @@ nonisolated enum AgentRequest: Encodable, Equatable {
             try fields.encode(hub, forKey: .hub)
             try fields.encode(port, forKey: .port)
             try fields.encode(on, forKey: .on)
-        case let .reconnect(hubs):
-            try fields.encode("reconnect", forKey: .op)
+        case let .setPowerPolicy(hub, ports, policy):
+            try fields.encode("set_power_policy", forKey: .op)
+            try fields.encode(hub, forKey: .hub)
+            try fields.encode(ports, forKey: .ports)
+            try fields.encode(policy, forKey: .policy)
+        case let .powerCycle(hubs):
+            try fields.encode("power_cycle", forKey: .op)
             try fields.encode(hubs, forKey: .hubs)
         case let .debugUsb(hub, port, on):
             try fields.encode("debug_usb", forKey: .op)

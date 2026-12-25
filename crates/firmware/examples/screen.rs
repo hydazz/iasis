@@ -13,7 +13,7 @@ use embedded_graphics::{
     prelude::*,
 };
 use iasis_firmware::{button::Button, display};
-use iasis_pd::power::charging_budget_mw;
+use iasis_pd::power::power_budget_mw;
 use iasis_protocol::{DebugActions, HostSession, Link, Port, PortState, Status, Supply};
 
 const WIDTH: u32 = 128;
@@ -57,11 +57,11 @@ fn main() -> io::Result<()> {
 }
 
 fn status() -> Status {
-    let budget = charging_budget_mw(CHARGER_MV, CHARGER_50MA, false);
+    let budget = power_budget_mw(CHARGER_MV, CHARGER_50MA, false);
     let mut status = Status {
-        supply: Supply::Brick,
+        supply: Supply::External,
         bus_mv: Some(20_040),
-        charging_budget_mw: budget,
+        power_budget_mw: budget,
         host: Some(HostSession {
             id: 1,
             restore_ready: true,
@@ -75,7 +75,7 @@ fn status() -> Status {
         port.enabled = true;
         port.generation = 1;
         port.state = PortState::Contract;
-        port.supply = Supply::Brick;
+        port.supply = Supply::External;
         port.debug_actions = DebugActions::Listed(READY);
         port.contract_mv = millivolts;
         port.contract_ma = milliamps;

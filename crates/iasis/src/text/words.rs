@@ -146,16 +146,16 @@ pub fn agreement(agreement: PowerAgreement) -> &'static str {
     }
 }
 
-/// The charging budget that active agreements use, in whole watts, such as `46/86W`.
-pub fn allocation(pool: Pool) -> String {
+/// The power budget reserved for ports, in whole watts, such as `46/86W`.
+pub fn reserved(pool: Pool) -> String {
     let watts = |mw: u32| (mw + 500) / 1000;
-    format!("{}/{}W", watts(pool.allocated_mw), watts(pool.budget_mw))
+    format!("{}/{}W", watts(pool.reserved_mw), watts(pool.budget_mw))
 }
 
 /// Where the hub's port power comes from.
 pub fn supply(hub: &HubView) -> &'static str {
     match hub.supply {
-        Supply::Brick => "External",
+        Supply::External => "External",
         Supply::Host => "Host",
         Supply::Off => "None",
     }

@@ -18,10 +18,12 @@ use std::{
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine;
 use iasis_api::{
-    Diagnostics, HubView, JobRecord, Operation, Planned, Reply, Request, RestoreOptions,
-    RestorePlan, Selection, SetupOptions, State, Submission, Target,
+    Diagnostics, HubView, JobRecord, Operation, Planned, PowerPolicy, Reply, Request,
+    RestoreOptions, RestorePlan, Selection, SetupOptions, State, Submission, Target,
 };
-use iasis_protocol::{ButtonEvent, CommandResult, PORT_COUNT, Port, PortAction, RestoreSelection};
+use iasis_protocol::{
+    ButtonEvent, CommandResult, PORT_COUNT, PolicyChange, Port, PortAction, RestoreSelection,
+};
 use nusb::DeviceInfo;
 use secrecy::SecretString;
 use zeroize::{Zeroize, Zeroizing};
@@ -433,7 +435,7 @@ fn send_signal(
     action: PortAction,
 ) -> Result<()> {
     let result = link.command_for_generation(command.port, target.generation, action)?;
-    if action == PortAction::Reconnect {
+    if action == PortAction::PowerCycle {
         ensure!(result == CommandResult::Complete, "Power did not return");
         return Ok(());
     }
@@ -727,7 +729,7 @@ fn check_targets(status: &iasis_protocol::Status, selected: &[Target]) -> Result
     Ok(())
 }
 
-fn reconnect_targets(
+fn check_power_cycle(
     status: &iasis_protocol::Status,
     snapshot: &crate::topology::Snapshot,
     selected: &[Target],
@@ -752,7 +754,7 @@ fn reconnect_targets(
                 && state.can_switch(status.uptime_ms)
                 && ready & (1 << port.index()) != 0
                 && snapshot.can_switch(port),
-            "Cannot reconnect power on port {}",
+            "Cannot cycle power on port {}",
             port.number()
         );
     }
@@ -902,7 +904,7 @@ impl Agent {
                         if updating_hubs.contains(&view.serial) {
                             for port in &mut view.ports {
                                 port.switchable = false;
-                                port.reconnect = false;
+                                port.power_cycle = false;
                             }
                         }
                         view.notice = notice.or(view.notice);
@@ -1004,6 +1006,18 @@ impl Agent {
         Ok(())
     }
 
+    fn set_power_policy(&self, serial: &str, ports: &[Port], policy: PowerPolicy) -> Result<()> {
+        let mask = ports.iter().fold(0, |mask, port| mask | 1 << port.index());
+        ensure!(mask != 0, "No ports selected");
+        let (_, link) = self.hub(serial)?;
+        link.hub().set_power_policy(PolicyChange { mask, policy })?;
+        link.wait_for_setting(|status| {
+            ports
+                .iter()
+                .all(|port| status.ports[port.index()].power_policy == policy)
+        })
+    }
+
     fn debug_usb(&self, serial: &str, port: Port, on: bool) -> Result<()> {
         let (hub, link) = self.hub(serial)?;
         let _command = self.reserve_command(&hub, port)?;
@@ -1030,10 +1044,10 @@ impl Agent {
         let mut hubs = HashSet::new();
         let mut reserved = Vec::new();
         for selection in selections {
-            let (hub, link, _snapshot) = if action == PortAction::Reconnect {
+            let (hub, link, _snapshot) = if action == PortAction::PowerCycle {
                 let (hub, link) = self.selected_hub(selection)?;
                 let (status, snapshot) = link.observe()?;
-                reconnect_targets(&status, &snapshot, &selection.targets)?;
+                check_power_cycle(&status, &snapshot, &selection.targets)?;
                 (hub, link, snapshot)
             } else {
                 let (hub, link, _, snapshot) = self.checked(selection, |actions| match action {
@@ -1753,20 +1767,18 @@ impl Agent {
                     PortAction::Disable
                 },
             ),
-            Request::Reconnect { hubs } => self.signal(&hubs, PortAction::Reconnect),
-            Request::Charge {
-                hub,
-                port,
-                charging,
-            } => self.power(&hub, port, PortAction::Charge(charging)),
+            Request::PowerCycle { hubs } => self.signal(&hubs, PortAction::PowerCycle),
+            Request::SetPowerPolicy { hub, ports, policy } => {
+                self.set_power_policy(&hub, &ports, policy)
+            }
             Request::DebugUsb { hub, port, on } => self.debug_usb(&hub, port, on),
             Request::Brightness { hub, percent } => self.hub(&hub).and_then(|(_, link)| {
                 link.hub().brightness(percent)?;
-                link.wait_for_setting(|settings| settings.brightness == percent)
+                link.wait_for_setting(|status| status.settings.brightness == percent)
             }),
             Request::Rename { hub, name } => self.hub(&hub).and_then(|(_, link)| {
                 link.hub().rename(&name)?;
-                link.wait_for_setting(|settings| settings.name.as_str() == name)
+                link.wait_for_setting(|status| status.settings.name.as_str() == name)
             }),
             Request::Update { hub, bytes } => {
                 return self.update(&hub, bytes, payload).unwrap_or_else(|error| {
@@ -2945,7 +2957,7 @@ mod tests {
     }
 
     #[test]
-    fn reconnect_accepts_a_device_without_usb_but_rejects_a_known_replacement() {
+    fn a_power_cycle_accepts_a_device_without_usb_but_rejects_a_known_replacement() {
         use crate::dfu::tests::{apple, snapshot, status};
         use iasis_protocol::{AppleMode, PortState};
 
@@ -2957,7 +2969,7 @@ mod tests {
             ecid: None,
         };
         let mut usb = snapshot();
-        assert!(reconnect_targets(&status, &usb, &[target]).is_ok());
+        assert!(check_power_cycle(&status, &usb, &[target]).is_ok());
         let mut device = apple(AppleMode::Booted, 0x12ab, Some(2));
         device.topology = usb.ports[0].usb2.clone();
         usb.ports[0].devices.push(device);
@@ -2965,14 +2977,14 @@ mod tests {
             ecid: Some(2),
             ..target
         };
-        assert!(reconnect_targets(&status, &usb, &[selected]).is_ok());
+        assert!(check_power_cycle(&status, &usb, &[selected]).is_ok());
         let replaced = Target {
             ecid: Some(1),
             ..target
         };
-        assert!(reconnect_targets(&status, &usb, &[replaced]).is_err());
+        assert!(check_power_cycle(&status, &usb, &[replaced]).is_err());
         status.ports[0].pd_transition = true;
-        assert!(reconnect_targets(&status, &usb, &[selected]).is_err());
+        assert!(check_power_cycle(&status, &usb, &[selected]).is_err());
     }
 
     #[test]

@@ -7,7 +7,7 @@ use iasis::{
     agent::Client,
     text::{self, Details, words},
 };
-use iasis_api::{HubView, PortStatus, PortView, State};
+use iasis_api::{HubView, PortStatus, PortView, PowerPolicy, State};
 
 use crate::{
     cli,
@@ -107,7 +107,7 @@ fn header(state: &State, hub: &HubView) -> String {
     let mut details = Details::default();
     if !hub.ports.is_empty() {
         details.add("Power", words::supply(hub));
-        details.add_some("Allocated", hub.pool.map(words::allocation));
+        details.add_some("Reserved", hub.pool.map(words::reserved));
         details.add_some("Upstream", hub.upstream_mbps.map(words::rate));
     }
     details.add_all("Notice", text::notices(state, hub));
@@ -115,7 +115,7 @@ fn header(state: &State, hub: &HubView) -> String {
 }
 
 fn grid(state: &State, hub: &HubView, screen: &Screen) -> Grid {
-    let mut grid = Grid::new(["PORT", "DEVICE", "LINK", "POWER", "STATUS"]).flexible(1);
+    let mut grid = Grid::new(["PORT", "DEVICE", "LINK", "POWER", "POLICY", "STATUS"]).flexible(1);
     for port in &hub.ports {
         let measurement = |value: Option<String>| {
             if port.enabled && port.occupied {
@@ -129,6 +129,10 @@ fn grid(state: &State, hub: &HubView, screen: &Screen) -> Grid {
             words::device(port).unwrap_or_default(),
             measurement(words::link(port)),
             measurement(port.power.map(words::power)),
+            match port.power_policy {
+                PowerPolicy::Automatic => String::new(),
+                policy => policy.to_string(),
+            },
             overview_status(state, hub, port, screen),
         ]);
     }

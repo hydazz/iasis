@@ -206,8 +206,8 @@ public class DeviceTests
         hub.Ports[0].Switchable = false;
         Assert.Empty(state.Devices()[..2].PowerRequests(true));
 
-        Assert.Equal(2, Assert.Single(Assert.Single(Actions(rows[1..2]).Reconnect!.Hubs).Targets).Port);
-        Assert.Null(Actions(new[] { rows[1], rows[3] }).Reconnect);
+        Assert.Equal(2, Assert.Single(Assert.Single(Actions(rows[1..2]).PowerCycle!.Hubs).Targets).Port);
+        Assert.Null(Actions(new[] { rows[1], rows[3] }).PowerCycle);
     }
 
     [Fact]

@@ -339,7 +339,7 @@ public sealed partial class MainWindow : Window
         PowerOffItem.Text = off == 1 ? "Turn Port Off" : "Turn Ports Off";
         Make.Collapse(PowerOnItem, on == 0);
         Make.Collapse(PowerOffItem, off == 0);
-        Make.Collapse(ReconnectItem, actions.Reconnect is null);
+        Make.Collapse(PowerCycleItem, actions.PowerCycle is null);
         Make.Collapse(PowerSeparator, on == 0 && off == 0);
         Inspector.TurnOn.IsEnabled = on > 0;
         ShowJobItem.IsEnabled = selected is [{ Job: not null }];
@@ -425,9 +425,9 @@ public sealed partial class MainWindow : Window
         {
             power.Add(Item(PowerOnItem.Text, Glyphs.Bolt, () => SwitchPower(true)));
         }
-        if (actions.Reconnect is { } reconnect)
+        if (actions.PowerCycle is { } powerCycle)
         {
-            power.Add(Item("Reconnect Power", Glyphs.Restart, () => model.Perform(reconnect)));
+            power.Add(Item("Cycle Power", Glyphs.Restart, () => model.Perform(powerCycle)));
         }
         if (PowerOffItem.Visibility == Visibility.Visible)
         {
@@ -486,7 +486,7 @@ public sealed partial class MainWindow : Window
 
     private void PowerOn_Click(object sender, RoutedEventArgs args) => SwitchPower(true);
 
-    private void Reconnect_Click(object sender, RoutedEventArgs args) => model.Perform(Actions.Reconnect);
+    private void PowerCycle_Click(object sender, RoutedEventArgs args) => model.Perform(Actions.PowerCycle);
 
     private void PowerOff_Click(object sender, RoutedEventArgs args) => SwitchPower(false);
 

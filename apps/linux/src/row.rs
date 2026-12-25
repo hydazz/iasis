@@ -9,7 +9,7 @@ use std::{
 
 use adw::prelude::*;
 use gtk::cairo;
-use iasis_api::{HubView, Hue, PowerAgreement, Sharing, UsbLink};
+use iasis_api::{HubView, Hue, PowerAgreement, PowerPolicy, Sharing, UsbLink};
 
 use crate::model::{self, Device, Mark};
 
@@ -506,7 +506,7 @@ impl HubHeader {
         let Some(pool) = hub.pool else { return };
         self.pool.set_label(&format!(
             "{} / {} W",
-            model::whole_watts(pool.allocated_mw),
+            model::whole_watts(pool.reserved_mw),
             model::whole_watts(pool.budget_mw)
         ));
         for (port, reading) in hub.ports.iter().zip(&self.rows) {
@@ -518,10 +518,16 @@ impl HubHeader {
             } else {
                 "Off".into()
             };
-            if let Some(w) = port.priority_w {
-                agreement.push_str(&format!("\nPriority {w} W"));
-            } else if let Some(w) = port.limit_w {
-                agreement.push_str(&format!("\nLimit {w} W"));
+            match port.power_policy {
+                PowerPolicy::Automatic => {}
+                PowerPolicy::Priority(w) => agreement.push_str(&format!(
+                    "
+Priority {w} W"
+                )),
+                PowerPolicy::Limit(w) => agreement.push_str(&format!(
+                    "
+Limit {w} W"
+                )),
             }
             reading.set_label(&agreement);
         }

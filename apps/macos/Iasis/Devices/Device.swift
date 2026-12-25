@@ -162,9 +162,9 @@ extension AgentState.JobKind {
 }
 
 extension [Device] {
-    var reconnectPower: AgentRequest? {
-        guard count == 1, let device = first, device.port.occupied, device.port.reconnect, let selections else { return nil }
-        return .reconnect(hubs: selections)
+    var powerCycle: AgentRequest? {
+        guard count == 1, let device = first, device.port.occupied, device.port.powerCycle, let selections else { return nil }
+        return .powerCycle(hubs: selections)
     }
 
     var retriesPower: Bool {

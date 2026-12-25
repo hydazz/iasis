@@ -107,7 +107,19 @@
     "on": true
   },
   {
-    "op": "reconnect",
+    "op": "set_power_policy",
+    "hub": "80000000A515000F",
+    "ports": [
+      2,
+      3
+    ],
+    "policy": {
+      "mode": "limit",
+      "watts": 10
+    }
+  },
+  {
+    "op": "power_cycle",
     "hubs": [
       {
         "hub": "80000000A515000F",

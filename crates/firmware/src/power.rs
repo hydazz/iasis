@@ -4,7 +4,7 @@ use core::ops::RangeInclusive;
 
 use iasis_pd::{
     Contract,
-    brick::{MAX_BRICK_MV, MIN_BUS_MV, supply_window},
+    input::{MAX_INPUT_MV, MIN_BUS_MV, supply_window},
     power::{self as pool, Grant, PortDemand},
 };
 use iasis_protocol::{Status, Supply};
@@ -17,7 +17,7 @@ pub fn millivolts(raw: u16) -> Option<u16> {
 pub fn holds(supply: Supply, millivolts: u16, vbus_mv: Option<u16>) -> bool {
     match supply {
         Supply::HostPresence => safe_presence(vbus_mv),
-        Supply::Brick => {
+        Supply::External => {
             let (low, high) = iasis_pd::voltage_window(millivolts);
             vbus_mv.is_some_and(|mv| (low..=high).contains(&mv))
         }
@@ -32,7 +32,7 @@ pub fn lost_input(
     vbus_mv: Option<u16>,
     bus_mv: Option<u16>,
 ) -> bool {
-    supply == Supply::Brick
+    supply == Supply::External
         && bus_mv.is_some_and(|mv| mv < MIN_BUS_MV)
         && vbus_mv.is_some_and(|mv| mv < iasis_pd::voltage_window(millivolts).0)
 }
@@ -49,8 +49,8 @@ pub fn safe_presence(mv: Option<u16>) -> bool {
     mv.is_some_and(|mv| PRESENCE_MV.contains(&mv))
 }
 
-pub fn brick_overvoltage(bus_mv: Option<u16>) -> bool {
-    let ceiling = *supply_window(MAX_BRICK_MV).end();
+pub fn input_overvoltage(bus_mv: Option<u16>) -> bool {
+    let ceiling = *supply_window(MAX_INPUT_MV).end();
     bus_mv.is_some_and(|mv| u32::from(mv) > ceiling)
 }
 
@@ -64,16 +64,16 @@ impl core::fmt::Display for Inputs {
 }
 
 impl Inputs {
-    pub fn brick_power_good(self) -> bool {
+    pub fn input_power_good(self) -> bool {
         self.0 & 0x40 == 0
     }
 
-    pub fn brick_fault(self) -> bool {
+    pub fn input_fault(self) -> bool {
         self.0 & 0x20 == 0
     }
 
-    fn brick_ready(self) -> bool {
-        self.brick_power_good() && !self.brick_fault()
+    fn input_ready(self) -> bool {
+        self.input_power_good() && !self.input_fault()
     }
 }
 
@@ -117,7 +117,7 @@ pub fn host_limit(allowance_ma: u16) -> Option<HostLimit> {
 }
 
 /// The unpowered CH224 protector asserts FLT while the protected bus drains.
-pub fn brick_input_fault(asserted: bool, bus_mv: Option<u16>) -> bool {
+pub fn input_fault(asserted: bool, bus_mv: Option<u16>) -> bool {
     asserted && bus_mv.is_none_or(|mv| mv >= MIN_BUS_MV)
 }
 
@@ -130,7 +130,7 @@ impl HostLimit {
 
 pub struct Sources {
     pub isolate_input: bool,
-    pub brick_mw: u32,
+    pub input_mw: u32,
     pub presence: Option<HostLimit>,
 }
 
@@ -159,12 +159,12 @@ impl InputAttempt {
             .any(|p| p.supply == Supply::HostPresence);
         let host = host_limit(status.host_allowance_ma);
         let can_isolate = host.is_some() && !status.side_power_enabled;
-        let ready = inputs.is_some_and(Inputs::brick_ready);
+        let ready = inputs.is_some_and(Inputs::input_ready);
         let below_window = status.bus_mv.is_some_and(|mv| mv < MIN_BUS_MV);
         let minimum_mw = PRESENCE_TIERS[3].cost_mw();
 
         // PG and FLT are upstream of the switch. The isolated bus cannot show recovery.
-        if inputs.is_some_and(|pins| !pins.brick_ready()) {
+        if inputs.is_some_and(|pins| !pins.input_ready()) {
             *self = Self::Idle;
         } else if qualified_mw.is_none() {
             let lost =
@@ -178,7 +178,7 @@ impl InputAttempt {
             }
         }
 
-        let usable = ready && !blocked && !status.brick_input_fault && *self != Self::Rejected;
+        let usable = ready && !blocked && !status.input_fault && *self != Self::Rejected;
         let qualified = qualified_mw.filter(|_| usable && !isolated);
         let admission = admission_mw
             .filter(|&mw| usable && (isolated || *self == Self::Qualifying) && mw >= minimum_mw);
@@ -193,7 +193,7 @@ impl InputAttempt {
                 || (below_window && !ready)
                 || status.bus_mv.is_some_and(|mv| mv < 5000)
         };
-        let isolate_input = can_isolate && (needs_isolation || status.brick_input_fault);
+        let isolate_input = can_isolate && (needs_isolation || status.input_fault);
 
         if !isolate_input {
             if qualified.is_some() {
@@ -217,7 +217,7 @@ impl InputAttempt {
         };
         Sources {
             isolate_input,
-            brick_mw: if isolate_input {
+            input_mw: if isolate_input {
                 0
             } else {
                 qualified.unwrap_or(0)
@@ -227,11 +227,11 @@ impl InputAttempt {
     }
 }
 
-fn presence_limit(allowance_ma: u16, brick_mw: u32) -> Option<HostLimit> {
+fn presence_limit(allowance_ma: u16, input_mw: u32) -> Option<HostLimit> {
     let host = host_limit(allowance_ma)?;
     PRESENCE_TIERS
         .into_iter()
-        .find(|tier| tier.upper_ma <= host.upper_ma && tier.cost_mw() <= brick_mw)
+        .find(|tier| tier.upper_ma <= host.upper_ma && tier.cost_mw() <= input_mw)
 }
 
 pub struct Allocation {
@@ -245,7 +245,7 @@ impl Allocation {
     /// Preferred path for a new attachment.
     pub fn supply(&self) -> Supply {
         if pool::capacity(self.stage_mw) > 0 {
-            Supply::Brick
+            Supply::External
         } else if self.tier.is_some() {
             Supply::HostPresence
         } else {
@@ -264,9 +264,10 @@ pub struct PortLoad {
 
 /// Carry the funded share into the next start. With the switch open, this
 /// reservation must yield to live contracts if the input budget shrinks.
-pub fn reconnecting(demand: PortDemand, mw: u32) -> PortDemand {
+pub fn cycling(demand: PortDemand, mw: u32) -> PortDemand {
     PortDemand {
         attached: true,
+        demand: iasis_pd::power::DemandState::Unknown,
         priority_mw: mw,
         // Until Rd returns, asking for a full share can force peers to renegotiate.
         limit_mw: (!demand.attached).then_some(mw),
@@ -275,7 +276,7 @@ pub fn reconnecting(demand: PortDemand, mw: u32) -> PortDemand {
 }
 
 pub fn allocate(
-    brick_mw: u32,
+    input_mw: u32,
     input_mv: u16,
     presence: Option<HostLimit>,
     programmed: Option<HostLimit>,
@@ -302,27 +303,27 @@ pub fn allocate(
             }
         });
     let mut tier = retained;
-    let mut stage_mw = brick_mw.saturating_sub(tier.map_or(0, HostLimit::cost_mw));
+    let mut stage_mw = input_mw.saturating_sub(tier.map_or(0, HostLimit::cost_mw));
     let mut shares = pool::allocate(stage_mw, input_mv, stages);
     // Keep the live rail funded while ports can move to their converters at this tier.
     if tier.is_some()
         && !retaining_host
         && !loads.iter().zip(shares).any(|(load, share)| {
-            load.supply == Supply::HostPresence && matches!(share, Grant::Brick { .. })
+            load.supply == Supply::HostPresence && matches!(share, Grant::External { .. })
         })
     {
         tier = None;
-        stage_mw = brick_mw;
+        stage_mw = input_mw;
         shares = pool::allocate(stage_mw, input_mv, stages);
     }
-    if pool::capacity(brick_mw) == 0 {
+    if pool::capacity(input_mw) == 0 {
         tier = presence;
     } else if let Some(ceiling) = presence {
         let overflow = (0..5).any(|i| {
             stages[i].attached && loads[i].supply == Supply::Off && shares[i] == Grant::Off
         });
         if on_presence || overflow {
-            let mut spare = brick_mw;
+            let mut spare = input_mw;
             for ((port, grant), load) in stages.iter().zip(shares).zip(loads) {
                 let floor = if grant == Grant::Off
                     || (grant.waiting() && load.supply == Supply::HostPresence)
@@ -342,7 +343,7 @@ pub fn allocate(
                 .max_by_key(|limit| limit.upper_ma);
         }
     }
-    let remaining = brick_mw.saturating_sub(tier.map_or(0, HostLimit::cost_mw));
+    let remaining = input_mw.saturating_sub(tier.map_or(0, HostLimit::cost_mw));
     if stage_mw != remaining {
         stage_mw = remaining;
         shares = pool::allocate(stage_mw, input_mv, stages);
@@ -352,7 +353,7 @@ pub fn allocate(
             && loads[i].demand.attached
             && (shares[i] == Grant::Off
                 || (loads[i].supply == Supply::HostPresence && shares[i].waiting()))
-            && loads[i].supply != Supply::Brick
+            && loads[i].supply != Supply::External
         {
             shares[i] = Grant::Presence;
         }
@@ -438,9 +439,9 @@ mod tests {
         assert!(safe_zero(Some(750)));
         assert!(!safe_zero(Some(850)));
         assert!(!safe_zero(None));
-        assert!(holds(Supply::Brick, 9000, Some(9000)));
-        assert!(!holds(Supply::Brick, 9000, Some(5100)));
-        assert!(!holds(Supply::Brick, 9000, None));
+        assert!(holds(Supply::External, 9000, Some(9000)));
+        assert!(!holds(Supply::External, 9000, Some(5100)));
+        assert!(!holds(Supply::External, 9000, None));
         assert!(holds(Supply::HostPresence, 0, Some(4500)));
         assert!(!holds(Supply::Off, 5000, Some(5000)));
         assert!(safe_presence(Some(4500)));
@@ -449,14 +450,14 @@ mod tests {
     }
 
     #[test]
-    fn brick_ceiling_allows_spr_tolerance_but_excludes_epr() {
+    fn the_input_ceiling_allows_spr_tolerance_but_excludes_epr() {
         for mv in [9000, 15_000, 20_000, 21_500] {
-            assert!(!brick_overvoltage(Some(mv)));
+            assert!(!input_overvoltage(Some(mv)));
         }
         for mv in [21_600, 28_000, 29_400] {
-            assert!(brick_overvoltage(Some(mv)));
+            assert!(input_overvoltage(Some(mv)));
         }
-        assert!(!brick_overvoltage(None));
+        assert!(!input_overvoltage(None));
     }
 
     #[test]
@@ -471,22 +472,22 @@ mod tests {
     }
 
     #[test]
-    fn reconnect_retains_a_funded_start_without_spending_it_twice() {
-        let pool = pool::charging_budget_mw(19_400, 94, false);
+    fn a_cycle_retains_a_funded_start_without_spending_it_twice() {
+        let pool = pool::power_budget_mw(19_400, 94, false);
         let mut loads = [PortLoad::default(); 5];
         for load in &mut loads {
             load.demand.attached = true;
         }
         let held = iasis_pd::offer_budget_mw(19_400, 30);
-        loads[4].demand = reconnecting(loads[4].demand, held);
+        loads[4].demand = cycling(loads[4].demand, held);
         let allocation = allocate(pool, 19_400, None, None, loads);
         assert_eq!(loads[4].demand.held_mw(), 0);
         assert!(
-            matches!(allocation.shares[4], Grant::Brick { start, .. } if start.limit_ma == 3000)
+            matches!(allocation.shares[4], Grant::External { start, .. } if start.limit_ma == 3000)
         );
         let mut total = held;
         for share in &allocation.shares[..4] {
-            let Grant::Brick { mw, .. } = share else {
+            let Grant::External { mw, .. } = share else {
                 panic!()
             };
             total += mw;
@@ -495,26 +496,26 @@ mod tests {
         // Booking 5 V must cover the live start without returning the rest of
         // the allocation to the other ports before the initial PD offer.
         loads[4].demand.active = Some(Contract::USB_DEFAULT);
-        loads[4].demand = reconnecting(loads[4].demand, held);
+        loads[4].demand = cycling(loads[4].demand, held);
         assert_eq!(loads[4].demand.held_mw(), Contract::USB_DEFAULT.cost_mw());
         let booked = allocate(pool, 19_400, None, None, loads);
-        assert!(matches!(booked.shares[4], Grant::Brick {mw, ..} if mw == held));
+        assert!(matches!(booked.shares[4], Grant::External {mw, ..} if mw == held));
     }
 
     #[test]
-    fn an_open_reconnect_preserves_peer_offers() {
+    fn an_open_cycle_preserves_peer_offers() {
         let mut loads = [PortLoad::default(); 5];
         let held = Contract::TYPE_C[1].cost_mw();
         let peer = iasis_pd::offer_budget_mw(19_400, 45);
-        loads[0].demand = reconnecting(PortDemand::default(), held);
+        loads[0].demand = cycling(PortDemand::default(), held);
         loads[1].demand = PortDemand {
             attached: true,
             advertised_mw: peer,
             ..Default::default()
         };
         let allocation = allocate(held + peer, 19_400, None, None, loads);
-        assert!(matches!(allocation.shares[1], Grant::Brick { mw, .. } if mw == peer));
-        loads[0].demand = reconnecting(
+        assert!(matches!(allocation.shares[1], Grant::External { mw, .. } if mw == peer));
+        loads[0].demand = cycling(
             PortDemand {
                 attached: true,
                 ..Default::default()
@@ -522,13 +523,15 @@ mod tests {
             held,
         );
         let connected = allocate(held + peer, 19_400, None, None, loads);
-        assert!(matches!(connected.shares[1], Grant::Brick { mw, .. } if mw == (held + peer) / 2));
+        assert!(
+            matches!(connected.shares[1], Grant::External { mw, .. } if mw == (held + peer) / 2)
+        );
     }
 
     #[test]
-    fn an_open_reconnect_yields_to_a_live_contract_on_a_smaller_supply() {
+    fn an_open_cycle_yields_to_a_live_contract_on_a_smaller_supply() {
         let mut loads = [PortLoad::default(); 5];
-        loads[0].demand = reconnecting(loads[0].demand, Contract::TYPE_C[0].cost_mw());
+        loads[0].demand = cycling(loads[0].demand, Contract::TYPE_C[0].cost_mw());
         let active = Contract {
             millivolts: 20_000,
             operating_ma: 1000,
@@ -540,7 +543,7 @@ mod tests {
             ..Default::default()
         };
         let reduced = allocate(active.cost_mw() + 1000, 19_400, None, None, loads);
-        assert!(matches!(reduced.shares[1], Grant::Brick {mw, ..} if mw >= active.cost_mw()));
+        assert!(matches!(reduced.shares[1], Grant::External {mw, ..} if mw >= active.cost_mw()));
         assert_eq!(reduced.shares[0], Grant::Off);
     }
 
@@ -576,7 +579,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_held_port_stays_on_presence_when_the_brick_arrives() {
+    fn only_the_held_port_stays_on_presence_when_the_supply_arrives() {
         let sink = PortDemand {
             attached: true,
             ..Default::default()
@@ -593,18 +596,18 @@ mod tests {
             load.supply = Supply::HostPresence;
         }
         loads[0].keep_host_feed = true;
-        let brick = allocate(60_000, 19_000, tier, tier, loads);
-        assert_eq!(brick.supply(), Supply::Brick);
-        assert_eq!(brick.shares[0], Grant::Presence);
-        assert_eq!(brick.tier, tier);
-        assert_eq!(brick.stage_mw, 60_000 - tier.unwrap().cost_mw());
+        let plan = allocate(60_000, 19_000, tier, tier, loads);
+        assert_eq!(plan.supply(), Supply::External);
+        assert_eq!(plan.shares[0], Grant::Presence);
+        assert_eq!(plan.tier, tier);
+        assert_eq!(plan.stage_mw, 60_000 - tier.unwrap().cost_mw());
         assert!(
-            brick.shares[1..]
+            plan.shares[1..]
                 .iter()
-                .all(|grant| matches!(grant, Grant::Brick { .. }))
+                .all(|grant| matches!(grant, Grant::External { .. }))
         );
         for load in &mut loads[1..] {
-            load.supply = Supply::Brick;
+            load.supply = Supply::External;
         }
         loads[1].demand.protect_contract = true;
         let lost = allocate(0, 0, tier, tier, loads);
@@ -613,11 +616,11 @@ mod tests {
 
         loads[0].keep_host_feed = false;
         let finished = allocate(60_000, 19_000, tier, tier, loads);
-        assert!(matches!(finished.shares[0], Grant::Brick { .. }));
+        assert!(matches!(finished.shares[0], Grant::External { .. }));
     }
 
     #[test]
-    fn a_protected_contract_keeps_presence_while_the_isolated_brick_qualifies_and_falls() {
+    fn a_protected_contract_keeps_presence_while_the_isolated_supply_qualifies_and_falls() {
         let mut status = Status {
             host_allowance_ma: 3000,
             ..Status::default()
@@ -636,12 +639,12 @@ mod tests {
             (800, false, Some(4500), None, false, 550),  // input admitted at a funded tier
             (8300, false, Some(4500), None, false, 550), // bus ramp
             (20_180, false, None, Some(19_400), false, 1890),
-            (9000, false, None, Some(600), true, 1890), // the brick can no longer fund presence
+            (9000, false, None, Some(600), true, 1890), // the supply can no longer fund presence
             (5920, false, None, None, true, 1890),      // bus on removal
             (980, false, None, None, true, 1890),
         ] {
             status.bus_mv = Some(bus_mv);
-            status.brick_input_fault = fault;
+            status.input_fault = fault;
             let inputs = if qualified.is_some() || admission.is_some_and(|mw| mw > 0) {
                 Inputs(0xb0)
             } else {
@@ -649,7 +652,7 @@ mod tests {
             };
             let src = attempt.sources(&status, isolated, Some(inputs), qualified, admission, false);
             assert_eq!(src.isolate_input, expected_gate);
-            let plan = allocate(src.brick_mw, 19_000, src.presence, programmed, loads);
+            let plan = allocate(src.input_mw, 19_000, src.presence, programmed, loads);
             assert_eq!(plan.shares[0], Grant::Presence);
             assert_eq!(plan.tier.unwrap().upper_ma, expected_ma);
             if qualified.is_none() {
@@ -692,7 +695,7 @@ mod tests {
             );
             assert_eq!(attempt, expected_state);
             assert_eq!(src.isolate_input, expected_gate);
-            assert_eq!(src.brick_mw, qualified.unwrap_or(0));
+            assert_eq!(src.input_mw, qualified.unwrap_or(0));
             assert_eq!(
                 src.presence,
                 (mv != 16_700).then(|| host_limit(1500).unwrap())
@@ -751,22 +754,22 @@ mod tests {
                 stale.presence,
                 if isolate { host_limit(1500) } else { None }
             );
-            assert_eq!(stale.brick_mw, 0);
+            assert_eq!(stale.input_mw, 0);
         }
 
         let removed = attempt.sources(&status, true, Some(Inputs(0xd0)), None, None, false);
         assert!(removed.isolate_input);
         assert_eq!(attempt, InputAttempt::Idle);
         let inserted = attempt.sources(&status, true, ready, None, Some(5500), false);
-        assert!(!inserted.isolate_input && inserted.brick_mw == 0);
+        assert!(!inserted.isolate_input && inserted.input_mw == 0);
         assert_eq!(attempt, InputAttempt::Qualifying);
         status.bus_mv = Some(20_000);
         let qualified = attempt.sources(&status, false, ready, Some(25_568), None, false);
-        assert!(!qualified.isolate_input && qualified.brick_mw == 25_568);
+        assert!(!qualified.isolate_input && qualified.input_mw == 25_568);
     }
 
     #[test]
-    fn the_input_remains_connected_for_brick_boot_and_a_retained_side_feed() {
+    fn the_input_remains_connected_for_external_boot_and_a_retained_side_feed() {
         let mut status = Status {
             bus_mv: Some(8900),
             ..Status::default()
@@ -779,18 +782,18 @@ mod tests {
                 .isolate_input
         );
         let qualified = attempt.sources(&status, false, ready, Some(15_000), None, false);
-        assert_eq!(qualified.brick_mw, 15_000);
+        assert_eq!(qualified.input_mw, 15_000);
         assert!(qualified.presence.is_none());
         let unplugged = attempt.sources(&status, false, None, None, None, false);
-        assert_eq!(unplugged.brick_mw, 0);
+        assert_eq!(unplugged.input_mw, 0);
         assert!(unplugged.presence.is_none());
         status.side_power_enabled = true;
         status.host_allowance_ma = 3000;
-        status.brick_input_fault = true;
+        status.input_fault = true;
         let tripped = attempt.sources(&status, false, Some(Inputs(0x90)), None, Some(8000), false);
-        assert!(!tripped.isolate_input && tripped.presence.is_none() && tripped.brick_mw == 0);
+        assert!(!tripped.isolate_input && tripped.presence.is_none() && tripped.input_mw == 0);
         let blocked = attempt.sources(&Status::default(), false, ready, Some(15_000), None, true);
-        assert_eq!(blocked.brick_mw, 0);
+        assert_eq!(blocked.input_mw, 0);
         assert!(blocked.presence.is_none());
     }
 
@@ -798,7 +801,7 @@ mod tests {
     fn a_stage_waits_for_a_peer_to_release_watts_before_considering_presence() {
         let start = Contract::USB_DEFAULT.cost_mw();
         let mut loads = [PortLoad::default(); 5];
-        loads[0].supply = Supply::Brick;
+        loads[0].supply = Supply::External;
         loads[0].demand = PortDemand {
             attached: true,
             active: Some(Contract::USB_DEFAULT),
@@ -812,8 +815,8 @@ mod tests {
         assert!(waiting.tier.is_none());
         loads[0].demand.advertised_mw = start;
         let started = allocate(3 * start, 19_000, tier, None, loads);
-        assert!(matches!(started.shares[1], Grant::Brick { .. }));
-        // The supply covers 1 charging port and the lowest shared tier.
+        assert!(matches!(started.shares[1], Grant::External { .. }));
+        // The supply covers 1 externally powered port and the lowest shared tier.
         let weak = start + 1000;
         let first = allocate(weak, 19_000, tier, None, loads);
         assert_eq!(first.tier.unwrap().upper_ma, 170);
@@ -829,31 +832,31 @@ mod tests {
         assert_eq!(waiting.shares[1], Grant::Presence);
         loads[0].demand.advertised_mw = start;
         let ready = allocate(budget, 19_000, tier, waiting.tier, loads);
-        assert!(matches!(ready.shares[1], Grant::Brick { .. }));
+        assert!(matches!(ready.shares[1], Grant::External { .. }));
     }
 
     #[test]
-    fn an_idle_port_can_charge_from_a_brick_too_small_for_its_previous_limiter_tier() {
+    fn an_idle_port_can_charge_from_a_supply_too_small_for_its_previous_limiter_tier() {
         let mut loads = [PortLoad::default(); 5];
         loads[0].demand.attached = true;
         loads[0].supply = Supply::HostPresence;
-        let brick_mw = Contract::USB_DEFAULT.cost_mw() + 1000;
-        let allowed = presence_limit(3000, brick_mw);
-        let plan = allocate(brick_mw, 9000, allowed, host_limit(3000), loads);
-        assert!(matches!(plan.shares[0], Grant::Brick { .. }));
-        assert!(plan.stage_mw + plan.tier.map_or(0, HostLimit::cost_mw) <= brick_mw);
+        let input_mw = Contract::USB_DEFAULT.cost_mw() + 1000;
+        let allowed = presence_limit(3000, input_mw);
+        let plan = allocate(input_mw, 9000, allowed, host_limit(3000), loads);
+        assert!(matches!(plan.shares[0], Grant::External { .. }));
+        assert!(plan.stage_mw + plan.tier.map_or(0, HostLimit::cost_mw) <= input_mw);
     }
 
     #[test]
-    fn a_weak_brick_funds_the_live_rail_while_ports_start_switching_feeds() {
+    fn a_weak_supply_funds_the_live_rail_while_ports_start_switching_feeds() {
         let attached = PortDemand {
             attached: true,
             ..Default::default()
         };
         let host = host_limit(1500).unwrap();
-        let brick_mw = 25_568;
+        let input_mw = 25_568;
         let plan = allocate(
-            brick_mw,
+            input_mw,
             19_400,
             Some(host),
             Some(host),
@@ -864,11 +867,11 @@ mod tests {
             }; 5],
         );
         assert_eq!(plan.tier, Some(host));
-        assert_eq!(plan.stage_mw, brick_mw - host.cost_mw());
+        assert_eq!(plan.stage_mw, input_mw - host.cost_mw());
         assert_eq!(
             plan.shares
                 .iter()
-                .filter(|g| matches!(g, Grant::Brick { .. }))
+                .filter(|g| matches!(g, Grant::External { .. }))
                 .count(),
             4
         );
@@ -876,7 +879,7 @@ mod tests {
     }
 
     #[test]
-    fn the_brick_and_host_both_have_to_cover_the_tier() {
+    fn the_supply_and_host_both_have_to_cover_the_tier() {
         assert_eq!(presence_limit(3000, 0), None);
         assert_eq!(presence_limit(3000, 3073).unwrap().upper_ma, 170);
         assert_eq!(presence_limit(3000, 3074).unwrap().upper_ma, 550);
@@ -889,25 +892,25 @@ mod tests {
     #[test]
     fn input_loss_explains_only_a_low_converter_output() {
         let collapsed = |supply, vbus, bus| lost_input(supply, 5000, vbus, bus);
-        assert!(collapsed(Supply::Brick, Some(184), Some(5968)));
-        assert!(lost_input(Supply::Brick, 9000, Some(5000), Some(5968)));
+        assert!(collapsed(Supply::External, Some(184), Some(5968)));
+        assert!(lost_input(Supply::External, 9000, Some(5000), Some(5968)));
         assert!(!collapsed(Supply::HostPresence, Some(474), Some(0)));
         for bus in [Some(MIN_BUS_MV), Some(20_000), None] {
-            assert!(!collapsed(Supply::Brick, Some(184), bus));
+            assert!(!collapsed(Supply::External, Some(184), bus));
         }
         for vbus in [Some(5000), Some(6100), None] {
-            assert!(!collapsed(Supply::Brick, vbus, Some(5968)));
+            assert!(!collapsed(Supply::External, vbus, Some(5968)));
         }
     }
 
     #[test]
     fn a_live_protector_fault_is_distinct_from_the_discharging_bus_on_removal() {
         for mv in [756, 5470, 5980] {
-            assert!(!brick_input_fault(true, Some(mv)));
+            assert!(!input_fault(true, Some(mv)));
         }
         for mv in [Some(7000), Some(9000), Some(20_000), None] {
-            assert!(brick_input_fault(true, mv));
-            assert!(!brick_input_fault(false, mv));
+            assert!(input_fault(true, mv));
+            assert!(!input_fault(false, mv));
         }
     }
 }

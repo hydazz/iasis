@@ -13,7 +13,7 @@ static HOST_ALLOWED: AtomicBool = AtomicBool::new(false);
 const HANDOFF: u32 = 0x4941_5302;
 const PANICKED: u32 = 0x4941_5311;
 const FAULTED: u32 = 0x4941_5312;
-/// GPIO pairs (charging, host), in physical port order.
+/// GPIO pairs (external, host), in physical port order.
 const TARGET_ENABLES: [usize; 10] = [3, 39, 38, 37, 34, 35, 29, 31, 26, 27];
 const HOST_ENABLES: [u32; 2] = {
     let mut masks = [0; 2];
@@ -197,7 +197,7 @@ impl Controls {
         }
     }
 
-    pub fn charge(&mut self, index: usize, enabled: bool) {
+    pub fn external(&mut self, index: usize, enabled: bool) {
         output(TARGET_ENABLES[index * 2 + 1], false);
         output(TARGET_ENABLES[index * 2], enabled);
     }
@@ -213,8 +213,8 @@ impl Controls {
     pub fn target(&mut self, index: usize, supply: iasis_protocol::Supply) {
         match supply {
             iasis_protocol::Supply::HostPresence => self.host(index, true),
-            iasis_protocol::Supply::Brick => self.charge(index, true),
-            iasis_protocol::Supply::Off => self.charge(index, false),
+            iasis_protocol::Supply::External => self.external(index, true),
+            iasis_protocol::Supply::Off => self.external(index, false),
         }
     }
 

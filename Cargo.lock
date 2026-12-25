@@ -2085,7 +2085,6 @@ dependencies = [
 name = "iasis-protocol"
 version = "0.0.0"
 dependencies = [
- "iasis-pd",
  "postcard",
  "postcard-schema",
  "serde",

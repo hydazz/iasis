@@ -394,7 +394,7 @@ pub struct DeviceActions {
     pub job: Option<u64>,
     pub dfu: Option<Request>,
     pub restart: Option<Request>,
-    pub reconnect: Option<Request>,
+    pub power_cycle: Option<Request>,
     pub advance_setup: Option<Request>,
     pub revive: Option<Vec<Selection>>,
     pub restore: Option<Vec<Selection>>,
@@ -411,8 +411,8 @@ impl DeviceActions {
             return actions;
         }
         if let Some(hubs) = selections(&devices) {
-            if rows.len() == 1 && rows[0].port.reconnect {
-                actions.reconnect = Some(Request::Reconnect { hubs: hubs.clone() });
+            if rows.len() == 1 && rows[0].port.power_cycle {
+                actions.power_cycle = Some(Request::PowerCycle { hubs: hubs.clone() });
             }
             if devices.iter().all(|device| device.port.restore) {
                 actions.restore = Some(hubs.clone());
@@ -933,14 +933,14 @@ mod tests {
         assert!(power_requests(&devices(&state)[..2], true).is_empty());
 
         assert_eq!(
-            actions(&list[1..2]).reconnect,
-            Some(Request::Reconnect {
+            actions(&list[1..2]).power_cycle,
+            Some(Request::PowerCycle {
                 hubs: selections(&[&list[1]]).unwrap()
             })
         );
         assert!(
             actions(&[list[1].clone(), list[3].clone()])
-                .reconnect
+                .power_cycle
                 .is_none()
         );
     }

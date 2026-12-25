@@ -200,7 +200,7 @@ impl Button {
             };
             self.selected_mask() & candidates
         });
-        let fault = status.i2c_root_fault || status.brick_input_fault;
+        let fault = status.i2c_root_fault || status.input_fault;
         if fault {
             if busy && (self.action.is_some() || self.confirmation().is_some()) {
                 self.press = Press::Consumed;
@@ -891,7 +891,7 @@ mod tests {
         r.sample(true, EGG_MS);
         r.release();
         assert!(r.button.egg(r.now).is_some());
-        r.status.brick_input_fault = true;
+        r.status.input_fault = true;
         assert_eq!(r.sample(false, 10), None);
         assert_eq!(r.button.egg(r.now), None);
         r.press();

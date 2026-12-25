@@ -83,7 +83,7 @@ pub(super) fn check<'a>(
         "" => format!("Iasis ({:016X})", hub.work.hub),
         name => name.to_owned(),
     };
-    if status.supply == Supply::Brick {
+    if status.supply == Supply::External {
         bail!(
             "Some ports on {hub} are still using host power. Wait for them to switch to external power or disconnect unused devices."
         );
@@ -187,9 +187,9 @@ mod tests {
             assert!(restore(&status, &targets[..4]).is_ok());
             assert_eq!(restore(&status, &targets).is_err(), refused, "{ids:?}");
             // A new supply can leave jobs on the host feed.
-            status.supply = Supply::Brick;
+            status.supply = Supply::External;
             assert_eq!(restore(&status, &targets).is_err(), refused);
-            status.ports[4].supply = Supply::Brick;
+            status.ports[4].supply = Supply::External;
             assert!(restore(&status, &targets).is_ok());
         }
     }
@@ -222,14 +222,14 @@ mod tests {
         usb.ports[2].devices[0].apple.as_mut().unwrap().mode = AppleMode::Dfu;
         assert!(restore(&status, &usb, &targets[3..4]).is_err());
         assert!(restore(&status, &usb, &targets[..1]).is_ok());
-        status.supply = Supply::Brick;
+        status.supply = Supply::External;
         let error = restore(&status, &usb, &targets[4..]).unwrap_err();
         assert_eq!(
             error.to_string(),
             "Some ports on Display Hub are still using host power. Wait for them to switch to external power or disconnect unused devices."
         );
-        status.ports[3].supply = Supply::Brick;
-        status.ports[4].supply = Supply::Brick;
+        status.ports[3].supply = Supply::External;
+        status.ports[4].supply = Supply::External;
         assert!(restore(&status, &usb, &targets).is_ok());
     }
 
@@ -255,7 +255,7 @@ mod tests {
     #[test]
     fn retained_host_ports_use_the_programmed_tier_when_a_supply_arrives() {
         let (hub, mut status, usb, targets) = devices([IPAD; 5]);
-        status.supply = Supply::Brick;
+        status.supply = Supply::External;
         let models = Models::default();
         for (tier, allowed) in [(0, 0), (170, 0), (550, 1), (1450, 3), (1890, 4)] {
             status.host_limit_ma = tier;

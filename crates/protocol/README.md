@@ -6,16 +6,17 @@ Host tools read hub status and control the target ports through the RP2354's USB
 
 The management device uses the development IDs `1209:0001`. Its USB serial number is the RP2354 chip ID. Send vendor control transfers on endpoint 0 with recipient `Interface`, `wIndex = 0` and `wValue = VERSION`. Requests with a payload use a single postcard message of up to 1536 bytes, except for the log format below.
 
-| Request                                         | Direction | Payload       |
-| ----------------------------------------------- | --------- | ------------- |
-| 1, get info                                     | IN        | `Info`        |
-| 2, get status                                   | IN        | `Status`      |
-| 3, enter bootloader                             | OUT       | Empty         |
-| 4, command a port                               | OUT       | `PortCommand` |
-| 6, report targets                               | OUT       | `HostReport`  |
-| 7, report identified devices or end the session | OUT       | `HostControl` |
-| 8, change a setting                             | OUT       | `Setting`     |
-| 9, [read the log](#read-the-log)                | IN        | Log entries   |
+| Request                                         | Direction | Payload        |
+| ----------------------------------------------- | --------- | -------------- |
+| 1, get info                                     | IN        | `Info`         |
+| 2, get status                                   | IN        | `Status`       |
+| 3, enter bootloader                             | OUT       | Empty          |
+| 4, command a port                               | OUT       | `PortCommand`  |
+| 6, report targets                               | OUT       | `HostReport`   |
+| 7, report identified devices or end the session | OUT       | `HostControl`  |
+| 8, change a setting                             | OUT       | `Setting`      |
+| 9, [read the log](#read-the-log)                | IN        | Log entries    |
+| 10, set port power policy                       | OUT       | `PolicyChange` |
 
 Read `Info` first. It gives the firmware version, its 20-byte GNU build ID, the hub name, the protocol version and the hardware ID. The hardware ID is an opaque `u16`. A host can update a hub even when it does not recognise the ID. Requests 1 and 3 accept any protocol version. Request 9 uses `wValue` for the log position. Append new `Info` fields at the end. Use `Info::decode` to read the known prefix. All other messages require an exact version match and consume the entire payload. A wire schema change updates `VERSION` automatically. Bump `REVISION` for a change of meaning, such as a change of units.
 
@@ -27,7 +28,7 @@ Physical ports are numbered 1–5. Arrays follow connector order, and bit 0 in a
 
 A change of state advances `Status.revision`, a wrapping `u32`. One client can claim interface 1 for change notifications, usually the host that holds the session. Its interrupt IN endpoint `0x81` sends the latest revision as 4 little-endian bytes. Changes can coalesce. Read status after a notification and periodically for fresh measurements or a missed notification. Uptime, temperature readings, input and port voltages and upstream CC levels do not advance the revision.
 
-The hub's `supply` is the preferred path for a new target. A port's `supply` is its actual path. `charging_budget_mw` is the budget left for charging after the shared host-powered ports have been accounted for. The raw `allocated_mw` is the port's reservation, including estimated conversion losses. It can cover an outstanding offer, a priority or a funded start. The screen and [agent](../api/README.md) count only active agreements against the budget. `type_c_ma` is what a target can draw at 5 V from the external supply before a PD contract, or 0. Connector and input voltages are estimates from the board's dividers. Each of the `thermistors` says what it sits beside. Temperatures are in millidegrees Celsius. Missing samples are `None`.
+The hub's `supply` is the preferred path for a new target. A port's `supply` is its actual path. `power_budget_mw` is the downstream budget after accounting for shared host power. A port's `reserved_mw` covers its commitments, including outstanding offers, funded starts and estimated losses. `power_policy` is the configured policy. `type_c_ma` is what a target can draw at 5 V from the external supply before a PD contract, or 0. Connector and input voltages are estimates from the board's dividers. Each of the `thermistors` says what it sits beside. Temperatures are in millidegrees Celsius. Missing samples are `None`.
 
 `host_power_short` stays set while ports wait for host power or retry after an overload. A waiting port reports `WaitingPower` without a port error. The `power` pin in `faults` can pulse without a fault.
 
@@ -57,7 +58,9 @@ Each entry is a newline-terminated ASCII line containing uptime in microseconds,
 
 Use the port's next command ID, incrementing `command_id` and wrapping from `0xffffffff` to 1. USB accepts one command per port at a time. Read `Status` until the ID matches and `command_result` leaves `Pending`. The port retains that result and its `command_generation` until it accepts another command. Other ports can accept commands during the exchange.
 
-Enable and Disable act on the connector. DFU, Reboot and Debug USB require the same attachment generation and a settled PD contract. The target must list the action on that connector. DFU also requires the DFU USB action (`0x0606`) so the host can reach the target after it restarts. A pending action list gives `NotReady`. A missing action gives `Unsupported`.
+`PolicyChange` sets the same policy on every port in a nonempty 5-bit mask. Policies belong to the connector, so they need no attachment generation. They clear on hub restart.
+
+Enable and Disable act on the connector. PowerCycle requires the same live attachment. DFU, Reboot and Debug USB require the same attachment generation and a settled PD contract. The target must list the action on that connector. DFU also requires the DFU USB action (`0x0606`) so the host can reach the target after it restarts. A pending action list gives `NotReady`. A missing action gives `Unsupported`.
 
 | Result                     | What the Host Knows                                                                               |
 | -------------------------- | ------------------------------------------------------------------------------------------------- |

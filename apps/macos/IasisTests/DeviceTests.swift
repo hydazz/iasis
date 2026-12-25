@@ -184,8 +184,8 @@ struct DeviceTests {
         #expect(selected([1, 2]).powerRequests(on: true).isEmpty)
 
         let mac = RestoreTarget(port: 2, generation: 2, ecid: "00100000a5150007")
-        #expect(selected([2]).reconnectPower == .reconnect(hubs: [RestoreSelection(hub: hub, session: 77, targets: [mac])]))
-        #expect(selected([2, 4]).reconnectPower == nil)
+        #expect(selected([2]).powerCycle == .powerCycle(hubs: [RestoreSelection(hub: hub, session: 77, targets: [mac])]))
+        #expect(selected([2, 4]).powerCycle == nil)
     }
 
     @Test func advanceSetupLeavesOutDevicesWithNothingLeftToSetUp() throws {

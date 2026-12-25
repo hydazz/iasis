@@ -11,7 +11,7 @@ use embassy_time::{Duration, Timer, with_timeout};
 use iasis_firmware::power::{InputAttempt, Inputs};
 use iasis_protocol::{I2cFailure, I2cOperation, PortError, Status};
 
-use crate::{board::Controls, brick::Brick, log::log, outputs::Outputs};
+use crate::{board::Controls, input::Input, log::log, outputs::Outputs};
 
 /// The expander, shift registers and mux share one I²C lock.
 pub struct Io {
@@ -19,7 +19,7 @@ pub struct Io {
     pub controls: Controls,
     pub outputs: Result<Outputs, PortError>,
     pub inputs: Option<Inputs>,
-    pub brick: Brick,
+    pub input: Input,
 }
 
 pub type SharedIo = Mutex<NoopRawMutex, Io>;
@@ -41,7 +41,7 @@ impl Io {
     pub async fn sample(&mut self, status: &mut Status, attempt: InputAttempt) {
         let bus = &mut self.bus;
         self.inputs = None;
-        self.brick.forget(status);
+        self.input.forget(status);
         status.upstream_fusb_device_id = None;
         let mut contract = None;
         status.i2c_root_fault = bus.select(None).await.is_err();
@@ -53,7 +53,7 @@ impl Io {
             }
             let isolated = self.controls.shift & crate::outputs::PD_INPUT_OFF != 0;
             contract = self
-                .brick
+                .input
                 .sample(bus, status, self.inputs, isolated, attempt)
                 .await;
             status.i2c_root_fault |= bus.select(None).await.is_err();
@@ -62,9 +62,9 @@ impl Io {
         status.i2c_recoveries = bus.recoveries;
         status.i2c_isolated = bus.isolated;
         status.i2c_root_fault |= bus.faulted();
-        status.brick_requested_mv = self.brick.requested_mv();
+        status.input_requested_mv = self.input.requested_mv();
         if let Some(contract) = contract.filter(|_| !status.i2c_root_fault) {
-            self.brick.confirm(contract, status);
+            self.input.confirm(contract, status);
         }
     }
 

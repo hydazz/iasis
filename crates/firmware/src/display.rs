@@ -79,7 +79,7 @@ pub struct View {
     pub connected: bool,
     internet_sharing: bool,
     name: iasis_protocol::HubName,
-    brick: bool,
+    external: bool,
     face: Face,
     /// USB link speed in bars (1 for USB 2, 2 for USB 3).
     bars: [u8; 5],
@@ -96,7 +96,7 @@ struct WakeState {
     occupied: u8,
     phases: [Option<OperationPhase>; 5],
     host: bool,
-    brick: bool,
+    external: bool,
     fault: bool,
 }
 
@@ -119,7 +119,7 @@ impl Sleep {
                 .each_ref()
                 .map(|port| port.operation.map(|job| job.phase)),
             host: status.upstream_orientation.is_some(),
-            brick: status.supply == Supply::Brick,
+            external: status.supply == Supply::External,
             fault: faulted(status),
         };
         if self.state != Some(state) {
@@ -143,13 +143,13 @@ impl View {
         let mut pages = 0;
         if (
             self.name,
-            self.brick,
+            self.external,
             self.connected,
             self.internet_sharing,
             self.face,
         ) != (
             old.name,
-            old.brick,
+            old.external,
             old.connected,
             old.internet_sharing,
             old.face,
@@ -215,7 +215,7 @@ pub fn view(status: &Status, button: &Button, now: u64) -> View {
         },
         connected: status.host.is_some(),
         internet_sharing: status.host.is_some_and(|host| host.internet_sharing),
-        brick: status.supply == Supply::Brick,
+        external: status.supply == Supply::External,
         face,
         bars: status.ports.each_ref().map(|port| match port.link {
             Some(Link::Usb2) => 1,
@@ -230,7 +230,7 @@ pub fn view(status: &Status, button: &Button, now: u64) -> View {
     let selected = button.selected.map(|port| &status.ports[port.index()]);
     if status.i2c_root_fault {
         view.lines = pair("I2C fault", "Targets off");
-    } else if status.brick_input_fault {
+    } else if status.input_fault {
         view.lines = pair("Power fault", "Targets off");
     } else if let Some(selection) = button.confirmation() {
         let count = selection.ecids.iter().filter(|&&id| id != 0).count();
@@ -266,7 +266,7 @@ pub fn view(status: &Status, button: &Button, now: u64) -> View {
         for (cell, port) in view.cells.iter_mut().zip(&status.ports) {
             if let Some(mv) = port.vbus_mv.map(u32::from)
                 && port.occupied()
-                && port.supply == Supply::Brick
+                && port.supply == Supply::External
             {
                 if mv >= 9950 {
                     write!(cell, "{}V", (mv + 500) / 1000).unwrap();
@@ -289,7 +289,7 @@ fn pair(first: &str, second: &str) -> [String<32>; 2] {
 }
 
 fn faulted(status: &Status) -> bool {
-    status.i2c_root_fault || status.brick_input_fault || status.ports.iter().any(attention)
+    status.i2c_root_fault || status.input_fault || status.ports.iter().any(attention)
 }
 
 fn attention(port: &PortStatus) -> bool {
@@ -424,7 +424,7 @@ fn operation_line(port: &PortStatus, job: iasis_protocol::OperationStatus) -> &'
     }
 }
 
-/// Current operation or charging agreement.
+/// Current operation or power agreement.
 fn port_line(status: &Status, port: &PortStatus) -> String<32> {
     let mut line = String::new();
     if let Some(job) = port
@@ -441,7 +441,7 @@ fn port_line(status: &Status, port: &PortStatus) -> String<32> {
                 write!(line, " {}%", job.progress.min(99)).unwrap();
             }
         }
-    } else if port.state == PortState::WaitingPower && status.supply != Supply::Brick {
+    } else if port.state == PortState::WaitingPower && status.supply != Supply::External {
         line.push_str("Connect external power").unwrap();
     } else if let Some(power) = port.power() {
         let (mv, ma) = (power.millivolts, power.milliamps);
@@ -460,7 +460,7 @@ fn port_line(status: &Status, port: &PortStatus) -> String<32> {
 
 fn overview(status: &Status, restoring: bool) -> String<32> {
     let mut line = String::new();
-    if status.supply != Supply::Brick
+    if status.supply != Supply::External
         && let Some(error) = status.upstream_error
     {
         line.push_str(error.text()).unwrap();
@@ -477,15 +477,15 @@ fn overview(status: &Status, restoring: bool) -> String<32> {
         }
     } else if status.supply == Supply::HostPresence && status.host_power_short {
         line.push_str("Connect external power").unwrap();
-    } else if status.supply == Supply::Brick {
+    } else if status.supply == Supply::External {
         if let Some(mv) = status.bus_mv {
             write!(line, "{}.{}V  ", mv / 1000, mv % 1000 / 100).unwrap();
         }
         write!(
             line,
             "{}/{}W",
-            watts(status.agreement_mw()),
-            watts(status.charging_budget_mw)
+            watts(status.reserved_mw()),
+            watts(status.power_budget_mw)
         )
         .unwrap();
     }
@@ -521,7 +521,7 @@ pub fn draw<D: DrawTarget<Color = BinaryColor>>(
     )?;
     let mut right = 127;
     for (shown, rows) in [
-        (view.brick, PLUG),
+        (view.external, PLUG),
         (view.connected, USB),
         (view.internet_sharing, NETWORK),
     ] {
@@ -767,7 +767,7 @@ mod tests {
             debug_actions: DebugActions::Listed([
                 0x0606, 0x0106, 0x0105, 0, 0, 0, 0, 0, 0, 0, 0, 0,
             ]),
-            supply: Supply::Brick,
+            supply: Supply::External,
             contract_mv: mv,
             contract_ma: ma,
             orientation: Some(Orientation::Cc2),
@@ -941,7 +941,7 @@ mod tests {
             (usb(1500), "USB-C 5V 1.5A (7.5W)"),
             (usb(3000), "USB-C 5V 3A (15W)"),
             (contract(9000, 2220), "9V 2.22A (19.98W)"),
-            // The host's 5 V / 0 mA contract carries Apple commands, not charging.
+            // The host's 5 V / 0 mA contract carries Apple commands without supplying power.
             (
                 PortStatus {
                     supply: Supply::HostPresence,
@@ -971,7 +971,7 @@ mod tests {
         assert!(lit(&status, &button, 200_000 + IDLE_MS - 1));
         assert!(!lit(&status, &button, 200_000 + IDLE_MS));
         status.bus_mv = Some(20_100);
-        status.supply = Supply::Brick;
+        status.supply = Supply::External;
         assert!(lit(&status, &button, 400_000));
         status.bus_mv = Some(19_900);
         status.ports[0].vbus_mv = Some(8_950);
@@ -1005,7 +1005,7 @@ mod tests {
         assert!(lit(&status, &button, 2_000_000 + IDLE_MS - 1));
         assert!(!lit(&status, &button, 2_000_000 + IDLE_MS));
 
-        status.brick_input_fault = true;
+        status.input_fault = true;
         assert!(lit(&status, &button, 3_000_000));
         assert!(!lit(&status, &button, 3_000_000 + IDLE_MS));
 
@@ -1042,7 +1042,7 @@ mod tests {
                 ..status
             },
             Status {
-                brick_input_fault: true,
+                input_fault: true,
                 ..status
             },
         ] {
@@ -1144,7 +1144,7 @@ mod tests {
                 18_400 => {
                     status.settings.name = iasis_protocol::HubName::new("Workshop Bench 2").unwrap()
                 }
-                18_600 => status.supply = Supply::Brick,
+                18_600 => status.supply = Supply::External,
                 18_800 => {
                     status.host = Some(iasis_protocol::HostSession {
                         id: 1,

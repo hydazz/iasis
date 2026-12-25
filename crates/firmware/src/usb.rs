@@ -167,6 +167,13 @@ impl Handler for Management<'_> {
                     OutResponse::Rejected
                 })
             }
+            protocol::SET_POWER_POLICY => Some(
+                if protocol::decode(data).is_ok_and(|change| self.ports.set_power_policy(change)) {
+                    OutResponse::Accepted
+                } else {
+                    OutResponse::Rejected
+                },
+            ),
             protocol::SETTINGS => match protocol::decode::<protocol::Setting>(data) {
                 Ok(change) if self.settings.borrow_mut().save(change) => {
                     Some(OutResponse::Accepted)

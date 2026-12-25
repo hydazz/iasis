@@ -808,7 +808,6 @@ pub struct PdPhy<'a, 'p> {
     pub offered: &'a Cell<bool>,
     pub offers: &'a Cell<Offers>,
     pub sent_mw: &'a Cell<Option<u32>>,
-    pub unanswered: &'a Cell<bool>,
     /// The last message was an offer that got no GoodCRC. Repeats of it aren't logged.
     pub repeating: bool,
 }
@@ -886,7 +885,6 @@ impl Driver for PdPhy<'_, '_> {
         }
         if offer && result.is_err() {
             self.offered.set(false);
-            self.unanswered.set(true);
             self.phy.line.signal(());
         }
         result

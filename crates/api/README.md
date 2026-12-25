@@ -22,19 +22,19 @@ printf '{"op":"state"}\n' | nc -U /run/iasis/agent.sock
 
 Each reply occupies a single line and contains `"ok"`, `"firmware_current"`, an object with an `error` string, or a named result such as `{"state":{…}}`. A `watch` request streams the initial state and each change on the same connection. Open another connection to issue further commands.
 
-| Requests                                                     | Use                                                                           |
-| ------------------------------------------------------------ | ----------------------------------------------------------------------------- |
-| `state`, `watch`, `diagnostics`                              | Read agent state or query one hub's live USB and firmware diagnostics         |
-| `report`                                                     | Read recent events as a [report](../iasis/README.md#save-a-diagnostic-report) |
-| `plan`, `restore`, `revive`, `advance_setup`                 | Identify devices, submit work and follow its progress                         |
-| `dfu`, `reboot`, `reconnect`, `power`, `charge`, `debug_usb` | Control a device or port                                                      |
-| `rename`, `brightness`, `update`                             | Change hub settings or write firmware                                         |
-| `catalog`, `releases`, `download`, `import`, `remove`        | Find, fetch, import or remove an IPSW                                         |
-| `cancel_download`, `retry_download`                          | Cancel a transfer, dismiss its error or retry it                              |
-| `sharing`, `restore_settings`                                | Turn USB internet sharing on or off, or change the restore settings           |
-| `create_supervision`                                         | Generate a supervision identity when the agent has none                       |
-| `check_supervision_access`                                   | Check import or export access before asking for the archive password          |
-| `import_supervision`, `export_supervision`                   | Replace or export the supervision identity                                    |
+| Requests                                                                 | Use                                                                           |
+| ------------------------------------------------------------------------ | ----------------------------------------------------------------------------- |
+| `state`, `watch`, `diagnostics`                                          | Read agent state or query one hub's live USB and firmware diagnostics         |
+| `report`                                                                 | Read recent events as a [report](../iasis/README.md#save-a-diagnostic-report) |
+| `plan`, `restore`, `revive`, `advance_setup`                             | Identify devices, submit work and follow its progress                         |
+| `dfu`, `reboot`, `power_cycle`, `power`, `set_power_policy`, `debug_usb` | Control a device or port                                                      |
+| `rename`, `brightness`, `update`                                         | Change hub settings or write firmware                                         |
+| `catalog`, `releases`, `download`, `import`, `remove`                    | Find, fetch, import or remove an IPSW                                         |
+| `cancel_download`, `retry_download`                                      | Cancel a transfer, dismiss its error or retry it                              |
+| `sharing`, `restore_settings`                                            | Turn USB internet sharing on or off, or change the restore settings           |
+| `create_supervision`                                                     | Generate a supervision identity when the agent has none                       |
+| `check_supervision_access`                                               | Check import or export access before asking for the archive password          |
+| `import_supervision`, `export_supervision`                               | Replace or export the supervision identity                                    |
 
 Wait for `"ok"` from `check_supervision_access` before prompting. Linux may ask for administrator approval at this point. The agent checks access again on each import or export. Both operations require a nonempty backup password.
 
@@ -99,15 +99,22 @@ A restore estimate is an optional UTC timestamp, also in a `working` status as `
 
 ## Port Power
 
-Use `power` with `hub`, `port` and `on` for a physical port, including an empty one. Check `switchable` before offering this action. For a connected device with `reconnect` set, send `reconnect` with the same `hubs` selections as `reboot`. This cycles the connection and waits for valid VBUS. It can complete before USB enumeration.
+Use `power` with `hub`, `port` and `on` for a physical port, including an empty one. Check `switchable` first. For a connected device with `power_cycle` set, send `power_cycle` with the same `hubs` selections as `reboot`. It waits for valid VBUS. USB can enumerate later.
 
-The hub's `pool.budget_mw` is the available charging budget. `pool.allocated_mw` sums each port's `allocated_mw`, the cost of its active `power` agreement including estimated conversion losses. This uses the PD operating current or Type-C allowance. It excludes pending offers, priorities and host-powered ports. The [raw diagnostics](../protocol/README.md#read-status) report reservations separately. Neither figure measures consumption.
-
-Send `charge` to change a port's [temporary charging preference](../iasis/README.md#port-power). For `charging`, use `{"priority":30}`, `{"limit":10}` or `"automatic"`. A port reports the active preference as `priority_w` or `limit_w`. Acknowledgement confirms the setting. Read the agreement separately.
+Send one `set_power_policy` per hub. Use `limit` or `priority` with integer `watts` from 5 to 80, or `{"mode":"automatic"}` to clear the [policy](../iasis/README.md#port-power).
 
 ```json
-{ "op": "charge", "hub": "80000000A515000F", "port": 2, "charging": { "priority": 30 } }
+{
+  "op": "set_power_policy",
+  "hub": "80000000A515000F",
+  "ports": [1, 2, 3],
+  "policy": { "mode": "limit", "watts": 5 }
+}
 ```
+
+The port reports the configured `power_policy`. Acknowledgement confirms the setting. Read `power` separately for the active agreement or Type-C allowance.
+
+`pool.budget_mw` is the available external power budget. `pool.reserved_mw` sums the ports' `reserved_mw`, including outstanding offers and estimated losses. These figures do not measure consumption.
 
 ## Change the API
 

@@ -321,7 +321,7 @@ pub fn assess(
     } else if usb_mode == Some(AppleMode::Recovery) && !single.is_some_and(is_mac) {
         Signal::AlreadyRecovery
     } else if status.i2c_root_fault
-        || status.brick_input_fault
+        || status.input_fault
         || p.error.is_some()
         || p.state == PortState::Fault
         || p.faults.is_some_and(|f| f.cc)
@@ -330,7 +330,7 @@ pub fn assess(
     } else if !p.enabled || p.state == PortState::Disabled {
         Signal::Disabled
     } else if p.state == PortState::WaitingPower {
-        if status.supply == Supply::Off && status.charging_budget_mw == 0 {
+        if status.supply == Supply::Off && status.power_budget_mw == 0 {
             Signal::NoTargetPower
         } else if status.supply == Supply::HostPresence && status.host_power_short {
             Signal::HostPowerShort
@@ -489,7 +489,7 @@ pub(crate) mod tests {
             debug_actions: DebugActions::Listed([
                 0x0606, 0x0106, 0x0105, 0, 0, 0, 0, 0, 0, 0, 0, 0,
             ]),
-            supply: Supply::Brick,
+            supply: Supply::External,
             vbus_ok: true,
             orientation: Some(Orientation::Cc1),
             faults: Some(PortFaults {
@@ -666,7 +666,7 @@ pub(crate) mod tests {
             report(&st, &s, Some(&attempt)).outcome,
             Some(Outcome::NoDfuObserved)
         );
-        st.brick_input_fault = true;
+        st.input_fault = true;
         assert_eq!(report(&st, &s, Some(&attempt)).signal, Signal::Fault);
     }
 
@@ -738,7 +738,7 @@ pub(crate) mod tests {
         assert_eq!(report(&st, &s, None).signal, Signal::NoAttachment);
         st.ports[0].state = PortState::Debouncing;
         st.ports[0].supply = Supply::Off;
-        st.supply = Supply::Brick;
+        st.supply = Supply::External;
         assert_eq!(report(&st, &s, None).signal, Signal::Settling);
         st.ports[0].state = PortState::WaitingPower;
         st.supply = Supply::Off;
@@ -748,8 +748,8 @@ pub(crate) mod tests {
         st.host_allowance_ma = 1500;
         st.host_power_short = true;
         assert_eq!(report(&st, &s, None).signal, Signal::HostPowerShort);
-        st.supply = Supply::Brick;
-        st.charging_budget_mw = 60_000;
+        st.supply = Supply::External;
+        st.power_budget_mw = 60_000;
         assert_eq!(report(&st, &s, None).signal, Signal::WaitingPower);
         st.ports[0].error = Some(PortError::DischargeTimeout);
         assert_eq!(report(&st, &s, None).signal, Signal::Fault);

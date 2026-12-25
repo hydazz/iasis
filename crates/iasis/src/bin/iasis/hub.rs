@@ -74,7 +74,7 @@ pub fn list(state: &State, screen: &Screen) -> String {
     if state.hubs.is_empty() && state.updating_hubs.is_empty() {
         return "No Iasis hubs are connected.\n".into();
     }
-    let mut grid = Grid::new(["HUB", "SERIAL", "IASISOS", "POWER", "ALLOCATED"]).flexible(0);
+    let mut grid = Grid::new(["HUB", "SERIAL", "IASISOS", "POWER", "RESERVED"]).flexible(0);
     let mut notices = String::new();
     for hub in &state.hubs {
         let readable = !hub.ports.is_empty();
@@ -83,7 +83,7 @@ pub fn list(state: &State, screen: &Screen) -> String {
             hub.serial.clone(),
             hub.firmware.clone(),
             if readable { words::supply(hub) } else { "" }.into(),
-            hub.pool.map(words::allocation).unwrap_or_default(),
+            hub.pool.map(words::reserved).unwrap_or_default(),
         ]);
         // A notice can include a command or URL that must survive a narrow terminal.
         let lines = text::notices(state, hub);

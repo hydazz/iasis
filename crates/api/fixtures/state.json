@@ -13,11 +13,11 @@
         "required": false
       },
       "upstream_mbps": 10000,
-      "supply": "brick",
+      "supply": "external",
       "shortage": null,
       "pool": {
         "budget_mw": 90000,
-        "allocated_mw": 82890
+        "reserved_mw": 82890
       },
       "host": true,
       "restores": true,
@@ -59,8 +59,11 @@
             "milliamps": 3000
           },
           "switchable": false,
-          "reconnect": false,
-          "allocated_mw": 46440,
+          "power_cycle": false,
+          "power_policy": {
+            "mode": "automatic"
+          },
+          "reserved_mw": 46440,
           "fault": null,
           "dfu": false,
           "advance_setup": null,
@@ -130,9 +133,12 @@
             "milliamps": 1500
           },
           "switchable": true,
-          "reconnect": true,
-          "limit_w": 10,
-          "allocated_mw": 8010,
+          "power_cycle": true,
+          "power_policy": {
+            "mode": "limit",
+            "watts": 10
+          },
+          "reserved_mw": 8010,
           "fault": null,
           "dfu": false,
           "advance_setup": null,
@@ -173,8 +179,11 @@
           "debug_usb": false,
           "power": null,
           "switchable": true,
-          "reconnect": false,
-          "allocated_mw": 0,
+          "power_cycle": false,
+          "power_policy": {
+            "mode": "automatic"
+          },
+          "reserved_mw": 0,
           "fault": "Overcurrent",
           "dfu": false,
           "advance_setup": null,
@@ -219,9 +228,12 @@
             "milliamps": 3000
           },
           "switchable": true,
-          "reconnect": true,
-          "priority_w": 30,
-          "allocated_mw": 28440,
+          "power_cycle": true,
+          "power_policy": {
+            "mode": "priority",
+            "watts": 30
+          },
+          "reserved_mw": 28440,
           "fault": null,
           "dfu": false,
           "advance_setup": null,
@@ -265,8 +277,11 @@
           "debug_usb": false,
           "power": null,
           "switchable": true,
-          "reconnect": false,
-          "allocated_mw": 0,
+          "power_cycle": false,
+          "power_policy": {
+            "mode": "automatic"
+          },
+          "reserved_mw": 0,
           "fault": "Overcurrent",
           "dfu": false,
           "advance_setup": null,
@@ -326,8 +341,11 @@
           "debug_usb": false,
           "power": null,
           "switchable": false,
-          "reconnect": false,
-          "allocated_mw": 0,
+          "power_cycle": false,
+          "power_policy": {
+            "mode": "automatic"
+          },
+          "reserved_mw": 0,
           "fault": null,
           "dfu": false,
           "advance_setup": null,
@@ -368,8 +386,11 @@
           "debug_usb": false,
           "power": null,
           "switchable": false,
-          "reconnect": false,
-          "allocated_mw": 0,
+          "power_cycle": false,
+          "power_policy": {
+            "mode": "automatic"
+          },
+          "reserved_mw": 0,
           "fault": null,
           "dfu": false,
           "advance_setup": null,
@@ -410,8 +431,11 @@
           "debug_usb": false,
           "power": null,
           "switchable": false,
-          "reconnect": false,
-          "allocated_mw": 0,
+          "power_cycle": false,
+          "power_policy": {
+            "mode": "automatic"
+          },
+          "reserved_mw": 0,
           "fault": null,
           "dfu": false,
           "advance_setup": null,
@@ -452,8 +476,11 @@
           "debug_usb": false,
           "power": null,
           "switchable": true,
-          "reconnect": true,
-          "allocated_mw": 0,
+          "power_cycle": true,
+          "power_policy": {
+            "mode": "automatic"
+          },
+          "reserved_mw": 0,
           "fault": null,
           "dfu": false,
           "advance_setup": null,
@@ -495,8 +522,11 @@
           "debug_usb": false,
           "power": null,
           "switchable": true,
-          "reconnect": true,
-          "allocated_mw": 0,
+          "power_cycle": true,
+          "power_policy": {
+            "mode": "automatic"
+          },
+          "reserved_mw": 0,
           "fault": null,
           "dfu": false,
           "advance_setup": null,
@@ -568,8 +598,11 @@
           "debug_usb": false,
           "power": null,
           "switchable": true,
-          "reconnect": false,
-          "allocated_mw": 0,
+          "power_cycle": false,
+          "power_policy": {
+            "mode": "automatic"
+          },
+          "reserved_mw": 0,
           "fault": null,
           "dfu": false,
           "advance_setup": null,
@@ -610,8 +643,11 @@
           "debug_usb": false,
           "power": null,
           "switchable": true,
-          "reconnect": false,
-          "allocated_mw": 0,
+          "power_cycle": false,
+          "power_policy": {
+            "mode": "automatic"
+          },
+          "reserved_mw": 0,
           "fault": null,
           "dfu": false,
           "advance_setup": null,
@@ -655,8 +691,11 @@
           "debug_usb": true,
           "power": null,
           "switchable": true,
-          "reconnect": true,
-          "allocated_mw": 0,
+          "power_cycle": true,
+          "power_policy": {
+            "mode": "automatic"
+          },
+          "reserved_mw": 0,
           "fault": null,
           "dfu": false,
           "advance_setup": null,
@@ -700,8 +739,11 @@
           "debug_usb": true,
           "power": null,
           "switchable": true,
-          "reconnect": true,
-          "allocated_mw": 0,
+          "power_cycle": true,
+          "power_policy": {
+            "mode": "automatic"
+          },
+          "reserved_mw": 0,
           "fault": null,
           "dfu": false,
           "advance_setup": null,
@@ -745,8 +787,11 @@
           "debug_usb": false,
           "power": null,
           "switchable": true,
-          "reconnect": true,
-          "allocated_mw": 0,
+          "power_cycle": true,
+          "power_policy": {
+            "mode": "automatic"
+          },
+          "reserved_mw": 0,
           "fault": null,
           "dfu": false,
           "advance_setup": null,
@@ -806,8 +851,11 @@
           "debug_usb": false,
           "power": null,
           "switchable": true,
-          "reconnect": true,
-          "allocated_mw": 0,
+          "power_cycle": true,
+          "power_policy": {
+            "mode": "automatic"
+          },
+          "reserved_mw": 0,
           "fault": null,
           "dfu": false,
           "advance_setup": "complete",
@@ -848,8 +896,11 @@
           "debug_usb": true,
           "power": null,
           "switchable": true,
-          "reconnect": true,
-          "allocated_mw": 0,
+          "power_cycle": true,
+          "power_policy": {
+            "mode": "automatic"
+          },
+          "reserved_mw": 0,
           "fault": null,
           "dfu": false,
           "advance_setup": null,
@@ -890,8 +941,11 @@
           "debug_usb": false,
           "power": null,
           "switchable": true,
-          "reconnect": true,
-          "allocated_mw": 0,
+          "power_cycle": true,
+          "power_policy": {
+            "mode": "automatic"
+          },
+          "reserved_mw": 0,
           "fault": null,
           "dfu": false,
           "advance_setup": "complete",
@@ -932,8 +986,11 @@
           "debug_usb": false,
           "power": null,
           "switchable": true,
-          "reconnect": true,
-          "allocated_mw": 0,
+          "power_cycle": true,
+          "power_policy": {
+            "mode": "automatic"
+          },
+          "reserved_mw": 0,
           "fault": null,
           "dfu": false,
           "advance_setup": "complete",
@@ -974,8 +1031,11 @@
           "debug_usb": false,
           "power": null,
           "switchable": false,
-          "reconnect": false,
-          "allocated_mw": 0,
+          "power_cycle": false,
+          "power_policy": {
+            "mode": "automatic"
+          },
+          "reserved_mw": 0,
           "fault": null,
           "dfu": false,
           "advance_setup": null,

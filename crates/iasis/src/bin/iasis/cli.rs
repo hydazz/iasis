@@ -45,7 +45,7 @@ pub enum Command {
     Dfu(Act),
     /// Restart devices
     Restart(Act),
-    /// Show ports and control power, charging or Debug USB
+    /// Show ports and control their power or Debug USB
     #[command(subcommand)]
     Port(PortCommand),
     /// List, show, rename and update hubs
@@ -267,27 +267,25 @@ pub enum PortCommand {
         #[command(flatten)]
         view: View,
     },
-    /// Switch ports on or off
+    /// Switch ports on or off, or cycle their power
     Power {
         #[arg(value_enum)]
-        state: Switch,
+        state: PowerSwitch,
         #[command(flatten)]
         act: Act,
     },
-    /// Disconnect and restore power while keeping the port's reservation
-    Reconnect(Act),
-    /// Set a charging preference (5-60 W) for up to 10 minutes
-    #[command(group(clap::ArgGroup::new("charging").required(true).args(["priority", "limit", "auto"])))]
-    Charge {
-        /// Prefer this many watts after funding starts and protected contracts
-        #[arg(long, value_name = "WATTS", value_parser = clap::value_parser!(u8).range(5..=60))]
-        priority: Option<u8>,
-        /// Limit the offer in watts. Reconnect to lower an existing USB-C starting current
-        #[arg(long, value_name = "WATTS", value_parser = clap::value_parser!(u8).range(5..=60))]
-        limit: Option<u8>,
-        /// Return to automatic allocation
+    /// Set how ports share power until the hub restarts
+    #[command(group(clap::ArgGroup::new("policy").required(true).args(["auto", "limit", "priority"])))]
+    Policy {
+        /// Share power according to demand
         #[arg(long)]
         auto: bool,
+        /// Cap new offers at this many watts (5-80)
+        #[arg(long, value_name = "WATTS", value_parser = clap::value_parser!(u8).range(5..=80))]
+        limit: Option<u8>,
+        /// Favour the ports up to this many watts when devices compete (5-80)
+        #[arg(long, value_name = "WATTS", value_parser = clap::value_parser!(u8).range(5..=80))]
+        priority: Option<u8>,
         #[command(flatten)]
         act: Act,
     },
@@ -413,6 +411,14 @@ pub enum SupervisionCommand {
     Import { file: PathBuf },
 }
 
+#[derive(Clone, Copy, PartialEq, ValueEnum)]
+pub enum PowerSwitch {
+    On,
+    Off,
+    /// Disconnect power and USB, then wait for power to return
+    Cycle,
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 pub enum Switch {
     On,
@@ -467,24 +473,24 @@ mod tests {
         else {
             panic!("port power");
         };
-        assert!(!state.on());
+        assert!(state == PowerSwitch::Off);
         assert_eq!(ports(&act), [2, 4]);
         assert_eq!(act.hub.hub.as_deref(), Some("80000000A515000F"));
     }
 
     #[test]
-    fn charging_takes_one_explicit_preference() {
-        for args in ["1 --priority 30", "1,2 --limit 10", "1 --auto"] {
-            assert!(parse(&format!("port charge {args}")).is_ok(), "{args}");
+    fn a_policy_is_one_explicit_choice() {
+        for args in ["1 --priority 80", "1,2 --limit 5", "1 --auto"] {
+            assert!(parse(&format!("port policy {args}")).is_ok(), "{args}");
         }
         for args in [
             "1",
             "1 --priority 4",
-            "1 --limit 61",
+            "1 --limit 81",
             "1 --auto --priority 10",
             "1 --priority 20 --limit 10",
         ] {
-            assert!(parse(&format!("port charge {args}")).is_err(), "{args}");
+            assert!(parse(&format!("port policy {args}")).is_err(), "{args}");
         }
     }
 
@@ -497,8 +503,8 @@ mod tests {
             "dfu",
             "restart",
             "port power on",
-            "port reconnect",
-            "port charge --auto",
+            "port power cycle",
+            "port policy --auto",
             "jobs show",
             "jobs follow",
         ] {

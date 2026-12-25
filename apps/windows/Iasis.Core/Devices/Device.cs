@@ -233,7 +233,7 @@ public sealed class DeviceActions
 {
     public DfuRequest? Dfu { get; }
     public RebootRequest? Restart { get; }
-    public ReconnectRequest? Reconnect { get; }
+    public PowerCycleRequest? PowerCycle { get; }
     public AdvanceSetupRequest? AdvanceSetup { get; }
     public List<Selection>? Revive { get; }
     public List<Selection>? Restore { get; }
@@ -250,9 +250,9 @@ public sealed class DeviceActions
         }
         if (devices.Selections() is { } hubs)
         {
-            if (selected is [var single] && single.Port.Reconnect)
+            if (selected is [var single] && single.Port.PowerCycle)
             {
-                Reconnect = new ReconnectRequest(hubs);
+                PowerCycle = new PowerCycleRequest(hubs);
             }
             if (devices.All(device => device.Port.Restore))
             {
@@ -358,11 +358,7 @@ public static class PowerReadings
     public static string Agreement(this Port port)
     {
         var agreement = port.Enabled ? port.Power?.Reading() ?? "—" : "Off";
-        if (port.PriorityW is { } priority)
-        {
-            return $"{agreement}\nPriority {priority} W";
-        }
-        return port.LimitW is { } limit ? $"{agreement}\nLimit {limit} W" : agreement;
+        return port.PowerPolicy.Mode == PolicyMode.Automatic ? agreement : $"{agreement}\n{port.PowerPolicy}";
     }
 
     public static int WholeWatts(uint milliwatts) => (int)((milliwatts + 500) / 1000);

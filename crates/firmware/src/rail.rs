@@ -27,7 +27,7 @@ const SETTLE_MS: u64 = 30_000;
 fn tolerance_us(supply: Supply) -> u64 {
     match supply {
         Supply::HostPresence => HOST_MS * 1000,
-        Supply::Brick | Supply::Off => 20_000,
+        Supply::External | Supply::Off => 20_000,
     }
 }
 
@@ -538,7 +538,7 @@ mod tests {
 
     #[test]
     fn a_voltage_dip_has_a_deadline_even_without_another_sample() {
-        for (supply, tolerance) in [(Supply::Brick, 20_000), (Supply::HostPresence, 30_000)] {
+        for (supply, tolerance) in [(Supply::External, 20_000), (Supply::HostPresence, 30_000)] {
             let mut voltage = OutOfRange::default();
             assert!(!voltage.take(0, supply, false, false));
             assert_eq!(voltage.due(supply), Some(tolerance));

@@ -8,7 +8,7 @@
       "retained_update": false,
       "side_power_enabled": false,
       "shift_outputs_enabled": false,
-      "brick_input_fault": false,
+      "input_fault": false,
       "host_limiter_fault": false,
       "host_limiter_assertions": 0,
       "host_power_short": false,
@@ -36,8 +36,8 @@
             0
           ],
           "pd_request": null,
-          "allocated_mw": 68250,
-          "charging": "automatic",
+          "reserved_mw": 68250,
+          "power_policy": "automatic",
           "type_c_ma": 0,
           "contract_mv": 20000,
           "contract_ma": 3250,
@@ -95,8 +95,8 @@
             0
           ],
           "pd_request": null,
-          "allocated_mw": 0,
-          "charging": "automatic",
+          "reserved_mw": 0,
+          "power_policy": "automatic",
           "type_c_ma": 0,
           "contract_mv": 0,
           "contract_ma": 0,
@@ -139,8 +139,8 @@
             0
           ],
           "pd_request": null,
-          "allocated_mw": 0,
-          "charging": "automatic",
+          "reserved_mw": 0,
+          "power_policy": "automatic",
           "type_c_ma": 0,
           "contract_mv": 0,
           "contract_ma": 0,
@@ -183,8 +183,8 @@
             0
           ],
           "pd_request": null,
-          "allocated_mw": 0,
-          "charging": "automatic",
+          "reserved_mw": 0,
+          "power_policy": "automatic",
           "type_c_ma": 0,
           "contract_mv": 0,
           "contract_ma": 0,
@@ -227,8 +227,8 @@
             0
           ],
           "pd_request": null,
-          "allocated_mw": 0,
-          "charging": "automatic",
+          "reserved_mw": 0,
+          "power_policy": "automatic",
           "type_c_ma": 0,
           "contract_mv": 0,
           "contract_ma": 0,
@@ -268,7 +268,7 @@
       "host_allowance_ma": 0,
       "host_limit_ma": 0,
       "ch224_current_50ma": null,
-      "brick_source_pdos": [
+      "input_pdos": [
         0,
         0,
         0,
@@ -277,8 +277,8 @@
         0,
         0
       ],
-      "brick_requested_mv": 0,
-      "charging_budget_mw": 90000,
+      "input_requested_mv": 0,
+      "power_budget_mw": 90000,
       "i2c_timeouts": 0,
       "i2c_recoveries": 0,
       "i2c_isolated": 0,

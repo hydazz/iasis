@@ -83,7 +83,7 @@ fn indicators(status: &Status, control: &Button, now: u64, threshold: u8) -> [[u
         return pixels.map(scale);
     }
     let mut pixels = [OFF; 6];
-    pixels[0] = if status.i2c_root_fault || status.brick_input_fault {
+    pixels[0] = if status.i2c_root_fault || status.input_fault {
         RED
     } else if control.confirmation().is_some() {
         if now % 800 < 400 {
@@ -322,7 +322,7 @@ mod tests {
         assert_eq!(pixels[5], GREEN);
         assert!(dimmed(pixels[4], GREEN));
         assert!(dimmed(indicators(&status, &button, 8400)[0], PURPLE));
-        status.brick_input_fault = true;
+        status.input_fault = true;
         assert_eq!(indicators(&status, &button, 8000)[0], RED);
     }
 

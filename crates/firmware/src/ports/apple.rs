@@ -7,12 +7,9 @@ use iasis_protocol::{
     AppleMode, CommandError, CommandResult, DebugActions, PortAction, PortCommand, PortError, Usb,
 };
 
-use super::{Policy, Port, now_ms};
+use super::{PD_SILENT, Policy, Port, now_ms};
 use crate::log::log;
 
-/// Report no Apple debug actions without a contract by then. Keep offering in case the sink
-/// is slow.
-const PD_SILENT: Duration = Duration::from_secs(1);
 /// Apple sinks can request again about 100 ms after PS_RDY. Leave a quiet interval before
 /// Apple debug traffic.
 const DEBUG_QUIET: Duration = Duration::from_millis(300);
@@ -142,10 +139,7 @@ impl Port<'_> {
             PortAction::MapDebugUsb => &apple::MAP_DEBUG_USB,
             PortAction::UnmapDebugUsb => &apple::UNMAP_DEBUG_USB,
             PortAction::Reboot => &apple::REBOOT,
-            PortAction::Enable
-            | PortAction::Disable
-            | PortAction::Reconnect
-            | PortAction::Charge(_) => {
+            PortAction::Enable | PortAction::Disable | PortAction::PowerCycle => {
                 self.update(|status| {
                     request::complete(
                         status,

@@ -21,14 +21,6 @@ pub const fn setpoint_mv(mv: u16) -> u16 {
     if mv == 5000 { 5100 } else { mv }
 }
 
-/// Bus power budgeted for a nominal output voltage and current.
-pub fn port_cost_mw(millivolts: u16, milliamps: u16) -> u32 {
-    let ma = u64::from(milliamps);
-    let output_uw = u64::from(setpoint_mv(millivolts)) * ma;
-    let loss_uw = PATH_MOHM * ma * ma / 1000;
-    (output_uw + loss_uw).div_ceil(1000) as u32
-}
-
 /// Write an operating current without rounding or trailing zeros.
 pub fn write_current(out: &mut impl core::fmt::Write, ma: u16) -> core::fmt::Result {
     if (1..1000).contains(&ma) {
@@ -63,7 +55,7 @@ pub struct Contract {
 impl Contract {
     /// What a sink can draw without PD at each Type-C current, highest first.
     pub const TYPE_C: [Self; 3] = [Self::at_5v(3000), Self::at_5v(1500), Self::USB_DEFAULT];
-    /// Default Type-C current. A charging port needs at least this to start.
+    /// Default Type-C current. A powered port needs at least this to start.
     pub const USB_DEFAULT: Self = Self::at_5v(900);
 
     const fn at_5v(milliamps: u16) -> Self {
@@ -85,7 +77,14 @@ impl Contract {
     /// Bus power the contract can draw: the converter's setpoint at the current limit plus
     /// the stage and output path loss.
     pub fn cost_mw(self) -> u32 {
-        port_cost_mw(self.millivolts, self.limit_ma)
+        let ma = u64::from(self.limit_ma);
+        let output_uw = u64::from(setpoint_mv(self.millivolts)) * ma;
+        let loss_uw = PATH_MOHM * ma * ma / 1000;
+        (output_uw + loss_uw).div_ceil(1000) as u32
+    }
+
+    pub(crate) fn nominal_mw(self) -> u32 {
+        u32::from(self.millivolts) * u32::from(self.limit_ma) / 1000
     }
 
     pub fn permitted(self, budget_mw: u32, input_mv: u16) -> bool {
@@ -117,20 +116,12 @@ pub fn max_port_cost_mw(input_mv: u16, cable: Cable) -> u32 {
     })
 }
 
-/// Fixed offers put the highest nominal power on the highest rail. Round down
-/// to its 10 mA steps, then account for the losses between bus and connector.
+/// Fund the target at any supported voltage, including conversion losses.
+/// Allocation also applies the attached cable's ceiling.
 pub fn offer_budget_mw(input_mv: u16, watts: u8) -> u32 {
-    let Some(millivolts) = highest_rail(input_mv) else {
-        return 0;
-    };
-    let steps = u32::from(watts) * 100_000 / u32::from(millivolts);
-    let ma = steps.min(300) as u16 * 10;
-    Contract {
-        millivolts,
-        operating_ma: ma,
-        limit_ma: ma,
-    }
-    .cost_mw()
+    fixed_offers(u32::MAX, input_mv, false, Cable::FiveAmp)
+        .limited_to(watts)
+        .cost_mw()
 }
 
 fn highest_rail(input_mv: u16) -> Option<u16> {
@@ -172,6 +163,18 @@ fn fixed(mv: u16, ma: u16) -> FixedSupply {
 pub struct Offers([Option<FixedSupply>; 4]);
 
 impl Offers {
+    /// A connector limit applies to every advertised voltage, independent of
+    /// the conversion losses that the input budget must also cover.
+    pub fn limited_to(mut self, watts: u8) -> Self {
+        for supply in self.0.iter_mut().flatten() {
+            // PDO units are 50 mV and 10 mA.
+            let steps = u32::from(watts) * 2000 / u32::from(supply.raw_voltage());
+            *supply =
+                supply.with_raw_max_current(steps.min(u32::from(supply.raw_max_current())) as u16);
+        }
+        self
+    }
+
     pub fn is_empty(&self) -> bool {
         self.0[0].is_none()
     }
@@ -211,6 +214,16 @@ impl Offers {
             .unwrap_or(0)
     }
 
+    /// Whether the offers cover the contract with no more to spare than [`holding_mw`] leaves.
+    pub(crate) fn only_hold(&self, contract: Contract) -> bool {
+        let floor = contract.cost_mw().max(Contract::USB_DEFAULT.cost_mw());
+        self.cost_mw() < floor + HOLDING_SPARE_MW
+            && self.iter().any(|supply| {
+                supply.raw_voltage() * 50 == contract.millivolts
+                    && supply.raw_max_current() * 10 >= contract.limit_ma
+            })
+    }
+
     /// The objects as the wire carries them, zero padded.
     pub fn raw(&self) -> [u32; 4] {
         self.0.map(|supply| supply.map_or(0, |supply| supply.0))
@@ -241,6 +254,9 @@ fn funded_ma(mv: u16, budget_mw: u32, cable: Cable) -> u16 {
         contract.cost_mw() <= budget_mw
     };
     let (mut low, mut high) = (0_u16, cable.limit_ma(mv) / 10);
+    if funded(high) {
+        return high * 10;
+    }
     while low < high {
         let mid = low + (high - low).div_ceil(2);
         if funded(mid) {
@@ -284,6 +300,9 @@ pub fn fixed_offers(budget_mw: u32, input_mv: u16, unconstrained: bool, cable: C
     offers
 }
 
+/// The most [`holding_mw`] adds to a contract, over every rail and current.
+const HOLDING_SPARE_MW: u32 = 500;
+
 /// Leave one 10 mA step above the contract when the rail permits it. A sink at
 /// its limit can request more. Lower rails also have to stay below the highest
 /// rail's advertised power.
@@ -317,14 +336,14 @@ pub(crate) fn holding_mw(contract: Contract, input_mv: u16, cable: Cable) -> u32
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Funding {
     Host,
-    Brick { budget_mw: u32, input_mv: u16 },
+    External { budget_mw: u32, input_mv: u16 },
 }
 
 impl Funding {
     pub fn covers(self, contract: Contract) -> bool {
         match self {
             Self::Host => contract.millivolts == 5000 && contract.limit_ma == 0,
-            Self::Brick {
+            Self::External {
                 budget_mw,
                 input_mv,
             } => contract.permitted(budget_mw, input_mv),
@@ -456,7 +475,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_first_offer_declares_usb_data_and_the_bricks_power_flag() {
+    fn only_the_first_offer_declares_usb_data_and_the_supplys_power_flag() {
         let offers = fixed_offers(u32::MAX, 20_000, true, Cable::Standard).raw();
         assert_eq!(offers[0], 0x0c01_912c);
         assert!(offers[1..].iter().all(|&raw| raw >> 20 == 0));
@@ -613,7 +632,7 @@ mod tests {
 
     #[test]
     fn a_funded_protected_contract_keeps_its_advertisement() {
-        let brick = |budget_mw| Funding::Brick {
+        let external = |budget_mw| Funding::External {
             budget_mw,
             input_mv: INPUT_MV,
         };
@@ -628,29 +647,29 @@ mod tests {
         // advertisement includes unfunded 3 A offers.
         let shrunk = fixed_offers(held.cost_mw(), INPUT_MV, true, Cable::Standard);
         assert_eq!(
-            advertisement(shrunk, offered, Some(held), brick(held.cost_mw())),
+            advertisement(shrunk, offered, Some(held), external(held.cost_mw())),
             offered
         );
         let full = fixed_offers(u32::MAX, INPUT_MV, true, Cable::Standard);
         assert_eq!(
-            advertisement(full, offered, Some(held), brick(u32::MAX)),
+            advertisement(full, offered, Some(held), external(u32::MAX)),
             offered
         );
         let less = held.cost_mw() - 1;
         let lower = fixed_offers(less, INPUT_MV, true, Cable::Standard);
         assert_eq!(
-            advertisement(lower, offered, Some(held), brick(less)),
+            advertisement(lower, offered, Some(held), external(less)),
             lower
         );
         assert_eq!(
-            advertisement(shrunk, offered, None, brick(held.cost_mw())),
+            advertisement(shrunk, offered, None, external(held.cost_mw())),
             shrunk
         );
         assert_eq!(
-            advertisement(full, Offers::default(), Some(held), brick(u32::MAX)),
+            advertisement(full, Offers::default(), Some(held), external(u32::MAX)),
             full
         );
-        let low_input = Funding::Brick {
+        let low_input = Funding::External {
             budget_mw: u32::MAX,
             input_mv: LOW_INPUT_MV,
         };
@@ -667,7 +686,7 @@ mod tests {
             Cable::Standard,
         );
         let held = contract(20_000, 1500);
-        let funding = Funding::Brick {
+        let funding = Funding::External {
             budget_mw: held.cost_mw(),
             input_mv: INPUT_MV,
         };
@@ -723,7 +742,7 @@ mod tests {
                         assert_eq!(holding, contract(mv, step).cost_mw().max(floor));
                     }
                     assert!(
-                        holding - floor < 500,
+                        holding - floor < HOLDING_SPARE_MW,
                         "{mv} mV {ma} mA: {holding} for {floor}"
                     );
                 }

@@ -90,7 +90,7 @@ public static class HubFacts
         : null;
 
     public static string? PoolText(this Hub hub) => hub.Pool is { } pool
-        ? $"{PowerReadings.WholeWatts(pool.AllocatedMw)} / {PowerReadings.WholeWatts(pool.BudgetMw)} W"
+        ? $"{PowerReadings.WholeWatts(pool.ReservedMw)} / {PowerReadings.WholeWatts(pool.BudgetMw)} W"
         : null;
 
     public static string Detail(this Hub hub) => $"IasisOS {hub.Firmware}, serial {hub.Serial}";

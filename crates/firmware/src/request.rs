@@ -1,8 +1,8 @@
 //! Port command delivery and the subsequent USB observation of DFU or reboot.
 
 use iasis_protocol::{
-    Charging, CommandError, CommandResult, DebugActions, PortAction, PortCommand, PortState,
-    PortStatus, Request, Usb,
+    CommandError, CommandResult, DebugActions, PortAction, PortCommand, PortState, PortStatus,
+    Request, Usb,
 };
 
 pub fn accept(port: &mut PortStatus, command: PortCommand) -> bool {
@@ -92,42 +92,6 @@ impl Tx {
 /// A reboot can disconnect the target for about 1 second. Allow time for it to return.
 pub const VACANT_MS: u64 = 3000;
 
-/// An empty port can be set up before plugging a device in. Once attached,
-/// keep the setting across short CC breaks, including an explicit reconnect.
-#[derive(Clone, Copy, Default)]
-pub struct ChargeSetting {
-    pub charging: Charging,
-    expires: u64,
-    last_attached: Option<u64>,
-}
-
-impl ChargeSetting {
-    pub fn new(charging: Charging, attached: bool, now: u64) -> Self {
-        Self {
-            charging,
-            expires: now + 600_000,
-            last_attached: attached.then_some(now),
-        }
-    }
-
-    pub fn update(&mut self, port: &PortStatus, now: u64) {
-        if self.charging == Charging::Automatic {
-            return;
-        }
-        if port.orientation.is_some() {
-            self.last_attached = Some(now);
-        }
-        if !port.enabled
-            || now >= self.expires
-            || self
-                .last_attached
-                .is_some_and(|at| now.saturating_sub(at) >= VACANT_MS)
-        {
-            *self = Self::default();
-        }
-    }
-}
-
 pub fn check_power(port: &PortStatus, now: u64, command: PortCommand) -> Result<(), CommandError> {
     if port.generation != command.generation {
         return Err(CommandError::StaleAttachment);
@@ -142,13 +106,8 @@ pub fn check_power(port: &PortStatus, now: u64, command: PortCommand) -> Result<
         return Err(CommandError::NotReady);
     }
     match command.action {
-        PortAction::Reconnect if !port.powered_attachment() || port.pd_transition => {
+        PortAction::PowerCycle if !port.powered_attachment() || port.pd_transition => {
             Err(CommandError::NotReady)
-        }
-        PortAction::Charge(Charging::Limit(w) | Charging::Priority(w))
-            if !(5..=60).contains(&w) =>
-        {
-            Err(CommandError::Unsupported)
         }
         _ => Ok(()),
     }
@@ -334,39 +293,13 @@ mod tests {
     }
 
     #[test]
-    fn charge_settings_survive_brief_breaks_and_expire_even_on_an_empty_port() {
-        let empty = PortStatus {
-            enabled: true,
-            ..Default::default()
-        };
-        let connected = PortStatus {
-            orientation: Some(iasis_protocol::Orientation::Cc1),
-            ..attached(1)
-        };
-        let setting = Charging::Priority(30);
-        let mut policy = ChargeSetting::new(setting, false, 0);
-        policy.update(&empty, 30_000);
-        assert_eq!(policy.charging, setting);
-        policy.update(&connected, 31_000);
-        policy.update(&empty, 31_100);
-        policy.update(&connected, 31_200);
-        policy.update(&empty, 32_000);
-        assert_eq!(policy.charging, setting);
-        policy.update(&empty, 35_000 + VACANT_MS);
-        assert_eq!(policy.charging, Charging::Automatic);
-        let mut policy = ChargeSetting::new(setting, false, 100);
-        policy.update(&empty, 600_100);
-        assert_eq!(policy.charging, Charging::Automatic);
-    }
-
-    #[test]
-    fn reconnect_requires_the_same_ready_idle_attachment() {
+    fn a_power_cycle_requires_the_same_ready_idle_attachment() {
         let mut port = attached(3);
         let command = PortCommand {
             port: iasis_protocol::Port::ALL[0],
             generation: 3,
             id: 1,
-            action: PortAction::Reconnect,
+            action: PortAction::PowerCycle,
         };
         assert_eq!(check_power(&port, 0, command), Ok(()));
         assert_eq!(
@@ -395,17 +328,6 @@ mod tests {
         port.faults = None;
         port.state = PortState::Unattached;
         assert_eq!(check_power(&port, 0, command), Err(CommandError::NotReady));
-        assert_eq!(
-            check_power(
-                &port,
-                0,
-                PortCommand {
-                    action: PortAction::Charge(Charging::Limit(4)),
-                    ..command
-                }
-            ),
-            Err(CommandError::Unsupported)
-        );
     }
 
     fn seen(mode: AppleMode) -> Option<Observed> {
@@ -537,9 +459,9 @@ mod tests {
 }
 #[test]
 fn an_unanswered_offer_to_an_established_sink_stays_funded() {
-    let no_charging = Tx::Sent.offer_reservation(None, 0);
-    assert_eq!(no_charging, Some(0));
-    let uncertain = Tx::Unanswered.offer_reservation(no_charging, 16_740);
+    let zero_offer = Tx::Sent.offer_reservation(None, 0);
+    assert_eq!(zero_offer, Some(0));
+    let uncertain = Tx::Unanswered.offer_reservation(zero_offer, 16_740);
     assert_eq!(uncertain, Some(16_740));
     assert_eq!(
         Tx::Unanswered.offer_reservation(uncertain, 4_720),

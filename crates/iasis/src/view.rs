@@ -2,8 +2,7 @@
 
 use iasis_api::{
     self as api, AppleMode, AppleUsb, DeviceKind, DeviceMode, Diagnostics, HubView, JobKind,
-    OperationRun, Pool, PortPower, PortUsb, PortView, StepState, Supply, Usb, UsbDevice,
-    UsbIdentity, UsbLink,
+    OperationRun, Pool, PortUsb, PortView, StepState, Supply, Usb, UsbDevice, UsbIdentity, UsbLink,
 };
 use iasis_protocol::{
     DebugActions, Info, Link, Observed, PORT_COUNT, Port, PortAction, PortState, PortStatus, Status,
@@ -49,14 +48,14 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
         update,
         upstream_mbps: None,
         supply: match status.supply {
-            iasis_protocol::Supply::Brick => Supply::Brick,
+            iasis_protocol::Supply::External => Supply::External,
             iasis_protocol::Supply::HostPresence => Supply::Host,
             iasis_protocol::Supply::Off => Supply::Off,
         },
         shortage: shortage(status),
-        pool: (status.supply == iasis_protocol::Supply::Brick).then(|| Pool {
-            budget_mw: status.charging_budget_mw,
-            allocated_mw: status.agreement_mw(),
+        pool: (status.supply == iasis_protocol::Supply::External).then(|| Pool {
+            budget_mw: status.power_budget_mw,
+            reserved_mw: status.reserved_mw(),
         }),
         host: status.host.is_some(),
         restores: status.restore_session().is_some(),
@@ -95,16 +94,9 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
                     debug_usb: false,
                     power,
                     switchable: false,
-                    reconnect: false,
-                    priority_w: match state.charging {
-                        api::Charging::Priority(w) => Some(w),
-                        _ => None,
-                    },
-                    limit_w: match state.charging {
-                        api::Charging::Limit(w) => Some(w),
-                        _ => None,
-                    },
-                    allocated_mw: power.map_or(0, PortPower::cost_mw),
+                    power_cycle: false,
+                    power_policy: state.power_policy,
+                    reserved_mw: state.reserved_mw,
                     fault: state
                         .error
                         .map(|error| error.text().to_owned())
@@ -143,7 +135,7 @@ pub(crate) fn shortage(status: &Status) -> Option<api::Shortage> {
             if status.upstream_orientation.is_some()
                 && status.host_allowance_ma == 0
                 && status.upstream_error.is_none()
-                && !status.brick_input_fault
+                && !status.input_fault
                 && status
                     .ports
                     .iter()
@@ -177,7 +169,7 @@ pub(crate) fn describe_devices(
         row.switchable = status.host.is_some()
             && slot.can_switch(status.uptime_ms)
             && (!slot.enabled || snapshot.can_switch(port));
-        row.reconnect = row.switchable && slot.enabled && ready & (1 << port.index()) != 0;
+        row.power_cycle = row.switchable && slot.enabled && ready & (1 << port.index()) != 0;
         if !row.occupied {
             continue;
         }
@@ -760,7 +752,7 @@ pub(crate) mod tests {
         let row = &overview.ports[0];
         assert_eq!(row.ecid.as_deref(), Some("000000000000002a"));
         assert!(row.dfu && row.reboot);
-        assert!(row.switchable && row.reconnect);
+        assert!(row.switchable && row.power_cycle);
         assert!(!row.restore && !overview.restores);
     }
 
@@ -852,43 +844,15 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_pool_counts_agreements_rather_than_reservations() {
-        use iasis_protocol::Supply::Brick;
-        let mut status = Status {
-            supply: Brick,
-            charging_budget_mw: 86_457,
-            ..Status::default()
-        };
-        status.ports[0] = PortStatus {
-            state: PortState::Contract,
-            supply: Brick,
-            contract_mv: 15_000,
-            contract_ma: 3000,
-            allocated_mw: 61_440,
-            ..PortStatus::default()
-        };
-        status.ports[1] = PortStatus {
-            state: PortState::Starting,
-            supply: Brick,
-            allocated_mw: 4720,
-            ..PortStatus::default()
-        };
-        let hub = hub(1, &info(), &status);
-        assert_eq!(hub.ports[0].allocated_mw, 46_440);
-        assert_eq!(hub.ports[1].allocated_mw, 0);
-        assert_eq!(hub.pool.unwrap().allocated_mw, 46_440);
-    }
-
-    #[test]
     fn power_distinguishes_a_usb_allowance_from_a_pd_contract() {
-        use iasis_api::PowerAgreement;
+        use iasis_api::{PortPower, PowerAgreement};
         let mut port = PortStatus {
             state: PortState::Ready,
-            supply: iasis_protocol::Supply::Brick,
+            supply: iasis_protocol::Supply::External,
             ..PortStatus::default()
         };
-        // The port is charging, but VBUS hasn't started.
-        port.allocated_mw = 4720;
+        // The port has a reservation before VBUS starts.
+        port.reserved_mw = 4720;
         assert_eq!(port.power(), None);
         port.type_c_ma = 3_000;
         assert_eq!(
@@ -902,7 +866,7 @@ pub(crate) mod tests {
         port.supply = iasis_protocol::Supply::HostPresence;
         port.contract_mv = 5_000;
         assert_eq!(port.power(), None);
-        port.supply = iasis_protocol::Supply::Brick;
+        port.supply = iasis_protocol::Supply::External;
         port.contract_mv = 20_000;
         port.contract_ma = 780;
         assert_eq!(

@@ -110,7 +110,7 @@ named! {
     Supply {
         Off => "off",
         HostPresence => "host power",
-        Brick => "external power",
+        External => "external power",
     }
     Gesture {
         Dfu => "DFU",
@@ -120,8 +120,7 @@ named! {
     PortAction {
         Enable => "power on",
         Disable => "power off",
-        Reconnect => "reconnect power",
-        Charge(_) => "set charging preference",
+        PowerCycle => "cycle power",
         Dfu => "DFU",
         Reboot => "reboot",
         MapDebugUsb => "map Debug USB",

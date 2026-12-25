@@ -26,7 +26,7 @@ impl Outputs {
         isolate_input: bool,
         tier: Option<iasis_firmware::power::HostLimit>,
     ) -> Result<(), PortError> {
-        // Keep the host eFuse inputs biased while charging. OUT can be at most 21 V above
+        // Keep the host eFuse inputs biased on external power. OUT can be at most 21 V above
         // IN. Revoke host power with the individual port enables.
         let bits = tier.map_or(0, |tier| u16::from(tier.bits) << 9);
         let inhibit = if stages { 0 } else { PORT_STAGES_OFF };

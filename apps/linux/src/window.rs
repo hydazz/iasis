@@ -90,7 +90,7 @@ const ACTIONS: [&str; 9] = [
     "advance-setup",
     "power-on",
     "power-off",
-    "reconnect",
+    "power-cycle",
     "show-job",
 ];
 
@@ -555,7 +555,7 @@ impl Window {
                 1 => Some("Turn Port Off"),
                 _ => Some("Turn Ports Off"),
             },
-            actions.reconnect.as_ref().map(|_| "Reconnect Power"),
+            actions.power_cycle.as_ref().map(|_| "Cycle Power"),
         ];
         if self.power_labels.replace(power) != power {
             self.actions_button
@@ -569,7 +569,7 @@ impl Window {
             ("advance-setup", actions.advance_setup.is_some()),
             ("power-on", power[0].is_some()),
             ("power-off", power[1].is_some()),
-            ("reconnect", power[2].is_some()),
+            ("power-cycle", power[2].is_some()),
             ("show-job", actions.job.is_some()),
         ] {
             if let Some(action) = self
@@ -590,7 +590,7 @@ impl Window {
             "revive" => return app.begin(Operation::Revive, actions.revive, false),
             "dfu" => actions.dfu,
             "restart" => actions.restart,
-            "reconnect" => actions.reconnect,
+            "power-cycle" => actions.power_cycle,
             "advance-setup" => actions.advance_setup,
             "power-on" | "power-off" => {
                 let requests = model::power_requests(&self.selected(), name == "power-on");
@@ -717,7 +717,7 @@ fn draw_progress(
 /// only the ones it supports.
 fn action_menu(
     supported: Option<&DeviceActions>,
-    [on, off, reconnect]: [Option<&str>; 3],
+    [on, off, cycle]: [Option<&str>; 3],
 ) -> gio::Menu {
     let listed = |available: fn(&DeviceActions) -> bool| supported.is_none_or(available);
     let menu = gio::Menu::new();
@@ -738,9 +738,9 @@ fn action_menu(
         vec![
             (on.unwrap_or_default(), "win.power-on", on.is_some()),
             (
-                reconnect.unwrap_or_default(),
-                "win.reconnect",
-                reconnect.is_some(),
+                cycle.unwrap_or_default(),
+                "win.power-cycle",
+                cycle.is_some(),
             ),
             (off.unwrap_or_default(), "win.power-off", off.is_some()),
         ],

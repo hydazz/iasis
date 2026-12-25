@@ -1,4 +1,4 @@
-//! CH224Q fixed-voltage selection for the brick input.
+//! CH224Q fixed-voltage selection for the power input.
 
 use usbpd::{
     PowerRole,
@@ -54,7 +54,7 @@ impl Gear {
         let board_drop_mv =
             (u32::from(self.current_50ma) * 50 * crate::power::INPUT_MOHM).div_ceil(1000);
         let low = (source.start() - 750 - board_drop_mv).max(u32::from(MIN_BUS_MV));
-        let high = (*source.end()).min(*supply_window(MAX_BRICK_MV).end());
+        let high = (*source.end()).min(*supply_window(MAX_INPUT_MV).end());
         (low..=high).contains(&measured_mv).then(|| self.input_mv())
     }
 
@@ -72,8 +72,8 @@ fn in_range(nominal: u16, measured: u32) -> bool {
     (nominal * 95 / 100..=nominal * 105 / 100).contains(&measured)
 }
 
-pub const MAX_BRICK_MV: u16 = 20_000;
-/// Lowest protected bus voltage used to qualify any charging gear.
+pub const MAX_INPUT_MV: u16 = 20_000;
+/// Lowest protected bus voltage used to qualify an external supply.
 pub const MIN_BUS_MV: u16 = 7000;
 
 /// USB PD vSrcNew allows 5% supply tolerance. vSrcValid allows another 0.5 V during a load
@@ -134,7 +134,7 @@ impl Capabilities {
         let mut budget = None;
         for gear in self.gears[1..].iter().flatten() {
             let ma = gear.current_50ma(current)?;
-            let mw = crate::power::charging_budget_mw(gear.input_mv() as u16, ma, false);
+            let mw = crate::power::power_budget_mw(gear.input_mv() as u16, ma, false);
             budget = Some(budget.unwrap_or(u32::MAX).min(mw));
         }
         budget
@@ -303,7 +303,7 @@ mod tests {
         assert_eq!(selection.select(&caps, None, 600, true), Action::Wait);
         assert_eq!(
             caps.presence_budget_mw(30),
-            Some(crate::power::charging_budget_mw(8730, 30, false))
+            Some(crate::power::power_budget_mw(8730, 30, false))
         );
         assert_eq!(caps.presence_budget_mw(0), None);
         assert_eq!(

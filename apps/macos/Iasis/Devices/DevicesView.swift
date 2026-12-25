@@ -242,7 +242,7 @@ private struct HubHeader: View {
                     Button {
                         showsPower.toggle()
                     } label: {
-                        Label("\(wholeWatts(pool.allocatedMw)) / \(wholeWatts(pool.budgetMw)) W", systemImage: "powerplug.portrait")
+                        Label("\(wholeWatts(pool.reservedMw)) / \(wholeWatts(pool.budgetMw)) W", systemImage: "powerplug.portrait")
                     }
                     .buttonStyle(.plain)
                     .help("Show power agreements by port")
@@ -274,10 +274,8 @@ private struct PowerBreakdown: View {
                     Text(port.number.formatted())
                     VStack(alignment: .leading) {
                         Text(port.enabled ? port.power?.reading ?? "—" : "Off")
-                        if let watts = port.priorityW {
-                            Text("Priority \(watts) W").foregroundStyle(.secondary)
-                        } else if let watts = port.limitW {
-                            Text("Limit \(watts) W").foregroundStyle(.secondary)
+                        if port.powerPolicy.mode != .automatic {
+                            Text(port.powerPolicy.title).foregroundStyle(.secondary)
                         }
                     }
                 }

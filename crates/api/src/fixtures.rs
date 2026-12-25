@@ -51,9 +51,8 @@ fn port(number: u8) -> PortView {
         generation: 7,
         enabled: true,
         switchable: true,
-        reconnect: true,
-        priority_w: None,
-        limit_w: None,
+        power_cycle: true,
+        power_policy: PowerPolicy::Automatic,
         occupied: true,
         status: PortStatus::Dfu,
         device: Some("MacBook Air (M1, 2020)".into()),
@@ -76,7 +75,7 @@ fn port(number: u8) -> PortView {
             millivolts: 20_000,
             milliamps: 3_250,
         }),
-        allocated_mw: 66_690,
+        reserved_mw: 66_690,
         fault: None,
         dfu: false,
         advance_setup: None,
@@ -137,14 +136,14 @@ fn state() -> State {
             mode: Some(DeviceMode::Restore),
             job: Some(3),
             switchable: false,
-            reconnect: false,
+            power_cycle: false,
             operations: run(restoring()).operations(),
             power: Some(PortPower {
                 agreement: PowerAgreement::Pd,
                 millivolts: 15_000,
                 milliamps: 3_000,
             }),
-            allocated_mw: 46_440,
+            reserved_mw: 46_440,
             light: light(Hue::Purple, true, true),
             ..port(1)
         },
@@ -169,8 +168,8 @@ fn state() -> State {
                 millivolts: 5_000,
                 milliamps: 1_500,
             }),
-            allocated_mw: 8_010,
-            limit_w: Some(10),
+            reserved_mw: 8_010,
+            power_policy: PowerPolicy::Limit(10),
             reboot: false,
             restore: false,
             light: light(Hue::White, false, true),
@@ -178,7 +177,7 @@ fn state() -> State {
         },
         PortView {
             status: PortStatus::Fault,
-            reconnect: false,
+            power_cycle: false,
             serial: Some("TESTDEVICE03".into()),
             ecid: Some("00100000a5150003".into()),
             usb: Some(Usb::Ambiguous),
@@ -186,7 +185,7 @@ fn state() -> State {
             link: Some(UsbLink::Usb),
             link_mbps: None,
             power: None,
-            allocated_mw: 0,
+            reserved_mw: 0,
             reboot: false,
             restore: false,
             fault: Some("Overcurrent".into()),
@@ -209,15 +208,15 @@ fn state() -> State {
                 millivolts: 9_000,
                 milliamps: 3_000,
             }),
-            allocated_mw: 28_440,
-            priority_w: Some(30),
+            reserved_mw: 28_440,
+            power_policy: PowerPolicy::Priority(30),
             needs: Some("apple-devices".into()),
             light: light(Hue::White, false, true),
             ..port(4)
         },
         PortView {
             status: PortStatus::Off,
-            reconnect: false,
+            power_cycle: false,
             fault: Some("Overcurrent".into()),
             enabled: false,
             occupied: false,
@@ -231,7 +230,7 @@ fn state() -> State {
             link: None,
             link_mbps: None,
             power: None,
-            allocated_mw: 0,
+            reserved_mw: 0,
             reboot: false,
             restore: false,
             light: light(Hue::Off, false, false),
@@ -316,7 +315,7 @@ fn state() -> State {
         PortView {
             status,
             switchable,
-            reconnect: switchable && !empty && status != PortStatus::WaitingForPower,
+            power_cycle: switchable && !empty && status != PortStatus::WaitingForPower,
             occupied: !empty,
             device: named.then(|| device.into()),
             model: None,
@@ -328,7 +327,7 @@ fn state() -> State {
             link: (!empty).then_some(UsbLink::Usb2),
             link_mbps: (!empty).then_some(480),
             power: None,
-            allocated_mw: 0,
+            reserved_mw: 0,
             kind,
             mode: mode(status),
             debug_usb: debug_usb(status),
@@ -353,7 +352,7 @@ fn state() -> State {
         }
     });
     for row in &mut bench_a {
-        row.hint = row.connection_hint(Supply::Brick);
+        row.hint = row.connection_hint(Supply::External);
     }
     for row in &mut ports {
         row.hint = row.connection_hint(Supply::Host);
@@ -365,7 +364,7 @@ fn state() -> State {
         serial: Some("A0000000A5150010".into()),
         downstream_hub: Some("A0000000A5150010".into()),
         switchable: false,
-        reconnect: false,
+        power_cycle: false,
         link: Some(UsbLink::Usb3),
         link_mbps: Some(10_000),
         reboot: false,
@@ -418,11 +417,11 @@ fn state() -> State {
                     required: false,
                 }),
                 upstream_mbps: Some(10_000),
-                supply: Supply::Brick,
+                supply: Supply::External,
                 shortage: None,
                 pool: Some(Pool {
                     budget_mw: 90_000,
-                    allocated_mw: bench_a.iter().map(|port| port.allocated_mw).sum(),
+                    reserved_mw: bench_a.iter().map(|port| port.reserved_mw).sum(),
                 }),
                 host: true,
                 restores: true,
@@ -727,7 +726,12 @@ fn requests() -> Vec<Request> {
             port: Port::ALL[1],
             on: true,
         },
-        Request::Reconnect {
+        Request::SetPowerPolicy {
+            hub: hub(),
+            ports: vec![Port::ALL[1], Port::ALL[2]],
+            policy: PowerPolicy::Limit(10),
+        },
+        Request::PowerCycle {
             hubs: vec![selection()],
         },
         Request::DebugUsb {
@@ -894,7 +898,7 @@ fn diagnostics() -> Diagnostics {
             },
         ],
         rp_die_mc: Some(34_200),
-        charging_budget_mw: 90_000,
+        power_budget_mw: 90_000,
         ..Status::default()
     };
     let first = &mut status.ports[0];
@@ -906,7 +910,7 @@ fn diagnostics() -> Diagnostics {
     first.vbus_ok = true;
     first.contract_mv = 20_000;
     first.contract_ma = 3_250;
-    first.allocated_mw = 68_250;
+    first.reserved_mw = 68_250;
     first.command_id = 4;
     first.command_generation = first.generation;
     first.debug_usb_mapped = Some(true);
@@ -1158,24 +1162,5 @@ fn a_request_with_an_unknown_member_is_rejected() {
         r#"{"op":"restore_settings","setup":{"region":"AU"}}"#,
     ] {
         assert!(serde_json::from_str::<Request>(wire).is_err(), "{wire}");
-    }
-}
-
-#[test]
-fn charging_uses_output_watts_or_automatic() {
-    for (charging, value) in [
-        (Charging::Priority(30), serde_json::json!({"priority":30})),
-        (Charging::Limit(10), serde_json::json!({"limit":10})),
-        (Charging::Automatic, serde_json::json!("automatic")),
-    ] {
-        let wire =
-            serde_json::json!({"op":"charge","hub":"80000000A515000F","port":2,"charging": value});
-        let request = Request::Charge {
-            hub: "80000000A515000F".into(),
-            port: Port::ALL[1],
-            charging,
-        };
-        assert_eq!(serde_json::to_value(&request).unwrap(), wire);
-        assert_eq!(serde_json::from_value::<Request>(wire).unwrap(), request);
     }
 }

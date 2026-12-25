@@ -5,9 +5,24 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
 pub use iasis_protocol::{
-    AppleMode, Charging, Hue, JobKind, Light, Port, PortPower, PowerAgreement, Status, StepKind,
+    AppleMode, Hue, JobKind, Light, Port, PortPower, PowerAgreement, PowerPolicy, Status, StepKind,
 };
 use serde::{Deserialize, Serialize};
+
+// Give native clients a stable discriminator without changing the compact USB encoding.
+#[derive(Serialize, Deserialize)]
+#[serde(
+    remote = "PowerPolicy",
+    tag = "mode",
+    content = "watts",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+enum Policy {
+    Automatic,
+    Priority(u8),
+    Limit(u8),
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
@@ -54,13 +69,14 @@ pub enum Request {
         on: bool,
     },
     /// Cycle power on the selected attachments, retaining their funded shares.
-    Reconnect {
+    PowerCycle {
         hubs: Vec<Selection>,
     },
-    Charge {
+    SetPowerPolicy {
         hub: String,
-        port: Port,
-        charging: Charging,
+        ports: Vec<Port>,
+        #[serde(with = "Policy")]
+        policy: PowerPolicy,
     },
     /// Map Apple Debug USB to the primary USB 2 pair when enabled.
     DebugUsb {
@@ -502,7 +518,7 @@ pub struct FirmwareUpdate {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Supply {
-    Brick,
+    External,
     Host,
     Off,
 }
@@ -520,8 +536,8 @@ pub enum Shortage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pool {
     pub budget_mw: u32,
-    /// Bus cost of the active agreements, before rounding to whole watts.
-    pub allocated_mw: u32,
+    /// Budget committed to the ports, including outstanding offers and conversion losses.
+    pub reserved_mw: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -563,13 +579,10 @@ pub struct PortView {
     pub power: Option<PortPower>,
     /// The physical port is available for power commands, even if empty.
     pub switchable: bool,
-    pub reconnect: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub priority_w: Option<u8>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub limit_w: Option<u8>,
-    /// Bus cost of `power`, or 0 without an agreement.
-    pub allocated_mw: u32,
+    pub power_cycle: bool,
+    #[serde(with = "Policy")]
+    pub power_policy: PowerPolicy,
+    pub reserved_mw: u32,
     /// Fault text shared with the hub screen.
     pub fault: Option<String>,
     pub dfu: bool,
@@ -674,7 +687,7 @@ impl PortView {
 
     pub fn connection_hint(&self, supply: Supply) -> Option<Hint> {
         let (title, detail) = match self.status {
-            PortStatus::WaitingForPower if supply == Supply::Brick => (
+            PortStatus::WaitingForPower if supply == Supply::External => (
                 "Not enough power",
                 "Disconnect another device or use a higher-wattage power supply.",
             ),

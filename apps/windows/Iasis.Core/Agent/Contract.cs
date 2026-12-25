@@ -68,7 +68,15 @@ public sealed class Hub
 /// A required update means the agent can't use the ports until the hub installs it.
 public sealed record FirmwareUpdate(string Version, bool Required);
 
-public sealed record Pool(uint BudgetMw, uint AllocatedMw);
+[JsonConverter(typeof(SnakeCaseEnum<PolicyMode>))]
+public enum PolicyMode { Automatic, Limit, Priority }
+
+public sealed record PowerPolicy(PolicyMode Mode, int? Watts = null)
+{
+    public override string ToString() => Watts is int watts ? $"{Mode} {watts} W" : Mode.ToString();
+}
+
+public sealed record Pool(uint BudgetMw, uint ReservedMw);
 
 public sealed class Port
 {
@@ -100,11 +108,10 @@ public sealed class Port
     /// doesn't say how `Link` is carried.
     public bool DebugUsb { get; set; }
     public PortPower? Power { get; set; }
-    public uint AllocatedMw { get; set; }
+    public uint ReservedMw { get; set; }
     public bool Switchable { get; set; }
-    public bool Reconnect { get; set; }
-    public byte? PriorityW { get; set; }
-    public byte? LimitW { get; set; }
+    public bool PowerCycle { get; set; }
+    public required PowerPolicy PowerPolicy { get; set; }
     public string? Fault { get; set; }
     public bool Dfu { get; set; }
     public SetupAction? AdvanceSetup { get; set; }
@@ -357,7 +364,7 @@ public sealed record UsbIdentity(string? Vendor, int VendorId, int ProductId, st
 public sealed record AppleUsb(AppleMode Mode, string? Model, string? Ecid);
 
 [JsonConverter(typeof(SnakeCaseEnum<Supply>))]
-public enum Supply { Brick, Host, Off }
+public enum Supply { External, Host, Off }
 
 /// The hub, not each port, needs the power: none for any port, or the host limit reached.
 [JsonConverter(typeof(SnakeCaseEnum<Shortage>))]
@@ -499,7 +506,8 @@ public sealed class UtcTimestamp : JsonConverter<DateTimeOffset>
 [JsonDerivedType(typeof(RebootRequest), "reboot")]
 [JsonDerivedType(typeof(AdvanceSetupRequest), "advance_setup")]
 [JsonDerivedType(typeof(PowerRequest), "power")]
-[JsonDerivedType(typeof(ReconnectRequest), "reconnect")]
+[JsonDerivedType(typeof(PowerCycleRequest), "power_cycle")]
+[JsonDerivedType(typeof(SetPowerPolicyRequest), "set_power_policy")]
 [JsonDerivedType(typeof(DebugUsbRequest), "debug_usb")]
 [JsonDerivedType(typeof(RenameRequest), "rename")]
 [JsonDerivedType(typeof(BrightnessRequest), "brightness")]
@@ -544,7 +552,9 @@ public sealed record AdvanceSetupRequest(List<Selection> Hubs) : Request;
 
 public sealed record PowerRequest(string Hub, int Port, bool On) : Request;
 
-public sealed record ReconnectRequest(List<Selection> Hubs) : Request;
+public sealed record SetPowerPolicyRequest(string Hub, List<int> Ports, PowerPolicy Policy) : Request;
+
+public sealed record PowerCycleRequest(List<Selection> Hubs) : Request;
 
 /// Map Apple Debug USB to the primary USB 2 pair when enabled.
 public sealed record DebugUsbRequest(string Hub, int Port, bool On) : Request;

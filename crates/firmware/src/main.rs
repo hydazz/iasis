@@ -2,9 +2,9 @@
 #![no_main]
 
 mod board;
-mod brick;
 mod bus;
 mod hublink;
+mod input;
 mod log;
 mod oled;
 mod outputs;
@@ -275,7 +275,7 @@ async fn main(_spawner: Spawner) {
         controls,
         outputs,
         inputs: None,
-        brick: brick::Brick::default(),
+        input: input::Input::default(),
     });
     let measured = Cell::new(Measured::default());
     let mut index = 0;
@@ -419,7 +419,7 @@ async fn main(_spawner: Spawner) {
                 // Give the control status stage time to complete before disconnecting.
                 Timer::after_millis(100).await;
                 let mut io = io.lock().await;
-                ports::shutdown(&mut io, status.get().supply == Supply::Brick).await;
+                ports::shutdown(&mut io, status.get().supply == Supply::External).await;
                 io.controls.enter_bootloader();
             }
             let published = status.get();
@@ -457,43 +457,43 @@ async fn main(_spawner: Spawner) {
                 metadata_due = Instant::now().as_millis() + 50;
             }
             let inputs = board.inputs;
-            next.brick_input_fault =
-                power::brick_input_fault(inputs.is_some_and(Inputs::brick_fault), next.bus_mv);
+            next.input_fault =
+                power::input_fault(inputs.is_some_and(Inputs::input_fault), next.bus_mv);
             let physical = upstream.get();
             next.upstream_cc = physical.cc;
             next.upstream_orientation = physical.orientation;
             next.upstream_error = physical.error;
             let allowance = || physical.advertisement.allowance(Instant::now().as_millis());
             next.host_allowance_ma = allowance();
-            let qualified_mv = board.brick.voltage_mv(&next, board.bus.faulted());
+            let qualified_mv = board.input.voltage_mv(&next, board.bus.faulted());
             let qualified_mw = qualified_mv.map(|mv| {
-                iasis_pd::power::charging_budget_mw(
+                iasis_pd::power::power_budget_mw(
                     mv as u16,
                     next.ch224_current_50ma.unwrap_or(0),
                     next.side_power_enabled,
                 )
             });
             let isolated = board.controls.shift & outputs::PD_INPUT_OFF != 0;
-            let admission = board.brick.admission_mw;
+            let admission = board.input.admission_mw;
             let blocked = next.i2c_root_fault
                 || board.bus.faulted()
                 || board.outputs.is_err()
                 || next.bus_mv.is_none()
-                || power::brick_overvoltage(next.bus_mv);
+                || power::input_overvoltage(next.bus_mv);
             let previous_attempt = input_attempt;
             let sources =
                 input_attempt.sources(&next, isolated, inputs, qualified_mw, admission, blocked);
             let input_mv = qualified_mv.unwrap_or(0) as u16;
             let loads = ports.loads(input_mv);
             let mut allocation = power::allocate(
-                sources.brick_mw,
+                sources.input_mw,
                 input_mv,
                 sources.presence,
                 programmed.get(),
                 loads,
             );
             // On input loss open the converter switches before resetting the stages.
-            let stages = allocation.supply() == Supply::Brick;
+            let stages = allocation.supply() == Supply::External;
             if !stages && board.controls.shift & outputs::PORT_STAGES_OFF == 0 {
                 board.controls.cut_stages();
             }
@@ -535,7 +535,7 @@ async fn main(_spawner: Spawner) {
             next.i2c_root_fault |= board.bus.faulted();
             next.shift_outputs_enabled = board.controls.shift_outputs_enabled();
             next.supply = allocation.supply();
-            next.charging_budget_mw = allocation.stage_mw;
+            next.power_budget_mw = allocation.stage_mw;
             next.available_ports = if allocation.tier.is_some() {
                 protocol::PORT_COUNT as u8
             } else {
@@ -546,10 +546,10 @@ async fn main(_spawner: Spawner) {
                 next.supply,
                 allocation.shares,
                 input_mv,
-                board.brick.unconstrained,
+                board.input.unconstrained,
             );
-            let pd_status = board.brick.pd_status;
-            let asked = board.brick.asked.take();
+            let pd_status = board.input.pd_status;
+            let asked = board.input.asked.take();
             let input_isolated = board.controls.shift & outputs::PD_INPUT_OFF != 0;
             drop(guard);
             // Format entries once the bus is free.
@@ -566,7 +566,7 @@ async fn main(_spawner: Spawner) {
                     log!(Info, "CH224Q PD status {status:#04x}");
                 }
             }
-            let pdos = next.brick_source_pdos;
+            let pdos = next.input_pdos;
             if pdos != pdos_logged && pdos != [0; 7] {
                 pdos_logged = pdos;
                 log!(Info, "charger PDOs {}", Pdos(&pdos));
@@ -593,9 +593,9 @@ async fn main(_spawner: Spawner) {
             if (next.supply, next.host_limit_ma) != (published.supply, published.host_limit_ma) {
                 log!(
                     Info,
-                    "target supply: {}, {}W for charging, host current limit {}A",
+                    "target supply: {}, {}W for ports, host current limit {}A",
                     next.supply,
-                    Milli(next.charging_budget_mw),
+                    Milli(next.power_budget_mw),
                     Milli(next.host_limit_ma.into())
                 );
             }
@@ -614,19 +614,16 @@ async fn main(_spawner: Spawner) {
                     next.host_limiter_assertions
                 );
             }
-            if next.brick_input_fault != published.brick_input_fault {
+            if next.input_fault != published.input_fault {
                 log!(
                     Warning,
                     "power input fault flag {}",
-                    if next.brick_input_fault {
-                        "set"
-                    } else {
-                        "cleared"
-                    }
+                    if next.input_fault { "set" } else { "cleared" }
                 );
             }
-            let lost_brick = published.supply == Supply::Brick && next.supply != Supply::Brick;
-            if lost_brick || (next.brick_input_fault && !published.brick_input_fault) {
+            let lost_input =
+                published.supply == Supply::External && next.supply != Supply::External;
+            if lost_input || (next.input_fault && !published.input_fault) {
                 ports.capture_input();
             }
             next.uptime_ms = Instant::now().as_millis();

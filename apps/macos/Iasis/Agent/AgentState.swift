@@ -62,7 +62,7 @@ nonisolated struct AgentState: Codable, Equatable {
     }
 
     enum Supply: String, Codable {
-        case brick
+        case external
         case host
         case off
     }
@@ -116,12 +116,11 @@ nonisolated struct AgentState: Codable, Equatable {
         /// The host sees Apple Debug USB on this port, possibly beside a direct link.
         var debugUsb: Bool
         var power: PortPower?
-        /// Cost of the agreement against the charging budget.
-        var allocatedMw: Int
+        /// Includes outstanding offers and conversion losses.
+        var reservedMw: Int
         var switchable: Bool
-        var reconnect: Bool
-        var priorityW: Int?
-        var limitW: Int?
+        var powerCycle: Bool
+        var powerPolicy: PowerPolicy
         var fault: String?
         var dfu: Bool
         var reboot: Bool
@@ -304,7 +303,7 @@ nonisolated struct AgentState: Codable, Equatable {
 
     struct Pool: Codable, Equatable {
         var budgetMw: Int
-        var allocatedMw: Int
+        var reservedMw: Int
     }
 
     struct SetupLanguage: Codable, Equatable {
@@ -590,5 +589,19 @@ nonisolated struct AgentState: Codable, Equatable {
         var percent: Int64 {
             done * 100 / max(bytes, 1)
         }
+    }
+}
+
+nonisolated struct PowerPolicy: Codable, Equatable {
+    enum Mode: String, Codable, CaseIterable {
+        case automatic, limit, priority
+    }
+
+    var mode: Mode
+    var watts: Int?
+
+    var title: String {
+        if let watts { return "\(mode.rawValue.capitalized) \(watts) W" }
+        return "Automatic"
     }
 }

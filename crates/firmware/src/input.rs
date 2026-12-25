@@ -2,7 +2,7 @@
 
 use embassy_time::Instant;
 use iasis_firmware::power::{self, InputAttempt, Inputs};
-use iasis_pd::brick::{Action, Capabilities, Gear, Selection};
+use iasis_pd::input::{Action, Capabilities, Gear, Selection};
 use iasis_protocol::{Status, Supply};
 
 use crate::bus::Bus;
@@ -15,7 +15,7 @@ const CURRENT: u8 = 0x50;
 const SOURCE_CAPABILITIES: u8 = 0x60;
 
 #[derive(Default)]
-pub struct Brick {
+pub struct Input {
     /// The last PD status read, for the log.
     pub pd_status: Option<u8>,
     /// Pending log entry with the requested selector and input voltage at the time.
@@ -29,9 +29,9 @@ pub struct Brick {
     pub admission_mw: Option<u32>,
 }
 
-impl Brick {
+impl Input {
     pub fn voltage_mv(&self, status: &Status, bus_faulted: bool) -> Option<u32> {
-        if bus_faulted || status.i2c_root_fault || status.brick_input_fault {
+        if bus_faulted || status.i2c_root_fault || status.input_fault {
             return None;
         }
         status.ch224_current_50ma?;
@@ -45,7 +45,7 @@ impl Brick {
         self.gear = None;
         self.admission_mw = None;
         status.ch224_current_50ma = None;
-        status.brick_source_pdos = [0; 7];
+        status.input_pdos = [0; 7];
     }
 
     pub fn requested_mv(&self) -> u16 {
@@ -68,29 +68,29 @@ impl Brick {
     ) -> Option<(Gear, u8)> {
         let inputs = inputs?;
         let mv = u32::from(status.bus_mv?);
-        let overvoltage = power::brick_overvoltage(status.bus_mv);
+        let overvoltage = power::input_overvoltage(status.bus_mv);
         let now = Instant::now().as_millis();
         if attempt == InputAttempt::Rejected {
-            if !inputs.brick_power_good() || inputs.brick_fault() {
+            if !inputs.input_power_good() || inputs.input_fault() {
                 self.selection.forget_request();
             }
             return None;
         }
-        if !inputs.brick_power_good() && (isolated || mv < 5000) && !self.selection.settling(now) {
+        if !inputs.input_power_good() && (isolated || mv < 5000) && !self.selection.settling(now) {
             self.selection.forget_request();
         }
         // The controller is unpowered when only the host is attached.
-        if !inputs.brick_power_good() && !overvoltage {
+        if !inputs.input_power_good() && !overvoltage {
             return None;
         }
         bus.select(Some(CHANNEL)).await.ok()?;
         let pd = bus.register(ADDRESS, PD_STATUS).await.ok()?;
         self.pd_status = Some(pd);
-        if pd & 0x18 == 0 || inputs.brick_fault() {
+        if pd & 0x18 == 0 || inputs.input_fault() {
             return None;
         }
         let unloaded =
-            !status.side_power_enabled && status.ports.iter().all(|p| p.supply != Supply::Brick);
+            !status.side_power_enabled && status.ports.iter().all(|p| p.supply != Supply::External);
         let action = if overvoltage || pd & 0x10 != 0 {
             // EPR Source_Capabilities has a different layout. Leave EPR before
             // interpreting 0x60 as an SPR Source_Capabilities message.
@@ -101,7 +101,7 @@ impl Brick {
                 .await
                 .ok()?;
             let caps = Capabilities::decode(&bytes)?;
-            status.brick_source_pdos = caps.pdos;
+            status.input_pdos = caps.pdos;
             self.unconstrained = caps.unconstrained;
             let can_switch = unloaded
                 && attempt != InputAttempt::Qualifying

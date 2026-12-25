@@ -1157,15 +1157,9 @@ impl Link {
     }
 
     // A settings write can be acknowledged before the next status reaches the agent.
-    pub fn wait_for_setting(
-        &self,
-        shown: impl Fn(&iasis_protocol::Settings) -> bool,
-    ) -> Result<()> {
+    pub fn wait_for_setting(&self, shown: impl Fn(&iasis_protocol::Status) -> bool) -> Result<()> {
         let deadline = Instant::now() + HEALTH + COALESCE;
-        if !self
-            .shared
-            .wait_until(|status| shown(&status.settings), deadline)
-        {
+        if !self.shared.wait_until(shown, deadline) {
             bail!("The hub accepted the change but did not report the new setting");
         }
         Ok(())
@@ -1443,8 +1437,8 @@ impl Link {
             action,
         };
         hub.port_command(&command)?;
-        // Reconnect includes discharge, CC detection and confirmation of valid VBUS.
-        let timeout = if action == PortAction::Reconnect {
+        // A cycle includes discharge, CC detection and confirmation of valid VBUS.
+        let timeout = if action == PortAction::PowerCycle {
             5
         } else {
             3
@@ -1756,11 +1750,11 @@ mod tests {
                 .map(|ecid| format!("{ecid:016x}"));
             row.dfu = true;
             row.switchable = true;
-            row.reconnect = true;
+            row.power_cycle = true;
             slot.describe(&mut row);
             assert!(row.operations.last().unwrap().state == iasis_api::OperationState::Complete);
             assert!(!row.dfu && !row.restore && !row.reboot);
-            assert!(!row.switchable && !row.reconnect);
+            assert!(!row.switchable && !row.power_cycle);
             assert!(restarting(&slot, &row, &status.ports[0]));
         }
         let mut target = device(port, 0x05ac, 0x1281, Some(42));

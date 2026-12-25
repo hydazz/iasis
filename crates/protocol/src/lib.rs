@@ -24,7 +24,14 @@ pub const VERSION: u16 = {
         key[1] ^ key[3] ^ key[5] ^ key[7],
     ])
 };
-type Messages = (Status, HostReport, HostControl, PortCommand, Setting);
+type Messages = (
+    Status,
+    HostReport,
+    HostControl,
+    PortCommand,
+    Setting,
+    PolicyChange,
+);
 pub const MAX_PACKET: usize = 1536;
 pub const INTERFACE: u8 = 0;
 pub const GET_INFO: u8 = 1;
@@ -34,6 +41,7 @@ pub const PORT_COMMAND: u8 = 4;
 pub const HOST_REPORT: u8 = 6;
 pub const HOST_CONTROL: u8 = 7;
 pub const SETTINGS: u8 = 8;
+pub const SET_POWER_POLICY: u8 = 10;
 /// Read the hub log. `wValue` is the low 16 bits of the position to read from, and
 /// [`VERSION`] doesn't cover the reply, so any host can read any hub's log. A hub that
 /// doesn't hold that position replies from its oldest entry.
@@ -280,9 +288,8 @@ pub struct PortStatus {
     pub pd_source_pdos: [u32; 4],
     pub pd_request: Option<u32>,
     /// Reservation for the allocator, including outstanding offers and funded starts.
-    pub allocated_mw: u32,
-    /// Temporary preference for new charging offers.
-    pub charging: Charging,
+    pub reserved_mw: u32,
+    pub power_policy: PowerPolicy,
     /// What the sink can draw at 5 V from the external supply while it has no PD contract.
     /// Otherwise 0.
     pub type_c_ma: u16,
@@ -437,16 +444,16 @@ pub enum PowerAgreement {
 }
 
 impl PortPower {
-    /// Cost at the agreed operating current. The allocator can reserve a higher limit.
-    pub fn cost_mw(self) -> u32 {
-        iasis_pd::port_cost_mw(self.millivolts, self.milliamps)
+    /// Available at the connector.
+    pub fn milliwatts(self) -> u32 {
+        u32::from(self.millivolts) * u32::from(self.milliamps) / 1000
     }
 }
 
 impl PortStatus {
-    /// Only the external supply funds charging. Host-powered PD can still carry Apple commands.
+    /// Only the external supply funds port power. Host-powered PD can still carry Apple commands.
     pub fn power(&self) -> Option<PortPower> {
-        if self.supply != Supply::Brick || !self.occupied() {
+        if self.supply != Supply::External || !self.occupied() {
             return None;
         }
         if self.contract_mv > 0 {
@@ -782,7 +789,7 @@ pub enum Supply {
     #[default]
     Off,
     HostPresence,
-    Brick,
+    External,
 }
 
 /// A hub name that fits the screen. An empty name selects the factory default.
@@ -961,7 +968,7 @@ pub enum I2cFailure {
 /// Nominal watts at the connector. The sink still chooses its contract.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 #[serde(rename_all = "snake_case")]
-pub enum Charging {
+pub enum PowerPolicy {
     #[default]
     Automatic,
     Priority(u8),
@@ -969,11 +976,37 @@ pub enum Charging {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct PolicyChange {
+    pub mask: u8,
+    pub policy: PowerPolicy,
+}
+
+impl PowerPolicy {
+    pub const WATTS: core::ops::RangeInclusive<u8> = 5..=80;
+
+    pub fn valid(self) -> bool {
+        match self {
+            Self::Automatic => true,
+            Self::Limit(w) | Self::Priority(w) => Self::WATTS.contains(&w),
+        }
+    }
+}
+
+impl core::fmt::Display for PowerPolicy {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Automatic => f.write_str("Automatic"),
+            Self::Priority(w) => write!(f, "Priority {w}W"),
+            Self::Limit(w) => write!(f, "Limit {w}W"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum PortAction {
     Enable,
     Disable,
-    Reconnect,
-    Charge(Charging),
+    PowerCycle,
     Dfu,
     Reboot,
     /// Carry the target's Apple Debug USB on its primary USB 2 pair.
@@ -990,7 +1023,7 @@ impl PortAction {
     /// The Apple debug action ID a target must list to take this command.
     pub fn debug_action(self) -> Option<u16> {
         match self {
-            Self::Enable | Self::Disable | Self::Reconnect | Self::Charge(_) => None,
+            Self::Enable | Self::Disable | Self::PowerCycle => None,
             Self::Dfu => Some(0x0106),
             Self::Reboot => Some(0x0105),
             Self::MapDebugUsb | Self::UnmapDebugUsb => Some(DEBUG_USB),
@@ -1057,7 +1090,7 @@ pub struct Status {
     pub side_power_enabled: bool,
     pub shift_outputs_enabled: bool,
     /// Fault from the power input protector.
-    pub brick_input_fault: bool,
+    pub input_fault: bool,
     /// Shared eFuse fault output. It can indicate current limiting or shutdown. Each port
     /// monitors its own VBUS.
     pub host_limiter_fault: bool,
@@ -1081,9 +1114,9 @@ pub struct Status {
     pub host_allowance_ma: u16,
     pub host_limit_ma: u16,
     pub ch224_current_50ma: Option<u8>,
-    pub brick_source_pdos: [u32; 7],
-    pub brick_requested_mv: u16,
-    pub charging_budget_mw: u32,
+    pub input_pdos: [u32; 7],
+    pub input_requested_mv: u16,
+    pub power_budget_mw: u32,
     pub i2c_timeouts: u32,
     pub i2c_recoveries: u32,
     pub i2c_isolated: u8,
@@ -1116,16 +1149,8 @@ impl Status {
         self
     }
 
-    pub fn agreement_mw(&self) -> u32 {
-        self.ports
-            .iter()
-            .filter_map(PortStatus::power)
-            .map(PortPower::cost_mw)
-            .sum()
-    }
-
     pub fn reserved_mw(&self) -> u32 {
-        self.ports.iter().map(|port| port.allocated_mw).sum()
+        self.ports.iter().map(|port| port.reserved_mw).sum()
     }
 
     pub fn restore_session(&self) -> Option<u32> {
@@ -1187,7 +1212,7 @@ impl Status {
 
     /// Powered targets, including those currently renegotiating or executing a command.
     pub fn held_mask(&self) -> u8 {
-        if self.i2c_root_fault || self.brick_input_fault {
+        if self.i2c_root_fault || self.input_fault {
             return 0;
         }
         let mut mask = 0;
@@ -1309,7 +1334,7 @@ mod tests {
             retained_update: true,
             side_power_enabled: true,
             shift_outputs_enabled: true,
-            brick_input_fault: true,
+            input_fault: true,
             host_limiter_fault: true,
             host_limiter_assertions: u32::MAX,
             host_power_short: true,
@@ -1330,11 +1355,11 @@ mod tests {
                 command_id: u32::MAX,
                 command_generation: u32::MAX,
                 command_result: CommandResult::Failed(CommandError::Transmission),
-                supply: Supply::Brick,
+                supply: Supply::External,
                 pd_source_pdos: [u32::MAX; 4],
                 pd_request: Some(u32::MAX),
-                allocated_mw: u32::MAX,
-                charging: Charging::Limit(u8::MAX),
+                reserved_mw: u32::MAX,
+                power_policy: PowerPolicy::Limit(u8::MAX),
                 type_c_ma: u16::MAX,
                 contract_mv: u16::MAX,
                 contract_ma: u16::MAX,
@@ -1371,7 +1396,7 @@ mod tests {
                 }),
                 ecid: Some(u64::MAX),
                 request: Some(Request {
-                    action: PortAction::Charge(Charging::Priority(u8::MAX)),
+                    action: PortAction::PowerCycle,
                     at_ms: u64::MAX,
                 }),
                 fetch: Some(u8::MAX),
@@ -1389,15 +1414,15 @@ mod tests {
             host_allowance_ma: u16::MAX,
             host_limit_ma: u16::MAX,
             ch224_current_50ma: Some(u8::MAX),
-            brick_source_pdos: [u32::MAX; 7],
-            brick_requested_mv: u16::MAX,
-            charging_budget_mw: u32::MAX,
+            input_pdos: [u32::MAX; 7],
+            input_requested_mv: u16::MAX,
+            power_budget_mw: u32::MAX,
             i2c_timeouts: u32::MAX,
             i2c_recoveries: u32::MAX,
             i2c_isolated: u8::MAX,
             i2c_root_fault: true,
             available_ports: u8::MAX,
-            supply: Supply::Brick,
+            supply: Supply::External,
             button: Some(ButtonEvent {
                 id: u32::MAX,
                 session: Some(u32::MAX),
@@ -1537,9 +1562,9 @@ mod tests {
         assert_eq!(status.restore_mask(), 0b10000);
         status.ports[4].command_result = CommandResult::Pending;
         assert_eq!(status.restore_mask(), 0);
-        status.brick_input_fault = true;
+        status.input_fault = true;
         assert_eq!(status.restore_targets(), 0);
-        status.brick_input_fault = false;
+        status.input_fault = false;
         assert_eq!(
             status.signal_targets(PortAction::Dfu) & status.ready_mask(),
             0

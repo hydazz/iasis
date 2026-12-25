@@ -5,10 +5,10 @@ use iasis::{
     agent::Client,
     text::{self, Section},
 };
-use iasis_api::{Charging, Port, Request, State};
+use iasis_api::{Port, PowerPolicy, Request, State};
 
 use crate::{
-    cli::{self, PortCommand},
+    cli::{self, PortCommand, PowerSwitch},
     hub::{self, Shown},
     output::{self, Feed, Screen, Watch},
     target,
@@ -22,45 +22,42 @@ pub fn run(client: &mut Client, command: PortCommand) -> Result<bool> {
             verbose,
             view,
         } => return show(client, &ports, hub.hub.as_deref(), verbose.verbose, view),
-        PortCommand::Power { state, act } => switch(client, &act, |hub, port| {
-            let request = Request::Power {
-                hub,
-                port,
-                on: state.on(),
-            };
-            (request, if state.on() { "on" } else { "off" }.into())
-        }),
-        PortCommand::Reconnect(act) => {
+        PortCommand::Power {
+            state: PowerSwitch::Cycle,
+            act,
+        } => {
             let state = client.state()?;
             let hub = target::hub(&state, act.hub.hub.as_deref())?;
             let hubs = vec![target::selection(hub, &act.ports)?];
-            client.request(&Request::Reconnect { hubs })?;
-            for port in act.ports {
-                println!("{} port {}: reconnected", hub.title, port.number());
-            }
-            Ok(())
+            client.request(&Request::PowerCycle { hubs })?;
+            done(&hub.title, &act.ports, "power cycled")
         }
-        PortCommand::Charge {
-            priority,
+        PortCommand::Power { state, act } => {
+            let on = state == PowerSwitch::On;
+            switch(client, &act, |hub, port| {
+                let done = if on { "on" } else { "off" };
+                (Request::Power { hub, port, on }, done.into())
+            })
+        }
+        PortCommand::Policy {
             limit,
+            priority,
             act,
             ..
         } => {
-            let (charging, setting) = if let Some(w) = priority {
-                (Charging::Priority(w), format!("charging priority {w}W"))
-            } else if let Some(w) = limit {
-                (Charging::Limit(w), format!("charging limit {w}W"))
-            } else {
-                (Charging::Automatic, "automatic charging".into())
+            let policy = match (limit, priority) {
+                (Some(watts), _) => PowerPolicy::Limit(watts),
+                (_, Some(watts)) => PowerPolicy::Priority(watts),
+                _ => PowerPolicy::Automatic,
             };
-            switch(client, &act, |hub, port| {
-                let request = Request::Charge {
-                    hub,
-                    port,
-                    charging,
-                };
-                (request, setting.clone())
-            })
+            let state = client.state()?;
+            let hub = target::hub(&state, act.hub.hub.as_deref())?;
+            client.request(&Request::SetPowerPolicy {
+                hub: hub.serial.clone(),
+                ports: act.ports.clone(),
+                policy,
+            })?;
+            done(&hub.title, &act.ports, &policy.to_string())
         }
         PortCommand::DebugUsb { state, act } => switch(client, &act, |hub, port| {
             let request = Request::DebugUsb {
@@ -75,7 +72,14 @@ pub fn run(client: &mut Client, command: PortCommand) -> Result<bool> {
     Ok(true)
 }
 
-/// Send each port its request, and confirm each as `{hub} port {n}: {result}`.
+fn done(hub: &str, ports: &[Port], result: &str) -> Result<()> {
+    for port in ports {
+        println!("{hub} port {}: {result}", port.number());
+    }
+    Ok(())
+}
+
+/// Send each port its request, and confirm each one as it finishes.
 fn switch(
     client: &mut Client,
     act: &cli::Act,
@@ -86,7 +90,7 @@ fn switch(
     for &port in &act.ports {
         let (request, done) = request(hub.serial.clone(), port);
         client.request(&request)?;
-        println!("{} port {}: {done}", hub.title, port.number());
+        self::done(&hub.title, &[port], &done)?;
     }
     Ok(())
 }
