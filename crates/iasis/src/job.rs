@@ -21,7 +21,7 @@ use restorekit::PostRestoreAction;
 use crate::{
     agent::Attendance,
     dfu,
-    host::{Download, PortJob},
+    host::{CommandKind, Download, PortJob},
     identity::{
         AppleMode, Observation, TargetTracker,
         models::{DeviceModel, Models},
@@ -50,6 +50,9 @@ const RESTART: Duration = Duration::from_secs(60);
 #[derive(Default)]
 pub(crate) struct PortSlot {
     pub command: bool,
+    pub setting_supply: bool,
+    /// A port command can finish while the hub is re-enumerating.
+    last_command: (u32, u32, protocol::CommandResult),
     pub run: Option<PortWork>,
     pub worker: Option<PortJob>,
     /// The direct path still identifies this job behind an anonymous Debug USB function.
@@ -146,6 +149,15 @@ impl PortSlot {
             .then_some(ecid)
     }
 
+    pub fn result(&self, command: &protocol::PortCommand) -> protocol::CommandResult {
+        let (id, generation, result) = self.last_command;
+        if id == command.id && generation == command.generation {
+            result
+        } else {
+            protocol::CommandResult::Idle
+        }
+    }
+
     /// Update the restart state from a USB sample. Return whether the port view changed.
     pub fn observe(
         &mut self,
@@ -154,6 +166,11 @@ impl PortSlot {
         snapshot: &Snapshot,
         now: Instant,
     ) -> bool {
+        self.last_command = (
+            status.command_id,
+            status.command_generation,
+            status.command_result,
+        );
         let seen = crate::identity::observe(snapshot, port);
         let carried = if seen.usb == protocol::Usb::Ambiguous
             && status.occupied()
@@ -314,13 +331,18 @@ impl PortSlot {
             row.advance_setup = None;
             row.restart = false;
             row.dfu = None;
-            row.switchable = false;
+            // A fault offers Retry as well as Off. Only Off may overlap a supply edit.
+            row.switchable &= row.enabled
+                && row.fault.is_none()
+                && self.busy_reason(CommandKind::Disable).is_none();
             row.power_cycle = false;
         }
     }
 
-    fn busy_reason(&self) -> Option<&'static str> {
-        if self.command {
+    fn busy_reason(&self, kind: CommandKind) -> Option<&'static str> {
+        // Off may overlap a supply edit. Even a retry after renegotiation only
+        // changes the setting on a disabled output.
+        if self.command || (self.setting_supply && kind != CommandKind::Disable) {
             Some("is busy with a command")
         } else if self.run.as_ref().is_some_and(|run| run.busy()) {
             Some("has an active operation")
@@ -332,11 +354,15 @@ impl PortSlot {
     }
 
     pub fn busy(&self) -> bool {
-        self.busy_reason().is_some()
+        self.busy_reason(CommandKind::Exclusive).is_some()
     }
 
     pub fn require_idle(&self, port: Port) -> Result<()> {
-        if let Some(reason) = self.busy_reason() {
+        self.require_available(port, CommandKind::Exclusive)
+    }
+
+    pub fn require_available(&self, port: Port, kind: CommandKind) -> Result<()> {
+        if let Some(reason) = self.busy_reason(kind) {
             bail!("port {} {reason}", port.number());
         }
         Ok(())

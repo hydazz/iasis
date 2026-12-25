@@ -93,7 +93,7 @@ pub enum Request {
         hub: String,
         port: Port,
         on: bool,
-        /// To turn on a saved supply, echo the displayed setpoint.
+        /// To turn on a supply, echo the displayed setpoint.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         supply: Option<Setpoint>,
     },
@@ -750,7 +750,7 @@ pub struct PortView {
     /// The host sees Apple Debug USB on this port. It can sit beside a direct link, so it
     /// doesn't say how `link` is carried.
     pub debug_usb: bool,
-    /// This port's power path. It may stay on the host after PD IN is connected.
+    /// The enabled output switch. A port can stay on the host after PD IN is connected.
     pub feed: Supply,
     pub power: Option<PortPower>,
     /// The physical port is available for power commands, even if empty.
@@ -1480,7 +1480,7 @@ pub struct Cable {
     pub supported: bool,
     /// 0 for an active cable that doesn't carry power.
     pub milliamps: Option<u16>,
-    /// Such as `USB 3 Gen 2`.
+    /// USB signalling per lane, such as `10 Gb/s (Gen 2)`.
     pub usb: Option<String>,
 }
 

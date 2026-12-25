@@ -165,6 +165,7 @@ fn some(milliamps: u16) -> Option<u16> {
 }
 
 fn cable(marker: CableMarker) -> Option<api::Cable> {
+    use iasis_pd::cable::UsbRating;
     let CableMarker::Identity(identity) = marker else {
         return None;
     };
@@ -173,7 +174,11 @@ fn cable(marker: CableMarker) -> Option<api::Cable> {
         active: rating.active,
         supported: rating.supported,
         milliamps: rating.milliamps,
-        usb: rating.usb.map(Into::into),
+        usb: rating.usb.map(|rating| match rating {
+            UsbRating::Usb2Only => "USB 2.0 only".into(),
+            UsbRating::Gen1 => "5 Gb/s (Gen 1)".into(),
+            UsbRating::Gen2 => "10 Gb/s (Gen 2)".into(),
+        }),
     })
 }
 
@@ -226,10 +231,8 @@ pub(crate) fn describe_devices(
         row.dfu = None;
         row.restore &= host.store.is_some() && actions.restore.is_ok();
         row.restart = actions.restart.is_ok();
-        row.switchable = status.host.is_some()
-            && slot.can_switch(status.uptime_ms)
-            && (!slot.enabled || snapshot.can_switch(port));
-        row.power_cycle = row.switchable && slot.enabled && ready & (1 << port.index()) != 0;
+        row.switchable = status.host.is_some() && slot.can_switch(status.uptime_ms);
+        row.power_cycle = status.host.is_some() && status.can_cycle(port);
         if !row.occupied {
             continue;
         }
@@ -472,12 +475,17 @@ pub(crate) fn status(row: &PortView, port: &PortStatus, context: &Context) -> ap
     if port.dfu_on_another_port() {
         return S::NotDfuPort;
     }
-    let unnamed =
-        row.device.is_none() && matches!(port.state, PortState::Ready | PortState::Contract);
-    if unnamed && context.identifying_ms < IDENTIFYING_MS && row.mode != Some(DeviceMode::Dfu) {
+    let starting = matches!(port.state, PortState::Debouncing | PortState::Starting)
+        && port.power_policy.setpoint().is_none();
+    let ready = matches!(port.state, PortState::Ready | PortState::Contract);
+    if row.device.is_none()
+        && row.mode != Some(DeviceMode::Dfu)
+        && (starting || ready)
+        && context.identifying_ms < IDENTIFYING_MS
+    {
         return S::Identifying;
     }
-    if unnamed && row.ecid.is_none() {
+    if ready && row.device.is_none() && row.ecid.is_none() {
         // Debug USB can stay up even when a Mac is shut down.
         if row.debug_usb
             && row.usb == Some(Usb::Apple)
@@ -1150,6 +1158,29 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_new_attachment_identifies_from_cc_until_usb_resolves_or_times_out() {
+        use api::PortStatus as S;
+
+        let mut board = Status::default();
+        board.ports[0].enabled = true;
+        let mut observe = |state, age| {
+            board.ports[0].state = state;
+            board.ports[0].orientation =
+                (state != PortState::Unattached).then_some(iasis_protocol::Orientation::Cc1);
+            let row = &hub(1, &info(), &board).ports[0];
+            status(row, &board.ports[0], &context(age))
+        };
+        assert_eq!(observe(PortState::Unattached, 30_000), S::Empty);
+        for state in [PortState::Debouncing, PortState::Starting] {
+            assert_eq!(observe(state, 0), S::Identifying);
+            assert_eq!(observe(state, IDENTIFYING_MS), S::Idle);
+        }
+        assert_eq!(observe(PortState::WaitingPower, 0), S::WaitingForPower);
+        assert_eq!(observe(PortState::Ready, 0), S::Identifying);
+        assert_eq!(observe(PortState::Contract, IDENTIFYING_MS), S::Idle);
+    }
+
+    #[test]
     fn debug_usb_reports_a_macs_identity_only_once_its_ecid_is_read() {
         use crate::dfu::tests::{apple, snapshot, status};
         use crate::topology::{Companion, Speed};
@@ -1370,7 +1401,9 @@ pub(crate) mod tests {
         let partner = ports[0].pd_partner.as_ref().unwrap();
         assert_eq!(partner.vendor.as_deref(), Some("Lenovo"));
         assert_eq!((partner.vendor_id, partner.product_id), (0x17ef, 0xa513));
-        assert_eq!(ports[0].cable.as_ref().unwrap().milliamps, Some(5000));
+        let cable = ports[0].cable.as_ref().unwrap();
+        assert_eq!(cable.milliamps, Some(5000));
+        assert_eq!(cable.usb.as_deref(), Some("10 Gb/s (Gen 2)"));
         assert_eq!(ports[1].cable, None);
     }
 
@@ -1530,7 +1563,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_hub_on_a_port_is_linked_and_offers_no_device_actions() {
+    fn a_downstream_hub_has_port_controls_but_no_apple_device_actions() {
         use crate::dfu::tests::{snapshot, status};
         use crate::topology::Speed;
         let mut usb = snapshot();
@@ -1564,6 +1597,12 @@ pub(crate) mod tests {
             },
         ];
         let mut status = status();
+        status.host = Some(iasis_protocol::HostSession {
+            id: 1,
+            restore_ready: false,
+            internet_sharing: false,
+            restore_remaining_secs: None,
+        });
         status.ports[4] = iasis_protocol::PortStatus {
             debug_actions: DebugActions::default(),
             link: Some(Link::Usb3),
@@ -1579,6 +1618,7 @@ pub(crate) mod tests {
         let row = &upstream.ports[4];
         assert_eq!(row.kind, Some(DeviceKind::Iasis));
         assert_eq!(row.downstream_hub.as_deref(), Some("A0E012192CDFDB67"));
+        assert!(row.switchable && row.power_cycle);
         assert!(row.ecid.is_none() && !row.restore && row.dfu.is_none() && !row.restart);
     }
 

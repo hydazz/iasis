@@ -7,7 +7,7 @@ use iasis::{
     agent::Client,
     text::{self, Details, words},
 };
-use iasis_api::{HubView, PortStatus, PortView, PowerPolicy, State};
+use iasis_api::{HubView, PortStatus, PortView, State};
 
 use crate::{
     cli,
@@ -106,7 +106,7 @@ pub fn view(state: &State, screen: &Screen) -> String {
 fn header(state: &State, hub: &HubView) -> String {
     let mut details = Details::default();
     if !hub.ports.is_empty() {
-        details.add("Power", words::supply(hub));
+        details.add("Power source", words::supply(hub));
         details.add_some("Reserved", hub.pool.map(words::reserved));
         details.add_some("Upstream", hub.upstream_mbps.map(words::rate));
     }
@@ -118,7 +118,7 @@ fn grid(state: &State, hub: &HubView, screen: &Screen) -> Grid {
     // Labels and policies take a column only once a port has one.
     let any = |has: fn(&PortView) -> bool| state.hubs.iter().flat_map(|hub| &hub.ports).any(has);
     let labels = any(|port| port.label.is_some());
-    let policies = any(|port| port.power_policy != PowerPolicy::Automatic);
+    let policies = any(|port| words::separate_policy(port).is_some());
     let columns = [true, labels, true, true, true, policies, true];
     let shown = |cells: [String; 7]| {
         cells
@@ -150,13 +150,9 @@ fn grid(state: &State, hub: &HubView, screen: &Screen) -> Grid {
                 iasis_api::Supply::Host => "Host 5V shared".into(),
                 _ => measurement(port.power.map(words::power)),
             },
-            match port.power_policy {
-                PowerPolicy::Automatic => String::new(),
-                // The power column shows its output.
-                PowerPolicy::Supply(_) if port.power.is_some() => "Supply".into(),
-                policy @ PowerPolicy::Supply(_) => format!("{} saved", words::policy(policy)),
-                policy => words::policy(policy),
-            },
+            words::separate_policy(port)
+                .map(words::policy)
+                .unwrap_or_default(),
             overview_status(state, hub, port, screen),
         ]));
     }

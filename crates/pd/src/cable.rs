@@ -21,7 +21,16 @@ pub struct Rating {
     pub supported: bool,
     /// 0 for an active cable that doesn't carry VBUS, or none for a reserved code.
     pub milliamps: Option<u16>,
-    pub usb: Option<&'static str>,
+    pub usb: Option<UsbRating>,
+}
+
+/// The USB signalling rate per lane in a PD 2.0 Cable VDO.
+/// This field doesn't establish lane count, USB4 or Thunderbolt throughput.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UsbRating {
+    Usb2Only,
+    Gen1,
+    Gen2,
 }
 
 /// Read a Discover Identity reply's ID Header, Cert Stat, Product and Cable VDOs.
@@ -56,9 +65,9 @@ impl Rating {
             _ => None,
         };
         let usb = match cable & 7 {
-            0 => Some("USB 2"),
-            1 => Some("USB 3 Gen 1"),
-            2 => Some("USB 3 Gen 2"),
+            0 => Some(UsbRating::Usb2Only),
+            1 => Some(UsbRating::Gen1),
+            2 => Some(UsbRating::Gen2),
             _ => None,
         };
         Some(Self {
@@ -213,9 +222,9 @@ mod tests {
     #[test]
     fn a_rating_reads_what_each_cable_declares() {
         for (cable, milliamps, usb) in [
-            (USB4, 5000, "USB 3 Gen 2"),
-            (APPLE, 5000, "USB 2"),
-            (THREE_AMP, 3000, "USB 3 Gen 1"),
+            (USB4, 5000, UsbRating::Gen2),
+            (APPLE, 5000, UsbRating::Usb2Only),
+            (THREE_AMP, 3000, UsbRating::Gen1),
         ] {
             assert_eq!(
                 identity(HEADER, &cable).and_then(Rating::read),
@@ -226,6 +235,17 @@ mod tests {
                     usb: Some(usb),
                 })
             );
+        }
+    }
+
+    #[test]
+    fn reserved_usb_codes_say_nothing_about_speed() {
+        for code in 3..=7 {
+            let mut cable = USB4;
+            cable[4] = (cable[4] & !7) | code;
+            let rating = identity(HEADER, &cable).and_then(Rating::read).unwrap();
+            assert_eq!(rating.usb, None);
+            assert_eq!(rating.milliamps, Some(5000));
         }
     }
 

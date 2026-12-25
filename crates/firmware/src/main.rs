@@ -689,6 +689,10 @@ async fn main(_spawner: Spawner) {
                 let _ = settings.borrow_mut().reclaim();
                 reclaim_due = now + 1000;
             }
+            // Report the selected switches independently of power reservations.
+            for (port, feed) in next.ports.iter_mut().zip(board::target_feeds()) {
+                port.supply = feed;
+            }
             next.settings = settings.borrow().settings;
             next.settings_full = settings.borrow().full();
             if next.state() != published.state() {

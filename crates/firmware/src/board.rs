@@ -3,7 +3,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use embassy_rp::{otp, pac};
 use embassy_time::{Duration, Instant};
 use iasis_firmware::hardware::{self, Hardware};
-use iasis_protocol::Build;
+use iasis_protocol::{Build, Supply};
 
 const PASSWORD: u32 = 0x5afe_0000;
 // A fault can happen before we know which GPIOs are safe to drive.
@@ -210,11 +210,11 @@ impl Controls {
         );
     }
 
-    pub fn target(&mut self, index: usize, supply: iasis_protocol::Supply) {
+    pub fn target(&mut self, index: usize, supply: Supply) {
         match supply {
-            iasis_protocol::Supply::HostPresence => self.host(index, true),
-            iasis_protocol::Supply::External => self.external(index, true),
-            iasis_protocol::Supply::Off => self.external(index, false),
+            Supply::HostPresence => self.host(index, true),
+            Supply::External => self.external(index, true),
+            Supply::Off => self.external(index, false),
         }
     }
 
@@ -332,11 +332,19 @@ pub fn allow_host_requests(allowed: bool) -> bool {
     previous
 }
 
-/// Whether each port's host switch is on.
-pub fn host_switches() -> [bool; 5] {
-    core::array::from_fn(|index| {
-        let pin = TARGET_ENABLES[index * 2 + 1];
-        pac::SIO.gpio_out(pin / 32).value().read() & (1 << (pin % 32)) != 0
+/// Read the switch enables. The allocator can already have a path reserved
+/// while the converter is starting, or the rail guard can have opened it.
+pub fn target_feeds() -> [Supply; 5] {
+    let banks = [0, 1].map(|bank| pac::SIO.gpio_out(bank).value().read());
+    let on = |pin: usize| banks[pin / 32] & (1 << (pin % 32)) != 0;
+    core::array::from_fn(|i| {
+        if on(TARGET_ENABLES[2 * i]) {
+            Supply::External
+        } else if on(TARGET_ENABLES[2 * i + 1]) {
+            Supply::HostPresence
+        } else {
+            Supply::Off
+        }
     })
 }
 

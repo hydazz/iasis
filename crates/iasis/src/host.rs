@@ -20,7 +20,7 @@ use iasis_api::StepKind;
 use iasis_protocol::{
     AppleMode, CommandError, CommandResult, DEBUG_USB, DFU_USB, DebugActions, HostControl,
     HostReport, HostSession, IDENTIFY_MS, Observed, OperationPhase, OperationStatus, PORT_COUNT,
-    Port, PortAction, PortCommand, PortReport, PortState, PortStatus, RestoreAccess,
+    PolicyChange, Port, PortAction, PortCommand, PortReport, PortState, PortStatus, RestoreAccess,
     RestoreSelection, Status, Usb,
 };
 use nusb::transfer::TransferError;
@@ -61,6 +61,8 @@ const DEBUG_USB_ONLY: [u16; 10] = [
 pub(crate) struct Work {
     pub hub: u64,
     pub ports: PortSlots,
+    /// Keep each port's command IDs in order even across USB sessions.
+    commands: [Mutex<()>; PORT_COUNT],
     unreported: AtomicBool,
     changes: Arc<Watch>,
     taken: [AtomicBool; PORT_COUNT],
@@ -68,14 +70,34 @@ pub(crate) struct Work {
     tunnelled: [AtomicBool; PORT_COUNT],
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CommandKind {
+    Exclusive,
+    SetSupply,
+    Disable,
+}
+
+impl CommandKind {
+    fn set(self, slot: &mut PortSlot, active: bool) {
+        match self {
+            Self::SetSupply => slot.setting_supply = active,
+            Self::Exclusive | Self::Disable => slot.command = active,
+        }
+    }
+}
+
 pub(crate) struct CommandPort {
+    kind: CommandKind,
     pub work: Arc<Work>,
     pub port: Port,
 }
 
 impl Drop for CommandPort {
     fn drop(&mut self) {
-        self.work.ports.lock().unwrap()[self.port.index()].command = false;
+        self.kind.set(
+            &mut self.work.ports.lock().unwrap()[self.port.index()],
+            false,
+        );
         self.work.changes.changed();
     }
 }
@@ -109,6 +131,7 @@ impl Work {
         Self {
             hub,
             ports: PortSlots::default(),
+            commands: Default::default(),
             unreported: AtomicBool::new(false),
             changes,
             taken: Default::default(),
@@ -118,13 +141,18 @@ impl Work {
     }
 
     pub(crate) fn reserve_command(self: &Arc<Self>, port: Port) -> Result<CommandPort> {
+        self.reserve(port, CommandKind::Exclusive)
+    }
+
+    pub(crate) fn reserve(self: &Arc<Self>, port: Port, kind: CommandKind) -> Result<CommandPort> {
         let mut slots = self.ports.lock().unwrap();
         let slot = &mut slots[port.index()];
-        slot.require_idle(port)?;
-        slot.command = true;
+        slot.require_available(port, kind)?;
+        kind.set(slot, true);
         drop(slots);
         self.changes.changed();
         Ok(CommandPort {
+            kind,
             work: self.clone(),
             port,
         })
@@ -298,6 +326,11 @@ impl Observer {
             {
                 self.stable[index] = None;
                 self.identify_from_ms[index] = status.uptime_ms;
+            }
+            // Residual VBUS can keep an attachment waiting before USB discovery starts.
+            if matches!(state.state, PortState::Debouncing | PortState::Starting) {
+                let age = (status.uptime_ms as u32).wrapping_sub(state.attached_ms);
+                self.identify_from_ms[index] = status.uptime_ms.saturating_sub(u64::from(age));
             }
             if now != self.last[index] {
                 if self.stable[index].is_some()
@@ -554,8 +587,6 @@ struct Shared {
     trusted: Mutex<[Option<(Attachment, SetupRead)>; PORT_COUNT]>,
     identified_version: AtomicU64,
     failure: Mutex<Option<String>>,
-    /// Serialise commands to preserve request ID order on each port.
-    commands: [Mutex<()>; PORT_COUNT],
     #[cfg(target_os = "linux")]
     tunnels: crate::tunnel::Tunnels,
 }
@@ -868,14 +899,6 @@ impl Shared {
         }
     }
 
-    /// Wait for a newer revision, a lost link or the deadline.
-    fn changed_after(&self, revision: u32, deadline: Instant) {
-        self.wait_until(
-            |status| matches!(status.revision.wrapping_sub(revision), 1..0x8000_0000),
-            deadline,
-        );
-    }
-
     fn wait_until(&self, ready: impl Fn(&Status) -> bool, deadline: Instant) -> bool {
         let mut seen = self.changes.count();
         while self.alive.load(Ordering::Relaxed) {
@@ -1126,7 +1149,6 @@ impl Link {
             trusted: Mutex::default(),
             identified_version: AtomicU64::new(0),
             failure: Mutex::default(),
-            commands: Default::default(),
         });
         shared.hub.current()?;
         // Listening starts before the first read, so no change after it is missed.
@@ -1178,11 +1200,6 @@ impl Link {
 
     pub fn changes(&self) -> &Arc<Watch> {
         &self.shared.changes
-    }
-
-    /// Wait for the next hub revision or return when the session ends or the deadline passes.
-    pub fn changed_after(&self, revision: u32, deadline: Instant) {
-        self.shared.changed_after(revision, deadline);
     }
 
     // A settings write can be acknowledged before the next status reaches the agent.
@@ -1426,6 +1443,17 @@ impl Link {
             .map(|(status, _)| *status)
     }
 
+    pub(crate) fn set_power_policy(&self, change: PolicyChange) -> Result<(), Error> {
+        // Serialize each write with Off, leaving the switch free while peers
+        // renegotiate. Firmware refuses edits until the switch finishes opening.
+        let supply = change.policy.setpoint().is_some();
+        let _turns = Port::ALL.map(|port| {
+            (supply && change.mask & (1 << port.index()) != 0)
+                .then(|| self.shared.work.commands[port.index()].lock().unwrap())
+        });
+        self.hub().set_power_policy(change)
+    }
+
     /// Acknowledgement confirms PD delivery. Only USB enumeration confirms DFU.
     pub fn command(&self, port: Port, action: PortAction) -> Result<CommandResult> {
         let generation = self.hub().status()?.ports[port.index()].generation;
@@ -1451,6 +1479,11 @@ impl Link {
         let port = hub_port(self.hub().serial(), port);
         match &result {
             Ok(result) => log::info!("{port}: {action} command: {result}"),
+            Err(error)
+                if matches!(
+                    error.downcast_ref::<Error>(),
+                    Some(Error::Command(CommandError::ReallocatingPower))
+                ) => {}
             Err(error) => log::warn!("{port}: {action} command: {error:#}"),
         }
         result
@@ -1465,9 +1498,13 @@ impl Link {
         let hub = self.hub();
         // Enabling an empty port is independent of its preceding attachment.
         let attachment = !matches!(action, PortAction::Enable(_));
-        let _turn = self.shared.commands[port.index()]
-            .try_lock()
-            .map_err(|_| Error::Command(CommandError::Busy))?;
+        let turn = &self.shared.work.commands[port.index()];
+        let _turn = if action == PortAction::Disable {
+            turn.lock().unwrap()
+        } else {
+            turn.try_lock()
+                .map_err(|_| Error::Command(CommandError::Busy))?
+        };
         let before = hub.status()?.ports[port.index()];
         if before.command_result == CommandResult::Pending {
             return Err(Error::Command(CommandError::Busy).into());
@@ -1489,25 +1526,24 @@ impl Link {
             3
         };
         let deadline = Instant::now() + Duration::from_secs(timeout);
+        // The management interface can disappear between opening the switch
+        // and reporting completion. Observe the same command after reconnect.
+        let work = &self.shared.work;
+        let mut seen = work.changes.count();
         loop {
-            let status = hub.status()?;
-            let state = status.ports[port.index()];
-            if state.command_id == command.id {
-                match state.command_result {
-                    CommandResult::Failed(error) => return Err(Error::Command(error).into()),
-                    CommandResult::Complete
-                    | CommandResult::Acknowledged
-                    | CommandResult::Unconfirmed => return Ok(state.command_result),
-                    _ => {}
-                }
+            let result = work.ports.lock().unwrap()[port.index()].result(&command);
+            match result {
+                CommandResult::Failed(error) => return Err(Error::Command(error).into()),
+                CommandResult::Idle | CommandResult::Pending => {}
+                _ => return Ok(result),
             }
             if Instant::now() >= deadline {
+                if !self.alive() {
+                    return Err(self.failure());
+                }
                 return Err(Error::CommandTimeout.into());
             }
-            if !self.alive() {
-                return Err(self.failure());
-            }
-            self.changed_after(status.revision, deadline);
+            seen = work.changes.wait(seen, Some(deadline));
         }
     }
 
@@ -1601,6 +1637,42 @@ mod tests {
         assert!(work.job_has_device(peer));
         drop((retry, peer_job));
         assert!(work.tunnel(port).is_some());
+    }
+
+    #[test]
+    fn a_cycle_reports_against_its_original_attachment_after_reconnect() {
+        let mut slot = PortSlot::default();
+        let port = Port::ALL[3];
+        let command = PortCommand {
+            id: 7,
+            port,
+            generation: 22,
+            action: PortAction::PowerCycle,
+        };
+        let mut status = iasis_protocol::PortStatus {
+            command_generation: command.generation,
+            command_id: command.id,
+            generation: command.generation,
+            command_result: CommandResult::Pending,
+            ..Default::default()
+        };
+        slot.observe(port, &status, &snapshot(), Instant::now());
+        assert_eq!(slot.result(&command), CommandResult::Pending);
+        status.generation += 2;
+        status.command_result = CommandResult::Complete;
+        slot.observe(port, &status, &snapshot(), Instant::now());
+        assert_eq!(slot.result(&command), CommandResult::Complete);
+        assert_eq!(
+            slot.result(&PortCommand { id: 8, ..command }),
+            CommandResult::Idle
+        );
+        assert_eq!(
+            slot.result(&PortCommand {
+                generation: 24,
+                ..command
+            }),
+            CommandResult::Idle
+        );
     }
 
     fn snapshot() -> Snapshot {
@@ -3025,6 +3097,26 @@ mod tests {
             quiet.debug_actions = actions;
             assert!(!presentable(&quiet, silent, looked, None));
         }
+    }
+
+    #[test]
+    fn a_port_waiting_for_vbus_uses_the_attachment_time_until_power_up() {
+        let mut observer = Observer::default();
+        let mut status = attached([Some(5), None, None, None, None]);
+        let usb = snapshot();
+        let now = Instant::now();
+        let attached = u64::from(u32::MAX) - 10;
+        status.ports[0].attached_ms = attached as u32;
+        status.ports[0].state = PortState::Debouncing;
+        status.uptime_ms = attached + 50;
+        observer.sample(&status, &usb, now);
+        assert_eq!(observer.identify_from_ms[0], attached);
+        status.uptime_ms += crate::view::IDENTIFYING_MS;
+        observer.sample(&status, &usb, now);
+        assert_eq!(observer.identify_from_ms[0], attached);
+        status.ports[0].state = PortState::Ready;
+        observer.sample(&status, &usb, now);
+        assert_eq!(observer.identify_from_ms[0], status.uptime_ms);
     }
 
     #[test]

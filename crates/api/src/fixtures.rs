@@ -168,7 +168,7 @@ fn state() -> State {
                 active: false,
                 supported: true,
                 milliamps: Some(5000),
-                usb: Some("USB 3 Gen 2".into()),
+                usb: Some("10 Gb/s (Gen 2)".into()),
             }),
             kind: Some(DeviceKind::UsbHub),
             usb_device: Some(usb(Some("Realtek Semiconductor Corp."), 0x0bda, "USB Hub")),

@@ -66,7 +66,7 @@ pub enum Error {
     Serial,
     #[error("could not encode Iasis request")]
     Encode,
-    #[error("port command failed: {0}")]
+    #[error("{0}")]
     Command(CommandError),
     #[error("The port command timed out before the hub reported a result")]
     CommandTimeout,

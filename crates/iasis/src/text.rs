@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 use chrono::{DateTime, Utc};
 use iasis_api::{
     AppleMode, Companion, Diagnostics, HubView, OperationState, PortStatus, PortUsb, PortView,
-    SetupAction, SharingPort, Shortage, State, Topology, Usb, UsbDevice,
+    PowerAgreement, SetupAction, SharingPort, Shortage, State, Topology, Usb, UsbDevice,
 };
 use iasis_protocol::{
     self as protocol, CableMarker, FaultSample, PortFaults, PortState, Thermistor,
@@ -156,8 +156,8 @@ pub fn hub(cx: Context, hub: &HubView, diagnostics: Option<&Diagnostics>) -> Sec
     details.add_some("Hardware", hub.hardware.clone());
     details.add("IasisOS", hub.firmware.clone());
     if !hub.ports.is_empty() {
-        details.add("Power", words::supply(hub));
-        details.add_some("Input", hub.supply_profile.map(words::supply_profile));
+        details.add("Power source", words::supply(hub));
+        details.add_some("PD contract", hub.supply_profile.map(words::supply_profile));
         details.add_some("Reserved", hub.pool.map(words::reserved));
         details.add_some("Upstream", hub.upstream_mbps.map(words::rate));
         details.add("Session", if hub.host { "This computer" } else { "None" });
@@ -170,7 +170,7 @@ pub fn hub(cx: Context, hub: &HubView, diagnostics: Option<&Diagnostics>) -> Sec
     if let Some(diagnostics) = diagnostics {
         details.gap();
         details.add_all(
-            "Input profiles",
+            "Supply profiles",
             hub.supply_profiles
                 .iter()
                 .map(|&profile| words::supply_profile(profile)),
@@ -276,7 +276,7 @@ pub fn port(
     details.add_some("ECID", port.ecid.as_deref().map(words::ecid));
     details.add_some("System", port.system.as_ref().map(words::system));
     details.add_some("Mode", port.mode.map(words::mode));
-    details.add_some("USB", words::usb(port));
+    details.add_some("USB link", words::usb(port));
     details.add_some("USB ID", port.usb_device.as_ref().map(words::usb_id));
     details.add_all(
         "Connected",
@@ -288,7 +288,25 @@ pub fn port(
             }),
     );
     details.add_some("PD partner", port.pd_partner.as_ref().map(words::usb_id));
-    details.add_some("Cable", port.cable.as_ref().map(words::cable));
+    if let Some(cable) = &port.cable {
+        let kind = if cable.active { "Active" } else { "Passive" };
+        details.add(
+            "Cable type",
+            if cable.supported {
+                kind.to_owned()
+            } else {
+                format!("{kind} (unsupported)")
+            },
+        );
+        details.add_some(
+            "Rated current",
+            cable.milliamps.map(|ma| match ma {
+                0 => "No VBUS".into(),
+                _ => words::amps(ma.into()),
+            }),
+        );
+        details.add_some("USB rating", cable.usb.clone());
+    }
     if port.debug_usb && port.enabled && port.occupied {
         details.add("Debug USB", "Yes");
     }
@@ -299,21 +317,23 @@ pub fn port(
         }
         _ => {}
     }
-    details.add(
-        "Source",
-        match port.feed {
-            iasis_api::Supply::External => "PD IN",
-            iasis_api::Supply::Host => "Host (5 V shared)",
-            iasis_api::Supply::Off => "Off",
-        },
-    );
+    match port.feed {
+        iasis_api::Supply::External => details.add("Power source", "External"),
+        iasis_api::Supply::Host => details.add("Power source", "Host"),
+        iasis_api::Supply::Off => {}
+    }
     if let Some(power) = port.power {
-        details.add("Power", words::power(power));
+        let label = match power.agreement {
+            PowerAgreement::Pd => "PD contract",
+            PowerAgreement::TypeC => "Advertised power",
+            PowerAgreement::Supply => "Setpoint",
+        };
+        details.add(label, words::reading(power));
     }
     if port.feed == iasis_api::Supply::External || port.reserved_mw != 0 {
         details.add("Reserved", words::watts(port.reserved_mw));
     }
-    details.add("Policy", words::policy(port.power_policy));
+    details.add_some("Policy", words::separate_policy(port).map(words::policy));
     let summary = status(cx, port);
     if !matches!(port.status, PortStatus::Finished { .. })
         && port.intervention().is_none()
@@ -391,7 +411,7 @@ fn port_evidence(
 ) {
     details.add("Connection", connection(state.state));
     details.add_some(
-        "Orientation",
+        "CC orientation",
         state.orientation.map(|side| side.to_string()),
     );
     details.add_some(
@@ -404,10 +424,13 @@ fn port_evidence(
         }),
     );
     details.add("Attachment", state.generation.to_string());
-    if state.state != PortState::Supplying {
+    if row.power != state.power() {
         details.add(
-            "PD contract",
-            contract(state.contract_mv, state.contract_ma).unwrap_or_else(|| "None".into()),
+            "Latest output",
+            state
+                .power()
+                .map(words::power)
+                .unwrap_or_else(|| "None".into()),
         );
     }
     details.add_all("Source PDOs", pdos(&state.pd_source_pdos));
@@ -519,16 +542,6 @@ fn request(state: &protocol::PortStatus) -> Option<String> {
         text.push_str(", needs more power");
     }
     Some(text)
-}
-
-fn contract(millivolts: u16, milliamps: u16) -> Option<String> {
-    (millivolts > 0).then(|| {
-        format!(
-            "{} {}",
-            words::volts(millivolts.into()),
-            words::amps(milliamps.into())
-        )
-    })
 }
 
 fn pin(asserted: bool) -> &'static str {

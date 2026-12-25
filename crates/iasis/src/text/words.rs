@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, Utc};
 use iasis_api::{
-    Cable, DeviceMode, HubView, JobKind, OperationSummary, Pool, PortPower, PortStatus, PortView,
+    DeviceMode, HubView, JobKind, OperationSummary, Pool, PortPower, PortStatus, PortView,
     PowerAgreement, PowerPolicy, Supply, SupplyProfile, SupplyVoltage, SystemVersion, UsbIdentity,
     UsbLink,
 };
@@ -32,7 +32,7 @@ pub fn status(port: &PortView, now: DateTime<Utc>) -> String {
             .operation()
             .map_or_else(|| job_kind(kind).into(), headline),
         PortStatus::Supplying { voltage } => match voltage {
-            SupplyVoltage::AtSetpoint => "Supplying power",
+            SupplyVoltage::AtSetpoint => "",
             SupplyVoltage::Below => "Below setpoint",
             SupplyVoltage::Above => "Above setpoint",
             SupplyVoltage::Unavailable => "Voltage unavailable",
@@ -44,7 +44,7 @@ pub fn status(port: &PortView, now: DateTime<Utc>) -> String {
             .as_ref()
             .map(|hint| hint.title.clone())
             .unwrap_or_default(),
-        PortStatus::WaitingForPower => "Not enough power".into(),
+        PortStatus::WaitingForPower => "Waiting for power".into(),
         PortStatus::NotDfuPort => "Not the DFU port".into(),
         PortStatus::Identifying => "Identifying".into(),
         PortStatus::WaitingForUsb => "Waiting for USB".into(),
@@ -133,17 +133,28 @@ pub fn mode(mode: DeviceMode) -> &'static str {
 
 /// Mark the source of a number so a contract or a current limit cannot read as a measurement.
 pub fn power(power: PortPower) -> String {
-    let ma = u32::from(power.milliamps);
-    let current = if (1..1000).contains(&ma) {
-        format!("{ma}mA")
-    } else {
-        amps(ma)
-    };
-    let voltage = volts(power.millivolts.into());
     match power.agreement {
-        PowerAgreement::Pd => format!("PD {voltage} {current} ({})", watts(power.milliwatts())),
-        PowerAgreement::TypeC => format!("USB-C {current}"),
+        PowerAgreement::Pd => format!("PD {}", reading(power)),
+        PowerAgreement::TypeC => format!("USB-C {}", current(power.milliamps)),
+        PowerAgreement::Supply => reading(power),
+    }
+}
+
+pub(super) fn reading(power: PortPower) -> String {
+    let voltage = volts(power.millivolts.into());
+    let current = current(power.milliamps);
+    match power.agreement {
         PowerAgreement::Supply => format!("{voltage} {current} limit"),
+        _ => format!("{voltage} {current} ({})", watts(power.milliwatts())),
+    }
+}
+
+/// An active supply already shows its setpoint in the power field.
+pub fn separate_policy(port: &PortView) -> Option<PowerPolicy> {
+    match port.power_policy {
+        PowerPolicy::Automatic => None,
+        PowerPolicy::Supply(_) if port.power.is_some() => None,
+        policy => Some(policy),
     }
 }
 
@@ -167,7 +178,7 @@ pub fn reserved(pool: Pool) -> String {
 /// Where the hub's port power comes from.
 pub fn supply(hub: &HubView) -> &'static str {
     match hub.supply {
-        Supply::External => "PD IN",
+        Supply::External => "External",
         Supply::Host => "Host",
         Supply::Off => "None",
     }
@@ -209,7 +220,7 @@ pub fn rate(mbps: u16) -> String {
 /// The port's device by name, as the apps show it.
 pub fn device(port: &PortView) -> Option<String> {
     port.device.clone().or_else(|| match port.power_policy {
-        _ if !port.occupied => None,
+        _ if !port.occupied || port.status == PortStatus::Identifying => None,
         PowerPolicy::Supply(_) => Some("Power supply".into()),
         _ => Some("Unknown device".into()),
     })
@@ -222,25 +233,6 @@ pub fn usb_id(device: &UsbIdentity) -> String {
         Some(vendor) => format!("{vendor} ({id})"),
         None => id,
     }
-}
-
-/// What a cable carries, such as `Passive, 5A, USB 3 Gen 2`.
-pub fn cable(cable: &Cable) -> String {
-    let kind = if cable.active { "Active" } else { "Passive" };
-    let current = cable.milliamps.map(|current| match current {
-        0 => "no power".into(),
-        current => amps(current.into()),
-    });
-    [
-        Some(kind.into()),
-        current,
-        cable.usb.clone(),
-        (!cable.supported).then(|| "unsupported cable termination".into()),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<String>>()
-    .join(", ")
 }
 
 /// The device's USB link with its rate, such as `USB 3 (10Gb/s)`.
@@ -272,6 +264,13 @@ pub fn milli(value: u32) -> String {
 
 pub fn volts(millivolts: u32) -> String {
     format!("{}V", milli(millivolts))
+}
+
+fn current(ma: u16) -> String {
+    match ma {
+        1..1000 => format!("{ma}mA"),
+        _ => amps(ma.into()),
+    }
 }
 
 pub fn amps(milliamps: u32) -> String {

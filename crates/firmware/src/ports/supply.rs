@@ -127,6 +127,9 @@ impl Port<'_> {
             if monitor.tripped(Instant::now().as_micros(), output.millivolts, self.vbus()) {
                 return Err(PortError::Voltage);
             }
+            if power::supply_holds(output.millivolts, self.vbus()) {
+                self.complete_cycle();
+            }
             if let Some(next) = self.funded_setpoint().filter(|&next| next != output) {
                 if !self.program(next).await? {
                     continue;

@@ -22,7 +22,8 @@ use iasis_api::{
     RestoreOptions, Selection, SetupOptions, State, Submission, Target,
 };
 use iasis_protocol::{
-    ButtonEvent, CommandResult, PORT_COUNT, PolicyChange, Port, PortAction, RestoreSelection,
+    ButtonEvent, CommandError, CommandResult, PORT_COUNT, PolicyChange, Port, PortAction,
+    RestoreSelection,
 };
 use nusb::DeviceInfo;
 use secrecy::SecretString;
@@ -32,7 +33,7 @@ use crate::{
     Hub,
     history::{self, report::HubNow},
     home::Home,
-    host::{CommandPort, Link, Work},
+    host::{CommandKind, CommandPort, Link, Work},
     identity::{TargetTracker, models::Models},
     images::{Choice, Network, Store},
     inventory::Inventory,
@@ -841,12 +842,26 @@ fn check_targets(
     Ok(())
 }
 
-fn ensure_switchable(snapshot: &Snapshot, port: Port) -> Result<()> {
-    ensure!(
-        snapshot.can_switch(port),
-        "Cannot switch power on a port that may connect another Iasis hub"
-    );
-    Ok(())
+/// A refused supply request can ask for time to renegotiate peer contracts.
+/// Only repeat that explicit refusal. A transport error has an unknown outcome.
+fn request_power<T>(mut send: impl FnMut() -> Result<T>) -> Result<T> {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        match send() {
+            Err(error)
+                if matches!(
+                    error.downcast_ref::<crate::Error>(),
+                    Some(crate::Error::Command(CommandError::ReallocatingPower))
+                ) =>
+            {
+                if Instant::now() >= deadline {
+                    return Err(crate::Error::Command(CommandError::InsufficientPower).into());
+                }
+                thread::sleep(Duration::from_millis(100));
+            }
+            result => return result,
+        }
+    }
 }
 
 fn check_power_cycle(
@@ -855,15 +870,10 @@ fn check_power_cycle(
     selected: &[Target],
 ) -> Result<()> {
     check_targets(status, snapshot, selected)?;
-    let ready = status.ready_mask();
     for target in selected {
         let port = target.port;
-        let state = &status.ports[port.index()];
         ensure!(
-            state.enabled
-                && state.can_switch(status.uptime_ms)
-                && ready & (1 << port.index()) != 0
-                && snapshot.can_switch(port),
+            status.can_cycle(port),
             "Cannot cycle power on port {}",
             port.number()
         );
@@ -1107,22 +1117,23 @@ impl Agent {
     }
 
     fn reserve_command(&self, hub: &Attendance, port: Port) -> Result<CommandPort> {
+        self.reserve(hub, port, CommandKind::Exclusive)
+    }
+
+    fn reserve(&self, hub: &Attendance, port: Port, kind: CommandKind) -> Result<CommandPort> {
         let updating = self.updating.lock().unwrap();
         available(&updating, hub.work.hub)?;
-        hub.work.reserve_command(port)
+        hub.work.reserve(port, kind)
     }
 
     fn power(&self, serial: &str, port: Port, action: PortAction) -> Result<()> {
         let (hub, link) = self.hub(serial)?;
-        let _command = self.reserve_command(&hub, port)?;
-        if matches!(action, PortAction::Enable(_)) {
-            link.command(port, action)?;
-            return Ok(());
-        }
-        let (status, snapshot) = link.observe()?;
-        ensure_switchable(&snapshot, port)?;
-        let state = &status.ports[port.index()];
-        link.command_for_generation(port, state.generation, action)?;
+        let kind = match action {
+            PortAction::Disable => CommandKind::Disable,
+            _ => CommandKind::Exclusive,
+        };
+        let _command = self.reserve(&hub, port, kind)?;
+        request_power(|| link.command(port, action))?;
         Ok(())
     }
 
@@ -1138,13 +1149,11 @@ impl Agent {
         let mut commands = vec![];
         if policy.setpoint().is_some() {
             // Starting a supply cuts the port's power.
-            let (_, snapshot) = link.observe()?;
             for &port in ports {
-                commands.push(self.reserve_command(&hub, port)?);
-                ensure_switchable(&snapshot, port)?;
+                commands.push(self.reserve(&hub, port, CommandKind::SetSupply)?);
             }
         }
-        link.hub().set_power_policy(PolicyChange { mask, policy })?;
+        request_power(|| Ok(link.set_power_policy(PolicyChange { mask, policy })?))?;
         link.wait_for_setting(|status| {
             ports
                 .iter()
@@ -3260,6 +3269,29 @@ mod tests {
     }
 
     #[test]
+    fn cycling_a_supply_does_not_make_it_a_usb_target() {
+        use crate::dfu::tests::{snapshot, status};
+        use iasis_protocol::{PortState, PowerPolicy, Setpoint};
+
+        let mut status = status();
+        status.ports[0].state = PortState::Supplying;
+        status.ports[0].orientation = None;
+        status.ports[0].power_policy = PowerPolicy::Supply(Setpoint {
+            millivolts: 4200,
+            milliamps: 1000,
+        });
+        let target = Target {
+            port: Port::ALL[0],
+            generation: status.ports[0].generation,
+            ecid: None,
+        };
+        assert_eq!(status.ready_mask() & 1, 0);
+        assert!(check_power_cycle(&status, &snapshot(), &[target]).is_ok());
+        status.input_fault = true;
+        assert!(check_power_cycle(&status, &snapshot(), &[target]).is_err());
+    }
+
+    #[test]
     fn a_power_cycle_accepts_a_device_without_usb_but_rejects_a_known_replacement() {
         use crate::dfu::tests::{apple, snapshot, status};
         use iasis_protocol::{AppleMode, PortState};
@@ -3942,6 +3974,48 @@ mod tests {
         let mut restarted = Jobs::open(dir.path().join("last-job"), Arc::default());
         assert!(restarted.recover(&Arc::default()).is_empty());
         assert_eq!(restarted.recent().len(), RECENT_JOBS);
+    }
+
+    #[test]
+    fn turning_off_during_a_supply_edit_keeps_both_reservations_until_released() {
+        use CommandKind::{Disable, SetSupply};
+
+        let work = Arc::new(Work::new(3, Arc::default()));
+        let port = Port::ALL[0];
+        let switchable = |enabled, allowed, fault| {
+            let mut row = view::hub(3, &view::tests::info(), &Status::default())
+                .ports
+                .remove(0);
+            row.enabled = enabled;
+            row.switchable = allowed;
+            row.fault = fault;
+            row.power_cycle = true;
+            work.ports.lock().unwrap()[0].describe(&mut row);
+            assert!(!row.power_cycle);
+            row.switchable
+        };
+        for off_first in [true, false] {
+            let apply = work.reserve(port, SetSupply).unwrap();
+            assert!(switchable(true, true, None));
+            assert!(!switchable(false, true, None));
+            assert!(!switchable(true, false, None));
+            assert!(!switchable(true, true, Some("Overcurrent".into())));
+            assert!(work.reserve_command(port).is_err());
+            assert!(work.reserve(port, SetSupply).is_err());
+            let off = work.reserve(port, Disable).unwrap();
+            assert!(!switchable(true, true, None));
+            assert!(work.reserve(port, Disable).is_err());
+            let (first, last) = if off_first {
+                (off, apply)
+            } else {
+                (apply, off)
+            };
+            drop(first);
+            assert!(work.reserve_command(port).is_err());
+            assert!(work.ports.lock().unwrap()[0].busy());
+            drop(last);
+            assert!(work.reserve_command(port).is_ok());
+        }
     }
 
     #[test]

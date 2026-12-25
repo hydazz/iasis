@@ -154,7 +154,7 @@
             "active": false,
             "supported": true,
             "milliamps": 5000,
-            "usb": "USB 3 Gen 2"
+            "usb": "10 Gb/s (Gen 2)"
           },
           "model": null,
           "serial": null,

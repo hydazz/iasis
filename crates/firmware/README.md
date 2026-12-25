@@ -49,7 +49,7 @@ For supply requirements, limits and recovery after a trip, see [hub power](../..
 
 On an ordinary disconnect the port keeps default Rp on both CC pins while VBUS discharges. A dual-role device can see the source again before the converter is ready. The port still waits for vSafe0V, debounces Rd and checks it again before applying power. Disabling the port, recovering from a fault or interrupting cable discovery removes Rp and VCONN.
 
-After a confirmed Mac erase with **Shut Down**, the hub waits for the Mac to open CC. It discharges VBUS and monitors the same CC line with Rp. A full second of open CC with VBUS low and fault inputs clear returns the port to normal attachment detection. This lets the Mac reset its USB-C controller without reconnecting power. An explicit port power command overrides the hold. Saving a manual supply during the hold leaves the port off until enabled. Restarting the hub clears it.
+After a confirmed Mac erase with **Shut Down**, the hub waits for the Mac to open CC. It discharges VBUS and monitors the same CC line with Rp. A full second of open CC with VBUS low and fault inputs clear returns the port to normal attachment detection. This lets the Mac reset its USB-C controller without reconnecting power. An explicit port power command overrides the hold. Selecting a manual supply during the hold leaves the port off. Restarting the hub clears it.
 
 On host power, IasisOS reserves 650 mA for the board before programming the shared target current limit. A valid host CC reading lasts 50 ms. A separate timer cuts the port switches if the allowance expires while I²C is busy. A host-fed connection can stay powered down to 4.4 V. PD startup requires vSafe5V (4.75-5.5 V). The 5 V / 0 mA offer allows Apple commands with a charged target without promising charging current.
 
@@ -75,7 +75,7 @@ The PD 2.0 source computes the port power rating from the rails it can fund toge
 
 A received Hard Reset takes priority over a simultaneous transmit result. Only the controller's retry failure means GoodCRC was missed after all attempts. If an SOP transmit result hasn't been serviced in 20 ms, the driver reads the latched status once before faulting. An incoming Request that displaces an unsent offer uses the previous list.
 
-Several targets dropping voltage together can raise the input above its limit. Voluntary PD offers are spaced by 200 ms across ports. A contract transition restarts that interval. A separate 200 ms quiet interval on the port avoids interfering with a target's requests. Initial offers and replies to requests don't wait for the shared timer. Manual supply edits do not use either timer.
+Several targets dropping voltage together can raise the input above its limit. Voluntary PD offers are spaced by 200 ms across ports. A contract transition restarts that interval. A separate 200 ms quiet interval on the port avoids interfering with a target's requests. Initial offers and replies to requests don't wait for the shared timer. Changing a live supply needs no PD exchange on that port.
 
 If a new port still needs power after the connector check, it shows amber unless other targets have already agreed to free enough power for it. In that case it shows normal startup while their limits change.
 
@@ -83,7 +83,11 @@ The allocator protects work requiring continuous power and manual supplies befor
 
 ### Manual Supplies
 
-A manual supply reserves its exact setpoint plus estimated losses. It has no USB starting allowance. Applying a policy on a disabled port saves it without requesting power. An enabled port needs sufficient PD IN voltage and uncommitted power immediately. When changing a live output the hub reserves the larger of the active and requested costs until it enforces the new setting. On insufficient input the port disables itself and keeps the setting.
+A manual supply reserves its setpoint plus estimated losses. The USB starting allowance doesn't apply. Disabling the port releases the reservation and keeps the setting. If input power falls too far, the output stays off until explicitly enabled.
+
+To fund a new or larger output, the hub can reduce USB offers and renegotiate existing contracts. Each old commitment stays funded until the change takes effect. For a group change the hub counts the higher of each port's old and new costs. It applies the setting to the whole group only when it can cover the total.
+
+The agent retries for up to 2 s during redistribution. The request for capacity expires after 500 ms without a retry. It can't turn on the output by itself.
 
 The output switch closes only after a fresh safe-zero check and a final check of the requested setting and funding. The initial rise has up to 275 ms to reach 3.5 V. After that, 20 ms below 3.5 V trips the port, even across edits. A downward voltage step allows the old upper voltage bound for up to 20 ms. The current limit is programmed. Only voltage is measured.
 

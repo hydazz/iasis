@@ -679,6 +679,16 @@ impl PortStatus {
             && self.request.is_none_or(|r| !r.pending(now_ms))
     }
 
+    /// A manual supply can cycle without a USB attachment.
+    pub fn cycle_ready(&self) -> bool {
+        self.enabled
+            && !self.pd_transition
+            && (self.powered_attachment()
+                || (self.state == PortState::Supplying
+                    && self.power_policy.setpoint().is_some()
+                    && self.error.is_none()))
+    }
+
     pub fn powered_attachment(&self) -> bool {
         matches!(self.state, PortState::Ready | PortState::Contract)
             && self.faults.is_none_or(|f| !f.cc)
@@ -1169,6 +1179,8 @@ pub enum CommandError {
     NeedsExternalPower,
     VoltageUnavailable,
     InsufficientPower,
+    /// No output has changed. Retry while peers negotiate lower offers.
+    ReallocatingPower,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -1326,6 +1338,14 @@ impl Status {
     /// separate confirmation of the target ECID.
     pub fn restore_mask(&self) -> u8 {
         self.restore_targets() & self.ready_mask()
+    }
+
+    pub fn can_cycle(&self, port: Port) -> bool {
+        let slot = &self.ports[port.index()];
+        !self.i2c_root_fault
+            && !self.input_fault
+            && slot.can_switch(self.uptime_ms)
+            && slot.cycle_ready()
     }
 
     /// Stable powered attachments available for an operation.

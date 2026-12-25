@@ -272,6 +272,7 @@ struct Shared {
     action: Cell<Option<(PortCommand, Instant)>>,
     rearm: Cell<bool>,
     power_policy: Cell<PowerPolicy>,
+    requested: Cell<Option<(u32, Instant)>>,
     power_cycle: Cell<PowerCycle>,
     withdrawn: Cell<bool>,
     precharge_failed: Cell<bool>,
@@ -308,7 +309,7 @@ impl Shared {
         matches!(grant.share, Share::External { .. })
             && port.supply == Supply::HostPresence
             && matches!(port.state, PortState::Ready | PortState::Contract)
-            && board::host_switches()[self.index]
+            && board::target_feeds()[self.index] == Supply::HostPresence
     }
 
     fn identity(&self, generation: u32) -> Option<u64> {
@@ -452,12 +453,12 @@ impl Ports {
     /// switch opens here, so a busy I²C bus can't keep the rail low. `withdrawn` stops its
     /// task, then [`Port::waiting`] keeps it off host power.
     pub fn sample_rail(&self, limiting: bool) {
-        let on = board::host_switches();
+        let feeds = board::target_feeds();
         let loads = core::array::from_fn(|index| {
             let port = &self.ports[index];
             let status = port.status.get();
             Load {
-                on: on[index],
+                on: feeds[index] == Supply::HostPresence,
                 present: status.orientation.is_some() || status.state == PortState::Discharging,
                 vbus_mv: port.vbus.get().mv,
                 limited: port.pins.get().is_some_and(|pins| pins.power),
@@ -560,6 +561,11 @@ impl Ports {
         self.ports.each_ref().map(|port| {
             let status = port.status.get();
             let mut demand = port.load();
+            if let Some((mw, until)) = port.requested.get()
+                && Instant::now() < until
+            {
+                demand.requested_mw = mw;
+            }
             match port.power_policy.get() {
                 PowerPolicy::Automatic => {}
                 PowerPolicy::Priority(watts) => {
@@ -742,16 +748,32 @@ impl Ports {
         let reserved = self.ports.each_ref().map(|port| {
             let load = port.load();
             let grant = port.grant.get();
-            load.held_mw()
-                .max(load.reserved_mw(matches!(grant.share, Share::External { .. })))
+            let held = load
+                .held_mw()
+                .max(load.reserved_mw(matches!(grant.share, Share::External { .. })));
+            (held, load.reservation)
         });
-        power::admit_supply(
+        let result = power::admit_supply(
             mask,
             setpoint,
             self.ports[0].grant.get().input_mv,
             self.stage_mw.get(),
             reserved,
-        )
+        );
+        // Ask for smaller offers only while the host is retrying. A lost
+        // connection can never leave a setpoint armed for later.
+        let request = (result == Err(CommandError::ReallocatingPower)).then(|| {
+            (
+                power::supplied(setpoint).cost_mw(),
+                Instant::now() + Duration::from_millis(500),
+            )
+        });
+        for port in &self.ports {
+            if mask & (1 << port.index) != 0 {
+                port.requested.set(request);
+            }
+        }
+        result
     }
 
     pub fn set_power_policy(
@@ -767,6 +789,9 @@ impl Ports {
                 .filter(|port| mask & (1 << port.index) != 0)
         };
         let supply = policy.setpoint().is_some();
+        if selected().any(|port| port.power_cycle.get() != PowerCycle::Idle) {
+            return Err(CommandError::Busy);
+        }
         if let Some(setting) = policy.setpoint() {
             let mut enabled = 0;
             for port in selected() {
@@ -1228,6 +1253,7 @@ impl Port<'_> {
             attached,
             cable: self.cable.get(),
             priority_mw: 0,
+            requested_mw: 0,
             limit_mw: None,
             active: external.then(|| self.enforced.get()),
             pending: pending.filter(|_| external),
@@ -1367,7 +1393,11 @@ impl Port<'_> {
                     _ => None,
                 };
                 if !enabled && status.command_result == CommandResult::Pending {
-                    status.command_result = CommandResult::Complete;
+                    // Losing input during a manual cycle also leaves the output disabled.
+                    status.command_result = match self.shared.power_cycle.take() {
+                        PowerCycle::Idle => CommandResult::Complete,
+                        _ => CommandResult::Failed(CommandError::NotReady),
+                    };
                 }
             });
             if !enabled {
@@ -1621,14 +1651,18 @@ impl Port<'_> {
         }
     }
 
+    fn complete_cycle(&self) {
+        if matches!(self.shared.power_cycle.get(), PowerCycle::Starting { .. }) {
+            self.shared.power_cycle.set(PowerCycle::Idle);
+            self.update(|status| status.command_result = CommandResult::Complete);
+        }
+    }
+
     fn ready(&self) {
         self.quiet.set(Instant::now());
+        self.complete_cycle();
         self.update(|status| {
             status.state = PortState::Ready;
-            if matches!(self.shared.power_cycle.get(), PowerCycle::Starting { .. }) {
-                self.shared.power_cycle.set(PowerCycle::Idle);
-                status.command_result = CommandResult::Complete;
-            }
             status.error = None;
             status.fault_sample = None;
         });

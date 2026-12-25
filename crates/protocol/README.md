@@ -71,11 +71,11 @@ Send `PolicyChange` with request 10 OUT. It sets one policy for all ports in a n
 
 A rejected policy stalls the transfer. Read request 10 IN for `Option<(PolicyChange, CommandError)>`. The read consumes the reason and the next write clears it. Serialize the exchange and use the reason only when the returned change matches.
 
-`Supply` drives a fixed voltage with a current limit, without CC or PD. Every selected port must be switchable. A disabled port saves the setting. The enabled ports must fit the available input profile and budget together, including their previous commitments during a transition. Refusal leaves all settings unchanged. Read `Supplying`, `contract_mv` and `contract_ma` for the active setting. `vbus_ok` reports whether measured voltage is within 5%. Loss of sufficient input disables the output and retains the policy.
+`Supply` drives a fixed voltage with a current limit, without CC or PD. Every selected port must be switchable. A disabled port keeps the setting until the hub restarts. The enabled ports must fit the available input profile and budget together, including their previous commitments during a transition. Refusal leaves all settings unchanged. Read `Supplying`, `contract_mv` and `contract_ma` for the active setting. `vbus_ok` reports whether measured voltage is within 5%. Loss of sufficient input disables the output and retains the policy.
 
 Enable and Disable act on the connector. Send `Enable(Some(setpoint))` for a manual supply or `Enable(None)` for USB. A mismatch returns `StalePolicy`. Read the policy again before retrying.
 
-PowerCycle requires the same live attachment. DFU, Restart and Debug USB require the same attachment generation and a settled PD contract. The target must list the action on that connector. DFU also requires the DFU USB action (`0x0606`) so the host can reach the target after it restarts. A pending action list gives `NotReady`. A missing action gives `Unsupported`.
+`PowerCycle` requires the same live attachment or an active manual supply. A supply cycles at its applied setting without CC negotiation. DFU, Restart and Debug USB require the same attachment generation and a settled PD contract. The target must list the action on that connector. DFU also requires the DFU USB action (`0x0606`) so the host can reach the target after it restarts. A pending action list gives `NotReady`. A missing action gives `Unsupported`.
 
 | Result                      | What the Host Knows                                                                               |
 | --------------------------- | ------------------------------------------------------------------------------------------------- |

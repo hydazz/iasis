@@ -223,6 +223,9 @@ pub struct PortDemand {
     pub cable: Cable,
     /// Desired power budget after everyone's starting allowance is funded.
     pub priority_mw: u32,
+    /// Cost of a proposed supply. Allow peers to negotiate down without
+    /// withdrawing their contracts or switching this output.
+    pub requested_mw: u32,
     /// Ceiling for new offers. An existing commitment can cost more until renegotiated.
     pub limit_mw: Option<u32>,
     pub reservation: Reservation,
@@ -416,6 +419,14 @@ pub fn allocate(pool_mw: u32, input_mv: u16, ports: [PortDemand; 5]) -> [Grant; 
             .min(ceilings[i].1)
             .max(floor);
     }
+    // Only the increase over each live output needs room. Keep funding every
+    // commitment until the lower offers and current limits take effect.
+    let requested = ports
+        .iter()
+        .zip(held)
+        .map(|(port, mw)| port.requested_mw.saturating_sub(mw))
+        .sum();
+    let available = pool_mw.saturating_sub(requested).max(floored);
     // A preference must never affect admission or turn a partial increase into
     // a mandatory start. Competing preferences share the available surplus.
     let mut preferred = floors;
@@ -423,7 +434,7 @@ pub fn allocate(pool_mw: u32, input_mv: u16, ports: [PortDemand; 5]) -> [Grant; 
         // Give attached ports their shared charging minimum before preferences
         // when the group can support it. Empty sockets have no standing claim.
         let minima = core::array::from_fn(|i| shared_min.clamp(floors[i], caps[i]));
-        if minima.iter().sum::<u32>() <= pool_mw {
+        if minima.iter().sum::<u32>() <= available {
             preferred = minima;
         }
         let goals = core::array::from_fn(|i| {
@@ -437,9 +448,9 @@ pub fn allocate(pool_mw: u32, input_mv: u16, ports: [PortDemand; 5]) -> [Grant; 
             }
             goal.clamp(preferred[i], caps[i])
         });
-        preferred = fair_shares(pool_mw, preferred, goals);
+        preferred = fair_shares(available, preferred, goals);
     }
-    let mut targets = fair_shares(pool_mw, preferred, caps);
+    let mut targets = fair_shares(available, preferred, caps);
     // A sink without PD can only use the Type-C current its share covers in full.
     for i in 0..5 {
         if floors[i] > 0
@@ -450,7 +461,7 @@ pub fn allocate(pool_mw: u32, input_mv: u16, ports: [PortDemand; 5]) -> [Grant; 
             preferred[i] = preferred[i].min(caps[i]);
         }
     }
-    targets = fair_shares(pool_mw, preferred, caps);
+    targets = fair_shares(available, preferred, caps);
 
     // Deduct every live commitment, including withdrawn ports whose switches have yet to
     // open. Fund new starts from the remainder before increasing other offers.
@@ -469,7 +480,7 @@ pub fn allocate(pool_mw: u32, input_mv: u16, ports: [PortDemand; 5]) -> [Grant; 
 
     // Share unused power among sinks that haven't answered PD. They can still use
     // a higher Type-C current.
-    let spare = free - shares.iter().sum::<u32>();
+    let spare = (free - shares.iter().sum::<u32>()).saturating_sub(requested);
     let unanswered: [u32; 5] = core::array::from_fn(|i| {
         if floors[i] > 0
             && ports[i].reservation.supply_mw().is_none()
@@ -2147,6 +2158,7 @@ mod tests {
                     } else {
                         Cable::Standard
                     },
+                    requested_mw: 0,
                     priority_mw: if i == phase {
                         crate::offer_budget_mw(INPUT_MV, 30)
                     } else {
@@ -2167,7 +2179,10 @@ mod tests {
                     port.demand = DemandState::Unknown;
                     port.reservation = Reservation::Supply(output.cost_mw());
                 }
-                for ports in [automatic, ports, supplies] {
+                let mut requesting = supplies;
+                requesting[2].requested_mw = 20_000;
+                requesting[0].requested_mw = 5_000;
+                for ports in [automatic, ports, supplies, requesting] {
                     let held = ports.map(PortDemand::held_mw);
                     for pool in (0..=90_000).step_by(1301) {
                         let grants = shares(pool, INPUT_MV, ports);
@@ -2188,6 +2203,29 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_larger_supply_only_needs_room_for_the_difference() {
+        let mut ports = [PortDemand::default(); 5];
+        ports[0] = sink().into_supply(true, 5_000);
+        ports[1] = sink();
+        ports[2] = sink();
+        ports[2].reservation = Reservation::Continuous;
+        ports[2].active = Some(Contract::SHARED_MIN);
+        let protected = ports[2].held_mw();
+        ports[0].requested_mw = 8_000;
+        let pool = 30_000 + protected;
+        assert_eq!(shares(pool, INPUT_MV, ports)[0], 5_000);
+        assert_eq!(
+            shares(pool, INPUT_MV, ports)[1..3].iter().sum::<u32>(),
+            pool - 8_000
+        );
+        ports[0].requested_mw = pool;
+        let plan = shares(pool, INPUT_MV, ports);
+        assert_eq!(plan[0], 5_000);
+        assert_eq!(plan[1], Contract::USB_DEFAULT.cost_mw());
+        assert_eq!(plan[2], protected);
     }
 
     #[test]

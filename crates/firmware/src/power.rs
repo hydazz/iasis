@@ -354,7 +354,7 @@ pub fn admit_supply(
     setpoint: Setpoint,
     input_mv: u16,
     stage_mw: u32,
-    reserved: [u32; 5],
+    reserved: [(u32, Reservation); 5],
 ) -> Result<(), CommandError> {
     if mask == 0 {
         return Ok(()); // Settings on disabled ports don't arm an output.
@@ -367,18 +367,25 @@ pub fn admit_supply(
         return Err(CommandError::VoltageUnavailable);
     }
     let cost = output.cost_mw();
-    let mut remaining = stage_mw;
-    for (index, held) in reserved.into_iter().enumerate() {
-        let mw = if mask & (1 << index) != 0 {
-            held.max(cost)
+    let mut total = 0;
+    let mut reclaimable = 0;
+    for (index, (held, reservation)) in reserved.into_iter().enumerate() {
+        if mask & (1 << index) != 0 {
+            total += held.max(cost);
         } else {
-            held
-        };
-        remaining = remaining
-            .checked_sub(mw)
-            .ok_or(CommandError::InsufficientPower)?;
+            total += held;
+            if reservation == Reservation::Offers {
+                reclaimable += held.saturating_sub(Contract::USB_DEFAULT.cost_mw());
+            }
+        }
     }
-    Ok(())
+    if total <= stage_mw {
+        Ok(())
+    } else if total - reclaimable <= stage_mw {
+        Err(CommandError::ReallocatingPower)
+    } else {
+        Err(CommandError::InsufficientPower)
+    }
 }
 
 pub fn allocate(
@@ -597,7 +604,15 @@ mod tests {
             milliamps: 1000,
         };
         let cost = supplied(output).cost_mw();
-        let admit = |mask, mv, mw, held| admit_supply(mask, output, mv, mw, held);
+        let admit = |mask, mv, mw, held: [u32; 5]| {
+            admit_supply(
+                mask,
+                output,
+                mv,
+                mw,
+                held.map(|mw| (mw, Reservation::Continuous)),
+            )
+        };
         assert_eq!(admit(0, 0, 0, [0; 5]), Ok(()));
         assert_eq!(
             admit(1, 0, 0, [0; 5]),
@@ -618,6 +633,56 @@ mod tests {
             admit(3, 19_400, 2 * cost, falling),
             Err(CommandError::InsufficientPower)
         );
+    }
+
+    #[test]
+    fn reoffer_power_for_a_supply_without_spending_a_live_contract() {
+        let input = 19_400;
+        let setting = Setpoint {
+            millivolts: 4200,
+            milliamps: 1000,
+        };
+        let cost = supplied(setting).cost_mw();
+        let peer = Contract::usb(15_000, 1750);
+        let pool = peer.cost_mw();
+        let mut loads = [PortLoad::default(); 5];
+        loads[0].supply = Supply::External;
+        loads[0].demand = PortDemand {
+            attached: true,
+            active: Some(peer),
+            advertised_mw: pool,
+            demand: pool::DemandState::AtLimit,
+            ..Default::default()
+        };
+        loads[4].demand.requested_mw = cost;
+        let admit = |loads: [PortLoad; 5]| {
+            admit_supply(
+                1 << 4,
+                setting,
+                input,
+                pool,
+                loads.map(|p| (p.demand.held_mw(), p.demand.reservation)),
+            )
+        };
+        let plan = allocate(pool, input, None, None, loads);
+        assert_eq!(plan.shares[4], Grant::Off);
+        let Grant::External { mw, .. } = plan.shares[0] else {
+            panic!()
+        };
+        assert_eq!(mw, pool - cost);
+        loads[0].demand.advertised_mw = mw;
+        assert_eq!(admit(loads), Err(CommandError::ReallocatingPower));
+        loads[0].demand.active = Some(Contract::usb(15_000, 1000));
+        loads[0].demand.offering_mw = pool;
+        assert_eq!(admit(loads), Err(CommandError::ReallocatingPower));
+        loads[0].demand.offering_mw = 0;
+        assert_eq!(admit(loads), Ok(()));
+
+        // No follow-up request means the old output stays in place.
+        loads[4].demand.requested_mw = 0;
+        let restored = allocate(pool, input, None, None, loads);
+        assert_eq!(restored.shares[4], Grant::Off);
+        assert!(matches!(restored.shares[0], Grant::External { mw, .. } if mw == pool));
     }
 
     #[test]
@@ -652,7 +717,13 @@ mod tests {
         let idle = allocate(budget, 8730, presence, None, loads);
         assert_eq!(idle.supply(), Supply::HostPresence);
         assert_eq!(
-            admit_supply(1, setting, 8730, idle.stage_mw, [0; 5]),
+            admit_supply(
+                1,
+                setting,
+                8730,
+                idle.stage_mw,
+                [(0, Reservation::Offers); 5]
+            ),
             Ok(())
         );
         loads[0].demand.attached = true;

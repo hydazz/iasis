@@ -10,10 +10,7 @@ pub fn accept(port: &mut PortStatus, command: PortCommand) -> bool {
         return false;
     }
     port.command_id = command.id;
-    port.command_generation = match command.action {
-        PortAction::Enable(_) => port.generation,
-        _ => command.generation,
-    };
+    port.command_generation = command.generation;
     port.command_result = CommandResult::Pending;
     true
 }
@@ -108,15 +105,10 @@ pub fn check_power(port: &PortStatus, now: u64, command: PortCommand) -> Result<
     if command.action == PortAction::Disable {
         return Ok(());
     }
-    if !port.enabled || port.error.is_some() {
+    if !port.cycle_ready() {
         return Err(CommandError::NotReady);
     }
-    match command.action {
-        PortAction::PowerCycle if !port.powered_attachment() || port.pd_transition => {
-            Err(CommandError::NotReady)
-        }
-        _ => Ok(()),
-    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, Default)]
@@ -306,20 +298,19 @@ mod tests {
             milliamps: 100,
         };
         let check = |policy, expected| {
-            let port = PortStatus {
+            let mut port = PortStatus {
                 power_policy: policy,
                 ..Default::default()
             };
-            check_power(
-                &port,
-                0,
-                PortCommand {
-                    port: iasis_protocol::Port::ALL[0],
-                    generation: 2,
-                    id: 1,
-                    action: PortAction::Enable(expected),
-                },
-            )
+            let command = PortCommand {
+                port: iasis_protocol::Port::ALL[0],
+                generation: 2,
+                id: 1,
+                action: PortAction::Enable(expected),
+            };
+            assert!(accept(&mut port, command));
+            assert_eq!(port.command_generation, command.generation);
+            check_power(&port, 0, command)
         };
         let supply = PowerPolicy::Supply(output);
         let stale = Err(CommandError::StalePolicy);
@@ -347,6 +338,31 @@ mod tests {
             ),
             stale
         );
+    }
+
+    #[test]
+    fn only_a_running_manual_output_can_cycle() {
+        let mut port = PortStatus {
+            enabled: true,
+            state: PortState::Supplying,
+            power_policy: iasis_protocol::PowerPolicy::Supply(iasis_protocol::Setpoint {
+                millivolts: 4200,
+                milliamps: 1000,
+            }),
+            ..Default::default()
+        };
+        let command = PortCommand {
+            port: iasis_protocol::Port::ALL[0],
+            generation: port.generation,
+            id: 1,
+            action: PortAction::PowerCycle,
+        };
+        assert_eq!(check_power(&port, 0, command), Ok(()));
+        port.enabled = false;
+        assert_eq!(check_power(&port, 0, command), Err(CommandError::NotReady));
+        port.enabled = true;
+        port.state = PortState::Starting;
+        assert_eq!(check_power(&port, 0, command), Err(CommandError::NotReady));
     }
 
     #[test]

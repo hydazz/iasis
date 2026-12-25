@@ -105,9 +105,9 @@ A restore estimate is an optional UTC timestamp, also in a `working` status as `
 
 ## Port Power
 
-Use `power` with `hub`, `port` and `on` for a physical port, including an empty one. Check `switchable` first. To enable a manual supply, include the observed setpoint in `supply`, for example `{"millivolts":12000,"milliamps":1500}`. Omit it for USB operation. A different supply setting or mode at enable time fails the request. Refresh before retrying. For a connected device with `power_cycle` set, send `power_cycle` with the same `hubs` selections as `restart`. It waits for valid VBUS. USB can enumerate later.
+Use `power` with `hub`, `port` and `on` for a physical port, including an empty one. Check `switchable` first. To enable a manual supply, include the observed setpoint in `supply`, for example `{"millivolts":12000,"milliamps":1500}`. Omit it for USB operation. A different supply setting or mode at enable time fails the request. Refresh before retrying. When `power_cycle` is true, send `power_cycle` with the same `hubs` selections as `restart`. An active manual supply can cycle without a USB device. The command waits for valid VBUS. USB can enumerate later.
 
-Send one `set_power_policy` per hub. Use `limit` or `priority` with integer `watts` from 5 to 80, `supply` with `millivolts` and `milliamps`, or `{"mode":"automatic"}` to clear the [policy](../iasis/README.md#port-power). A supply needs a `switchable` port.
+Send one `set_power_policy` per hub. Use `limit` or `priority` with integer `watts` from 5 to 80, `supply` with `millivolts` and `milliamps`, or `{"mode":"automatic"}` to clear the [policy](../iasis/README.md#port-power). Check `switchable` before applying a supply setting. You can turn the output off while the change is pending. Wait for confirmation before turning it on or applying another setting.
 
 ```json
 {
@@ -118,7 +118,7 @@ Send one `set_power_policy` per hub. Use `limit` or `priority` with integer `wat
 }
 ```
 
-The configured `power_policy` survives unplugging or disabling the port until the hub restarts. `feed` identifies the port's actual supply path. Read `power` for the active agreement, Type-C allowance or manual output. On disabled ports, setting a supply saves the setpoint. On enabled ports the whole change must fit the current budget or the request fails. A supply that loses its budget turns off and needs an explicit enable.
+The configured `power_policy` survives unplugging or disabling the port until the hub restarts. `feed` identifies the port's actual supply path. Read `power` for the active agreement, Type-C allowance or manual output. Powering on uses the current policy. If the hub cannot make room for the whole change, the request fails and leaves the previous setting in effect. A supply that loses its budget turns off and needs an explicit enable.
 
 The `supplying` status reports `voltage` as `at_setpoint`, `below`, `above` or `unavailable`. The hub compares measured voltage with a +/-5% window. It has no current measurement.
 
