@@ -182,8 +182,8 @@ impl HubDetails {
             row.set_subtitle(&value.unwrap_or_default());
         };
         self.source.set_subtitle(match hub.supply {
-            Supply::External => "Power Supply",
-            Supply::Host => "Host",
+            Supply::External => "PD IN",
+            Supply::Host => "Host · 5 V shared",
             Supply::Off => "None",
         });
         show(

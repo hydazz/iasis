@@ -15,7 +15,7 @@ nonisolated enum AgentRequest: Encodable, Equatable {
     case dfu(hubs: [RestoreSelection])
     case reboot(hubs: [RestoreSelection])
     case advanceSetup(hubs: [RestoreSelection])
-    case power(hub: String, port: Int, on: Bool)
+    case power(hub: String, port: Int, on: Bool, supply: AgentState.SupplyProfile? = nil)
     case setPowerPolicy(hub: String, ports: [Int], policy: PowerPolicy)
     /// An empty label clears it.
     case setPortLabel(hub: String, port: Int, label: String)
@@ -56,7 +56,7 @@ nonisolated enum AgentRequest: Encodable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case op, operation, hub, hubs, devices, port, ports, policy, label, name, on, percent, bytes, model, build, enabled, image, latest, pkcs12, password, options, id
+        case op, operation, hub, hubs, devices, port, ports, policy, label, name, on, supply, percent, bytes, model, build, enabled, image, latest, pkcs12, password, options, id
     }
 
     func line() throws -> Data {
@@ -97,11 +97,12 @@ nonisolated enum AgentRequest: Encodable, Equatable {
         case let .advanceSetup(hubs):
             try fields.encode("advance_setup", forKey: .op)
             try fields.encode(hubs, forKey: .hubs)
-        case let .power(hub, port, on):
+        case let .power(hub, port, on, supply):
             try fields.encode("power", forKey: .op)
             try fields.encode(hub, forKey: .hub)
             try fields.encode(port, forKey: .port)
             try fields.encode(on, forKey: .on)
+            try fields.encodeIfPresent(supply, forKey: .supply)
         case let .setPowerPolicy(hub, ports, policy):
             try fields.encode("set_power_policy", forKey: .op)
             try fields.encode(hub, forKey: .hub)

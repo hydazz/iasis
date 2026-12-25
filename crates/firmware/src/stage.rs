@@ -138,7 +138,8 @@ pub async fn set_supply(bus: &mut Bus, setpoint: Setpoint) -> Result<(), PortErr
     let limit = 0x80 | (setpoint.milliamps / 50) as u8;
     expect_on(bus).await?;
     check_status(bus).await?;
-    // Neither step can draw more than the larger of the 2 setpoints.
+    // Lower either register before raising the other. The reference
+    // readback confirms the setting, not the voltage at the connector.
     if limit < bus.register(ADDRESS, 2).await? {
         write_checked(bus, 2, limit).await?;
         set_reference(bus, code).await

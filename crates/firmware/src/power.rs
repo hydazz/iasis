@@ -5,9 +5,9 @@ use core::ops::RangeInclusive;
 use iasis_pd::{
     Contract,
     input::{MAX_INPUT_MV, MIN_BUS_MV, supply_window},
-    power::{self as pool, Grant, PortDemand},
+    power::{self as pool, Grant, PortDemand, Reservation},
 };
-use iasis_protocol::{Setpoint, Status, Supply};
+use iasis_protocol::{CommandError, Setpoint, Status, Supply};
 
 /// Nominal ADC conversion with the 47 kΩ load on the 90.9 kΩ / 10 kΩ divider.
 pub fn millivolts(raw: u16) -> Option<u16> {
@@ -25,7 +25,7 @@ pub fn holds(supply: Supply, millivolts: u16, vbus_mv: Option<u16>) -> bool {
     }
 }
 
-/// A supply below this window is limiting its current.
+/// Voltage is measured. The converter does not report the output current.
 pub fn regulating(millivolts: u16, vbus_mv: Option<u16>) -> bool {
     let margin = millivolts / 20;
     vbus_mv.is_some_and(|mv| (millivolts - margin..=millivolts + margin).contains(&mv))
@@ -35,6 +35,50 @@ pub fn regulating(millivolts: u16, vbus_mv: Option<u16>) -> bool {
 /// and chatter. The LM74502 can reset at 3.1 V.
 pub fn supply_holds(millivolts: u16, vbus_mv: Option<u16>) -> bool {
     vbus_mv.is_some_and(|mv| (3500..=millivolts + millivolts / 20).contains(&mv))
+}
+
+/// The converter can slew the full range in 6.4 ms at 2.5 mV/µs.
+/// Allow 20 ms for the isolated stage or for a live downward step.
+pub const SUPPLY_SLEW_MS: u64 = 20;
+
+/// Only the initial rise can defer undervoltage protection. On a falling
+/// reference, give the old voltage a bounded time to reach the new window.
+pub struct SupplyMonitor {
+    rise_until: u64,
+    falling: Option<(u16, u64)>,
+    outside: crate::rail::OutOfRange,
+}
+
+impl SupplyMonitor {
+    pub fn new(rise_until_us: u64) -> Self {
+        Self {
+            rise_until: rise_until_us,
+            falling: None,
+            outside: Default::default(),
+        }
+    }
+
+    pub fn step(&mut self, now_us: u64, old_mv: u16, new_mv: u16) {
+        if old_mv != new_mv {
+            self.falling = (old_mv > new_mv).then_some((old_mv, now_us + SUPPLY_SLEW_MS * 1000));
+        }
+    }
+
+    pub fn tripped(&mut self, now_us: u64, target_mv: u16, reading: Option<u16>) -> bool {
+        if now_us < self.rise_until && reading.is_some_and(|mv| mv < 3500) {
+            return false;
+        }
+        self.rise_until = 0;
+        let held = supply_holds(target_mv, reading);
+        if held {
+            self.falling = None;
+        }
+        let slewing = self
+            .falling
+            .is_some_and(|(old, until)| now_us < until && supply_holds(old, reading));
+        self.outside
+            .take(now_us, Supply::External, held || slewing, false)
+    }
 }
 
 /// A collapsing input can explain undervoltage on a converter-fed port.
@@ -261,7 +305,12 @@ pub struct Allocation {
 impl Allocation {
     /// Preferred path for a new attachment.
     pub fn supply(&self) -> Supply {
-        if pool::capacity(self.stage_mw) > 0 {
+        if pool::capacity(self.stage_mw) > 0
+            || self
+                .shares
+                .iter()
+                .any(|share| matches!(share, Grant::External { .. }))
+        {
             Supply::External
         } else if self.tier.is_some() {
             Supply::HostPresence
@@ -294,22 +343,42 @@ pub fn cycling(demand: PortDemand, mw: u32) -> PortDemand {
 
 /// What a supply can draw at its setpoint.
 pub fn supplied(setpoint: Setpoint) -> Contract {
-    Contract {
-        millivolts: setpoint.millivolts,
-        operating_ma: setpoint.milliamps,
-        limit_ma: setpoint.milliamps,
-    }
+    Contract::direct(setpoint.millivolts, setpoint.milliamps)
 }
 
-/// What a supply takes from the pool, which is more than there is if the input can't reach its
-/// voltage.
-pub fn supply_mw(setpoint: Setpoint, input_mv: u16) -> u32 {
-    let output = supplied(setpoint);
-    if output.funded(u32::MAX, input_mv) {
-        output.cost_mw()
-    } else {
-        u32::MAX
+/// The setting is applied immediately or refused as a whole. Count what peers
+/// can draw now, including offers being sent and manual outputs not yet switched on.
+/// A decrease on one selected port cannot fund an increase on another until enforced.
+pub fn admit_supply(
+    mask: u8,
+    setpoint: Setpoint,
+    input_mv: u16,
+    stage_mw: u32,
+    reserved: [u32; 5],
+) -> Result<(), CommandError> {
+    if mask == 0 {
+        return Ok(()); // Settings on disabled ports don't arm an output.
     }
+    if input_mv == 0 || stage_mw == 0 {
+        return Err(CommandError::NeedsExternalPower);
+    }
+    let output = supplied(setpoint);
+    if !output.funded(u32::MAX, input_mv) {
+        return Err(CommandError::VoltageUnavailable);
+    }
+    let cost = output.cost_mw();
+    let mut remaining = stage_mw;
+    for (index, held) in reserved.into_iter().enumerate() {
+        let mw = if mask & (1 << index) != 0 {
+            held.max(cost)
+        } else {
+            held
+        };
+        remaining = remaining
+            .checked_sub(mw)
+            .ok_or(CommandError::InsufficientPower)?;
+    }
+    Ok(())
 }
 
 pub fn allocate(
@@ -322,7 +391,10 @@ pub fn allocate(
     let mut retaining_host = false;
     let stages = loads.map(|load| {
         let mut demand = load.demand;
-        if load.supply == Supply::HostPresence && (load.keep_host_feed || demand.protect_contract) {
+        if load.supply == Supply::HostPresence
+            && demand.reservation.supply_mw().is_none()
+            && (load.keep_host_feed || demand.reservation.continuous())
+        {
             demand.attached = false;
             retaining_host = true;
         }
@@ -339,7 +411,23 @@ pub fn allocate(
                 max
             }
         });
+    // A retained host feed can be using a higher tier than it needs. Only
+    // squeeze that shared rail to preserve continuous work on the converters,
+    // and never at the expense of continuous work on the rail itself.
     let mut tier = retained;
+    if let Some(old) = retained
+        && !loads.iter().any(|load| {
+            load.supply == Supply::HostPresence
+                && load.demand.reservation == Reservation::Continuous
+        })
+    {
+        let continuous = pool::continuous_mw(input_mw, &stages);
+        if continuous > 0 && continuous + old.cost_mw() > input_mw {
+            tier = PRESENCE_TIERS.into_iter().find(|tier| {
+                tier.upper_ma <= old.upper_ma && tier.cost_mw() <= input_mw - continuous
+            });
+        }
+    }
     let mut stage_mw = input_mw.saturating_sub(tier.map_or(0, HostLimit::cost_mw));
     let mut shares = pool::allocate(stage_mw, input_mv, stages);
     // Keep the live rail funded while ports can move to their converters at this tier.
@@ -353,7 +441,17 @@ pub fn allocate(
         stage_mw = input_mw;
         shares = pool::allocate(stage_mw, input_mv, stages);
     }
-    if pool::capacity(input_mw) == 0 {
+    if pool::capacity(input_mw) == 0 && !shares.iter().any(|g| matches!(g, Grant::External { .. }))
+    {
+        // Leave the rail ready to detect a USB attachment. Until one
+        // claims it, the whole input can still fund a small direct output.
+        if !on_presence && !stages.iter().any(|port| port.attached) {
+            return Allocation {
+                tier: presence,
+                shares,
+                stage_mw,
+            };
+        }
         tier = presence;
     } else if let Some(ceiling) = presence {
         let overflow = (0..5).any(|i| {
@@ -367,7 +465,9 @@ pub fn allocate(
                 {
                     0
                 } else {
-                    Contract::USB_DEFAULT.cost_mw()
+                    port.reservation
+                        .supply_mw()
+                        .unwrap_or_else(|| Contract::USB_DEFAULT.cost_mw())
                 };
                 spare = spare.saturating_sub(port.held_mw().max(floor));
             }
@@ -388,6 +488,7 @@ pub fn allocate(
     for i in 0..5 {
         if tier.is_some()
             && loads[i].demand.attached
+            && loads[i].demand.reservation.supply_mw().is_none()
             && (shares[i] == Grant::Off
                 || (loads[i].supply == Supply::HostPresence && shares[i].waiting()))
             && loads[i].supply != Supply::External
@@ -451,15 +552,171 @@ mod tests {
     }
 
     #[test]
-    fn a_supply_above_9_v_needs_a_higher_input() {
-        let mut setpoint = Setpoint {
-            millivolts: 9000,
+    fn editing_a_supply_cannot_suspend_voltage_protection() {
+        for next in [12_000, 11_800] {
+            let mut monitor = SupplyMonitor::new(275_000);
+            assert!(!monitor.tripped(1_000, 12_000, Some(0)));
+            assert!(!monitor.tripped(2_000, 12_000, Some(12_000)));
+            let mut mv = 12_000;
+            for ms in 3..=23 {
+                let change = if ms % 2 == 0 { next } else { 12_000 };
+                monitor.step(ms * 1000, mv, change);
+                mv = change;
+                assert_eq!(monitor.tripped(ms * 1000, mv, Some(3300)), ms == 23);
+            }
+        }
+        for reading in [None, Some(21_100)] {
+            let mut monitor = SupplyMonitor::new(275_000);
+            assert!(!monitor.tripped(0, 20_000, reading));
+            monitor.step(10_000, 20_000, 4200);
+            assert!(monitor.tripped(20_000, 4200, reading));
+        }
+    }
+
+    #[test]
+    fn a_fall_can_cross_the_window_but_cannot_stick_at_the_old_voltage() {
+        let mut monitor = SupplyMonitor::new(0);
+        monitor.step(0, 20_000, 4200);
+        assert!(!monitor.tripped(0, 4200, Some(20_000)));
+        assert!(!monitor.tripped(5_000, 4200, Some(12_000)));
+        assert!(!monitor.tripped(10_000, 4200, Some(4200)));
+        // Having reached the new setpoint, a rebound no longer counts as a slew.
+        assert!(!monitor.tripped(11_000, 4200, Some(10_000)));
+        assert!(monitor.tripped(31_000, 4200, Some(10_000)));
+        let mut monitor = SupplyMonitor::new(0);
+        monitor.step(0, 20_000, 5000);
+        assert!(!monitor.tripped(20_000, 5000, Some(20_000)));
+        monitor.step(30_000, 5000, 5000);
+        assert!(monitor.tripped(40_000, 5000, Some(20_000)));
+    }
+
+    #[test]
+    fn manual_admission_checks_the_whole_change_and_all_existing_reservations() {
+        let output = Setpoint {
+            millivolts: 12_000,
             milliamps: 1000,
         };
-        assert_eq!(supply_mw(setpoint, 8730), supplied(setpoint).cost_mw());
-        setpoint.millivolts += Setpoint::STEP_MV;
-        assert_eq!(supply_mw(setpoint, 8730), u32::MAX);
-        assert_eq!(supply_mw(setpoint, 19_400), supplied(setpoint).cost_mw());
+        let cost = supplied(output).cost_mw();
+        let admit = |mask, mv, mw, held| admit_supply(mask, output, mv, mw, held);
+        assert_eq!(admit(0, 0, 0, [0; 5]), Ok(()));
+        assert_eq!(
+            admit(1, 0, 0, [0; 5]),
+            Err(CommandError::NeedsExternalPower)
+        );
+        assert_eq!(
+            admit(1, 8730, 22_253, [0; 5]),
+            Err(CommandError::VoltageUnavailable)
+        );
+        let held = [5000, 0, 12_345, 0, 0];
+        assert_eq!(admit(3, 14_550, 2 * cost + 12_345, held), Ok(()));
+        assert_eq!(
+            admit(3, 19_400, 2 * cost + 12_344, held),
+            Err(CommandError::InsufficientPower)
+        );
+        let falling = [cost + 1, 0, 0, 0, 0];
+        assert_eq!(
+            admit(3, 19_400, 2 * cost, falling),
+            Err(CommandError::InsufficientPower)
+        );
+    }
+
+    #[test]
+    fn five_low_current_supplies_dont_reserve_five_usb_starting_allowances() {
+        let cost = supplied(Setpoint {
+            millivolts: 5000,
+            milliamps: 100,
+        })
+        .cost_mw();
+        let mut load = PortLoad::default();
+        load.demand.attached = true;
+        load.demand.reservation = Reservation::Supply(cost);
+        let allocation = allocate(5 * cost, 8730, host_limit(3000), None, [load; 5]);
+        assert_eq!(allocation.supply(), Supply::External);
+        for share in allocation.shares {
+            assert!(matches!(share, Grant::External { mw, .. } if mw == cost));
+        }
+        let lost = allocate(0, 0, host_limit(3000), None, [load; 5]);
+        assert_eq!(lost.shares, [Grant::Off; 5]);
+    }
+
+    #[test]
+    fn an_idle_rail_allows_a_direct_output_below_the_usb_starting_floor() {
+        let budget = pool::power_budget_mw(8730, 15, false);
+        let presence = presence_limit(3000, budget);
+        let mut loads = [PortLoad::default(); 5];
+        let setting = Setpoint {
+            millivolts: 5000,
+            milliamps: 500,
+        };
+        let cost = supplied(setting).cost_mw();
+        let idle = allocate(budget, 8730, presence, None, loads);
+        assert_eq!(idle.supply(), Supply::HostPresence);
+        assert_eq!(
+            admit_supply(1, setting, 8730, idle.stage_mw, [0; 5]),
+            Ok(())
+        );
+        loads[0].demand.attached = true;
+        let usb = allocate(budget, 8730, presence, idle.tier, loads);
+        assert_eq!(usb.shares[0], Grant::Presence);
+        assert!(usb.stage_mw < cost);
+        loads[0].demand = loads[0].demand.into_supply(true, cost);
+        let direct = allocate(budget, 8730, presence, idle.tier, loads);
+        assert_eq!(direct.tier, None);
+        assert!(matches!(direct.shares[0], Grant::External { mw, .. } if mw == cost));
+    }
+
+    #[test]
+    fn shrink_a_retained_host_tier_before_withdrawing_a_continuous_output() {
+        let high = host_limit(3000);
+        let mut loads = [PortLoad::default(); 5];
+        let large = Contract::usb(5000, 3000);
+        loads[0].supply = Supply::HostPresence;
+        loads[0].keep_host_feed = true;
+        loads[0].demand.attached = true;
+        loads[1].supply = Supply::External;
+        loads[1].demand.attached = true;
+        let direct = Contract::direct(5000, 3000);
+        for (load, reservation) in [
+            (large, Reservation::Continuous),
+            (direct, Reservation::Supply(direct.cost_mw())),
+        ] {
+            loads[1].demand.active = Some(load);
+            loads[1].demand.reservation = reservation;
+            let plan = allocate(20_000, 19_400, high, high, loads);
+            assert_eq!(plan.tier.unwrap().upper_ma, 550);
+            assert_eq!(plan.shares[0], Grant::Presence);
+            assert!(matches!(plan.shares[1], Grant::External { mw, .. } if mw >= load.cost_mw()));
+            assert_eq!(allocate(50_000, 19_400, high, high, loads).tier, high);
+        }
+        loads[0].demand.reservation = Reservation::Continuous;
+        assert_eq!(allocate(20_000, 19_400, high, high, loads).tier, high);
+    }
+
+    #[test]
+    fn keep_the_affordable_restore_when_both_protected_outputs_cannot_fit() {
+        let high = host_limit(3000);
+        let mut loads = [PortLoad::default(); 5];
+        loads[0].supply = Supply::HostPresence;
+        loads[0].keep_host_feed = true;
+        loads[0].demand.attached = true;
+        let usb = Contract::usb(5000, 3000);
+        let direct = Contract::direct(20_000, 1000);
+        loads[1].supply = Supply::External;
+        loads[1].demand = PortDemand {
+            attached: true,
+            active: Some(usb),
+            reservation: Reservation::Continuous,
+            ..Default::default()
+        };
+        loads[2].supply = Supply::External;
+        loads[2].demand.active = Some(direct);
+        loads[2].demand = loads[2].demand.into_supply(true, direct.cost_mw());
+        let budget = pool::power_budget_mw(19_400, 30, false);
+        let plan = allocate(budget, 19_400, high, high, loads);
+        assert_eq!(plan.tier.unwrap().upper_ma, 1450);
+        assert_eq!(plan.shares[0], Grant::Presence);
+        assert!(matches!(plan.shares[1], Grant::External { mw, .. } if mw >= usb.cost_mw()));
+        assert_eq!(plan.shares[2], Grant::Off);
     }
 
     #[test]
@@ -603,11 +860,7 @@ mod tests {
     fn an_open_cycle_yields_to_a_live_contract_on_a_smaller_supply() {
         let mut loads = [PortLoad::default(); 5];
         loads[0].demand = cycling(loads[0].demand, Contract::TYPE_C[0].cost_mw());
-        let active = Contract {
-            millivolts: 20_000,
-            operating_ma: 1000,
-            limit_ma: 1000,
-        };
+        let active = Contract::usb(20_000, 1000);
         loads[1].demand = PortDemand {
             attached: true,
             active: Some(active),
@@ -680,7 +933,7 @@ mod tests {
         for load in &mut loads[1..] {
             load.supply = Supply::External;
         }
-        loads[1].demand.protect_contract = true;
+        loads[1].demand.reservation = Reservation::Continuous;
         let lost = allocate(0, 0, tier, tier, loads);
         assert_eq!(lost.shares[0], Grant::Presence);
         assert_eq!(lost.shares[1..], [Grant::Off; 4]);
@@ -700,7 +953,7 @@ mod tests {
         let mut loads = [PortLoad::default(); 5];
         loads[0].supply = Supply::HostPresence;
         loads[0].demand.attached = true;
-        loads[0].demand.protect_contract = true;
+        loads[0].demand.reservation = Reservation::Continuous;
         let mut isolated = true;
         let mut programmed = host_limit(3000);
         let mut attempt = InputAttempt::default();

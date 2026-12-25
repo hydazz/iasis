@@ -27,7 +27,10 @@ pub mod update;
 pub mod view;
 pub mod watch;
 
-use std::time::{Duration, Instant};
+use std::{
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 
 use iasis_protocol::{
     self as protocol, CommandError, Info, PortCommand, PowerSample, Status, Timeline,
@@ -153,6 +156,8 @@ impl Events {
 pub struct Hub {
     device: nusb::Device,
     interface: Interface,
+    /// A policy refusal is read back with a separate control transfer.
+    policy: Arc<Mutex<()>>,
     serial: u64,
     info: Info,
     topology: Topology,
@@ -171,6 +176,7 @@ impl Hub {
         Ok(Self {
             device: handle,
             interface,
+            policy: Arc::default(),
             serial,
             info,
             topology: topology::device_path(device),
@@ -246,9 +252,21 @@ impl Hub {
 
     pub fn set_power_policy(&self, change: protocol::PolicyChange) -> Result<(), Error> {
         if !change.policy.valid() {
-            return Err(Error::InvalidSetting("Power must be between 5 and 80 W"));
+            return Err(Error::InvalidSetting("Invalid port power policy"));
         }
-        self.write(protocol::SET_POWER_POLICY, &change)
+        let _turn = self.policy.lock().unwrap();
+        let result = self.write(protocol::POWER_POLICY, &change);
+        if matches!(
+            result,
+            Err(Error::Transfer(nusb::transfer::TransferError::Stall))
+        ) && let Ok(bytes) = read(&self.interface, protocol::POWER_POLICY, protocol::VERSION)
+            && let Ok(Some((refused, reason))) =
+                decode::<Option<(protocol::PolicyChange, CommandError)>>(&bytes)
+            && refused == change
+        {
+            return Err(Error::Command(reason));
+        }
+        result
     }
 
     pub fn brightness(&self, percent: u8) -> Result<(), Error> {

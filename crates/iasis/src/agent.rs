@@ -1109,7 +1109,7 @@ impl Agent {
     fn power(&self, serial: &str, port: Port, action: PortAction) -> Result<()> {
         let (hub, link) = self.hub(serial)?;
         let _command = self.reserve_command(&hub, port)?;
-        if action == PortAction::Enable {
+        if matches!(action, PortAction::Enable(_)) {
             link.command(port, action)?;
             return Ok(());
         }
@@ -1929,11 +1929,16 @@ impl Agent {
                         .and_then(|setup| self.advance_setup(&hubs, &setup)),
                 );
             }
-            Request::Power { hub, port, on } => self.power(
+            Request::Power {
+                hub,
+                port,
+                on,
+                supply,
+            } => self.power(
                 &hub,
                 port,
                 if on {
-                    PortAction::Enable
+                    PortAction::Enable(supply)
                 } else {
                     PortAction::Disable
                 },

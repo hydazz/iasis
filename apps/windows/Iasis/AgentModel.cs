@@ -126,6 +126,8 @@ public sealed class AgentModel(IAgent agent)
     public Task<Reply> Plan(List<Selection> hubs, Operation operation, Action<string> instruction, CancellationToken token) =>
         agent.Ask(new PlanRequest(hubs, operation), token, instruction);
 
+    public Task SetPowerPolicy(SetPowerPolicyRequest request) => agent.Send(request);
+
     public async Task SaveReport(string file)
     {
         try

@@ -11,7 +11,7 @@ For Apple deployment, Iasis can put devices into DFU mode and restore up to 5 at
 | Part                                         | What It's For                                                         |
 | -------------------------------------------- | --------------------------------------------------------------------- |
 | [Hub](hardware/boards/iasis/README.md)       | Using the hub, connecting power and getting a board made              |
-| [CM5 Carrier](hardware/boards/cm5/README.md) | An optional onboard host with Ethernet and NVMe                       |
+| [CM5 Carrier](hardware/boards/cm5/README.md) | Onboard host design with Ethernet and NVMe. Firmware support pending  |
 | [Case](hardware/case/README.md)              | Printed enclosures for either board combination, with a choice of lid |
 | [Apps](apps/README.md)                       | Managing ports and preparing Apple devices                            |
 | [Host Tools](crates/iasis/README.md)         | The `iasis` command line and `iasisd` background service              |

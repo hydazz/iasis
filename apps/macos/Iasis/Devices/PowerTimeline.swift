@@ -69,7 +69,7 @@ struct PowerTimeline: View {
                 let ms = now + Int((cursor ?? 0) * 1000)
                 let nearest = events.min { abs($0.ms - ms) < abs($1.ms - ms) } ?? last
                 HStack {
-                    Image(systemName: "flag.fill")
+                    Label("Observed", systemImage: "flag.fill")
                     Text("\(Double(nearest.ms - now) / 1000, format: .number.precision(.fractionLength(2))) s")
                     Text(nearest.event ?? "").lineLimit(1).help(nearest.event ?? "")
                     Spacer()
@@ -113,7 +113,7 @@ struct PowerTimeline: View {
                     recording.append(batch)
                 }
             } catch {
-                self.error = error.localizedDescription
+                if !Task.isCancelled { self.error = error.localizedDescription }
             }
             if !Task.isCancelled { isRecording = false }
         }
@@ -143,7 +143,7 @@ struct PowerTimeline: View {
                     .foregroundStyle(Color.accentColor)
                     .lineStyle(StrokeStyle(lineWidth: 1.5))
                 ForEach(events, id: \.ms) { event in
-                    RuleMark(x: .value("Event", Double(event.ms - now) / 1000))
+                    RuleMark(x: .value("Observed Change", Double(event.ms - now) / 1000))
                         .foregroundStyle(.secondary).lineStyle(StrokeStyle(dash: [3, 3]))
                         .accessibilityLabel(event.event ?? "")
                 }
@@ -201,17 +201,29 @@ struct VoltageRow: View {
     @State private var millivolts: Int?
 
     var body: some View {
+        let source = Source(port: device.id, session: device.session)
         LabeledContent("Voltage") { Text(volts(millivolts)).monospacedDigit() }
-            .task(id: Source(port: device.id, session: device.session)) {
+            .task(id: source) {
                 millivolts = nil
-                do {
-                    for try await batch in model.timeline(hub: device.id.hub, port: device.id.port) {
-                        millivolts = batch.averageMv
-                    }
-                } catch {
-                    millivolts = nil
-                }
+                guard source.session != nil else { return }
+                await Self.watch {
+                    model.timeline(hub: source.port.hub, port: source.port.port)
+                } update: { millivolts = $0 }
             }
+    }
+
+    /// Only the live value can start a new stream without losing part of a recording.
+    static func watch(_ stream: () -> AsyncThrowingStream<Timeline, any Error>, update: (Int?) -> Void) async {
+        while !Task.isCancelled {
+            var batches = stream().makeAsyncIterator()
+            while let batch = try? await batches.next() {
+                guard !Task.isCancelled else { return }
+                update(batch.averageMv)
+            }
+            guard !Task.isCancelled else { return }
+            update(nil)
+            try? await Task.sleep(for: .seconds(1))
+        }
     }
 
     private struct Source: Equatable {

@@ -11,7 +11,7 @@ pub fn accept(port: &mut PortStatus, command: PortCommand) -> bool {
     }
     port.command_id = command.id;
     port.command_generation = match command.action {
-        PortAction::Enable => port.generation,
+        PortAction::Enable(_) => port.generation,
         _ => command.generation,
     };
     port.command_result = CommandResult::Pending;
@@ -93,6 +93,12 @@ impl Tx {
 pub const VACANT_MS: u64 = 3000;
 
 pub fn check_power(port: &PortStatus, now: u64, command: PortCommand) -> Result<(), CommandError> {
+    if let PortAction::Enable(expected) = command.action {
+        if expected != port.power_policy.setpoint() {
+            return Err(CommandError::StalePolicy);
+        }
+        return Ok(());
+    }
     if port.generation != command.generation {
         return Err(CommandError::StaleAttachment);
     }
@@ -290,6 +296,57 @@ mod tests {
             generation,
             ..PortStatus::default()
         }
+    }
+
+    #[test]
+    fn turn_on_cannot_apply_a_different_supply_setting() {
+        use iasis_protocol::{PowerPolicy, Setpoint};
+        let output = Setpoint {
+            millivolts: 5000,
+            milliamps: 100,
+        };
+        let check = |policy, expected| {
+            let port = PortStatus {
+                power_policy: policy,
+                ..Default::default()
+            };
+            check_power(
+                &port,
+                0,
+                PortCommand {
+                    port: iasis_protocol::Port::ALL[0],
+                    generation: 2,
+                    id: 1,
+                    action: PortAction::Enable(expected),
+                },
+            )
+        };
+        let supply = PowerPolicy::Supply(output);
+        let stale = Err(CommandError::StalePolicy);
+        assert_eq!(check(PowerPolicy::Automatic, None), Ok(()));
+        assert_eq!(check(supply, Some(output)), Ok(()));
+        assert_eq!(check(PowerPolicy::Automatic, Some(output)), stale);
+        assert_eq!(check(supply, None), stale);
+        assert_eq!(
+            check(
+                supply,
+                Some(Setpoint {
+                    millivolts: 20000,
+                    ..output
+                })
+            ),
+            stale
+        );
+        assert_eq!(
+            check(
+                supply,
+                Some(Setpoint {
+                    milliamps: 4000,
+                    ..output
+                })
+            ),
+            stale
+        );
     }
 
     #[test]

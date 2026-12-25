@@ -6,8 +6,8 @@ use iasis_api::{
     DeviceKind, DeviceMode, EraseVerdict, HubView, Image, JobKind, JobRecord, OperationState,
     OperationStep, OperationSummary, Planned, Port, PortPower, PortStatus, PortView,
     PowerAgreement, PowerPolicy, Prerequisite, Progress, Request, Selection, SetupAction,
-    SetupChoices, SharingPort, Shortage, State, StepKind, StepState, SupplyProfile,
-    Target, UsbIdentity, UsbLink,
+    SetupChoices, SharingPort, Shortage, State, StepKind, StepState, Supply, SupplyProfile,
+    SupplyVoltage, Target, UsbIdentity, UsbLink,
 };
 
 use crate::locales;
@@ -69,14 +69,46 @@ impl Device {
         self.port.occupied && matches!(self.port.power_policy, PowerPolicy::Supply(_))
     }
 
-    /// What a supply is doing.
-    pub fn output(&self) -> Option<&'static str> {
-        match self.port.status {
-            PortStatus::Supplying { limiting: false } => Some("Supplying Power"),
-            PortStatus::Supplying { limiting: true } => Some("Limiting Current"),
-            PortStatus::WaitingForPower if self.is_supply() => Some("Waiting for Power"),
-            _ => None,
+    pub fn power_rating(&self) -> String {
+        match (self.port.feed, self.port.power) {
+            _ if !self.port.enabled => "Off".into(),
+            (Supply::Host, _) => "Host".into(),
+            (Supply::External, Some(power)) if power.agreement != PowerAgreement::Supply => {
+                watts(power.milliwatts())
+            }
+            (Supply::External, _) => "PD IN".into(),
+            (Supply::Off, _) => String::new(),
         }
+    }
+
+    pub fn power(&self) -> String {
+        match self.port.feed {
+            Supply::Host => "Host · 5 V shared".into(),
+            Supply::External => match &self.port.power {
+                Some(power) => format!("PD IN · {}", power_reading(power)),
+                None => "PD IN".into(),
+            },
+            Supply::Off => match self.port.power_policy {
+                PowerPolicy::Supply(setting) if !self.port.enabled => format!(
+                    "Off · {} V / {} saved",
+                    scaled(setting.millivolts.into(), 1000),
+                    amps(setting.milliamps.into()),
+                ),
+                _ => "Off".into(),
+            },
+        }
+    }
+
+    pub fn output(&self) -> Option<&'static str> {
+        let PortStatus::Supplying { voltage } = self.port.status else {
+            return None;
+        };
+        Some(match voltage {
+            SupplyVoltage::AtSetpoint => "At setpoint",
+            SupplyVoltage::Below => "Below setpoint",
+            SupplyVoltage::Above => "Above setpoint",
+            SupplyVoltage::Unavailable => "Unavailable",
+        })
     }
 
     /// The device-kind icon for anything attached. A device the agent hasn't identified gets
@@ -387,26 +419,53 @@ impl Download {
 }
 
 /// Only retry a fault on its own. A group power-on skips enabled ports.
-pub fn retries_power(rows: &[Device]) -> bool {
-    matches!(rows, [device] if device.port.enabled && device.port.fault.is_some())
+fn power_targets(rows: &[Device], on: bool) -> Vec<&Device> {
+    let retry =
+        on && matches!(rows, [device] if device.port.enabled && device.port.fault.is_some());
+    let targets: Vec<_> = rows
+        .iter()
+        .filter(|d| d.port.enabled != on || retry)
+        .collect();
+    if targets.iter().all(|device| device.port.switchable) {
+        targets
+    } else {
+        Vec::new()
+    }
 }
 
-pub fn power_requests(rows: &[Device], on: bool) -> Vec<Request> {
-    let mut requests = Vec::new();
-    for device in rows
+fn power_on_title(targets: &[&Device]) -> Option<String> {
+    let name = if targets.first()?.port.enabled {
+        "Retry Power"
+    } else {
+        "Turn Power On"
+    };
+    let outputs = targets
         .iter()
-        .filter(|d| d.port.enabled != on || (on && retries_power(rows)))
-    {
-        if !device.port.switchable {
-            return Vec::new();
-        }
-        requests.push(Request::Power {
+        .map(|device| device.port.power_policy.setpoint().map(|s| s.millivolts))
+        .collect::<std::collections::BTreeSet<_>>();
+    if outputs.iter().all(Option::is_none) {
+        return Some(name.into());
+    }
+    let labels = outputs
+        .into_iter()
+        .map(|mv| match mv {
+            None => "USB".into(),
+            Some(mv) => format!("{} V", scaled(mv.into(), 1000)),
+        })
+        .collect::<Vec<_>>();
+    Some(format!("{name} ({})", labels.join(", ")))
+}
+
+fn power_requests(targets: Vec<&Device>, on: bool) -> Vec<Request> {
+    targets
+        .into_iter()
+        .map(|device| Request::Power {
             hub: device.hub.clone(),
             port: device.port.number,
             on,
-        });
-    }
-    requests
+            supply: device.port.power_policy.setpoint().filter(|_| on),
+        })
+        .collect()
 }
 
 /// What a selection allows.
@@ -417,6 +476,9 @@ pub struct DeviceActions {
     pub label: bool,
     pub dfu: Option<Request>,
     pub restart: Option<Request>,
+    pub power_on: Vec<Request>,
+    pub power_off: Vec<Request>,
+    power_on_title: Option<String>,
     pub power_cycle: Option<Request>,
     pub advance_setup: Option<Request>,
     pub revive: Option<Vec<Selection>>,
@@ -424,8 +486,22 @@ pub struct DeviceActions {
 }
 
 impl DeviceActions {
+    pub fn power_labels(&self) -> [Option<&str>; 3] {
+        [
+            self.power_on_title.as_deref(),
+            (!self.power_off.is_empty()).then_some("Turn Power Off"),
+            self.power_cycle.as_ref().map(|_| "Cycle Power"),
+        ]
+    }
+
     pub fn new(rows: &[Device]) -> Self {
-        let mut actions = Self::default();
+        let enable = power_targets(rows, true);
+        let mut actions = Self {
+            power_on_title: power_on_title(&enable),
+            power_on: power_requests(enable, true),
+            power_off: power_requests(power_targets(rows, false), false),
+            ..Self::default()
+        };
         if let [device] = rows {
             actions.job = device.job.as_ref().map(|job| job.id);
             actions.label = true;
@@ -917,19 +993,20 @@ mod tests {
             hub: hub.clone(),
             port: Port::ALL[index],
             on,
+            supply: None,
         };
         let list = devices(&state);
-        assert_eq!(power_requests(&list[1..2], false), [command(1, false)]);
-        assert!(power_requests(&list[1..2], true).is_empty());
-        assert!(power_requests(&list[1..3], false).is_empty());
-        assert_eq!(power_requests(&list[4..5], true), [command(4, true)]);
+        assert_eq!(actions(&list[1..2]).power_off, [command(1, false)]);
+        assert!(actions(&list[1..2]).power_on.is_empty());
+        assert!(actions(&list[1..3]).power_off.is_empty());
+        assert_eq!(actions(&list[4..5]).power_on, [command(4, true)]);
 
         state.hubs[0].ports[0].enabled = false;
         let list = devices(&state);
         let group = [list[0].clone(), list[1].clone(), list[4].clone()];
-        assert_eq!(power_requests(&group, true), [command(0, true)]);
+        assert_eq!(actions(&group).power_on, [command(0, true)]);
         state.hubs[0].ports[0].switchable = false;
-        assert!(power_requests(&devices(&state)[..2], true).is_empty());
+        assert!(actions(&devices(&state)[..2]).power_on.is_empty());
 
         assert_eq!(
             actions(&list[1..2]).power_cycle,
@@ -942,6 +1019,52 @@ mod tests {
                 .power_cycle
                 .is_none()
         );
+    }
+
+    #[test]
+    fn power_follows_the_port_feed_and_only_names_voltages_being_enabled() {
+        let mut rows = devices(&fixtures::state());
+        let supply = |millivolts| {
+            PowerPolicy::Supply(iasis_api::Setpoint {
+                millivolts,
+                milliamps: 1000,
+            })
+        };
+        assert_eq!(rows[1].power_rating(), "27 W");
+        assert_eq!(rows[0].power_rating(), "");
+        rows[0].port.feed = Supply::Host;
+        assert_eq!(rows[0].power_rating(), "Host");
+        assert_eq!(rows[0].power(), "Host · 5 V shared");
+        rows[0].port.feed = Supply::Off;
+        rows[0].port.enabled = false;
+        rows[0].port.power_policy = supply(20_000);
+        rows[4].port.power_policy = supply(9000);
+        assert_eq!(rows[0].power_rating(), "Off");
+        assert_eq!(rows[0].power(), "Off · 20 V / 1 A saved");
+        assert_eq!(
+            actions(&rows[4..]).power_labels()[0],
+            Some("Retry Power (9 V)")
+        );
+        assert_eq!(
+            actions(&rows).power_labels()[0],
+            Some("Turn Power On (20 V)")
+        );
+        rows[1].port.enabled = false;
+        assert_eq!(
+            actions(&rows[1..2]).power_labels()[0],
+            Some("Turn Power On")
+        );
+        assert_eq!(
+            actions(&rows).power_labels()[0],
+            Some("Turn Power On (USB, 20 V)")
+        );
+        rows[1].port.power_policy = supply(9000);
+        let menu = actions(&rows);
+        assert_eq!(menu.power_labels()[0], Some("Turn Power On (9 V, 20 V)"));
+        rows[0].port.power_policy = supply(9000);
+        rows[1].port.power_policy = supply(20_000);
+        assert_eq!(menu.power_labels(), actions(&rows).power_labels());
+        assert_ne!(menu, actions(&rows));
     }
 
     #[test]

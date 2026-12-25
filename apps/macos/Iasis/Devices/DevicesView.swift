@@ -87,7 +87,7 @@ struct DevicesView: View {
                     powerInspector(browser.selected)
                 } else if let device = inspected, !device.port.enabled, device.port.fault == nil {
                     let requests = [device].powerRequests(on: true)
-                    Button("Turn On Port \(device.port.number)", systemImage: "bolt.fill") {
+                    Button([device].powerOnTitle, systemImage: "bolt.fill") {
                         model.perform(requests)
                     }
                     .disabled(requests.isEmpty)
@@ -190,6 +190,7 @@ struct DevicesView: View {
         } else {
             Form {
                 Section { Text("\(devices.count) Ports Selected") }
+                PowerButtons(devices: devices, model: model)
                 PowerPolicyEditor(devices: devices, model: model)
             }
             .formStyle(.grouped)

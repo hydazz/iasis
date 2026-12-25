@@ -121,6 +121,7 @@ public sealed class Port
     /// The host sees Apple Debug USB on this port. It can sit beside a direct link, so it
     /// doesn't say how `Link` is carried.
     public bool DebugUsb { get; set; }
+    public Supply Feed { get; set; } = Supply.Off;
     public PortPower? Power { get; set; }
     public uint ReservedMw { get; set; }
     public bool Switchable { get; set; }
@@ -199,8 +200,8 @@ public abstract record PortStatus
     /// The hub needs more power before it can supply the device.
     public sealed record WaitingForPower : PortStatus;
 
-    /// The port is a power supply. `Limiting` means the load has reached the current limit.
-    public sealed record Supplying(bool Limiting) : PortStatus;
+    /// The measured voltage relative to the live supply setpoint.
+    public sealed record Supplying(SupplyVoltage Voltage = SupplyVoltage.Unavailable) : PortStatus;
 
     /// The Mac reports that this connector can't take it into DFU.
     public sealed record NotDfuPort : PortStatus;
@@ -223,6 +224,9 @@ public abstract record PortStatus
     /// A device or charger is attached and nothing is pending.
     public sealed record Idle : PortStatus;
 }
+
+[JsonConverter(typeof(SnakeCaseEnum<SupplyVoltage>))]
+public enum SupplyVoltage { AtSetpoint, Below, Above, Unavailable }
 
 /// The power agreement with the attached device. Iasis doesn't measure what the device draws.
 public sealed record PortPower(PowerAgreement Agreement, int Millivolts, int Milliamps);
@@ -361,7 +365,7 @@ public sealed class Diagnostics
     public List<PortUsb> Ports { get; set; } = [];
 }
 
-public sealed record Cable(bool Active, int? Milliamps, string? Usb);
+public sealed record Cable(bool Active, bool Supported, int? Milliamps, string? Usb);
 
 public sealed record Topology(string Bus, List<int> PortChain);
 
@@ -577,7 +581,7 @@ public sealed record RebootRequest(List<Selection> Hubs) : Request;
 
 public sealed record AdvanceSetupRequest(List<Selection> Hubs) : Request;
 
-public sealed record PowerRequest(string Hub, int Port, bool On) : Request;
+public sealed record PowerRequest(string Hub, int Port, bool On, SupplyProfile? Supply = null) : Request;
 
 public sealed record SetPowerPolicyRequest(string Hub, List<int> Ports, PowerPolicy Policy) : Request;
 

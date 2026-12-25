@@ -114,14 +114,14 @@ public sealed partial class HubDetails : SettingsPage
 
         source.Value = current.Supply switch
         {
-            Supply.External => "Power Supply",
+            Supply.External => "PD IN",
             Supply.Host => "Host",
             _ => "None",
         };
         Show(input, current.SupplyProfile?.Reading());
         Show(profiles, current.SupplyProfiles.Count > 0 ? string.Join('\n', current.SupplyProfiles.Select(profile => profile.Reading())) : null);
         Show(reserved, current.Pool is { } pool ? $"{PowerReadings.Watts(pool.ReservedMw)} of {PowerReadings.Watts(pool.BudgetMw)}" : null);
-        var onHost = usable && current.Supply == Supply.Host;
+        var onHost = usable && (current.Supply == Supply.Host || current.Ports.Any(port => port.Feed == Supply.Host));
         Show(hostCurrent, onHost && current.HostAllowanceMa is { } allowance ? PowerReadings.Amps(allowance) : null);
         Show(hostLimit, onHost && current.HostLimitMa is { } limit ? PowerReadings.Amps(limit) : null);
 

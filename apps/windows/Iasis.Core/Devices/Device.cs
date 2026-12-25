@@ -34,9 +34,30 @@ public sealed record Device(
     /// What a supply is doing.
     public string? Output => Port.Status switch
     {
-        PortStatus.Supplying(var limiting) => limiting ? "Limiting Current" : "Supplying Power",
-        PortStatus.WaitingForPower when IsSupply => "Waiting for Power",
+        PortStatus.Supplying(SupplyVoltage.AtSetpoint) => "At setpoint",
+        PortStatus.Supplying(SupplyVoltage.Below) => "Below setpoint",
+        PortStatus.Supplying(SupplyVoltage.Above) => "Above setpoint",
+        PortStatus.Supplying(SupplyVoltage.Unavailable) => "Unavailable",
         _ => null,
+    };
+
+    public string PowerRating => Port switch
+    {
+        { Enabled: false } => "Off",
+        { Feed: Supply.Host } => "Host",
+        { Feed: Supply.External, Power: { Agreement: not PowerAgreement.Supply } power } =>
+            PowerReadings.Watts((long)power.Millivolts * power.Milliamps / 1000),
+        { Feed: Supply.External } => "PD IN",
+        _ => "",
+    };
+
+    public string Feed => Port.Feed switch
+    {
+        Supply.Host => "Host · 5 V shared",
+        Supply.External => "PD IN",
+        _ when !Port.Enabled && Port.PowerPolicy is { Millivolts: int mv, Milliamps: int ma } =>
+            $"Off · {PowerReadings.Setpoint(mv, ma)} saved",
+        _ => "Off",
     };
 
     public static string ShortName(string name) => name.Split(" (")[0];
@@ -203,6 +224,18 @@ public static class StateDevices
     public static bool RetriesPower(this IReadOnlyList<Device> devices) =>
         devices is [{ Port: { Enabled: true, Fault: not null } }];
 
+    public static string PowerOnTitle(this IReadOnlyList<Device> devices)
+    {
+        var action = devices.RetriesPower() ? "Retry Power" : "Turn Power On";
+        var outputs = devices.PowerRequests(true).Select(request => request.Supply?.Millivolts).Distinct().Order().ToArray();
+        if (!outputs.Any(mv => mv.HasValue))
+        {
+            return action;
+        }
+        var labels = outputs.Select(mv => mv is int value ? $"{PowerReadings.Thousandths(value)} V" : "USB");
+        return $"{action} ({string.Join(", ", labels)})";
+    }
+
     public static List<PowerRequest> PowerRequests(this IReadOnlyList<Device> devices, bool on)
     {
         var requests = new List<PowerRequest>();
@@ -212,7 +245,10 @@ public static class StateDevices
             {
                 return [];
             }
-            requests.Add(new PowerRequest(device.Serial, device.Port.Number, on));
+            var supply = on && device.Port.PowerPolicy is { Mode: PolicyMode.Supply, Millivolts: int mv, Milliamps: int ma }
+                ? new SupplyProfile(mv, ma)
+                : null;
+            requests.Add(new PowerRequest(device.Serial, device.Port.Number, on, supply));
         }
         return requests;
     }
@@ -357,6 +393,8 @@ public static class PowerReadings
         $"{(power.Agreement == PowerAgreement.TypeC ? "USB-C " : "")}{Profile(power.Millivolts, power.Milliamps)}";
 
     public static string Reading(this SupplyProfile profile) => Profile(profile.Millivolts, profile.Milliamps);
+
+    public static string Setpoint(int millivolts, int milliamps) => $"{Thousandths(millivolts)} V / {Amps(milliamps)}";
 
     /// For a list, which names the mode only when the value doesn't say it.
     public static string Title(this PowerPolicy policy) => policy switch

@@ -25,7 +25,7 @@ use iasis_firmware::{
 use iasis_pd::{
     Cable, Contract, Funding, Offers,
     apple::Discovery,
-    power::{ContractHold, DemandState, Grant as Share, PortDemand, SinkDemand},
+    power::{ContractHold, DemandState, Grant as Share, PortDemand, Reservation, SinkDemand},
     strikes::Strikes,
 };
 use iasis_protocol::{
@@ -327,7 +327,12 @@ impl Shared {
     }
 
     fn load(&self) -> PortDemand {
-        let demand = self.demand.get();
+        let status = self.status.get();
+        let demand = power_requirements(&status).reserve(self.demand.get());
+        if let Some(setting) = self.power_policy.get().setpoint() {
+            let enabled = status.enabled && (status.state != PortState::Fault || self.rearm.get());
+            return demand.into_supply(enabled, power::supplied(setting).cost_mw());
+        }
         if let PowerCycle::Starting { mw, .. } = self.power_cycle.get()
             && mw > 0
         {
@@ -376,6 +381,7 @@ impl Shared {
 pub struct Ports {
     ports: [Shared; PORT_COUNT],
     supply: Cell<Supply>,
+    stage_mw: Cell<u32>,
     next_reoffer: Cell<Instant>,
     rail: RefCell<HostRail>,
     input: RefCell<Recorder>,
@@ -398,6 +404,7 @@ impl Ports {
         Self {
             ports,
             supply: Cell::default(),
+            stage_mw: Cell::new(0),
             next_reoffer: Cell::new(Instant::MIN),
             rail: RefCell::default(),
             input: RefCell::default(),
@@ -565,11 +572,10 @@ impl Ports {
                     demand.limit_mw = Some(demand.limit_mw.unwrap_or(limit).min(limit));
                 }
                 PowerPolicy::Supply(setpoint) => {
-                    demand.supply_mw = Some(power::supply_mw(setpoint, input_mv));
+                    // Don't drop a supported peer on account of an impossible output.
+                    demand.attached &= power::supplied(setpoint).funded(u32::MAX, input_mv);
                 }
             }
-            // A host report can arrive before the port task publishes again.
-            demand.protect_contract |= power_requirements(&status).protect_contract;
             power::PortLoad {
                 supply: status.supply,
                 keep_host_feed: port.keep_host_feed(),
@@ -580,11 +586,13 @@ impl Ports {
 
     pub fn grant(
         &self,
-        supply: Supply,
-        shares: [Share; PORT_COUNT],
+        allocation: power::Allocation,
+        loads: [power::PortLoad; PORT_COUNT],
         input_mv: u16,
         unconstrained: bool,
     ) {
+        self.stage_mw.set(allocation.stage_mw);
+        let supply = allocation.supply();
         if self.supply.replace(supply) != supply {
             self.rail.borrow_mut().reset();
             // A port's own grant can stay the same.
@@ -592,7 +600,7 @@ impl Ports {
                 port.wake.signal(());
             }
         }
-        for (port, share) in self.ports.iter().zip(shares) {
+        for ((port, share), load) in self.ports.iter().zip(allocation.shares).zip(loads) {
             let grant = Grant {
                 supply: match share {
                     Share::Presence => Supply::HostPresence,
@@ -603,6 +611,30 @@ impl Ports {
                 input_mv,
                 unconstrained,
             };
+            // A policy can change while the latch write awaits I2C. Don't use
+            // a grant computed for the previous request to withdraw a new one.
+            if let Some(setting) = port.power_policy.get().setpoint()
+                && port.status.get().enabled
+            {
+                let output = power::supplied(setting);
+                let allocated = load.demand.attached
+                    && load.demand.reservation == Reservation::Supply(output.cost_mw());
+                let unsupported = port.status.get().state == PortState::Supplying
+                    && load
+                        .demand
+                        .active
+                        .is_some_and(|live| !live.funded(u32::MAX, input_mv));
+                if !output.funded(allocation.stage_mw, input_mv)
+                    || unsupported
+                    || (allocated && !output.funded(grant.budget_mw(), input_mv))
+                {
+                    // Never arm a manual output for the next charger insertion.
+                    port.update(|status| status.enabled = false);
+                    port.rearm.set(true);
+                    port.wake.signal(());
+                    log!(Info, port port.index, "power supply disabled: input no longer covers the output");
+                }
+            }
             let before = port.grant.replace(grant);
             if before != grant {
                 if share.waiting() && !before.share.waiting() {
@@ -702,26 +734,60 @@ impl Ports {
             .any(|port| port.status.get().command_result == CommandResult::Pending)
     }
 
-    pub fn set_power_policy(&self, PolicyChange { mask, policy }: PolicyChange) -> bool {
+    fn admit_supply(
+        &self,
+        mask: u8,
+        setpoint: iasis_protocol::Setpoint,
+    ) -> Result<(), CommandError> {
+        let reserved = self.ports.each_ref().map(|port| {
+            let load = port.load();
+            let grant = port.grant.get();
+            load.held_mw()
+                .max(load.reserved_mw(matches!(grant.share, Share::External { .. })))
+        });
+        power::admit_supply(
+            mask,
+            setpoint,
+            self.ports[0].grant.get().input_mv,
+            self.stage_mw.get(),
+            reserved,
+        )
+    }
+
+    pub fn set_power_policy(
+        &self,
+        PolicyChange { mask, policy }: PolicyChange,
+    ) -> Result<(), CommandError> {
+        if mask == 0 || mask >> PORT_COUNT != 0 || !policy.valid() {
+            return Err(CommandError::Unsupported);
+        }
         let selected = || {
             self.ports
                 .iter()
                 .filter(|port| mask & (1 << port.index) != 0)
         };
         let supply = policy.setpoint().is_some();
-        if mask == 0
-            || mask >> PORT_COUNT != 0
-            || !policy.valid()
-            // Starting a supply cuts the device's power.
-            || supply && selected().any(|port| !port.snapshot().can_switch(now_ms()))
-        {
-            return false;
+        if let Some(setting) = policy.setpoint() {
+            let mut enabled = 0;
+            for port in selected() {
+                let status = port.snapshot();
+                if !status.can_switch(now_ms()) {
+                    return Err(CommandError::Busy);
+                }
+                if status.enabled {
+                    enabled |= 1 << port.index;
+                }
+            }
+            self.admit_supply(enabled, setting)?;
         }
         for port in selected() {
             let before = port.power_policy.replace(policy);
             if supply || before.setpoint().is_some() {
-                // Applying a supply again retries it after a fault.
-                if port.status.get().state == PortState::Fault {
+                // Retry faults and cancel any automatic re-enable after Mac shutdown.
+                if matches!(
+                    port.status.get().state,
+                    PortState::Fault | PortState::Disabled
+                ) {
                     port.rearm.set(true);
                 }
                 port.wake.signal(());
@@ -732,7 +798,7 @@ impl Ports {
                 log!(Info, port port.index, "power policy: {policy}");
             }
         }
-        true
+        Ok(())
     }
 
     pub fn command(&self, command: PortCommand) -> Option<PortStatus> {
@@ -749,23 +815,33 @@ impl Ports {
             command.action
         );
 
-        if matches!(command.action, PortAction::Disable | PortAction::PowerCycle)
-            && let Err(error) = request::check_power(&port.snapshot(), now_ms(), command)
+        if matches!(
+            command.action,
+            PortAction::Enable(_) | PortAction::Disable | PortAction::PowerCycle
+        ) && let Err(error) = request::check_power(&port.snapshot(), now_ms(), command)
         {
             status.command_result = CommandResult::Failed(error);
             port.status.set(status);
             return Some(port.snapshot());
         }
-        if matches!(command.action, PortAction::Enable | PortAction::Disable) {
+        if let PortAction::Enable(Some(setting)) = command.action
+            && let Err(error) = self.admit_supply(1 << port.index, setting)
+        {
+            status.command_result = CommandResult::Failed(error);
+            port.status.set(status);
+            return Some(port.snapshot());
+        }
+        if matches!(command.action, PortAction::Enable(_) | PortAction::Disable) {
             self.rail.borrow_mut().forget(port.index);
             // Either power command supersedes an automatic shutdown hold.
             port.rearm.set(
                 status.state == PortState::Disabled
-                    || (status.state == PortState::Fault && command.action == PortAction::Enable),
+                    || (status.state == PortState::Fault
+                        && matches!(command.action, PortAction::Enable(_))),
             );
         }
         status.command_result = match command.action {
-            PortAction::Enable => {
+            PortAction::Enable(_) => {
                 status.enabled = true;
                 CommandResult::Complete
             }
@@ -1070,7 +1146,11 @@ impl Port<'_> {
         match self.supply.get() {
             Supply::HostPresence => Funding::Host,
             _ => Funding::External {
-                budget_mw: grant.budget_mw().max(self.demand().held_mw()),
+                budget_mw: grant.budget_mw().max(
+                    power_requirements(&self.status())
+                        .reserve(self.demand())
+                        .held_mw(),
+                ),
                 input_mv: grant.input_mv,
             },
         }
@@ -1084,15 +1164,17 @@ impl Port<'_> {
         let grant = self.shared.grant.get();
         match self.supply.get() {
             Supply::External => {
-                let mut available = iasis_pd::fixed_offers(
-                    grant.budget_mw(),
+                let limit = match self.shared.power_policy.get() {
+                    PowerPolicy::Limit(watts) => Some(watts),
+                    _ => None,
+                };
+                let available = grant.share.offers(
                     grant.input_mv,
                     grant.unconstrained,
                     self.cable.get(),
+                    limit,
+                    self.status().type_c_ma,
                 );
-                if let PowerPolicy::Limit(watts) = self.shared.power_policy.get() {
-                    available = available.limited_to(watts);
-                }
                 let protected = self
                     .contract
                     .get()
@@ -1147,7 +1229,6 @@ impl Port<'_> {
             cable: self.cable.get(),
             priority_mw: 0,
             limit_mw: None,
-            supply_mw: None,
             active: external.then(|| self.enforced.get()),
             pending: pending.filter(|_| external),
             advertised_mw: if external {
@@ -1163,13 +1244,17 @@ impl Port<'_> {
             } else {
                 DemandState::Unknown
             },
-            protect_contract: power_requirements(&status).protect_contract
-                || self.contract_hold.get().active(),
+            reservation: if self.driving.get() && external {
+                Reservation::Supply(self.enforced.get().cost_mw())
+            } else if self.contract_hold.get().active() {
+                Reservation::Contract
+            } else {
+                Reservation::Offers
+            },
         }
     }
 
-    /// Reserve what the sink can draw before a contract. The allocator can't take it back
-    /// while the pool covers it.
+    /// Reserve a higher Type-C current before advertising it on CC.
     fn book(&self) {
         self.enforced.set(self.shared.grant.get().start());
         self.booked.set(true);
@@ -2068,6 +2153,16 @@ impl Port<'_> {
             Err(PortError::Voltage) if self.lost_input() => Ok(End::SupplyChanged),
             outcome => outcome,
         };
+        // The ADC can report a collapse before the allocator sees input loss.
+        if self.driving.get()
+            && self.shared.power_policy.get().setpoint().is_some()
+            && matches!(
+                outcome,
+                Ok(End::NoSupply | End::SupplyChanged | End::Unfunded | End::Withdrawn)
+            )
+        {
+            self.update(|status| status.enabled = false);
+        }
         if matches!(outcome, Err(_) | Ok(End::CcOpen(_)))
             && !self.shared.recorder.borrow_mut().capture(now.as_micros())
         {
@@ -2312,6 +2407,7 @@ impl Port<'_> {
             strikes.clear();
         } else if matches!(outcome, Ok(End::CcOpen(_)))
             && shutting_down(&before)
+            && self.shared.power_policy.get().setpoint().is_none()
             && self.status().enabled
             && self.status().command_id == before.command_id
         {

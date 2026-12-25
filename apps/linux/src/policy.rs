@@ -1,5 +1,5 @@
 //! Sets the power policy for every selected port. A mode takes effect as soon as it has a
-//! wattage, and a new wattage once it's applied. A supply waits for Apply.
+//! wattage, and a new wattage once it's applied. A supply needs an explicit Apply or Save.
 
 use std::{
     cell::{Cell, RefCell},
@@ -7,7 +7,7 @@ use std::{
 };
 
 use adw::prelude::*;
-use gtk::{gio, glib};
+use gtk::gio;
 use iasis_api::{PowerPolicy, Setpoint};
 
 use crate::model::{Device, DeviceId, scaled};
@@ -24,13 +24,21 @@ pub struct PolicyEditor {
     volts: adw::EntryRow,
     amps: adw::EntryRow,
     apply: adw::ButtonRow,
-    /// The selection and the policy its ports share. A change replaces an unfinished edit.
-    shown: RefCell<(Vec<DeviceId>, Option<PowerPolicy>)>,
+    note: gtk::Label,
+    shown: RefCell<Selection>,
     placing: Cell<bool>,
 }
 
+/// A change to these values replaces an unfinished edit.
+#[derive(Default, PartialEq)]
+struct Selection {
+    ids: Vec<DeviceId>,
+    policy: Option<PowerPolicy>,
+    live: bool,
+}
+
 impl PolicyEditor {
-    pub fn new(apply: impl Fn(PowerPolicy) + 'static) -> Rc<Self> {
+    pub fn new() -> Rc<Self> {
         let widget = adw::PreferencesGroup::builder()
             .description("Policies last until the hub restarts.")
             .build();
@@ -59,13 +67,20 @@ impl PolicyEditor {
         };
         let volts = setting("Voltage (V)", "4.2-20 V in 0.02 V steps");
         let amps = setting("Current Limit (A)", "0.05-4 A in 0.05 A steps");
-        let button = adw::ButtonRow::builder().title("Apply").build();
+        let button = adw::ButtonRow::new();
+        let note = gtk::Label::builder()
+            .xalign(0.0)
+            .wrap(true)
+            .css_classes(["caption"])
+            .margin_top(6)
+            .build();
         widget.add(&mode);
         widget.add(&watts);
         widget.add(&volts);
         widget.add(&amps);
         widget.add(&button);
-        let this = Rc::new(Self {
+        widget.add(&note);
+        Rc::new(Self {
             widget,
             mixed,
             mode,
@@ -73,59 +88,59 @@ impl PolicyEditor {
             volts,
             amps,
             apply: button,
+            note,
             shown: RefCell::default(),
             placing: Cell::new(false),
-        });
+        })
+    }
+
+    pub fn connect(self: &Rc<Self>, apply: impl Fn(&[DeviceId], PowerPolicy) + 'static) {
         let commit = {
-            let weak = Rc::downgrade(&this);
+            let weak = Rc::downgrade(self);
             Rc::new(move || {
                 if let Some(this) = weak.upgrade()
+                    && !this.placing.get()
                     && let Some(policy) = this.edited()
+                    && this.shown.borrow().policy != Some(policy)
                 {
-                    apply(policy);
+                    apply(&this.shown.borrow().ids, policy);
                 }
             })
         };
-        this.mode.connect_selected_notify({
-            let (weak, commit) = (Rc::downgrade(&this), commit.clone());
+        self.mode.connect_selected_notify({
+            let (weak, commit) = (Rc::downgrade(self), commit.clone());
             move |mode| {
                 let Some(this) = weak.upgrade().filter(|this| !this.placing.get()) else {
                     return;
                 };
+                this.show_fields();
                 if mode.selected() != SUPPLY {
-                    this.show_fields();
                     commit();
-                    return;
                 }
-                glib::spawn_future_local(async move {
-                    if confirm_supply(&this.widget).await {
-                        this.show_fields();
-                    } else {
-                        this.reset();
-                    }
-                });
             }
         });
-        this.watts.connect_apply({
+        self.watts.connect_apply({
             let commit = commit.clone();
             move |_| commit()
         });
-        for row in [&this.volts, &this.amps] {
+        for row in [&self.watts, &self.volts, &self.amps] {
             row.connect_changed({
-                let weak = Rc::downgrade(&this);
+                let weak = Rc::downgrade(self);
                 move |_| {
-                    if let Some(this) = weak.upgrade() {
-                        this.apply.set_sensitive(this.edited().is_some());
+                    if let Some(this) = weak.upgrade().filter(|this| !this.placing.get()) {
+                        this.show_fields();
                     }
                 }
             });
-            row.connect_entry_activated({
-                let commit = commit.clone();
-                move |_| commit()
-            });
         }
-        this.apply.connect_activated(move |_| commit());
-        this
+        self.apply.connect_activated(move |_| commit());
+    }
+
+    /// A late refusal must not replace a newer edit or a different selection.
+    pub fn rejected(&self, ids: &[DeviceId], policy: PowerPolicy) {
+        if self.shown.borrow().ids == ids && self.edited() == Some(policy) {
+            self.reset();
+        }
     }
 
     pub fn show(&self, devices: &[Device]) {
@@ -135,7 +150,11 @@ impl PolicyEditor {
                 .iter()
                 .all(|device| device.port.power_policy == *policy)
         });
-        let next = (devices.iter().map(Device::id).collect(), policy);
+        let next = Selection {
+            ids: devices.iter().map(Device::id).collect(),
+            policy,
+            live: devices.iter().any(|device| device.port.enabled),
+        };
         if *self.shown.borrow() == next {
             return;
         }
@@ -144,7 +163,7 @@ impl PolicyEditor {
     }
 
     fn reset(&self) {
-        let policy = self.shown.borrow().1;
+        let policy = self.shown.borrow().policy;
         self.placing.set(true);
         let (selected, watts, supply) = match policy {
             Some(PowerPolicy::Automatic) => (0, None, None),
@@ -180,7 +199,25 @@ impl PolicyEditor {
         self.volts.set_visible(supply);
         self.amps.set_visible(supply);
         self.apply.set_visible(supply);
-        self.apply.set_sensitive(self.edited().is_some());
+        let policy = self.edited();
+        let selected = self.shown.borrow();
+        self.apply
+            .set_sensitive(policy.is_some() && policy != selected.policy);
+        if supply {
+            let target = match selected.ids.as_slice() {
+                [id] => format!("Port {}", id.port.number()),
+                ids => format!("{} Ports", ids.len()),
+            };
+            let voltage = policy
+                .and_then(PowerPolicy::setpoint)
+                .map(|s| format!(" {} V", scaled(s.millivolts.into(), 1000)))
+                .unwrap_or_default();
+            self.apply.set_title(&if selected.live {
+                format!("Apply{voltage} to {target}")
+            } else {
+                format!("Save{voltage} for {target}")
+            });
+        }
         let title = match self.mode.selected() {
             1 => "Maximum (W)",
             2 => "Target (W)",
@@ -188,9 +225,26 @@ impl PolicyEditor {
         };
         self.watts.set_title(title);
         self.watts.set_visible(!title.is_empty());
+        let note = match self.mode.selected() {
+            1 | 2 if policy.is_none() && !self.watts.text().is_empty() => {
+                "Enter a whole number from 5 to 80 W."
+            }
+            1 | 2 => "Limit and Priority apply only on PD IN.",
+            SUPPLY
+                if policy.is_none()
+                    && !self.volts.text().is_empty()
+                    && !self.amps.text().is_empty() =>
+            {
+                "Enter 4.2-20 V in 0.02 V steps and 0.05-4 A in 0.05 A steps."
+            }
+            SUPPLY => "The wrong voltage can damage connected equipment. Off ports stay off.",
+            _ => "",
+        };
+        self.note.set_label(note);
+        self.note.set_visible(!note.is_empty());
     }
 
-    /// The policy as entered, once it's complete and new.
+    /// The policy as entered, once it's complete and valid.
     fn edited(&self) -> Option<PowerPolicy> {
         let watts = self.watts.text().parse();
         match self.mode.selected() {
@@ -207,7 +261,7 @@ impl PolicyEditor {
                 }),
             _ => None,
         }
-        .filter(|policy| policy.valid() && self.shown.borrow().1 != Some(*policy))
+        .filter(|policy| policy.valid())
     }
 }
 
@@ -221,16 +275,6 @@ fn dividers() -> gtk::SignalListItemFactory {
         header.set_child(divider.as_ref());
     });
     factory
-}
-
-async fn confirm_supply(parent: &impl IsA<gtk::Widget>) -> bool {
-    let dialog = adw::AlertDialog::new(
-        Some("Switch to Power Supply?"),
-        Some("The wrong voltage can damage connected equipment."),
-    );
-    dialog.add_responses(&[("cancel", "Cancel"), ("switch", "Switch")]);
-    dialog.set_close_response("cancel");
-    dialog.choose_future(Some(parent)).await == "switch"
 }
 
 /// Volts or amps, if they're a whole number of thousandths.

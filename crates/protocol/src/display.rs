@@ -119,7 +119,7 @@ named! {
         Restore => "identify for restore",
     }
     PortAction {
-        Enable => "power on",
+        Enable(_) => "power on",
         Disable => "power off",
         PowerCycle => "cycle power",
         Dfu => "DFU",
@@ -135,6 +135,10 @@ named! {
         Transmission => "PD transmission failed",
         Unsupported => "not offered by the target",
         Mapping => "target reported a different Debug USB mapping",
+        StalePolicy => "the saved supply setting changed. Check the port before turning it on",
+        NeedsExternalPower => "connect a suitable supply to PD IN",
+        VoltageUnavailable => "the current PD IN profile supports outputs up to 9 V",
+        InsufficientPower => "insufficient power on PD IN after other port reservations",
     }
 }
 

@@ -86,11 +86,21 @@ USB-C-only batches have no count limit in preflight. We recommend external power
 
 An amber light means the port is waiting for power. If the devices reach the shared host limit, the newest port switches off first. Ports running a restore go last. Disconnect some devices or connect external power. Otherwise the hub retries one port at a time once the rail recovers and host-powered restores finish.
 
-With external power, the hub requests the highest-power fixed profile up to 20 V. A 9 or 12 V supply offers targets 5 or 9 V. A 20 V supply adds 15 and 20 V. Through a cable marked for 5 A, one port can take up to 4 A at 20 V. That needs a 20 V supply of at least 4.5 A (90 W) with little else connected. Any other cable keeps 3 A. The hub shares the power left after board and cable losses and reserves 35 W for a powered [CM5 carrier](../cm5/README.md).
+With external power, the hub requests the highest-power supported fixed profile up to 20 V. At 9 or 12 V in, it can offer 5 and 9 V. At 15 or 20 V in, it can also offer 15 and 20 V. The actual offers depend on the budget, port policy and cable. A 20 V, 4 A output needs a supported passive cable marked for 5 A and enough input power, typically a 20 V, 4.5 A supply with little else connected. Other offers stop at 3 A. Use passive cables that do not need continuous VCONN.
 
-A new device can wait a few seconds for its 5 V, 900 mA starting allowance. Devices without a PD contract can draw up to 3 A at 5 V when power allows. If a flat Lightning device starts at a lower current, cycle its port once more power is free.
+The [CM5 carrier](../cm5/README.md) is unsupported. The hub leaves it off at cold start.
 
-When you connect the supply, idle ports switch feeds at 5 V and offer charging on the existing attachment. Some devices briefly disconnect and reconnect. Devices preparing or running a restore or revive on host power keep that feed while it remains available. If available power falls, active restores take priority while their contracts fit.
+The hub shares power among attached devices. It can renegotiate a PD contract or adjust USB-C current without switching off the port. The hub aims for at least 1.5 A at 5 V per port. When power is scarce, a new device may start at the USB default or wait. A device without a PD contract can draw up to 3 A at 5 V when power allows. If a flat Lightning device starts at a lower current, cycle its port once more power is free. This behaviour falls short of the USB-C shared charging requirement to provide 5 V, 1.5 A on every charging port independently.
+
+[Limit and Priority](../../../apps/README.md#port-power) apply to the external budget. On host power those policies stay set for the next external connection. A manual supply that loses sufficient input switches off and stays off.
+
+### USB Devices Can Disconnect When Switching to PD IN
+
+Eject mounted drives and finish transfers before connecting PD IN. Rev A automatically switches idle ports to the external supply at 5 V. The interruption can disconnect a USB device and break an open file, even if it reconnects immediately.
+
+Ports preparing or running a restore or revive on host power keep that feed while it remains available. Removing PD IN interrupts every port using that supply, including those at 5 V.
+
+### Recovery
 
 A protection trip shuts off the affected port. Unplug the target, or run `iasis port power on 1` to retry port 1. A port also shuts off after 3 negotiation or voltage failures in 30 seconds. Changing supply can clear that lockout.
 

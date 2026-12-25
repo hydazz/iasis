@@ -1,3 +1,5 @@
+using System.Net.Sockets;
+using System.Text.Json;
 using Iasis.Agent;
 using Iasis.Devices;
 using Microsoft.UI.Dispatching;
@@ -9,7 +11,7 @@ using Windows.Foundation;
 
 namespace Iasis;
 
-/// A port's voltage and events.
+/// A port's sampled voltage and observed changes.
 public sealed partial class PowerTimeline : Window
 {
     private const double Left = 44;
@@ -123,6 +125,7 @@ public sealed partial class PowerTimeline : Window
                 if (!token.IsCancellationRequested)
                 {
                     error.Text = e.Message;
+                    Draw();
                 }
             }
             finally
@@ -165,7 +168,7 @@ public sealed partial class PowerTimeline : Window
         var time = now - (Right - (x ?? Right)) / Scale;
         reading.Text = PowerReadings.Volts(x is null ? recording.AverageMv : samples.LastOrDefault(s => s.Ms <= time)?.Mv);
         var nearest = samples.Where(s => s.Event is not null).MinBy(s => Math.Abs(time - s.Ms));
-        marker.Text = nearest is null ? "" : $"{(nearest.Ms - now) / 1000.0:0.00} s   {nearest.Event}";
+        marker.Text = nearest is null ? "" : $"Observed at {(nearest.Ms - now) / 1000.0:0.00} s · {nearest.Event}";
     }
 
     private void Draw()
@@ -255,18 +258,38 @@ public sealed partial class VoltageRow() : FactRow("Voltage")
         var token = active.Token;
         try
         {
-            await foreach (var batch in model.Timeline(device.Serial, device.Port.Number, token))
+            while (!token.IsCancellationRequested)
             {
+                try
+                {
+                    await foreach (var batch in model.Timeline(device.Serial, device.Port.Number, token))
+                    {
+                        token.ThrowIfCancellationRequested();
+                        Value = PowerReadings.Volts(batch.AverageMv);
+                    }
+                }
+                catch (Exception error) when (error is AgentUnavailableException or AgentRefusedException or IOException or SocketException)
+                {
+                    // Only the live reading reconnects. A recording ends at the failure.
+                }
                 token.ThrowIfCancellationRequested();
-                Value = PowerReadings.Volts(batch.AverageMv);
+                Value = PowerReadings.Volts(null);
+                await Task.Delay(TimeSpan.FromSeconds(1), token);
             }
         }
-        catch (Exception)
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (JsonException)
         {
             if (!token.IsCancellationRequested)
             {
-                reader = null;
                 Value = PowerReadings.Volts(null);
+            }
+        }
+        finally
+        {
+            if (reader == active)
+            {
+                reader = null;
             }
         }
     }

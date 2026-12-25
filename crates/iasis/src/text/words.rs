@@ -3,7 +3,8 @@
 use chrono::{DateTime, Utc};
 use iasis_api::{
     Cable, DeviceMode, HubView, JobKind, OperationSummary, Pool, PortPower, PortStatus, PortView,
-    PowerAgreement, PowerPolicy, Supply, SupplyProfile, SystemVersion, UsbIdentity, UsbLink,
+    PowerAgreement, PowerPolicy, Supply, SupplyProfile, SupplyVoltage, SystemVersion, UsbIdentity,
+    UsbLink,
 };
 use iasis_protocol::ThermistorLocation;
 
@@ -30,8 +31,13 @@ pub fn status(port: &PortView, now: DateTime<Utc>) -> String {
         PortStatus::Finished { kind } => port
             .operation()
             .map_or_else(|| job_kind(kind).into(), headline),
-        PortStatus::Supplying { limiting: false } => "Supplying power".into(),
-        PortStatus::Supplying { limiting: true } => "Limiting current".into(),
+        PortStatus::Supplying { voltage } => match voltage {
+            SupplyVoltage::AtSetpoint => "Supplying power",
+            SupplyVoltage::Below => "Below setpoint",
+            SupplyVoltage::Above => "Above setpoint",
+            SupplyVoltage::Unavailable => "Voltage unavailable",
+        }
+        .into(),
         PortStatus::Empty => "No device".into(),
         PortStatus::Idle => port
             .hint
@@ -169,7 +175,7 @@ pub fn reserved(pool: Pool) -> String {
 /// Where the hub's port power comes from.
 pub fn supply(hub: &HubView) -> &'static str {
     match hub.supply {
-        Supply::External => "External",
+        Supply::External => "PD IN",
         Supply::Host => "Host",
         Supply::Off => "None",
     }
@@ -233,11 +239,16 @@ pub fn cable(cable: &Cable) -> String {
         0 => "no power".into(),
         current => amps(current.into()),
     });
-    [Some(kind.into()), current, cable.usb.clone()]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<String>>()
-        .join(", ")
+    [
+        Some(kind.into()),
+        current,
+        cable.usb.clone(),
+        (!cable.supported).then(|| "unsupported cable termination".into()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<String>>()
+    .join(", ")
 }
 
 /// The device's USB link with its rate, such as `USB 3 (10Gb/s)`.

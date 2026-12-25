@@ -80,7 +80,7 @@ The port's `status` describes current activity. For `working` and `finished`, us
 | `downstream_hub`                  | The serial of a directly connected Iasis. Match it to `state.hubs` for the child hub's title, session and status.                                                                  |
 | `usb_device`, `connected_devices` | The port's USB device, and any behind a third-party hub. `vendor` names the holder of the USB vendor ID, which can differ from the brand.                                          |
 | `pd_partner`                      | What a USB PD device calls itself. Its charging controller can have a different vendor from its USB device.                                                                        |
-| `orientation`, `cable`            | The connected CC pin, and what a marked cable says it carries: `active`, `milliamps` and `usb`. `milliamps` is 0 for an active cable that doesn't carry power.                     |
+| `orientation`, `cable`            | The CC pin and marker's `active`, `milliamps` and `usb` ratings. `supported` is false for active cables, continuous VCONN or reserved terminations. 0 mA means no power path.      |
 | `serial`                          | The USB serial of a peripheral, the serial of a downstream hub or the hardware serial of an Apple device, when known.                                                              |
 | `usb`, `mode`, `link`             | What the host sees, the Apple device's mode and the link speed. A powered device can be absent from USB.                                                                           |
 | `debug_usb`                       | The host sees Apple Debug USB on the port. It's connection information, not a mode, and can sit beside a direct link, so it doesn't say how `link` is carried.                     |
@@ -104,7 +104,7 @@ A restore estimate is an optional UTC timestamp, also in a `working` status as `
 
 ## Port Power
 
-Use `power` with `hub`, `port` and `on` for a physical port, including an empty one. Check `switchable` first. For a connected device with `power_cycle` set, send `power_cycle` with the same `hubs` selections as `reboot`. It waits for valid VBUS. USB can enumerate later.
+Use `power` with `hub`, `port` and `on` for a physical port, including an empty one. Check `switchable` first. To enable a manual supply, include the observed setpoint in `supply`, for example `{"millivolts":12000,"milliamps":1500}`. Omit it for USB operation. A different supply setting or mode at enable time fails the request. Refresh before retrying. For a connected device with `power_cycle` set, send `power_cycle` with the same `hubs` selections as `reboot`. It waits for valid VBUS. USB can enumerate later.
 
 Send one `set_power_policy` per hub. Use `limit` or `priority` with integer `watts` from 5 to 80, `supply` with `millivolts` and `milliamps`, or `{"mode":"automatic"}` to clear the [policy](../iasis/README.md#port-power). A supply needs a `switchable` port.
 
@@ -117,7 +117,9 @@ Send one `set_power_policy` per hub. Use `limit` or `priority` with integer `wat
 }
 ```
 
-The port reports the configured `power_policy`. Acknowledgement confirms the setting. Read `power` separately for the active agreement, Type-C allowance or supply. A running supply has the `supplying` status, and its `limiting` field is true while the load is at the current limit.
+The configured `power_policy` survives unplugging or disabling the port until the hub restarts. `feed` identifies the port's actual supply path. Read `power` for the active agreement, Type-C allowance or manual output. On disabled ports, setting a supply saves the setpoint. On enabled ports the whole change must fit the current budget or the request fails. A supply that loses its budget turns off and needs an explicit enable.
+
+The `supplying` status reports `voltage` as `at_setpoint`, `below`, `above` or `unavailable`. The hub compares measured voltage with a +/-5% window. It has no current measurement.
 
 `pool.budget_mw` is the available external power budget. `pool.reserved_mw` sums the ports' `reserved_mw`, including outstanding offers and estimated losses. These figures do not measure consumption.
 
@@ -138,4 +140,4 @@ Send `{"op":"timeline","hub":"0123456789ABCDEF","port":1}` on a dedicated connec
 }
 ```
 
-`average_mv` covers the last 250 ms, for showing a steady reading. Samples are about 10 ms apart, timed in Unix milliseconds. `mv` is null where a reading failed or samples are missing, so break the trace there. `event` names what changed. USB PD and USB-C agreements are marked on the sample they changed at. Connections and settings are marked when observed, up to 250 ms later. The stream ends with an error if the hub disconnects or restarts.
+`average_mv` covers the last 250 ms. Samples are about 10 ms apart, timed in Unix milliseconds. Break the trace where `mv` is null. `event` labels an observed change. USB power agreements come from the samples. Connection and policy changes come from status observations and can appear later or be missed. The stream ends with an error if the hub disconnects or restarts.

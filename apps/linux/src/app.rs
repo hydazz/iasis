@@ -655,3 +655,6 @@ async fn choose(parent: &adw::ApplicationWindow, dialog: adw::AlertDialog) -> gl
     parent.disconnect(hidden);
     response
 }
+
+#[cfg(test)]
+mod tests;

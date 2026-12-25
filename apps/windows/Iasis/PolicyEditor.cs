@@ -21,13 +21,17 @@ public sealed partial class PolicyEditor : StackPanel
     private readonly TextBox amps = Setting("Current Limit (A)", "0.05-4", "0.05-4 A in 0.05 A steps");
     private readonly Button apply = new() { Content = "Apply" };
     private readonly StackPanel supply;
+    private readonly TextBlock pdIn = Make.Text("Applies on PD IN", "CaptionSecondary");
+    private readonly TextBlock supplyNote = Make.Text(style: "CaptionSecondary", wrap: true);
+    private readonly TextBlock error = Make.Text(style: "Critical", wrap: true);
     /// The selection and the policy its ports share. A change replaces an unfinished edit.
-    private List<DeviceId> ports = [];
+    private List<(DeviceId Id, uint? Session)> ports = [];
     private PowerPolicy? policy;
+    private bool allOff;
     private bool placing;
+    private bool applying;
 
-    public Action<PowerPolicy>? Apply { get; set; }
-    public Func<Task<bool>>? ConfirmSupply { get; set; }
+    public Func<SetPowerPolicyRequest, Task>? Apply { get; set; }
 
     public PolicyEditor()
     {
@@ -35,7 +39,7 @@ public sealed partial class PolicyEditor : StackPanel
         supply = new StackPanel
         {
             Spacing = 8,
-            Children = { volts, amps, apply },
+            Children = { volts, amps, supplyNote, apply },
         };
         foreach (var choice in Enum.GetValues<PolicyMode>())
         {
@@ -47,7 +51,9 @@ public sealed partial class PolicyEditor : StackPanel
         }
         Children.Add(mode);
         Children.Add(watts);
+        Children.Add(pdIn);
         Children.Add(supply);
+        Children.Add(error);
         Children.Add(Make.Text("Policies last until the hub restarts.", "CaptionSecondary"));
         mode.SelectionChanged += async (_, _) =>
         {
@@ -55,38 +61,40 @@ public sealed partial class PolicyEditor : StackPanel
             {
                 return;
             }
+            SetError("");
+            ShowFields();
             if (Mode != PolicyMode.Supply)
             {
-                ShowFields();
-                Commit();
-            }
-            else if (ConfirmSupply is { } confirm && await confirm())
-            {
-                ShowFields();
-            }
-            else
-            {
-                Reset();
+                await Commit();
             }
         };
-        watts.ValueChanged += (_, _) => Commit();
-        volts.TextChanged += (_, _) => apply.IsEnabled = Edited is not null;
-        amps.TextChanged += (_, _) => apply.IsEnabled = Edited is not null;
-        apply.Click += (_, _) => Commit();
+        watts.ValueChanged += async (_, _) => await Commit();
+        volts.TextChanged += (_, _) => RefreshApply();
+        amps.TextChanged += (_, _) => RefreshApply();
+        apply.Click += async (_, _) => await Commit();
+        Reset();
     }
 
     public void Show(IReadOnlyList<Device> devices)
     {
-        var ids = devices.Select(device => device.Id).ToList();
+        var ids = devices.Select(device => (device.Id, device.Session)).ToList();
         var policies = devices.Select(device => device.Port.PowerPolicy).Distinct().ToList();
         var shared = policies is [var single] ? single : null;
-        if (ids.SequenceEqual(ports) && shared == policy)
+        allOff = devices.All(device => !device.Port.Enabled);
+        var sameSelection = ids.SequenceEqual(ports);
+        if (!sameSelection)
         {
-            return;
+            ports = ids;
         }
-        ports = ids;
-        policy = shared;
-        Reset();
+        if (!sameSelection || shared != policy)
+        {
+            policy = shared;
+            Reset();
+        }
+        else
+        {
+            RefreshApply();
+        }
     }
 
     private void Reset()
@@ -96,6 +104,7 @@ public sealed partial class PolicyEditor : StackPanel
         watts.Value = policy?.Watts ?? double.NaN;
         volts.Text = PowerReadings.Thousandths(policy?.Millivolts);
         amps.Text = PowerReadings.Thousandths(policy?.Milliamps);
+        SetError("");
         ShowFields();
         placing = false;
     }
@@ -118,20 +127,69 @@ public sealed partial class PolicyEditor : StackPanel
         }
     }
 
-    private void Commit()
+    private async Task Commit()
     {
-        if (!placing && Edited is { } next)
+        if (placing || applying || Edited is not { } next || Apply is not { } send || ports.Count == 0)
         {
-            Apply?.Invoke(next);
+            return;
         }
+        var targets = ports;
+        SetError("");
+        SetApplying(true);
+        try
+        {
+            foreach (var hub in targets.GroupBy(port => port.Id.Hub))
+            {
+                await send(new SetPowerPolicyRequest(hub.Key, hub.Select(port => port.Id.Port).ToList(), next));
+            }
+        }
+        catch (Exception refusal)
+        {
+            if (ports == targets)
+            {
+                Reset();
+                SetError(refusal.Message);
+            }
+        }
+        finally
+        {
+            SetApplying(false);
+        }
+    }
+
+    private void SetApplying(bool saving)
+    {
+        applying = saving;
+        mode.IsEnabled = watts.IsEnabled = volts.IsEnabled = amps.IsEnabled = !saving;
+        RefreshApply();
+    }
+
+    private void SetError(string message)
+    {
+        error.Text = message;
+        Make.Collapse(error, message.Length == 0);
     }
 
     private void ShowFields()
     {
-        Make.Collapse(watts, Mode is not (PolicyMode.Limit or PolicyMode.Priority));
+        var sharesPower = Mode is PolicyMode.Limit or PolicyMode.Priority;
+        Make.Collapse(watts, !sharesPower);
+        Make.Collapse(pdIn, !sharesPower);
         watts.Header = Mode == PolicyMode.Limit ? "Maximum (W)" : "Target (W)";
         Make.Collapse(supply, Mode != PolicyMode.Supply);
-        apply.IsEnabled = Edited is not null;
+        RefreshApply();
+    }
+
+    private void RefreshApply()
+    {
+        var setting = PowerReadings.Supply(volts.Text, amps.Text);
+        var voltage = setting is null ? "" : $" {PowerReadings.Thousandths(setting.Millivolts)} V";
+        var target = ports is [var port] ? $"Port {port.Id.Port}" : $"{ports.Count} Ports";
+        apply.Content = allOff ? $"Save{voltage} for {target}" : $"Apply{voltage} to {target}";
+        apply.IsEnabled = !applying && setting is not null && setting != policy;
+        supplyNote.Text = setting is null && volts.Text.Length > 0 && amps.Text.Length > 0
+            ? "Enter 4.2-20 V in 0.02 V steps and 0.05-4 A in 0.05 A steps."
+            : "The wrong voltage can damage connected equipment. Off ports save the setting until turned on.";
     }
 
     private static TextBox Setting(string header, string range, string help)

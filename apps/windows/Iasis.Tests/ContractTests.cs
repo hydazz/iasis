@@ -41,7 +41,7 @@ public class ContractTests
             new DfuRequest(selection),
             new RebootRequest(selection),
             new AdvanceSetupRequest(selection),
-            new PowerRequest(hub, 2, true),
+            new PowerRequest(hub, 2, true, new(9000, 1500)),
             new SetPowerPolicyRequest(hub, [2, 3], new PowerPolicy(PolicyMode.Limit, 10)),
             new SetPowerPolicyRequest(hub, [2], new PowerPolicy(PolicyMode.Supply, Millivolts: 12000, Milliamps: 1500)),
             new SetPortLabelRequest(hub, 2, "Meters"),

@@ -36,8 +36,10 @@ public sealed partial class MainWindow : Window
         this.model = model;
         InitializeComponent();
         Inspector.TurnOn.Click += PowerOn_Click;
-        Inspector.Policy.Apply = SetPolicy;
-        Inspector.Policy.ConfirmSupply = ConfirmSupply;
+        Inspector.PowerOn.Click += PowerOn_Click;
+        Inspector.PowerOff.Click += PowerOff_Click;
+        Inspector.CyclePower.Click += PowerCycle_Click;
+        Inspector.Policy.Apply = model.SetPowerPolicy;
         Inspector.Timeline.Click += (_, _) => ShowTimeline();
         Mode.SelectionChanged += (_, _) => Render();
         ExtendsContentIntoTitleBar = true;
@@ -46,6 +48,7 @@ public sealed partial class MainWindow : Window
         WindowLayout.Place(this, 960, 600, 420, 300);
         Ports.ItemsSource = new CollectionViewSource { IsSourceGrouped = true, Source = groups }.View;
         details = new DetailsPane(Root, Split, InspectorToggle, OverlayBase, Ports, 640, true);
+        Split.RegisterPropertyChangedCallback(SplitView.IsPaneOpenProperty, (_, _) => FollowVoltage());
         var settings = new KeyboardAccelerator { Modifiers = Windows.System.VirtualKeyModifiers.Control, Key = (Windows.System.VirtualKey)188 };
         settings.Invoked += SettingsAccelerator;
         Root.KeyboardAccelerators.Add(settings);
@@ -398,18 +401,27 @@ public sealed partial class MainWindow : Window
         AdvanceSetupItem.IsEnabled = actions.AdvanceSetup is not null;
         var on = selected.PowerRequests(true).Count;
         var off = selected.PowerRequests(false).Count;
-        PowerOnItem.Text = selected.RetriesPower() ? "Retry Power" : on == 1 ? "Turn Port On" : "Turn Ports On";
-        PowerOffItem.Text = off == 1 ? "Turn Port Off" : "Turn Ports Off";
+        PowerOnItem.Text = selected.PowerOnTitle();
+        PowerOffItem.Text = "Turn Power Off";
         Make.Collapse(PowerOnItem, on == 0);
         Make.Collapse(PowerOffItem, off == 0);
         Make.Collapse(PowerCycleItem, actions.PowerCycle is null);
         Make.Collapse(PowerSeparator, on == 0 && off == 0);
         Inspector.TurnOn.IsEnabled = on > 0;
+        Inspector.TurnOn.Content = PowerOnItem.Text;
+        Inspector.PowerOn.Content = PowerOnItem.Text;
+        Inspector.PowerOff.Content = PowerOffItem.Text;
+        Make.Collapse(Inspector.PowerOn, !ShowsPower || on == 0);
+        Make.Collapse(Inspector.PowerOff, !ShowsPower || off == 0);
+        Make.Collapse(Inspector.CyclePower, !ShowsPower || actions.PowerCycle is null);
         LabelItem.IsEnabled = selected.Count == 1;
         ShowJobItem.IsEnabled = selected is [{ Job: not null }];
         Inspector.Show(selected, appleDevicesNotice, ShowsPower);
-        Inspector.Voltage.Follow(model, IsShown && ShowsPower && selected is [var device] ? device : null);
+        FollowVoltage();
     }
+
+    private void FollowVoltage() => Inspector.Voltage.Follow(model,
+        IsShown && ShowsPower && Split.IsPaneOpen && Selected is [var port] ? port : null);
 
     private void Tick(DateTimeOffset now)
     {
@@ -486,17 +498,18 @@ public sealed partial class MainWindow : Window
             setups.Add(Item("Advance Setup", Glyphs.AdvanceSetup, () => model.Perform(setup)));
         }
         var power = new List<MenuFlyoutItemBase>();
-        if (PowerOnItem.Visibility == Visibility.Visible)
+        var selected = Selected;
+        if (selected.PowerRequests(true) is { Count: > 0 } on)
         {
-            power.Add(Item(PowerOnItem.Text, Glyphs.Bolt, () => SwitchPower(true)));
+            power.Add(Item(PowerOnItem.Text, Glyphs.Bolt, () => SwitchPower(on)));
         }
         if (actions.PowerCycle is { } powerCycle)
         {
             power.Add(Item("Cycle Power", Glyphs.Restart, () => model.Perform(powerCycle)));
         }
-        if (PowerOffItem.Visibility == Visibility.Visible)
+        if (selected.PowerRequests(false) is { Count: > 0 } off)
         {
-            power.Add(Item(PowerOffItem.Text, Glyphs.Bolt, () => SwitchPower(false)));
+            power.Add(Item(PowerOffItem.Text, Glyphs.Bolt, () => SwitchPower(off)));
         }
         var labels = new List<MenuFlyoutItemBase>();
         if (Selected is [var labelled])
@@ -554,11 +567,11 @@ public sealed partial class MainWindow : Window
 
     private void AdvanceSetup_Click(object sender, RoutedEventArgs args) => model.Perform(Actions.AdvanceSetup);
 
-    private void PowerOn_Click(object sender, RoutedEventArgs args) => SwitchPower(true);
+    private void PowerOn_Click(object sender, RoutedEventArgs args) => SwitchPower(Selected.PowerRequests(true));
 
     private void PowerCycle_Click(object sender, RoutedEventArgs args) => model.Perform(Actions.PowerCycle);
 
-    private void PowerOff_Click(object sender, RoutedEventArgs args) => SwitchPower(false);
+    private void PowerOff_Click(object sender, RoutedEventArgs args) => SwitchPower(Selected.PowerRequests(false));
 
     private void Label_Click(object sender, RoutedEventArgs args)
     {
@@ -588,26 +601,6 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async Task<bool> ConfirmSupply() => await Dialogs.Show(new ContentDialog
-    {
-        Title = "Switch to Power Supply?",
-        Content = Message("The wrong voltage can damage connected equipment."),
-        PrimaryButtonText = "Switch",
-        CloseButtonText = "Cancel",
-        DefaultButton = ContentDialogButton.Close,
-    }, this) == ContentDialogResult.Primary;
-
-    private async void SetPolicy(PowerPolicy policy)
-    {
-        foreach (var hub in Selected.GroupBy(device => device.Id.Hub).ToList())
-        {
-            if (!await model.Send(new SetPowerPolicyRequest(hub.Key, hub.Select(device => device.Port.Number).ToList(), policy)))
-            {
-                return;
-            }
-        }
-    }
-
     private void ShowTimeline()
     {
         if (Selected is not [var device])
@@ -623,9 +616,9 @@ public sealed partial class MainWindow : Window
         window.Activate();
     }
 
-    private async void SwitchPower(bool on)
+    private async void SwitchPower(List<PowerRequest> requests)
     {
-        foreach (var request in Selected.PowerRequests(on))
+        foreach (var request in requests)
         {
             if (!await model.Send(request))
             {

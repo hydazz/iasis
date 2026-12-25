@@ -214,6 +214,7 @@ async fn main(_spawner: Spawner) {
         update: &update,
         configured: false,
         suspended: false,
+        refused: None,
         settings: &settings,
         ports: &ports,
         wanted: &wanted,
@@ -550,12 +551,7 @@ async fn main(_spawner: Spawner) {
                 iasis_pd::power::capacity(allocation.stage_mw)
             };
             next.host_limit_ma = allocation.tier.map_or(0, |tier| tier.upper_ma);
-            ports.grant(
-                next.supply,
-                allocation.shares,
-                input_mv,
-                board.input.unconstrained,
-            );
+            ports.grant(allocation, loads, input_mv, board.input.unconstrained);
             let pd_status = board.input.pd_status;
             let asked = board.input.asked.take();
             let input_isolated = board.controls.shift & outputs::PD_INPUT_OFF != 0;

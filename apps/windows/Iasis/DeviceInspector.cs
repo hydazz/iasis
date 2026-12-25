@@ -24,6 +24,9 @@ public sealed partial class DeviceInspector : UserControl
         HorizontalAlignment = HorizontalAlignment.Center,
         Margin = new Thickness(0, 6, 0, 0),
     };
+    public Button PowerOn { get; } = new();
+    public Button PowerOff { get; } = new();
+    public Button CyclePower { get; } = new() { Content = "Cycle Power" };
 
     private readonly Grid header = new() { ColumnSpacing = 10, Margin = new Thickness(0, 4, 0, 4) };
     private readonly KindIcon kind = new() { Glyph = Glyphs.Unknown, Size = 28 };
@@ -57,6 +60,7 @@ public sealed partial class DeviceInspector : UserControl
     private readonly FactRow partner = new("PD Partner");
     private readonly FactRow orientation = new("Orientation");
     public VoltageRow Voltage { get; } = new();
+    private readonly FactRow feed = new("Feed");
     private readonly FactRow power = new("Power");
     private readonly FactRow output = new("Output");
     private readonly FactRow reserved = new("Reserved");
@@ -149,8 +153,11 @@ public sealed partial class DeviceInspector : UserControl
         identityCard.Child = new StackPanel { Spacing = 8, Children = { state, system, usbId, serial, ecid } };
         device.Children.Add(identityCard);
 
-        connectionCard.Child = new StackPanel { Spacing = 8, Children = { port, label, usb, partner, orientation, Voltage, power, output, reserved } };
+        connectionCard.Child = new StackPanel { Spacing = 8, Children = { port, label, usb, partner, orientation, feed, Voltage, power, output, reserved } };
         device.Children.Add(connectionCard);
+        device.Children.Add(PowerOn);
+        device.Children.Add(PowerOff);
+        device.Children.Add(CyclePower);
 
         cableCard.Child = new StackPanel { Spacing = 8, Children = { Make.Text("Cable Details", "BodyStrongTextBlockStyle"), cableType, cableCurrent, cableUsb } };
         device.Children.Add(cableCard);
@@ -171,12 +178,8 @@ public sealed partial class DeviceInspector : UserControl
     {
         Make.Collapse(policyCard, !showsPower);
         Make.Collapse(Voltage, !showsPower);
-        Make.Collapse(reserved, !showsPower);
         Make.Collapse(Timeline, !showsPower || selected.Count != 1);
-        if (showsPower && selected.Count > 0)
-        {
-            Policy.Show(selected);
-        }
+        Policy.Show(showsPower ? selected : []);
         if (showsPower && selected.Count > 1)
         {
             ShowSelection(selected.Count);
@@ -188,10 +191,6 @@ public sealed partial class DeviceInspector : UserControl
         var device = !off && selected is [var single] && (showsPower || single.Port.Status is not PortStatus.Empty) ? single : null;
         Make.Collapse(emptyTitle, off);
         Make.Collapse(TurnOn, !off);
-        if (off)
-        {
-            TurnOn.Content = $"Turn On Port {selected[0].Port.Number}";
-        }
         Make.Collapse(scroller, device is null);
         Make.Collapse(empty, device is not null);
         if (device is null)
@@ -291,15 +290,23 @@ public sealed partial class DeviceInspector : UserControl
         partner.Value = identity?.Vendor is { } vendor ? $"{vendor} ({identity.UsbId()})" : identity?.UsbId() ?? "";
         Make.Collapse(orientation, showsPower || device.Port.Orientation is null);
         orientation.Value = device.Port.Orientation ?? "";
-        Make.Collapse(power, !showsPower && device.Port.Power is null);
-        power.Value = showsPower && !device.Port.Enabled ? "Off" : device.Port.Power?.Reading() ?? "None";
+        var agreement = device.Port.Power;
+        Make.Collapse(feed, !showsPower && device.Port.Feed != Supply.Host);
+        feed.Value = device.Feed;
+        Make.Collapse(power, agreement is null || device.Port.Feed == Supply.Host);
+        power.Label.Text = agreement?.Agreement == PowerAgreement.Supply ? "Setpoint" : "Agreement";
+        power.Value = agreement is { Agreement: PowerAgreement.Supply } supply
+            ? $"{PowerReadings.Thousandths(supply.Millivolts)} V · {PowerReadings.Amps(supply.Milliamps)} limit"
+            : agreement?.Reading() ?? "";
         Make.Collapse(output, !showsPower || device.Output is null);
         output.Value = device.Output ?? "";
+        Make.Collapse(reserved, !showsPower || device.Port.Feed != Supply.External);
         reserved.Value = PowerReadings.Watts(device.Port.ReservedMw);
 
         var cable = device.Port.Cable;
         Make.Collapse(cableCard, showsPower || cable is null);
-        cableType.Value = cable is { Active: true } ? "Active" : "Passive";
+        var cableKind = cable is { Active: true } ? "Active" : "Passive";
+        cableType.Value = cable is { Supported: false } ? $"{cableKind} (unsupported)" : cableKind;
         Make.Collapse(cableCurrent, cable?.Milliamps is null);
         cableCurrent.Value = cable?.Milliamps is int and > 0 and var current ? PowerReadings.Amps(current) : "None";
         Make.Collapse(cableUsb, cable?.Usb is null);

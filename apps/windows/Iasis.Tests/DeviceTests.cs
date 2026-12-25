@@ -217,6 +217,46 @@ public class DeviceTests
     }
 
     [Fact]
+    public void PowerUsesThePortsFeedAndShowsWhatExplicitlyEnablingItWillDo()
+    {
+        var device = Fixtures.State.Devices()[0];
+        var port = device.Port;
+        Assert.Empty(device.PowerRating);
+        Assert.Equal("27 W", Fixtures.State.Devices()[1].PowerRating);
+        port.Feed = Supply.Host;
+        Assert.Equal("Host", device.PowerRating);
+        Assert.Equal("Host · 5 V shared", device.Feed);
+
+        port.Feed = Supply.Off;
+        port.Enabled = false;
+        port.PowerPolicy = new(PolicyMode.Supply, Millivolts: 20000, Milliamps: 1000);
+        Assert.Equal("Off", device.PowerRating);
+        Assert.Equal("Off · 20 V / 1 A saved", device.Feed);
+        Assert.Equal("Turn Power On (20 V)", new[] { device }.PowerOnTitle());
+        var pinned = Assert.Single(new[] { device }.PowerRequests(true));
+        var other = Fixtures.State.Devices()[1];
+        other.Port.Enabled = false;
+        other.Port.PowerPolicy = new(PolicyMode.Automatic);
+        Assert.Equal("Turn Power On", new[] { other }.PowerOnTitle());
+        Assert.Equal("Turn Power On (USB, 20 V)", new[] { device, other }.PowerOnTitle());
+        other.Port.PowerPolicy = new(PolicyMode.Supply, Millivolts: 9000, Milliamps: 500);
+        Assert.Equal("Turn Power On (9 V, 20 V)", new[] { device, other }.PowerOnTitle());
+
+        port.Enabled = true;
+        port.Feed = Supply.External;
+        port.Power = new(PowerAgreement.Supply, 20000, 1000);
+        port.Status = new PortStatus.Supplying(SupplyVoltage.Below);
+        Assert.Equal("PD IN", device.PowerRating);
+        Assert.Equal("PD IN", device.Feed);
+        Assert.Equal("Below setpoint", device.Output);
+
+        port.Fault = "Protection tripped";
+        Assert.Equal("Retry Power (20 V)", new[] { device }.PowerOnTitle());
+        port.PowerPolicy = other.Port.PowerPolicy;
+        Assert.Equal(new SupplyProfile(20000, 1000), pinned.Supply);
+    }
+
+    [Fact]
     public void AdvanceSetupLeavesOutDevicesWithNothingLeftToSetUp()
     {
         var state = Fixtures.State;

@@ -93,6 +93,9 @@ pub enum Request {
         hub: String,
         port: Port,
         on: bool,
+        /// To turn on a saved supply, echo the displayed setpoint.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        supply: Option<Setpoint>,
     },
     /// Cycle power on the selected attachments, retaining their funded shares.
     PowerCycle {
@@ -747,6 +750,8 @@ pub struct PortView {
     /// The host sees Apple Debug USB on this port. It can sit beside a direct link, so it
     /// doesn't say how `link` is carried.
     pub debug_usb: bool,
+    /// This port's power path. It may stay on the host after PD IN is connected.
+    pub feed: Supply,
     pub power: Option<PortPower>,
     /// The physical port is available for power commands, even if empty.
     pub switchable: bool,
@@ -795,10 +800,9 @@ pub enum PortStatus {
     Finished {
         kind: JobKind,
     },
-    /// Driven at the policy's setpoint. `limiting` means the load has pulled the voltage below
-    /// it.
+    /// VBUS relative to the live setpoint. There is no current sensor.
     Supplying {
-        limiting: bool,
+        voltage: SupplyVoltage,
     },
     /// Nothing is attached.
     Empty,
@@ -818,6 +822,15 @@ pub enum PortStatus {
     Recovery,
     /// A device or charger is attached and nothing is pending.
     Idle,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SupplyVoltage {
+    AtSetpoint,
+    Below,
+    Above,
+    Unavailable,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1451,6 +1464,8 @@ pub struct UsbIdentity {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cable {
     pub active: bool,
+    /// False when the plug needs continuous VCONN or its termination is reserved.
+    pub supported: bool,
     /// 0 for an active cable that doesn't carry power.
     pub milliamps: Option<u16>,
     /// Such as `USB 3 Gen 2`.

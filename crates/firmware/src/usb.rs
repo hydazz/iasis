@@ -15,6 +15,7 @@ pub struct Management<'a> {
     pub update: &'a Cell<bool>,
     pub configured: bool,
     pub suspended: bool,
+    pub refused: Option<(protocol::PolicyChange, protocol::CommandError)>,
     pub settings: &'a RefCell<crate::SettingsStore>,
     pub ports: &'a crate::ports::Ports,
     pub session: &'a Session,
@@ -115,6 +116,7 @@ impl Handler for Management<'_> {
                     .filter(|selection| Some(selection.session) == session);
                 protocol::encode(&status, buffer)
             }
+            protocol::POWER_POLICY => protocol::encode(&self.refused.take(), buffer),
             protocol::GET_TIMELINE => self.ports.timeline(buffer),
             _ => return Some(InResponse::Rejected),
         };
@@ -127,6 +129,9 @@ impl Handler for Management<'_> {
     fn control_out(&mut self, request: Request, data: &[u8]) -> Option<OutResponse> {
         if !matches(&request) {
             return None;
+        }
+        if request.request == protocol::POWER_POLICY {
+            self.refused = None;
         }
         if self.update.get() {
             return Some(OutResponse::Rejected);
@@ -168,13 +173,18 @@ impl Handler for Management<'_> {
                     OutResponse::Rejected
                 })
             }
-            protocol::SET_POWER_POLICY => Some(
-                if protocol::decode(data).is_ok_and(|change| self.ports.set_power_policy(change)) {
-                    OutResponse::Accepted
-                } else {
-                    OutResponse::Rejected
-                },
-            ),
+            protocol::POWER_POLICY => {
+                let Ok(change) = protocol::decode(data) else {
+                    return Some(OutResponse::Rejected);
+                };
+                Some(match self.ports.set_power_policy(change) {
+                    Ok(()) => OutResponse::Accepted,
+                    Err(error) => {
+                        self.refused = Some((change, error));
+                        OutResponse::Rejected
+                    }
+                })
+            }
             protocol::SETTINGS => match protocol::decode::<protocol::Setting>(data) {
                 Ok(change) if self.settings.borrow_mut().save(change) => {
                     Some(OutResponse::Accepted)

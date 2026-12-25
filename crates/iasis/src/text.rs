@@ -299,6 +299,14 @@ pub fn port(
         }
         _ => {}
     }
+    details.add(
+        "Source",
+        match port.feed {
+            iasis_api::Supply::External => "PD IN",
+            iasis_api::Supply::Host => "Host (5 V shared)",
+            iasis_api::Supply::Off => "Off",
+        },
+    );
     if let Some(power) = port.power {
         details.add("Power", words::power(power));
         details.add("Agreement", words::agreement(power.agreement));
@@ -394,14 +402,6 @@ fn port_evidence(
         }),
     );
     details.add("Attachment", state.generation.to_string());
-    details.add(
-        "Source",
-        match state.supply {
-            protocol::Supply::External => "External",
-            protocol::Supply::HostPresence => "Host",
-            protocol::Supply::Off => "Off",
-        },
-    );
     details.add(
         "Contract",
         contract(state.contract_mv, state.contract_ma).unwrap_or_else(|| "None".into()),

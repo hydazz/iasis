@@ -2,6 +2,27 @@ import Foundation
 import Testing
 
 struct DeviceTests {
+    @Test func liveVoltageClearsAStaleValueAndResubscribes() async throws {
+        let failed = AsyncThrowingStream.makeStream(of: Timeline.self)
+        failed.continuation.yield(.init(averageMv: 5043, samples: []))
+        failed.continuation.finish(throwing: AgentError.unavailable)
+        let live = AsyncThrowingStream.makeStream(of: Timeline.self)
+        live.continuation.yield(.init(averageMv: 9014, samples: []))
+        var attempts = 0
+        var readings: [Int?] = []
+        let reader = Task {
+            await VoltageRow.watch {
+                attempts += 1
+                return attempts == 1 ? failed.stream : live.stream
+            } update: { readings.append($0) }
+        }
+        try await waitUntil { readings.last == 9014 }
+        reader.cancel()
+        await reader.value
+        #expect(attempts == 2)
+        #expect(readings == [5043, nil, 9014])
+    }
+
     @Test func aRecordingExportsMoreThanThePlotShows() {
         var recording = Recording()
         recording.append(.init(averageMv: 5001, samples: [.init(ms: 1_800_000_000_500, mv: 5001, event: nil)]))
@@ -28,6 +49,8 @@ struct DeviceTests {
         #expect(pd.reading == "20 V 2.25 A (45 W)")
         pd.milliamps = 0
         #expect(pd.reading == "20 V 0 A (0 W)")
+        let supply = AgentState.PortPower(agreement: .supply, millivolts: 12000, milliamps: 500)
+        #expect(supply.reading == "12 V / 500 mA limit")
     }
 
     @Test func aSupplyNamesItsPort() throws {
@@ -36,6 +59,57 @@ struct DeviceTests {
         state.hubs[0].ports[0].powerPolicy = .init(mode: .supply, millivolts: 12000, milliamps: 1500)
         #expect(state.devices[0].name == "Power Supply")
         #expect(state.devices[0].port.powerPolicy.title == "12 V 1.5 A")
+        state.hubs[0].ports[0].enabled = false
+        let device = state.devices[0]
+        let supply = AgentState.SupplyProfile(millivolts: 12000, milliamps: 1500)
+        #expect([device].powerRequests(on: true) == [.power(hub: device.serial, port: 1, on: true, supply: supply)])
+    }
+
+    @Test func thePortCanStayOnHostPowerWhenTheHubUsesPDIn() throws {
+        var state = try Fixtures.state
+        #expect(state.hubs[0].supply.title == "PD IN")
+        state.hubs[0].ports[0].feed = .host
+        #expect(state.devices[0].powerSource == "Host · 5 V shared")
+        #expect(state.devices[1].powerSource == "PD IN")
+    }
+
+    @Test func aSupplyDescribesVoltageWithoutInferringCurrent() throws {
+        var state = try Fixtures.state
+        let readings: [(AgentState.SupplyVoltage, String)] = [
+            (.atSetpoint, "At setpoint"), (.below, "Below setpoint"), (.above, "Above setpoint"), (.unavailable, "Unavailable"),
+        ]
+        for (voltage, label) in readings {
+            state.hubs[0].ports[0].status = .supplying(voltage: voltage)
+            #expect(state.devices[0].output == label)
+        }
+    }
+
+    @Test func aSupplyEditDistinguishesSavingFromEnabling() throws {
+        var state = try Fixtures.state
+        let saved = PowerPolicy(mode: .supply, millivolts: 20000, milliamps: 1000)
+        state.hubs[0].ports[0].enabled = false
+        state.hubs[0].ports[0].powerPolicy = saved
+        let off = state.devices[0]
+        #expect(off.powerSource == "Off · 20 V / 1 A saved")
+        #expect([off].powerOnTitle == "Turn Power On (20 V)")
+        var edit = PowerPolicyEdit(saved)
+        edit.volts = scaled(9010, by: 1000)
+        #expect(edit.policy == nil)
+        edit.volts = "9"
+        let policy = try #require(edit.policy)
+        #expect(policy == .init(mode: .supply, millivolts: 9000, milliamps: 1000))
+        #expect([off].supplyAction(policy) == "Save 9 V for Port 1")
+        #expect([state.devices[1]].supplyAction(policy) == "Apply 9 V to Port 2")
+        #expect([off, state.devices[1]].supplyAction(policy) == "Apply 9 V to 2 Ports")
+        state.hubs[0].ports[4].powerPolicy = saved
+        #expect([state.devices[4]].powerOnTitle == "Retry Power (20 V)")
+        state.hubs[0].ports[1].powerPolicy = policy
+        #expect([off, state.devices[1]].powerOnTitle == "Turn Power On (20 V)")
+        state.hubs[0].ports[1].enabled = false
+        #expect([off, state.devices[1]].powerOnTitle == "Turn Power On (9 V, 20 V)")
+        state.hubs[0].ports[1].powerPolicy = .init(mode: .automatic)
+        #expect([off, state.devices[1]].powerOnTitle == "Turn Power On (USB, 20 V)")
+        #expect([state.devices[1]].powerOnTitle == "Turn Power On")
     }
 
     /// The port's status names the operation whose result the row shows.

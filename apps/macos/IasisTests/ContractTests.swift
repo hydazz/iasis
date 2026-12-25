@@ -37,7 +37,7 @@ struct ContractTests {
             .dfu(hubs: selection),
             .reboot(hubs: selection),
             .advanceSetup(hubs: selection),
-            .power(hub: hub, port: 2, on: true),
+            .power(hub: hub, port: 2, on: true, supply: .init(millivolts: 9000, milliamps: 1500)),
             .setPowerPolicy(hub: hub, ports: [2, 3], policy: .init(mode: .limit, watts: 10)),
             .setPowerPolicy(hub: hub, ports: [2], policy: .init(mode: .supply, millivolts: 12000, milliamps: 1500)),
             .setPortLabel(hub: hub, port: 2, label: "Meters"),

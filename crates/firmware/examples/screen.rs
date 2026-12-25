@@ -13,7 +13,7 @@ use embedded_graphics::{
     prelude::*,
 };
 use iasis_firmware::{button::Button, display};
-use iasis_pd::power::power_budget_mw;
+use iasis_pd::{Contract, power::power_budget_mw};
 use iasis_protocol::{DebugActions, HostSession, Link, Port, PortState, Status, Supply};
 
 const WIDTH: u32 = 128;
@@ -79,6 +79,7 @@ fn status() -> Status {
         port.debug_actions = DebugActions::Listed(READY);
         port.contract_mv = millivolts;
         port.contract_ma = milliamps;
+        port.reserved_mw = Contract::usb(millivolts, milliamps).cost_mw();
         port.vbus_mv = Some(millivolts + OVER[i]);
         port.link = Some(LINKS[i]);
     }
@@ -253,13 +254,13 @@ fn diagram(frame: &Frame) -> String {
     callouts.vertical(name, 1.0, "middle", "Hub Name", true);
     callouts.vertical(104.5, 2.0, "end", "Internet Sharing", true);
     callouts.vertical(115.5, 1.0, "middle", "Host", true);
-    callouts.vertical(124.5, 2.0, "start", "External Power", true);
+    callouts.vertical(124.5, 2.0, "start", "PD IN", true);
     callouts.left((0.0, 18.5), "Selected Ports");
     callouts.left((1.0, 45.5), "Port Voltage");
     let supply = middle(frame, 0..64, 54..61, true);
-    callouts.vertical(supply, 1.0, "end", "Supply Voltage", false);
+    callouts.vertical(supply, 1.0, "end", "Bus Voltage", false);
     let watts = middle(frame, 64..128, 54..61, true);
-    let text = "Allocated/Available Watts";
+    let text = "Reserved/Budget (W)";
     callouts.vertical(watts, 1.0, "start", text, false);
 
     // Keep the callout clear of port 5's link bars.

@@ -1445,7 +1445,7 @@ impl Link {
     ) -> Result<CommandResult> {
         let hub = self.hub();
         // Enabling an empty port is independent of its preceding attachment.
-        let attachment = action != PortAction::Enable;
+        let attachment = !matches!(action, PortAction::Enable(_));
         let _turn = self.shared.commands[port.index()]
             .try_lock()
             .map_err(|_| Error::Command(CommandError::Busy))?;

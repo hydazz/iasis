@@ -47,7 +47,7 @@ public sealed partial class PortRow(Device device) : INotifyPropertyChanged
 
     public Visibility PowerOffVisibility => Visible(!Device.Port.Enabled);
 
-    public string PowerHelp => !Device.Port.Enabled ? "Port Off" : Device.Port.Power is { } power ? $"Powered, {power.Reading()}" : "";
+    public string PowerHelp => Device.Port.Power is { } power ? $"{Device.Feed} · {power.Reading()}" : Device.Feed;
 
     /// The Power view replaces the connection marks with the policy and allocation.
     public Visibility AllocationVisibility { get; private set; } = Visibility.Collapsed;
@@ -55,9 +55,6 @@ public sealed partial class PortRow(Device device) : INotifyPropertyChanged
     public Visibility MarksVisibility => Visible(AllocationVisibility == Visibility.Collapsed);
 
     public string Policy => Device.Port.PowerPolicy is { Mode: not PolicyMode.Automatic } policy ? policy.Title() : "";
-
-    public string Rating => !Device.Port.Enabled ? "Off"
-        : Device.Port.Power is { } power ? PowerReadings.Watts((long)power.Millivolts * power.Milliamps / 1000) : "";
 
     public Mark Mark => Device.Mark;
 

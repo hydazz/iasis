@@ -269,7 +269,11 @@ impl Recording {
         if let Some(s) = events.min_by_key(|s| s.ms.abs_diff(time)) {
             let seconds = (s.ms as f64 - now as f64) / 1000.;
             let event = s.event.as_deref().unwrap_or_default();
-            text(14., height - 9., &format!("{seconds:.2} s   {event}"));
+            text(
+                14.,
+                height - 9.,
+                &format!("{seconds:.2} s   Observed · {event}"),
+            );
         }
 
         cr.set_source_rgb(0.18, 0.5, 0.89);
@@ -307,6 +311,12 @@ pub struct Voltage {
     /// The hub, its session and the port to follow.
     source: RefCell<Option<(String, Option<u32>, iasis_api::Port)>>,
     reader: RefCell<Option<glib::JoinHandle<()>>>,
+}
+
+impl Drop for Voltage {
+    fn drop(&mut self) {
+        self.stop();
+    }
 }
 
 impl Voltage {
@@ -351,9 +361,12 @@ impl Voltage {
         let row = self.row.clone();
         self.reader
             .replace(Some(glib::spawn_future_local(async move {
-                let show = |batch: Timeline| row.set_subtitle(&volts(batch.average_mv));
-                agent::timeline(&hub, port, show).await;
-                row.set_subtitle(&volts(None));
+                loop {
+                    let show = |batch: Timeline| row.set_subtitle(&volts(batch.average_mv));
+                    agent::timeline(&hub, port, show).await;
+                    row.set_subtitle(&volts(None));
+                    glib::timeout_future_seconds(1).await;
+                }
             })));
     }
 

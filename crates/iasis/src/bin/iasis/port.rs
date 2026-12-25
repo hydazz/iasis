@@ -49,9 +49,24 @@ pub fn run(client: &mut Client, command: PortCommand) -> Result<bool> {
         }
         PortCommand::Power { state, act } => {
             let on = state == PowerSwitch::On;
-            switch(client, &act, |hub, port| {
-                let done = if on { "on" } else { "off" };
-                (Request::Power { hub, port, on }, done.into())
+            switch(client, &act, |hub, port, policy| {
+                let supply = policy.setpoint().filter(|_| on);
+                let done = if supply.is_some() {
+                    format!("enabled {}", words::policy(policy))
+                } else if on {
+                    "enabled".into()
+                } else {
+                    "off".into()
+                };
+                (
+                    Request::Power {
+                        hub,
+                        port,
+                        on,
+                        supply,
+                    },
+                    done,
+                )
             })
         }
         PortCommand::Policy {
@@ -77,9 +92,13 @@ pub fn run(client: &mut Client, command: PortCommand) -> Result<bool> {
                 ports: act.ports.clone(),
                 policy,
             })?;
-            done(&hub.title, &act.ports, &words::policy(policy))
+            done(
+                &hub.title,
+                &act.ports,
+                &format!("configured {}", words::policy(policy)),
+            )
         }
-        PortCommand::DebugUsb { state, act } => switch(client, &act, |hub, port| {
+        PortCommand::DebugUsb { state, act } => switch(client, &act, |hub, port, _| {
             let request = Request::DebugUsb {
                 hub,
                 port,
@@ -103,12 +122,17 @@ fn done(hub: &str, ports: &[Port], result: &str) -> Result<()> {
 fn switch(
     client: &mut Client,
     act: &cli::Act,
-    request: impl Fn(String, Port) -> (Request, String),
+    request: impl Fn(String, Port, PowerPolicy) -> (Request, String),
 ) -> Result<()> {
     let state = client.state()?;
     let hub = target::hub(&state, act.hub.hub.as_deref())?;
     for &port in &act.ports {
-        let (request, done) = request(hub.serial.clone(), port);
+        let policy = hub
+            .ports
+            .get(port.index())
+            .ok_or_else(|| anyhow::anyhow!("Port {} isn't available", port.number()))?
+            .power_policy;
+        let (request, done) = request(hub.serial.clone(), port, policy);
         client.request(&request)?;
         self::done(&hub.title, &[port], &done)?;
     }

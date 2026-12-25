@@ -52,7 +52,7 @@ struct HubDetails: View {
             LabeledContent("Input", value: profile.reading)
         }
         if !hub.supplyProfiles.isEmpty {
-            LabeledContent("Supply Profiles") {
+            LabeledContent("PD IN Profiles") {
                 Text(hub.supplyProfiles.map(\.reading).joined(separator: "\n"))
                     .multilineTextAlignment(.trailing)
             }
@@ -60,7 +60,7 @@ struct HubDetails: View {
         if let pool = hub.pool {
             LabeledContent("Reserved", value: "\(watts(pool.reservedMw)) of \(watts(pool.budgetMw))")
         }
-        if hub.supply == .host {
+        if hub.supply == .host || hub.ports.contains(where: { $0.feed == .host }) {
             if let allowance = hub.hostAllowanceMa {
                 LabeledContent("Host Current", value: amps(allowance))
             }

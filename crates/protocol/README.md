@@ -6,18 +6,18 @@ Host tools read hub status and control the target ports through the RP2354's USB
 
 The management device uses the development IDs `1209:0001`. Its USB serial number is the RP2354 chip ID. Send vendor control transfers on endpoint 0 with recipient `Interface`, `wIndex = 0` and `wValue = VERSION`. Requests with a payload use a single postcard message of up to 2048 bytes, except for the log format below.
 
-| Request                                         | Direction | Payload        |
-| ----------------------------------------------- | --------- | -------------- |
-| 1, get info                                     | IN        | `Info`         |
-| 2, get status                                   | IN        | `Status`       |
-| 3, enter bootloader                             | OUT       | Empty          |
-| 4, command a port                               | OUT       | `PortCommand`  |
-| 6, report targets                               | OUT       | `HostReport`   |
-| 7, report identified devices or end the session | OUT       | `HostControl`  |
-| 8, change a setting                             | OUT       | `Setting`      |
-| 9, [read the log](#read-the-log)                | IN        | Log entries    |
-| 10, set port power policy                       | OUT       | `PolicyChange` |
-| 11, [read the timeline](#read-the-timeline)     | IN        | `Timeline`     |
+| Request                                         | Direction | Payload       |
+| ----------------------------------------------- | --------- | ------------- |
+| 1, get info                                     | IN        | `Info`        |
+| 2, get status                                   | IN        | `Status`      |
+| 3, enter bootloader                             | OUT       | Empty         |
+| 4, command a port                               | OUT       | `PortCommand` |
+| 6, report targets                               | OUT       | `HostReport`  |
+| 7, report identified devices or end the session | OUT       | `HostControl` |
+| 8, change a setting                             | OUT       | `Setting`     |
+| 9, [read the log](#read-the-log)                | IN        | Log entries   |
+| 10, [port power policy](#send-a-command)        | OUT / IN  | See below     |
+| 11, [read the timeline](#read-the-timeline)     | IN        | `Timeline`    |
 
 Read `Info` first. It gives the firmware version, its 20-byte GNU build ID, the hub name, the protocol version and the hardware ID. The hardware ID is an opaque `u16`. A host can update a hub even when it does not recognise the ID. Requests 1 and 3 accept any protocol version. Request 9 uses `wValue` for the log position. Append new `Info` fields at the end. Use `Info::decode` to read the known prefix. All other messages require an exact version match and consume the entire payload. A wire schema change updates `VERSION` automatically. Bump `REVISION` for a change of meaning, such as a change of units.
 
@@ -67,15 +67,19 @@ Each entry is a newline-terminated ASCII line containing uptime in microseconds,
 
 Use the port's next command ID, incrementing `command_id` and wrapping from `0xffffffff` to 1. USB accepts one command per port at a time. Read `Status` until the ID matches and `command_result` leaves `Pending`. The port retains that result and its `command_generation` until it accepts another command. Other ports can accept commands during the exchange.
 
-`PolicyChange` sets the same policy on every port in a nonempty 5-bit mask. Policies belong to the connector, so they need no attachment generation. They clear on hub restart.
+Send `PolicyChange` with request 10 OUT. It sets one policy for all ports in a nonempty 5-bit mask. Policies belong to the connector, so they need no attachment generation. They clear on hub restart.
 
-`Supply` drives the connector at a fixed voltage and current limit without CC or PD. It needs a port the host could switch off, and stalls otherwise. The port reports `WaitingPower` until its share covers the whole setpoint, then `Supplying` with the output in `contract_mv` and `contract_ma`. `vbus_ok` is false while the load holds the voltage down at the current limit. A new setpoint applies without cutting power, once the port's share covers it. After a fault, enable the port or set the policy again.
+A rejected policy stalls the transfer. Read request 10 IN for `Option<(PolicyChange, CommandError)>`. The read consumes the reason and the next write clears it. Serialize the exchange and use the reason only when the returned change matches.
 
-Enable and Disable act on the connector. PowerCycle requires the same live attachment. DFU, Reboot and Debug USB require the same attachment generation and a settled PD contract. The target must list the action on that connector. DFU also requires the DFU USB action (`0x0606`) so the host can reach the target after it restarts. A pending action list gives `NotReady`. A missing action gives `Unsupported`.
+`Supply` drives a fixed voltage with a current limit, without CC or PD. Every selected port must be switchable. A disabled port saves the setting. The enabled ports must fit the available input profile and budget together, including their previous commitments during a transition. Refusal leaves all settings unchanged. Read `Supplying`, `contract_mv` and `contract_ma` for the active setting. `vbus_ok` reports whether measured voltage is within 5%. Loss of sufficient input disables the output and retains the policy.
+
+Enable and Disable act on the connector. Send `Enable(Some(setpoint))` for a manual supply or `Enable(None)` for USB. A mismatch returns `StalePolicy`. Read the policy again before retrying.
+
+PowerCycle requires the same live attachment. DFU, Reboot and Debug USB require the same attachment generation and a settled PD contract. The target must list the action on that connector. DFU also requires the DFU USB action (`0x0606`) so the host can reach the target after it restarts. A pending action list gives `NotReady`. A missing action gives `Unsupported`.
 
 | Result                     | What the Host Knows                                                                               |
 | -------------------------- | ------------------------------------------------------------------------------------------------- |
-| Enable complete            | The port allows attachment. Wait for a contract before sending an Apple command.                  |
+| Enable complete            | The port is enabled. Check its output or wait for a contract before sending an Apple command.     |
 | Disable complete           | Source requests are off. A port that was already faulted may still have voltage on its connector. |
 | DFU or reboot acknowledged | The target acknowledged the PD message. Check USB enumeration for its resulting mode.             |
 | DFU or reboot unconfirmed  | The target may have acted despite the missing GoodCRC.                                            |

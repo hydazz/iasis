@@ -50,27 +50,8 @@ struct DeviceActionButtons: View {
                 .disabled(actions.advanceSetup.isEmpty)
             }
         }
-        let turnOn = devices.powerRequests(on: true)
-        let turnOff = devices.powerRequests(on: false)
-        if !turnOn.isEmpty || !turnOff.isEmpty {
-            Section {
-                if !turnOn.isEmpty {
-                    let title = devices.retriesPower ? "Retry Power" : (turnOn.count == 1 ? "Turn Port On" : "Turn Ports On")
-                    Button(title, systemImage: "bolt.fill") {
-                        browser?.model.perform(turnOn)
-                    }
-                }
-                if let powerCycle = devices.powerCycle {
-                    Button("Cycle Power", systemImage: "arrow.trianglehead.clockwise") {
-                        browser?.model.perform([powerCycle])
-                    }
-                }
-                if !turnOff.isEmpty {
-                    Button(turnOff.count == 1 ? "Turn Port Off" : "Turn Ports Off", systemImage: "bolt.slash") {
-                        browser?.model.perform(turnOff)
-                    }
-                }
-            }
+        if let browser {
+            PowerButtons(devices: devices, model: browser.model)
         }
         Section {
             if fullMenu || devices.count == 1 {
@@ -85,6 +66,39 @@ struct DeviceActionButtons: View {
                 Button("Show in Activity", systemImage: DeviceSymbol.activity) {
                     browser?.openJob(job)
                     openWindow(id: ActivityView.windowID)
+                }
+            }
+        }
+    }
+}
+
+struct PowerButtons: View {
+    let devices: [Device]
+    let model: AgentModel
+
+    var body: some View {
+        let turnOn = devices.powerRequests(on: true)
+        let turnOff = devices.powerRequests(on: false)
+        if !turnOn.isEmpty || !turnOff.isEmpty {
+            Section {
+                if !turnOn.isEmpty {
+                    Button {
+                        model.perform(turnOn)
+                    } label: {
+                        Label(devices.powerOnTitle, systemImage: "bolt.fill")
+                            .lineLimit(nil)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                if let powerCycle = devices.powerCycle {
+                    Button("Cycle Power", systemImage: "arrow.trianglehead.clockwise") {
+                        model.perform([powerCycle])
+                    }
+                }
+                if !turnOff.isEmpty {
+                    Button("Turn Power Off", systemImage: "bolt.slash") {
+                        model.perform(turnOff)
+                    }
                 }
             }
         }

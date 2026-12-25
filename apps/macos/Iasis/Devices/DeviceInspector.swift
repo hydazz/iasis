@@ -19,6 +19,7 @@ struct DeviceInspector: View {
             }
             if showsPower {
                 Section { power }
+                PowerButtons(devices: [device], model: model)
                 PowerPolicyEditor(devices: [device], model: model)
                 Section {
                     Button("Power Timeline") { openWindow(value: device.id) }
@@ -38,7 +39,8 @@ struct DeviceInspector: View {
         Section { connection }
         if let cable = device.port.cable {
             Section("Cable Details") {
-                LabeledContent("Type", value: cable.active ? "Active" : "Passive")
+                let kind = cable.active ? "Active" : "Passive"
+                LabeledContent("Type", value: cable.supported ? kind : "\(kind) (unsupported)")
                 if let current = cable.milliamps {
                     LabeledContent("Current", value: current == 0 ? "None" : amps(current))
                 }
@@ -120,12 +122,17 @@ struct DeviceInspector: View {
 
     @ViewBuilder private var power: some View {
         port
+        LabeledContent("Source", value: device.powerSource)
         VoltageRow(device: device, model: model)
-        LabeledContent("Power", value: device.port.enabled ? device.port.power?.reading ?? "None" : "Off")
+        if let power = device.port.power {
+            LabeledContent(power.agreement == .supply ? "Setpoint" : "Power", value: power.reading)
+        }
         if let output = device.output {
             LabeledContent("Output", value: output)
         }
-        LabeledContent("Reserved", value: watts(device.port.reservedMw))
+        if device.port.feed == .external || device.port.reservedMw > 0 {
+            LabeledContent("Reserved", value: watts(device.port.reservedMw))
+        }
     }
 
     @ViewBuilder private var connection: some View {
@@ -141,6 +148,8 @@ struct DeviceInspector: View {
         }
         if let power = device.port.power {
             LabeledContent("Power", value: power.reading)
+        } else if device.port.feed == .host {
+            LabeledContent("Power", value: device.powerSource)
         }
         // The agent shares only with a booted Apple device on USB, so other devices have no row.
         if let sharing = device.sharing {

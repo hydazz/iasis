@@ -42,28 +42,32 @@ After a confirmed erase, the hub stops charging the Mac as it shuts down. Leave 
 
 ## Port Power
 
-A slashed bolt means the port is off. Select it and choose **Turn On Port** in **Details**. To switch one or more ports, use **Actions** or right-click the selection. You can switch empty ports too. Select a single faulted port to **Retry Power**. A port you turn off stays off until you turn it on or restart the hub.
+A slashed bolt means the port is off. Select it and choose **Turn Power On** in **Details**. To switch one or more ports, use **Actions** or right-click the selection. You can switch empty ports too. Select a single faulted port to **Retry Power**. A port you turn off stays off until you turn it on or restart the hub.
 
 **Cycle Power** briefly removes power from one connected device and starts the connection again. This can interrupt USB or wake a Mac. Wait for active jobs to finish.
 
 Each hub shows how much of its power budget is reserved, including outstanding offers and estimated conversion losses. Choose **Power** at the top of the window to see the policy and power available on every port. **Details** adds the port's share of the reservation. Iasis doesn't measure consumption.
 
-Each port follows a policy. Select one or more ports in **Power** and change it in **Details**, or use the [CLI](../crates/iasis/README.md#port-power):
+Each port keeps its policy until the hub restarts, including while switched off. **Limit** and **Priority** apply only on PD IN. On host power, the ports share the [host allowance](../hardware/boards/iasis/README.md#power). Eject mounted drives before connecting PD IN. Switching feeds can disconnect USB devices.
+
+Select one or more ports in **Power** and change the policy in **Details**, or use the [CLI](../crates/iasis/README.md#port-power).
 
 - **Automatic** shares power according to demand.
 - **Limit** caps the power on offer.
 - **Priority** favours the port up to a target when devices compete. Spare power can take it above the target.
-- **Power Supply** outputs 4.2-20 V with a current limit of 0.05-4 A. Enter both, then choose **Apply**.
+- **Power Supply** outputs 4.2-20 V with a current limit of 0.05-4 A.
 
-A supply outputs its voltage whatever is connected, without USB-C or USB PD, and the port light turns cyan. The wrong voltage can damage equipment. You can change the voltage or current limit while it runs. It stops when you turn the port off or choose another policy.
+**Power Supply** drives the connector without CC or PD negotiation. The wrong voltage can damage equipment. Check the ports and voltage shown on the button. Applying the setting starts or changes the output on enabled ports. Off ports only save the setting. The light turns cyan while the supply runs.
 
-Supplies need external power, and 15 or 20 V of it for anything above 9 V. A supply waits until the hub can fund its full voltage and current. A change waits too, with the old output still on. **Details** shows **Waiting for Power** meanwhile, and **Limiting Current** while the load is at the limit. If a load pulls the voltage below 3.5 V, the port faults and stays off until you choose **Retry Power** or apply the policy again.
+For outputs up to 9 V, use a 9, 12, 15 or 20 V PD IN profile. Higher outputs require 15 or 20 V in. The hub must have enough free power for the requested voltage and current. If it refuses a live change, the previous setting remains in effect. Reduce another port's limit and wait for its reservation to fall, or use a larger supply.
 
-The hub funds starts and active restores first.
+If input power falls too far, the affected supply turns off and keeps its setting. Turn it back on when power returns. A sustained drop below 3.5 V after startup trips the port. Check the load before retrying.
+
+**Details** compares measured voltage with the setpoint. A low reading can indicate current limiting. The hub doesn't measure current.
 
 ### Power Timeline
 
-Select a port in **Power** and choose **Power Timeline** to record its voltage 100 times a second, with every power agreement, connection and setting change marked. Point at the trace for individual readings. The live reading averages 250 ms, as does **Voltage** in **Details**.
+Select a port in **Power** and choose **Power Timeline** to record its voltage at about 100 samples per second. Markers show observed power, connection and setting changes. A brief change between observations can be missed. Point at the trace for individual readings. The live reading averages 250 ms, as does **Voltage** in **Details**.
 
 **Stop** keeps the recording, and **Start** clears it for a new one. **Export CSV…** saves everything since **Start**, up to about an hour. Closing the window discards the recording.
 

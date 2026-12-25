@@ -10,7 +10,7 @@ use chrono::{DateTime, Utc};
 use gtk::{gio, glib};
 use iasis_api::{
     EraseVerdict, JobKind, OperationState, OperationStep, OperationSummary, PortStatus,
-    PowerPolicy, Prerequisite, StepKind, StepState, UsbIdentity,
+    Prerequisite, StepKind, StepState, Supply, UsbIdentity,
 };
 
 use crate::{
@@ -291,14 +291,16 @@ pub struct Inspector {
     cable_kind: adw::ActionRow,
     cable_current: adw::ActionRow,
     cable_usb: adw::ActionRow,
-    policy: Rc<PolicyEditor>,
+    pub policy: Rc<PolicyEditor>,
+    controls: adw::PreferencesGroup,
+    power_actions: [adw::ButtonRow; 3],
     pub timeline: gtk::Button,
     connected: adw::PreferencesGroup,
     connected_rows: RefCell<Vec<(UsbIdentity, adw::ActionRow)>>,
 }
 
 impl Inspector {
-    pub fn new(set_policy: impl Fn(PowerPolicy) + 'static) -> Self {
+    pub fn new() -> Self {
         let empty = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(4)
@@ -413,12 +415,19 @@ impl Inspector {
         for row in [&cable_kind, &cable_current, &cable_usb] {
             cable.add(row);
         }
-        let policy = PolicyEditor::new(set_policy);
+        let policy = PolicyEditor::new();
+        let controls = adw::PreferencesGroup::new();
+        let power_actions = ["win.power-on", "win.power-off", "win.power-cycle"].map(|name| {
+            let action = adw::ButtonRow::builder().action_name(name).build();
+            controls.add(&action);
+            action
+        });
         let timeline = gtk::Button::with_label("Power Timeline");
         page.append(&status);
         page.append(&identity);
         page.append(&connection);
         page.append(&cable);
+        page.append(&controls);
         page.append(&policy.widget);
         page.append(&timeline);
         page.append(&connected);
@@ -467,14 +476,25 @@ impl Inspector {
             cable_current,
             cable_usb,
             policy,
+            controls,
+            power_actions,
             timeline,
             connected,
             connected_rows: RefCell::default(),
         }
     }
 
-    pub fn show(&self, selected: &[Device], power: bool) {
+    pub fn show(&self, selected: &[Device], power: bool, labels: [Option<&str>; 3]) {
         self.policy.widget.set_visible(power);
+        self.policy.show(if power { selected } else { &[] });
+        self.controls
+            .set_visible(power && labels.iter().any(Option::is_some));
+        for (button, label) in self.power_actions.iter().zip(labels) {
+            button.set_visible(power && label.is_some());
+            if let Some(label) = label {
+                button.set_title(label);
+            }
+        }
         let single = match selected {
             [device] if power => Some(device),
             _ => None,
@@ -482,7 +502,6 @@ impl Inspector {
         self.voltage.show(single);
         self.timeline.set_visible(single.is_some());
         if power && !selected.is_empty() {
-            self.policy.show(selected);
             return self.show_power(selected);
         }
         self.connection.set_visible(true);
@@ -495,9 +514,7 @@ impl Inspector {
         self.summary.set_visible(!off);
         match selected {
             [] => self.summary.set_label("No Selection"),
-            [device] if off => self
-                .turn_on
-                .set_label(&format!("Turn On Port {}", device.port.number.number())),
+            [_] if off => self.turn_on.set_label(labels[0].unwrap_or("Port Off")),
             [device] if device.port.status == PortStatus::Empty => {
                 self.summary.set_label("No Device Connected");
             }
@@ -539,11 +556,14 @@ impl Inspector {
             row.set_visible(false);
         }
         self.sharing.set_visible(false);
-        let power = port.power.as_ref().map(model::power_reading);
-        let power = power.as_deref().unwrap_or("None");
-        show_value(&self.power, Some(if port.enabled { power } else { "Off" }));
+        show_value(&self.power, Some(&device.power()));
         show_value(&self.output, device.output());
-        show_value(&self.reserved, Some(&model::watts(port.reserved_mw)));
+        show_value(
+            &self.reserved,
+            (port.feed == Supply::External || port.reserved_mw > 0)
+                .then(|| model::watts(port.reserved_mw))
+                .as_deref(),
+        );
     }
 
     fn show_header(&self, device: &Device) {
@@ -600,10 +620,7 @@ impl Inspector {
         });
         show_value(&self.partner, partner.as_deref());
         show_value(&self.orientation, port.orientation.as_deref());
-        self.power.set_visible(port.power.is_some());
-        if let Some(power) = &port.power {
-            self.power.set_subtitle(&model::power_reading(power));
-        }
+        show_value(&self.power, Some(&device.power()));
         self.sharing.set_visible(device.sharing.is_some());
         let problem = device
             .sharing
@@ -619,7 +636,12 @@ impl Inspector {
         self.cable.set_visible(port.cable.is_some());
         if let Some(cable) = &port.cable {
             let kind = if cable.active { "Active" } else { "Passive" };
-            show_value(&self.cable_kind, Some(kind));
+            let label = if cable.supported {
+                kind.to_owned()
+            } else {
+                format!("{kind} (unsupported)")
+            };
+            show_value(&self.cable_kind, Some(&label));
             let current = cable.milliamps.map(|current| match current {
                 0 => "None".into(),
                 current => model::amps(current.into()),

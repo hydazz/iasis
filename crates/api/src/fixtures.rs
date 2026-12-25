@@ -51,6 +51,7 @@ fn port(number: u8) -> PortView {
         label: Some("Meters".into()),
         generation: 7,
         enabled: true,
+        feed: Supply::External,
         switchable: true,
         power_cycle: true,
         power_policy: PowerPolicy::Automatic,
@@ -165,6 +166,7 @@ fn state() -> State {
             orientation: Some("CC2".into()),
             cable: Some(Cable {
                 active: false,
+                supported: true,
                 milliamps: Some(5000),
                 usb: Some("USB 3 Gen 2".into()),
             }),
@@ -293,7 +295,13 @@ fn state() -> State {
             "Apple Watch Series 11",
         ),
         (PortStatus::Idle, Some(K::AppleVision), "Apple Vision Pro"),
-        (PortStatus::Supplying { limiting: true }, None, ""),
+        (
+            PortStatus::Supplying {
+                voltage: SupplyVoltage::Below,
+            },
+            None,
+            "",
+        ),
         (
             PortStatus::Idle,
             Some(K::HomePod),
@@ -330,6 +338,11 @@ fn state() -> State {
         );
         PortView {
             status,
+            feed: if empty || status == PortStatus::WaitingForPower {
+                Supply::Off
+            } else {
+                Supply::Host
+            },
             switchable,
             power_cycle: switchable && !empty && status != PortStatus::WaitingForPower,
             occupied: !empty,
@@ -368,13 +381,17 @@ fn state() -> State {
         }
     });
     for row in &mut bench_a {
+        if row.power.is_none() {
+            row.feed = Supply::Off;
+        }
         row.hint = row.connection_hint(Supply::External);
     }
     for row in &mut ports {
         row.hint = row.connection_hint(Supply::Host);
     }
-    // A bench supply, with a load that wants more than its current limit.
+    // A bench supply with a low voltage reading.
     ports[11] = PortView {
+        feed: Supply::External,
         usb: None,
         mode: None,
         link: None,
@@ -780,6 +797,10 @@ fn requests() -> Vec<Request> {
             hub: hub(),
             port: Port::ALL[1],
             on: true,
+            supply: Some(Setpoint {
+                millivolts: 9000,
+                milliamps: 1500,
+            }),
         },
         Request::SetPowerPolicy {
             hub: hub(),

@@ -418,16 +418,8 @@ impl PortRow {
                 model::scaled(setpoint.milliamps.into(), 1000)
             ),
         });
-        let power = port.power.as_ref().filter(|_| port.enabled);
-        self.rating.set_label(&match power {
-            Some(power) => {
-                model::watts(u32::from(power.millivolts) * u32::from(power.milliamps) / 1000)
-            }
-            None if port.enabled => String::new(),
-            None => "Off".into(),
-        });
-        self.rating
-            .set_tooltip_text(power.map(model::power_reading).as_deref());
+        self.rating.set_label(&device.power_rating());
+        self.rating.set_tooltip_text(Some(&device.power()));
         set_class(&self.rating, "dimmed", !port.enabled);
         let link = port.link.filter(|_| port.enabled);
         self.link.set_icon_name(link.map(|_| LINK_ICON));
@@ -625,7 +617,12 @@ pub fn message_row(icon: &str, message: &str) -> gtk::ListBoxRow {
 }
 
 /// Opens a menu at a point in a widget, and lets it go once it closes.
-pub fn popup(parent: &impl IsA<gtk::Widget>, menu: &gtk::gio::Menu, x: f64, y: f64) {
+pub fn popup(
+    parent: &impl IsA<gtk::Widget>,
+    menu: &gtk::gio::Menu,
+    x: f64,
+    y: f64,
+) -> gtk::PopoverMenu {
     let popover = gtk::PopoverMenu::builder()
         .menu_model(menu)
         .has_arrow(false)
@@ -638,6 +635,7 @@ pub fn popup(parent: &impl IsA<gtk::Widget>, menu: &gtk::gio::Menu, x: f64, y: f
         gtk::glib::idle_add_local_once(move || popover.unparent());
     });
     popover.popup();
+    popover
 }
 
 pub fn light_sample(hue: Hue, pattern: Option<&str>) -> gtk::Box {

@@ -76,9 +76,9 @@ nonisolated struct AgentState: Codable, Equatable {
 
         var title: String {
             switch self {
-            case .external: "Power Supply"
+            case .external: "PD IN"
             case .host: "Host"
-            case .off: "None"
+            case .off: "Off"
             }
         }
     }
@@ -104,6 +104,7 @@ nonisolated struct AgentState: Codable, Equatable {
 
     struct Cable: Codable, Equatable {
         let active: Bool
+        let supported: Bool
         let milliamps: Int?
         let usb: String?
     }
@@ -147,6 +148,8 @@ nonisolated struct AgentState: Codable, Equatable {
         var linkMbps: Int?
         /// The host sees Apple Debug USB on this port, possibly beside a direct link.
         var debugUsb: Bool
+        /// A port can stay on the host while the hub uses PD IN.
+        var feed: Supply
         var power: PortPower?
         /// Includes outstanding offers and conversion losses.
         var reservedMw: Int
@@ -181,6 +184,11 @@ nonisolated struct AgentState: Codable, Equatable {
         case apple
     }
 
+    enum SupplyVoltage: String, Codable {
+        case atSetpoint = "at_setpoint"
+        case below, above, unavailable
+    }
+
     enum PortStatus: Codable, Equatable {
         case off
         /// `fault` says what.
@@ -195,8 +203,7 @@ nonisolated struct AgentState: Codable, Equatable {
         case finished(JobKind)
         case empty
         case waitingForPower
-        /// The port is a power supply. `limiting` means the load has reached the current limit.
-        case supplying(limiting: Bool)
+        case supplying(voltage: SupplyVoltage)
         /// The Mac reports that this connector can't take it into DFU.
         case notDfuPort
         case identifying
@@ -223,7 +230,7 @@ nonisolated struct AgentState: Codable, Equatable {
         }
 
         private enum CodingKeys: String, CodingKey {
-            case state, percent, finishAt, kind, limiting
+            case state, percent, finishAt, kind, voltage
         }
 
         init(from decoder: any Decoder) throws {
@@ -245,7 +252,7 @@ nonisolated struct AgentState: Codable, Equatable {
                 )
             case .empty: .empty
             case .waitingForPower: .waitingForPower
-            case .supplying: try .supplying(limiting: fields.decode(Bool.self, forKey: .limiting))
+            case .supplying: try .supplying(voltage: fields.decode(SupplyVoltage.self, forKey: .voltage))
             case .notDfuPort: .notDfuPort
             case .identifying: .identifying
             case .waitingForUsb: .waitingForUsb
@@ -286,8 +293,8 @@ nonisolated struct AgentState: Codable, Equatable {
                 try fields.encodeIfPresent(finishAt, forKey: .finishAt)
             case let .finished(kind):
                 try fields.encode(kind, forKey: .kind)
-            case let .supplying(limiting):
-                try fields.encode(limiting, forKey: .limiting)
+            case let .supplying(voltage):
+                try fields.encode(voltage, forKey: .voltage)
             default:
                 break
             }

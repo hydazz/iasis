@@ -3,7 +3,7 @@
 The carrier adds a Raspberry Pi Compute Module 5 host inside the [CM5 case](../../case/README.md#cm5-assembly). Its side connector carries USB and power from the Iasis board. The carrier has Ethernet, an M.2 socket, an accessory USB-C port and a USB-C service port.
 
 > [!WARNING]
-> The CM5 carrier has never been manufactured or tested.
+> The carrier is unbuilt and unsupported. IasisOS leaves its power off at cold start. The requirements below describe the design.
 
 <img src="../../renders/carrier.webp" alt="CM5 carrier" width="520">
 

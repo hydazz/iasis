@@ -83,7 +83,9 @@ iasis port policy 4 --supply 12 1.5
 iasis port policy 1,2,3,4 --auto
 ```
 
-Limits and priorities take 5-80 W per port. Supplies take 4.2-20 V in 0.02 V steps and 0.05-4 A in 0.05 A steps. Policies stay on the port when you unplug the device or turn the port off, and clear when the hub restarts.
+Limits and priorities take 5-80 W per port and apply on PD IN. Supplies take 4.2-20 V in 0.02 V steps and 0.05-4 A in 0.05 A steps. Policies stay on the port when you unplug the device or turn the port off, and clear when the hub restarts.
+
+On an enabled port, `--supply` applies the voltage without negotiation. On a disabled port it saves the setting. Check `iasis port show 4` before `iasis port power on 4`. If PD IN can't cover a new setting, the command fails and the previous setting stays in effect. A supply disabled by loss of input power stays off until you turn it on.
 
 To restart a device's connection, cycle its power:
 

@@ -63,9 +63,13 @@ private struct PowerColumns: View {
         Group {
             if !port.enabled {
                 Text("Off").foregroundStyle(.secondary)
-            } else if let power = port.power {
+            } else if port.feed == .host {
+                Text("Host").help("5 V shared")
+            } else if let power = port.power, power.agreement != .supply {
                 Text(watts(power.millivolts * power.milliamps / 1000))
-                    .help(power.reading)
+                    .help("\(port.feed.title) · \(power.reading)")
+            } else if port.feed == .external {
+                Text(port.feed.title)
             } else {
                 Text("")
             }

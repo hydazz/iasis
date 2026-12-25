@@ -15,7 +15,7 @@ mise install
 mise run host:build
 ```
 
-Start the matching [host agent](../iasis/README.md) and run `target/release/iasis hub list` to find the hub serial. An update cuts power to all 5 target ports. Finish any restore or revive before updating.
+Start the matching [host agent](../iasis/README.md) and run `target/release/iasis hub list` to find the hub serial. An update interrupts USB and cuts power to all 5 target ports. This includes any hubs below them. Finish transfers and jobs first. All ports restart enabled on Automatic, including previously disabled ports. Manual supplies stop.
 
 ```sh
 target/release/iasis hub update <hub-serial>
@@ -49,7 +49,7 @@ For supply requirements, limits and recovery after a trip, see [hub power](../..
 
 On an ordinary disconnect the port keeps default Rp on both CC pins while VBUS discharges. A dual-role device can see the source again before the converter is ready. The port still waits for vSafe0V, debounces Rd and checks it again before applying power. Disabling the port, recovering from a fault or interrupting cable discovery removes Rp and VCONN.
 
-After a confirmed Mac erase with **Shut Down**, the hub waits for the Mac to open CC. It discharges VBUS and monitors the same CC line with Rp. A full second of open CC with VBUS low and fault inputs clear returns the port to normal attachment detection. This lets the Mac reset its USB-C controller without reconnecting power. An explicit port power command overrides the hold. Restarting the hub clears it.
+After a confirmed Mac erase with **Shut Down**, the hub waits for the Mac to open CC. It discharges VBUS and monitors the same CC line with Rp. A full second of open CC with VBUS low and fault inputs clear returns the port to normal attachment detection. This lets the Mac reset its USB-C controller without reconnecting power. An explicit port power command overrides the hold. Saving a manual supply during the hold leaves the port off until enabled. Restarting the hub clears it.
 
 On host power, IasisOS reserves 650 mA for the board before programming the shared target current limit. A valid host CC reading lasts 50 ms. A separate timer cuts the port switches if the allowance expires while I²C is busy. A host-fed connection can stay powered down to 4.4 V. PD startup requires vSafe5V (4.75-5.5 V). The 5 V / 0 mA offer allows Apple commands with a charged target without promising charging current.
 
@@ -57,23 +57,35 @@ If the shared host rail stays below 4.4 V for 20 ms under current limiting, the 
 
 After 1 second on a stable rail, the hub retries 1 waiting port. It pauses retries during a host-powered restore. If the rail overloads within 30 seconds of a retry, the interval increases to 30 seconds for the rest of that shortage. Unplugging a device or cycling its port clears its wait. Changing supplies clears the wait on all ports.
 
-When external power is connected, an idle port on the 5 V presence feed starts its isolated converter at 5 V, switches feeds, then advertises its PD profiles. A target that loses USB during the switch can reconnect. A port preparing or running a restore keeps its presence feed until the operation ends, provided the host allowance holds.
+On connecting PD IN, an idle port starts its isolated converter at 5 V, switches feeds, then advertises charging profiles. [The transition can break USB transfers](../../hardware/boards/iasis/README.md#usb-devices-can-disconnect-when-switching-to-pd-in). A port preparing or running a restore keeps its host feed while the allowance holds.
 
 On external power, each port reserves the greater of its largest outstanding offer and the contract still in force. Some targets take time to reduce their draw. For a current reduction at the same voltage, the hub keeps the old limit for 500 ms and releases the difference only after verifying the new limit.
 
 On Ra, the port supplies VCONN and sends Discover Identity over SOP' before its first offer. Rev A removes VCONN after discovery. Cables requiring continued VCONN are unsupported, including active cables. Only a passive 5 A marker reporting that it can lose VCONN can raise the 20 V ceiling to 4 A. Otherwise the ceiling stays at 3 A.
 
-An empty port reserves no power. A new target starts as soon as the pool can fund at least 900 mA at 5 V. Before turning on VBUS, the port advertises the highest funded current through Rp (900 mA, 1.5 A or 3 A) and sets the converter limit to match.
+Empty USB ports reserve no power. Each new attachment starts at the highest funded USB-C current (default, 1.5 A or 3 A). Before granting [Priority](../iasis/README.md#port-power), the hub budgets 5 V at 1.5 A for each attached USB port when the group can support it. An explicit Limit still caps connector watts at every voltage. The allocator divides the remaining budget among ports that can use it.
 
-A powered target without a PD contract keeps its Type-C allowance when others arrive. Rp can change while VBUS stays on: it rises when more power becomes available and falls when you limit the port. The hub keeps the old converter limit for 500 ms after lowering Rp. A target that still draws more can trip the port. A later arrival waits if existing reservations leave too little power to start. The first PD offer must cover the advertised Type-C current. The hub keeps sending offers so a slow PD target can negotiate without a power cycle.
+To make room for another device, the hub renegotiates PD or changes Rp with VBUS on. After lowering Rp it keeps the previous converter limit and reservation for 500 ms. A device that ignores the change can trip the port. The first 5 V PDO covers the current still advertised on CC. Discovery continues for a slow PD target.
 
-After funding starts and protected contracts, the allocator favours [priority ports](../iasis/README.md#port-power) up to their targets while they want more, then divides spare power equally among ports that can use it. A limit caps connector watts independently at each voltage. Cycling power opens the switch and releases CC while carrying the funded share into the next start. If input power falls during the break, live contracts take precedence.
+Rev A uses managed admission. If the supply, other commitments or a lower Limit prevent 1.5 A on every port, a port can start at the USB default (budgeted at 900 mA) or wait. This departs from the independent 1.5 A minimum for shared charging in USB Type-C 2.5 sections 4.8.6.1 and 4.8.6.4. An installation holds its contract and voltage. A request from an older, larger offer can be refused if it no longer fits.
 
-The allocator keeps outstanding offers funded during renegotiation. Several targets dropping voltage together can drive the power input above its limit. The hub waits 200 ms between updates to existing PD offers. Accepting a new or changed contract on any port restarts that wait. Initial offers and replies to target requests don't wait. A port raises its offer only after the extra capacity holds.
+Cycling power opens the switch and releases CC while carrying the funded share into the next start. If input power falls during the break, live contracts take precedence.
+
+The PD 2.0 source computes the port power rating from the rails it can fund together under the source power rules. An optional higher voltage can't raise that rating.
+
+A received Hard Reset takes priority over a simultaneous transmit result. Only the controller's retry failure means GoodCRC was missed after all attempts. If an SOP transmit result hasn't been serviced in 20 ms, the driver reads the latched status once before faulting. An incoming Request that displaces an unsent offer uses the previous list.
+
+Several targets dropping voltage together can raise the input above its limit. Voluntary PD offers are spaced by 200 ms across ports. A contract transition restarts that interval. A separate 200 ms quiet interval on the port avoids interfering with a target's requests. Initial offers and replies to requests don't wait for the shared timer. Manual supply edits do not use either timer.
 
 If a new port still needs power after the connector check, it shows amber unless other targets have already agreed to free enough power for it. In that case it shows normal startup while their limits change.
 
-A port running a restore keeps its supply path. On external power it keeps its contract and advertised profiles while the input covers the contract. The hub rejects a request that would change the restore voltage or exceed the current budget. If the supply shrinks, the allocator keeps the smallest restore contracts first, then the smallest remaining loads. Other targets start again when their 5 V allowance fits.
+The allocator protects work requiring continuous power and manual supplies before ordinary ports. If the budget shrinks, smaller commitments fit first within each group. A protected USB port can retain its current contract while refusing a new voltage or an unaffordable request. A smaller shared host allowance can free power for protected converter outputs.
+
+### Manual Supplies
+
+A manual supply reserves its exact setpoint plus estimated losses. It has no USB starting allowance. Applying a policy on a disabled port saves it without requesting power. An enabled port needs sufficient PD IN voltage and uncommitted power immediately. When changing a live output the hub reserves the larger of the active and requested costs until it enforces the new setting. On insufficient input the port disables itself and keeps the setting.
+
+The output switch closes only after a fresh safe-zero check and a final check of the requested setting and funding. The initial rise has up to 275 ms to reach 3.5 V. After that, 20 ms below 3.5 V trips the port, even across edits. A downward voltage step allows the old upper voltage bound for up to 20 ms. The current limit is programmed. Only voltage is measured.
 
 ## Board Connections
 

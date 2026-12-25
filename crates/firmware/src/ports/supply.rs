@@ -4,17 +4,15 @@
 
 use embassy_futures::select::select;
 use embassy_time::{Duration, Instant, Timer};
-use iasis_firmware::{power, rail::OutOfRange};
+use iasis_firmware::power::{self, SupplyMonitor};
 use iasis_pd::Contract;
 use iasis_protocol::{Milli, PortError, PortState, Setpoint, Supply};
 
-use super::{End, Port, SETTLE, Share, StageStart, VBUS_ON, until};
+use super::{End, Port, Share, StageStart, VBUS_ON, until};
 use crate::{log::log, phy, stage};
 
 /// The output switch opens from 6.12 V in its low overvoltage range.
 const LOW_RANGE_MV: u16 = 5500;
-/// From 5 V to 20 V at 2.5 mV/µs, with room for the converter to settle.
-const SLEW: Duration = Duration::from_millis(20);
 
 impl Port<'_> {
     /// The policy's setpoint, once the port's share covers all of it.
@@ -59,11 +57,7 @@ impl Port<'_> {
             self.pins()?;
             let funded = self.funded_setpoint();
             self.update(|status| {
-                status.state = if funded.is_some() {
-                    PortState::Starting
-                } else {
-                    PortState::WaitingPower
-                };
+                status.state = PortState::Starting;
                 status.error = None;
                 status.fault_sample = None;
             });
@@ -94,8 +88,11 @@ impl Port<'_> {
         }
         // Release has to discharge the port and reset its overvoltage range from here on.
         self.powered.set(true);
-        self.program(output).await?;
-        Timer::after(SLEW).await;
+        if !self.program(output).await? {
+            return Ok(End::PolicyChanged);
+        }
+        let before = self.shared.vbus.get().conversion;
+        Timer::after_millis(power::SUPPLY_SLEW_MS).await;
         {
             let mut io = self.io.lock().await;
             stage::check_status(io.port(self.index).await?).await?;
@@ -103,49 +100,66 @@ impl Port<'_> {
                 return Ok(end);
             }
             self.pins()?;
+            // No await between checking the exact command, the connector
+            // and closing the switch. A newer request restarts in isolation.
+            if self.funded_setpoint() != Some(output) {
+                return Ok(End::PolicyChanged);
+            }
+            let reading = self.shared.vbus.get();
+            if reading.conversion == before {
+                return Err(PortError::Adc);
+            }
+            if !power::safe_zero(reading.mv) {
+                return Err(PortError::DischargeTimeout);
+            }
             io.controls.target(self.index, Supply::External);
         }
         self.supplying(output);
 
         let mut high_range = output.millivolts > LOW_RANGE_MV;
-        let mut settled = Instant::now() + VBUS_ON;
-        let mut out_of_range = OutOfRange::default();
+        let mut monitor = SupplyMonitor::new((Instant::now() + VBUS_ON).as_micros());
         loop {
             select(self.shared.wake.wait(), self.shared.converted.wait()).await;
             if let Some(end) = self.stopping() {
                 return Ok(end);
             }
             self.pins()?;
-            if let Some(next) = self.funded_setpoint().filter(|&next| next != output) {
-                let (from, to) = (power::supplied(output), power::supplied(next));
-                if to.cost_mw() > from.cost_mw() {
-                    self.reserve(to);
-                }
-                self.program(next).await?;
-                self.reserve(to);
-                self.supplying(next);
-                high_range |= next.millivolts > LOW_RANGE_MV;
-                output = next;
-                settled = Instant::now() + SETTLE;
-                out_of_range = OutOfRange::default();
-            }
-            let now = Instant::now();
-            if now < settled {
-                continue;
-            }
-            let held = power::supply_holds(output.millivolts, self.vbus());
-            if out_of_range.take(now.as_micros(), Supply::External, held, false) {
+            if monitor.tripped(Instant::now().as_micros(), output.millivolts, self.vbus()) {
                 return Err(PortError::Voltage);
             }
-            if high_range && held && output.millivolts <= LOW_RANGE_MV {
+            if let Some(next) = self.funded_setpoint().filter(|&next| next != output) {
+                if !self.program(next).await? {
+                    continue;
+                }
+                self.reserve(power::supplied(next));
+                self.supplying(next);
+                monitor.step(
+                    Instant::now().as_micros(),
+                    output.millivolts,
+                    next.millivolts,
+                );
+                high_range |= next.millivolts > LOW_RANGE_MV;
+                output = next;
+            }
+            if high_range
+                && output.millivolts <= LOW_RANGE_MV
+                && power::supply_holds(output.millivolts, self.vbus())
+            {
                 self.io.lock().await.high_voltage(self.index, false).await?;
                 high_range = false;
             }
         }
     }
 
-    async fn program(&self, setpoint: Setpoint) -> Result<(), PortError> {
+    async fn program(&self, setpoint: Setpoint) -> Result<bool, PortError> {
         let mut io = self.io.lock().await;
+        if self.stopping().is_some() || self.funded_setpoint() != Some(setpoint) {
+            return Ok(false);
+        }
+        let next = power::supplied(setpoint);
+        if next.cost_mw() > self.enforced.get().cost_mw() {
+            self.reserve(next);
+        }
         if setpoint.millivolts > LOW_RANGE_MV {
             io.high_voltage(self.index, true).await?;
         }
@@ -157,6 +171,6 @@ impl Port<'_> {
             Milli(setpoint.millivolts.into()),
             Milli(setpoint.milliamps.into())
         );
-        Ok(())
+        Ok(true)
     }
 }

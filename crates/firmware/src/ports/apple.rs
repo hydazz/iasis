@@ -139,7 +139,7 @@ impl Port<'_> {
             PortAction::MapDebugUsb => &apple::MAP_DEBUG_USB,
             PortAction::UnmapDebugUsb => &apple::UNMAP_DEBUG_USB,
             PortAction::Reboot => &apple::REBOOT,
-            PortAction::Enable | PortAction::Disable | PortAction::PowerCycle => {
+            PortAction::Enable(_) | PortAction::Disable | PortAction::PowerCycle => {
                 self.update(|status| {
                     request::complete(
                         status,

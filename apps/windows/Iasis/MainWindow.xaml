@@ -217,7 +217,7 @@
                                         <StackPanel Orientation="Horizontal" Spacing="8" Visibility="{x:Bind AllocationVisibility, Mode=OneWay}">
                                             <TextBlock Text="{x:Bind Policy, Mode=OneWay}" Width="100" TextAlignment="Right"
                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                            <TextBlock Text="{x:Bind Rating, Mode=OneWay}" Width="56" TextAlignment="Right"
+                                            <TextBlock Text="{x:Bind Device.PowerRating, Mode=OneWay}" Width="56" TextAlignment="Right"
                                                        ToolTipService.ToolTip="{x:Bind PowerHelp, Mode=OneWay}" />
                                         </StackPanel>
                                     </Grid>

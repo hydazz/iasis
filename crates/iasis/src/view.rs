@@ -7,7 +7,7 @@ use iasis_api::{
 };
 use iasis_protocol::{
     CableMarker, DebugActions, Info, Link, Observed, PORT_COUNT, Port, PortAction, PortState,
-    PortStatus, Setpoint, Status,
+    PortStatus, Status,
 };
 
 use crate::{
@@ -37,6 +37,14 @@ pub(crate) struct Host<'a> {
     pub models: &'a Models,
 }
 
+fn feed(supply: iasis_protocol::Supply) -> Supply {
+    match supply {
+        iasis_protocol::Supply::External => Supply::External,
+        iasis_protocol::Supply::HostPresence => Supply::Host,
+        iasis_protocol::Supply::Off => Supply::Off,
+    }
+}
+
 pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
     let restore = status.restore_mask();
     let (firmware, update) = crate::update::offer(info);
@@ -49,11 +57,7 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
         firmware,
         update,
         upstream_mbps: None,
-        supply: match status.supply {
-            iasis_protocol::Supply::External => Supply::External,
-            iasis_protocol::Supply::HostPresence => Supply::Host,
-            iasis_protocol::Supply::Off => Supply::Off,
-        },
+        supply: feed(status.supply),
         supply_profiles: status
             .input_pdos
             .into_iter()
@@ -126,6 +130,7 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
                     },
                     link_mbps: None,
                     debug_usb: false,
+                    feed: feed(state.supply),
                     power,
                     switchable: false,
                     power_cycle: false,
@@ -163,6 +168,7 @@ fn cable(marker: CableMarker) -> Option<api::Cable> {
     let rating = iasis_pd::Rating::read(identity)?;
     Some(api::Cable {
         active: rating.active,
+        supported: rating.supported,
         milliamps: rating.milliamps,
         usb: rating.usb.map(Into::into),
     })
@@ -412,17 +418,14 @@ pub(crate) fn status(row: &PortView, port: &PortStatus, context: &Context) -> ap
         return S::WaitingForPower;
     }
     if port.state == PortState::Supplying {
-        let output = Setpoint {
-            millivolts: port.contract_mv,
-            milliamps: port.contract_ma,
+        use api::SupplyVoltage::*;
+        let voltage = match port.vbus_mv {
+            None => Unavailable,
+            Some(_) if port.vbus_ok => AtSetpoint,
+            Some(mv) if mv < port.contract_mv => Below,
+            Some(_) => Above,
         };
-        // The old output stays on until the hub can fund a new one.
-        if port.power_policy.setpoint() != Some(output) {
-            return S::WaitingForPower;
-        }
-        return S::Supplying {
-            limiting: !port.vbus_ok,
-        };
+        return S::Supplying { voltage };
     }
     if working && !matches!(row.status, S::Finished { .. }) {
         return match row.status {
@@ -964,7 +967,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_supply_reports_its_setpoint_whatever_is_connected() {
-        use iasis_protocol::{PowerPolicy, Supply};
+        use iasis_protocol::{PowerPolicy, Setpoint, Supply};
         let mut status = Status::default();
         let port = &mut status.ports[0];
         port.enabled = true;
@@ -992,16 +995,32 @@ pub(crate) mod tests {
         port.supply = Supply::External;
         (port.contract_mv, port.contract_ma) = (12_000, 1500);
         let power = Some("12V 1.5A (18W)".to_owned());
-        for (vbus_ok, limiting) in [(true, false), (false, true)] {
-            status.ports[0].vbus_ok = vbus_ok;
-            assert_eq!(shown(&status), (S::Supplying { limiting }, power.clone()));
+        use api::SupplyVoltage::*;
+        for (mv, voltage) in [
+            (Some(12_000), AtSetpoint),
+            (Some(11_000), Below),
+            (Some(13_000), Above),
+            (None, Unavailable),
+        ] {
+            status.ports[0].vbus_ok = voltage == AtSetpoint;
+            status.ports[0].vbus_mv = mv;
+            assert_eq!(shown(&status), (S::Supplying { voltage }, power.clone()));
         }
-        // A new setpoint the hub can't fund yet.
-        status.ports[0].power_policy = PowerPolicy::Supply(Setpoint {
-            millivolts: 20_000,
-            milliamps: 1500,
-        });
-        assert_eq!(shown(&status), (S::WaitingForPower, power));
+    }
+
+    #[test]
+    fn the_hub_input_does_not_identify_each_ports_feed() {
+        let mut status = Status {
+            supply: iasis_protocol::Supply::External,
+            ..Status::default()
+        };
+        status.ports[0].supply = iasis_protocol::Supply::HostPresence;
+        status.ports[1].supply = iasis_protocol::Supply::External;
+        let view = hub(1, &info(), &status);
+        assert_eq!(view.supply, Supply::External);
+        assert_eq!(view.ports[0].feed, Supply::Host);
+        assert_eq!(view.ports[1].feed, Supply::External);
+        assert_eq!(view.ports[2].feed, Supply::Off);
     }
 
     #[test]

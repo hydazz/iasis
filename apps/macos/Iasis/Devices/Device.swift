@@ -38,11 +38,20 @@ struct Device: Identifiable, Equatable {
         port.occupied && port.powerPolicy.mode == .supply
     }
 
-    /// What a supply is doing.
+    var powerSource: String {
+        if port.feed == .host { return "Host · 5 V shared" }
+        if !port.enabled, let voltage = port.powerPolicy.voltage, let current = port.powerPolicy.milliamps {
+            return "Off · \(voltage) / \(amps(current)) saved"
+        }
+        return port.feed.title
+    }
+
     var output: String? {
         switch port.status {
-        case let .supplying(limiting): limiting ? "Limiting Current" : "Supplying Power"
-        case .waitingForPower: isSupply ? "Waiting for Power" : nil
+        case .supplying(.atSetpoint): "At setpoint"
+        case .supplying(.below): "Below setpoint"
+        case .supplying(.above): "Above setpoint"
+        case .supplying(.unavailable): "Unavailable"
         default: nil
         }
     }
@@ -182,16 +191,33 @@ extension [Device] {
         return .powerCycle(hubs: selections)
     }
 
-    var retriesPower: Bool {
-        count == 1 && first?.port.enabled == true && first?.port.fault != nil
+    private var powerOnTargets: [Device] {
+        filter { !$0.port.enabled || (count == 1 && $0.port.fault != nil) }
+    }
+
+    var powerOnTitle: String {
+        let retry = count == 1 && first?.port.enabled == true && first?.port.fault != nil
+        let action = retry ? "Retry Power" : "Turn Power On"
+        let outputs = powerOnTargets.map(\.port.powerPolicy.millivolts)
+        let voltages = Set(outputs.compactMap(\.self)).sorted()
+        guard !voltages.isEmpty else { return action }
+        var labels = voltages.map { "\(scaled($0, by: 1000)) V" }
+        if outputs.contains(nil) { labels.insert("USB", at: 0) }
+        return "\(action) (\(labels.joined(separator: ", ")))"
     }
 
     /// Only retry a fault on its own. A group power-on skips enabled ports.
     func powerRequests(on: Bool) -> [AgentRequest] {
         var requests: [AgentRequest] = []
-        for device in self where device.port.enabled != on || (on && retriesPower) {
+        for device in on ? powerOnTargets : filter(\.port.enabled) {
             guard device.port.switchable else { return [] }
-            requests.append(.power(hub: device.serial, port: device.port.number, on: on))
+            let policy = device.port.powerPolicy
+            var supply: AgentState.SupplyProfile?
+            if on, policy.mode == .supply {
+                guard let mv = policy.millivolts, let ma = policy.milliamps else { return [] }
+                supply = .init(millivolts: mv, milliamps: ma)
+            }
+            requests.append(.power(hub: device.serial, port: device.port.number, on: on, supply: supply))
         }
         return requests
     }
@@ -208,6 +234,13 @@ extension [Device] {
             }
         }
         return hubs
+    }
+}
+
+extension PowerPolicy {
+    var voltage: String? {
+        guard mode == .supply, let millivolts else { return nil }
+        return "\(scaled(millivolts, by: 1000)) V"
     }
 }
 
@@ -302,7 +335,10 @@ extension AgentState.RestorePlan {
 
 extension AgentState.PortPower {
     var reading: String {
-        "\(agreement == .typeC ? "USB-C " : "")\(profile(millivolts: millivolts, milliamps: milliamps))"
+        if agreement == .supply {
+            return "\(scaled(millivolts, by: 1000)) V / \(amps(milliamps)) limit"
+        }
+        return "\(agreement == .typeC ? "USB-C " : "")\(profile(millivolts: millivolts, milliamps: milliamps))"
     }
 }
 

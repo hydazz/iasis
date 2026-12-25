@@ -41,7 +41,8 @@ pub const PORT_COMMAND: u8 = 4;
 pub const HOST_REPORT: u8 = 6;
 pub const HOST_CONTROL: u8 = 7;
 pub const SETTINGS: u8 = 8;
-pub const SET_POWER_POLICY: u8 = 10;
+/// OUT applies a change. After a stall, IN reports the rejected change and reason.
+pub const POWER_POLICY: u8 = 10;
 pub const GET_TIMELINE: u8 = 11;
 /// Read the hub log. `wValue` is the low 16 bits of the position to read from, and
 /// [`VERSION`] doesn't cover the reply, so any host can read any hub's log. A hub that
@@ -1104,7 +1105,8 @@ impl core::fmt::Display for PowerPolicy {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum PortAction {
-    Enable,
+    /// The exact output the operator chose. None expects normal USB power.
+    Enable(Option<Setpoint>),
     Disable,
     PowerCycle,
     Dfu,
@@ -1123,7 +1125,7 @@ impl PortAction {
     /// The Apple debug action ID a target must list to take this command.
     pub fn debug_action(self) -> Option<u16> {
         match self {
-            Self::Enable | Self::Disable | Self::PowerCycle => None,
+            Self::Enable(_) | Self::Disable | Self::PowerCycle => None,
             Self::Dfu => Some(0x0106),
             Self::Reboot => Some(0x0105),
             Self::MapDebugUsb | Self::UnmapDebugUsb => Some(DEBUG_USB),
@@ -1140,6 +1142,10 @@ pub enum CommandError {
     Transmission,
     Unsupported,
     Mapping,
+    StalePolicy,
+    NeedsExternalPower,
+    VoltageUnavailable,
+    InsufficientPower,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -1664,7 +1670,7 @@ mod tests {
             restore_remaining_secs: None,
         });
         assert_eq!(status.restore_mask(), 0b10001);
-        assert!(!status.ports[0].offers(PortAction::Enable));
+        assert!(!status.ports[0].offers(PortAction::Enable(None)));
         assert!(status.ports[0].offers(PortAction::MapDebugUsb));
         assert!(status.ports[2].offers(PortAction::UnmapDebugUsb));
         assert!(!status.ports[1].offers(PortAction::MapDebugUsb));

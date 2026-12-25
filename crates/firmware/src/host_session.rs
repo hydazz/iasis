@@ -1,6 +1,7 @@
 //! Host reports renew an exclusive lease on the hub.
 
 use core::cell::Cell;
+use iasis_pd::power::{PortDemand, Reservation};
 use iasis_protocol::{
     Gesture, HOST_SESSION_MS, HostControl, HostReport, HostSession, OperationPhase,
     OperationStatus, PortReport, PortStatus, RestoreSelection, Status,
@@ -17,6 +18,17 @@ pub struct PowerRequirements {
     pub keep_host_feed: bool,
     /// Preserve the voltage and offer list and prioritize the funded contract.
     pub protect_contract: bool,
+}
+
+impl PowerRequirements {
+    /// A report can arrive between electrical samples. Apply it to the live
+    /// commitment when pricing a request or allocating the pool.
+    pub fn reserve(self, mut demand: PortDemand) -> PortDemand {
+        if self.protect_contract && demand.reservation.supply_mw().is_none() {
+            demand.reservation = Reservation::Continuous;
+        }
+        demand
+    }
 }
 
 pub fn power_requirements(port: &PortStatus) -> PowerRequirements {
@@ -133,6 +145,7 @@ mod tests {
     fn power_protection_follows_the_job_even_without_usb() {
         let mut port = PortStatus::default();
         for (phase, keep_host_feed, protect_contract) in [
+            (OperationPhase::Preflight, false, false),
             (OperationPhase::Preparing, true, false),
             (OperationPhase::Running, true, true),
             (OperationPhase::Unlock, false, false),
@@ -145,6 +158,18 @@ mod tests {
             (OperationPhase::Restarting, false, false),
             (OperationPhase::Complete, false, false),
             (OperationPhase::ShuttingDown, false, false),
+            (OperationPhase::NotStarted, false, false),
+            (OperationPhase::EraseFailed, false, false),
+            (
+                OperationPhase::Unconfirmed(iasis_protocol::StepKind::Restore),
+                false,
+                false,
+            ),
+            (
+                OperationPhase::OnDevice(iasis_protocol::StepKind::Activate),
+                false,
+                false,
+            ),
             (
                 OperationPhase::Failed(iasis_protocol::StepKind::Restore),
                 false,
@@ -165,6 +190,41 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn a_report_reprices_the_same_sample_without_republishing_it() {
+        let contract = iasis_pd::Contract::usb(9000, 2000);
+        let sample = PortDemand {
+            attached: true,
+            active: Some(contract),
+            advertised_mw: 40_000,
+            ..Default::default()
+        };
+        let mut port = PortStatus::default();
+        assert_eq!(power_requirements(&port).reserve(sample).held_mw(), 40_000);
+        port.operation = Some(OperationStatus {
+            kind: iasis_protocol::JobKind::Revive,
+            ecid: 42,
+            phase: OperationPhase::Running,
+            progress: 1,
+        });
+        // Loss of host observation leaves the running job in force.
+        assert!(port.observed.is_none());
+        let protected = power_requirements(&port).reserve(sample);
+        assert_eq!(protected.held_mw(), contract.cost_mw());
+        assert_eq!(protected.reservation, Reservation::Continuous);
+
+        port.operation = None;
+        assert_eq!(power_requirements(&port).reserve(sample).held_mw(), 40_000);
+        let stale = PortDemand {
+            reservation: Reservation::Contract,
+            ..sample
+        };
+        assert_eq!(
+            power_requirements(&port).reserve(stale).reservation,
+            Reservation::Contract
+        );
     }
 
     #[test]

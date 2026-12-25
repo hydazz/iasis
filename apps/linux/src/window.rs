@@ -71,7 +71,8 @@ pub struct Window {
     split: adw::OverlaySplitView,
     inspector: Inspector,
     actions_button: gtk::MenuButton,
-    power_labels: Cell<[Option<&'static str>; 3]>,
+    context: glib::WeakRef<gtk::PopoverMenu>,
+    actions: RefCell<DeviceActions>,
     title: adw::WindowTitle,
     /// Switches every row and the inspector between Devices and Power.
     mode: adw::ToggleGroup,
@@ -207,14 +208,7 @@ impl Window {
 
         let list_view = adw::ToolbarView::builder().content(&content).build();
 
-        let inspector = Inspector::new({
-            let owner = owner.clone();
-            move |policy| {
-                if let Some(app) = owner.upgrade() {
-                    app.window.set_policy(policy);
-                }
-            }
-        });
+        let inspector = Inspector::new();
         let split = adw::OverlaySplitView::builder()
             .content(&list_view)
             .sidebar(&inspector.widget)
@@ -253,7 +247,8 @@ impl Window {
             split,
             inspector,
             actions_button: actions,
-            power_labels: Cell::new([None; 3]),
+            context: glib::WeakRef::new(),
+            actions: RefCell::default(),
             title,
             mode,
             finishes: RefCell::default(),
@@ -278,6 +273,12 @@ impl Window {
                     }
                 }
                 this.show_selection();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.inspector.policy.connect(move |ids, policy| {
+            if let Some(this) = weak.upgrade() {
+                this.set_policy(ids, policy);
             }
         });
         let weak = Rc::downgrade(self);
@@ -557,15 +558,31 @@ impl Window {
         self.mode.active() == 1
     }
 
-    fn set_policy(&self, policy: PowerPolicy) {
+    fn set_policy(&self, ids: &[DeviceId], policy: PowerPolicy) {
         let Some(app) = self.app() else { return };
+        if ids != self.selected_ids() {
+            return;
+        }
         let mut hubs = BTreeMap::<String, Vec<Port>>::new();
-        for device in self.selected() {
-            hubs.entry(device.hub).or_default().push(device.port.number);
+        for id in ids {
+            hubs.entry(id.hub.clone()).or_default().push(id.port);
         }
-        for (hub, ports) in hubs {
-            app.perform(Request::SetPowerPolicy { hub, ports, policy });
-        }
+        let parent = self.window.clone();
+        let editor = Rc::downgrade(&self.inspector.policy);
+        let ids = ids.to_vec();
+        glib::spawn_future_local(async move {
+            for (hub, ports) in hubs {
+                if !app
+                    .send_in(&parent, Request::SetPowerPolicy { hub, ports, policy })
+                    .await
+                {
+                    if let Some(editor) = editor.upgrade() {
+                        editor.rejected(&ids, policy);
+                    }
+                    break;
+                }
+            }
+        });
     }
 
     fn selected_ids(&self) -> Vec<DeviceId> {
@@ -590,42 +607,21 @@ impl Window {
             .collect()
     }
 
-    fn actions(&self) -> DeviceActions {
-        DeviceActions::new(&self.selected())
-    }
-
     /// Updates the inspector and the actions after the selection or state changes.
     pub fn show_selection(&self) {
         let selected = self.selected();
-        self.inspector.show(&selected, self.shows_power());
         let actions = DeviceActions::new(&selected);
-        let power = [
-            match model::power_requests(&selected, true).len() {
-                0 => None,
-                1 if model::retries_power(&selected) => Some("Retry Power"),
-                1 => Some("Turn Port On"),
-                _ => Some("Turn Ports On"),
-            },
-            match model::power_requests(&selected, false).len() {
-                0 => None,
-                1 => Some("Turn Port Off"),
-                _ => Some("Turn Ports Off"),
-            },
-            actions.power_cycle.as_ref().map(|_| "Cycle Power"),
-        ];
-        if self.power_labels.replace(power) != power {
-            self.actions_button
-                .set_menu_model(Some(&action_menu(None, power)));
-        }
+        let labels = actions.power_labels();
+        self.inspector.show(&selected, self.shows_power(), labels);
         for (name, enabled) in [
             ("restore", actions.restore.is_some()),
             ("revive", actions.revive.is_some()),
             ("dfu", actions.dfu.is_some()),
             ("restart", actions.restart.is_some()),
             ("advance-setup", actions.advance_setup.is_some()),
-            ("power-on", power[0].is_some()),
-            ("power-off", power[1].is_some()),
-            ("power-cycle", power[2].is_some()),
+            ("power-on", labels[0].is_some()),
+            ("power-off", labels[1].is_some()),
+            ("power-cycle", labels[2].is_some()),
             ("edit-label", actions.label),
             ("show-job", actions.job.is_some()),
         ] {
@@ -637,11 +633,21 @@ impl Window {
                 action.set_enabled(enabled);
             }
         }
+        if *self.actions.borrow() != actions {
+            // Targets or setpoints can change even when the labels stay the same.
+            if let Some(menu) = self.context.upgrade() {
+                menu.popdown();
+            }
+            self.actions_button.popdown();
+            self.actions_button
+                .set_menu_model(Some(&action_menu(None, labels)));
+            self.actions.replace(actions);
+        }
     }
 
     fn act(&self, name: &str) {
         let Some(app) = self.app() else { return };
-        let actions = self.actions();
+        let actions = self.actions.borrow().clone();
         let request = match name {
             "restore" => return app.begin(&self.window, Operation::Restore, actions.restore),
             "revive" => return app.begin(&self.window, Operation::Revive, actions.revive),
@@ -650,10 +656,15 @@ impl Window {
             "power-cycle" => actions.power_cycle,
             "advance-setup" => actions.advance_setup,
             "power-on" | "power-off" => {
-                let requests = model::power_requests(&self.selected(), name == "power-on");
+                let requests = if name == "power-on" {
+                    actions.power_on
+                } else {
+                    actions.power_off
+                };
+                let parent = self.window.clone();
                 glib::spawn_future_local(async move {
                     for request in requests {
-                        if !app.send(request).await {
+                        if !app.send_in(&parent, request).await {
                             break;
                         }
                     }
@@ -687,11 +698,15 @@ impl Window {
             self.list.unselect_all();
             self.list.select_row(Some(&row));
         }
-        let menu = action_menu(Some(&self.actions()), self.power_labels.get());
+        let menu = {
+            let actions = self.actions.borrow();
+            action_menu(Some(&actions), actions.power_labels())
+        };
         if menu.n_items() == 0 {
             return;
         }
-        crate::row::popup(&self.list, &menu, x, y);
+        self.context
+            .set(Some(&crate::row::popup(&self.list, &menu, x, y)));
     }
 
     /// Selects one port alone and shows it in the inspector.

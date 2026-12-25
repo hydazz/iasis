@@ -113,7 +113,11 @@
     "op": "power",
     "hub": "80000000A515000F",
     "port": 2,
-    "on": true
+    "on": true,
+    "supply": {
+      "millivolts": 9000,
+      "milliamps": 1500
+    }
   },
   {
     "op": "set_power_policy",

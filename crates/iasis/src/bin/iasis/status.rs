@@ -146,11 +146,15 @@ fn grid(state: &State, hub: &HubView, screen: &Screen) -> Grid {
             port.label.clone().unwrap_or_default(),
             words::device(port).unwrap_or_default(),
             measurement(words::link(port)),
-            measurement(port.power.map(words::power)),
+            match port.feed {
+                iasis_api::Supply::Host => "Host 5V shared".into(),
+                _ => measurement(port.power.map(words::power)),
+            },
             match port.power_policy {
                 PowerPolicy::Automatic => String::new(),
                 // The power column shows its output.
-                PowerPolicy::Supply(_) => "Supply".into(),
+                PowerPolicy::Supply(_) if port.power.is_some() => "Supply".into(),
+                policy @ PowerPolicy::Supply(_) => format!("{} saved", words::policy(policy)),
                 policy => words::policy(policy),
             },
             overview_status(state, hub, port, screen),
