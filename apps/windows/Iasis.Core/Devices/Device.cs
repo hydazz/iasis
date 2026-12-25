@@ -307,6 +307,10 @@ public static class PowerReadings
     /// A measured voltage, such as "15.02 V".
     public static string Volts(int? millivolts) =>
         millivolts is int mv ? $"{((decimal)mv / 1000).ToString("0.00", CultureInfo.CurrentCulture)} V" : "—";
+
+    /// A measured current, such as "2.643 A".
+    public static string Amps(int? microamps) =>
+        microamps is int ua ? $"{((decimal)ua / 1_000_000).ToString("0.000", CultureInfo.CurrentCulture)} A" : "—";
 }
 
 public static class DeviceKinds

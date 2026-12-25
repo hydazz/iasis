@@ -85,7 +85,7 @@ If input power falls too far, the affected supply turns off and keeps its settin
 
 ### Power Timeline
 
-Select a port in **Power** and choose **Power Timeline** to record its voltage at about 100 samples per second. Select a label above the trace to open **Events**. Nearby changes share a label. Select an event to mark its time on the trace, or point at the trace to read the voltage independently.
+Select a port in **Power** and choose **Power Timeline** to record its voltage at about 100 samples per second. A hub that measures current adds that trace on its own axis. Select a label above the trace to open **Events**. Nearby changes share a label. Select an event to mark its time on the trace, or point at the trace to read it independently.
 
 The hub records output changes with the voltage samples. USB and setting changes are timed when the agent sees them. A brief change between observations can be missed. The live reading averages up to 250 ms of samples from the same output. **Voltage** in **Details** refreshes about once per second and on a change of output or a fault.
 

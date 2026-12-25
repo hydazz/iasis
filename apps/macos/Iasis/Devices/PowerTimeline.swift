@@ -8,10 +8,13 @@ nonisolated struct Recording: Equatable {
     private static let limit = 360_000
 
     private(set) var averageMv: Int?
+    /// The newest scan, on a hub that measures current.
+    private(set) var scan: Timeline.Current?
     private(set) var samples: [Timeline.Sample] = []
 
     mutating func append(_ batch: Timeline) {
         averageMv = batch.averageMv
+        if let scan = batch.samples.last(where: { $0.current != nil })?.current { self.scan = scan }
         samples += batch.samples
         if samples.count > Self.limit {
             samples.removeFirst(Self.limit / 10)
@@ -34,11 +37,14 @@ nonisolated struct Recording: Equatable {
             timeZone: .gmt,
             calendar: Calendar(identifier: .gregorian)
         )
-        return samples.reduce(into: "time,mv,event\n") { text, sample in
+        // A scan is listed with the sample it arrived on, which it precedes by a few milliseconds.
+        return samples.reduce(into: "time,mv,ua,event\n") { text, sample in
             let time = Date(timeIntervalSince1970: Double(sample.ms) / 1000).formatted(style)
             let labels = sample.events?.map(\.label).joined(separator: " / ") ?? ""
             let field = labels.isEmpty ? "" : "\"\(labels.replacing("\"", with: "\"\""))\""
-            text += "\(time),\(sample.mv.map(String.init) ?? ""),\(field)\n"
+            let mv = sample.mv.map(String.init) ?? ""
+            let ua = sample.current?.ua.map(String.init) ?? ""
+            text += "\(time),\(mv),\(ua),\(field)\n"
         }
     }
 }
@@ -122,29 +128,61 @@ struct PowerTimeline: View {
     }
 
     private struct Point {
-        let time: Double, volts: Double
-        let segment: Int
+        let time: Double, value: Double
+        /// Unique across both traces, or the chart joins them.
+        let segment: String
     }
 
-    private func plot(_ samples: [Timeline.Sample], events: [TimedEvent]) -> some View {
-        let now = samples.last?.ms ?? 0
-        let hovered = cursor.flatMap { offset in
-            samples.last { $0.ms <= now + Int(offset * 1000) }
+    /// 4 round steps from zero, so one grid serves both axes.
+    private struct Scale {
+        let step: Double
+        var top: Double { step * 4 }
+
+        init(peak: Double, least: Double) {
+            let target = max(peak, least) / 4
+            let magnitude = pow(10, floor(log10(target)))
+            let round = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 7.5, 10].first { $0 * magnitude >= target * 0.999_999 } ?? 10
+            step = round * magnitude
         }
-        let reading = cursor == nil ? recording.averageMv : hovered?.mv
+    }
+
+    private static let currentColor = Color.orange
+
+    private func plot(_ samples: [Timeline.Sample], events: [TimedEvent]) -> some View {
+        let measuresCurrent = recording.scan != nil
+        let now = samples.last?.ms ?? 0
+        let instant = cursor.map { now + Int($0 * 1000) }
+        let hovered = instant.flatMap { instant in samples.last { $0.ms <= instant } }
+        let scans = samples.compactMap(\.current)
+        let hoveredScan = instant.flatMap { instant in scans.last { $0.ms <= instant } }
         let selected = events.first { $0.id == selection }
-        let points = points(samples)
+        let voltage = voltage(samples)
+        let current = current(scans, now: now)
+        let voltScale = Scale(peak: voltage.map(\.value).max() ?? 0, least: 5)
+        let ampScale = Scale(peak: current.map(\.value).max() ?? 0, least: 0.1)
+        // The current is drawn on the voltage scale and labelled on its own.
+        let drawn = { (amperes: Double) in amperes / ampScale.top * voltScale.top }
         return VStack(spacing: 6) {
-            HStack {
-                Text("Voltage").font(.headline)
+            HStack(spacing: 16) {
+                reading("Voltage", volts(cursor == nil ? recording.averageMv : hovered?.mv), .accentColor)
+                if measuresCurrent {
+                    reading("Current", amps(cursor == nil ? recording.scan?.ua : hoveredScan?.ua), Self.currentColor)
+                }
                 Spacer()
                 if let hovered { Text(offsetTime(ms: hovered.ms - now)).foregroundStyle(.secondary) }
-                Text(volts(reading)).foregroundStyle(Color.accentColor)
             }
             Chart {
-                LinePlot(points, x: .value("Seconds", \.time), y: .value("Voltage", \.volts), series: .value("Segment", \.segment))
+                LinePlot(voltage, x: .value("Seconds", \.time), y: .value("Voltage", \.value), series: .value("Segment", \.segment))
                     .foregroundStyle(Color.accentColor)
                     .lineStyle(StrokeStyle(lineWidth: 1.5))
+                if measuresCurrent {
+                    LinePlot(
+                        current.map { Point(time: $0.time, value: drawn($0.value), segment: $0.segment) },
+                        x: .value("Seconds", \.time), y: .value("Current", \.value), series: .value("Segment", \.segment)
+                    )
+                    .foregroundStyle(Self.currentColor)
+                    .lineStyle(StrokeStyle(lineWidth: 1.5))
+                }
                 if let selected {
                     RuleMark(x: .value("Event", Double(selected.id.ms - now) / 1000))
                         .foregroundStyle(Color.secondary)
@@ -155,14 +193,32 @@ struct PowerTimeline: View {
                     PointMark(x: .value("Seconds", Double(hovered.ms - now) / 1000), y: .value("Voltage", Double(mv) / 1000))
                         .foregroundStyle(Color.accentColor)
                 }
+                if measuresCurrent, let hoveredScan, let ua = hoveredScan.ua {
+                    PointMark(
+                        x: .value("Seconds", Double(hoveredScan.ms - now) / 1000),
+                        y: .value("Current", drawn(Double(max(ua, 0)) / 1_000_000))
+                    )
+                    .foregroundStyle(Self.currentColor)
+                }
             }
             .chartXScale(domain: -Double(seconds) ... 0)
-            .chartYScale(domain: .automatic(includesZero: true))
+            .chartYScale(domain: 0 ... voltScale.top)
             .chartYAxis {
-                AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { tick in
+                AxisMarks(position: .leading, values: (0 ... 4).map { Double($0) * voltScale.step }) { tick in
                     AxisGridLine()
                     AxisValueLabel {
-                        if let n = tick.as(Double.self) { Text(n, format: .number).frame(width: 38, alignment: .trailing) }
+                        Text(Double(tick.index) * voltScale.step, format: .number)
+                            .foregroundStyle(measuresCurrent ? Color.accentColor : .secondary)
+                            .frame(width: 38, alignment: .trailing)
+                    }
+                }
+                if measuresCurrent {
+                    AxisMarks(position: .trailing, values: (0 ... 4).map { Double($0) * voltScale.step }) { tick in
+                        AxisValueLabel {
+                            Text(Double(tick.index) * ampScale.step, format: .number)
+                                .foregroundStyle(Self.currentColor)
+                                .frame(width: 38, alignment: .leading)
+                        }
                     }
                 }
             }
@@ -205,8 +261,16 @@ struct PowerTimeline: View {
         }
     }
 
+    private func reading(_ label: String, _ value: String, _ color: Color) -> some View {
+        HStack(spacing: 6) {
+            Text(label).font(.headline)
+            Text(value).foregroundStyle(color)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
     /// A missing reading breaks the line.
-    private func points(_ samples: [Timeline.Sample]) -> [Point] {
+    private func voltage(_ samples: [Timeline.Sample]) -> [Point] {
         let now = samples.last?.ms ?? 0
         var segment = 0
         return samples.compactMap { sample in
@@ -214,7 +278,19 @@ struct PowerTimeline: View {
                 segment += 1
                 return nil
             }
-            return Point(time: Double(sample.ms - now) / 1000, volts: Double(mv) / 1000, segment: segment)
+            return Point(time: Double(sample.ms - now) / 1000, value: Double(mv) / 1000, segment: "V\(segment)")
+        }
+    }
+
+    /// Each scan at its own time, in amps.
+    private func current(_ scans: [Timeline.Current], now: Int) -> [Point] {
+        var segment = 0
+        return scans.compactMap { scan in
+            guard let ua = scan.ua else {
+                segment += 1
+                return nil
+            }
+            return Point(time: Double(scan.ms - now) / 1000, value: Double(max(ua, 0)) / 1_000_000, segment: "A\(segment)")
         }
     }
 }
@@ -267,4 +343,8 @@ struct VoltageRow: View {
 
 private func volts(_ millivolts: Int?) -> String {
     millivolts.map { "\((Double($0) / 1000).formatted(.number.precision(.fractionLength(2)))) V" } ?? "—"
+}
+
+private func amps(_ microamps: Int?) -> String {
+    microamps.map { "\((Double($0) / 1_000_000).formatted(.number.precision(.fractionLength(3)))) A" } ?? "—"
 }

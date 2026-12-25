@@ -13,9 +13,13 @@ public sealed class Recording
 
     public int? AverageMv { get; private set; }
 
+    /// The newest scan, on a hub that measures current.
+    public CurrentSample? Scan { get; private set; }
+
     public void Append(Timeline batch)
     {
         AverageMv = batch.AverageMv;
+        Scan = batch.Samples.LastOrDefault(s => s.Current is not null)?.Current ?? Scan;
         samples.AddRange(batch.Samples);
         if (samples.Count > Limit)
         {
@@ -31,7 +35,8 @@ public sealed class Recording
 
     public string Csv()
     {
-        var csv = new StringBuilder("time,mv,event\n");
+        // A scan is listed with the sample it arrived on, which it precedes by a few milliseconds.
+        var csv = new StringBuilder("time,mv,ua,event\n");
         foreach (var sample in samples)
         {
             var time = DateTimeOffset.FromUnixTimeMilliseconds(sample.Ms);
@@ -41,7 +46,7 @@ public sealed class Recording
                 var labels = string.Join(" / ", events.Select(e => e.Label));
                 text = "\"" + labels.Replace("\"", "\"\"") + "\"";
             }
-            csv.Append(CultureInfo.InvariantCulture, $"{time:yyyy-MM-ddTHH:mm:ss.fffZ},{sample.Mv},{text}\n");
+            csv.Append(CultureInfo.InvariantCulture, $"{time:yyyy-MM-ddTHH:mm:ss.fffZ},{sample.Mv},{sample.Current?.Ua},{text}\n");
         }
         return csv.ToString();
     }

@@ -34,7 +34,10 @@ struct DeviceTests {
 
     @Test func aRecordingExportsMoreThanThePlotShows() {
         var recording = Recording()
-        recording.append(.init(averageMv: 5001, samples: [.init(ms: 1_800_000_000_500, mv: 5001, events: nil)]))
+        recording.append(.init(averageMv: 5001, samples: [
+            .init(ms: 1_800_000_000_500, mv: 5001, events: nil, current: .init(ms: 1_800_000_000_496, ua: 760_400)),
+        ]))
+        #expect(recording.scan?.ua == 760_400)
         recording.append(.init(averageMv: 9014, samples: [
             .init(ms: 1_800_000_000_501, mv: nil, events: nil),
             .init(ms: 1_800_000_010_510, mv: 9014, events: [
@@ -44,10 +47,10 @@ struct DeviceTests {
         ]))
         #expect(recording.latest(seconds: 10).count == 1)
         #expect(recording.csv == """
-        time,mv,event
-        2027-01-15T08:00:00.500Z,5001,
-        2027-01-15T08:00:00.501Z,,
-        2027-01-15T08:00:10.510Z,9014,"9 V 3 A contract / USB 2 enumerated"
+        time,mv,ua,event
+        2027-01-15T08:00:00.500Z,5001,760400,
+        2027-01-15T08:00:00.501Z,,,
+        2027-01-15T08:00:10.510Z,9014,,"9 V 3 A contract / USB 2 enumerated"
 
         """)
     }

@@ -10,7 +10,7 @@ use adw::prelude::*;
 use chrono::{DateTime, SecondsFormat};
 use events::{Annotation, EventId, EventList, annotations};
 use gtk::{cairo, gio, glib};
-use iasis_api::{Timeline, TimelineSample};
+use iasis_api::{CurrentSample, Timeline, TimelineSample};
 use std::{
     cell::RefCell,
     collections::VecDeque,
@@ -27,6 +27,8 @@ struct Recording {
     /// Everything since Start, up to the limit.
     samples: VecDeque<TimelineSample>,
     average_mv: Option<u32>,
+    /// The newest scan, on a hub that measures current.
+    scan: Option<CurrentSample>,
     cursor: Option<f64>,
     seconds: u64,
 }
@@ -34,6 +36,9 @@ struct Recording {
 impl Recording {
     fn extend(&mut self, batch: Timeline) {
         self.average_mv = batch.average_mv;
+        if let Some(scan) = batch.samples.iter().rev().find_map(|s| s.current.clone()) {
+            self.scan = Some(scan);
+        }
         self.samples.extend(batch.samples);
         let extra = self.samples.len().saturating_sub(LIMIT);
         self.samples.drain(..extra);
@@ -49,12 +54,15 @@ impl Recording {
     }
 
     fn csv(&self) -> String {
-        let mut csv = String::from("time,mv,event\n");
+        // A scan is listed with the sample it arrived on, which it precedes by a few milliseconds.
+        let mut csv = String::from("time,mv,ua,event\n");
         for sample in &self.samples {
             let time = DateTime::from_timestamp_millis(sample.ms as i64)
                 .unwrap_or_default()
                 .to_rfc3339_opts(SecondsFormat::Millis, true);
             let mv = sample.mv.map(|v| v.to_string()).unwrap_or_default();
+            let ua = sample.current.as_ref().and_then(|scan| scan.ua);
+            let ua = ua.map(|v| v.to_string()).unwrap_or_default();
             let mut event = sample
                 .events
                 .iter()
@@ -64,7 +72,7 @@ impl Recording {
             if !event.is_empty() {
                 event = format!("\"{}\"", event.replace('"', "\"\""));
             }
-            writeln!(csv, "{time},{mv},{event}").unwrap();
+            writeln!(csv, "{time},{mv},{ua},{event}").unwrap();
         }
         csv
     }
@@ -141,6 +149,7 @@ pub fn open(parent: &adw::ApplicationWindow, device: &Device) {
     let recording = Rc::new(RefCell::new(Recording {
         samples: VecDeque::new(),
         average_mv: None,
+        scan: None,
         cursor: None,
         seconds: SECONDS[2],
     }));
@@ -240,6 +249,7 @@ pub fn open(parent: &adw::ApplicationWindow, device: &Device) {
         button.set_tooltip_text(Some("Stop"));
         recording.borrow_mut().samples.clear();
         recording.borrow_mut().average_mv = None;
+        recording.borrow_mut().scan = None;
         events.selected.set(None);
         events.show(&recording.borrow());
         export.set_sensitive(false);
@@ -302,6 +312,30 @@ async fn save_csv(window: adw::Window, name: String, csv: String) {
 }
 
 const TOP: f64 = 79.;
+const VOLTAGE: (f64, f64, f64) = (0.18, 0.5, 0.89);
+const CURRENT: (f64, f64, f64) = (0.9, 0.38, 0.);
+
+/// One of 4 round steps from zero, so one grid serves both axes.
+fn step(peak: f64, least: f64) -> f64 {
+    let target = peak.max(least) / 4.;
+    let magnitude = 10f64.powf(target.log10().floor());
+    let round = [1., 1.5, 2., 2.5, 3., 4., 5., 6., 7.5, 10.]
+        .into_iter()
+        .find(|round| round * magnitude >= target * 0.999_999)
+        .unwrap_or(10.);
+    round * magnitude
+}
+
+/// An axis value, such as `0.075`.
+fn tick(value: f64) -> String {
+    let text = format!("{value:.3}");
+    text.trim_end_matches('0').trim_end_matches('.').into()
+}
+
+/// A measured current, such as `2.643 A`.
+fn amps(microamps: Option<i32>) -> String {
+    microamps.map_or_else(|| "—".into(), |ua| format!("{:.3} A", f64::from(ua) / 1e6))
+}
 
 impl Recording {
     fn draw(
@@ -316,31 +350,70 @@ impl Recording {
             return Vec::new();
         };
         let samples = self.latest();
-        let (left, right) = (44., width - 24.);
+        let scans = samples.clone().filter_map(|s| s.current.as_ref());
+        let (left, right) = (44., width - if self.scan.is_some() { 56. } else { 24. });
         let (top, bottom) = (TOP, height - 32.);
         let scale = (right - left) / (1000. * self.seconds as f64);
-        let at = |ms: u64| right - (now - ms) as f64 * scale;
+        let at = |ms: u64| right - now.saturating_sub(ms) as f64 * scale;
         let cursor = self.cursor.filter(|x| (left..=right).contains(x));
         let time = now.saturating_sub(((right - cursor.unwrap_or(right)) / scale) as u64);
         let text = |x, y, content: &str| {
             cr.move_to(x, y);
             let _ = cr.show_text(content);
         };
+        let advance = |content: &str| cr.text_extents(content).map_or(0., |e| e.x_advance());
         let ink = |alpha| {
             let (red, green, blue) = (color.red(), color.green(), color.blue());
             cr.set_source_rgba(red.into(), green.into(), blue.into(), alpha);
         };
+        let paint = |(red, green, blue)| cr.set_source_rgb(red, green, blue);
         cr.set_font_size(14.);
         cr.set_line_width(1.);
-        ink(1.);
-        text(16., 23., "Voltage");
 
-        let max = samples.clone().filter_map(|s| s.mv).max().unwrap_or(0);
-        let range = (f64::from(max) / 4000.).ceil().max(1.) * 4.;
-        for step in 0..=4 {
-            let y = bottom - f64::from(step) * (bottom - top) / 4.;
+        let point = cursor.and_then(|_| samples.clone().find(|s| s.ms <= time));
+        let scan = cursor.and_then(|_| scans.clone().find(|scan| scan.ms <= time));
+        let reading = |x, label: &str, value: &str, color| {
+            ink(1.);
+            text(x, 23., label);
+            let x = x + advance(label) + 8.;
+            paint(color);
+            text(x, 23., value);
+            x + advance(value) + 20.
+        };
+        let mv = match cursor {
+            Some(_) => point.and_then(|s| s.mv.map(u32::from)),
+            None => self.average_mv,
+        };
+        let next = reading(16., "Voltage", &volts(mv), VOLTAGE);
+        if let Some(newest) = &self.scan {
+            let ua = if cursor.is_some() {
+                scan.and_then(|scan| scan.ua)
+            } else {
+                newest.ua
+            };
+            reading(next, "Current", &amps(ua), CURRENT);
+        }
+        if cursor.is_some() {
+            let when = point.filter(|s| s.mv.is_some()).map_or(time, |s| s.ms);
+            let label = format!("{:.3} s", 0. - (now - when) as f64 / 1000.);
             ink(0.75);
-            text(14., y + 4., &format!("{}", range * f64::from(step) / 4.));
+            text(right - advance(&label), 23., &label);
+        }
+
+        let peak = samples.clone().filter_map(|s| s.mv).max().unwrap_or(0);
+        let volt_step = step(f64::from(peak) / 1000., 5.);
+        let peak = scans.clone().filter_map(|scan| scan.ua).max().unwrap_or(0);
+        let amp_step = step(f64::from(peak) / 1e6, 0.1);
+        for index in 0..=4 {
+            let y = bottom - f64::from(index) * (bottom - top) / 4.;
+            if self.scan.is_some() {
+                paint(CURRENT);
+                text(right + 8., y + 4., &tick(amp_step * f64::from(index)));
+                paint(VOLTAGE);
+            } else {
+                ink(0.75);
+            }
+            text(14., y + 4., &tick(volt_step * f64::from(index)));
             cr.move_to(left, y);
             cr.line_to(right, y);
             ink(0.16);
@@ -354,9 +427,7 @@ impl Recording {
         }
 
         let events = self.events();
-        let labels = annotations(&events, left, right, at, |s| {
-            cr.text_extents(s).map_or(0., |e| e.x_advance())
-        });
+        let labels = annotations(&events, left, right, at, advance);
         for label in &labels {
             let members = &events[label.members.clone()];
             let highlight = members.iter().any(|(id, _)| Some(*id) == selected);
@@ -391,29 +462,37 @@ impl Recording {
             cr.set_dash(&[], 0.);
         }
 
-        cr.set_source_rgb(0.18, 0.5, 0.89);
-        let point = cursor.and_then(|_| samples.clone().find(|s| s.ms <= time));
-        let label = if cursor.is_some() {
-            let voltage = volts(point.and_then(|s| s.mv.map(u32::from)));
-            let when = point.filter(|s| s.mv.is_some()).map_or(time, |s| s.ms);
-            format!("{:.3} s   {voltage}", 0. - (now - when) as f64 / 1000.)
-        } else {
-            volts(self.average_mv)
+        let y = |value: f64, step: f64| bottom - (bottom - top) * value / (step * 4.);
+        let dot = |x, y| {
+            cr.new_sub_path();
+            cr.arc(x, y, 3.5, 0., std::f64::consts::TAU);
+            let _ = cr.fill();
         };
-        if let Ok(size) = cr.text_extents(&label) {
-            text(right - size.x_advance(), 23., &label);
+        cr.set_line_width(1.6);
+        // A missing reading breaks either line.
+        if self.scan.is_some() {
+            paint(CURRENT);
+            let y = |ua: i32| y(f64::from(ua.max(0)) / 1e6, amp_step);
+            if let Some(scan) = scan
+                && let Some(ua) = scan.ua
+            {
+                dot(at(scan.ms), y(ua));
+            }
+            for scan in scans {
+                match scan.ua {
+                    Some(ua) => cr.line_to(at(scan.ms), y(ua)),
+                    None => cr.new_sub_path(),
+                }
+            }
+            let _ = cr.stroke();
         }
-        let y = |mv| bottom - (bottom - top) * f64::from(mv) / (1000. * range);
+        paint(VOLTAGE);
+        let y = |mv: u16| y(f64::from(mv) / 1000., volt_step);
         if let Some(point) = point
             && let Some(mv) = point.mv
         {
-            cr.new_sub_path();
-            cr.arc(at(point.ms), y(mv), 3.5, 0., std::f64::consts::TAU);
-            let _ = cr.fill();
+            dot(at(point.ms), y(mv));
         }
-        cr.set_line_width(1.6);
-        cr.new_path();
-        // A missing reading breaks the line.
         for sample in samples {
             match sample.mv {
                 Some(mv) => cr.line_to(at(sample.ms), y(mv)),
@@ -528,6 +607,7 @@ mod tests {
         let mut recording = Recording {
             samples: VecDeque::new(),
             average_mv: None,
+            scan: None,
             cursor: None,
             seconds: 10,
         };
@@ -545,25 +625,32 @@ mod tests {
                 .collect(),
             current: None,
         };
+        let scan = CurrentSample {
+            ms: 1_800_000_000_496,
+            ua: Some(760_400),
+        };
+        let mut samples = vec![
+            sample(500, Some(5001), &[]),
+            sample(501, None, &[]),
+            sample(
+                10_510,
+                Some(9014),
+                &["9 V 3 A contract", "USB 2, \"ready\""],
+            ),
+        ];
+        samples[0].current = Some(scan.clone());
         recording.extend(Timeline {
             average_mv: Some(9014),
-            samples: vec![
-                sample(500, Some(5001), &[]),
-                sample(501, None, &[]),
-                sample(
-                    10_510,
-                    Some(9014),
-                    &["9 V 3 A contract", "USB 2, \"ready\""],
-                ),
-            ],
+            samples,
         });
         assert_eq!(recording.latest().count(), 1);
+        assert_eq!(recording.scan, Some(scan));
         assert_eq!(
             recording.csv(),
-            "time,mv,event\n\
-             2027-01-15T08:00:00.500Z,5001,\n\
-             2027-01-15T08:00:00.501Z,,\n\
-             2027-01-15T08:00:10.510Z,9014,\"9 V 3 A contract / USB 2, \"\"ready\"\"\"\n"
+            "time,mv,ua,event\n\
+             2027-01-15T08:00:00.500Z,5001,760400,\n\
+             2027-01-15T08:00:00.501Z,,,\n\
+             2027-01-15T08:00:10.510Z,9014,,\"9 V 3 A contract / USB 2, \"\"ready\"\"\"\n"
         );
     }
 }

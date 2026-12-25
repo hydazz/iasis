@@ -10,17 +10,18 @@ public class RecordingTests
     public void ARecordingExportsMoreThanThePlotShows()
     {
         var recording = new Recording();
-        recording.Append(new Timeline(5001, [new(1_800_000_000_500, 5001)]));
+        recording.Append(new Timeline(5001, [new(1_800_000_000_500, 5001, Current: new(1_800_000_000_496, 760_400))]));
         recording.Append(new Timeline(9014, [
             new(1_800_000_000_501, null),
             new(1_800_000_010_510, 9014, [new("9 V 3 A contract", false, false, 9000), new("USB 2, \"A\"", false, true)]),
         ]));
         Assert.Single(recording.Latest(10));
+        Assert.Equal(760_400, recording.Scan?.Ua);
         Assert.Equal(
-            "time,mv,event\n" +
-            "2027-01-15T08:00:00.500Z,5001,\n" +
-            "2027-01-15T08:00:00.501Z,,\n" +
-            "2027-01-15T08:00:10.510Z,9014,\"9 V 3 A contract / USB 2, \"\"A\"\"\"\n",
+            "time,mv,ua,event\n" +
+            "2027-01-15T08:00:00.500Z,5001,760400,\n" +
+            "2027-01-15T08:00:00.501Z,,,\n" +
+            "2027-01-15T08:00:10.510Z,9014,,\"9 V 3 A contract / USB 2, \"\"A\"\"\"\n",
             recording.Csv());
     }
 

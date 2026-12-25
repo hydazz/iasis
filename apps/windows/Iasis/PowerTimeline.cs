@@ -13,7 +13,7 @@ using Windows.Foundation;
 
 namespace Iasis;
 
-/// A port's sampled voltage and observed changes.
+/// A port's sampled voltage, its current where the hub measures it, and observed changes.
 public sealed partial class PowerTimeline : Window
 {
     private const double Left = 44;
@@ -26,25 +26,36 @@ public sealed partial class PowerTimeline : Window
     private readonly Button export = new() { Content = "Export CSV…", IsEnabled = false };
     private readonly ComboBox range = new() { ItemsSource = Recording.Ranges.Select(s => $"{s} s").ToList(), SelectedIndex = 2 };
     private readonly Canvas chart = new() { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
-    private readonly TextBlock reading = new() { Foreground = Theme.Hue(Hue.Blue) };
+    private readonly TextBlock voltageTitle = Make.Text("Voltage");
+    private readonly TextBlock reading = new() { Foreground = Theme.Hue(Hue.Blue), Margin = new Thickness(8, 0, 20, 0) };
+    private readonly TextBlock currentTitle = Make.Text("Current");
+    private readonly TextBlock current = new() { Foreground = Theme.Hue(Hue.Amber), Margin = new Thickness(8, 0, 0, 0) };
+    private readonly StackPanel legend = new() { Orientation = Orientation.Horizontal };
+    private readonly TextBlock offset = Make.Text(style: "Secondary");
     private readonly Ellipse hover = new() { Width = 7, Height = 7, Fill = Theme.Hue(Hue.Blue) };
+    private readonly Ellipse scanHover = new() { Width = 7, Height = 7, Fill = Theme.Hue(Hue.Amber) };
     private readonly Canvas strip = new() { Height = 36, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 32, 0, 0) };
     private readonly ToggleButton toggle = new() { Content = "Events" };
     private readonly ListView list = new() { Width = 224, SelectionMode = ListViewSelectionMode.Single, Visibility = Visibility.Collapsed };
     private readonly TextBlock measure = Make.Text();
     private List<TimedEvent> events = [];
     private (long Ms, int Index)? selected;
-    private double volts;
+    private double voltStep;
+    private double ampStep;
     private bool updating;
 
     private int Seconds => Recording.Ranges[range.SelectedIndex];
-    private double Right => chart.ActualWidth - 24;
+    private double Right => chart.ActualWidth - (recording.Scan is null ? 24 : 56);
     private double Bottom => chart.ActualHeight - 32;
     private double Scale => (Right - Left) / (Seconds * 1000);
 
     public PowerTimeline(AgentModel model, Device device)
     {
         name = $"{device.HubTitle} Port {device.Port.Number}";
+        foreach (var item in new[] { voltageTitle, reading, currentTitle, current })
+        {
+            legend.Children.Add(item);
+        }
         range.SelectionChanged += (_, _) => Draw();
         ToolTipService.SetToolTip(range, "Time Range");
         var error = Make.Text(style: "Critical", wrap: true);
@@ -200,21 +211,42 @@ public sealed partial class PowerTimeline : Window
         var now = samples[^1].Ms;
         var time = now - (Right - (x ?? Right)) / Scale;
         var sample = x is null ? null : samples.LastOrDefault(s => s.Ms <= time);
-        var mv = x is null ? recording.AverageMv : sample?.Mv;
-        reading.Text = x is null ? PowerReadings.Volts(mv) : $"{((sample?.Ms ?? time) - now) / 1000:0.000} s   {PowerReadings.Volts(mv)}";
-        reading.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        Canvas.SetLeft(reading, Right - reading.DesiredSize.Width);
-        Make.Collapse(hover, sample?.Mv is null);
-        if (sample?.Mv is int voltage)
+        var scan = x is null ? null : samples.LastOrDefault(s => s.Current?.Ms <= time)?.Current;
+        reading.Text = PowerReadings.Volts(x is null ? recording.AverageMv : sample?.Mv);
+        current.Text = PowerReadings.Amps(x is null ? recording.Scan?.Ua : scan?.Ua);
+        offset.Text = x is null ? "" : $"{((sample?.Ms ?? time) - now) / 1000:0.000} s";
+        offset.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        Canvas.SetLeft(offset, Right - offset.DesiredSize.Width);
+        Mark(hover, sample?.Ms, VoltHeight(sample?.Mv));
+        Mark(scanHover, scan?.Ms, AmpHeight(scan?.Ua));
+
+        void Mark(Ellipse dot, long? ms, double? height)
         {
-            Canvas.SetLeft(hover, Position(sample.Ms) - hover.Width / 2);
-            Canvas.SetTop(hover, HeightAt(voltage) - hover.Height / 2);
+            Make.Collapse(dot, height is null);
+            if (ms is long at && height is double y)
+            {
+                Canvas.SetLeft(dot, Position(at) - dot.Width / 2);
+                Canvas.SetTop(dot, y - dot.Height / 2);
+            }
         }
     }
 
     private double Position(long ms) => Right - (samples[^1].Ms - ms) * Scale;
 
-    private double HeightAt(int mv) => Bottom - (Bottom - Top) * mv / (1000 * volts);
+    private double? VoltHeight(int? mv) => mv is int value ? HeightAt(value / 1000d, voltStep) : null;
+
+    private double? AmpHeight(int? ua) => ua is int value ? HeightAt(Math.Max(value, 0) / 1e6, ampStep) : null;
+
+    private double HeightAt(double value, double step) => Bottom - (Bottom - Top) * value / (step * 4);
+
+    /// One of 4 round steps from zero, so one grid serves both axes.
+    private static double Step(double peak, double least)
+    {
+        var target = Math.Max(peak, least) / 4;
+        var magnitude = Math.Pow(10, Math.Floor(Math.Log10(target)));
+        double[] round = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 7.5, 10];
+        return round.First(step => step * magnitude >= target * 0.999_999) * magnitude;
+    }
 
     private void Draw()
     {
@@ -233,41 +265,61 @@ public sealed partial class PowerTimeline : Window
             strip.Children.Clear();
             return;
         }
-        volts = Math.Max(1, Math.Ceiling((samples.Max(s => s.Mv) ?? 0) / 4000d)) * 4;
-        var title = Make.Text("Voltage (V)");
-        Add(title, 16, 7);
-        Add(reading, 0, 7);
-        Annotate(title.Foreground);
+        var measures = recording.Scan is not null;
+        voltStep = Step((samples.Max(s => s.Mv) ?? 0) / 1000d, 5);
+        ampStep = Step((samples.Max(s => s.Current?.Ua) ?? 0) / 1e6, 0.1);
+        Make.Collapse(currentTitle, !measures);
+        Make.Collapse(current, !measures);
+        Add(legend, 16, 7);
+        Add(offset, 0, 7);
+        Annotate(voltageTitle.Foreground);
         for (var step = 0; step <= 4; step++)
         {
             var y = Bottom - step * (Bottom - Top) / 4;
-            Add(Make.Text($"{volts * step / 4}", "CaptionSecondary"), 12, y - 9);
-            chart.Children.Add(new Line { X1 = Left, X2 = Right, Y1 = y, Y2 = y, Stroke = title.Foreground, StrokeThickness = 1, Opacity = 0.16 });
+            var label = Make.Text($"{voltStep * step:0.###}", "CaptionSecondary");
+            if (measures)
+            {
+                label.Foreground = reading.Foreground;
+                var amps = Make.Text($"{ampStep * step:0.###}", "CaptionSecondary");
+                amps.Foreground = current.Foreground;
+                Add(amps, Right + 8, y - 9);
+            }
+            Add(label, 12, y - 9);
+            chart.Children.Add(new Line { X1 = Left, X2 = Right, Y1 = y, Y2 = y, Stroke = voltageTitle.Foreground, StrokeThickness = 1, Opacity = 0.16 });
         }
         for (var step = 0; step <= 5; step++)
         {
             var seconds = -step * Seconds / 5.0;
             Add(Make.Text($"{seconds:0.#} s", "CaptionSecondary"), Right + seconds * 1000 * Scale - 12, Bottom + 3);
         }
-        var color = reading.Foreground;
-        Polyline? line = null;
-        foreach (var sample in samples)
+        if (measures)
         {
-            // A missing reading breaks the line.
-            if (sample.Mv is not int mv)
-            {
-                line = null;
-                continue;
-            }
-            if (line is null)
-            {
-                line = new Polyline { Stroke = color, StrokeThickness = 1.6 };
-                chart.Children.Add(line);
-            }
-            line.Points.Add(new Point(Position(sample.Ms), HeightAt(mv)));
+            Trace(samples.Where(s => s.Current is not null).Select(s => (s.Current!.Ms, AmpHeight(s.Current.Ua))), current.Foreground);
         }
+        Trace(samples.Select(s => (s.Ms, VoltHeight(s.Mv))), reading.Foreground);
+        chart.Children.Add(scanHover);
         chart.Children.Add(hover);
         Inspect(x);
+
+        void Trace(IEnumerable<(long Ms, double? Height)> points, Brush stroke)
+        {
+            Polyline? line = null;
+            foreach (var (ms, height) in points)
+            {
+                // A missing reading breaks the line.
+                if (height is not double y)
+                {
+                    line = null;
+                    continue;
+                }
+                if (line is null)
+                {
+                    line = new Polyline { Stroke = stroke, StrokeThickness = 1.6 };
+                    chart.Children.Add(line);
+                }
+                line.Points.Add(new Point(Position(ms), y));
+            }
+        }
 
         void Add(UIElement item, double left, double top)
         {
