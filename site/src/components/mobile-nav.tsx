@@ -22,7 +22,7 @@ function MobileNav() {
 
   // Closing the sheet releases keyboard focus when the desktop navigation appears.
   useEffect(() => {
-    const desktop = window.matchMedia("(min-width: 48rem)");
+    const desktop = window.matchMedia("(min-width: 64rem)");
     const closeOnDesktop = () => {
       if (desktop.matches) setOpen(false);
     };
@@ -37,7 +37,7 @@ function MobileNav() {
           <Button
             variant="ghost"
             size="icon"
-            className="rounded-full md:hidden"
+            className="rounded-full lg:hidden"
             aria-label="Open navigation"
           />
         }

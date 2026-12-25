@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AppleDeploymentRouteImport } from './routes/apple-deployment'
 import { Route as DocsRouteImport } from './routes/docs'
 import { Route as HardwareRouteImport } from './routes/hardware'
 import { Route as NoticesRouteImport } from './routes/notices'
@@ -22,6 +23,11 @@ import { Route as ApiWaitlistRouteImport } from './routes/api/waitlist'
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AppleDeploymentRoute = AppleDeploymentRouteImport.update({
+  id: '/apple-deployment',
+  path: '/apple-deployment',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DocsRoute = DocsRouteImport.update({
@@ -67,6 +73,7 @@ const ApiWaitlistRoute = ApiWaitlistRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/apple-deployment': typeof AppleDeploymentRoute
   '/docs': typeof DocsRoute
   '/hardware': typeof HardwareRoute
   '/notices': typeof NoticesRoute
@@ -78,6 +85,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/apple-deployment': typeof AppleDeploymentRoute
   '/docs': typeof DocsRoute
   '/hardware': typeof HardwareRoute
   '/notices': typeof NoticesRoute
@@ -90,6 +98,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/apple-deployment': typeof AppleDeploymentRoute
   '/docs': typeof DocsRoute
   '/hardware': typeof HardwareRoute
   '/notices': typeof NoticesRoute
@@ -103,6 +112,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/apple-deployment'
     | '/docs'
     | '/hardware'
     | '/notices'
@@ -114,6 +124,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/apple-deployment'
     | '/docs'
     | '/hardware'
     | '/notices'
@@ -125,6 +136,7 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/apple-deployment'
     | '/docs'
     | '/hardware'
     | '/notices'
@@ -137,6 +149,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  AppleDeploymentRoute: typeof AppleDeploymentRoute
   DocsRoute: typeof DocsRoute
   HardwareRoute: typeof HardwareRoute
   NoticesRoute: typeof NoticesRoute
@@ -154,6 +167,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/apple-deployment': {
+      id: '/apple-deployment'
+      path: '/apple-deployment'
+      fullPath: '/apple-deployment'
+      preLoaderRoute: typeof AppleDeploymentRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/docs': {
@@ -217,6 +237,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  AppleDeploymentRoute: AppleDeploymentRoute,
   DocsRoute: DocsRoute,
   HardwareRoute: HardwareRoute,
   NoticesRoute: NoticesRoute,

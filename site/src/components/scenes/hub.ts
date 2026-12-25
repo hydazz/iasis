@@ -1,6 +1,6 @@
 import { useGLTF } from "@react-three/drei";
 import { useEffect, useMemo } from "react";
-import { Box3, Group, Mesh, MeshStandardMaterial, Vector3 } from "three";
+import { Box3, FrontSide, Group, Mesh, MeshStandardMaterial, Vector3 } from "three";
 
 import { hubModels } from "./models";
 
@@ -35,6 +35,8 @@ export function useHub(model: keyof typeof hubModels): Hub {
       if (!(material instanceof MeshStandardMaterial) || !material.emissiveMap) return;
       shell = material.clone();
       if (model === "clear") {
+        // The inside of the lid sits flush against the display glass.
+        shell.side = FrontSide;
         shell.depthWrite = false;
         mesh.renderOrder = 1;
       }

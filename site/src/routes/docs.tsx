@@ -9,7 +9,7 @@ export const Route = createFileRoute("/docs")({
   head: () =>
     seo({
       title: "Documentation",
-      description: "Iasis setup guides, API reference and hardware files.",
+      description: "Guides and reference for Iasis.",
       pathname: "/docs",
     }),
   component: Docs,
@@ -20,8 +20,13 @@ const sections = [
     name: "Using Iasis",
     links: [
       {
+        title: "Installation",
+        body: "Get the app and command line tools for your computer.",
+        url: guides.install,
+      },
+      {
         title: "Operating Guide",
-        body: "Restore or revive devices, choose images and set up a batch.",
+        body: "Use the desktop app to manage ports and run jobs.",
         url: guides.operating,
       },
       {
@@ -36,7 +41,7 @@ const sections = [
       },
       {
         title: "Power",
-        body: "Choose a supply for the devices you're charging.",
+        body: "Choose a supply and check the limits on host power.",
         url: `${guides.hub}#power`,
       },
     ],
@@ -46,7 +51,7 @@ const sections = [
     links: [
       {
         title: "Command Line",
-        body: "Select ports and follow jobs in a terminal.",
+        body: "Control Iasis from a terminal or script.",
         url: guides.cli,
       },
       { title: "Local API", body: "Write a client for the local agent.", url: guides.api },
@@ -55,18 +60,18 @@ const sections = [
         body: "Save USB and Power Delivery events to a log.",
         url: guides.report,
       },
-      { title: "Firmware", body: "Build, update or recover IasisOS.", url: guides.firmware },
+      { title: "Firmware", body: "Update or recover IasisOS.", url: guides.firmware },
     ],
   },
   {
-    name: "Build Files",
+    name: "Design Files",
     links: [
       {
         title: "Board",
         body: "Schematics, PCB layout and board exports.",
         url: guides.boardFiles,
       },
-      { title: "Printed Case", body: "Case files, parts and assembly.", url: guides.case },
+      { title: "Case", body: "CAD files and dimensions.", url: guides.case },
     ],
   },
 ];

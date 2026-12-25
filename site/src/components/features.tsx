@@ -1,36 +1,40 @@
 import { Link } from "@tanstack/react-router";
 import {
+  Activity,
   ArrowLeftRight,
   ArrowRight,
   PlugZap,
-  SlidersHorizontal,
+  Power,
   UsbCPort,
   type LucideIcon,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import { GuideLink } from "@/components/guide-link";
 import { FramedSection, Lead, SplitSection } from "@/components/page-section";
 import { Stage } from "@/components/stage";
 import { Badge } from "@/components/ui/badge";
+import { Button, textLink } from "@/components/ui/button";
+import { Confetti } from "@/components/ui/confetti";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ShimmerButton } from "@/components/ui/shimmer-button";
+import { Slider } from "@/components/ui/slider";
 import {
   Table,
   TableBody,
-  TableCaption,
   TableCell,
   TableHead,
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
 import { guides } from "@/content";
+import { cn } from "@/lib/utils";
 
 const specs: { icon: LucideIcon; value: string; label: string }[] = [
-  { icon: UsbCPort, value: "5 × USB-C", label: "Device ports" },
+  { icon: UsbCPort, value: "5 x USB-C", label: "Individually switched" },
   { icon: ArrowLeftRight, value: "10 Gbps", label: "Shared host link" },
   { icon: PlugZap, value: "USB PD", label: "Up to 80 W per port" },
-  { icon: SlidersHorizontal, value: "Per-Port Control", label: "Power, DFU and reboot" },
+  { icon: Activity, value: "Power Timeline", label: "Voltage and PD events" },
 ];
 
 export function Specs() {
@@ -54,17 +58,127 @@ export function Specs() {
   );
 }
 
+export function HostPlatforms() {
+  return (
+    <ul aria-label="Supported hosts" className="flex gap-2">
+      {["macOS", "Windows", "Linux"].map((host) => (
+        <li key={host}>
+          <Badge variant="outline">{host}</Badge>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// Volts that the 5 V fan won't survive.
+const tooMuch = 12;
+const fan = { x: 0.47, y: 0.54 };
+const sparks = {
+  origin: fan,
+  particleCount: 70,
+  spread: 360,
+  startVelocity: 20,
+  ticks: 45,
+  scalar: 0.45,
+  shapes: ["circle" as const],
+  colors: ["#fff3b0", "#ffd23f", "#ff8c1a", "#ff4d00"],
+};
+const smoke = {
+  origin: fan,
+  particleCount: 22,
+  spread: 70,
+  startVelocity: 7,
+  gravity: -0.3,
+  ticks: 130,
+  scalar: 2.8,
+  flat: true,
+  shapes: ["circle" as const],
+  colors: ["#6e6e6e", "#8f8f8f", "#b5b5b5"],
+};
+
+export function PortsSection() {
+  const [on, setOn] = useState(true);
+  const [volts, setVolts] = useState(5);
+  const [broken, setBroken] = useState(false);
+  const set = (power: boolean, voltage: number) => {
+    setOn(power);
+    setVolts(voltage);
+    setBroken(power && voltage >= tooMuch);
+  };
+  return (
+    <SplitSection
+      aria-labelledby="ports-title"
+      bleed
+      aside={
+        <div className="relative w-full">
+          <Stage
+            scene="fan"
+            state={broken ? "broken" : on ? String(volts) : "off"}
+            className="aspect-[4/3] w-full md:aspect-auto md:h-full md:min-h-[30rem]"
+          />
+          {broken &&
+            [smoke, sparks].map((options) => (
+              <Confetti
+                key={options.spread}
+                aria-hidden="true"
+                className={cn(
+                  "pointer-events-none absolute inset-0 size-full",
+                  options === smoke && "opacity-70 blur-[5px]",
+                )}
+                globalOptions={{ resize: true, useWorker: false, disableForReducedMotion: true }}
+                options={options}
+              />
+            ))}
+          <p role="status" className="absolute inset-x-0 top-[4%] text-center md:top-[12%]">
+            {broken && (
+              <span className="inline-block -rotate-6 text-4xl font-semibold tracking-tight transition duration-300 starting:scale-50 starting:opacity-0">
+                Oops!
+              </span>
+            )}
+          </p>
+        </div>
+      }
+    >
+      <h2 id="ports-title">Control Each Port</h2>
+      <Lead>
+        Each port switches on its own and can supply 4.2-20 V. There's a 5 V fan on port 3.
+      </Lead>
+      <div className="flex max-w-sm flex-col gap-3">
+        <div className="flex justify-between text-sm">
+          <span id="voltage-label">Voltage</span>
+          <span className="text-muted-foreground tabular-nums">{volts} V</span>
+        </div>
+        <Slider
+          aria-labelledby="voltage-label"
+          min={4.2}
+          max={20}
+          step={0.1}
+          value={[volts]}
+          disabled={broken}
+          onValueChange={(value) => set(on, Array.isArray(value) ? value[0] : value)}
+        />
+      </div>
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
+        <Button size="lg" onClick={() => (broken ? set(true, 5) : set(!on, volts))}>
+          <Power data-icon="inline-start" />
+          {broken ? "Replace Fan" : on ? "Turn Fan Off" : "Turn Fan On"}
+        </Button>
+        <Link to="/hardware" className={textLink}>
+          Explore Hardware <ArrowRight data-icon="inline-end" />
+        </Link>
+      </div>
+    </SplitSection>
+  );
+}
+
 const times = [
-  { model: "MacBook Air (M5)", link: "USB 3", one: "4–5 min", five: "7.5 min" },
-  { model: "MacBook Air (M1)", link: "USB 2", one: "13–15 min", five: "48–58 min" },
+  { model: "MacBook Air (M5)", link: "USB 3", one: "4 min", five: "7 min" },
+  { model: "MacBook Air (M1)", link: "USB 2", one: "14 min", five: "53 min" },
 ];
 
-function RestoreTimes() {
+export function RestoreTimes() {
   return (
     <Table className="tabular-nums">
-      <TableCaption className="mt-3 text-left text-xs">
-        With the restore image already downloaded.
-      </TableCaption>
       <TableHeader>
         <TableRow>
           <TableHead>Mac</TableHead>
@@ -99,9 +213,12 @@ export function RestoreSection() {
       <div className="site-cell flex flex-col gap-5 max-md:pb-0">
         <h2 id="restore-title">Restore 5 at Once</h2>
         <Lead>
-          Pick the devices to erase. Iasis gets them into DFU or recovery and installs a fresh copy
-          of the OS. Need to keep the data? Choose Revive.
+          Iasis can put Apple devices into DFU and install a fresh copy of the OS. Macs, iPhones and
+          iPads can share a batch.
         </Lead>
+        <Link to="/apple-deployment" className={textLink}>
+          Apple Deployment <ArrowRight data-icon="inline-end" />
+        </Link>
       </div>
       <div className="site-cell flex min-w-0 items-center max-md:pt-5 md:border-l">
         <RestoreTimes />
@@ -122,9 +239,8 @@ export function ActivationSection() {
     >
       <h2 id="activation-title">Activation & Enrollment</h2>
       <Lead>
-        Iasis can activate a batch of iPhones and iPads and start enrollment without someone tapping
-        through Setup Assistant on each one. If Setup Assistant asks for a sign-in, finish
-        enrollment on the device.
+        Iasis can activate iPhones and iPads and start Automated Device Enrollment without someone
+        tapping through Setup Assistant. If it asks for a sign-in, finish on the device.
       </Lead>
       <GuideLink href={guides.setup}>Setup Options</GuideLink>
     </SplitSection>
@@ -190,8 +306,8 @@ export function CableSections() {
         stage={<Stage scene="power" className="aspect-[4/3] border-t" />}
       >
         <Lead>
-          A laptop can power Iasis and share its internet connection over USB-C. Even a table
-          without a power point can be a restore bench.
+          A laptop can power Iasis over USB-C. Even a table without a power point can be a restore
+          bench.
         </Lead>
         <GuideLink href={`${guides.hub}#power`}>Power</GuideLink>
       </Feature>

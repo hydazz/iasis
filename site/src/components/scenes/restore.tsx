@@ -69,7 +69,7 @@ function Restore({ still, seen, element }: SceneProps) {
       const [dfu, start, done] = steps[i];
       if (time < dfu) {
         device.show({ show: "home" });
-        light("ready");
+        light("white");
       } else if (time < start) {
         device.show({ show: "off" });
         light("white", 0.8 * pulsing(time));
@@ -78,7 +78,7 @@ function Restore({ still, seen, element }: SceneProps) {
         light("purple", pulsing(time));
       } else {
         device.show({ show: "hello" });
-        light("ready");
+        light("green");
       }
     });
 

@@ -63,7 +63,7 @@
   }
 
   h1 {
-    font-size: clamp(2.75rem, 4.6vw, 4.75rem);
+    font-size: clamp(min(2.75rem, 12.5vw), 4.6vw, 4.75rem);
     line-height: 1.02;
     letter-spacing: -0.058em;
   }

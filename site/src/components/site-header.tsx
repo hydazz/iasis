@@ -18,9 +18,9 @@ function SiteHeader() {
       id="site-header"
       className="sticky top-0 z-40 border-b bg-background/80 backdrop-blur-lg backdrop-saturate-150"
     >
-      <div className="site-container rails rail-junctions relative grid h-(--header-height) grid-cols-[1fr_auto] items-center gap-4 px-(--site-pad) md:grid-cols-[1fr_auto_1fr]">
+      <div className="site-container rails rail-junctions relative grid h-(--header-height) grid-cols-[1fr_auto] items-center gap-4 px-(--site-pad) lg:grid-cols-[1fr_auto_1fr]">
         <Logo />
-        <nav aria-label="Main navigation" className="hidden items-center gap-1 md:flex">
+        <nav aria-label="Main navigation" className="hidden items-center gap-1 lg:flex">
           {navItems.map((item) => (
             <Link
               key={item.href}
@@ -38,7 +38,7 @@ function SiteHeader() {
             aria-label="Iasis on GitHub"
             className={cn(
               buttonVariants({ variant: "ghost", size: "icon" }),
-              "hidden rounded-full md:inline-flex",
+              "hidden rounded-full lg:inline-flex",
             )}
           >
             <GitHubIcon />

@@ -1,4 +1,4 @@
-import { Euler, Group, type Object3D, Quaternion, Vector3, Vector4 } from "three";
+import { Euler, Group, type Object3D, Quaternion, Vector3 } from "three";
 
 import { type Hub, portX } from "./hub";
 import {
@@ -55,25 +55,18 @@ export function row(devices: readonly { kind: DeviceKind; colour: string }[], to
 }
 
 const colours = {
-  ready: [0, 0, 0],
   white: [1, 1, 1],
+  green: [0, 1, 0],
   purple: [0.77, 0.04, 1],
+  cyan: [0, 1, 1],
+  red: [1, 0, 0],
 } as const;
 
-// Each sixth of the panel map holds one LED. Keep the exported colour for
-// ready ports and the status LED. Other signals retain the white centre.
+// Tint the 5 white port lights. The last sixth is the status light.
 const portEmission = /* glsl */ `
   #include <emissivemap_fragment>
   int port = int(vEmissiveMapUv.x * 6.0);
-  if (port < 5) {
-    vec4 led = portLights[port];
-    if (led.rgb != vec3(0.0)) {
-      vec3 glow = totalEmissiveRadiance;
-      float centre = min(min(glow.r, glow.g), glow.b);
-      totalEmissiveRadiance = mix(vec3(centre), vec3(max3(glow)), led.rgb);
-    }
-    totalEmissiveRadiance *= led.a;
-  }
+  if (port < 5) totalEmissiveRadiance *= portLights[port];
 `;
 
 type Placed = {
@@ -114,11 +107,11 @@ export class Bench {
   readonly roots: Object3D[];
 
   constructor(kit: Kit, hub: Hub, spots: readonly Spot[]) {
-    const lights = portX.map(() => new Vector4(0, 0, 0, 0));
+    const lights = portX.map(() => new Vector3());
     hub.shell.onBeforeCompile = (shader) => {
       shader.uniforms.portLights = { value: lights };
       shader.fragmentShader =
-        "uniform vec4 portLights[5];\n" +
+        "uniform vec3 portLights[5];\n" +
         shader.fragmentShader.replace("#include <emissivemap_fragment>", portEmission);
     };
     this.devices = spots.map((spot) => {
@@ -142,7 +135,7 @@ export class Bench {
         device,
         light: (colour, level = 1) => {
           const [r, g, b] = colours[colour];
-          lights[spot.port].set(r, g, b, level);
+          lights[spot.port].set(r, g, b).multiplyScalar(level);
         },
         cable,
         plug: devicePlug,

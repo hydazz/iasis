@@ -10,7 +10,7 @@ import {
   useCamera,
   useTimeline,
 } from "./canvas";
-import { useHub } from "./hub";
+import { pulsing, useHub } from "./hub";
 import { smooth, span, springOut } from "./motion";
 import { Kit } from "./objects";
 import { type ScreenState, setupScreens } from "./screens";
@@ -102,7 +102,8 @@ function Activation({ still, seen, element }: SceneProps) {
       device.inflate(0.22 * gulp);
       bench.rest(i);
       device.show(screen(time, i, steps));
-      light("ready", 1 + pressed);
+      if (steps === squeezes.length) light("green");
+      else light("purple", pulsing(time));
     });
   });
 

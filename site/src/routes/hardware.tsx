@@ -1,21 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
 
+import enclosure from "@/assets/parts/case.webp";
 import { ChipSection } from "@/components/chips";
 import { GuideLink } from "@/components/guide-link";
 import { HubScreen } from "@/components/hub-screen";
 import { PageHero } from "@/components/page-hero";
-import { FramedSection, Lead, SplitSection } from "@/components/page-section";
+import { Lead, SplitSection } from "@/components/page-section";
 import { Stage } from "@/components/stage";
-import { Button } from "@/components/ui/button";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { Table, TableBody, TableCell, TableHead, TableRow } from "@/components/ui/table";
 import { guides } from "@/content";
 import { seo } from "@/lib/seo";
 
@@ -23,57 +15,27 @@ export const Route = createFileRoute("/hardware")({
   head: () =>
     seo({
       title: "Hardware",
-      description: "How Iasis controls each USB-C port and shares power across all five.",
+      description:
+        "Inside the Iasis USB-C hub. Each of its 5 ports has independent power control and voltage sensing.",
       pathname: "/hardware",
     }),
   component: Hardware,
 });
 
-const limits = [
-  { connection: "Input", power: "Up to 100 W" },
-  { connection: "Device voltages", power: "5, 9, 15 or 20 V, depending on the supply" },
-  { connection: "Single port", power: "Up to 3 A, or 4 A (80 W) through a 5 A cable" },
-  {
-    connection: "Across all ports",
-    power: "Available supply power after board and cable losses",
-  },
-];
-
-function PortsSection() {
-  const [on, setOn] = useState(true);
-  const [status, setStatus] = useState("");
-  const run = () => {
-    setOn(!on);
-    setStatus(on ? "Iasis port 3: off" : "Iasis port 3: on");
-  };
+function Specifications({ rows }: { rows: [string, string][] }) {
   return (
-    <FramedSection aria-labelledby="ports-title" className="grid md:grid-cols-2">
-      <div className="site-cell flex flex-col gap-5 md:pb-8">
-        <h2 id="ports-title">Programmable Ports</h2>
-        <Lead>
-          Power-cycle a stuck peripheral or check the voltage it negotiated, from the app, command
-          line or local API. There's a USB fan on port 3. Give it a break.
-        </Lead>
-        <GuideLink href={guides.cli}>Command Line</GuideLink>
-      </div>
-      <Stage
-        scene="fan"
-        state={on ? "on" : "off"}
-        className="aspect-[4/3] border-y md:col-start-2 md:row-span-2 md:row-start-1 md:aspect-auto md:min-h-[30rem] md:border-y-0 md:border-l"
-      />
-      <div className="site-cell flex flex-col gap-3 md:pt-0">
-        <div className="flex max-w-md flex-wrap items-center gap-3 rounded-xl border bg-card py-2 pr-2 pl-4 shadow-xs">
-          <code className="min-w-0 flex-1 font-mono text-sm">
-            <span className="text-muted-foreground select-none">$ </span>
-            iasis port power {on ? "off" : "on"} 3
-          </code>
-          <Button onClick={run}>Run Command</Button>
-        </div>
-        <p role="status" className="min-h-5 pl-4 text-sm text-muted-foreground">
-          {status}
-        </p>
-      </div>
-    </FramedSection>
+    <Table>
+      <TableBody>
+        {rows.map(([name, value]) => (
+          <TableRow key={name}>
+            <TableHead scope="row" className="whitespace-normal">
+              {name}
+            </TableHead>
+            <TableCell className="whitespace-normal">{value}</TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
   );
 }
 
@@ -85,51 +47,67 @@ function Hardware() {
         visual={<Stage scene="clear" label="Iasis board" className="absolute inset-0" />}
       >
         <Lead>
-          Each USB-C port can switch its power independently and send Apple's DFU and reboot
-          commands over the cable.
+          All 5 ports share a 10 Gbps link to your computer. Each has its own USB PD controller and
+          buck-boost converter.
         </Lead>
         <GuideLink href={guides.boardFiles}>Board Files</GuideLink>
       </PageHero>
-      <PortsSection />
-      <ChipSection chip="rp2354" />
-      <ChipSection chip="usb7206c" />
       <SplitSection
         aria-labelledby="power-title"
         aside={
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Connection</TableHead>
-                <TableHead>Power</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {limits.map(({ connection, power }) => (
-                <TableRow key={connection}>
-                  <TableHead scope="row" className="font-normal">
-                    {connection}
-                  </TableHead>
-                  <TableCell className="whitespace-normal">{power}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <Specifications
+            rows={[
+              ["USB PD input", "Up to 100 W"],
+              ["USB PD output", "5, 9, 15 and 20 V"],
+              ["Port current", "3 A, 4 A at 20 V"],
+              ["Port power", "Up to 80 W"],
+              ["Adjustable output", "4.2-20 V in 20 mV steps"],
+            ]}
+          />
         }
       >
         <h2 id="power-title">Power Delivery</h2>
         <Lead>
-          For external power, plug a USB-C PD power supply into the back. Leave it connected during
-          a restore. Unplugging it cuts power to the ports using it.
+          Your computer can power Iasis and a few small peripherals. Connect an external supply for
+          USB Power Delivery on all 5 ports.
         </Lead>
-        <GuideLink href={`${guides.hub}#power`}>Power</GuideLink>
+        <GuideLink href={`${guides.hub}#power`}>Choosing a Supply</GuideLink>
       </SplitSection>
+      <ChipSection chip="rp2354" />
+      <ChipSection chip="usb7206c" />
       <SplitSection aria-labelledby="controls-title" aside={<HubScreen />}>
-        <h2 id="controls-title">Controls</h2>
+        <h2 id="controls-title">Screen &amp; Button</h2>
         <Lead>
-          Tap the button to select a port and see its power agreement or restore progress. Hold to
-          open Actions.
+          Tap the button to step through the ports and check each device's power agreement or
+          restore progress. Hold it to open Actions.
         </Lead>
-        <GuideLink href={`${guides.hub}#controls`}>Controls</GuideLink>
+        <Lead>
+          DFU and restart run on the hub itself. All you need is a{" "}
+          <span className="whitespace-nowrap">USB-C</span> supply.
+        </Lead>
+        <GuideLink href={`${guides.hub}#controls`}>Hub Controls</GuideLink>
+      </SplitSection>
+      <SplitSection
+        aria-labelledby="case-title"
+        aside={
+          <img
+            src={enclosure}
+            width={1200}
+            height={750}
+            loading="lazy"
+            alt="Iasis case with a window for the screen"
+            className="h-auto w-full"
+          />
+        }
+      >
+        <h2 id="case-title">Case &amp; Display</h2>
+        <Specifications
+          rows={[
+            ["Dimensions", "136.8 x 105.6 x 17.6 mm"],
+            ["Display", "1.3-inch OLED"],
+            ["Resolution", "128 x 64 pixels"],
+          ]}
+        />
       </SplitSection>
     </>
   );

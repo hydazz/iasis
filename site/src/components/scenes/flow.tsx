@@ -176,7 +176,7 @@ function FlowRig({ flow, still, seen, element }: SceneProps & { flow: Flow }) {
     computer.show({ show: "app" });
     for (const { light } of bench.devices) {
       if (flow === "power") light("purple", pulsing(time));
-      else light("ready");
+      else light("white");
     }
     pulse.update(time);
     snooze.update(time);

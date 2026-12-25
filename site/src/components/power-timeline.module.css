@@ -1,0 +1,169 @@
+.window {
+  max-width: 880px;
+}
+.tools {
+  margin-left: auto;
+  align-items: center;
+}
+.tools span {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+}
+.tools span svg {
+  width: 11px;
+  height: 11px;
+}
+.body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 13.5rem;
+  font-size: 0.71rem;
+  font-variant-numeric: tabular-nums;
+}
+.plot {
+  min-width: 0;
+  padding: 12px 14px 10px 10px;
+}
+.heading {
+  display: flex;
+  justify-content: space-between;
+  padding-left: 26px;
+  font-size: 0.79rem;
+}
+.heading strong {
+  font-weight: 560;
+}
+.heading span,
+.trace polyline {
+  color: var(--mock-accent);
+}
+.chart {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+}
+.volts,
+.seconds {
+  color: var(--muted-foreground);
+  font-size: 0.66rem;
+}
+.volts {
+  position: relative;
+  margin-top: 46px;
+  height: 150px;
+}
+.volts li {
+  position: absolute;
+  right: 6px;
+  translate: 0 -50%;
+}
+.strip {
+  position: relative;
+  height: 46px;
+}
+.strip svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: none;
+  stroke: var(--muted-foreground);
+}
+.strip button {
+  position: absolute;
+  top: 1px;
+  height: 22px;
+  border-radius: 5px;
+  white-space: nowrap;
+}
+.strip button:hover,
+.strip button[aria-pressed="true"] {
+  background: light-dark(#0000000f, #ffffff1c);
+}
+.trace {
+  display: block;
+  width: 100%;
+  height: 150px;
+  overflow: visible;
+}
+.trace line {
+  stroke: var(--border);
+  vector-effect: non-scaling-stroke;
+}
+.trace .rule {
+  stroke: var(--muted-foreground);
+  stroke-dasharray: 3 3;
+}
+.trace polyline {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.seconds {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 5px;
+}
+/* Each label centres on its grid line, and the outer 2 stay inside the plot. */
+.seconds li {
+  width: 0;
+  display: flex;
+  justify-content: center;
+  white-space: nowrap;
+}
+.seconds li:first-child {
+  justify-content: flex-start;
+}
+.seconds li:last-child {
+  justify-content: flex-end;
+}
+.events {
+  padding: 10px 6px;
+  border-left: 1px solid var(--border);
+  background: var(--chrome);
+}
+.events strong {
+  display: block;
+  padding: 0 6px 6px;
+  font-weight: 550;
+  color: var(--muted-foreground);
+}
+.events button {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 6px;
+  border-radius: 5px;
+  text-align: left;
+}
+.events time {
+  color: var(--muted-foreground);
+}
+.events button:hover {
+  background: light-dark(#0000000a, #ffffff12);
+}
+.events button[aria-pressed="true"] {
+  background: light-dark(#376b9c, #385f81);
+  color: white;
+}
+.events button[aria-pressed="true"] time {
+  color: #ffffffc0;
+}
+.strip button:focus-visible,
+.events button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+@container (max-width: 34rem) {
+  .body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .events {
+    border-top: 1px solid var(--border);
+    border-left: 0;
+  }
+}

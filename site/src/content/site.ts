@@ -1,7 +1,8 @@
 export const siteSettings = {
   name: "Iasis",
   product: "Iasis USB-C hub",
-  description: "Restore up to five Apple devices at once with Iasis, a programmable USB-C hub.",
+  description:
+    "Iasis is an open-source USB-C hub with 5 switched ports. Set power limits, script a test bench, or put Apple devices into DFU and restore 5 at once.",
   url: "https://iasis.tools",
   email: "bench@iasis.tools",
   emailHref: "mailto:bench@iasis.tools",
@@ -11,6 +12,9 @@ export const siteSettings = {
 const source = `${siteSettings.repository}/blob/main`;
 
 export const guides = {
+  apps: `${siteSettings.repository}/tree/main/apps`,
+  install: `${source}/apps/README.md#install`,
+  power: `${source}/crates/iasis/README.md#port-power`,
   operating: `${source}/apps/README.md`,
   sharing: `${source}/apps/README.md#usb-internet-sharing`,
   hub: `${source}/hardware/boards/iasis/README.md`,

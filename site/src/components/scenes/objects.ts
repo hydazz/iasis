@@ -10,9 +10,11 @@ import {
   CylinderGeometry,
   DoubleSide,
   DynamicDrawUsage,
+  Euler,
   ExtrudeGeometry,
   Group,
   InstancedMesh,
+  type Material,
   Matrix4,
   Mesh,
   MeshBasicMaterial,
@@ -340,6 +342,30 @@ export class Laptop implements Inflatable {
   }
 }
 
+type Debris = {
+  part: Object3D;
+  parent: Object3D;
+  at: Vector3;
+  turn: Quaternion;
+  // Metres per second as it breaks off, and where it stops tumbling.
+  throw: Vector3;
+  floor: number;
+  flat: Quaternion;
+  velocity: Vector3;
+  landed: boolean;
+};
+
+// One for each blade, clear of the devices on either side.
+const throws = [
+  [0.09, 0.75, 0.16],
+  [-0.03, 0.95, 0.36],
+  [-0.09, 0.65, 0.12],
+  [0.05, 0.8, 0.42],
+] as const;
+const tumble = new Vector3(0.8, 0.5, 0.33).normalize();
+// Slower than real gravity, so the pieces stay in view.
+const gravity = 3;
+
 // A USB desk fan facing +Z, with its base on y = 0.
 export class Fan implements Inflatable {
   readonly root = new Group();
@@ -348,7 +374,12 @@ export class Fan implements Inflatable {
   readonly half = 0.058;
   readonly sits = true;
   private readonly rotor = new Group();
+  private readonly guard = new Group();
   private readonly blur: MeshBasicMaterial;
+  private readonly motor: Mesh;
+  private readonly debris: Debris[] = [];
+  private readonly clean: Material;
+  private readonly soot: Material;
 
   constructor(kit: Kit, colour: string) {
     const blade = kit.keep(
@@ -358,10 +389,13 @@ export class Fan implements Inflatable {
     base.position.y = 0.007;
     const stem = new Mesh(kit.keep(new CylinderGeometry(0.0055, 0.0065, 0.08, 16)), kit.plastic);
     stem.position.y = 0.054;
-    const motor = new Mesh(kit.keep(new CapsuleGeometry(0.016, 0.02, 8, 24)), kit.plastic);
+    this.clean = kit.plastic;
+    this.soot = kit.keep(new MeshStandardMaterial({ color: "#2b2826", roughness: 0.95 }));
+    const motor = new Mesh(kit.keep(new CapsuleGeometry(0.016, 0.02, 8, 24)), this.clean);
+    this.motor = motor;
     motor.rotation.x = Math.PI / 2;
     motor.position.set(0, 0.105, -0.012);
-    const guard = new Group();
+    const { guard } = this;
     guard.position.y = 0.105;
     const wire = kit.keep(new MeshStandardMaterial({ color: "#e9e9e6", roughness: 0.35 }));
     for (const [radius, z] of [
@@ -401,6 +435,7 @@ export class Fan implements Inflatable {
       leaf.rotation.x = 0.4;
       arm.add(leaf);
       this.rotor.add(arm);
+      this.breaks(leaf, arm, new Vector3(...throws[i]), 0.002);
     }
     this.blur = kit.keep(
       new MeshBasicMaterial({ color: colour, transparent: true, opacity: 0, depthWrite: false }),
@@ -411,12 +446,65 @@ export class Fan implements Inflatable {
     this.rotor.position.z = 0.001;
     guard.add(this.rotor);
     this.root.add(base, stem, motor, guard);
+    this.breaks(guard, this.root, new Vector3(0, 0.5, 0.26), 0.022);
   }
 
-  // speed is 0 to 1.
-  spin(angle: number, speed: number) {
+  private breaks(part: Object3D, parent: Object3D, velocity: Vector3, floor: number) {
+    const flat = new Quaternion().setFromEuler(
+      new Euler(-Math.PI / 2, this.debris.length * 1.3, 0, "YXZ"),
+    );
+    this.debris.push({
+      part,
+      parent,
+      at: part.position.clone(),
+      turn: part.quaternion.clone(),
+      throw: velocity,
+      floor,
+      flat,
+      velocity: new Vector3(),
+      landed: false,
+    });
+  }
+
+  // speed is 1 at 5 V, and strain is 0 to 1.
+  spin(angle: number, speed: number, strain: number) {
     this.rotor.rotation.z = angle;
-    this.blur.opacity = 0.32 * speed;
+    this.blur.opacity = 0.32 * Math.min(speed, 1.8);
+    this.guard.position.x = Math.sin(angle * 3.1) * 0.0016 * strain;
+  }
+
+  burst() {
+    this.blur.opacity = 0;
+    this.motor.material = this.soot;
+    for (const piece of this.debris) {
+      this.root.attach(piece.part);
+      piece.velocity.copy(piece.throw);
+      piece.landed = false;
+    }
+  }
+
+  fall(delta: number) {
+    for (const piece of this.debris) {
+      const { part, velocity, floor, flat } = piece;
+      velocity.y -= gravity * delta;
+      part.position.addScaledVector(velocity, delta);
+      if (part.position.y <= floor && velocity.y < 0) {
+        part.position.y = floor;
+        velocity.multiplyScalar(0.35).setY(-velocity.y);
+        piece.landed = true;
+      }
+      if (piece.landed) part.quaternion.slerp(flat, 1 - Math.exp(-delta * 14));
+      else part.rotateOnAxis(tumble, delta * 13);
+    }
+  }
+
+  mend() {
+    this.motor.material = this.clean;
+    for (const { part, parent, at, turn } of this.debris) {
+      parent.add(part);
+      part.position.copy(at);
+      part.quaternion.copy(turn);
+    }
   }
 
   inflate() {}

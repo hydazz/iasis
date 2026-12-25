@@ -29,7 +29,7 @@ const chips = {
       {
         key: "controls",
         name: "Controls",
-        text: "The button, the 6 lights and the optional screen.",
+        text: "The button, 6 lights and screen.",
       },
     ],
   },

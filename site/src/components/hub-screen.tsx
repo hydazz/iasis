@@ -1,9 +1,9 @@
 import screen from "@/assets/screen-port.svg";
 
-// Callout targets in screen pixels (128 × 64), from the frame that `mise run firmware:screen`
+// Callout targets in screen pixels (128 x 64), from the frame that `mise run firmware:screen`
 // draws with port 1 selected.
 const port = { x: 2.5, y: 18.5 };
-const charging = { x: 26.5, y: 58 };
+const charging = { x: 19, y: 58 };
 
 const leader = "pointer-events-none absolute left-[calc(var(--bezel)/-2)] border-muted-foreground";
 const label = "ml-[calc(var(--bezel)/2)] text-sm text-muted-foreground";
@@ -31,7 +31,7 @@ export function HubScreen() {
             src={screen}
             width={128}
             height={64}
-            alt="The bottom row shows the selected port's voltage, current and power."
+            alt="The bottom row shows the selected port's power agreement."
             className="block h-auto w-full"
           />
           <span
@@ -57,7 +57,7 @@ export function HubScreen() {
         </div>
       </div>
       <span aria-hidden="true" className={label}>
-        Voltage, current and power
+        Power agreement
       </span>
     </figure>
   );
