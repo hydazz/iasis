@@ -13,10 +13,81 @@ struct DevicesView: View {
 
     var body: some View {
         @Bindable var browser = browser
+        content
+            .sheet(isPresented: Binding { browser.preparation != nil } set: { shown in
+                if !shown { browser.cancelPreparation() }
+            }) {
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(spacing: 12) {
+                        ProgressView().controlSize(.small)
+                        Text("Preparing Devices…").font(.headline)
+                    }
+                    if let message = browser.preparation, !message.isEmpty {
+                        Text(message).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Button("Cancel", role: .cancel) { browser.cancelPreparation() }
+                        .keyboardShortcut(.cancelAction)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
+                .padding(24)
+                .frame(width: 340)
+            }
+            .alert(
+                "Which software do you want to use?",
+                isPresented: Binding { browser.software != nil } set: { shown in
+                    if !shown { browser.software = nil }
+                },
+                presenting: browser.software
+            ) { software in
+                Button(software.choice.local) { browser.restorePrompt = .restore(software.plan, latest: false) }
+                Button(software.choice.latest) { browser.restorePrompt = .restore(software.plan, latest: true) }
+                Button("Cancel", role: .cancel) {}
+            } message: { software in
+                Text(software.choice.message)
+            }
+            .alert(
+                browser.restorePrompt?.title ?? "",
+                isPresented: Binding { browser.restorePrompt != nil } set: { shown in
+                    if !shown {
+                        browser.restorePrompt = nil
+                    }
+                },
+                presenting: browser.restorePrompt
+            ) { prompt in
+                switch prompt {
+                case .failure:
+                    Button("OK") {}
+                case let .restore(confirmation, latest):
+                    Button("Restore", role: .destructive) { model.perform([confirmation.request(latest: latest)]) }
+                    Button("Cancel", role: .cancel) {}
+                }
+            } message: { prompt in
+                Text(prompt.message)
+            }
+            .alert(
+                "Label for Port \(browser.labelledPort?.port.number ?? 0)",
+                isPresented: Binding { browser.labelledPort != nil } set: { shown in
+                    if !shown { browser.labelledPort = nil }
+                },
+                presenting: browser.labelledPort
+            ) { device in
+                TextField("Label", text: Bindable(browser).label)
+                Button("Save") {
+                    model.perform([.setPortLabel(hub: device.serial, port: device.port.number, label: browser.label)])
+                }
+                Button("Cancel", role: .cancel) {}
+            }
+            .limitToHubText($browser.label)
+            .focusedSceneValue(\.deviceBrowser, browser)
+            .focusedSceneValue(\.detailsVisibility, $browser.showsDetails)
+    }
+
+    private var content: some View {
+        @Bindable var browser = browser
         let state = model.state
         let hubs = state?.hubDevices ?? []
 
-        ScrollViewReader { proxy in
+        return ScrollViewReader { proxy in
             portList(hubs)
                 .onChange(of: browser.portToReveal, initial: true) { _, id in
                     if let id {
@@ -27,6 +98,9 @@ struct DevicesView: View {
         }
         .onChange(of: hubs.flatMap { $0.devices.map(\.id) }) { _, ports in
             browser.selection.formIntersection(ports)
+        }
+        .onChange(of: hubs.map(\.id)) { _, serials in
+            browser.retainHubs(serials)
         }
         .overlay {
             if state == nil {
@@ -43,11 +117,6 @@ struct DevicesView: View {
                     .padding(.vertical, 6)
             }
         }
-        .background {
-            if let state {
-                RestoreSubtitle(restores: ActiveRestores(devices: state.devices))
-            }
-        }
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Picker("View", selection: $showsPower) {
@@ -56,12 +125,6 @@ struct DevicesView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-            }
-            if let state, state.images.images.contains(where: { !$0.ready }) {
-                ToolbarItem {
-                    DownloadsButton(model: model)
-                }
-                ToolbarSpacer(.fixed)
             }
             ToolbarItem {
                 Menu("Actions", systemImage: "ellipsis") {
@@ -72,6 +135,22 @@ struct DevicesView: View {
             }
             ToolbarSpacer(.fixed)
             ToolbarItem {
+                Button {
+                    openWindow(id: RestoreImagesView.windowID)
+                } label: {
+                    Label {
+                        Text("Restore Images")
+                    } icon: {
+                        if let fetch = state?.images.fetch {
+                            DownloadProgressIcon(fraction: fetch.fraction)
+                        } else {
+                            Image(systemName: DeviceSymbol.download)
+                        }
+                    }
+                }
+                .help("Show restore images and downloads")
+            }
+            ToolbarItem {
                 Button("Activity", systemImage: DeviceSymbol.activity) { openWindow(id: ActivityView.windowID) }
                     .help("Show recent device activity")
             }
@@ -81,120 +160,29 @@ struct DevicesView: View {
             }
         }
         .inspector(isPresented: $browser.showsDetails) {
-            Group {
-                let inspected = browser.inspected
-                if showsPower, !browser.selection.isEmpty {
-                    powerInspector(browser.selected)
-                } else if let device = inspected, !device.port.enabled, device.port.fault == nil {
-                    let requests = [device].powerRequests(on: true)
-                    Button([device].powerOnTitle, systemImage: "bolt.fill") {
-                        model.perform(requests)
-                    }
-                    .disabled(requests.isEmpty)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if let device = inspected, device.port.status != .empty {
-                    DeviceInspector(device: device, model: model, showsPower: false)
-                        .id(device.id)
-                } else {
-                    VStack {
-                        if inspected != nil {
-                            Text("No Device Connected")
-                        } else if browser.selection.count > 1 {
-                            Text("\(browser.selection.count) Ports Selected")
-                            if let estimate = ActiveRestores(devices: browser.selected).estimate {
-                                TimeRemaining(estimate: estimate)
-                            }
-                        } else {
-                            Text("No Selection")
-                        }
-                    }
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            }
-            .inspectorColumnWidth(min: 270, ideal: 280, max: 400)
+            selectionDetails
+                .inspectorColumnWidth(min: 270, ideal: 280, max: 360)
         }
-        .sheet(isPresented: Binding { browser.preparation != nil } set: { shown in
-            if !shown { browser.cancelPreparation() }
-        }) {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack(spacing: 12) {
-                    ProgressView().controlSize(.small)
-                    Text("Preparing Devices…").font(.headline)
-                }
-                if let message = browser.preparation, !message.isEmpty {
-                    Text(message).fixedSize(horizontal: false, vertical: true)
-                }
-                Button("Cancel", role: .cancel) { browser.cancelPreparation() }
-                    .keyboardShortcut(.cancelAction)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-            }
-            .padding(24)
-            .frame(width: 340)
-        }
-        .alert(
-            "Which software do you want to use?",
-            isPresented: Binding { browser.software != nil } set: { shown in
-                if !shown { browser.software = nil }
-            },
-            presenting: browser.software
-        ) { software in
-            Button(software.choice.local) { browser.restorePrompt = .restore(software.plan, latest: false) }
-            Button(software.choice.latest) { browser.restorePrompt = .restore(software.plan, latest: true) }
-            Button("Cancel", role: .cancel) {}
-        } message: { software in
-            Text(software.choice.message)
-        }
-        .alert(
-            browser.restorePrompt?.title ?? "",
-            isPresented: Binding { browser.restorePrompt != nil } set: { shown in
-                if !shown {
-                    browser.restorePrompt = nil
-                }
-            },
-            presenting: browser.restorePrompt
-        ) { prompt in
-            switch prompt {
-            case .failure:
-                Button("OK") {}
-            case let .restore(confirmation, latest):
-                Button("Restore", role: .destructive) { model.perform([confirmation.request(latest: latest)]) }
-                Button("Cancel", role: .cancel) {}
-            }
-        } message: { prompt in
-            Text(prompt.message)
-        }
-        .alert(
-            "Label for Port \(browser.labelledPort?.port.number ?? 0)",
-            isPresented: Binding { browser.labelledPort != nil } set: { shown in
-                if !shown { browser.labelledPort = nil }
-            },
-            presenting: browser.labelledPort
-        ) { device in
-            TextField("Label", text: Bindable(browser).label)
-            Button("Save") {
-                model.perform([.setPortLabel(hub: device.serial, port: device.port.number, label: browser.label)])
-            }
-            Button("Cancel", role: .cancel) {}
-        }
-        .limitToHubText($browser.label)
-        .focusedSceneValue(\.deviceBrowser, browser)
-        .focusedSceneValue(\.detailsVisibility, $browser.showsDetails)
-        .frame(minWidth: 400, minHeight: 260)
+        // A minimum on the list makes AppKit widen the window when Details opens.
+        .frame(minWidth: 900, minHeight: 300)
     }
 
-    @ViewBuilder private func powerInspector(_ devices: [Device]) -> some View {
-        if let device = devices.first, devices.count == 1 {
-            DeviceInspector(device: device, model: model, showsPower: true)
+    @ViewBuilder
+    private var selectionDetails: some View {
+        let selected = browser.selected
+        if let hub = model.state?.hubs.first(where: { $0.serial == browser.selectedHub }) {
+            HubDetails(hub: hub, model: model)
+                .id(hub.serial)
+        } else if selected.count > 1 {
+            SelectionInspector(devices: selected, model: model, showsPower: showsPower)
+                .id(selected.map(\.id))
+        } else if let device = selected.first, showsPower || device.port.status != .empty {
+            DeviceInspector(device: device, model: model, showsPower: showsPower)
                 .id(device.id)
         } else {
-            Form {
-                Section { Text("\(devices.count) Ports Selected") }
-                PowerButtons(devices: devices, model: model)
-                PowerPolicyEditor(devices: devices, model: model)
-            }
-            .formStyle(.grouped)
-            .id(devices.map(\.id))
+            Text(selected.isEmpty ? "No Selection" : "No Device Connected")
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -208,21 +196,15 @@ struct DevicesView: View {
                             .foregroundStyle(.secondary)
                             .selectionDisabled()
                     }
-                    if let update = group.hub.update, !model.updating.contains(group.hub.serial) {
-                        let notice = HubDetails.updateNotice
-                        Label(update.required ? "Update IasisOS to use this hub. \(notice)" : notice, systemImage: "arrow.down.circle")
-                            .foregroundStyle(.secondary)
-                            .selectionDisabled()
-                    }
                     ForEach(group.devices) { device in
-                        DeviceRowView(device: device, showsPower: showsPower)
+                        DeviceRowView(device: device, showsPower: showsPower, selected: browser.selection.contains(device.id))
                             .contentShape(.rect)
                             .simultaneousGesture(TapGesture().onEnded {
                                 browser.showsDetails = true
                             })
                     }
                 } header: {
-                    HubHeader(group: group, model: model)
+                    HubHeader(group: group, browser: browser)
                         .listRowSeparator(.hidden, edges: .bottom)
                 }
             }
@@ -260,7 +242,7 @@ struct AgentUnavailable: View {
             ContentUnavailableView(
                 "Agent Unavailable",
                 systemImage: "bolt.slash",
-                description: Text(model.connectionProblem ?? "Connecting to the Iasis agent…")
+                description: Text(model.connectionProblem ?? "Connecting to the agent…")
             )
         }
     }
@@ -268,29 +250,33 @@ struct AgentUnavailable: View {
 
 private struct HubHeader: View {
     let group: HubDevices
-    let model: AgentModel
-    @State private var showsDetails = false
+    let browser: DeviceBrowser
 
     var body: some View {
+        let hub = group.hub
+        let model = browser.model
+        let selected = hub.serial == browser.selectedHub
         HStack {
-            let hub = group.hub
-            Text(hub.title)
-                .lineLimit(1)
-            Button("Hub Details", systemImage: "info.circle") { showsDetails = true }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                .help("Hub Details")
-                .accessibilityLabel("\(hub.title) Details")
-                .popover(isPresented: $showsDetails, arrowEdge: .bottom) {
-                    HubDetails(hub: hub, model: model)
+            Button {
+                browser.openHub(hub.serial)
+            } label: {
+                HStack(spacing: 6) {
+                    Text(hub.title)
+                        .lineLimit(1)
+                    Image(systemName: selected ? "info.circle.fill" : "info.circle")
                 }
+                .foregroundStyle(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+            }
+            .buttonStyle(.plain)
+            .help("Hub Details")
+            .accessibilityLabel("\(hub.title) Details")
+            .accessibilityAddTraits(selected ? .isSelected : [])
             if let update = hub.update, !model.updating.contains(hub.serial) {
-                Button("Update Available") { model.updateFirmware(of: hub.serial) }
+                Button(update.required ? "Update Required" : "Update Available") { browser.openHub(hub.serial) }
                     .buttonStyle(.link)
                     .fontWeight(.regular)
                     .fixedSize()
-                    .help("Installed: IasisOS \(hub.firmware)\nAvailable: IasisOS \(update.version)")
-                    .accessibilityHint("Install IasisOS \(update.version) on \(hub.title)")
+                    .help("Show IasisOS \(update.version) in Hub Details")
             }
             Spacer()
             Group {
@@ -317,63 +303,13 @@ private struct HubHeader: View {
                 }
                 if let pool = group.hub.pool {
                     Label("\(wholeWatts(pool.reservedMw)) / \(wholeWatts(pool.budgetMw)) W", systemImage: "powerplug.portrait")
-                        .help("\(watts(pool.reservedMw)) reserved of \(watts(pool.budgetMw))")
+                        .help("\(watts(pool.reservedMw)) of \(watts(pool.budgetMw)) reserved")
                 }
             }
             .labelStyle(.titleAndIcon)
             .font(.caption)
             .monospacedDigit()
             .foregroundStyle(.secondary)
-        }
-    }
-}
-
-/// Shows the batch's progress in the window subtitle while restores run.
-private struct RestoreSubtitle: View {
-    let restores: ActiveRestores
-
-    var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            Color.clear.navigationSubtitle(subtitle(at: context.date))
-        }
-    }
-
-    private func subtitle(at date: Date) -> String {
-        guard restores.count > 0 else { return "" }
-        let count = restores.count == 1 ? "1 restore" : "\(restores.count) restores"
-        guard let remaining = restores.estimate?.remaining(at: date) else { return "\(count) in progress" }
-        return "\(count) — \(remaining)"
-    }
-}
-
-private struct DownloadsButton: View {
-    let model: AgentModel
-    @State private var showsDownloads = false
-
-    var body: some View {
-        Button {
-            showsDownloads.toggle()
-        } label: {
-            Label {
-                Text("Downloads")
-            } icon: {
-                DownloadProgressIcon(fraction: model.state?.images.fetch?.fraction ?? 0)
-            }
-        }
-        .help("Show downloads")
-        .popover(isPresented: $showsDownloads, arrowEdge: .bottom) {
-            ScrollView {
-                VStack(spacing: 10) {
-                    ForEach(model.state?.images.images.filter { !$0.ready } ?? []) { image in
-                        ImageRow(model: model, image: image)
-                    }
-                }
-                .padding()
-            }
-            .frame(width: 340)
-            .frame(maxHeight: 400)
-            .scrollBounceBehavior(.basedOnSize)
-            .fixedSize(horizontal: false, vertical: true)
         }
     }
 }

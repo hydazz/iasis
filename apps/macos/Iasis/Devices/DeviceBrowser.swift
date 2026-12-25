@@ -4,7 +4,13 @@ import SwiftUI
 @Observable
 final class DeviceBrowser {
     let model: AgentModel
-    var selection = Set<Device.ID>()
+    private(set) var selectedHub: String?
+    var selection = Set<Device.ID>() {
+        didSet {
+            if !selection.isEmpty { selectedHub = nil }
+        }
+    }
+
     var showsDetails = true
     var portToReveal: Device.ID?
     var software: (plan: AgentState.RestorePlan, choice: AgentState.SoftwareChoice)?
@@ -19,6 +25,16 @@ final class DeviceBrowser {
         self.model = model
     }
 
+    func openHub(_ serial: String) {
+        selection.removeAll()
+        selectedHub = serial
+        showsDetails = true
+    }
+
+    func retainHubs(_ serials: [String]) {
+        if let selectedHub, !serials.contains(selectedHub) { self.selectedHub = nil }
+    }
+
     func openDevice(_ id: Device.ID) {
         selection = [id]
         showsDetails = true
@@ -31,14 +47,11 @@ final class DeviceBrowser {
     }
 
     func openJob(_ job: AgentState.RecordedJob) {
-        if job.kind != .restore { model.showsAllJobs = true }
         model.jobToReveal = job.id
     }
 
-    func begin(_ operation: DeviceOperation, on restore: [RestoreSelection]?, showDevices: () -> Void = {}) {
-        guard let restore, model.state != nil else { return }
-        showDevices()
-        guard software == nil, restorePrompt == nil, planning == nil else { return }
+    func begin(_ operation: DeviceOperation, on restore: [RestoreSelection]?) {
+        guard let restore, model.state != nil, software == nil, restorePrompt == nil, planning == nil else { return }
         planning = Task {
             let delay = Task {
                 try await Task.sleep(for: .milliseconds(300))
@@ -78,15 +91,6 @@ final class DeviceBrowser {
 
     var selected: [Device] {
         devices(in: selection)
-    }
-
-    var inspected: Device? {
-        let selected = selected
-        return selected.count == 1 ? selected.first : nil
-    }
-
-    var actions: DeviceActions {
-        DeviceActions(selected)
     }
 
     func devices(in ids: Set<Device.ID>) -> [Device] {

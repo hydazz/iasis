@@ -14,17 +14,15 @@ For Apple deployment, Iasis can put devices into DFU mode and restore up to 5 at
 | [CM5 Carrier](hardware/boards/cm5/README.md) | Onboard host design with Ethernet and NVMe. Firmware support pending  |
 | [Case](hardware/case/README.md)              | Printed enclosures for either board combination, with a choice of lid |
 | [Apps](apps/README.md)                       | Managing ports and preparing Apple devices                            |
-| [Host Tools](crates/iasis/README.md)         | The `iasis` command line and `iasisd` background service              |
+| [Host Tools](crates/iasis/README.md)         | The `iasis` command line and the `iasisd` agent                       |
 | [IasisOS](crates/firmware/README.md)         | Building, flashing and recovering the hub firmware                    |
-| [Agent API](crates/api/README.md)            | Writing a client for the host service                                 |
+| [Agent API](crates/api/README.md)            | Writing a client for the agent                                        |
 | [USB Protocol](crates/protocol/README.md)    | Communicating directly with the hub                                   |
 | [Board Tools](hardware/tools/README.md)      | Checking boards and exporting fabrication files                       |
 
 ## Restore Times
 
-Approximate times with the image already downloaded.
-
-| Device | Image        | Transfer |  1 Mac | 5 Macs |
+| Device | Image        | Transfer |     1× |     5× |
 | ------ | ------------ | -------- | -----: | -----: |
 | M1 Air | macOS 27.0   | USB 2    | 14 min | 53 min |
 | M5 Air | macOS 27.2.1 | USB 3    |  4 min |  7 min |

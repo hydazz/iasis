@@ -1,7 +1,5 @@
 //! The tray icon shows each hub's devices and the download under way.
 
-use std::collections::BTreeSet;
-
 use gtk::{gio, glib::prelude::*};
 use iasis_api::{Overall, PortStatus, State};
 use ksni::{
@@ -19,6 +17,7 @@ use crate::row::{INFO_ICON, WARNING_ICON};
 pub enum Command {
     Open,
     Activity,
+    Images,
     OpenDevice(DeviceId),
     HubDetails(String),
     Preferences,
@@ -27,7 +26,6 @@ pub enum Command {
 
 pub struct Tray {
     pub state: Option<State>,
-    pub updating: BTreeSet<String>,
     commands: async_channel::Sender<Command>,
 }
 
@@ -39,7 +37,6 @@ const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 pub fn spawn(commands: async_channel::Sender<Command>) -> Option<Handle<Tray>> {
     Tray {
         state: None,
-        updating: BTreeSet::new(),
         commands,
     }
     .assume_sni_available(true)
@@ -99,9 +96,12 @@ impl Tray {
     fn device(&self, device: &Device) -> MenuItem<Self> {
         let number = device.port.number.number();
         let mut text = match device.name() {
-            Some(name) => format!("{number}  {}", model::short_name(name)),
+            Some(name) => format!("{number}  {}", model::short_name(&name)),
             None => format!("Port {number}"),
         };
+        if let Some(status) = device.power_issue().or_else(|| device.row_status()) {
+            text.push_str(&format!("  {status}"));
+        }
         let icon = match device.mark() {
             Mark::Progress(fraction) => {
                 if let Some(fraction) = fraction {
@@ -110,9 +110,9 @@ impl Tray {
                 "view-refresh-symbolic"
             }
             Mark::Complete => "object-select-symbolic",
-            Mark::Intervention => WARNING_ICON,
-            Mark::Failed => "dialog-error-symbolic",
-            Mark::Unconfirmed => "dialog-question-symbolic",
+            Mark::Intervention => "tools.iasis-circle-alert-symbolic",
+            Mark::Failed => "tools.iasis-circle-x-symbolic",
+            Mark::Unconfirmed => "tools.iasis-circle-question-mark-symbolic",
             Mark::None
                 if device.port.fault.is_some()
                     || device.port.status == PortStatus::WaitingForPower =>
@@ -133,7 +133,8 @@ impl Tray {
     }
 
     fn hub(&self, group: &HubDevices) -> Vec<MenuItem<Self>> {
-        let mut items = vec![self.item(&group.hub.title, None)];
+        let details = Command::HubDetails(group.hub.serial.clone());
+        let mut items = vec![self.item(&group.hub.title, Some(details.clone()))];
         let devices: Vec<&Device> = group
             .devices
             .iter()
@@ -151,11 +152,16 @@ impl Tray {
         };
         if let Some(notice) = message {
             items.push(self.icon_item(notice, "dialog-warning-symbolic", None));
-        } else if hub.update.as_ref().is_some_and(|update| update.required) {
-            let command = (!self.updating.contains(&hub.serial))
-                .then(|| Command::HubDetails(hub.serial.clone()));
-            items.push(self.icon_item("Update IasisOS…", crate::window::DOWNLOAD_ICON, command));
-        } else if devices.is_empty() {
+        }
+        if group.updating {
+            items.push(self.item("Updating IasisOS…", None));
+        } else if hub.update.is_some() {
+            items.push(self.icon_item(
+                "Update Available",
+                crate::window::DOWNLOAD_ICON,
+                Some(details),
+            ));
+        } else if devices.is_empty() && message.is_none() {
             items.push(self.item("No Devices", None));
         }
         items.extend(devices.into_iter().map(|device| self.device(device)));
@@ -224,7 +230,7 @@ impl ksni::Tray for Tray {
             items.push(self.icon_item(
                 &format!("Downloading {} — {}%", download.title, download.percent),
                 crate::window::DOWNLOAD_ICON,
-                None,
+                Some(Command::Images),
             ));
         }
         items.push(MenuItem::Separator);

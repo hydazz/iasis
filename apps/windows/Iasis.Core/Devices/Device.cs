@@ -5,12 +5,15 @@ namespace Iasis.Devices;
 
 public readonly record struct DeviceId(string Hub, int Port);
 
+public enum PowerMark { None, On, Supply, Off, Waiting, Fault }
+
 /// One port's row: what is attached and what can be done with it.
 public sealed record Device(
     string HubTitle,
     string Serial,
     uint? Session,
     Port Port,
+    Supply HubSupply,
     Prerequisite? Needs,
     JobRecord? Job)
 {
@@ -22,42 +25,64 @@ public sealed record Device(
     public string? Name => Port switch
     {
         { Enabled: false } => null,
-        _ when IsSupply => "Power Supply",
         { Device: { } device } => device,
+        _ when IsSupply => "Power Supply",
         { Status: PortStatus.Identifying } => "Identifying…",
         _ => Port.Occupied ? "Unknown Device" : null,
     };
 
-    /// The hub drives the port itself and doesn't look for a device.
+    /// A supply drives the port even without a USB device.
     public bool IsSupply => Port.Occupied && Port.PowerPolicy.Mode == PolicyMode.Supply;
+
+    public bool HasDevice => IsPresent && !IsSupply;
 
     /// What a supply is doing.
     public string? Output => Port.Status switch
     {
-        PortStatus.Supplying(SupplyVoltage.AtSetpoint) => "At setpoint",
         PortStatus.Supplying(SupplyVoltage.Below) => "Below setpoint",
         PortStatus.Supplying(SupplyVoltage.Above) => "Above setpoint",
-        PortStatus.Supplying(SupplyVoltage.Unavailable) => "Unavailable",
+        PortStatus.Supplying(SupplyVoltage.Unavailable) => "Voltage unavailable",
         _ => null,
     };
 
-    public string PowerRating => Port switch
+    public PowerMark Indicator => Port switch
     {
-        { Enabled: false } => "Off",
-        { Feed: Supply.Host } => "Host",
-        { Feed: Supply.External, Power: { Agreement: not PowerAgreement.Supply } power } =>
-            PowerReadings.Watts((long)power.Millivolts * power.Milliamps / 1000),
-        { Feed: Supply.External } => "PD IN",
+        { Fault: not null } => PowerMark.Fault,
+        { Enabled: false } => PowerMark.Off,
+        { Status: PortStatus.WaitingForPower } => PowerMark.Waiting,
+        { Feed: Supply.Off } => PowerMark.None,
+        { Power.Agreement: PowerAgreement.Supply } => PowerMark.Supply,
+        _ => PowerMark.On,
+    };
+
+    public string? AlternateSource => Port.Enabled && Port.Feed != Supply.Off && Port.Feed != HubSupply ? Port.Feed.ToString() : null;
+
+    public string PowerRating => AlternateSource ?? Port switch
+    {
+        { PowerPolicy.Mode: PolicyMode.Supply } => Port.PowerPolicy.Title(),
+        { Enabled: false } => "",
+        { Power: { } output } => PowerReadings.VoltageAndCurrent(output.Millivolts, output.Milliamps),
         _ => "",
     };
 
-    public string Feed => Port.Feed switch
+    public string PowerLabel => Port.Power?.Agreement switch
     {
-        Supply.Host => "Host · 5 V shared",
-        Supply.External => "PD IN",
-        _ when !Port.Enabled && Port.PowerPolicy is { Millivolts: int mv, Milliamps: int ma } =>
-            $"Off · {PowerReadings.Setpoint(mv, ma)} saved",
-        _ => "Off",
+        PowerAgreement.TypeC => "Advertised Power",
+        PowerAgreement.Pd => "PD Contract",
+        PowerAgreement.Supply => "Setpoint",
+        _ => "Port Power",
+    };
+
+    public string? PowerValue => Port.Power?.Reading();
+
+    public string? PowerHelp => Indicator switch
+    {
+        PowerMark.Fault => Port.Fault,
+        PowerMark.Waiting => Port.Hint is { } hint ? $"Waiting for power. {hint.Detail}" : "Waiting for power",
+        PowerMark.Off => "Power off",
+        _ when PowerValue is { } value => $"{PowerLabel} {value}",
+        PowerMark.On => $"{Port.Feed} power",
+        _ => null,
     };
 
     public static string ShortName(string name) => name.Split(" (")[0];
@@ -81,7 +106,7 @@ public sealed record Device(
             {
                 return Port.DebugUsb ? "Debug USB" : null;
             }
-            return Port.DebugUsb ? $"{link} · Debug USB" : link;
+            return Port.DebugUsb ? $"{link}\nDebug USB" : link;
         }
     }
 
@@ -125,13 +150,31 @@ public sealed record Device(
         _ => null,
     };
 
+    /// The row reserves this space for actionable states. Ongoing work uses the ring.
+    public string? RowStatus => Port.Status switch
+    {
+        PortStatus.Working or PortStatus.Finished when Operation is { State: OperationState.Intervention } op => op.Status,
+        PortStatus.Finished when Operation is { State: OperationState.Failed or OperationState.Unconfirmed } op =>
+            $"{(op.Kind == JobKind.AdvanceSetup ? "Setup" : op.Kind.Title())} {op.Status}",
+        PortStatus.DfuUnconfirmed => "DFU Unconfirmed",
+        PortStatus.WaitingForImage => Activity,
+        PortStatus.Supplying => Output,
+        _ when Indicator is PowerMark.Fault or PowerMark.Waiting => null,
+        _ => Note?.Text,
+    };
+
+    public string? PowerIssue => Indicator switch
+    {
+        PowerMark.Fault => Port.Fault,
+        PowerMark.Waiting => "Waiting for power",
+        _ => null,
+    };
+
     public Target Target => new(Port.Number, Port.Generation, Port.Ecid);
 
     public bool HasIdentity => Port.Mode is not null || Port.System is not null || Port.UsbDevice is not null || Port.Serial is not null || Ecid is not null;
 
     public bool AppearsInTrayMenu => IsPresent || Port.Fault is not null || Port.Status is PortStatus.Working;
-
-    public string? Summary => Activity ?? Note?.Text;
 
     // The native tray popup carries only text for submenus. The tab aligns each status on the right.
     public string TrayLabel
@@ -142,14 +185,13 @@ public sealed record Device(
             var mark = Mark;
             var status = mark.Kind switch
             {
+                _ when (PowerIssue ?? RowStatus) is { } attention => attention,
                 MarkKind.Progress when mark.Fraction is { } fraction => $"{fraction * 100:0}%",
                 MarkKind.Progress => "⟳",
                 MarkKind.Complete => "✓",
                 MarkKind.Intervention => "!",
                 MarkKind.Failed => "×",
                 MarkKind.Unconfirmed => "?",
-                _ when Port.Fault is not null || Port.Status is PortStatus.WaitingForPower => "⚠",
-                _ when Note is not null => "ⓘ",
                 _ => null,
             };
             return status is null ? title : $"{title}\t{status}";
@@ -213,6 +255,7 @@ public static class StateDevices
             hub.Serial,
             hub.Session,
             port,
+            hub.Supply,
             state.Missing.FirstOrDefault(missing => missing.Id == port.Needs),
             port.Job is { } id ? state.Jobs.FindLast(job => job.Id == id) : null)).ToList())).ToList();
 
@@ -223,18 +266,6 @@ public static class StateDevices
     /// Only retry a fault on its own. A group power-on skips enabled ports.
     public static bool RetriesPower(this IReadOnlyList<Device> devices) =>
         devices is [{ Port: { Enabled: true, Fault: not null } }];
-
-    public static string PowerOnTitle(this IReadOnlyList<Device> devices)
-    {
-        var action = devices.RetriesPower() ? "Retry Power" : "Turn Power On";
-        var outputs = devices.PowerRequests(true).Select(request => request.Supply?.Millivolts).Distinct().Order().ToArray();
-        if (!outputs.Any(mv => mv.HasValue))
-        {
-            return action;
-        }
-        var labels = outputs.Select(mv => mv is int value ? $"{PowerReadings.Thousandths(value)} V" : "USB");
-        return $"{action} ({string.Join(", ", labels)})";
-    }
 
     public static List<PowerRequest> PowerRequests(this IReadOnlyList<Device> devices, bool on)
     {
@@ -285,45 +316,54 @@ public sealed class DeviceActions
     public AdvanceSetupRequest? AdvanceSetup { get; }
     public List<Selection>? Revive { get; }
     public List<Selection>? Restore { get; }
+    public List<PowerRequest> PowerOn { get; }
+    public List<PowerRequest> PowerOff { get; }
+    public string PowerOnTitle { get; }
+    public string PowerOffTitle { get; }
 
-    public DeviceActions() { }
-
-    public DeviceActions(IEnumerable<Device> rows)
+    public DeviceActions(IReadOnlyList<Device> selected)
     {
-        var selected = rows.ToList();
-        var devices = selected.Where(device => device.IsPresent).ToList();
-        if (devices.Count == 0 || !devices.All(device => device.Port.Occupied))
+        PowerOn = selected.PowerRequests(true);
+        PowerOff = selected.PowerRequests(false);
+        var retry = selected.RetriesPower();
+        string Turn(List<PowerRequest> requests, string direction) => selected.Count > 1 && requests.Count > 0
+            ? $"Turn {requests.Count} {(requests.Count == 1 ? "Port" : "Ports")} {direction}" : $"Turn Power {direction}";
+        PowerOffTitle = Turn(PowerOff, "Off");
+        PowerOnTitle = retry ? "Retry Power" : Turn(PowerOn, "On");
+
+        if (selected is [var single] && single.Port.PowerCycle && selected.Selections() is { } cycle)
+        {
+            PowerCycle = new PowerCycleRequest(cycle);
+        }
+
+        var devices = selected.Where(device => device.HasDevice).ToList();
+        if (devices.Any(device => !device.Port.Occupied || device.Session is null))
         {
             return;
         }
-        if (devices.Selections() is { } hubs)
+
+        List<Selection>? Targets(Func<Port, bool> accepts, Func<Port, bool>? skip = null)
         {
-            if (selected is [var single] && single.Port.PowerCycle)
-            {
-                PowerCycle = new PowerCycleRequest(hubs);
-            }
-            if (devices.All(device => device.Port.Restore))
-            {
-                Restore = hubs;
-                Revive = hubs;
-            }
-            if (devices.All(device => device.Port.Restart))
-            {
-                Restart = new RestartRequest(hubs);
-            }
+            var targets = devices.Where(device => skip?.Invoke(device.Port) != true).ToList();
+            return targets.Count > 0 && targets.All(device => accepts(device.Port)) ? targets.Selections() : null;
         }
-        var entering = devices.Where(device => device.Port.Dfu != DfuAction.Complete).ToList();
-        if (entering.Count > 0 && entering.All(device => device.Port.Dfu == DfuAction.Enter) && entering.Selections() is { } dfu)
+
+        Restore = Revive = Targets(p => p.Restore);
+        if (Targets(p => p.Restart) is { } restart)
+        {
+            Restart = new RestartRequest(restart);
+        }
+        if (Targets(p => p.Dfu == DfuAction.Enter, p => p.Dfu == DfuAction.Complete) is { } dfu)
         {
             Dfu = new DfuRequest(dfu);
         }
-        // Leave out devices that already have everything the restore settings ask for.
-        if (devices.All(device => device.Port.AdvanceSetup is not null)
-            && devices.Where(device => device.Port.AdvanceSetup != SetupAction.Complete).Selections() is { Count: > 0 } setup)
+        if (Targets(p => p.AdvanceSetup is not null, p => p.AdvanceSetup == SetupAction.Complete) is { } setup)
         {
             AdvanceSetup = new AdvanceSetupRequest(setup);
         }
     }
+
+    public static int Count(IReadOnlyList<Selection> hubs) => hubs.Sum(hub => hub.Targets.Count);
 }
 
 public sealed record RestoreConfirmation(RestorePlan Plan)
@@ -389,18 +429,20 @@ public static class Numeric
 
 public static class PowerReadings
 {
-    public static string Reading(this PortPower power) =>
-        $"{(power.Agreement == PowerAgreement.TypeC ? "USB-C " : "")}{Profile(power.Millivolts, power.Milliamps)}";
+    public static string VoltageAndCurrent(int millivolts, int milliamps) =>
+        $"{Thousandths(millivolts)} V {Amps(milliamps)}";
+
+    public static string Reading(this PortPower power) => power.Agreement == PowerAgreement.Supply
+        ? VoltageAndCurrent(power.Millivolts, power.Milliamps)
+        : Profile(power.Millivolts, power.Milliamps);
 
     public static string Reading(this SupplyProfile profile) => Profile(profile.Millivolts, profile.Milliamps);
-
-    public static string Setpoint(int millivolts, int milliamps) => $"{Thousandths(millivolts)} V / {Amps(milliamps)}";
 
     /// For a list, which names the mode only when the value doesn't say it.
     public static string Title(this PowerPolicy policy) => policy switch
     {
         { Watts: int watts } => $"{policy.Mode} {watts} W",
-        { Millivolts: int millivolts, Milliamps: int milliamps } => $"{Scaled(millivolts, 1000)} V {Scaled(milliamps, 1000)} A",
+        { Millivolts: int millivolts, Milliamps: int milliamps } => VoltageAndCurrent(millivolts, milliamps),
         _ => policy.Mode.ToString(),
     };
 
@@ -421,7 +463,7 @@ public static class PowerReadings
 
     /// Such as "15 V 3 A (45 W)".
     private static string Profile(int millivolts, int milliamps) =>
-        $"{Scaled(millivolts, 1000)} V {Amps(milliamps)} ({Scaled((long)millivolts * milliamps, 1_000_000)} W)";
+        $"{VoltageAndCurrent(millivolts, milliamps)} ({Scaled((long)millivolts * milliamps, 1_000_000)} W)";
 
     /// A measured voltage, such as "15.02 V".
     public static string Volts(int? millivolts) =>

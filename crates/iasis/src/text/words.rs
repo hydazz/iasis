@@ -163,7 +163,7 @@ pub fn policy(policy: PowerPolicy) -> String {
         Some(setpoint) => format!(
             "Supply {} {}",
             volts(setpoint.millivolts.into()),
-            amps(setpoint.milliamps.into())
+            current(setpoint.milliamps)
         ),
         None => policy.to_string(),
     }

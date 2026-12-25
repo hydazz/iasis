@@ -21,6 +21,7 @@ internal static class Make
     public static FontIcon Icon(string glyph, double size = 16, string? style = "IconSecondary") => new()
     {
         Glyph = glyph,
+        FontFamily = Glyphs.Family(glyph),
         FontSize = size,
         Style = style is null ? null : Theme.Style(style),
     };
@@ -34,6 +35,18 @@ internal static class Make
 
     public static void Collapse(UIElement element, bool collapsed) =>
         element.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
+
+    public static void BindDetails(SplitView split, AppBarToggleButton toggle, ListViewBase list)
+    {
+        toggle.SetBinding(AppBarToggleButton.IsCheckedProperty, new Microsoft.UI.Xaml.Data.Binding
+        {
+            Source = split,
+            Path = new PropertyPath(nameof(SplitView.IsPaneOpen)),
+            Mode = Microsoft.UI.Xaml.Data.BindingMode.TwoWay,
+        });
+        list.IsItemClickEnabled = true;
+        list.ItemClick += (_, _) => split.IsPaneOpen = true;
+    }
 
     /// The light pulses as the hub's does, unless the user has turned off animations.
     public static Storyboard Pulse(UIElement target, double low, TimeSpan half)
@@ -57,7 +70,7 @@ internal static class Make
     public static bool Animates => new Windows.UI.ViewManagement.UISettings().AnimationsEnabled;
 }
 
-/// A device kind's icon: a Segoe Fluent glyph, or the app's own mark for another hub.
+/// A device kind's icon: a glyph, or the app's own mark for another hub.
 public sealed partial class KindIcon : UserControl
 {
     public static readonly DependencyProperty GlyphProperty =
@@ -106,7 +119,7 @@ public sealed partial class KindIcon : UserControl
     private void Apply()
     {
         var iasis = Glyph == Glyphs.Iasis;
-        glyph.Glyph = iasis ? "" : Glyph;
+        Glyphs.Set(glyph, iasis ? "" : Glyph);
         Make.Collapse(glyph, iasis);
         Make.Collapse(mark, !iasis);
     }
@@ -122,6 +135,7 @@ public sealed partial class MarkView : UserControl
         DependencyProperty.Register(nameof(Activity), typeof(string), typeof(MarkView), new PropertyMetadata("", Changed));
 
     private readonly ProgressRing ring = new() { Width = 16, Height = 16, MinWidth = 16, MinHeight = 16, Maximum = 100 };
+    private readonly Ellipse track = new() { Width = 15, Height = 15, Style = Theme.Style("BadgeOff"), Opacity = 0.5 };
     private readonly FontIcon complete = Make.Icon(Glyphs.Complete, 16, "IconSuccess");
     private readonly FontIcon intervention = Make.Icon(Glyphs.Exclamation, 16, "IconCaution");
     private readonly FontIcon failed = Make.Icon(Glyphs.Failed, 16, "IconCritical");
@@ -131,7 +145,7 @@ public sealed partial class MarkView : UserControl
     {
         Width = 18;
         Height = 18;
-        Content = new Grid { Children = { ring, complete, intervention, failed, unconfirmed } };
+        Content = new Grid { Children = { track, ring, complete, intervention, failed, unconfirmed } };
         Apply();
     }
 
@@ -153,6 +167,7 @@ public sealed partial class MarkView : UserControl
     {
         var mark = Mark as Mark ?? Devices.Mark.None;
         var progress = mark.Kind == MarkKind.Progress;
+        Make.Collapse(track, !progress || mark.Fraction is null);
         Make.Collapse(ring, !progress);
         ring.IsActive = progress;
         ring.IsIndeterminate = mark.Fraction is null;
@@ -202,12 +217,12 @@ public partial class FactRow : Grid
     }
 }
 
-/// A single operation in Activity or the inspector.
+/// A single operation in the device inspector.
 public sealed partial class OperationLine : Grid
 {
     private readonly MarkView mark = new() { Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock title = Make.Text();
-    private readonly TextBlock value = Make.Text("", "Secondary");
+    private readonly TextBlock title = Make.Text(wrap: true);
+    private readonly TextBlock value = Make.Text("", "Secondary", wrap: true);
 
     public OperationLine()
     {
@@ -216,24 +231,17 @@ public sealed partial class OperationLine : Grid
         ColumnDefinitions.Add(new ColumnDefinition());
         SetColumn(title, 1);
         SetColumn(value, 2);
-        value.Margin = new Thickness(8, 0, 0, 0);
         value.TextAlignment = TextAlignment.Right;
+        value.Margin = new Thickness(8, 0, 0, 0);
         Children.Add(mark);
         Children.Add(title);
         Children.Add(value);
     }
 
-    protected override Windows.Foundation.Size ArrangeOverride(Windows.Foundation.Size finalSize)
-    {
-        var size = base.ArrangeOverride(finalSize);
-        // Keep measuring the status on resize, showing just the symbol until the words fit.
-        value.Opacity = value.IsTextTrimmed && mark.Visibility == Visibility.Visible ? 0 : 1;
-        return size;
-    }
-
     public void Show(OperationSummary op, Mark symbol, string? text)
     {
         mark.Mark = symbol;
+        mark.Activity = op.Status;
         Make.Collapse(mark, symbol.Kind == MarkKind.None);
         title.Text = op.Kind.Title();
         value.Text = text ?? "";

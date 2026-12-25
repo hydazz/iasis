@@ -32,6 +32,10 @@ public static class OperationRuns
         _ => operation.Status,
     };
 
+    public static TimeEstimate? Estimate(this JobRecord job) =>
+        job.FinishedAt is null && job.Run.Steps.FirstOrDefault() is { Prompt: null, EstimatedCompletionAt: { } finish } step
+            && step.IsActiveRestore() ? new TimeEstimate(finish) : null;
+
     public static Mark ActivityMark(this OperationSummary operation, JobRecord job) =>
         operation.State == OperationState.Running && operation.Kind != JobKind.AdvanceSetup &&
         job.Run.Steps.FirstOrDefault()?.ActiveRestoreProgress() is { Percent: > 0 } progress
@@ -143,49 +147,12 @@ public static class OperationRuns
     };
 }
 
-/// The restores and revives running on a set of devices, and when the last one should finish.
-public sealed class ActiveRestores
+public sealed class TimeEstimate(DateTimeOffset finish)
 {
-    public int Count { get; }
-    public TimeEstimate? Estimate { get; }
-
-    /// The window subtitle, such as "3 restores — About 14 min remaining". Empty while none run.
-    public string Subtitle(DateTimeOffset now)
-    {
-        var restores = Count == 1 ? "1 restore" : $"{Count} restores";
-        return (Count, Estimate?.Remaining(now)) switch
-        {
-            (0, _) => "",
-            (_, null) => $"{restores} in progress",
-            (_, var remaining) => $"{restores} — {remaining}",
-        };
-    }
-
-    public ActiveRestores(IEnumerable<Device> devices)
-    {
-        var finishes = devices
-            .Select(device => device.Port.Status)
-            .OfType<PortStatus.Working>()
-            .Where(working => working.Percent is not null && working.Kind is JobKind.Restore or JobKind.Revive)
-            .Select(working => working.FinishAt)
-            .ToList();
-        Count = finishes.Count;
-        var known = finishes.OfType<DateTimeOffset>().ToList();
-        if (known.Count > 0 && known.Count == Count)
-        {
-            Estimate = new TimeEstimate(known.Max(), known.Min());
-        }
-    }
-}
-
-public sealed class TimeEstimate(DateTimeOffset finish, DateTimeOffset? validUntil = null)
-{
-    private readonly DateTimeOffset firstFinish = validUntil ?? finish;
-
-    /// Null once the first restore passes its estimate. Zero means less than a minute.
+    /// Zero means less than a minute. Past estimates no longer apply.
     public int? MinutesRemaining(DateTimeOffset now)
     {
-        if (now >= firstFinish)
+        if (now >= finish)
         {
             return null;
         }
@@ -200,20 +167,4 @@ public sealed class TimeEstimate(DateTimeOffset finish, DateTimeOffset? validUnt
         0 => "Less than a minute",
         var minutes => $"About {minutes} min",
     };
-
-    /// Such as "About 4 min remaining".
-    public string? Remaining(DateTimeOffset now) => About(now) is { } about ? $"{about} remaining" : null;
-
-    /// The time left after a phase name, as a step's progress detail shows it.
-    public static string? Detail(string? caption, DateTimeOffset? finish, DateTimeOffset now)
-    {
-        var time = finish is { } end ? new TimeEstimate(end).About(now) : null;
-        return (caption, time) switch
-        {
-            (null, null) => null,
-            (_, null) => caption,
-            (null, _) => time,
-            _ => $"{caption} — {time}",
-        };
-    }
 }

@@ -5,7 +5,7 @@ use iasis_api::{HubView, Image, Port, Selection, State, Target};
 
 /// The hubs a read covers: the one named, or every hub.
 pub fn hubs<'a>(state: &'a State, named: Option<&str>) -> Result<Vec<&'a HubView>> {
-    ensure!(!state.hubs.is_empty(), "No Iasis hubs are connected.");
+    ensure!(!state.hubs.is_empty(), "No hubs are connected.");
     Ok(match named {
         Some(named) => vec![hub(state, Some(named))?],
         None => state.hubs.iter().collect(),
@@ -14,7 +14,7 @@ pub fn hubs<'a>(state: &'a State, named: Option<&str>) -> Result<Vec<&'a HubView
 
 /// The hub a change applies to: the one named, or the only one connected.
 pub fn hub<'a>(state: &'a State, named: Option<&str>) -> Result<&'a HubView> {
-    ensure!(!state.hubs.is_empty(), "No Iasis hubs are connected.");
+    ensure!(!state.hubs.is_empty(), "No hubs are connected.");
     let Some(named) = named else {
         return match state.hubs.as_slice() {
             [hub] => Ok(hub),

@@ -18,7 +18,7 @@ Hold to open Actions. Tap to highlight the next action, or tap past the last one
 
 DFU and restart work without a host or screen. A Mac can also accept a restart outside its DFU port. Restore requires the [host agent](../../../apps/README.md), which can use recovery for paired mobile devices, including over Lightning.
 
-Restore may restart a device into DFU or recovery during identification. If preparation fails, check the Iasis app for the reason. When the status light blinks purple, the screen shows the identified count. **Hold for 3 seconds to erase and restore, or tap to cancel.** Confirmation follows the identified devices if they move ports. The host skips absent devices and replacements.
+Restore may restart a device into DFU or recovery during identification. If preparation fails, check the app for the reason. When the status light blinks purple, the screen shows the identified count. **Hold for 3 seconds to erase and restore, or tap to cancel.** Confirmation follows the identified devices if they move ports. The host skips absent devices and replacements.
 
 After 2 minutes without a press, the hub closes Actions and the erase prompt and returns to **All**.
 

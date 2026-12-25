@@ -1264,9 +1264,7 @@ fn enter(
 
 fn interrupted(operation: Operation, os: &str, hub_disconnected: bool) -> String {
     let mut message = if hub_disconnected {
-        format!(
-            "The hub disconnected from this computer. Check the host cable, then {operation} the device again."
-        )
+        format!("The hub disconnected. Check the host cable, then {operation} the device again.")
     } else {
         format!(
             "The USB connection was interrupted during the {operation}. Check power and the USB cable before trying again."

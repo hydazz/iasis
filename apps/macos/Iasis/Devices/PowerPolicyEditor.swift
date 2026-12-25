@@ -1,11 +1,12 @@
 import SwiftUI
 
-/// Wattage commits on Return or loss of focus. A supply always needs an explicit Apply or Save.
+/// Commit wattage on Return or loss of focus. Apply both supply settings together.
 struct PowerPolicyEditor: View {
     let devices: [Device]
     let model: AgentModel
     @State private var edit: PowerPolicyEdit?
     @State private var applying = false
+    @State private var confirming = false
     @FocusState private var editing: Bool
 
     private var draft: Binding<PowerPolicyEdit> {
@@ -33,32 +34,30 @@ struct PowerPolicyEditor: View {
                     Text("Enter a whole number from 5 to 80 W.").foregroundStyle(.secondary)
                 }
             case .supply:
-                TextField("Voltage (V)", text: draft.volts, prompt: Text("4.2-20"))
-                    .focused($editing)
+                SupplyField(title: "Voltage (V)", text: draft.volts, range: 4200 ... 20000, step: 100)
                     .help("4.2-20 V in 0.02 V steps")
-                TextField(text: draft.amps, prompt: Text("0.05-4")) {
-                    Text("Current Limit (A)").fixedSize()
-                }
-                .help("0.05-4 A in 0.05 A steps")
+                SupplyField(title: "Current Limit (A)", text: draft.amps, range: 50 ... 4000, step: 50)
+                    .help("0.05-4 A in 0.05 A steps")
                 if policy == nil, !entry.volts.isEmpty, !entry.amps.isEmpty {
-                    Text("Use 4.2-20 V in 0.02 V steps and 0.05-4 A in 0.05 A steps.")
+                    Text("Enter 4.2-20 V in 0.02 V steps and 0.05-4 A in 0.05 A steps.")
                         .foregroundStyle(.secondary)
                 }
-                Text("The wrong voltage can damage connected equipment.")
-                    .font(.callout)
-                Button(devices.supplyAction(policy)) { apply(policy) }
-                    .disabled(policy == nil || policy == devices.commonPolicy)
+                Button("Apply") {
+                    if devices.contains(where: { $0.port.powerPolicy.mode != .supply }) {
+                        confirming = true
+                    } else {
+                        apply(policy)
+                    }
+                }
+                .disabled(policy == nil || policy == devices.commonPolicy)
+                .alert("Switch to Power Supply?", isPresented: $confirming) {
+                    Button("Cancel", role: .cancel) {}
+                    Button("Apply") { apply(policy) }
+                } message: {
+                    Text("The wrong voltage can damage connected equipment.")
+                }
             case .automatic, nil:
                 EmptyView()
-            }
-        } footer: {
-            switch entry.mode {
-            case .limit, .priority:
-                Text("Limit and Priority apply only on PD IN. Policies last until the hub restarts.")
-            case .supply:
-                Text("Off ports save the setting until restart. Live changes need sufficient PD IN power. After input loss, turn the supply back on manually.")
-            default:
-                Text("Policies last until the hub restarts.")
             }
         }
         .disabled(applying)
@@ -69,6 +68,10 @@ struct PowerPolicyEditor: View {
         var entry = draft.wrappedValue
         guard let mode, mode != entry.mode else { return }
         entry.mode = mode
+        if mode == .supply {
+            if entry.volts.isEmpty { entry.volts = "5" }
+            if entry.amps.isEmpty { entry.amps = "1" }
+        }
         edit = entry
         editing = entry.policy == nil
         if mode != .supply { apply(entry.policy) }
@@ -89,6 +92,29 @@ struct PowerPolicyEditor: View {
                     return
                 }
             }
+        }
+    }
+}
+
+private struct SupplyField: View {
+    let title: String
+    @Binding var text: String
+    let range: ClosedRange<Int>
+    let step: Int
+
+    var body: some View {
+        let value = Binding {
+            thousandths(text) ?? range.lowerBound
+        } set: { amount in
+            text = scaled(amount, by: 1000)
+        }
+        LabeledContent(title) {
+            HStack {
+                TextField(title, text: $text)
+                    .multilineTextAlignment(.trailing)
+                Stepper(title, value: value, in: range, step: step)
+            }
+            .labelsHidden()
         }
     }
 }
@@ -124,16 +150,9 @@ private func thousandths(_ text: String) -> Int? {
     return Decimal(thousandths) == number * 1000 ? thousandths : nil
 }
 
-extension [Device] {
-    fileprivate var commonPolicy: PowerPolicy? {
+private extension [Device] {
+    var commonPolicy: PowerPolicy? {
         guard let policy = first?.port.powerPolicy, allSatisfy({ $0.port.powerPolicy == policy }) else { return nil }
         return policy
-    }
-
-    func supplyAction(_ policy: PowerPolicy?) -> String {
-        let live = contains(where: \.port.enabled)
-        guard let voltage = policy?.voltage else { return live ? "Apply" : "Save" }
-        let target = count == 1 ? "Port \(self[0].port.number)" : "\(count) Ports"
-        return live ? "Apply \(voltage) to \(target)" : "Save \(voltage) for \(target)"
     }
 }

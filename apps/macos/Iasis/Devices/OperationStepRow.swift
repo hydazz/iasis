@@ -98,24 +98,9 @@ struct ProgressDetail: View {
                     Text(caption).lineLimit(1)
                 }
                 if let about {
-                    Text("\(caption == nil ? "" : " — ")\(about)")
-                        .fixedSize()
+                    Spacer(minLength: 6)
+                    Text(about).fixedSize()
                 }
-            }
-        }
-        .font(.callout)
-        .foregroundStyle(.secondary)
-        .monospacedDigit()
-    }
-}
-
-struct TimeRemaining: View {
-    let estimate: TimeEstimate
-
-    var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            if let remaining = estimate.remaining(at: context.date) {
-                Text(remaining)
             }
         }
         .font(.callout)

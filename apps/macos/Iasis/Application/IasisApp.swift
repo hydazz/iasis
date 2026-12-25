@@ -28,27 +28,32 @@ struct IasisApp: App {
         Window("Iasis", id: DevicesView.windowID) {
             DevicesView(browser: browser)
         }
-        .defaultSize(width: 770, height: 475)
+        .defaultSize(width: 960, height: 520)
         .defaultLaunchBehavior(delegate.isBackgroundLogin ? .suppressed : .presented)
         .commands {
             UpdateCommands(updater: delegate.updates.updater)
-            FileCommands(model: model)
+            FileCommands()
             DetailsCommands()
             DeviceCommands()
-            HubCommands(model: model)
             HelpCommands(model: model)
         }
 
         WindowGroup("Iasis", id: "additional") {
             DevicesView(browser: DeviceBrowser(model: model))
         }
-        .defaultSize(width: 770, height: 475)
+        .defaultSize(width: 960, height: 520)
+        .defaultLaunchBehavior(.suppressed)
+
+        Window("Restore Images", id: RestoreImagesView.windowID) {
+            RestoreImagesView(model: model)
+        }
+        .defaultSize(width: 570, height: 420)
         .defaultLaunchBehavior(.suppressed)
 
         Window("Activity", id: ActivityView.windowID) {
             ActivityView(model: model)
         }
-        .defaultSize(width: 1180, height: 570)
+        .defaultSize(width: 1280, height: 570)
         .defaultLaunchBehavior(.suppressed)
 
         WindowGroup("Power Timeline", for: Device.ID.self) { $port in

@@ -80,6 +80,8 @@ public static partial class Bytes
 
 public static class HubFacts
 {
+    public static string PortLocation(string hub, int port) => $"{hub} · {port}";
+
     /// The hub's link to this computer.
     public static UsbLink? Upstream(this Hub hub) => hub.UpstreamMbps is { } speed
         ? speed >= 5000 ? UsbLink.Usb3 : UsbLink.Usb2
@@ -94,7 +96,7 @@ public static class HubFacts
         : null;
 
     public static string? PoolDetail(this Hub hub) => hub.Pool is { } pool
-        ? $"{PowerReadings.Watts(pool.ReservedMw)} reserved of {PowerReadings.Watts(pool.BudgetMw)}"
+        ? $"{PowerReadings.Watts(pool.ReservedMw)} of {PowerReadings.Watts(pool.BudgetMw)} reserved"
         : null;
 
     public static string? TrayMessage(this Hub hub) =>

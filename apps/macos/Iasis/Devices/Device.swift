@@ -6,6 +6,7 @@ struct Device: Identifiable, Equatable {
     }
 
     let hubTitle: String
+    let hubSupply: AgentState.Supply
     let serial: String
     let session: UInt32?
     let port: AgentState.Port
@@ -28,30 +29,43 @@ struct Device: Identifiable, Equatable {
 
     var name: String? {
         guard port.enabled else { return nil }
-        if port.status == .identifying { return "Identifying…" }
+        if let name = port.device { return name }
         if isSupply { return "Power Supply" }
-        return port.device ?? (port.occupied ? "Unknown Device" : nil)
+        if port.status == .identifying { return "Identifying…" }
+        return port.occupied ? "Unknown Device" : nil
     }
 
-    /// The hub drives the port itself and doesn't look for a device.
+    /// A supply drives the port even without a USB device.
     private var isSupply: Bool {
         port.occupied && port.powerPolicy.mode == .supply
     }
 
-    var powerSource: String {
-        if port.feed == .host { return "Host · 5 V shared" }
-        if !port.enabled, let voltage = port.powerPolicy.voltage, let current = port.powerPolicy.milliamps {
-            return "Off · \(voltage) / \(amps(current)) saved"
+    var alternateSource: String? {
+        port.enabled && port.feed != .off && port.feed != hubSupply ? port.feed.title : nil
+    }
+
+    var powerMark: PowerMark? {
+        if let fault = port.fault { return .fault(fault) }
+        if !port.enabled { return .off }
+        if port.status == .waitingForPower { return .waiting }
+        guard port.feed != .off else { return nil }
+        return port.power?.agreement == .supply ? .supply : .on
+    }
+
+    var powerHelp: String {
+        switch powerMark {
+        case let .fault(reason): reason
+        case .waiting: ["Waiting for power", port.hint?.detail].compactMap(\.self).joined(separator: ". ")
+        case .off: "Power off"
+        default: port.power.map { "\($0.quantity) \($0.reading)" } ?? "\(port.feed.title) power"
         }
-        return port.feed.title
     }
 
     var output: String? {
         switch port.status {
-        case .supplying(.atSetpoint): "At setpoint"
         case .supplying(.below): "Below setpoint"
         case .supplying(.above): "Above setpoint"
-        case .supplying(.unavailable): "Unavailable"
+        case .supplying(.unavailable): "Voltage unavailable"
         default: nil
         }
     }
@@ -81,10 +95,10 @@ struct Device: Identifiable, Equatable {
         }
     }
 
-    /// The USB connection, such as `USB 3 (10 Gb/s) · Debug USB`.
+    /// The USB connection, including routing over the debug pins.
     var usb: String? {
         guard let link = port.link?.title(mbps: port.linkMbps) else { return port.debugUsb ? "Debug USB" : nil }
-        return port.debugUsb ? "\(link) · Debug USB" : link
+        return port.debugUsb ? "\(link), Debug USB" : link
     }
 
     /// Matches the hexadecimal ECID shown in Apple Configurator.
@@ -103,6 +117,47 @@ struct Device: Identifiable, Equatable {
             port.operations.first { $0.kind == kind }
         default: nil
         }
+    }
+
+    /// Keep the operator's next step visible even when the previous step succeeded.
+    var rowStatus: String? {
+        if let operation {
+            switch operation.state {
+            case .intervention: return operation.status
+            case .failed: return operation.kind == .advanceSetup ? "Setup Failed" : "\(operation.kind.title) Failed"
+            case .unconfirmed: return "Unconfirmed"
+            case .complete, .running: break
+            }
+        }
+        if let hint = port.hint, port.status != .waitingForPower { return hint.title }
+        switch port.status {
+        case .waitingForImage: return "Waiting for Image"
+        case .dfuUnconfirmed: return "DFU Unconfirmed"
+        case .supplying: return output
+        default: return nil
+        }
+    }
+
+    var powerStatus: String? {
+        switch powerMark {
+        case let .fault(reason): reason
+        case .waiting: "Waiting for power"
+        case .off: nil
+        default: rowStatus
+        }
+    }
+
+    var policyLabel: String? {
+        switch port.powerPolicy.mode {
+        case .automatic, .supply: nil
+        case .limit, .priority: port.powerPolicy.title
+        }
+    }
+
+    var agreement: String? {
+        if let alternateSource { return alternateSource }
+        if port.powerPolicy.mode == .supply { return port.powerPolicy.title }
+        return port.power.map { voltageAndCurrent($0.millivolts, $0.milliamps) }
     }
 
     var mark: Mark {
@@ -139,6 +194,10 @@ struct Device: Identifiable, Equatable {
     var restoreTarget: RestoreTarget {
         RestoreTarget(port: port.number, generation: port.generation, ecid: port.ecid)
     }
+}
+
+enum PowerMark: Equatable {
+    case on, supply, off, waiting, fault(String)
 }
 
 struct Note: Equatable {
@@ -186,24 +245,23 @@ extension AgentState.JobKind {
 }
 
 extension [Device] {
+    var portCount: String {
+        count == 1 ? "1 Port" : "\(count) Ports"
+    }
+
     var powerCycle: AgentRequest? {
         guard count == 1, let device = first, device.port.occupied, device.port.powerCycle, let selections else { return nil }
         return .powerCycle(hubs: selections)
     }
 
-    private var powerOnTargets: [Device] {
+    var powerOnTargets: [Device] {
         filter { !$0.port.enabled || (count == 1 && $0.port.fault != nil) }
     }
 
     var powerOnTitle: String {
         let retry = count == 1 && first?.port.enabled == true && first?.port.fault != nil
-        let action = retry ? "Retry Power" : "Turn Power On"
-        let outputs = powerOnTargets.map(\.port.powerPolicy.millivolts)
-        let voltages = Set(outputs.compactMap(\.self)).sorted()
-        guard !voltages.isEmpty else { return action }
-        var labels = voltages.map { "\(scaled($0, by: 1000)) V" }
-        if outputs.contains(nil) { labels.insert("USB", at: 0) }
-        return "\(action) (\(labels.joined(separator: ", ")))"
+        let targets = powerOnTargets
+        return count > 1 ? "Turn \(targets.portCount) On" : retry ? "Retry Power" : "Turn Power On"
     }
 
     /// Only retry a fault on its own. A group power-on skips enabled ports.
@@ -237,13 +295,6 @@ extension [Device] {
     }
 }
 
-extension PowerPolicy {
-    var voltage: String? {
-        guard mode == .supply, let millivolts else { return nil }
-        return "\(scaled(millivolts, by: 1000)) V"
-    }
-}
-
 struct HubDevices: Identifiable, Equatable {
     let hub: AgentState.Hub
     let devices: [Device]
@@ -261,6 +312,7 @@ extension AgentState {
                 let needs = missing.first { $0.id == port.needs }
                 return Device(
                     hubTitle: hub.title,
+                    hubSupply: hub.supply,
                     serial: hub.serial,
                     session: hub.session,
                     port: port,
@@ -277,37 +329,41 @@ extension AgentState {
     }
 }
 
-struct DeviceActions: Equatable {
-    var dfu: [AgentRequest] = []
-    var restart: [AgentRequest] = []
-    var advanceSetup: [AgentRequest] = []
-    var restore: [RestoreSelection]?
-    var revive: [RestoreSelection]?
-
-    init() {}
+struct DeviceActions {
+    let restore: [RestoreSelection]?
+    let dfu: [RestoreSelection]?
+    let restart: [RestoreSelection]?
+    let advanceSetup: [RestoreSelection]?
 
     init(_ rows: [Device]) {
-        let devices = rows.filter(\.isPresent)
-        guard !devices.isEmpty, devices.allSatisfy(\.port.occupied) else { return }
-        if let hubs = devices.selections {
-            if devices.allSatisfy(\.port.restore) {
-                restore = hubs
-                revive = hubs
-            }
-            if devices.allSatisfy(\.port.restart) {
-                restart = [.restart(hubs: hubs)]
-            }
+        let devices = rows.filter { $0.isPresent && $0.port.powerPolicy.mode != .supply }
+        func targets(
+            _ eligible: (AgentState.Port) -> Bool,
+            skipping satisfied: (AgentState.Port) -> Bool = { _ in false }
+        ) -> [RestoreSelection]? {
+            let targets = devices.filter { !$0.port.occupied || !satisfied($0.port) }
+            guard !targets.isEmpty, targets.allSatisfy({ $0.port.occupied && eligible($0.port) }) else { return nil }
+            return targets.selections
         }
-        let enteringDfu = devices.filter { $0.port.dfu != .complete }
-        if !enteringDfu.isEmpty, enteringDfu.allSatisfy({ $0.port.dfu == .enter }), let hubs = enteringDfu.selections {
-            dfu = [.dfu(hubs: hubs)]
+
+        restore = targets(\.restore)
+        restart = targets(\.restart)
+        dfu = targets {
+            $0.dfu == .enter
+        } skipping: {
+            $0.dfu == .complete
         }
-        // Leave out devices that already have everything the restore settings ask for.
-        if devices.allSatisfy({ $0.port.advanceSetup != nil }),
-           let hubs = devices.filter({ $0.port.advanceSetup != .complete }).selections, !hubs.isEmpty
-        {
-            advanceSetup = [.advanceSetup(hubs: hubs)]
+        advanceSetup = targets {
+            $0.advanceSetup != nil
+        } skipping: {
+            $0.advanceSetup == .complete
         }
+    }
+}
+
+extension [RestoreSelection] {
+    var targetCount: Int {
+        reduce(0) { $0 + $1.targets.count }
     }
 }
 
@@ -334,11 +390,17 @@ extension AgentState.RestorePlan {
 }
 
 extension AgentState.PortPower {
-    var reading: String {
-        if agreement == .supply {
-            return "\(scaled(millivolts, by: 1000)) V / \(amps(milliamps)) limit"
+    var quantity: String {
+        switch agreement {
+        case .pd: "PD Contract"
+        case .typeC: "Advertised Power"
+        case .supply: "Setpoint"
         }
-        return "\(agreement == .typeC ? "USB-C " : "")\(profile(millivolts: millivolts, milliamps: milliamps))"
+    }
+
+    var reading: String {
+        if agreement == .supply { return voltageAndCurrent(millivolts, milliamps) }
+        return profile(millivolts: millivolts, milliamps: milliamps)
     }
 }
 
@@ -351,10 +413,14 @@ extension AgentState.SupplyProfile {
 /// Such as "15 V 3 A (45 W)".
 private func profile(millivolts: Int, milliamps: Int) -> String {
     let watts = scaled(millivolts * milliamps, by: 1_000_000)
-    return "\(scaled(millivolts, by: 1000)) V \(amps(milliamps)) (\(watts) W)"
+    return "\(voltageAndCurrent(millivolts, milliamps)) (\(watts) W)"
 }
 
-func amps(_ milliamps: Int) -> String {
+nonisolated func voltageAndCurrent(_ millivolts: Int, _ milliamps: Int) -> String {
+    "\(scaled(millivolts, by: 1000)) V \(amps(milliamps))"
+}
+
+nonisolated func amps(_ milliamps: Int) -> String {
     (1 ..< 1000).contains(milliamps) ? "\(milliamps) mA" : "\(scaled(milliamps, by: 1000)) A"
 }
 

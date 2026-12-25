@@ -37,8 +37,13 @@
           </Shortcut>
         </File>
       </Component>
+      <!-- Windows Installer reads a version from the font and then expects a language. -->
+      <Component Directory="APPFOLDER" Subdirectory="Assets">
+        <File Source="$(var.AppDir)\Assets\Lucide.ttf" DefaultLanguage="0" />
+      </Component>
       <Files Directory="APPFOLDER" Include="$(var.AppDir)\**">
         <Exclude Files="$(var.AppDir)\Iasis.exe" />
+        <Exclude Files="$(var.AppDir)\Assets\Lucide.ttf" />
       </Files>
       <Component Directory="BINFOLDER">
         <File Source="$(var.ToolsDir)\iasis.exe" />

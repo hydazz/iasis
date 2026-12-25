@@ -17,21 +17,11 @@ struct UpdateCommands: Commands {
 
 struct FileCommands: Commands {
     @Environment(\.openWindow) private var openWindow
-    let model: AgentModel
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
             Button("New Window") { openWindow(id: "additional") }
                 .keyboardShortcut("n")
-            Button("Add Restore Image…") {
-                let panel = NSOpenPanel()
-                panel.allowedContentTypes = [UTType(filenameExtension: "ipsw") ?? .data]
-                panel.prompt = "Add"
-                if panel.runModal() == .OK, let file = panel.url {
-                    model.importImage(file)
-                }
-            }
-            .disabled(model.importing != nil)
         }
     }
 }
@@ -61,36 +51,6 @@ struct DeviceCommands: Commands {
     }
 }
 
-struct HubCommands: Commands {
-    let model: AgentModel
-
-    var body: some Commands {
-        CommandMenu("Hub") {
-            HubMenuItems(model: model)
-        }
-    }
-}
-
-struct HubMenuItems: View {
-    let model: AgentModel
-
-    var body: some View {
-        if let state = model.state, !state.hubs.isEmpty {
-            ForEach(state.hubs) { hub in
-                Section(hub.title) {
-                    Button("Update IasisOS") { model.updateFirmware(of: hub.serial) }
-                        .disabled(hub.update == nil || model.updating.contains(hub.serial))
-                    if hub.update != nil, !model.updating.contains(hub.serial) {
-                        Text(HubDetails.updateNotice)
-                    }
-                }
-            }
-        } else {
-            Text(model.state == nil ? "Agent Not Running" : "No Hubs Connected")
-        }
-    }
-}
-
 struct HelpCommands: Commands {
     let model: AgentModel
     @Environment(\.openWindow) private var openWindow
@@ -108,8 +68,10 @@ struct HelpCommands: Commands {
                 panel.nameFieldStringValue = "Iasis Diagnostic Report \(Date.now.formatted(.iso8601.year().month().day())).log"
                 panel.isExtensionHidden = false
                 panel.message = "The report may include ECIDs and serial numbers."
-                if panel.runModal() == .OK, let file = panel.url {
-                    model.saveReport(to: file)
+                panel.begin { response in
+                    if response == .OK, let file = panel.url {
+                        model.saveReport(to: file)
+                    }
                 }
             }
         }

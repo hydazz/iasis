@@ -8,6 +8,7 @@ mod downloads;
 #[cfg(test)]
 mod fixtures;
 mod hub;
+mod images;
 mod inspector;
 mod lights;
 mod locales;
@@ -125,10 +126,10 @@ fn add_actions(app: &Rc<App>) {
         app.application.add_action(&action);
     };
     add("new-window", App::new_window);
-    add("preferences", |app| app.open_preferences(None));
+    add("preferences", App::open_preferences);
     add("activity", App::open_activity);
     add("lights", |app| app.open_lights());
-    add("add-image", App::choose_image);
+    add("images", App::open_images);
     add("save-report", App::save_report);
     add("about", |app| app.about());
     add("quit", |app| app.application.quit());

@@ -1,6 +1,6 @@
 # Iasis for macOS
 
-The [Mac app](../README.md) bundles the host agent and CLI.
+The [Mac app](../README.md) bundles the agent and CLI.
 
 <img src="screenshot.webp" alt="Iasis macOS app" width="680">
 

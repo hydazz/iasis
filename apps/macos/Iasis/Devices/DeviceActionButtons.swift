@@ -14,44 +14,53 @@ struct DeviceActionButtons: View {
         let actions = DeviceActions(devices)
         let fullMenu = contextSelection == nil
         let registers = fullMenu && shortcuts
+        let multiple = devices.count > 1
+        let restoreCount = multiple ? actions.restore?.targetCount : nil
+        let dfuCount = multiple ? actions.dfu?.targetCount : nil
+        let restartCount = multiple ? actions.restart?.targetCount : nil
+        let setupCount = multiple ? actions.advanceSetup?.targetCount : nil
 
         Section {
             if fullMenu || actions.restore != nil {
-                Button("Restore…", systemImage: DeviceSymbol.restore) {
+                Button(restoreCount.map { "Restore \(deviceCount($0))…" } ?? "Restore…", systemImage: DeviceSymbol.restore) {
                     browser?.begin(.restore, on: actions.restore)
                 }
                 .keyboardShortcut(registers ? KeyboardShortcut("r") : nil)
                 .disabled(actions.restore == nil)
             }
-            if fullMenu || actions.revive != nil {
-                Button("Revive", systemImage: DeviceSymbol.revive) {
-                    browser?.begin(.revive, on: actions.revive)
+            if fullMenu || actions.restore != nil {
+                Button(restoreCount.map { "Revive \(deviceCount($0))" } ?? "Revive", systemImage: DeviceSymbol.revive) {
+                    browser?.begin(.revive, on: actions.restore)
                 }
-                .disabled(actions.revive == nil)
+                .disabled(actions.restore == nil)
             }
         }
         Section {
-            if fullMenu || !actions.dfu.isEmpty {
-                Button("Enter DFU", systemImage: DeviceSymbol.dfu) { browser?.model.perform(actions.dfu) }
-                    .keyboardShortcut(registers ? KeyboardShortcut("d", modifiers: [.command, .shift]) : nil)
-                    .disabled(actions.dfu.isEmpty)
+            if fullMenu || actions.dfu != nil {
+                Button(dfuCount.map { "Enter DFU on \(deviceCount($0))" } ?? "Enter DFU", systemImage: DeviceSymbol.dfu) {
+                    if let hubs = actions.dfu { browser?.model.perform([.dfu(hubs: hubs)]) }
+                }
+                .keyboardShortcut(registers ? KeyboardShortcut("d", modifiers: [.command, .shift]) : nil)
+                .disabled(actions.dfu == nil)
             }
-            if fullMenu || !actions.restart.isEmpty {
-                Button("Restart", systemImage: DeviceSymbol.restart) { browser?.model.perform(actions.restart) }
-                    .keyboardShortcut(registers ? KeyboardShortcut("r", modifiers: [.command, .shift]) : nil)
-                    .disabled(actions.restart.isEmpty)
+            if fullMenu || actions.restart != nil {
+                Button(restartCount.map { "Restart \(deviceCount($0))" } ?? "Restart", systemImage: DeviceSymbol.restart) {
+                    if let hubs = actions.restart { browser?.model.perform([.restart(hubs: hubs)]) }
+                }
+                .keyboardShortcut(registers ? KeyboardShortcut("r", modifiers: [.command, .shift]) : nil)
+                .disabled(actions.restart == nil)
             }
         }
         Section {
-            if fullMenu || !actions.advanceSetup.isEmpty {
-                Button("Advance Setup", systemImage: DeviceSymbol.advanceSetup) {
-                    browser?.model.perform(actions.advanceSetup)
+            if fullMenu || actions.advanceSetup != nil {
+                Button(setupCount.map { "Advance Setup on \(deviceCount($0))" } ?? "Advance Setup", systemImage: DeviceSymbol.advanceSetup) {
+                    if let hubs = actions.advanceSetup { browser?.model.perform([.advanceSetup(hubs: hubs)]) }
                 }
-                .disabled(actions.advanceSetup.isEmpty)
+                .disabled(actions.advanceSetup == nil)
             }
         }
         if let browser {
-            PowerButtons(devices: devices, model: browser.model)
+            PowerButtons(devices: devices, model: browser.model, menu: true)
         }
         Section {
             if fullMenu || devices.count == 1 {
@@ -70,36 +79,38 @@ struct DeviceActionButtons: View {
             }
         }
     }
+
+    private func deviceCount(_ count: Int) -> String {
+        count == 1 ? "1 Device" : "\(count) Devices"
+    }
 }
 
 struct PowerButtons: View {
     let devices: [Device]
     let model: AgentModel
+    var menu = false
 
     var body: some View {
         let turnOn = devices.powerRequests(on: true)
         let turnOff = devices.powerRequests(on: false)
-        if !turnOn.isEmpty || !turnOff.isEmpty {
-            Section {
-                if !turnOn.isEmpty {
-                    Button {
-                        model.perform(turnOn)
-                    } label: {
-                        Label(devices.powerOnTitle, systemImage: "bolt.fill")
-                            .lineLimit(nil)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+        let enabled = devices.filter(\.port.enabled)
+        Section {
+            if !devices.powerOnTargets.isEmpty {
+                Button(devices.powerOnTitle, systemImage: "bolt.fill") {
+                    model.perform(turnOn)
                 }
-                if let powerCycle = devices.powerCycle {
-                    Button("Cycle Power", systemImage: "arrow.trianglehead.clockwise") {
-                        model.perform([powerCycle])
-                    }
+                .disabled(turnOn.isEmpty)
+            }
+            if menu, let powerCycle = devices.powerCycle {
+                Button("Cycle Power", systemImage: "arrow.trianglehead.clockwise") {
+                    model.perform([powerCycle])
                 }
-                if !turnOff.isEmpty {
-                    Button("Turn Power Off", systemImage: "bolt.slash") {
-                        model.perform(turnOff)
-                    }
+            }
+            if !enabled.isEmpty {
+                Button(devices.count > 1 ? "Turn \(enabled.portCount) Off" : "Turn Power Off", systemImage: "bolt.slash") {
+                    model.perform(turnOff)
                 }
+                .disabled(turnOff.isEmpty)
             }
         }
     }

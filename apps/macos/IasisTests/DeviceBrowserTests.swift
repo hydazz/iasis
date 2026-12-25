@@ -20,7 +20,7 @@ struct DeviceBrowserTests {
         let (model, agent) = try await started(state)
         let browser = DeviceBrowser(model: model)
         browser.selection = Set(state.devices.map(\.id))
-        let hubs = try #require(browser.actions.restore)
+        let hubs = try #require(DeviceActions(browser.selected).restore)
         await agent.requireTrust()
         browser.begin(.restore, on: hubs)
         try await waitUntil { browser.preparation?.isEmpty == false }
@@ -44,9 +44,7 @@ struct DeviceBrowserTests {
         let (model, agent) = try await started(state)
         let browser = DeviceBrowser(model: model)
         let hubs = try #require([state.devices[1]].selections)
-        var opened = false
-        browser.begin(.revive, on: hubs) { opened = true }
-        #expect(opened)
+        browser.begin(.revive, on: hubs)
         try await waitUntil { await agent.received == [.plan(hubs: hubs, operation: .revive), .revive(hubs: hubs, latest: false)] }
     }
 
@@ -85,6 +83,30 @@ struct DeviceBrowserTests {
         #expect(browser.preparation == nil)
         #expect(browser.restorePrompt == nil)
         #expect(await agent.received == [.plan(hubs: hubs, operation: operation)])
+    }
+
+    @Test func hubDetailsReplacePortSelectionAndFollowOnlyThatHub() async throws {
+        var state = try Fixtures.state
+        let (model, agent) = try await started(state)
+        let browser = DeviceBrowser(model: model)
+        let serial = state.hubs[0].serial
+        browser.selection = Set(state.devices.map(\.id))
+        browser.openHub(serial)
+        #expect(browser.selected.isEmpty && browser.selectedHub == serial)
+        browser.openDevice(state.devices[0].id)
+        #expect(browser.selectedHub == nil)
+        browser.openHub(serial)
+        browser.retainHubs([])
+        #expect(browser.selectedHub == nil)
+        let offer = AgentState.FirmwareUpdate(version: "0.3.0", required: false)
+        state.hubs[0].update = offer
+        await agent.publish(state)
+        try await waitUntil { model.state?.hubs[0].update == offer }
+        model.updateFirmware(of: serial, to: .init(version: "0.2.0", required: false))
+        model.updateFirmware(of: "another hub", to: offer)
+        model.updateFirmware(of: serial, to: offer)
+        try await waitUntil { await !agent.received.isEmpty }
+        #expect(await agent.received == [.update(hub: serial, bytes: nil)])
     }
 
     private func started(_ state: AgentState) async throws -> (AgentModel, FakeAgent) {

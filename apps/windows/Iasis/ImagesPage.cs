@@ -6,35 +6,67 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Storage;
 using Image = Iasis.Agent.Image;
 
 namespace Iasis;
 
-/// Stored restore images, downloads and imports.
-public sealed partial class ImagesPage : SettingsPage
+/// Download, import and manage restore images on this computer.
+public sealed partial class ImagesWindow : Window
+{
+    public ImagesWindow(AgentModel model)
+    {
+        var page = new ImagesPage(this, model);
+        Chrome.Frame(this, "Restore Images", page);
+        WindowLayout.Place(this, 700, 570, 480, 360);
+        model.Changed += page.Render;
+        var tick = DispatcherQueue.CreateTimer();
+        tick.Interval = TimeSpan.FromSeconds(1);
+        tick.Tick += (_, _) => page.Tick();
+        tick.Start();
+        Closed += (_, _) =>
+        {
+            model.Changed -= page.Render;
+            tick.Stop();
+        };
+        page.Render();
+    }
+}
+
+public sealed partial class ImagesPage : Grid
 {
     private readonly Window owner;
     private readonly AgentModel model;
     private readonly StackPanel list = new() { Spacing = 4 };
     private readonly Dictionary<string, ImageCard> cards = [];
-    private readonly SettingsCard importing = new() { HeaderIcon = new FontIcon { Glyph = Glyphs.Archive } };
+    private readonly SettingsCard importing = new() { HeaderIcon = Make.Icon(Glyphs.Archive, 16, null) };
     private readonly MarkView importMark = new();
-    private readonly SettingsCard none = new() { Header = "No Images" };
+    private readonly TextBlock stored = Make.Text("Stored", "BodyStrongTextBlockStyle");
+    private readonly TextBlock transfers = Make.Text("Transfers", "BodyStrongTextBlockStyle");
+    private readonly StackPanel empty = new()
+    {
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center,
+        Spacing = 8,
+        Children =
+        {
+            Make.Icon(Glyphs.Drive, 36, "IconTertiary"),
+            new TextBlock { Text = "No Restore Images", Style = Theme.Style("SubtitleTextBlockStyle"), TextAlignment = TextAlignment.Center },
+            Make.Text("Drop IPSW files here or use + to download or import an image.", "Secondary", wrap: true),
+        },
+    };
     private readonly SettingsCard unavailable = new();
-    private readonly TextBlock summary = new() { Style = Theme.Style("Secondary"), VerticalAlignment = VerticalAlignment.Center };
-    private readonly DropDownButton add = new() { Content = "Add Image" };
-    private readonly StackPanel footer;
+    private readonly TextBlock summary = Make.Text("", "Secondary");
+    private readonly MenuFlyoutItem fromFile = new() { Text = "Import…" };
+    private readonly AppBarButton add = new() { Label = "Add Image", Icon = new SymbolIcon(Symbol.Add) };
 
     public ImagesPage(Window owner, AgentModel model)
     {
         this.owner = owner;
         this.model = model;
-        Margin = new Thickness(0, 24, 0, 0);
         importing.Content = importMark;
-        Children.Add(unavailable);
-        Children.Add(list);
         var download = new MenuFlyoutItem { Text = "Download…" };
-        var fromFile = new MenuFlyoutItem { Text = "From File…" };
         download.Click += (_, _) => ReleasePicker.Show(owner, model);
         fromFile.Click += async (_, _) =>
         {
@@ -43,43 +75,94 @@ public sealed partial class ImagesPage : SettingsPage
                 await model.ImportImage(file);
             }
         };
-        add.Flyout = new MenuFlyout { Items = { download, fromFile }, Placement = FlyoutPlacementMode.BottomEdgeAlignedRight };
-        var line = new Grid { ColumnSpacing = 12, Margin = new Thickness(0, 8, 0, 0) };
-        line.ColumnDefinitions.Add(new ColumnDefinition());
-        line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        Grid.SetColumn(add, 1);
-        line.Children.Add(summary);
-        line.Children.Add(add);
-        footer = new StackPanel
+        add.Flyout = new MenuFlyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight, Items = { download, fromFile } };
+        ToolTipService.SetToolTip(add, "Add Image");
+        var commands = new CommandBar
         {
-            Spacing = 8,
-            Children =
-            {
-                line,
-                new TextBlock
-                {
-                    Text = "Missing IPSWs download automatically during restore.",
-                    Style = Theme.Style("CaptionSecondary"),
-                    TextWrapping = TextWrapping.Wrap,
-                },
-            },
+            DefaultLabelPosition = CommandBarDefaultLabelPosition.Collapsed,
+            Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            OverflowButtonVisibility = CommandBarOverflowButtonVisibility.Collapsed,
+            PrimaryCommands = { add },
+            Margin = new Thickness(0, 0, 12, 0),
         };
-        Children.Add(footer);
+        var content = new StackPanel
+        {
+            Spacing = 12,
+            Padding = new Thickness(16, 4, 16, 16),
+            Children = { unavailable, list, summary },
+        };
+        var scroll = new ScrollViewer { Content = content };
+        RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        RowDefinitions.Add(new RowDefinition());
+        SetRow(scroll, 1);
+        SetRow(empty, 1);
+        Children.Add(commands);
+        Children.Add(scroll);
+        Children.Add(empty);
+        stored.Margin = new Thickness(0, 16, 0, 4);
+        transfers.Margin = new Thickness(0, 0, 0, 4);
+        AllowDrop = true;
+        Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        DragOver += (_, args) =>
+        {
+            if (fromFile.IsEnabled && args.DataView.Contains(StandardDataFormats.StorageItems))
+            {
+                args.AcceptedOperation = DataPackageOperation.Copy;
+                args.DragUIOverride.Caption = "Import IPSW files";
+            }
+        };
+        Drop += ImportFiles;
     }
 
-    public override void Render()
+    private async void ImportFiles(object sender, DragEventArgs args)
+    {
+        if (!fromFile.IsEnabled || !args.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            return;
+        }
+        var deferral = args.GetDeferral();
+        IReadOnlyList<IStorageItem> files;
+        try
+        {
+            files = await args.DataView.GetStorageItemsAsync();
+        }
+        catch (Exception error)
+        {
+            await Dialogs.Alert(owner, "Import Failed", error.Message);
+            return;
+        }
+        finally
+        {
+            deferral.Complete();
+        }
+        if (files.Any(item => item is not StorageFile file || !file.FileType.Equals(".ipsw", StringComparison.OrdinalIgnoreCase)))
+        {
+            await Dialogs.Alert(owner, "Import Failed", "Drop only IPSW files.");
+            return;
+        }
+        foreach (var file in files)
+        {
+            await model.ImportImage(file.Path);
+        }
+    }
+
+    public void Render()
     {
         var store = model.State?.Images;
         var available = store is { Error: null };
         unavailable.Header = store?.Error ?? "Agent Not Running";
         Make.Collapse(unavailable, available);
         Make.Collapse(list, !available);
-        Make.Collapse(footer, !available);
+        add.IsEnabled = available;
+        fromFile.IsEnabled = available && model.Importing is null;
+        Make.Collapse(summary, !available || store?.Images.Any(image => image.Ready) != true);
+        Make.Collapse(empty, !available || store?.Images.Count != 0 || model.Importing is not null);
         if (store is null || !available)
         {
             return;
         }
         var shown = new List<UIElement>();
+        var ready = new List<UIElement>();
         foreach (var image in store.Images)
         {
             if (!cards.TryGetValue(image.Id, out var card))
@@ -88,7 +171,7 @@ public sealed partial class ImagesPage : SettingsPage
                 cards[image.Id] = card;
             }
             card.Show(image, store.Fetch);
-            shown.Add(card.Card);
+            (image.Ready ? ready : shown).Add(card.Card);
         }
         foreach (var gone in cards.Keys.Except(store.Images.Select(image => image.Id)).ToList())
         {
@@ -104,10 +187,15 @@ public sealed partial class ImagesPage : SettingsPage
             importMark.Activity = text;
             shown.Add(importing);
         }
-        if (store.Images.Count == 0 && model.Importing is null)
+        if (shown.Count > 0)
         {
-            shown.Add(none);
+            shown.Insert(0, transfers);
+            if (ready.Count > 0)
+            {
+                shown.Add(stored);
+            }
         }
+        shown.AddRange(ready);
         if (!list.Children.SequenceEqual(shown))
         {
             list.Children.Clear();
@@ -117,6 +205,15 @@ public sealed partial class ImagesPage : SettingsPage
             }
         }
         summary.Text = ImageTitles.Summary(store.Images);
+        Tick();
+    }
+
+    public void Tick()
+    {
+        if (model.State?.Images.Fetch is { } fetch && cards.TryGetValue(fetch.Id, out var card))
+        {
+            card.Tick(fetch, DateTimeOffset.Now);
+        }
     }
 
     internal void Remove(Image image)
@@ -168,7 +265,7 @@ public sealed partial class ImagesPage : SettingsPage
         {
             Orientation = Orientation.Horizontal,
             Spacing = 10,
-            Children = { new FontIcon { Glyph = Glyphs.System(image.Os), FontSize = 20 }, new TextBlock { Text = $"{image.Title()} ({image.Build})" } },
+            Children = { Make.Icon(Glyphs.System(image.Os), 20, null), new TextBlock { Text = $"{image.Title()} ({image.Build})" } },
         };
         var answer = await Dialogs.Show(new ContentDialog
         {
@@ -202,7 +299,7 @@ public sealed partial class ImagesPage : SettingsPage
     }
 }
 
-/// One action slot in the picker, library and downloads flyout.
+/// One action slot in the picker and library.
 internal sealed class DownloadControl
 {
     private readonly MarkView progress = new();
@@ -297,7 +394,7 @@ internal sealed class DownloadControl
 /// One stored image or download.
 internal sealed class ImageCard
 {
-    private readonly ImagesPage? page;
+    private readonly ImagesPage page;
     private readonly FontIcon icon = new();
     private readonly Button info = DownloadControl.IconButton();
     private readonly DownloadControl download;
@@ -307,17 +404,13 @@ internal sealed class ImageCard
     private readonly TextBlock error = new() { Style = Theme.Style("CaptionSecondary"), TextWrapping = TextWrapping.Wrap, MaxLines = 2 };
     private Image image = new();
 
-    public ImageCard(AgentModel model, ImagesPage? page = null)
+    public ImageCard(AgentModel model, ImagesPage page)
     {
         this.page = page;
         download = new DownloadControl(model);
         var heading = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { title, build } };
         Card = new SettingsCard { Header = heading, Description = new StackPanel { Children = { description, error } } };
         Card.Content = new Grid { Children = { info, download.View } };
-        if (page is null)
-        {
-            return;
-        }
         Card.HeaderIcon = icon;
         info.Content = Make.Icon(Glyphs.Info);
         ToolTipService.SetToolTip(info, "Show image details and supported models");
@@ -344,7 +437,7 @@ internal sealed class ImageCard
     public void Show(Image image, Fetch? fetch)
     {
         this.image = image;
-        icon.Glyph = Glyphs.System(image.Os);
+        Glyphs.Set(icon, Glyphs.System(image.Os));
         title.Text = image.Title();
         build.Text = $"({image.Build})";
         description.Text = image.Subtitle(fetch);
@@ -375,13 +468,13 @@ internal sealed class ImageCard
             var reveal = new MenuFlyoutItem { Text = "Show in File Explorer", IsEnabled = image.Path is not null };
             reveal.Click += (_, _) => Process.Start("explorer.exe", $"/select,\"{image.Path}\"");
             var inspect = new MenuFlyoutItem { Text = "Get Info" };
-            inspect.Click += (_, _) => page?.Inspect(image);
+            inspect.Click += (_, _) => page.Inspect(image);
             menu.Items.Add(reveal);
             menu.Items.Add(inspect);
             menu.Items.Add(new MenuFlyoutSeparator());
         }
         var remove = new MenuFlyoutItem { Text = image.Ready ? "Remove Image" : image.Error is null ? "Cancel Download" : "Dismiss", IsEnabled = !image.InUse };
-        remove.Click += (_, _) => page?.Remove(image);
+        remove.Click += (_, _) => page.Remove(image);
         menu.Items.Add(remove);
         return menu;
     }

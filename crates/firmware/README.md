@@ -15,7 +15,7 @@ mise install
 mise run host:build
 ```
 
-Start the matching [host agent](../iasis/README.md) and run `target/release/iasis hub list` to find the hub serial. An update interrupts USB and cuts power to all 5 target ports. This includes any hubs below them. Finish transfers and jobs first. All ports restart enabled on Automatic, including previously disabled ports. Manual supplies stop.
+Start the matching [agent](../iasis/README.md) and run `target/release/iasis hub list` to find the hub serial. An update interrupts USB and cuts power to all 5 target ports. This includes any hubs below them. Finish transfers and jobs first. All ports restart enabled on Automatic, including previously disabled ports. Manual supplies stop.
 
 ```sh
 target/release/iasis hub update <hub-serial>

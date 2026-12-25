@@ -22,9 +22,8 @@ public sealed partial class MainWindow : Window
     private readonly AgentModel model;
     private readonly ObservableCollection<HubGroup> groups = [];
     private readonly DispatcherQueueTimer clock;
-    private ActiveRestores restores = new([]);
-    private readonly Dictionary<string, ImageCard> downloads = [];
-    private readonly DetailsPane details;
+    private DeviceActions actions = new([]);
+    private string? selectedHub;
     private CancellationTokenSource? prompting;
     private bool? appleDevicesInstalled;
     private string missing = "";
@@ -38,16 +37,23 @@ public sealed partial class MainWindow : Window
         Inspector.TurnOn.Click += PowerOn_Click;
         Inspector.PowerOn.Click += PowerOn_Click;
         Inspector.PowerOff.Click += PowerOff_Click;
-        Inspector.CyclePower.Click += PowerCycle_Click;
         Inspector.Policy.Apply = model.SetPowerPolicy;
+        Inspector.Policy.ConfirmSupply = async () => await Dialogs.Show(new ContentDialog
+        {
+            Title = "Switch to Power Supply?",
+            Content = "The wrong voltage can damage connected equipment.",
+            PrimaryButtonText = "Apply",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close,
+        }, this) == ContentDialogResult.Primary;
         Inspector.Timeline.Click += (_, _) => ShowTimeline();
         Mode.SelectionChanged += (_, _) => Render();
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
         Chrome.Decorate(this);
-        WindowLayout.Place(this, 960, 600, 420, 300);
+        WindowLayout.Place(this, 1024, 600, 920, 320);
         Ports.ItemsSource = new CollectionViewSource { IsSourceGrouped = true, Source = groups }.View;
-        details = new DetailsPane(Root, Split, InspectorToggle, OverlayBase, Ports, 640, true);
+        Make.BindDetails(Split, InspectorToggle, Ports);
         Split.RegisterPropertyChangedCallback(SplitView.IsPaneOpenProperty, (_, _) => FollowVoltage());
         var settings = new KeyboardAccelerator { Modifiers = Windows.System.VirtualKeyModifiers.Control, Key = (Windows.System.VirtualKey)188 };
         settings.Invoked += SettingsAccelerator;
@@ -72,7 +78,7 @@ public sealed partial class MainWindow : Window
         };
         clock = DispatcherQueue.CreateTimer();
         clock.Interval = TimeSpan.FromSeconds(1);
-        clock.Tick += (_, _) => Tick(DateTimeOffset.Now);
+        clock.Tick += (_, _) => Inspector.Tick(DateTimeOffset.Now);
         clock.Start();
         model.Changed += Render;
         Closed += (_, _) =>
@@ -122,7 +128,7 @@ public sealed partial class MainWindow : Window
         {
             Ports.SelectedItem = row;
             Ports.ScrollIntoView(row);
-            details.Open();
+            Split.IsPaneOpen = true;
         }
     }
 
@@ -263,24 +269,45 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async void ShowHubDetails(string serial)
+    public void OpenHub(string serial)
     {
-        var details = new HubDetails(model, serial);
-        var dialog = new ContentDialog
+        ShowWindow();
+        if (groups.Any(group => group.Serial == serial))
         {
-            Title = groups.First(group => group.Serial == serial).Title,
-            Content = new ScrollViewer { Content = details },
-            CloseButtonText = "Close",
-        };
-        details.Gone += dialog.Hide;
-        await Dialogs.Show(dialog, this);
+            SelectHub(serial);
+        }
     }
 
-    private List<Device> Selected => Ports.SelectedItems.OfType<PortRow>().Select(row => row.Device).ToList();
+    private void SelectHub(string? serial)
+    {
+        selectedHub = serial;
+        if (serial is not null)
+        {
+            Ports.SelectedItems.Clear();
+            if (HubInspector.Tag as string != serial)
+            {
+                HubInspector.Tag = serial;
+                HubInspector.Content = new HubDetails(this, model, serial);
+                HubInspector.ChangeView(null, 0, null, true);
+            }
+            Split.IsPaneOpen = true;
+        }
+        else
+        {
+            HubInspector.Content = null;
+            HubInspector.Tag = null;
+        }
+        foreach (var group in groups)
+        {
+            group.Select(group.Serial == serial);
+        }
+        RenderSelection();
+    }
+
+    private List<Device> Selected => groups.SelectMany(group => group)
+        .Where(row => Ports.SelectedItems.Contains(row)).Select(row => row.Device).ToList();
 
     private bool ShowsPower => Mode.SelectedIndex == 1;
-
-    private DeviceActions Actions => new(Selected);
 
     private void NewWindow() => new MainWindow(app, model, primary: false).ShowWindow();
 
@@ -303,7 +330,7 @@ public sealed partial class MainWindow : Window
             var group = groups.Skip(index).FirstOrDefault(group => group.Serial == hub.Hub.Serial);
             if (group is null)
             {
-                group = new HubGroup(hub.Hub.Serial) { UpdateFirmware = model.UpdateFirmware, OpenDetails = ShowHubDetails };
+                group = new HubGroup(hub.Hub.Serial) { OpenDetails = SelectHub };
                 groups.Insert(index, group);
             }
             else if (groups.IndexOf(group) is var at && at != index)
@@ -317,16 +344,21 @@ public sealed partial class MainWindow : Window
             groups.RemoveAt(groups.Count - 1);
         }
 
+        if (selectedHub is { } serial && groups.All(group => group.Serial != serial))
+        {
+            SelectHub(null);
+        }
+
         Make.Collapse(EmptyState, state is not null && hubs.Count > 0);
         if (state is null)
         {
-            EmptyIcon.Glyph = Glyphs.Agent;
+            Glyphs.Set(EmptyIcon, Glyphs.PowerOff);
             EmptyTitle.Text = "Agent Unavailable";
-            EmptyMessage.Text = model.ConnectionProblem ?? "Connecting to the Iasis agent…";
+            EmptyMessage.Text = model.ConnectionProblem ?? "Connecting to the agent…";
         }
         else if (hubs.Count == 0)
         {
-            EmptyIcon.Glyph = Glyphs.Usb;
+            Glyphs.Set(EmptyIcon, Glyphs.Unplugged);
             EmptyTitle.Text = "No Hubs Connected";
             EmptyMessage.Text = "";
         }
@@ -338,26 +370,14 @@ public sealed partial class MainWindow : Window
 
     private void RenderStatus(AgentState? state)
     {
-        restores = new ActiveRestores(state?.Devices() ?? []);
         var store = state?.Images;
-        var pending = store?.Images.Where(i => !i.Ready).ToList() ?? [];
-        Make.Collapse(DownloadsButton, pending.Count == 0);
-        DownloadIcon.Data = ProgressGeometry(store?.Fetch?.Fraction() ?? 0);
-        foreach (var gone in downloads.Keys.Except(pending.Select(i => i.Id)).ToList())
-        {
-            Downloads.Children.Remove(downloads[gone].Card);
-            downloads.Remove(gone);
-        }
-        foreach (var image in pending)
-        {
-            if (!downloads.TryGetValue(image.Id, out var card))
-            {
-                downloads[image.Id] = card = new ImageCard(model);
-                Downloads.Children.Add(card.Card);
-            }
-            card.Show(image, store?.Fetch);
-        }
-        Tick(DateTimeOffset.Now);
+        Make.Collapse(DownloadsButton, store?.Images.Any(image => !image.Ready) != true && model.Importing is null);
+        var fraction = store?.Fetch?.Fraction() ?? model.Importing?.Fraction ?? 0;
+        DownloadIcon.Data = ProgressGeometry(fraction);
+        var transfer = store?.Fetch is { } fetch ? $"Downloading · {fetch.Percent()}%"
+            : model.Importing is not null ? "Importing" : "Transfers";
+        AutomationProperties.SetName(DownloadsButton, $"Restore Images, {transfer}");
+        ToolTipService.SetToolTip(DownloadsButton, $"{transfer} · Open Restore Images");
     }
 
     /// A ring around a pie that fills as the download progresses.
@@ -393,45 +413,27 @@ public sealed partial class MainWindow : Window
     private void RenderSelection()
     {
         var selected = Selected;
-        var actions = new DeviceActions(selected);
-        RestoreItem.IsEnabled = actions.Restore is not null;
-        ReviveItem.IsEnabled = actions.Revive is not null;
-        DfuItem.IsEnabled = actions.Dfu is not null;
-        RestartItem.IsEnabled = actions.Restart is not null;
-        AdvanceSetupItem.IsEnabled = actions.AdvanceSetup is not null;
-        var on = selected.PowerRequests(true).Count;
-        var off = selected.PowerRequests(false).Count;
-        PowerOnItem.Text = selected.PowerOnTitle();
-        PowerOffItem.Text = "Turn Power Off";
-        Make.Collapse(PowerOnItem, on == 0);
-        Make.Collapse(PowerOffItem, off == 0);
-        Make.Collapse(PowerCycleItem, actions.PowerCycle is null);
-        Make.Collapse(PowerSeparator, on == 0 && off == 0);
-        Inspector.TurnOn.IsEnabled = on > 0;
-        Inspector.TurnOn.Content = PowerOnItem.Text;
-        Inspector.PowerOn.Content = PowerOnItem.Text;
-        Inspector.PowerOff.Content = PowerOffItem.Text;
-        Make.Collapse(Inspector.PowerOn, !ShowsPower || on == 0);
-        Make.Collapse(Inspector.PowerOff, !ShowsPower || off == 0);
-        Make.Collapse(Inspector.CyclePower, !ShowsPower || actions.PowerCycle is null);
-        LabelItem.IsEnabled = selected.Count == 1;
-        ShowJobItem.IsEnabled = selected is [{ Job: not null }];
+        actions = new DeviceActions(selected);
+        var on = actions.PowerOn.Count > 0;
+        var off = actions.PowerOff.Count > 0;
+        Inspector.TurnOn.IsEnabled = on;
+        Inspector.TurnOn.Content = actions.PowerOnTitle;
+        Inspector.PowerOn.Content = actions.PowerOnTitle;
+        Inspector.PowerOff.Content = actions.PowerOffTitle;
+        Inspector.PowerOn.IsEnabled = on;
+        Inspector.PowerOff.IsEnabled = off;
+        var fault = selected is [{ Port.Fault: not null }];
+        Make.Collapse(Inspector.PowerOn, !fault && (!ShowsPower || selected.All(d => d.Port.Enabled)));
+        Make.Collapse(Inspector.PowerOff, !ShowsPower || selected.All(d => !d.Port.Enabled));
+        Make.Collapse(Inspector, selectedHub is not null);
+        Make.Collapse(HubInspector, selectedHub is null);
         Inspector.Show(selected, appleDevicesNotice, ShowsPower);
         FollowVoltage();
     }
 
     private void FollowVoltage() => Inspector.Voltage.Follow(model,
-        IsShown && ShowsPower && Split.IsPaneOpen && Selected is [var port] ? port : null);
-
-    private void Tick(DateTimeOffset now)
-    {
-        AppTitleBar.Subtitle = restores.Subtitle(now);
-        if (model.State?.Images.Fetch is { } fetch && downloads.TryGetValue(fetch.Id, out var card))
-        {
-            card.Tick(fetch, now);
-        }
-        Inspector.Tick(now);
-    }
+        IsShown && selectedHub is null && Split.IsPaneOpen && Selected is [var port] &&
+        (ShowsPower || port.Indicator == PowerMark.Supply) ? port : null);
 
     private void RenderAppleDevices()
     {
@@ -458,7 +460,27 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void Ports_SelectionChanged(object sender, SelectionChangedEventArgs args) => RenderSelection();
+    private void Ports_SelectionChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (selectedHub is not null && args.AddedItems.Count > 0)
+        {
+            SelectHub(null);
+        }
+        else
+        {
+            RenderSelection();
+        }
+    }
+
+    private void ActionsMenu_Opening(object sender, object args)
+    {
+        ActionsMenu.Items.Clear();
+        FillActions(ActionsMenu);
+        if (ActionsMenu.Items.Count == 0)
+        {
+            ActionsMenu.Items.Add(new MenuFlyoutItem { Text = "No Actions Available", IsEnabled = false });
+        }
+    }
 
     /// Right-clicking an unselected row selects it alone. The menu lists only what the selection supports.
     private void Ports_ContextRequested(UIElement sender, ContextRequestedEventArgs args)
@@ -472,66 +494,8 @@ public sealed partial class MainWindow : Window
         {
             Ports.SelectedItem = row;
         }
-        var actions = Actions;
         var menu = new MenuFlyout();
-        var restores = new List<MenuFlyoutItemBase>();
-        if (actions.Restore is { } hubs)
-        {
-            restores.Add(Item("Restore…", Glyphs.Restore, () => Begin(Operation.Restore, hubs)));
-        }
-        if (actions.Revive is { } revive)
-        {
-            restores.Add(Item("Revive", Glyphs.Revive, () => Begin(Operation.Revive, revive)));
-        }
-        var devices = new List<MenuFlyoutItemBase>();
-        if (actions.Dfu is { } dfu)
-        {
-            devices.Add(Item("Enter DFU", Glyphs.Dfu, () => model.Perform(dfu)));
-        }
-        if (actions.Restart is { } restart)
-        {
-            devices.Add(Item("Restart", Glyphs.Restart, () => model.Perform(restart)));
-        }
-        var setups = new List<MenuFlyoutItemBase>();
-        if (actions.AdvanceSetup is { } setup)
-        {
-            setups.Add(Item("Advance Setup", Glyphs.AdvanceSetup, () => model.Perform(setup)));
-        }
-        var power = new List<MenuFlyoutItemBase>();
-        var selected = Selected;
-        if (selected.PowerRequests(true) is { Count: > 0 } on)
-        {
-            power.Add(Item(PowerOnItem.Text, Glyphs.Bolt, () => SwitchPower(on)));
-        }
-        if (actions.PowerCycle is { } powerCycle)
-        {
-            power.Add(Item("Cycle Power", Glyphs.Restart, () => model.Perform(powerCycle)));
-        }
-        if (selected.PowerRequests(false) is { Count: > 0 } off)
-        {
-            power.Add(Item(PowerOffItem.Text, Glyphs.Bolt, () => SwitchPower(off)));
-        }
-        var labels = new List<MenuFlyoutItemBase>();
-        if (Selected is [var labelled])
-        {
-            labels.Add(Item("Edit Port Label…", Glyphs.Label, () => EditLabel(labelled)));
-        }
-        var history = new List<MenuFlyoutItemBase>();
-        if (Selected is [{ Job: { } job }])
-        {
-            history.Add(Item("Show in Activity", Glyphs.Activity, () => app.ShowJob(job)));
-        }
-        foreach (var section in new[] { restores, devices, setups, power, labels, history }.Where(section => section.Count > 0))
-        {
-            if (menu.Items.Count > 0)
-            {
-                menu.Items.Add(new MenuFlyoutSeparator());
-            }
-            foreach (var item in section)
-            {
-                menu.Items.Add(item);
-            }
-        }
+        FillActions(menu);
         if (menu.Items.Count == 0)
         {
             return;
@@ -547,9 +511,80 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private static MenuFlyoutItem Item(string text, string glyph, Action action)
+    private void FillActions(MenuFlyout menu)
     {
-        var item = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
+        // Menu items capture the same requests used to name them. A watch update can arrive while the menu is open.
+        var scope = actions;
+        var selected = Selected;
+        var restores = new List<MenuFlyoutItemBase>();
+        if (scope.Restore is { } hubs)
+        {
+            restores.Add(Item(Counted(hubs, "Restore", "…"), Glyphs.Restore, () => Begin(Operation.Restore, hubs), "Ctrl+R"));
+        }
+        if (scope.Revive is { } revive)
+        {
+            restores.Add(Item(Counted(revive, "Revive"), Glyphs.Revive, () => Begin(Operation.Revive, revive)));
+        }
+        var devices = new List<MenuFlyoutItemBase>();
+        if (scope.Dfu is { } dfu)
+        {
+            devices.Add(Item(Counted(dfu.Hubs, "Enter DFU", connector: " on"), Glyphs.Dfu, () => model.Perform(dfu), "Ctrl+Shift+D"));
+        }
+        if (scope.Restart is { } restart)
+        {
+            devices.Add(Item(Counted(restart.Hubs, "Restart"), Glyphs.Restart, () => model.Perform(restart), "Ctrl+Shift+R"));
+        }
+        var setups = new List<MenuFlyoutItemBase>();
+        if (scope.AdvanceSetup is { } setup)
+        {
+            setups.Add(Item(Counted(setup.Hubs, "Advance Setup", connector: " on"), Glyphs.AdvanceSetup, () => model.Perform(setup)));
+        }
+        var power = new List<MenuFlyoutItemBase>();
+        if (scope.PowerOn is { Count: > 0 } on)
+        {
+            power.Add(Item(scope.PowerOnTitle, Glyphs.Bolt, () => SwitchPower(on)));
+        }
+        if (scope.PowerCycle is { } powerCycle)
+        {
+            power.Add(Item("Cycle Power", Glyphs.Restart, () => model.Perform(powerCycle)));
+        }
+        if (scope.PowerOff is { Count: > 0 } off)
+        {
+            power.Add(Item(scope.PowerOffTitle, Glyphs.PowerOff, () => SwitchPower(off)));
+        }
+        var labels = new List<MenuFlyoutItemBase>();
+        if (selected is [var labelled])
+        {
+            labels.Add(Item("Edit Port Label…", Glyphs.Label, () => EditLabel(labelled)));
+        }
+        var history = new List<MenuFlyoutItemBase>();
+        if (selected is [{ Job: { } job }])
+        {
+            history.Add(Item("Show in Activity", Glyphs.Activity, () => app.ShowJob(job)));
+        }
+        foreach (var section in new[] { restores, devices, setups, power, labels, history }.Where(section => section.Count > 0))
+        {
+            if (menu.Items.Count > 0)
+            {
+                menu.Items.Add(new MenuFlyoutSeparator());
+            }
+            foreach (var item in section)
+            {
+                menu.Items.Add(item);
+            }
+        }
+
+        string Counted(List<Selection> hubs, string command, string suffix = "", string connector = "")
+        {
+            var count = DeviceActions.Count(hubs);
+            return count == 1 && selected.Count == 1 ? $"{command}{suffix}"
+                : $"{command}{connector} {count} {(count == 1 ? "Device" : "Devices")}{suffix}";
+        }
+    }
+
+    private static MenuFlyoutItem Item(string text, string glyph, Action action, string? shortcut = null)
+    {
+        var item = new MenuFlyoutItem { Text = text, Icon = Make.Icon(glyph, 16, null), KeyboardAcceleratorTextOverride = shortcut ?? "" };
         item.Click += (_, _) => action();
         return item;
     }
@@ -557,29 +592,9 @@ public sealed partial class MainWindow : Window
     private static TextBlock Message(string text) =>
         new() { Text = text, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
 
-    private void Restore_Click(object sender, RoutedEventArgs args) => Begin(Operation.Restore, Actions.Restore);
+    private void PowerOn_Click(object sender, RoutedEventArgs args) => SwitchPower(actions.PowerOn);
 
-    private void Revive_Click(object sender, RoutedEventArgs args) => Begin(Operation.Revive, Actions.Revive);
-
-    private void Dfu_Click(object sender, RoutedEventArgs args) => model.Perform(Actions.Dfu);
-
-    private void Restart_Click(object sender, RoutedEventArgs args) => model.Perform(Actions.Restart);
-
-    private void AdvanceSetup_Click(object sender, RoutedEventArgs args) => model.Perform(Actions.AdvanceSetup);
-
-    private void PowerOn_Click(object sender, RoutedEventArgs args) => SwitchPower(Selected.PowerRequests(true));
-
-    private void PowerCycle_Click(object sender, RoutedEventArgs args) => model.Perform(Actions.PowerCycle);
-
-    private void PowerOff_Click(object sender, RoutedEventArgs args) => SwitchPower(Selected.PowerRequests(false));
-
-    private void Label_Click(object sender, RoutedEventArgs args)
-    {
-        if (Selected is [var device])
-        {
-            EditLabel(device);
-        }
-    }
+    private void PowerOff_Click(object sender, RoutedEventArgs args) => SwitchPower(actions.PowerOff);
 
     private async void EditLabel(Device device)
     {
@@ -630,7 +645,7 @@ public sealed partial class MainWindow : Window
     private void RestoreAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         args.Handled = true;
-        if (Actions.Restore is { } hubs)
+        if (actions.Restore is { } hubs)
         {
             Begin(Operation.Restore, hubs);
         }
@@ -639,27 +654,19 @@ public sealed partial class MainWindow : Window
     private void DfuAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         args.Handled = true;
-        model.Perform(Actions.Dfu);
+        model.Perform(actions.Dfu);
     }
 
     private void RestartAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         args.Handled = true;
-        model.Perform(Actions.Restart);
+        model.Perform(actions.Restart);
     }
 
     private void SettingsAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         args.Handled = true;
         app.ShowSettings();
-    }
-
-    private void ShowJob_Click(object sender, RoutedEventArgs args)
-    {
-        if (Selected is [{ Job: { } job }])
-        {
-            app.ShowJob(job);
-        }
     }
 
     private void Activity_Click(object sender, RoutedEventArgs args) => app.ShowActivity();
@@ -676,13 +683,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async void AddImage_Click(object sender, RoutedEventArgs args)
-    {
-        if (await Pickers.OpenImage(this) is { } file)
-        {
-            await model.ImportImage(file);
-        }
-    }
+    private void Images_Click(object sender, RoutedEventArgs args) => app.ShowImages();
 
     private async void Report_Click(object sender, RoutedEventArgs args)
     {

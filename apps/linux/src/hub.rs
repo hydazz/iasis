@@ -13,7 +13,8 @@ use iasis_api::{HubView, Request, Supply};
 use crate::{app::App, inspector::property, model, row::limit_to_hub_text};
 
 pub struct HubDetails {
-    pub dialog: adw::Dialog,
+    pub widget: gtk::ScrolledWindow,
+    title: gtk::Label,
     pub serial: String,
     owner: Weak<App>,
     settings: adw::PreferencesGroup,
@@ -26,14 +27,12 @@ pub struct HubDetails {
     power: adw::PreferencesGroup,
     source: adw::ActionRow,
     input: adw::ActionRow,
-    profiles: adw::ActionRow,
     reserved: adw::ActionRow,
     host_current: adw::ActionRow,
     host_limit: adw::ActionRow,
     hardware: adw::ActionRow,
     firmware: adw::ActionRow,
-    about: adw::PreferencesGroup,
-    update: gtk::Button,
+    update: adw::ButtonRow,
     updating: adw::Spinner,
 }
 
@@ -49,18 +48,17 @@ impl HubDetails {
         brightness.set_hexpand(true);
         brightness.set_valign(gtk::Align::Center);
         brightness.set_draw_value(false);
-        brightness.set_width_request(180);
-        brightness.update_property(&[gtk::accessible::Property::Label("Light Brightness")]);
-        let light = adw::ActionRow::builder().title("Light Brightness").build();
+        brightness.set_width_request(96);
+        brightness.update_property(&[gtk::accessible::Property::Label("LED Brightness")]);
+        let light = adw::ActionRow::builder().title("LED Brightness").build();
         light.add_suffix(&brightness);
         settings.add(&name);
         settings.add(&light);
 
         let power = adw::PreferencesGroup::builder().title("Power").build();
         let rows = [
-            "Source",
-            "Input",
-            "Supply Profiles",
+            "Power Source",
+            "PD Contract",
             "Reserved",
             "Host Current",
             "Shared by Ports",
@@ -69,36 +67,49 @@ impl HubDetails {
         for row in &rows {
             power.add(row);
         }
-        let [source, input, profiles, reserved, host_current, host_limit] = rows;
-        profiles.set_subtitle_lines(0);
+        let [source, input, reserved, host_current, host_limit] = rows;
 
         let about = adw::PreferencesGroup::builder().title("About").build();
         let serial = property("Serial Number");
         serial.set_subtitle(&hub.serial);
         let hardware = property("Hardware Version");
         let firmware = property("IasisOS");
-        let update = gtk::Button::builder().valign(gtk::Align::Center).build();
+        let update = adw::ButtonRow::builder().title("Update IasisOS…").build();
         let updating = adw::Spinner::new();
         firmware.add_suffix(&updating);
-        firmware.add_suffix(&update);
-        for row in [&firmware, &serial, &hardware] {
+        let version = adw::PreferencesGroup::new();
+        version.add(&firmware);
+        version.add(&update);
+        for row in [&serial, &hardware] {
             about.add(row);
         }
 
-        let page = adw::PreferencesPage::new();
-        for group in [&settings, &power, &about] {
-            page.add(group);
-        }
-        let view = adw::ToolbarView::builder().content(&page).build();
-        view.add_top_bar(&adw::HeaderBar::new());
-        let dialog = adw::Dialog::builder()
-            .child(&view)
-            .content_width(460)
-            .content_height(600)
+        let page = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(18)
+            .margin_top(12)
+            .margin_bottom(18)
+            .margin_start(12)
+            .margin_end(12)
+            .build();
+        let title = gtk::Label::builder()
+            .xalign(0.0)
+            .wrap(true)
+            .css_classes(["heading"])
+            .build();
+        page.append(&title);
+        page.append(&settings);
+        page.append(&version);
+        page.append(&power);
+        page.append(&about);
+        let widget = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .child(&page)
             .build();
 
         let this = Rc::new(Self {
-            dialog,
+            widget,
+            title,
             serial: hub.serial.clone(),
             owner,
             settings,
@@ -110,22 +121,15 @@ impl HubDetails {
             power,
             source,
             input,
-            profiles,
             reserved,
             host_current,
             host_limit,
             hardware,
             firmware,
-            about,
             update,
             updating,
         });
         this.connect();
-        // The dialog owns its details until it closes.
-        let held = RefCell::new(Some(this.clone()));
-        this.dialog.connect_closed(move |_| {
-            held.take();
-        });
         this
     }
 
@@ -144,11 +148,12 @@ impl HubDetails {
             }
         });
         let weak = Rc::downgrade(self);
-        self.update.connect_clicked(move |_| {
+        self.update.connect_activated(move |button| {
             if let Some(this) = weak.upgrade()
                 && let Some(app) = this.owner.upgrade()
+                && let Some(parent) = button.root().and_downcast::<adw::ApplicationWindow>()
             {
-                app.update_firmware(&this.serial);
+                app.update_firmware(&parent, &this.serial);
             }
         });
         connect_brightness(
@@ -161,7 +166,7 @@ impl HubDetails {
     }
 
     pub fn show(&self, hub: &HubView, updating: bool) {
-        self.dialog.set_title(&hub.title);
+        self.title.set_label(&hub.title);
         let usable = !hub.ports.is_empty();
         self.settings.set_visible(usable);
         self.power.set_visible(usable);
@@ -181,24 +186,23 @@ impl HubDetails {
             row.set_visible(value.is_some());
             row.set_subtitle(&value.unwrap_or_default());
         };
-        self.source.set_subtitle(match hub.supply {
-            Supply::External => "PD IN",
-            Supply::Host => "Host · 5 V shared",
-            Supply::Off => "None",
-        });
+        let on_host = |milliamps: Option<u16>| {
+            milliamps
+                .filter(|_| {
+                    hub.supply == Supply::Host || hub.ports.iter().any(|p| p.feed == Supply::Host)
+                })
+                .map(|milliamps| model::amps(milliamps.into()))
+        };
+        let host_current = on_host(hub.host_allowance_ma);
+        // A contract or a host current already says where the power comes from.
+        show(
+            &self.source,
+            (hub.supply_profile.is_none() && host_current.is_none())
+                .then(|| model::power_source(hub.supply).unwrap_or("None").to_owned()),
+        );
         show(
             &self.input,
             hub.supply_profile.map(model::supply_profile_reading),
-        );
-        let profiles: Vec<String> = hub
-            .supply_profiles
-            .iter()
-            .copied()
-            .map(model::supply_profile_reading)
-            .collect();
-        show(
-            &self.profiles,
-            (!profiles.is_empty()).then(|| profiles.join("\n")),
         );
         show(
             &self.reserved,
@@ -210,33 +214,20 @@ impl HubDetails {
                 )
             }),
         );
-        let on_host = |milliamps: Option<u16>| {
-            milliamps
-                .filter(|_| hub.supply == Supply::Host)
-                .map(|milliamps| model::amps(milliamps.into()))
-        };
-        show(&self.host_current, on_host(hub.host_allowance_ma));
+        show(&self.host_current, host_current);
         show(&self.host_limit, on_host(hub.host_limit_ma));
 
         self.hardware
             .set_subtitle(hub.hardware.as_deref().unwrap_or("Unknown"));
-        show(
-            &self.firmware,
-            (!hub.firmware.is_empty()).then(|| hub.firmware.clone()),
-        );
-        if let Some(update) = &hub.update {
-            self.update
-                .set_label(&format!("Update to {}", update.version));
-        }
-        let available = hub.update.is_some() && !updating;
-        self.update.set_visible(available);
-        self.about
-            .set_description(available.then_some(UPDATE_NOTICE));
+        self.firmware.set_subtitle(if hub.firmware.is_empty() {
+            "Unknown"
+        } else {
+            &hub.firmware
+        });
+        self.update.set_visible(hub.update.is_some() && !updating);
         self.updating.set_visible(updating);
     }
 }
-
-pub const UPDATE_NOTICE: &str = "Disconnects all devices. All ports restart on Automatic.";
 
 /// A drag shows at once, and is sent once the thumb rests.
 fn connect_brightness(

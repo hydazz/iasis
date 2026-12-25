@@ -70,3 +70,7 @@ row.alert .subtitle {
 .sections header separator {
   margin: 6px 0;
 }
+
+button.selected-hub {
+  background-color: alpha(currentColor, 0.1);
+}

@@ -32,7 +32,7 @@ nonisolated enum AgentError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .unavailable: "The Iasis agent closed the connection."
+        case .unavailable: "The agent closed the connection."
         case let .skipped(result): result.warnings
         case .obsolete: "The running agent differs from the one included in this copy of Iasis."
         case let .refused(reason): reason
@@ -321,7 +321,7 @@ nonisolated struct AgentClient: AgentService {
         guard let peer = SecTaskCreateWithAuditToken(nil, token),
               SecTaskCopySigningIdentifier(peer, nil) as String? == "iasisd"
         else {
-            throw AgentError.refused("Another program is listening on the Iasis agent socket.")
+            throw AgentError.refused("Another program is listening on the agent socket.")
         }
         throw AgentError.obsolete
     }

@@ -64,9 +64,9 @@ pub enum Command {
         #[command(flatten)]
         list: View,
     },
-    /// Show or change this computer's settings and restore defaults
+    /// Show or change settings and restore defaults
     Settings(Settings),
-    /// Manage this computer's supervision identity
+    /// Manage the supervision identity
     Supervision {
         #[command(subcommand)]
         command: Option<SupervisionCommand>,
@@ -83,7 +83,7 @@ pub enum Command {
 /// out when only one hub is connected.
 #[derive(Args, Clone, Default)]
 pub struct HubArg {
-    /// The hub's name or serial number
+    /// Hub name or serial number
     #[arg(long, value_name = "NAME|SERIAL")]
     pub hub: Option<String>,
 }
@@ -269,9 +269,9 @@ pub enum PortCommand {
         #[command(flatten)]
         view: View,
     },
-    /// Turn on the selected ports or retry a power fault
+    /// Turn ports on, or retry a power fault
     On(Act),
-    /// Turn off power and USB on the selected ports
+    /// Turn off power and USB
     Off(Act),
     /// Disconnect power and USB, then wait for power to return
     Cycle(Act),
@@ -297,7 +297,7 @@ pub enum PortCommand {
         #[arg(long, value_name = "WATTS", value_parser = clap::value_parser!(u8).range(5..=80))]
         priority: Option<u8>,
         /// Drive the ports at this voltage and current limit, such as 12 1.5, whatever is
-        /// connected. The wrong voltage can damage equipment
+        /// connected
         #[arg(long, num_args = 2, value_names = ["VOLTS", "AMPS"], value_parser = parse_thousandths)]
         supply: Option<Vec<u16>>,
         #[command(flatten)]
@@ -349,7 +349,7 @@ pub enum HubCommand {
     /// Finish work on downstream hubs before updating. Specify a UF2 file to
     /// use it in place of the bundled image.
     Update {
-        /// Name or serial (optional for one running hub, serial required in boot ROM)
+        /// Hub name or serial number (optional with one running hub, serial required in boot ROM)
         hub: Option<String>,
         /// A UF2 file (default: the IasisOS bundled with this version)
         #[arg(long, value_name = "PATH")]
@@ -407,7 +407,7 @@ pub enum ImagesCommand {
 
 #[derive(Args)]
 pub struct Settings {
-    /// Share this computer's internet connection with devices on the hubs
+    /// Share the host's internet connection with devices on the hubs
     #[arg(long, value_enum, value_name = "ON|OFF")]
     pub sharing: Option<Switch>,
     #[command(flatten)]
@@ -418,7 +418,7 @@ pub struct Settings {
 
 #[derive(Subcommand)]
 pub enum SupervisionCommand {
-    /// Create an identity when this computer has none
+    /// Create an identity when there is none
     Create,
     /// Save the certificate for an enrollment profile, in DER format
     Certificate { file: PathBuf },

@@ -8,6 +8,8 @@
          shortcut; this package installs per machine. ICE03 rejects the multi-language
          version resources of some Windows App SDK files. -->
     <SuppressIces>ICE03;ICE43;ICE57;ICE61</SuppressIces>
+    <!-- WIX1101 questions the language Package.wxs gives the icon font, which has none. -->
+    <SuppressSpecificWarnings>1101</SuppressSpecificWarnings>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="WixToolset.Util.wixext" />

@@ -3,7 +3,6 @@
 
 use std::{
     cell::{Cell, Ref, RefCell},
-    collections::BTreeSet,
     path::PathBuf,
     rc::{Rc, Weak},
 };
@@ -15,7 +14,7 @@ use iasis_api::{Operation, Reply, Request, Selection, State};
 use crate::{
     activity::Activity,
     agent::{self, Event, Failure},
-    hub::HubDetails,
+    images::Images,
     lights,
     model::{Device, RestoreConfirmation},
     preferences::Preferences,
@@ -23,6 +22,12 @@ use crate::{
     tray::{self, Command},
     window::Window,
 };
+
+pub fn add_action(group: &gio::SimpleActionGroup, name: &str, run: impl Fn() + 'static) {
+    let action = gio::SimpleAction::new(name, None);
+    action.connect_activate(move |_, _| run());
+    group.add_action(&action);
+}
 
 /// An image on its way into the agent's store.
 #[derive(Clone, Debug, PartialEq)]
@@ -43,7 +48,7 @@ pub struct App {
     prompting: Cell<bool>,
     tray: Option<ksni::blocking::Handle<tray::Tray>>,
     preferences: RefCell<Weak<Preferences>>,
-    hub_details: RefCell<Vec<Weak<HubDetails>>>,
+    images: RefCell<Weak<Images>>,
     activity: RefCell<Weak<Activity>>,
     /// Whether Activity shows its details pane, kept while the window is closed.
     pub activity_details: Cell<bool>,
@@ -67,7 +72,7 @@ impl App {
             prompting: Cell::new(false),
             tray,
             preferences: RefCell::default(),
-            hub_details: RefCell::default(),
+            images: RefCell::default(),
             activity: RefCell::default(),
             activity_details: Cell::new(true),
             lights: glib::WeakRef::new(),
@@ -113,6 +118,9 @@ impl App {
             }
             for window in this.additional.borrow().iter() {
                 window.tick();
+            }
+            if let Some(images) = this.images.borrow().upgrade() {
+                images.tick();
             }
             glib::ControlFlow::Continue
         });
@@ -186,22 +194,15 @@ impl App {
         if let Some(preferences) = self.preferences.borrow().upgrade() {
             preferences.show();
         }
-        self.hub_details.borrow_mut().retain(|weak| {
-            let Some(details) = weak.upgrade() else {
-                return false;
-            };
-            self.show_hub_details(&details);
-            true
-        });
+        if let Some(images) = self.images.borrow().upgrade() {
+            images.show();
+        }
         if let Some(activity) = self.activity.borrow().upgrade() {
             activity.show();
         }
         if let Some(tray) = &self.tray {
-            let (state, updating) = (self.state().clone(), self.updating());
-            tray.update(move |tray| {
-                tray.state = state;
-                tray.updating = updating;
-            });
+            let state = self.state().clone();
+            tray.update(move |tray| tray.state = state);
         }
     }
 
@@ -305,97 +306,107 @@ impl App {
         });
     }
 
-    /// The agent lists a hub once it accepts its update.
-    pub fn updating(&self) -> BTreeSet<String> {
-        self.state()
-            .as_ref()
-            .map(|state| state.updating_hubs.iter().cloned().collect())
-            .unwrap_or_default()
+    fn update_offer(&self, serial: &str) -> Option<(String, String)> {
+        let state = self.state();
+        let state = state.as_ref()?;
+        if state.updating_hubs.iter().any(|id| id == serial) {
+            return None;
+        }
+        let hub = state.hubs.iter().find(|hub| hub.serial == serial)?;
+        Some((hub.title.clone(), hub.update.as_ref()?.version.clone()))
     }
 
-    pub fn update_firmware(self: &Rc<Self>, hub: &str) {
-        if !self.updating().contains(hub) {
-            self.perform(Request::Update {
-                hub: hub.to_owned(),
-                bytes: None,
-            });
-        }
+    pub fn update_firmware(self: &Rc<Self>, parent: &adw::ApplicationWindow, serial: &str) {
+        let Some((title, version)) = self.update_offer(serial) else {
+            return;
+        };
+        // Keep long hub names together in the narrow alert at larger text sizes.
+        let separator = if title.chars().count() > 12 {
+            "\n"
+        } else {
+            " "
+        };
+        let dialog = adw::AlertDialog::new(
+            Some(&format!("Update{separator}{title}\nto IasisOS {version}?")),
+            Some(
+                "Updating this hub will disconnect all devices and reset each port's power settings.",
+            ),
+        );
+        dialog.add_responses(&[("cancel", "Cancel"), ("update", "Update")]);
+        dialog.set_close_response("cancel");
+        dialog.set_default_response(Some("cancel"));
+        dialog.set_response_appearance("update", adw::ResponseAppearance::Suggested);
+        let (app, parent, hub) = (self.clone(), parent.clone(), serial.to_owned());
+        glib::spawn_future_local(async move {
+            if choose(&parent, dialog).await != "update" {
+                return;
+            }
+            if app
+                .update_offer(&hub)
+                .is_none_or(|(_, offered)| offered != version)
+            {
+                app.alert_in(
+                    parent.upcast_ref(),
+                    Failure {
+                        title: "Update Unavailable",
+                        message: format!("IasisOS {version} is no longer available for {title}."),
+                    },
+                );
+                return;
+            }
+            app.send_in(&parent, Request::Update { hub, bytes: None })
+                .await;
+        });
     }
 
     pub fn importing(&self) -> Option<Importing> {
         self.importing.borrow().clone()
     }
 
-    pub fn import_image(self: &Rc<Self>, path: PathBuf) {
+    pub async fn import_images(self: &Rc<Self>, paths: Vec<PathBuf>) {
         if self.importing.borrow().is_some() {
             return;
         }
-        let metadata = match std::fs::metadata(&path) {
-            Ok(metadata) => metadata,
-            Err(error) => {
-                return self.alert(Failure {
-                    title: "Import Failed",
-                    message: format!("Iasis can't read {}. {error}", path.display()),
-                });
-            }
-        };
-        *self.importing.borrow_mut() = Some(Importing {
-            name: path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            bytes: metadata.len(),
-            sent: 0,
-        });
-        self.refresh();
-        let (progress, sent) = async_channel::unbounded();
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
-            while let Ok(done) = sent.recv().await {
-                let Some(this) = weak.upgrade() else { return };
-                if let Some(importing) = this.importing.borrow_mut().as_mut() {
-                    importing.sent = done;
+        for path in paths {
+            let metadata = match std::fs::metadata(&path) {
+                Ok(metadata) => metadata,
+                Err(error) => {
+                    return self.alert(Failure {
+                        title: "Import Failed",
+                        message: format!("Iasis can't read {}. {error}", path.display()),
+                    });
                 }
-                if let Some(preferences) = this.preferences.borrow().upgrade() {
-                    preferences.show();
-                }
-            }
-        });
-        let this = self.clone();
-        glib::spawn_future_local(async move {
-            let result = agent::import(path, progress).await;
-            this.importing.take();
-            this.refresh();
-            if let Err(message) = result {
-                this.alert(Failure::new(message));
-            }
-        });
-    }
-
-    /// Asks for an IPSW to add, then shows its progress in Preferences.
-    pub fn choose_image(self: &Rc<Self>) {
-        let filter = gtk::FileFilter::new();
-        filter.set_name(Some("Restore Images"));
-        filter.add_suffix("ipsw");
-        let filters = gio::ListStore::new::<gtk::FileFilter>();
-        filters.append(&filter);
-        let chooser = gtk::FileDialog::builder()
-            .title("Add Restore Image")
-            .accept_label("Add")
-            .filters(&filters)
-            .modal(true)
-            .build();
-        let parent = self.parent();
-        let this = self.clone();
-        glib::spawn_future_local(async move {
-            let Ok(file) = chooser.open_future(Some(&parent)).await else {
-                return;
             };
-            if let Some(path) = file.path() {
-                this.open_preferences(Some(crate::preferences::IMAGES));
-                this.import_image(path);
+            *self.importing.borrow_mut() = Some(Importing {
+                name: path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                bytes: metadata.len(),
+                sent: 0,
+            });
+            self.refresh();
+            let (progress, sent) = async_channel::unbounded();
+            let weak = Rc::downgrade(self);
+            let updates = glib::spawn_future_local(async move {
+                while let Ok(done) = sent.recv().await {
+                    let Some(this) = weak.upgrade() else { return };
+                    if let Some(importing) = this.importing.borrow_mut().as_mut() {
+                        importing.sent = done;
+                    }
+                    if let Some(images) = this.images.borrow().upgrade() {
+                        images.show();
+                    }
+                }
+            });
+            let result = agent::import(path, progress).await;
+            updates.abort();
+            self.importing.take();
+            self.refresh();
+            if let Err(message) = result {
+                return self.alert(Failure::new(message));
             }
-        });
+        }
     }
 
     pub fn save_report(self: &Rc<Self>) {
@@ -444,48 +455,33 @@ impl App {
         dialog.present(Some(&parent));
     }
 
-    pub fn open_preferences(self: &Rc<Self>, page: Option<&str>) {
+    pub fn open_preferences(self: &Rc<Self>) {
         let preferences = self.preferences.borrow().upgrade();
         let preferences = preferences.unwrap_or_else(|| {
             let preferences = Preferences::new(Rc::downgrade(self));
             *self.preferences.borrow_mut() = Rc::downgrade(&preferences);
             preferences
         });
-        if let Some(page) = page {
-            preferences.dialog.set_visible_page_name(page);
-        }
-        if let Some(parent) = preferences.dialog.root().and_downcast::<gtk::Window>() {
+        self.present_dialog(preferences.dialog.upcast_ref());
+    }
+
+    pub fn open_images(self: &Rc<Self>) {
+        let existing = self.images.borrow().upgrade();
+        let images = existing.unwrap_or_else(|| {
+            let images = Images::new(Rc::downgrade(self));
+            *self.images.borrow_mut() = Rc::downgrade(&images);
+            images
+        });
+        self.present_dialog(&images.dialog);
+    }
+
+    fn present_dialog(&self, dialog: &adw::Dialog) {
+        if let Some(parent) = dialog.root().and_downcast::<gtk::Window>() {
             parent.present();
         } else {
             let parent = self.parent();
             parent.present();
-            preferences.dialog.present(Some(&parent));
-        }
-    }
-
-    pub fn open_hub_details(self: &Rc<Self>, parent: &adw::ApplicationWindow, serial: &str) {
-        let details = {
-            let state = self.state();
-            let hubs = state.as_ref().map_or(&[][..], |state| &state.hubs);
-            let Some(hub) = hubs.iter().find(|hub| hub.serial == serial) else {
-                return;
-            };
-            HubDetails::new(Rc::downgrade(self), hub)
-        };
-        self.hub_details.borrow_mut().push(Rc::downgrade(&details));
-        self.show_hub_details(&details);
-        details.dialog.present(Some(parent));
-    }
-
-    /// Closes the details of a hub that has gone.
-    fn show_hub_details(&self, details: &HubDetails) {
-        let state = self.state();
-        let hubs = state.as_ref().map_or(&[][..], |state| &state.hubs);
-        match hubs.iter().find(|hub| hub.serial == details.serial) {
-            Some(hub) => details.show(hub, self.updating().contains(&hub.serial)),
-            None => {
-                details.dialog.force_close();
-            }
+            dialog.present(Some(&parent));
         }
     }
 
@@ -538,9 +534,10 @@ impl App {
             }
             Command::HubDetails(serial) => {
                 self.window.present();
-                self.open_hub_details(&self.window.window, &serial);
+                self.window.open_hub(&serial);
             }
-            Command::Preferences => self.open_preferences(None),
+            Command::Preferences => self.open_preferences(),
+            Command::Images => self.open_images(),
             Command::Quit => self.application.quit(),
         }
     }
@@ -643,7 +640,10 @@ async fn prepare(
 }
 
 /// Closing a window may only hide it in the tray. Don't leave a prompt waiting there.
-async fn choose(parent: &adw::ApplicationWindow, dialog: adw::AlertDialog) -> glib::GString {
+pub(crate) async fn choose(
+    parent: &adw::ApplicationWindow,
+    dialog: adw::AlertDialog,
+) -> glib::GString {
     if !parent.is_visible() {
         return "cancel".into();
     }

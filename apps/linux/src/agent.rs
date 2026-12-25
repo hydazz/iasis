@@ -91,7 +91,7 @@ fn connect() -> Result<UnixStream, String> {
             socket.display()
         ),
         io::ErrorKind::PermissionDenied => {
-            "You don't have access to the Iasis agent. Add your user to the iasis group, then sign in again.".into()
+            "You don't have access to the agent. Add your user to the iasis group, then sign in again.".into()
         }
         _ => error.to_string(),
     })
@@ -104,7 +104,7 @@ fn send(stream: &mut UnixStream, request: &Request) -> io::Result<()> {
     stream.write_all(&line)
 }
 
-const CLOSED: &str = "The Iasis agent closed the connection.";
+const CLOSED: &str = "The agent closed the connection.";
 
 /// The reply line, or `None` when the agent closed the connection without one.
 fn read_reply(stream: &UnixStream) -> Result<Option<Reply>, String> {

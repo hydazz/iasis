@@ -95,13 +95,22 @@ fn actions_use_their_own_window() {
     }
     let contract: State =
         serde_json::from_str(include_str!("../../../../crates/api/fixtures/state.json")).unwrap();
+    state.hubs[0].update.clone_from(&contract.hubs[0].update);
+    let bench = model::devices(&contract);
+    assert_eq!(bench[1].power_rating(), "5 V 1.5 A");
+    assert!(bench[2].row_status().is_none());
+    assert_eq!(bench[2].power_issue().as_deref(), Some("Overcurrent"));
     let hub = contract
         .hubs
         .into_iter()
         .find(|hub| hub.serial == "A0000000A5150012")
         .unwrap();
     state.hubs.push(hub);
-    let list = model::devices(&state);
+    let mut list = model::devices(&state);
+    assert_eq!(list[6].name().as_deref(), Some("Power Supply"));
+    list[6].port.device = Some("USB Serial".into());
+    assert_eq!(list[6].name().as_deref(), Some("USB Serial"));
+    assert_eq!(list[6].row_status().as_deref(), Some("Below setpoint"));
     reply(&watch, json!({"state":state}));
     wait(|| app.state().as_ref().map(|_| ()));
     app.window.present();
@@ -111,7 +120,6 @@ fn actions_use_their_own_window() {
     let window = &second.window;
     second.open_device(&list[6].id());
     let mode = find(window, &|_: &adw::ToggleGroup| true).unwrap();
-    mode.set_active(1);
 
     // A transient error retries the inline reader without another state change.
     let (timeline, stream) = next();
@@ -127,11 +135,21 @@ fn actions_use_their_own_window() {
         })
     });
 
-    let voltage = find(window, &|row: &adw::EntryRow| row.title() == "Voltage (V)").unwrap();
+    assert!(
+        find(window, &|row: &adw::ActionRow| {
+            row.is_mapped()
+                && row.title() == "Setpoint"
+                && row.subtitle().as_deref() == Some("12 V 1.5 A")
+        })
+        .is_some()
+    );
+    mode.set_active(1);
+    let voltage = find(window, &|row: &adw::SpinRow| row.title() == "Voltage (V)").unwrap();
     let button = |title: &str| find(window, &|row: &adw::ButtonRow| row.title() == title).unwrap();
-    assert_eq!(voltage.text(), "12");
-    voltage.set_text("20");
-    button("Apply 20 V to Port 2").emit_activate();
+    assert_eq!(voltage.value(), 12.0);
+    assert_eq!(voltage.adjustment().step_increment(), 0.1);
+    voltage.set_value(20.0);
+    button("Apply").emit_activate();
     let (edit, stream) = next();
     assert_eq!(
         edit,
@@ -144,7 +162,7 @@ fn actions_use_their_own_window() {
     let alert = || window.visible_dialog().and_downcast::<adw::AlertDialog>();
     let failure = wait(alert);
     assert!(app.window.window.visible_dialog().is_none());
-    assert_eq!(voltage.text(), "12");
+    assert_eq!(voltage.value(), 12.0);
     failure.force_close();
     wait(|| alert().is_none().then_some(()));
 
@@ -160,14 +178,14 @@ fn actions_use_their_own_window() {
     reply(&watch, json!({"state":state}));
     wait(|| {
         find(window, &|row: &adw::ButtonRow| {
-            row.title() == "Turn Power On (12 V)"
+            row.title() == "Turn Power On"
         })
     });
-    voltage.set_text("19");
-    button("Save 19 V for Port 2").emit_activate();
-    let (save, stream) = next();
+    voltage.set_value(19.0);
+    button("Apply").emit_activate();
+    let (edit, stream) = next();
     assert_eq!(
-        save,
+        edit,
         json!({
             "op":"set_power_policy", "hub":hub, "ports":[2],
             "policy":{"mode":"supply","millivolts":19000,"milliamps":1500}
@@ -179,7 +197,7 @@ fn actions_use_their_own_window() {
         milliamps: 1500,
     });
     app.receive(Event::State(Box::new(state.clone())));
-    button("Turn Power On (19 V)").emit_activate();
+    button("Turn Power On").emit_activate();
     let (on, stream) = next();
     assert_eq!(
         on,
@@ -189,9 +207,24 @@ fn actions_use_their_own_window() {
         })
     );
     reply(&stream, json!("ok"));
-    voltage.set_text("15");
+    voltage.set_value(15.0);
     second.open_device(&list[3].id());
-    assert!(voltage.text().is_empty());
+    assert!(!voltage.is_visible());
+    let policy = find(window, &|row: &adw::ComboRow| row.title() == "Policy").unwrap();
+    policy.set_selected(3);
+    assert_eq!(voltage.value(), 5.0);
+    voltage.set_text("5.03");
+    assert!(!button("Apply").is_sensitive());
+    voltage.set_text("5.02");
+    assert!(button("Apply").is_sensitive());
+    button("Apply").emit_activate();
+    let confirm = wait(alert);
+    assert_eq!(
+        confirm.heading().as_deref(),
+        Some("Switch to Power Supply?")
+    );
+    confirm.force_close();
+    wait(|| alert().is_none().then_some(()));
     mode.set_active(0);
     window.lookup_action("edit-label").unwrap().activate(None);
     let label = wait(alert);
@@ -199,6 +232,63 @@ fn actions_use_their_own_window() {
     label.force_close();
     wait(|| alert().is_none().then_some(()));
     assert!(!app.window.window.is_visible());
+
+    second.open_device(&list[1].id());
+    let rows = find(window, &|list: &gtk::ListBox| {
+        list.has_css_class("navigation-sidebar")
+    })
+    .unwrap();
+    // Port 1 is empty. Port 2 is already in DFU but can still be restarted.
+    rows.select_row(Some(&rows.row_at_index(0).unwrap()));
+    rows.select_row(Some(&rows.row_at_index(3).unwrap()));
+    for (name, targets) in [
+        (
+            "dfu",
+            json!([{"port":4,"generation":4,"ecid":"00020000a5150009"}]),
+        ),
+        (
+            "restart",
+            json!([
+                {"port":2,"generation":2,"ecid":"00100000a5150007"},
+                {"port":4,"generation":4,"ecid":"00020000a5150009"}
+            ]),
+        ),
+    ] {
+        window.lookup_action(name).unwrap().activate(None);
+        let (request, stream) = next();
+        assert_eq!(
+            request,
+            json!({"op":name,"hubs":[{
+                "hub":"80000000A515000F", "session":77, "targets":targets
+            }]})
+        );
+        reply(&stream, json!("ok"));
+    }
+
+    // The selection stays put as a Mac leaves USB and returns. Commands
+    // follow the current generation even if their counts haven't changed.
+    let summary = find(window, &|label: &gtk::Label| {
+        label.label() == "3 Ports Selected"
+    })
+    .unwrap();
+    let mut restarting = state.clone();
+    restarting.hubs[0].ports[1].occupied = false;
+    restarting.hubs[0].ports[1].status = PortStatus::Restarting;
+    app.receive(Event::State(Box::new(restarting)));
+    assert!(summary.is_mapped());
+    assert_eq!(summary.label(), "3 Ports Selected");
+    assert!(!window.lookup_action("restart").unwrap().is_enabled());
+    let mut returned = state.clone();
+    returned.hubs[0].ports[1].generation = 9;
+    returned.hubs[0].session = Some(78);
+    app.receive(Event::State(Box::new(returned)));
+    assert!(summary.is_mapped());
+    assert_eq!(rows.selected_rows().len(), 3);
+    window.lookup_action("restart").unwrap().activate(None);
+    let (request, stream) = next();
+    assert_eq!(request["hubs"][0]["session"], 78);
+    assert_eq!(request["hubs"][0]["targets"][0]["generation"], 9);
+    reply(&stream, json!("ok"));
 
     // Match the 2 ports and device identities in the agent's example plan.
     let ports = &mut state.hubs[0].ports;
@@ -211,10 +301,6 @@ fn actions_use_their_own_window() {
     ports[2].status = PortStatus::Idle;
     app.receive(Event::State(Box::new(state.clone())));
     second.open_device(&list[1].id());
-    let rows = find(window, &|list: &gtk::ListBox| {
-        list.has_css_class("navigation-sidebar")
-    })
-    .unwrap();
     rows.select_row(Some(&rows.row_at_index(2).unwrap()));
     window.lookup_action("restore").unwrap().activate(None);
     let (request, stream) = next();
@@ -264,6 +350,49 @@ fn actions_use_their_own_window() {
         .unwrap();
     assert_eq!(actual, expected);
     reply(&stream, json!({"submission":{"jobs":{},"skipped":{}}}));
+
+    // The hub header only reveals details. Confirm the exact offer in the originating window.
+    find(window, &|b: &gtk::Button| {
+        b.tooltip_text().as_deref() == Some("Hub Details")
+    })
+    .unwrap()
+    .emit_clicked();
+    assert!(second.selected().is_empty());
+    assert!(alert().is_none());
+    let update = |dialog: &adw::AlertDialog| {
+        find(dialog, &|b: &gtk::Button| {
+            b.label().as_deref() == Some("Update")
+        })
+        .unwrap()
+        .emit_clicked();
+    };
+    button("Update IasisOS…").emit_activate();
+    let first = wait(alert);
+    assert_eq!(
+        first.heading().as_deref(),
+        Some("Update Repair Bench\nto IasisOS 0.2.0?")
+    );
+    assert_eq!(
+        first.body(),
+        "Updating this hub will disconnect all devices and reset each port's power settings."
+    );
+    state.hubs[0].update.as_mut().unwrap().version = "0.3.0".into();
+    app.receive(Event::State(Box::new(state.clone())));
+    update(&first);
+    let stale = wait(|| alert().filter(|dialog| dialog != &first));
+    assert_eq!(stale.heading().as_deref(), Some("Update Unavailable"));
+    stale.force_close();
+    wait(|| alert().is_none().then_some(()));
+    assert!(rx.try_recv().is_err());
+    button("Update IasisOS…").emit_activate();
+    let second_offer = wait(alert);
+    update(&second_offer);
+    let (request, stream) = next();
+    assert_eq!(
+        request,
+        json!({"op":"update","hub":"80000000A515000F","bytes":null})
+    );
+    reply(&stream, json!("ok"));
 
     // The agent can withdraw permission before anything else in the run changes.
     state.jobs[0].can_cancel = true;

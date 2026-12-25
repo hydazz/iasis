@@ -222,7 +222,7 @@ impl Button {
                 self.notice = None;
             } else {
                 self.restore = RestorePrompt::Closed;
-                self.tell("Preparation failed\nCheck the Iasis app", now);
+                self.tell("Preparation failed\nCheck the app", now);
             }
         }
 

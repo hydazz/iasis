@@ -72,7 +72,7 @@ pub fn run(client: &mut Client, command: Option<HubCommand>, list: cli::Json) ->
 
 pub fn list(state: &State, screen: &Screen) -> String {
     if state.hubs.is_empty() && state.updating_hubs.is_empty() {
-        return "No Iasis hubs are connected.\n".into();
+        return "No hubs are connected.\n".into();
     }
     let mut grid = Grid::new(["HUB", "SERIAL", "IASISOS", "POWER", "RESERVED"]).flexible([0]);
     let mut notices = String::new();
@@ -180,7 +180,7 @@ fn sections(state: &State, shown: &[Shown]) -> Vec<Section> {
 
 pub fn render(sections: &[Section]) -> String {
     if sections.is_empty() {
-        return "No Iasis hubs are connected.\n".into();
+        return "No hubs are connected.\n".into();
     }
     text::render(sections)
 }

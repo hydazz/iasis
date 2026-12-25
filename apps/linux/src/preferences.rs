@@ -1,5 +1,4 @@
-//! Preferences: opening at login, internet sharing, the agent's restore settings and its
-//! restore images.
+//! Preferences for this computer.
 
 use std::{
     cell::{Cell, RefCell},
@@ -7,24 +6,16 @@ use std::{
 };
 
 use adw::prelude::*;
-use gtk::{gdk, gio, glib};
-use iasis_api::{
-    CatalogModel, Fetch, Image, Release, Reply, Request, RestoreOptions, SetupChoices,
-    SetupLanguage, Supervision,
-};
+use gtk::{gio, glib};
+use iasis_api::{Reply, Request, RestoreOptions, SetupChoices, SetupLanguage, Supervision};
 
 use crate::{
     agent::{self, Failure},
-    app::{App, Importing},
-    downloads::DownloadControl,
-    inspector::{RESTORE_ICON, property},
-    locales, login, model,
-    row::{Glyph, MarkView, WARNING_ICON},
+    app::{App, add_action},
+    inspector::RESTORE_ICON,
+    locales, login,
+    row::WARNING_ICON,
 };
-
-pub const GENERAL: &str = "general";
-pub const RESTORE: &str = "restore";
-pub const IMAGES: &str = "images";
 
 pub struct Preferences {
     pub dialog: adw::PreferencesDialog,
@@ -46,12 +37,6 @@ pub struct Preferences {
     identity_actions: gio::SimpleActionGroup,
     supervision: RefCell<Supervision>,
     supervision_problem: adw::ActionRow,
-    images: adw::PreferencesGroup,
-    image_rows: RefCell<Vec<ImageRow>>,
-    import_row: RefCell<Option<ImportRow>>,
-    image_extras: RefCell<Vec<gtk::Widget>>,
-    shown_images: RefCell<Option<ImagesShape>>,
-    picker: RefCell<Weak<ReleasePicker>>,
 }
 
 impl Preferences {
@@ -61,7 +46,7 @@ impl Preferences {
             .search_enabled(false)
             .build();
 
-        let general = page("General", GENERAL, "preferences-system-symbolic");
+        let general = page("General", "tools.iasis-settings-symbolic");
         let application = group("Application");
         let login = adw::SwitchRow::builder().title("Open at Login").build();
         application.add(&login);
@@ -75,14 +60,14 @@ impl Preferences {
         general.add(&application);
         general.add(&devices);
 
-        let restore = page("Restore", RESTORE, RESTORE_ICON);
+        let restore = page("Restore", RESTORE_ICON);
         let mac = group("After Erasing a Mac");
         let shutdown = adw::SwitchRow::builder().title("Shut Down").build();
         mac.add(&shutdown);
         let setup = group("iPhone &amp; iPad Setup");
-        setup.set_description(Some(
+        restore.set_description(
             "These settings apply to restores started from the app, the CLI or the hub.",
-        ));
+        );
         let advance = adw::SwitchRow::builder()
             .title("Advance Setup After Erase")
             .build();
@@ -133,7 +118,7 @@ impl Preferences {
         menu.append_section(None, &section);
         identity.add_suffix(
             &gtk::MenuButton::builder()
-                .icon_name("view-more-symbolic")
+                .icon_name("view-more-horizontal-symbolic")
                 .menu_model(&menu)
                 .valign(gtk::Align::Center)
                 .tooltip_text("Identity Actions")
@@ -147,21 +132,7 @@ impl Preferences {
         restore.add(&setup);
         restore.add(&supervision);
 
-        let images_page = page("Images", IMAGES, "drive-harddisk-symbolic");
-        let images = adw::PreferencesGroup::new();
-        let add = gio::Menu::new();
-        add.append(Some("Download…"), Some("images.download"));
-        add.append(Some("From File…"), Some("images.from-file"));
-        images.set_header_suffix(Some(
-            &gtk::MenuButton::builder()
-                .label("Add Image")
-                .menu_model(&add)
-                .valign(gtk::Align::Center)
-                .build(),
-        ));
-        images_page.add(&images);
-
-        for page in [&general, &restore, &images_page] {
+        for page in [&general, &restore] {
             dialog.add(page);
         }
 
@@ -183,12 +154,6 @@ impl Preferences {
             identity_actions: gio::SimpleActionGroup::new(),
             supervision: RefCell::default(),
             supervision_problem,
-            images,
-            image_rows: RefCell::default(),
-            import_row: RefCell::default(),
-            image_extras: RefCell::default(),
-            shown_images: RefCell::default(),
-            picker: RefCell::default(),
         });
         this.connect();
         this.show();
@@ -300,21 +265,6 @@ impl Preferences {
         });
         self.dialog
             .insert_action_group("identity", Some(&self.identity_actions));
-
-        let images = gio::SimpleActionGroup::new();
-        let weak = Rc::downgrade(self);
-        add_action(&images, "download", move || {
-            if let Some(this) = weak.upgrade() {
-                ReleasePicker::open(&this);
-            }
-        });
-        let weak = Rc::downgrade(self);
-        add_action(&images, "from-file", move || {
-            if let Some(this) = weak.upgrade() {
-                glib::spawn_future_local(this.choose_image());
-            }
-        });
-        self.dialog.insert_action_group("images", Some(&images));
     }
 
     fn on_switch(self: &Rc<Self>, row: &adw::SwitchRow, change: fn(bool) -> RestoreOptions) {
@@ -413,11 +363,6 @@ impl Preferences {
         show_problem(&self.supervision_problem, supervision.problem.as_deref());
         *self.supervision.borrow_mut() = supervision;
 
-        let importing = app.importing();
-        self.show_images(
-            state.as_ref().map(|state| &state.images),
-            importing.as_ref(),
-        );
         self.showing.set(false);
     }
 
@@ -477,240 +422,6 @@ impl Preferences {
             .position(|(id, _)| *id == region)
         {
             self.region.set_selected(index as u32);
-        }
-    }
-
-    fn show_images(
-        self: &Rc<Self>,
-        store: Option<&iasis_api::Images>,
-        importing: Option<&Importing>,
-    ) {
-        if let Some(picker) = self.picker.borrow().upgrade() {
-            picker.show_downloads(store);
-        }
-        let available = store.is_some_and(|store| store.error.is_none());
-        self.images.header_suffix().unwrap().set_visible(available);
-        self.images.set_description(
-            available.then_some("Missing IPSWs download automatically during restore."),
-        );
-        let shape = ImagesShape {
-            error: store.and_then(|store| store.error.clone()),
-            images: store
-                .map(|store| {
-                    store
-                        .images
-                        .iter()
-                        .map(|image| (image.id.clone(), image.ready, image.error.is_some()))
-                        .collect()
-                })
-                .unwrap_or_default(),
-            importing: importing.is_some(),
-            connected: store.is_some(),
-        };
-        if self.shown_images.borrow().as_ref() != Some(&shape) {
-            for row in self.image_rows.take() {
-                self.images.remove(&row.row);
-            }
-            if let Some(row) = self.import_row.take() {
-                self.images.remove(&row.row);
-            }
-            for widget in self.image_extras.take() {
-                self.images.remove(&widget);
-            }
-            let mut extras: Vec<gtk::Widget> = Vec::new();
-            if let Some(store) = store {
-                let rows: Vec<ImageRow> = store
-                    .images
-                    .iter()
-                    .map(|image| ImageRow::new(self, image))
-                    .collect();
-                for row in &rows {
-                    self.images.add(&row.row);
-                }
-                *self.image_rows.borrow_mut() = rows;
-            }
-            if importing.is_some() {
-                let row = ImportRow::new();
-                self.images.add(&row.row);
-                *self.import_row.borrow_mut() = Some(row);
-            }
-            let empty = match store {
-                None => Some("Agent Not Running"),
-                Some(store) if store.error.is_some() => store.error.as_deref(),
-                Some(store) if store.images.is_empty() && importing.is_none() => Some("No Images"),
-                Some(_) => None,
-            };
-            if let Some(text) = empty {
-                let label = adw::ActionRow::builder()
-                    .use_markup(false)
-                    .title(text)
-                    .css_classes(["dimmed"])
-                    .build();
-                self.images.add(&label);
-                extras.push(label.upcast());
-            }
-            *self.image_extras.borrow_mut() = extras;
-            *self.shown_images.borrow_mut() = Some(shape);
-        }
-        self.images.set_title(
-            &store
-                .filter(|_| available)
-                .map_or_else(String::new, |store| model::images_summary(&store.images)),
-        );
-        if let Some(store) = store {
-            for (row, image) in self.image_rows.borrow().iter().zip(&store.images) {
-                row.show(image, store.fetch.as_ref());
-            }
-        }
-        if let (Some(importing), Some(row)) = (importing, self.import_row.borrow().as_ref()) {
-            row.show(importing);
-        }
-    }
-
-    fn remove_image(&self, id: &str) {
-        let Some(app) = self.app() else { return };
-        let in_use = app
-            .state()
-            .as_ref()
-            .and_then(|state| state.images.images.iter().find(|image| image.id == id))
-            .is_none_or(|image| image.in_use);
-        if !in_use {
-            app.perform(Request::Remove {
-                image: id.to_owned(),
-            });
-        }
-    }
-
-    fn image(&self, id: &str) -> Option<Image> {
-        self.app()?
-            .state()
-            .as_ref()?
-            .images
-            .images
-            .iter()
-            .find(|image| image.id == id)
-            .cloned()
-    }
-
-    fn show_info(self: &Rc<Self>, id: &str) {
-        let Some(image) = self.image(id) else { return };
-        let about = adw::PreferencesGroup::new();
-        for (title, value) in [
-            ("Build", image.build.clone()),
-            ("Size", model::byte_count(image.bytes)),
-        ] {
-            let row = property(title);
-            row.set_subtitle(&value);
-            about.add(&row);
-        }
-        if image.in_use {
-            about.set_description(Some("You can remove this image when the restore finishes."));
-        }
-        if let Some(path) = &image.path {
-            let file = property("File");
-            let name = std::path::Path::new(path)
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or(path);
-            file.set_subtitle(&glib::markup_escape_text(name));
-            file.set_tooltip_text(Some(path));
-            let reveal = gtk::Button::builder()
-                .icon_name("folder-open-symbolic")
-                .tooltip_text("Show in Folder")
-                .valign(gtk::Align::Center)
-                .build();
-            let (weak, id) = (Rc::downgrade(self), id.to_owned());
-            reveal.connect_clicked(move |_| {
-                if let Some(this) = weak.upgrade() {
-                    this.show_in_folder(&id);
-                }
-            });
-            file.add_suffix(&reveal);
-            about.add(&file);
-        }
-        let models = group("Supported Models");
-        let search = gtk::SearchEntry::builder()
-            .placeholder_text("Search by name or model identifier")
-            .build();
-        models.add(&search);
-        for entry in &image.models {
-            let row = model_row(entry);
-            row.set_title_selectable(true);
-            models.add(&row);
-            let model = entry.clone();
-            search.connect_search_changed(move |entry| {
-                row.set_visible(matches_model(&model, &entry.text().to_lowercase()));
-            });
-        }
-        let actions = adw::PreferencesGroup::new();
-        let remove = adw::ButtonRow::builder()
-            .title("Remove Image")
-            .sensitive(!image.in_use)
-            .css_classes(["destructive-action"])
-            .build();
-        actions.add(&remove);
-        let page = adw::PreferencesPage::new();
-        page.add(&about);
-        page.add(&models);
-        page.add(&actions);
-        let toolbar = adw::ToolbarView::new();
-        toolbar.add_top_bar(&adw::HeaderBar::new());
-        toolbar.set_content(Some(&page));
-        let dialog = adw::Dialog::builder()
-            .title(model::image_title(&image.os, &image.version))
-            .content_width(360)
-            .content_height(460)
-            .child(&toolbar)
-            .build();
-        let (weak, id) = (Rc::downgrade(self), image.id.clone());
-        let shown = dialog.downgrade();
-        remove.connect_activated(move |_| {
-            if let Some(this) = weak.upgrade() {
-                this.remove_image(&id);
-            }
-            if let Some(dialog) = shown.upgrade() {
-                dialog.close();
-            }
-        });
-        dialog.present(Some(&self.dialog));
-    }
-
-    fn show_in_folder(&self, id: &str) {
-        let Some(path) = self.image(id).and_then(|image| image.path) else {
-            return;
-        };
-        let launcher = gtk::FileLauncher::new(Some(&gio::File::for_path(path)));
-        let parent = self.dialog.root().and_downcast::<gtk::Window>();
-        let owner = self.owner.clone();
-        glib::spawn_future_local(async move {
-            if let Err(error) = launcher
-                .open_containing_folder_future(parent.as_ref())
-                .await
-                && let Some(app) = owner.upgrade()
-            {
-                app.alert(Failure::new(error.to_string()));
-            }
-        });
-    }
-
-    async fn choose_image(self: Rc<Self>) {
-        let filter = gtk::FileFilter::new();
-        filter.set_name(Some("Restore Images"));
-        filter.add_suffix("ipsw");
-        let filters = gio::ListStore::new::<gtk::FileFilter>();
-        filters.append(&filter);
-        let chooser = gtk::FileDialog::builder()
-            .title("Add Restore Image")
-            .accept_label("Add")
-            .filters(&filters)
-            .modal(true)
-            .build();
-        let parent = self.dialog.root().and_downcast::<gtk::Window>();
-        let Ok(file) = chooser.open_future(parent.as_ref()).await else {
-            return;
-        };
-        if let (Some(path), Some(app)) = (file.path(), self.app()) {
-            app.import_image(path);
         }
     }
 
@@ -801,10 +512,9 @@ impl Preferences {
     }
 }
 
-fn page(title: &str, name: &str, icon: &str) -> adw::PreferencesPage {
+fn page(title: &str, icon: &str) -> adw::PreferencesPage {
     adw::PreferencesPage::builder()
         .title(title)
-        .name(name)
         .icon_name(icon)
         .build()
 }
@@ -839,488 +549,6 @@ fn problem_row() -> adw::ActionRow {
 fn show_problem(row: &adw::ActionRow, problem: Option<&str>) {
     row.set_title(problem.unwrap_or_default());
     row.set_visible(problem.is_some());
-}
-
-fn add_action(group: &gio::SimpleActionGroup, name: &str, run: impl Fn() + 'static) {
-    let action = gio::SimpleAction::new(name, None);
-    action.connect_activate(move |_, _| run());
-    group.add_action(&action);
-}
-
-/// What decides the Images page's rows. Other changes update them in place.
-#[derive(PartialEq)]
-struct ImagesShape {
-    error: Option<String>,
-    images: Vec<(String, bool, bool)>,
-    importing: bool,
-    connected: bool,
-}
-
-struct ImageRow {
-    row: adw::ActionRow,
-    download: Option<DownloadControl>,
-    actions: gio::SimpleActionGroup,
-}
-
-impl ImageRow {
-    fn new(preferences: &Rc<Preferences>, image: &Image) -> Self {
-        let row = adw::ActionRow::builder()
-            .title(format!(
-                "{} <span alpha=\"60%\">({})</span>",
-                glib::markup_escape_text(&model::image_title(&image.os, &image.version)),
-                glib::markup_escape_text(&image.build)
-            ))
-            .title_lines(2)
-            .css_classes(["numeric"])
-            .build();
-        row.add_prefix(
-            &gtk::Image::builder()
-                .icon_name(model::system_icon(&image.os))
-                .pixel_size(24)
-                .css_classes(["dimmed"])
-                .build(),
-        );
-        let id = image.id.clone();
-        let mut download = None;
-        if image.ready {
-            let info = gtk::Button::builder()
-                .icon_name("help-about-symbolic")
-                .valign(gtk::Align::Center)
-                .tooltip_text("Show image details and supported models")
-                .css_classes(["flat"])
-                .build();
-            let (weak, id) = (Rc::downgrade(preferences), id.clone());
-            info.connect_clicked(move |_| {
-                if let Some(this) = weak.upgrade() {
-                    this.show_info(&id);
-                }
-            });
-            row.add_suffix(&info);
-        } else {
-            let control = DownloadControl::new(preferences.owner.clone());
-            row.add_suffix(&control.widget);
-            download = Some(control);
-        }
-
-        let actions = gio::SimpleActionGroup::new();
-        let weak = Rc::downgrade(preferences);
-        let shown = id.clone();
-        add_action(&actions, "show-in-folder", move || {
-            if let Some(this) = weak.upgrade() {
-                this.show_in_folder(&shown);
-            }
-        });
-        let weak = Rc::downgrade(preferences);
-        let shown = id.clone();
-        add_action(&actions, "info", move || {
-            if let Some(this) = weak.upgrade() {
-                this.show_info(&shown);
-            }
-        });
-        let weak = Rc::downgrade(preferences);
-        let ready = image.ready;
-        add_action(&actions, "remove", move || {
-            if let Some(this) = weak.upgrade() {
-                if ready {
-                    this.remove_image(&id);
-                } else if let Some(app) = this.app() {
-                    app.perform(Request::CancelDownload { image: id.clone() });
-                }
-            }
-        });
-        row.insert_action_group("image", Some(&actions));
-        let menu = gio::Menu::new();
-        if image.ready {
-            let section = gio::Menu::new();
-            section.append(Some("Show in Folder"), Some("image.show-in-folder"));
-            section.append(Some("Get Info"), Some("image.info"));
-            menu.append_section(None, &section);
-        }
-        menu.append(
-            Some(if image.ready {
-                "Remove Image"
-            } else if image.error.is_some() {
-                "Dismiss"
-            } else {
-                "Cancel Download"
-            }),
-            Some("image.remove"),
-        );
-        context_menu(&row, menu);
-        let this = Self {
-            row,
-            download,
-            actions,
-        };
-        this.show(image, None);
-        this
-    }
-
-    fn show(&self, image: &Image, fetch: Option<&Fetch>) {
-        let mut subtitle = model::image_subtitle(image, fetch);
-        if !image.ready
-            && let Some(error) = &image.error
-        {
-            subtitle.push('\n');
-            subtitle.push_str(error);
-        }
-        self.row.set_subtitle(&glib::markup_escape_text(&subtitle));
-        if let Some(action) = self
-            .actions
-            .lookup_action("remove")
-            .and_downcast::<gio::SimpleAction>()
-        {
-            action.set_enabled(!image.in_use);
-        }
-        if let Some(control) = &self.download {
-            control.show(Some(image), fetch, None);
-        }
-    }
-}
-
-struct ImportRow {
-    row: adw::ActionRow,
-    mark: MarkView,
-}
-
-impl ImportRow {
-    fn new() -> Self {
-        let row = adw::ActionRow::builder().use_markup(false).build();
-        row.add_prefix(
-            &gtk::Image::builder()
-                .icon_name("package-x-generic-symbolic")
-                .pixel_size(24)
-                .css_classes(["dimmed"])
-                .build(),
-        );
-        let mark = MarkView::new(16);
-        row.add_suffix(&mark.widget);
-        Self { row, mark }
-    }
-
-    fn show(&self, importing: &Importing) {
-        self.row.set_title(&importing.name);
-        let (glyph, text) = if importing.sent < importing.bytes {
-            let fraction = importing.sent as f64 / importing.bytes.max(1) as f64;
-            (
-                Glyph::Ring(fraction),
-                format!("Adding {}%", (fraction * 100.0).round()),
-            )
-        } else {
-            (Glyph::Spinner, "Checking".to_owned())
-        };
-        self.mark.show(glyph, Some(&text));
-    }
-}
-
-/// Opens a menu of the row's actions where it is right-clicked or long-pressed.
-fn context_menu(row: &impl IsA<gtk::Widget>, menu: gio::Menu) {
-    let open = {
-        let row = row.as_ref().downgrade();
-        move |x: f64, y: f64| {
-            let Some(row) = row.upgrade() else { return };
-            crate::row::popup(&row, &menu, x, y);
-        }
-    };
-    let click = gtk::GestureClick::builder()
-        .button(gdk::BUTTON_SECONDARY)
-        .build();
-    let clicked = open.clone();
-    click.connect_pressed(move |_, _, x, y| clicked(x, y));
-    row.add_controller(click);
-    let press = gtk::GestureLongPress::builder().touch_only(true).build();
-    press.connect_pressed(move |_, x, y| open(x, y));
-    row.add_controller(press);
-}
-
-fn matches_model(entry: &CatalogModel, search: &str) -> bool {
-    entry.name.to_lowercase().contains(search) || entry.identifier.to_lowercase().contains(search)
-}
-
-fn model_row(entry: &CatalogModel) -> adw::ActionRow {
-    let row = adw::ActionRow::builder()
-        .use_markup(false)
-        .title(&entry.name)
-        .tooltip_text(&entry.identifier)
-        .build();
-    if entry.ambiguous {
-        let id = gtk::Label::new(Some(&entry.identifier));
-        id.add_css_class("dimmed");
-        row.add_suffix(&id);
-    }
-    row
-}
-
-struct ReleasePicker {
-    dialog: adw::Dialog,
-    navigation: adw::NavigationView,
-    search: gtk::SearchEntry,
-    models: gtk::ListBox,
-    stack: gtk::Stack,
-    catalog: RefCell<Option<Vec<CatalogModel>>>,
-    releases: RefCell<Vec<(Release, DownloadControl, Request)>>,
-    owner: Weak<App>,
-}
-
-impl ReleasePicker {
-    fn open(preferences: &Rc<Preferences>) {
-        let search = gtk::SearchEntry::builder()
-            .placeholder_text("Search by name or model identifier")
-            .hexpand(true)
-            .build();
-        let models = gtk::ListBox::builder()
-            .selection_mode(gtk::SelectionMode::None)
-            .css_classes(["boxed-list"])
-            .valign(gtk::Align::Start)
-            .margin_top(12)
-            .margin_bottom(12)
-            .margin_start(12)
-            .margin_end(12)
-            .build();
-        let stack = gtk::Stack::new();
-        stack.add_named(&loading(), Some("loading"));
-        stack.add_named(
-            &gtk::ScrolledWindow::builder()
-                .hscrollbar_policy(gtk::PolicyType::Never)
-                .vexpand(true)
-                .child(&adw::Clamp::builder().child(&models).build())
-                .build(),
-            Some("models"),
-        );
-        let toolbar = adw::ToolbarView::new();
-        let header = adw::HeaderBar::new();
-        toolbar.add_top_bar(&header);
-        let bar = gtk::SearchBar::builder()
-            .search_mode_enabled(true)
-            .child(&search)
-            .build();
-        bar.connect_entry(&search);
-        toolbar.add_top_bar(&bar);
-        toolbar.set_content(Some(&stack));
-        let navigation = adw::NavigationView::new();
-        navigation.add(&adw::NavigationPage::new(&toolbar, "Download Image"));
-        let dialog = adw::Dialog::builder()
-            .title("Download Image")
-            .content_width(460)
-            .content_height(560)
-            .child(&navigation)
-            .build();
-        let this = Rc::new(Self {
-            dialog,
-            navigation,
-            search,
-            models,
-            stack,
-            catalog: RefCell::default(),
-            releases: RefCell::default(),
-            owner: preferences.owner.clone(),
-        });
-        let weak = Rc::downgrade(&this);
-        this.search.connect_search_changed(move |_| {
-            if let Some(this) = weak.upgrade() {
-                this.show_models();
-            }
-        });
-        *preferences.picker.borrow_mut() = Rc::downgrade(&this);
-        this.dialog.present(Some(&preferences.dialog));
-        let weak = Rc::downgrade(&this);
-        glib::spawn_future_local(async move {
-            let reply = agent::ask(Request::Catalog).await;
-            let Some(this) = weak.upgrade() else { return };
-            match reply {
-                Ok(Reply::Catalog(mut models)) => {
-                    let Some(app) = this.owner.upgrade() else {
-                        return;
-                    };
-                    let state = app.state();
-                    let connected: Vec<_> = state
-                        .iter()
-                        .flat_map(|s| &s.hubs)
-                        .flat_map(|hub| &hub.ports)
-                        .filter_map(|port| port.model.as_deref())
-                        .collect();
-                    models.sort_by_key(|m| {
-                        (
-                            !connected.contains(&m.identifier.as_str()),
-                            m.name.to_lowercase(),
-                        )
-                    });
-                    *this.catalog.borrow_mut() = Some(models);
-                    this.show_models();
-                }
-                Ok(_) => this.show_problem("The agent sent an unexpected command reply."),
-                Err(message) => this.show_problem(&message),
-            }
-        });
-        // The dialog holds the picker for as long as it is open.
-        let held = RefCell::new(Some(this.clone()));
-        this.dialog.connect_closed(move |_| {
-            held.take();
-        });
-    }
-
-    fn show_problem(&self, message: &str) {
-        self.stack.add_named(
-            &adw::StatusPage::builder()
-                .icon_name("network-error-symbolic")
-                .title("Catalog Unavailable")
-                .description(glib::markup_escape_text(message))
-                .build(),
-            Some("problem"),
-        );
-        self.stack.set_visible_child_name("problem");
-    }
-
-    fn show_models(self: &Rc<Self>) {
-        let catalog = self.catalog.borrow();
-        let Some(catalog) = catalog.as_ref() else {
-            return;
-        };
-        self.models.remove_all();
-        let search = self.search.text().to_lowercase();
-        let mut shown = 0;
-        for entry in catalog.iter().filter(|entry| matches_model(entry, &search)) {
-            let row = model_row(entry);
-            row.set_activatable(true);
-            row.add_prefix(
-                &gtk::Image::builder()
-                    .icon_name(model::kind_icon(entry.kind))
-                    .css_classes(["dimmed"])
-                    .build(),
-            );
-            row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
-            let (weak, entry) = (Rc::downgrade(self), entry.clone());
-            row.connect_activated(move |_| {
-                if let Some(this) = weak.upgrade() {
-                    this.show_releases(entry.clone());
-                }
-            });
-            self.models.append(&row);
-            shown += 1;
-        }
-        if shown == 0 {
-            if self.stack.child_by_name("empty").is_none() {
-                self.stack.add_named(
-                    &adw::StatusPage::builder()
-                        .icon_name("edit-find-symbolic")
-                        .title("No Results")
-                        .build(),
-                    Some("empty"),
-                );
-            }
-            self.stack.set_visible_child_name("empty");
-        } else {
-            self.stack.set_visible_child_name("models");
-        }
-    }
-
-    fn show_downloads(&self, store: Option<&iasis_api::Images>) {
-        for (release, control, request) in self.releases.borrow().iter() {
-            let stored = store.and_then(|s| {
-                s.images
-                    .iter()
-                    .find(|i| release.image.as_ref() == Some(&i.id))
-            });
-            control.show(
-                stored,
-                store.and_then(|s| s.fetch.as_ref()),
-                store.filter(|s| s.error.is_none()).map(|_| request.clone()),
-            );
-        }
-    }
-
-    fn show_releases(self: &Rc<Self>, entry: CatalogModel) {
-        let toolbar = adw::ToolbarView::new();
-        toolbar.add_top_bar(&adw::HeaderBar::new());
-        toolbar.set_content(Some(&loading()));
-        self.releases.borrow_mut().clear();
-        let page = adw::NavigationPage::new(&toolbar, &entry.name);
-        self.navigation.push(&page);
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
-            let reply = agent::ask(Request::Releases {
-                model: entry.identifier.clone(),
-            })
-            .await;
-            let Some(this) = weak.upgrade() else { return };
-            if this.navigation.visible_page().as_ref() != Some(&page) {
-                return;
-            }
-            let problem = |message: &str| {
-                toolbar.set_content(Some(
-                    &adw::StatusPage::builder()
-                        .icon_name("network-error-symbolic")
-                        .title("Releases Unavailable")
-                        .description(glib::markup_escape_text(message))
-                        .build(),
-                ));
-            };
-            let releases = match reply {
-                Ok(Reply::Releases(releases)) => releases,
-                Ok(_) => return problem("The agent sent an unexpected command reply."),
-                Err(message) => return problem(&message),
-            };
-            if releases.is_empty() {
-                let label = gtk::Label::new(Some("No Downloads"));
-                label.add_css_class("dim-label");
-                toolbar.set_content(Some(&label));
-                return;
-            }
-            let list = gtk::ListBox::builder()
-                .selection_mode(gtk::SelectionMode::None)
-                .css_classes(["boxed-list"])
-                .valign(gtk::Align::Start)
-                .margin_top(12)
-                .margin_bottom(12)
-                .margin_start(12)
-                .margin_end(12)
-                .build();
-            let Some(app) = this.owner.upgrade() else {
-                return;
-            };
-            for release in releases {
-                let row = adw::ActionRow::builder()
-                    .title(glib::markup_escape_text(&model::image_title(
-                        &release.os,
-                        &release.version,
-                    )))
-                    .subtitle(format!(
-                        "{} · {}",
-                        release.build,
-                        model::byte_count(release.bytes)
-                    ))
-                    .css_classes(["numeric"])
-                    .build();
-                let download = DownloadControl::new(this.owner.clone());
-                row.add_suffix(&download.widget);
-                list.append(&row);
-                let request = Request::Download {
-                    model: entry.identifier.clone(),
-                    build: Some(release.build.clone()),
-                };
-                this.releases
-                    .borrow_mut()
-                    .push((release, download, request));
-            }
-            this.show_downloads(app.state().as_ref().map(|s| &s.images));
-            toolbar.set_content(Some(
-                &gtk::ScrolledWindow::builder()
-                    .hscrollbar_policy(gtk::PolicyType::Never)
-                    .child(&adw::Clamp::builder().child(&list).build())
-                    .build(),
-            ));
-        });
-    }
-}
-
-fn loading() -> gtk::Widget {
-    adw::Spinner::builder()
-        .width_request(32)
-        .height_request(32)
-        .halign(gtk::Align::Center)
-        .valign(gtk::Align::Center)
-        .build()
-        .upcast()
 }
 
 #[derive(Clone, Copy)]
@@ -1375,7 +603,7 @@ async fn ask_import(parent: &impl IsA<gtk::Widget>) -> Option<String> {
     let dialog = adw::AlertDialog::new(
         Some("Import Supervision Identity"),
         Some(
-            "Importing replaces this computer's supervision identity. Devices enrolled with its current certificate may ask you to tap Trust until they enroll with the new one.",
+            "Importing replaces the supervision identity. Devices enrolled with the current certificate may ask you to tap Trust until they enroll with the new one.",
         ),
     );
     dialog.add_responses(&[("cancel", "Cancel"), ("replace", "Replace")]);

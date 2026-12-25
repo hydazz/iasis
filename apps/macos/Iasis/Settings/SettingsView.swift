@@ -13,9 +13,6 @@ struct SettingsView: View {
             Tab("Restore", systemImage: DeviceSymbol.restore) {
                 RestoreSettings(model: model)
             }
-            Tab("Images", systemImage: "internaldrive") {
-                ImageSettings(model: model)
-            }
         }
         .frame(width: 480)
     }

@@ -11,26 +11,24 @@ public sealed partial class PolicyEditor : StackPanel
 {
     private readonly ComboBox mode = new()
     {
-        Header = "Power Policy",
+        Header = "Policy",
         PlaceholderText = "Mixed",
         HorizontalAlignment = HorizontalAlignment.Stretch,
     };
     private readonly NumberBox watts = new() { PlaceholderText = "5-80", ValidationMode = NumberBoxValidationMode.Disabled };
-    // A NumberBox reports its value only once it loses focus, which would leave Apply behind.
-    private readonly TextBox volts = Setting("Voltage (V)", "4.2-20", "4.2-20 V in 0.02 V steps");
-    private readonly TextBox amps = Setting("Current Limit (A)", "0.05-4", "0.05-4 A in 0.05 A steps");
+    private readonly NumberBox volts = Setting("Voltage (V)", 4.2, 20, 0.1, "4.2-20 V in 0.02 V steps");
+    private readonly NumberBox amps = Setting("Current Limit (A)", 0.05, 4, 0.05, "0.05-4 A in 0.05 A steps");
     private readonly Button apply = new() { Content = "Apply" };
     private readonly StackPanel supply;
-    private readonly TextBlock pdIn = Make.Text("Applies on PD IN", "CaptionSecondary");
-    private readonly TextBlock supplyNote = Make.Text(style: "CaptionSecondary", wrap: true);
     private readonly TextBlock error = Make.Text(style: "Critical", wrap: true);
     /// The selection and the policy its ports share. A change replaces an unfinished edit.
     private List<(DeviceId Id, uint? Session)> ports = [];
     private PowerPolicy? policy;
-    private bool allOff;
+    private bool alreadySupply;
     private bool placing;
     private bool applying;
 
+    public Func<Task<bool>>? ConfirmSupply { get; set; }
     public Func<SetPowerPolicyRequest, Task>? Apply { get; set; }
 
     public PolicyEditor()
@@ -39,7 +37,7 @@ public sealed partial class PolicyEditor : StackPanel
         supply = new StackPanel
         {
             Spacing = 8,
-            Children = { volts, amps, supplyNote, apply },
+            Children = { volts, amps, apply },
         };
         foreach (var choice in Enum.GetValues<PolicyMode>())
         {
@@ -51,10 +49,8 @@ public sealed partial class PolicyEditor : StackPanel
         }
         Children.Add(mode);
         Children.Add(watts);
-        Children.Add(pdIn);
         Children.Add(supply);
         Children.Add(error);
-        Children.Add(Make.Text("Policies last until the hub restarts.", "CaptionSecondary"));
         mode.SelectionChanged += async (_, _) =>
         {
             if (placing)
@@ -69,8 +65,6 @@ public sealed partial class PolicyEditor : StackPanel
             }
         };
         watts.ValueChanged += async (_, _) => await Commit();
-        volts.TextChanged += (_, _) => RefreshApply();
-        amps.TextChanged += (_, _) => RefreshApply();
         apply.Click += async (_, _) => await Commit();
         Reset();
     }
@@ -80,7 +74,7 @@ public sealed partial class PolicyEditor : StackPanel
         var ids = devices.Select(device => (device.Id, device.Session)).ToList();
         var policies = devices.Select(device => device.Port.PowerPolicy).Distinct().ToList();
         var shared = policies is [var single] ? single : null;
-        allOff = devices.All(device => !device.Port.Enabled);
+        alreadySupply = policies.All(p => p.Mode == PolicyMode.Supply);
         var sameSelection = ids.SequenceEqual(ports);
         if (!sameSelection)
         {
@@ -91,10 +85,6 @@ public sealed partial class PolicyEditor : StackPanel
             policy = shared;
             Reset();
         }
-        else
-        {
-            RefreshApply();
-        }
     }
 
     private void Reset()
@@ -102,8 +92,8 @@ public sealed partial class PolicyEditor : StackPanel
         placing = true;
         mode.SelectedItem = mode.Items.Cast<ComboBoxItem>().FirstOrDefault(item => item.Tag is PolicyMode choice && choice == policy?.Mode);
         watts.Value = policy?.Watts ?? double.NaN;
-        volts.Text = PowerReadings.Thousandths(policy?.Millivolts);
-        amps.Text = PowerReadings.Thousandths(policy?.Milliamps);
+        volts.Value = (policy?.Millivolts ?? 5000) / 1000.0;
+        amps.Value = (policy?.Milliamps ?? 1000) / 1000.0;
         SetError("");
         ShowFields();
         placing = false;
@@ -111,33 +101,41 @@ public sealed partial class PolicyEditor : StackPanel
 
     private PolicyMode? Mode => (mode.SelectedItem as ComboBoxItem)?.Tag as PolicyMode?;
 
-    /// The policy as entered, once it's complete and new.
-    private PowerPolicy? Edited
-    {
-        get
-        {
-            var next = Mode switch
-            {
-                PolicyMode.Automatic => new PowerPolicy(PolicyMode.Automatic),
-                PolicyMode.Supply => PowerReadings.Supply(volts.Text, amps.Text),
-                { } chosen when watts.Value is >= 5 and <= 80 => new PowerPolicy(chosen, (int)watts.Value),
-                _ => null,
-            };
-            return next == policy ? null : next;
-        }
-    }
-
     private async Task Commit()
     {
-        if (placing || applying || Edited is not { } next || Apply is not { } send || ports.Count == 0)
+        if (placing || applying || Apply is not { } send || ports.Count == 0)
+        {
+            return;
+        }
+        // NumberBox commits typing on focus loss. Validate on Apply so the first click counts.
+        var next = Mode switch
+        {
+            PolicyMode.Automatic => new PowerPolicy(PolicyMode.Automatic),
+            PolicyMode.Supply => PowerReadings.Supply(volts.Text, amps.Text),
+            { } chosen when watts.Value is >= 5 and <= 80 && watts.Value % 1 == 0 => new PowerPolicy(chosen, (int)watts.Value),
+            _ => null,
+        };
+        if (next is null)
+        {
+            SetError(Mode == PolicyMode.Supply
+                ? "Enter 4.2-20 V in 0.02 V steps and 0.05-4 A in 0.05 A steps."
+                : double.IsNaN(watts.Value) ? "" : "Enter a whole number from 5 to 80 W.");
+            return;
+        }
+        SetError("");
+        if (next == policy)
         {
             return;
         }
         var targets = ports;
-        SetError("");
         SetApplying(true);
         try
         {
+            if (next.Mode == PolicyMode.Supply && !alreadySupply &&
+                (ConfirmSupply is not { } confirm || !await confirm() || ports != targets))
+            {
+                return;
+            }
             foreach (var hub in targets.GroupBy(port => port.Id.Hub))
             {
                 await send(new SetPowerPolicyRequest(hub.Key, hub.Select(port => port.Id.Port).ToList(), next));
@@ -160,8 +158,7 @@ public sealed partial class PolicyEditor : StackPanel
     private void SetApplying(bool saving)
     {
         applying = saving;
-        mode.IsEnabled = watts.IsEnabled = volts.IsEnabled = amps.IsEnabled = !saving;
-        RefreshApply();
+        mode.IsEnabled = watts.IsEnabled = volts.IsEnabled = amps.IsEnabled = apply.IsEnabled = !saving;
     }
 
     private void SetError(string message)
@@ -174,27 +171,22 @@ public sealed partial class PolicyEditor : StackPanel
     {
         var sharesPower = Mode is PolicyMode.Limit or PolicyMode.Priority;
         Make.Collapse(watts, !sharesPower);
-        Make.Collapse(pdIn, !sharesPower);
         watts.Header = Mode == PolicyMode.Limit ? "Maximum (W)" : "Target (W)";
         Make.Collapse(supply, Mode != PolicyMode.Supply);
-        RefreshApply();
     }
 
-    private void RefreshApply()
+    private static NumberBox Setting(string header, double min, double max, double step, string help)
     {
-        var setting = PowerReadings.Supply(volts.Text, amps.Text);
-        var voltage = setting is null ? "" : $" {PowerReadings.Thousandths(setting.Millivolts)} V";
-        var target = ports is [var port] ? $"Port {port.Id.Port}" : $"{ports.Count} Ports";
-        apply.Content = allOff ? $"Save{voltage} for {target}" : $"Apply{voltage} to {target}";
-        apply.IsEnabled = !applying && setting is not null && setting != policy;
-        supplyNote.Text = setting is null && volts.Text.Length > 0 && amps.Text.Length > 0
-            ? "Enter 4.2-20 V in 0.02 V steps and 0.05-4 A in 0.05 A steps."
-            : "The wrong voltage can damage connected equipment. Off ports save the setting until turned on.";
-    }
-
-    private static TextBox Setting(string header, string range, string help)
-    {
-        var field = new TextBox { Header = header, PlaceholderText = range };
+        var field = new NumberBox
+        {
+            Header = header,
+            Minimum = min,
+            Maximum = max,
+            SmallChange = step,
+            LargeChange = step * 10,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
+            ValidationMode = NumberBoxValidationMode.Disabled,
+        };
         ToolTipService.SetToolTip(field, help);
         return field;
     }

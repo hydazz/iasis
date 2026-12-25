@@ -1,6 +1,10 @@
 # Using Iasis
 
-The app manages restores across connected hubs. Jobs run in the host agent and continue when the app closes. On Linux, **Settings** is called **Preferences**.
+Select a port to inspect its device in **Devices** or change its supply in **Power**. A label belongs to the port. The status beside a device name follows the attachment.
+
+Select the hub's name to see its inputs, budget and [settings](#hub-details-and-port-labels). On Linux, **Settings** is called **Preferences**.
+
+The same ports stay selected as devices restart or disconnect. Use **Actions** or right-click the selection to control them. Power commands can include empty ports. Device commands skip them. **Enter DFU** also skips devices already in DFU. The command count shows how many targets will be affected.
 
 ## Install
 
@@ -12,7 +16,7 @@ The app manages restores across connected hubs. Jobs run in the host agent and c
 
 ## Restore or Revive
 
-Select devices by hub and port, then choose **Restore…** or **Revive** from **Actions** in the toolbar or from the selection's context menu.
+Select the devices, then choose **Restore…** or **Revive** from **Actions**. Jobs run in the agent and continue when the app closes.
 
 Mac restores and revives require Apple silicon. Connect the Mac's [DFU port](https://support.apple.com/en-us/120694). For an Intel Mac with the T2 chip, follow [Apple's firmware recovery procedure](https://support.apple.com/en-us/108900). Restoring its firmware erases the Mac and requires a separate macOS installation.
 
@@ -30,9 +34,11 @@ Iasis keeps the selected builds and setup options with the plan. It finds each c
 
 A tick stays on the port until the device leaves or another job starts. **Details** shows each operation's result, including the installed version after a restore and any device error. To see the steps behind a result, select a device and choose **Actions > Show in Activity**.
 
-**Activity** keeps recent jobs after devices disconnect or the agent restarts. Open it from the toolbar, menu bar or system tray. Choose **Restores** to see only erase and reinstall jobs. While a job waits for an image, **Cancel Job** withdraws just that job. Once installation work starts, the job can no longer be cancelled.
+Open **Activity** from the toolbar, menu bar or system tray to compare progress and time estimates across a batch. Jobs stay in start order as they finish. Recent results survive a device disconnect or agent restart. While a job waits for an image, **Cancel Job** withdraws just that job. Once installation work starts, the job can no longer be cancelled.
 
 If the hub disconnects, reconnect the host cable and leave the devices in place. Iasis can retry entry into DFU or recovery and recover interrupted transfers within a restore. Once it asks the device to start installing, it won't start another installation automatically. If the job fails or the agent stops, check **Activity** and the device before trying again.
+
+If Iasis can't open a session with a connected device, reconnect it and try again. Check for an unlock or trust prompt on the device.
 
 If **Restore…** is unavailable after an interruption, use the buttons on the [iPhone](https://support.apple.com/en-us/118106) or [iPad](https://support.apple.com/en-us/108925) to enter recovery mode, then choose **Restore…** in Iasis.
 
@@ -42,11 +48,19 @@ After a confirmed erase, the hub stops charging the Mac as it shuts down. Leave 
 
 ## Port Power
 
-A slashed bolt means the port is off. Select it and choose **Turn Power On** in **Details**. To switch one or more ports, use **Actions** or right-click the selection. You can switch empty ports too. Select a single faulted port to **Retry Power**. A port you turn off stays off until you turn it on or restart the hub.
+A bolt means the hub has switched power to the port. A circled bolt marks a manual supply. A slashed bolt means power is off. A clock means the port is enabled and waiting for power. A triangle marks a fault. Select the port for details.
 
-**Cycle Power** briefly removes power from one connected device and starts the connection again. This can interrupt USB or wake a Mac. Wait for active jobs to finish.
+Use **Actions** or right-click to switch selected ports, including empty ports and ports feeding another hub. Turning off a hub's upstream port disconnects everything behind it from this host. A port stays off until you turn it on or restart the hub. Select a single faulted port to **Retry Power**.
 
-Each hub shows how much of its power budget is reserved, including outstanding offers and estimated conversion losses. Choose **Power** at the top of the window to see the policy and power available on every port. **Details** adds the port's share of the reservation. Iasis doesn't measure consumption.
+**Cycle Power** briefly removes power from a connected device and starts the connection again. This can interrupt USB or wake a Mac. Wait for active jobs to finish. On macOS and Windows you can also cycle an eligible device from the menu bar or system tray.
+
+**Restart** asks a supported Apple device to restart.
+
+On Rev A, the hub header shows how much of the budget is reserved, including outstanding offers and estimated conversion losses. Even at full reservation, the hub can make room for another device by lowering offers or renegotiating existing contracts.
+
+In **Power**, each row shows voltage and current for the PD contract, USB-C advertisement or manual setting. The manual setting stays visible while the port is off. **Details** shows the measured voltage and reservation. Rev A doesn't measure consumption.
+
+A device's **USB Link** is the current connection. In **Cable Details**, **USB Rating** shows the signalling rate per lane reported by the cable marker, when known. **Rated Current** is the cable's capacity.
 
 Each port keeps its policy until the hub restarts, including while switched off. **Limit** and **Priority** apply only on PD IN. On host power, the ports share the [host allowance](../hardware/boards/iasis/README.md#power). Eject mounted drives before connecting PD IN. Switching feeds can disconnect USB devices.
 
@@ -57,9 +71,13 @@ Select one or more ports in **Power** and change the policy in **Details**, or u
 - **Priority** favours the port up to a target when devices compete. Spare power can take it above the target.
 - **Power Supply** outputs 4.2-20 V with a current limit of 0.05-4 A.
 
-**Power Supply** drives the connector without CC or PD negotiation. The wrong voltage can damage equipment. Check the ports and voltage shown on the button. Applying the setting starts or changes the output on enabled ports. Off ports only save the setting. The light turns cyan while the supply runs.
+**Power Supply** drives the connector without CC or PD negotiation. The wrong voltage can damage equipment. The arrows adjust voltage by 0.1 V and current by 0.05 A. You can type voltages in 0.02 V increments. Choose **Apply** to change the output, including the setting a disabled port will use when you turn it on. Turning power off releases the reservation and keeps the setting. **Cycle Power** restarts the output at that setting. If the input can no longer support the output, the hub turns it off and waits for you to turn it back on.
 
-For outputs up to 9 V, use a 9, 12, 15 or 20 V PD IN profile. Higher outputs require 15 or 20 V in. The hub must have enough free power for the requested voltage and current. If it refuses a live change, the previous setting remains in effect. Reduce another port's limit and wait for its reservation to fall, or use a larger supply.
+Restarting the hub, including a firmware update, returns all ports to **Automatic**.
+
+The light turns cyan while the supply runs. A connected USB device can still appear by name. Device commands are unavailable in this mode.
+
+For outputs up to 9 V, use a 9, 12, 15 or 20 V PD IN profile. Higher outputs require 15 or 20 V in. Other devices may charge more slowly to make room for the supply. If it can't cover the setpoint, the previous setting stays in effect. Reduce another port's limit or use a larger supply.
 
 If input power falls too far, the affected supply turns off and keeps its setting. Turn it back on when power returns. A sustained drop below 3.5 V after startup trips the port. Check the load before retrying.
 
@@ -67,17 +85,19 @@ If input power falls too far, the affected supply turns off and keeps its settin
 
 ### Power Timeline
 
-Select a port in **Power** and choose **Power Timeline** to record its voltage at about 100 samples per second. Markers show observed power, connection and setting changes. A brief change between observations can be missed. Point at the trace for individual readings. The live reading averages 250 ms, as does **Voltage** in **Details**.
+Select a port in **Power** and choose **Power Timeline** to record its voltage at about 100 samples per second. Select a label above the trace to open **Events**. Nearby changes share a label. Select an event to mark its time on the trace, or point at the trace to read the voltage independently.
+
+The hub records output changes with the voltage samples. USB and setting changes are timed when the agent sees them. A brief change between observations can be missed. The live reading averages up to 250 ms of samples from the same output. **Voltage** in **Details** refreshes about once per second and on a change of output or a fault.
 
 **Stop** keeps the recording, and **Start** clears it for a new one. **Export CSV…** saves everything since **Start**, up to about an hour. Closing the window discards the recording.
 
-## Images
+## Restore Images
 
-Iasis downloads signed IPSWs from Apple as needed and verifies their SHA-256. To stage a batch in **Settings > Images**, choose **Add Image > Download…** or import an IPSW with **From File…**.
+Iasis downloads signed IPSWs from Apple as needed and verifies their SHA-256. Open **Restore Images** from the toolbar or **Window** menu on macOS, the main menu on Linux or the **…** menu on Windows. Use **+** to **Download…** or **Import…** images, or drop IPSW files into the window.
 
 Connected models appear first. Search by name or model identifier, then use the download button beside each signed release you want. The picker stays open while downloads run one at a time. A checkmark means you have that exact file. Several models can share an image, and different images can have the same build number.
 
-Open **Downloads** in the main window to see the queue. Hover over a queued or active download or focus it with the keyboard to cancel. A restore keeps any download it needs. You can retry a failed transfer in place.
+You can cancel a queued or active download and retry a failed transfer in **Restore Images**. A restore keeps any download it needs.
 
 **Get Info** lists the models an image supports. Both lists show model identifiers beside duplicate names. You can search by identifier even when it's hidden.
 
@@ -127,8 +147,8 @@ Choose **Save Diagnostic Report…** from the **Help** menu on a Mac, the main m
 
 To label a port, select it and choose **Actions > Edit Port Label…**. The hub stores the label, whatever is connected.
 
-Click the info button beside a hub's name for its details. Set its name and LED brightness there. Both are stored on the hub. **Power** shows what the hub gets from its power supply, or how much current the ports share on host power. **About** shows the serial number, hardware version and installed IasisOS version. The hardware version is unknown if the agent cannot read the hub.
+Select the hub's name to open **Details**. Set its name and LED brightness here. Both are stored on the hub. **Power** shows what the hub gets from its power supply, or how much current the ports share on host power. **About** shows the serial number, hardware version and installed IasisOS version. The hardware version is unknown if the agent cannot read the hub.
 
-Hover over **Update Available** beside a hub's name to compare IasisOS versions. Clicking it starts installation immediately. You can also update from the hub's details.
+Choose **Update Available** beside the hub's name to open **Details**. Choose **Update IasisOS…** to review and confirm the update.
 
 An update cuts power and USB to every port, including downstream hubs. It turns off manual supplies and restarts all ports enabled on **Automatic**. Finish transfers and jobs first. Iasis refuses updates that would interrupt known device work on the hub or a connected Iasis below it.

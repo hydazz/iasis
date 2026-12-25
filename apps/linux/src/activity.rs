@@ -8,7 +8,7 @@ use std::{
 use adw::prelude::*;
 use chrono::{DateTime, Utc};
 use gtk::{gdk, gio, glib};
-use iasis_api::{JobKind, JobRecord, OperationSummary, State};
+use iasis_api::{JobRecord, OperationState, OperationSummary, State};
 
 use crate::{
     app::App,
@@ -23,20 +23,40 @@ const HISTORY_ICON: &str = "document-open-recent-symbolic";
 struct JobRow {
     row: gtk::ListBoxRow,
     id: u64,
-    started: gtk::Label,
-    icon: gtk::Image,
+    remaining: gtk::Label,
+    finish: std::cell::Cell<Option<DateTime<Utc>>>,
+    hub: gtk::Label,
     device: gtk::Label,
     serial: gtk::Label,
     port: gtk::Label,
+    started: gtk::Label,
     result: gtk::Box,
     operations: RefCell<Vec<OperationSummary>>,
+}
+
+impl JobRow {
+    fn tick(&self, now: DateTime<Utc>) {
+        self.remaining
+            .set_label(&match model::minutes_remaining(self.finish.get(), now) {
+                Some(0) => "< 1 min".into(),
+                Some(minutes) => format!("~{minutes} min"),
+                None => String::new(),
+            });
+    }
+}
+
+fn hub_name<'a>(state: &'a State, job: &'a JobRecord) -> &'a str {
+    state
+        .hubs
+        .iter()
+        .find(|hub| hub.serial == job.hub)
+        .map_or(&job.hub, |hub| &hub.title)
 }
 
 /// Where the selected job ran, when, and its steps.
 struct JobInspector {
     widget: gtk::Stack,
     scrolled: gtk::ScrolledWindow,
-    hub: adw::ActionRow,
     port: adw::ActionRow,
     started: adw::ActionRow,
     finished: adw::ActionRow,
@@ -64,9 +84,8 @@ impl JobInspector {
             .margin_start(12)
             .margin_end(12)
             .build();
-        let (hub, port) = (property("Hub"), property("Port"));
+        let port = property("Port");
         let place = adw::PreferencesGroup::new();
-        place.add(&hub);
         place.add(&port);
         let (started, finished, duration) = (
             property("Started"),
@@ -94,7 +113,6 @@ impl JobInspector {
         Self {
             widget,
             scrolled,
-            hub,
             port,
             started,
             finished,
@@ -119,8 +137,7 @@ impl JobInspector {
         };
         self.widget.set_visible_child_name("job");
         self.cancel.set_visible(job.can_cancel);
-        self.hub.set_subtitle(hub);
-        self.port.set_subtitle(&job.port.number().to_string());
+        self.port.set_subtitle(&model::port_location(hub, job.port));
         self.started
             .set_subtitle(&model::local_time(job.started_at));
         self.finished.set_visible(job.finished_at.is_some());
@@ -177,13 +194,12 @@ impl JobInspector {
 pub struct Activity {
     pub window: adw::Window,
     owner: Weak<App>,
-    filter: adw::ToggleGroup,
     content: gtk::Stack,
     status: adw::StatusPage,
     split: adw::OverlaySplitView,
     list: gtk::ListBox,
     rows: RefCell<Vec<JobRow>>,
-    columns: [gtk::SizeGroup; 5],
+    columns: [gtk::SizeGroup; 6],
     inspector: JobInspector,
     jobs: RefCell<Vec<JobRecord>>,
 }
@@ -192,29 +208,19 @@ impl Activity {
     pub fn new(owner: Weak<App>) -> Rc<Self> {
         let window = adw::Window::builder()
             .title("Activity")
-            .default_width(1180)
-            .default_height(570)
-            // The table needs about 700 px, more for longer date formats.
-            .width_request(760)
+            .default_width(1280)
+            .default_height(580)
+            .width_request(1080)
             .height_request(294)
             .build();
         if let Some(app) = owner.upgrade() {
             window.set_application(Some(&app.application));
         }
-        let filter = adw::ToggleGroup::new();
-        filter.add(
-            adw::Toggle::builder()
-                .name("restores")
-                .label("Restores")
-                .build(),
-        );
-        filter.add(adw::Toggle::builder().name("all").label("All Jobs").build());
-        filter.set_active_name(Some("all"));
         let toggle = gtk::ToggleButton::builder()
             .icon_name("sidebar-show-right-symbolic")
             .tooltip_text("Show or hide details")
             .build();
-        let header = adw::HeaderBar::builder().title_widget(&filter).build();
+        let header = adw::HeaderBar::new();
         header.pack_end(&toggle);
 
         let columns = std::array::from_fn(|_| gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal));
@@ -226,13 +232,13 @@ impl Activity {
             .margin_bottom(6)
             .css_classes(["caption-heading", "dimmed"])
             .build();
-        // Device and Operations take the spare width, as their cells do in the rows.
         for ((title, expand), column) in [
             ("Started", false),
             ("Device", true),
-            ("Serial Number", false),
+            ("Serial", false),
+            ("Hub", false),
             ("Port", false),
-            ("Operations", true),
+            ("Operations", false),
         ]
         .into_iter()
         .zip(&columns)
@@ -285,17 +291,10 @@ impl Activity {
         let view = adw::ToolbarView::builder().content(&split).build();
         view.add_top_bar(&header);
         window.set_content(Some(&view));
-        let breakpoint = adw::Breakpoint::new(
-            // Below this, the table and the pane don't fit side by side.
-            adw::BreakpointCondition::parse("max-width: 1080sp").expect("a valid condition"),
-        );
-        breakpoint.add_setter(&split, "collapsed", Some(&true.to_value()));
-        window.add_breakpoint(breakpoint);
 
         let this = Rc::new(Self {
             window,
             owner,
-            filter: filter.clone(),
             content,
             status,
             split,
@@ -304,12 +303,6 @@ impl Activity {
             columns,
             inspector,
             jobs: RefCell::default(),
-        });
-        let weak = Rc::downgrade(&this);
-        filter.connect_active_name_notify(move |_| {
-            if let Some(this) = weak.upgrade() {
-                this.show();
-            }
         });
         let weak = Rc::downgrade(&this);
         this.list.connect_selected_rows_changed(move |_| {
@@ -323,12 +316,9 @@ impl Activity {
                 split.set_show_sidebar(true);
             }
         });
-        // The overlay opens and closes on its own as the window narrows and widens.
         let owner = this.owner.clone();
         this.split.connect_show_sidebar_notify(move |split| {
-            if let Some(app) = owner.upgrade()
-                && !split.is_collapsed()
-            {
+            if let Some(app) = owner.upgrade() {
                 app.activity_details.set(split.shows_sidebar());
             }
         });
@@ -347,7 +337,16 @@ impl Activity {
             let Some(this) = weak.upgrade() else {
                 return glib::ControlFlow::Break;
             };
-            this.inspector.tick(model::now());
+            let now = model::now();
+            this.inspector.tick(now);
+            for row in this
+                .rows
+                .borrow()
+                .iter()
+                .filter(|row| row.finish.get().is_some())
+            {
+                row.tick(now);
+            }
             glib::ControlFlow::Continue
         });
         let ticker = RefCell::new(Some(ticker));
@@ -404,20 +403,10 @@ impl Activity {
     }
 
     pub fn reveal(&self, id: u64) {
-        let kind = self
-            .jobs
-            .borrow()
-            .iter()
-            .find(|job| job.id == id)
-            .map(|job| job.kind);
-        let Some(kind) = kind else { return };
-        if kind != JobKind::Restore {
-            self.filter.set_active_name(Some("all"));
-        }
         if let Some(row) = self.rows.borrow().iter().find(|row| row.id == id) {
             self.list.select_row(Some(&row.row));
             self.split.set_show_sidebar(true);
-            // Opening the window or changing the filter can leave the row awaiting layout.
+            // Opening the window can leave the row awaiting layout.
             row.row.add_tick_callback(|row, _| {
                 if !row.is_selected() {
                     return glib::ControlFlow::Break;
@@ -450,7 +439,7 @@ impl Activity {
             self.status.set_title("Agent Unavailable");
             self.status.set_description(Some(&glib::markup_escape_text(
                 &app.problem()
-                    .unwrap_or_else(|| "Connecting to the Iasis agent…".into()),
+                    .unwrap_or_else(|| "Connecting to the agent…".into()),
             )));
             self.content.set_visible_child_name("status");
             self.inspector.show(None);
@@ -460,20 +449,13 @@ impl Activity {
     }
 
     fn show_jobs(&self, state: &State) {
-        let all = self.filter.active_name().as_deref() == Some("all");
-        let jobs: Vec<_> = state
-            .jobs
-            .iter()
-            .rev()
-            .filter(|job| all || job.kind == JobKind::Restore)
-            .collect();
+        // Job IDs survive restarts. Completing a job or revising an estimate
+        // must not split a batch or move the selection.
+        let mut jobs: Vec<_> = state.jobs.iter().collect();
+        jobs.sort_by_key(|job| std::cmp::Reverse(job.id));
         if jobs.is_empty() {
             self.status.set_icon_name(Some(HISTORY_ICON));
-            self.status.set_title(if state.jobs.is_empty() {
-                "No Recent Activity"
-            } else {
-                "No Recent Restores"
-            });
+            self.status.set_title("No Recent Activity");
             self.status.set_description(None);
             self.content.set_visible_child_name("status");
         } else {
@@ -500,14 +482,29 @@ impl Activity {
                 self.list.select_row(Some(&row.row));
             }
         }
+        let now = model::now();
         for (row, job) in self.rows.borrow().iter().zip(&jobs) {
             let name = job.device.as_deref().unwrap_or("Apple Device");
-            row.started.set_label(&model::local_time(job.started_at));
-            row.icon
-                .set_icon_name(Some(model::kind_icon(job.device_kind)));
+            row.finish.set(
+                job.run
+                    .active_restore()
+                    .and_then(|step| step.estimated_completion_at),
+            );
+            row.tick(now);
             row.device.set_label(name);
-            row.serial.set_label(job.serial.as_deref().unwrap_or("—"));
+            row.device.set_tooltip_text(Some(name));
+            row.serial
+                .set_label(job.serial.as_deref().unwrap_or_default());
+            let hub = hub_name(state, job);
+            row.hub.set_label(hub);
+            row.hub.set_tooltip_text(Some(hub));
             row.port.set_label(&job.port.number().to_string());
+            if let Ok(local) = glib::DateTime::from_unix_local(job.started_at.timestamp()) {
+                row.started
+                    .set_label(&local.format("%e %b  %H:%M").unwrap_or_default());
+            }
+            row.started
+                .set_tooltip_text(Some(&model::local_time(job.started_at)));
             if *row.operations.borrow() != job.operations {
                 while let Some(child) = row.result.first_child() {
                     row.result.remove(&child);
@@ -515,10 +512,24 @@ impl Activity {
                 for op in &job.operations {
                     let line = gtk::Box::builder().spacing(6).build();
                     let mark = MarkView::new(16);
-                    mark.show(model::operation_mark(job, op).into(), None);
+                    mark.show(model::operation_mark(job, op).into(), Some(&op.status));
                     line.append(&mark.widget);
-                    line.append(&inspector::operation_heading(op, Some(&op.status)));
-                    line.set_tooltip_text(op.detail.as_deref());
+                    line.append(&gtk::Label::new(Some(model::operation_title(op.kind))));
+                    let tooltip = op
+                        .detail
+                        .as_ref()
+                        .map(|detail| format!("{}\n{detail}", op.status));
+                    line.set_tooltip_text(Some(tooltip.as_deref().unwrap_or(&op.status)));
+                    if op.state == OperationState::Running {
+                        line.append(
+                            &gtk::Label::builder()
+                                .label(op.detail.as_deref().unwrap_or(&op.status))
+                                .max_width_chars(17)
+                                .ellipsize(gtk::pango::EllipsizeMode::End)
+                                .css_classes(["dimmed"])
+                                .build(),
+                        );
+                    }
                     row.result.append(&line);
                 }
                 row.operations.replace(job.operations.clone());
@@ -536,41 +547,45 @@ impl Activity {
             .margin_start(6)
             .margin_end(6)
             .build();
-        let started = gtk::Label::builder()
-            .xalign(0.0)
-            .css_classes(["numeric"])
+        let remaining = gtk::Label::builder()
+            .xalign(1.0)
+            .css_classes(["numeric", "dimmed"])
             .build();
-        let device_cell = gtk::Box::builder().spacing(8).width_request(140).build();
-        let icon = gtk::Image::builder().css_classes(["dimmed"]).build();
         let device = gtk::Label::builder()
             .xalign(0.0)
             .hexpand(true)
             .ellipsize(gtk::pango::EllipsizeMode::End)
             .build();
-        device_cell.append(&icon);
-        device_cell.append(&device);
         let serial = gtk::Label::builder()
             .xalign(0.0)
-            .width_request(110)
-            .selectable(false)
-            .css_classes(["numeric"])
+            .max_width_chars(15)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .css_classes(["numeric", "dimmed"])
             .build();
-        let port = gtk::Label::builder()
+        let hub = gtk::Label::builder()
             .xalign(0.0)
-            .width_request(36)
+            .max_width_chars(15)
+            .ellipsize(gtk::pango::EllipsizeMode::Middle)
+            .build();
+        let port = gtk::Label::builder().css_classes(["numeric"]).build();
+        let started = gtk::Label::builder()
+            .xalign(0.0)
             .css_classes(["numeric"])
             .build();
         let result = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(3)
-            .hexpand(true)
+            .spacing(12)
+            .valign(gtk::Align::Center)
             .build();
+        let operations = gtk::Box::builder().spacing(6).build();
+        operations.append(&result);
+        operations.append(&remaining);
         for (cell, column) in [
             started.upcast_ref::<gtk::Widget>(),
-            device_cell.upcast_ref(),
+            device.upcast_ref(),
             serial.upcast_ref(),
+            hub.upcast_ref(),
             port.upcast_ref(),
-            result.upcast_ref(),
+            operations.upcast_ref(),
         ]
         .into_iter()
         .zip(&self.columns)
@@ -581,11 +596,13 @@ impl Activity {
         JobRow {
             row: gtk::ListBoxRow::builder().child(&line).build(),
             id,
-            started,
-            icon,
+            remaining,
+            finish: std::cell::Cell::new(None),
+            hub,
             device,
             serial,
             port,
+            started,
             result,
             operations: RefCell::default(),
         }
@@ -601,9 +618,7 @@ impl Activity {
 
     fn show_detail_in(&self, state: &State) {
         let job = self.selected();
-        self.inspector.show(job.as_ref().map(|job| {
-            let hub = state.hubs.iter().find(|hub| hub.serial == job.hub);
-            (job, hub.map_or(job.hub.as_str(), |hub| hub.title.as_str()))
-        }));
+        self.inspector
+            .show(job.as_ref().map(|job| (job, hub_name(state, job))));
     }
 }

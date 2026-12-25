@@ -105,5 +105,9 @@ actor FakeAgent: AgentService {
         return .plan(AgentState.RestorePlan(devices: devices, options: .init(advanceSetup: false)))
     }
 
-    func importImage(_: URL, progress _: @escaping @Sendable (Int64) -> Void) async throws {}
+    private(set) var imports: [URL] = []
+
+    func importImage(_ file: URL, progress _: @escaping @Sendable (Int64) -> Void) async throws {
+        imports.append(file)
+    }
 }

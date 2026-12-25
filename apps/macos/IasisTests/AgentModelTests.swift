@@ -21,6 +21,16 @@ struct AgentModelTests {
         #expect(model.registrationProblem == nil)
     }
 
+    @Test func aSingleDropImportsEveryImageInOrder() async throws {
+        let urls = ["ipsw", "IPSW"].map { URL.temporaryDirectory.appending(path: "\(UUID()).\($0)") }
+        defer { for url in urls { try? FileManager.default.removeItem(at: url) } }
+        for url in urls { try Data([0]).write(to: url) }
+        let agent = FakeAgent(reports: [])
+        let model = AgentModel(agent: agent)
+        model.importImages(urls)
+        try await waitUntil { await agent.imports == urls && model.importing == nil }
+    }
+
     @Test func aMissingImageFailsBeforeUpload() {
         let missing = URL.temporaryDirectory.appending(path: "\(UUID()).ipsw")
         #expect(throws: CocoaError.self) { try AgentModel.Importing(file: missing) }

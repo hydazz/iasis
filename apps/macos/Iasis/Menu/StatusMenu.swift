@@ -53,8 +53,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
                 warning.image = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: nil)
                 warning.isEnabled = false
             } else if hub.update?.required == true {
-                let update = menu.addItem(withTitle: "Update IasisOS", action: #selector(updateFirmware), keyEquivalent: "")
-                update.subtitle = HubDetails.updateNotice
+                let update = menu.addItem(withTitle: "Update Required", action: #selector(openHub), keyEquivalent: "")
+                update.subtitle = "Open Hub Details"
                 update.target = self
                 update.representedObject = hub.serial
                 update.image = NSImage(systemSymbolName: DeviceSymbol.download, accessibilityDescription: nil)
@@ -85,57 +85,38 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "").target = NSApp
     }
 
-    private enum Command {
-        case open, restore, revive, dfu, restart, advanceSetup
-    }
-
     private func submenu(for device: Device) -> NSMenu {
         let menu = NSMenu()
-        menu.autoenablesItems = false
-        let actions = DeviceActions([device])
-        func add(_ command: Command, _ title: String, _ symbol: String, enabled: Bool = true) {
-            let item = menu.addItem(withTitle: title, action: #selector(chooseDeviceAction), keyEquivalent: "")
-            item.target = self
-            item.representedObject = command
-            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-            item.isEnabled = enabled
+        let open = menu.addItem(withTitle: "Open Port", action: #selector(openPort), keyEquivalent: "")
+        open.target = self
+        open.image = NSImage(systemSymbolName: "macwindow", accessibilityDescription: nil)
+
+        if [device].powerCycle != nil {
+            let cycle = menu.addItem(withTitle: "Cycle Power", action: #selector(cyclePower), keyEquivalent: "")
+            cycle.target = self
+            cycle.image = NSImage(systemSymbolName: "arrow.trianglehead.clockwise", accessibilityDescription: nil)
         }
-        add(.open, "Open Device", "macwindow")
-        menu.addItem(.separator())
-        add(.restore, "Restore…", DeviceSymbol.restore, enabled: actions.restore != nil)
-        add(.revive, "Revive", DeviceSymbol.revive, enabled: actions.revive != nil)
-        menu.addItem(.separator())
-        add(.dfu, "Enter DFU", DeviceSymbol.dfu, enabled: !actions.dfu.isEmpty)
-        add(.restart, "Restart", DeviceSymbol.restart, enabled: !actions.restart.isEmpty)
-        menu.addItem(.separator())
-        add(.advanceSetup, "Advance Setup", DeviceSymbol.advanceSetup, enabled: !actions.advanceSetup.isEmpty)
         return menu
     }
 
-    @objc private func chooseDeviceAction(_ sender: NSMenuItem) {
-        guard let command = sender.representedObject as? Command,
-              let shown = sender.parent?.representedObject as? Device,
-              let live = shown.attachment(browser.model.state?.devices.first { $0.id == shown.id })
-        else { return }
-        let actions = DeviceActions([live])
-        switch command {
-        case .open:
-            browser.openDevice(live.id)
-            showDevices()
-        case .advanceSetup: browser.model.perform(actions.advanceSetup)
-        case .dfu: browser.model.perform(actions.dfu)
-        case .restart: browser.model.perform(actions.restart)
-        case .revive: browser.begin(.revive, on: actions.revive, showDevices: showDevices)
-        case .restore: browser.begin(.restore, on: actions.restore, showDevices: showDevices)
-        }
+    @objc private func openPort(_ item: NSMenuItem) {
+        guard let shown = item.parent?.representedObject as? Device else { return }
+        browser.openDevice(shown.id)
+        showDevices()
     }
 
-    @objc private func updateFirmware(_ item: NSMenuItem) {
-        guard let serial = item.representedObject as? String,
-              let hub = browser.model.state?.hubs.first(where: { $0.serial == serial }),
-              hub.menuNotice == nil, hub.update?.required == true
+    @objc private func cyclePower(_ item: NSMenuItem) {
+        guard let shown = item.parent?.representedObject as? Device,
+              let live = shown.attachment(browser.model.state?.devices.first { $0.id == shown.id }),
+              let request = [live].powerCycle
         else { return }
-        browser.model.updateFirmware(of: serial)
+        browser.model.perform([request])
+    }
+
+    @objc private func openHub(_ item: NSMenuItem) {
+        guard let serial = item.representedObject as? String else { return }
+        browser.openHub(serial)
+        showDevices()
     }
 
     @objc private func openDevices() {
@@ -181,7 +162,8 @@ struct DeviceMenuLayout {
         if #available(macOS 27, *) {
             item.preferredImageVisibility = .visible
         }
-        let status = device.activity ?? device.note?.text
+        item.subtitle = device.rowStatus
+        let status = device.activity ?? device.rowStatus
         item.setAccessibilityLabel(["Port \(device.port.number)", device.name.map(Device.shortName), status].compactMap(\.self).joined(separator: ", "))
         item.toolTip = status
         return item

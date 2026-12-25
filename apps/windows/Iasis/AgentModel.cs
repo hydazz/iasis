@@ -25,7 +25,7 @@ public sealed class AgentModel(IAgent agent)
     {
         while (true)
         {
-            var problem = "The Iasis agent closed the connection.";
+            var problem = "The agent closed the connection.";
             var states = agent.States(CancellationToken.None).GetAsyncEnumerator();
             while (true)
             {

@@ -8,23 +8,32 @@ struct DeviceInspector: View {
 
     var body: some View {
         Form {
-            if let name = device.name {
-                Section {} header: {
-                    DeviceHeader(device: device, name: name)
-                }
-            }
-            // A section with no rows still takes its spacing.
-            if hasStatus {
-                Section { status }
-            }
             if showsPower {
-                Section { power }
                 PowerButtons(devices: [device], model: model)
                 PowerPolicyEditor(devices: [device], model: model)
                 Section {
                     Button("Power Timeline") { openWindow(value: device.id) }
                 }
+            } else if let name = device.name {
+                Section {} header: {
+                    DeviceHeader(device: device, name: name)
+                }
+            }
+            // A section with no rows still takes its spacing.
+            if device.note != nil || hasActivity {
+                Section {
+                    if let note = device.note {
+                        Label(note.detail ?? note.text, systemImage: note.alert ? "exclamationmark.triangle" : "info.circle")
+                    }
+                    if hasActivity { activity }
+                }
+            }
+            if showsPower {
+                Section { power }
             } else {
+                if device.port.fault != nil || !device.port.enabled {
+                    PowerButtons(devices: [device], model: model)
+                }
                 details
             }
         }
@@ -38,14 +47,17 @@ struct DeviceInspector: View {
         }
         Section { connection }
         if let cable = device.port.cable {
-            Section("Cable Details") {
-                let kind = cable.active ? "Active" : "Passive"
-                LabeledContent("Type", value: cable.supported ? kind : "\(kind) (unsupported)")
-                if let current = cable.milliamps {
-                    LabeledContent("Current", value: current == 0 ? "None" : amps(current))
-                }
-                if let usb = cable.usb {
-                    LabeledContent("USB", value: usb)
+            Section {
+                DisclosureGroup("Cable Details") {
+                    let kind = cable.active ? "Active" : "Passive"
+                    LabeledContent("Cable Type", value: cable.supported ? kind : "\(kind) (unsupported)")
+                    if let current = cable.milliamps {
+                        LabeledContent("Rated Current", value: current == 0 ? "No VBUS" : amps(current))
+                    }
+                    if let usb = cable.usb {
+                        LabeledContent("USB Rating", value: usb)
+                            .help("USB signalling per lane reported by the cable marker.")
+                    }
                 }
             }
         }
@@ -53,21 +65,18 @@ struct DeviceInspector: View {
             Section("Connected Devices") {
                 ForEach(device.port.connectedDevices.indices, id: \.self) { index in
                     let usb = device.port.connectedDevices[index]
-                    LabeledContent(usb.product ?? "Unknown Device", value: usb.usbID)
+                    Text("\(usb.product ?? "Unknown Device") (\(usb.usbID))")
                         .help(usb.vendor ?? "")
                 }
             }
         }
     }
 
-    private var hasStatus: Bool {
-        device.note != nil || !device.port.operations.isEmpty || device.activity != nil || device.needs != nil
+    private var hasActivity: Bool {
+        !showsPower && (!device.port.operations.isEmpty || separateActivity != nil || device.needs != nil)
     }
 
-    @ViewBuilder private var status: some View {
-        if let note = device.note {
-            Label(note.detail ?? note.text, systemImage: note.alert ? "exclamationmark.triangle" : "info.circle")
-        }
+    @ViewBuilder private var activity: some View {
         ForEach(device.port.operations, id: \.kind) { operation in
             OperationRow(operation: operation, device: device)
         }
@@ -99,7 +108,7 @@ struct DeviceInspector: View {
             LabeledContent("State", value: state)
         }
         if let system = device.port.system {
-            LabeledContent(system.os, value: "\(system.version) (\(system.build))")
+            LabeledContent("System", value: "\(system.os) \(system.version) (\(system.build))")
         }
         if let usb = device.port.usbDevice {
             LabeledContent("USB ID", value: usb.usbID)
@@ -113,44 +122,40 @@ struct DeviceInspector: View {
         }
     }
 
-    @ViewBuilder private var port: some View {
-        LabeledContent("Port", value: "\(device.hubTitle) · \(device.port.number)")
-        if let label = device.port.label {
-            LabeledContent("Label", value: label)
-        }
-    }
-
     @ViewBuilder private var power: some View {
-        port
-        LabeledContent("Source", value: device.powerSource)
-        VoltageRow(device: device, model: model)
-        if let power = device.port.power {
-            LabeledContent(power.agreement == .supply ? "Setpoint" : "Power", value: power.reading)
-        }
-        if let output = device.output {
-            LabeledContent("Output", value: output)
-        }
-        if device.port.feed == .external || device.port.reservedMw > 0 {
+        electrical
+        if device.port.reservedMw > 0 {
             LabeledContent("Reserved", value: watts(device.port.reservedMw))
         }
     }
 
+    @ViewBuilder private var electrical: some View {
+        if let source = device.alternateSource {
+            LabeledContent("Power Source", value: source)
+        }
+        if showsPower || device.port.power?.agreement == .supply {
+            VoltageRow(device: device, model: model)
+        }
+        if let power = device.port.power, !showsPower || power.agreement != .supply {
+            LabeledContent(power.quantity, value: power.reading)
+        }
+        if let output = device.output {
+            LabeledContent("Output", value: output)
+        }
+    }
+
     @ViewBuilder private var connection: some View {
-        port
+        PortField(hub: device.hubTitle, number: device.port.number)
+        if let label = device.port.label {
+            LabeledContent("Label", value: label)
+        }
         if let usb = device.usb {
-            LabeledContent("USB", value: usb)
+            LabeledContent("USB Link", value: usb)
         }
         if let partner = device.port.pdPartner {
             LabeledContent("PD Partner", value: partner.vendor.map { "\($0) (\(partner.usbID))" } ?? partner.usbID)
         }
-        if let orientation = device.port.orientation {
-            LabeledContent("Orientation", value: orientation)
-        }
-        if let power = device.port.power {
-            LabeledContent("Power", value: power.reading)
-        } else if device.port.feed == .host {
-            LabeledContent("Power", value: device.powerSource)
-        }
+        electrical
         // The agent shares only with a booted Apple device on USB, so other devices have no row.
         if let sharing = device.sharing {
             if let problem = sharing.problem {
@@ -161,6 +166,18 @@ struct DeviceInspector: View {
                 LabeledContent("Internet Sharing", value: sharing.active ? "Active" : "Inactive")
             }
         }
+        if let orientation = device.port.orientation {
+            LabeledContent("CC Orientation", value: orientation)
+        }
+    }
+}
+
+struct PortField: View {
+    let hub: String
+    let number: Int
+
+    var body: some View {
+        LabeledContent("Port", value: "\(hub) · \(number)")
     }
 }
 
@@ -225,6 +242,7 @@ private struct DeviceHeader: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(name)
+                    .lineLimit(2)
                     .font(.headline)
                     .foregroundStyle(.primary)
                 if let model = device.port.model {

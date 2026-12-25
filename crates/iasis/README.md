@@ -1,10 +1,10 @@
 # Host Tools
 
-`iasis` controls the hubs connected to your computer. The background service, `iasisd`, handles USB, restore images and jobs for both the CLI and the [apps](../../apps/README.md). For USB internet sharing, keep `iasis-gateway` alongside the service on Linux. On macOS, use the [installed app and its sharing helper](../../apps/macos/README.md#permissions).
+`iasis` controls the hubs connected to your computer. The agent, `iasisd`, runs in the background and handles USB, restore images and jobs for both the CLI and the [apps](../../apps/README.md). For USB internet sharing, keep `iasis-gateway` alongside it on Linux. On macOS, use the [installed app and its sharing helper](../../apps/macos/README.md#permissions).
 
 ## Install
 
-The [macOS](../../apps/macos/README.md#install), [Linux](../../apps/linux/README.md#install) and [Windows](../../apps/windows/README.md#install) apps include the CLI and the service. To use the tools without an app, [build them](#build).
+The [macOS](../../apps/macos/README.md#install), [Linux](../../apps/linux/README.md#install) and [Windows](../../apps/windows/README.md#install) apps include the CLI and the agent. To use the tools without an app, [build them](#build).
 
 ## CLI
 

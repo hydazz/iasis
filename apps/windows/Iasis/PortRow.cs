@@ -20,59 +20,85 @@ public sealed partial class PortRow(Device device) : INotifyPropertyChanged
     public string Number => Device.Port.Number.ToString(System.Globalization.CultureInfo.CurrentCulture);
 
     /// A present device the agent hasn't identified shows a question mark.
-    public string KindGlyph => Device.IsSupply ? Glyphs.Bolt : Device.IsPresent ? Glyphs.Kind(Device.Port.Kind) : "";
+    public string KindGlyph => Device.IsPresent ? Glyphs.Port(Device) : "";
 
     public string Name => Device.Name ?? "";
 
     public string Label => Device.Port.Label ?? "";
 
     /// The name reads secondary until the agent identifies a device.
-    public Style? NameStyle => Device.Port.Device is null ? Theme.Style("Secondary") : null;
+    public Style? NameStyle => Device.Port.Device is null && !Device.IsSupply ? Theme.Style("Secondary") : null;
 
-    public string NoteText => Device.Note?.Text ?? "";
+    public string StatusText => (power ? Device.PowerIssue : null) ?? Device.RowStatus ?? "";
 
-    public Style NoteStyle => Theme.Style(Device.Note?.Alert == true ? "Critical" : "Secondary");
+    public Style StatusStyle => Theme.Style(Device.Port.Fault is not null || Device.Mark.Kind == MarkKind.Failed ? "Critical"
+        : Device.Indicator == PowerMark.Waiting || Device.Port.Status is PortStatus.Supplying { Voltage: not SupplyVoltage.AtSetpoint } ||
+        Device.Mark.Kind is MarkKind.Intervention or MarkKind.Unconfirmed ? "Caution" : "Secondary");
 
-    private UsbLink? Link => Device.Port.Enabled ? Device.Port.Link : null;
+    private UsbLink? Link => !power && Device.Port.Enabled ? Device.Port.Link : null;
 
     public Visibility Usb2Visibility => Visible(Link is UsbLink.Usb or UsbLink.Usb2);
 
     public Visibility Usb3Visibility => Visible(Link == UsbLink.Usb3);
 
-    public string LinkHelp => Link?.Title(Device.Port.LinkMbps) ?? "";
+    public string PowerGlyph => Device.Indicator switch
+    {
+        PowerMark.Waiting => "\uE823",
+        PowerMark.Fault => Glyphs.Warning,
+        PowerMark.None => "",
+        _ => Glyphs.Bolt,
+    };
 
-    public Visibility PowerVisibility => Visible(Device.Port.Enabled && Device.Port.Power is { Agreement: not PowerAgreement.TypeC, Milliamps: > 0 });
+    public Style PowerStyle => Theme.Style(Device.Indicator switch
+    {
+        PowerMark.Supply => "IconSupply",
+        PowerMark.Waiting => "IconCaution",
+        PowerMark.Fault => "IconCritical",
+        _ => "IconSecondary",
+    });
 
-    public Style PowerStyle => Theme.Style(Device.Port.Power?.Agreement == PowerAgreement.Supply ? "IconSupply" : "IconSecondary");
+    public Visibility Circle => Visible(Device.Indicator == PowerMark.Supply);
 
-    public Visibility PowerOffVisibility => Visible(!Device.Port.Enabled);
+    public Visibility Slash => Visible(Device.Indicator == PowerMark.Off);
 
-    public string PowerHelp => Device.Port.Power is { } power ? $"{Device.Feed} · {power.Reading()}" : Device.Feed;
+    public double PowerSize => Device.Indicator == PowerMark.Supply ? 11 : 16;
 
-    /// The Power view replaces the connection marks with the policy and allocation.
-    public Visibility AllocationVisibility { get; private set; } = Visibility.Collapsed;
+    public string ConnectionHelp => string.Join(", ", new[] { Link?.Title(Device.Port.LinkMbps), PowerHelp }
+        .Where(text => !string.IsNullOrEmpty(text)));
 
-    public Visibility MarksVisibility => Visible(AllocationVisibility == Visibility.Collapsed);
+    public string PowerHelp => Device.PowerHelp ?? "";
 
-    public string Policy => Device.Port.PowerPolicy is { Mode: not PolicyMode.Automatic } policy ? policy.Title() : "";
+    public string Reading => power ? Device.PowerRating : "";
+
+    public string Policy => power && Device.Port.PowerPolicy.Mode is PolicyMode.Limit or PolicyMode.Priority
+        ? Device.Port.PowerPolicy.Title() : "";
 
     public Mark Mark => Device.Mark;
 
     public string Activity => Device.Activity ?? "";
 
-    public void Update(Device device, bool power)
+    private bool power;
+
+    public void Update(Device device, bool showsPower)
     {
         Device = device;
-        AllocationVisibility = Visible(power);
+        power = showsPower;
         PropertyChanged?.Invoke(this, All);
     }
 
     /// Names the list item for screen readers.
-    public override string ToString()
+    public override string ToString() => Description;
+
+    public string Description
     {
-        var label = Device.Port.Label is { } text ? $", {text}" : "";
-        var port = $"Port {Number}{label}, {Device.Name ?? (Device.Port.Enabled ? "not connected" : "off")}";
-        return Device.Summary is { } status ? $"{port}, {status}" : port;
+        get
+        {
+            var label = Device.Port.Label is { } text ? $", {text}" : "";
+            var port = $"Port {Number}{label}, {Device.Name ?? "not connected"}";
+            var status = Device.RowStatus ?? Device.Activity;
+            return string.Join(", ", new[] { port, status, PowerHelp, Policy }
+                .Where(text => !string.IsNullOrEmpty(text)));
+        }
     }
 
     private static Visibility Visible(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
@@ -99,7 +125,8 @@ public sealed partial class HubGroup(string serial) : ObservableCollection<PortR
 
     public string PoolDetail { get; private set; } = "";
 
-    public Visibility PoolVisibility => PoolText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility IndicatorsVisibility => Visible(PoolText.Length > 0 || upstream is not null);
+    public Visibility PoolVisibility => Visible(PoolText.Length > 0);
 
     public string Notice { get; private set; } = "";
 
@@ -111,13 +138,25 @@ public sealed partial class HubGroup(string serial) : ObservableCollection<PortR
 
     public string UpdateHelp { get; private set; } = "";
 
-    public Action<string>? UpdateFirmware { get; set; }
-
     public Action<string>? OpenDetails { get; set; }
 
-    public void InstallUpdate() => UpdateFirmware?.Invoke(Serial);
-
     public void ShowDetails() => OpenDetails?.Invoke(Serial);
+
+    public string DetailsName => $"{Title} Hub Details";
+
+    public Style ButtonStyle => Theme.Style(selected ? "AccentButtonStyle" : "HubHeaderButton");
+
+    private bool selected;
+
+    public void Select(bool selected)
+    {
+        if (this.selected == selected)
+        {
+            return;
+        }
+        this.selected = selected;
+        OnPropertyChanged(new PropertyChangedEventArgs(nameof(ButtonStyle)));
+    }
 
     public override string ToString() => Title;
 
@@ -159,4 +198,6 @@ public sealed partial class HubGroup(string serial) : ObservableCollection<PortR
             RemoveAt(Count - 1);
         }
     }
+
+    private static Visibility Visible(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
 }

@@ -14,6 +14,7 @@ public partial class App : Application
     private MainWindow? main;
     private Tray? tray;
     private SettingsWindow? settings;
+    private ImagesWindow? images;
     private ActivityWindow? activity;
     private LightsWindow? lights;
 
@@ -61,7 +62,9 @@ public partial class App : Application
 
     public void ShowMain() => main?.ShowWindow();
 
-    public void ShowSettings() => Show(ref settings, () => new SettingsWindow(this, model));
+    public void ShowSettings() => Show(ref settings, () => new SettingsWindow(model));
+
+    public void ShowImages() => Show(ref images, () => new ImagesWindow(model));
 
     public void ShowActivity() => Show(ref activity, () => new ActivityWindow(this, model));
 
@@ -120,6 +123,10 @@ public partial class App : Application
         if (settings == window)
         {
             settings = null;
+        }
+        if (images == window)
+        {
+            images = null;
         }
         if (activity == window)
         {

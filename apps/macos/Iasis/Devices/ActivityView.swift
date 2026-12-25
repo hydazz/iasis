@@ -6,36 +6,45 @@ struct ActivityView: View {
     let model: AgentModel
     @State private var selection: UInt64?
     @AppStorage("activity.showsDetails") private var showsDetails = true
-    @AppStorage("activity.detailsWidth") private var detailsWidth = 310.0
-    private static let inspectorWidths: ClosedRange<CGFloat> = 280 ... 460
 
     var body: some View {
-        @Bindable var model = model
         let state = model.state
-        let jobs = (state?.jobs ?? []).reversed().filter { model.showsAllJobs || $0.kind == .restore }
+        let jobs = (state?.jobs ?? []).reversed()
+        let titles = Dictionary(uniqueKeysWithValues: (state?.hubs ?? []).map { ($0.serial, $0.title) })
         let selected = jobs.first { $0.id == selection }
 
         ScrollViewReader { proxy in
             Table(jobs, selection: $selection) {
                 TableColumn("Started") { job in
-                    Text(job.startedAt.formatted(date: .numeric, time: .standard))
+                    Text("\(job.startedAt, format: .dateTime.day().month(.abbreviated))  \(job.startedAt, format: .dateTime.hour().minute())")
                         .monospacedDigit()
-                        .lineLimit(1)
+                        .help(job.startedAt.formatted(date: .numeric, time: .standard))
                 }
-                .width(min: 163, ideal: 168, max: 195)
+                .width(min: 118, ideal: 122, max: 126)
                 TableColumn("Device") { job in
-                    Label(job.device ?? "Apple Device", systemImage: job.deviceKind.map(DeviceSymbol.kind) ?? DeviceSymbol.unknown)
+                    let name = job.device ?? "Apple Device"
+                    Text(name).allowsTightening(true).help(name)
                 }
-                .width(min: 168, ideal: 225)
-                TableColumn("Serial Number") { job in Text(job.serial ?? "—") }
-                    .width(min: 108, ideal: 120, max: 150)
-                TableColumn("Port") { job in Text(String(job.port)) }
-                    .width(36)
+                .width(min: 92, ideal: 218)
+                TableColumn("Serial") { job in
+                    Text(job.serial ?? "").foregroundStyle(.secondary)
+                }
+                .width(min: 105, ideal: 108, max: 114)
+                TableColumn("Hub") { job in
+                    let hub = titles[job.hub] ?? job.hub
+                    Text(hub).truncationMode(.middle).help(hub)
+                }
+                .width(min: 84, ideal: 108, max: 117)
+                TableColumn("Port") { job in
+                    Text(String(job.port))
+                }
+                .width(32)
                 TableColumn("Operations") { job in
                     JobOperations(job: job)
                 }
-                .width(min: 221, ideal: 245)
+                .width(min: 202, ideal: 220, max: 250)
             }
+            .lineLimit(1)
             .contextMenu(forSelectionType: UInt64.self) { ids in
                 let job = jobs.first { ids.contains($0.id) }
                 if let job, job.canCancel {
@@ -55,10 +64,8 @@ struct ActivityView: View {
             .overlay {
                 if state == nil {
                     AgentUnavailable(model: model)
-                } else if state?.jobs.isEmpty == true {
-                    ContentUnavailableView("No Recent Activity", systemImage: "clock")
                 } else if jobs.isEmpty {
-                    ContentUnavailableView("No Recent Restores", systemImage: "clock")
+                    ContentUnavailableView("No Recent Activity", systemImage: "clock")
                 }
             }
             .onChange(of: model.jobToReveal, initial: true) { _, id in
@@ -67,22 +74,10 @@ struct ActivityView: View {
                 guard jobs.contains(where: { $0.id == id }) else { return }
                 selection = id
                 showsDetails = true
-                // Table estimates offscreen row heights until it lays out both operations.
                 proxy.scrollTo(id, anchor: .top)
-                DispatchQueue.main.async { proxy.scrollTo(id, anchor: .top) }
             }
         }
-        .frame(minWidth: 820, minHeight: 320)
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                Picker("Show", selection: $model.showsAllJobs) {
-                    Text("Restores").tag(false)
-                    Text("All Jobs").tag(true)
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .fixedSize()
-            }
             ToolbarItem {
                 Button("Details", systemImage: "sidebar.trailing") { showsDetails.toggle() }
                     .help("Show or hide details")
@@ -91,8 +86,7 @@ struct ActivityView: View {
         .inspector(isPresented: $showsDetails) {
             VStack(spacing: 0) {
                 if let selected {
-                    let hub = state?.hubs.first { $0.serial == selected.hub }
-                    JobInspector(job: selected, hub: hub?.title ?? selected.hub, model: model)
+                    JobInspector(job: selected, hub: titles[selected.hub] ?? selected.hub, model: model)
                         .id(selected.id)
                 } else {
                     Text("No Selection")
@@ -100,13 +94,9 @@ struct ActivityView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
-                if Self.inspectorWidths.contains(width) {
-                    detailsWidth = width
-                }
-            }
-            .inspectorColumnWidth(min: Self.inspectorWidths.lowerBound, ideal: detailsWidth, max: Self.inspectorWidths.upperBound)
+            .inspectorColumnWidth(min: 280, ideal: 310, max: 360)
         }
+        .frame(minWidth: 1120, minHeight: 300)
         .focusedSceneValue(\.detailsVisibility, $showsDetails)
     }
 }
@@ -115,21 +105,23 @@ private struct JobOperations: View {
     let job: AgentState.RecordedJob
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        HStack(spacing: 12) {
             ForEach(job.operations, id: \.kind) { operation in
-                HStack(spacing: 6) {
+                HStack(spacing: 4) {
                     ProgressMark(mark: job.mark(for: operation), activity: nil)
                         .accessibilityHidden(true)
                     Text(operation.kind.title)
-                    Spacer(minLength: 4)
-                    Text(operation.status).foregroundStyle(.secondary)
                 }
-                .lineLimit(1)
-                .help(operation.detail ?? operation.headline)
+                .help([operation.headline, operation.detail].compactMap(\.self).joined(separator: "\n"))
                 .accessibilityElement(children: .combine)
+                .accessibilityValue(operation.status)
+            }
+            if let running = job.operations.first(where: { $0.state == .running }) {
+                let step = job.run.steps.first
+                let finish = step?.isActiveRestore == true ? step?.estimatedCompletionAt : nil
+                ProgressDetail(caption: running.status, finish: finish)
             }
         }
-        .padding(.vertical, 3)
     }
 }
 
@@ -142,8 +134,7 @@ private struct JobInspector: View {
     var body: some View {
         Form {
             Section {
-                LabeledContent("Hub", value: hub)
-                LabeledContent("Port", value: String(job.port))
+                PortField(hub: hub, number: job.port)
                 if job.canCancel {
                     Button("Cancel Job") { model.perform([.cancelJob(id: job.id)]) }
                 }

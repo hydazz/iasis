@@ -3,6 +3,7 @@ import SwiftUI
 struct DeviceRowView: View {
     let device: Device
     let showsPower: Bool
+    let selected: Bool
 
     var body: some View {
         HStack(spacing: 8) {
@@ -18,108 +19,121 @@ struct DeviceRowView: View {
                         .accessibilityHidden(true)
                 }
             }
-            if let name = device.name {
-                Text(name)
-                    .foregroundStyle(device.port.device == nil ? .secondary : .primary)
-                    .lineLimit(1)
-                    .help(name)
+            attachment
+            if showsPower, let policy = device.policyLabel {
+                Text(policy).foregroundStyle(.secondary)
             }
-            if let note = device.note {
-                Text(note.text)
-                    .foregroundStyle(note.alert ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
-                    .lineLimit(1)
-                    .layoutPriority(1)
-            }
-            Spacer(minLength: 8)
-            if let label = device.port.label {
-                Text(label)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .layoutPriority(1)
-            }
-            // The label stays put between the views because both take this width.
             HStack(spacing: 8) {
-                if showsPower {
-                    PowerColumns(port: device.port)
-                } else {
-                    ConnectionMarks(device: device)
-                }
+                label.frame(maxWidth: .infinity, alignment: .leading)
+                ConnectionMarks(device: device, showsPower: showsPower, selected: selected)
+                    .fixedSize()
             }
-            .frame(width: 164, alignment: .trailing)
+            .frame(width: 180)
             ProgressMark(mark: device.mark, activity: device.activity)
         }
         .accessibilityElement(children: .combine)
     }
-}
 
-/// Every row keeps the same columns, so a policy stays put as devices come and go.
-private struct PowerColumns: View {
-    let port: AgentState.Port
-
-    var body: some View {
-        Text(port.powerPolicy.mode == .automatic ? "" : port.powerPolicy.title)
-            .foregroundStyle(.secondary)
-            .frame(width: 100, alignment: .trailing)
-        Group {
-            if !port.enabled {
-                Text("Off").foregroundStyle(.secondary)
-            } else if port.feed == .host {
-                Text("Host").help("5 V shared")
-            } else if let power = port.power, power.agreement != .supply {
-                Text(watts(power.millivolts * power.milliamps / 1000))
-                    .help("\(port.feed.title) · \(power.reading)")
-            } else if port.feed == .external {
-                Text(port.feed.title)
-            } else {
-                Text("")
+    private var attachment: some View {
+        HStack(spacing: 7) {
+            if let name = device.name {
+                ViewThatFits(in: .horizontal) {
+                    Text(name).fixedSize()
+                    Text(Device.shortName(name))
+                }
+                .foregroundStyle(device.port.device == nil && device.port.power?.agreement != .supply ? .secondary : .primary)
+                .lineLimit(1)
+                .help(name)
+            }
+            if let status = showsPower ? device.powerStatus : device.rowStatus {
+                let failed = device.port.fault != nil || device.mark == .failed
+                Text(status)
+                    .font(.callout)
+                    .foregroundStyle(failed && !selected ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(1)
             }
         }
-        .monospacedDigit()
-        .frame(width: 56, alignment: .trailing)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var label: some View {
+        Text(device.port.label ?? "")
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .help(device.port.label ?? "")
     }
 }
 
 private struct ConnectionMarks: View {
     let device: Device
+    let showsPower: Bool
+    let selected: Bool
 
     var body: some View {
         HStack(spacing: 4) {
-            MarkPlace {
-                if device.port.enabled, let problem = device.sharing?.problem {
-                    Image(systemName: "exclamationmark.triangle")
-                        .foregroundStyle(.orange)
-                        .help(problem)
-                        .accessibilityLabel("USB internet sharing. \(problem)")
-                } else if device.port.enabled, device.sharesInternet {
-                    Image(systemName: DeviceSymbol.lan)
-                        .help("Sharing internet over USB")
-                        .accessibilityLabel("Sharing internet over USB")
+            if showsPower {
+                if let agreement = device.agreement {
+                    Text(agreement)
+                        .monospacedDigit()
+                        .foregroundStyle(.primary)
+                        .help(device.powerHelp)
+                }
+            } else {
+                MarkPlace {
+                    if device.port.enabled, let problem = device.sharing?.problem {
+                        Image(systemName: "exclamationmark.triangle")
+                            .foregroundStyle(.orange)
+                            .help(problem)
+                            .accessibilityLabel("USB internet sharing. \(problem)")
+                    } else if device.port.enabled, device.sharesInternet {
+                        Image(systemName: DeviceSymbol.lan)
+                            .help("Sharing internet over USB")
+                            .accessibilityLabel("Sharing internet over USB")
+                    }
+                }
+                MarkPlace {
+                    if device.port.enabled, let link = device.port.link {
+                        let title = link.title(mbps: device.port.linkMbps)
+                        Image(systemName: "cable.connector")
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(Color.secondary, link == .usb3 ? Color.accentColor : Color.secondary)
+                            .help(title)
+                            .accessibilityLabel(title)
+                    }
                 }
             }
             MarkPlace {
-                if device.port.enabled, let link = device.port.link {
-                    let title = link.title(mbps: device.port.linkMbps)
-                    Image(systemName: "cable.connector")
-                        .symbolRenderingMode(.palette)
-                        .foregroundStyle(Color.secondary, link == .usb3 ? Color.accentColor : Color.secondary)
-                        .help(title)
-                        .accessibilityLabel(title)
-                }
-            }
-            MarkPlace {
-                if !device.port.enabled {
-                    Image(systemName: "bolt.slash")
-                        .help("Port Off")
-                        .accessibilityLabel("Off")
-                } else if let power = device.port.power, power.agreement != .typeC, power.milliamps > 0 {
-                    Image(systemName: "bolt.fill")
-                        .foregroundStyle(power.agreement == .supply ? AnyShapeStyle(.cyan) : AnyShapeStyle(.secondary))
-                        .help(power.reading)
-                        .accessibilityLabel("Powered, \(power.reading)")
+                if let mark = device.powerMark {
+                    Image(systemName: mark.symbol)
+                        .foregroundStyle(selected ? Color.primary : mark.color)
+                        .help(device.powerHelp)
+                        .accessibilityLabel(device.powerHelp)
                 }
             }
         }
         .foregroundStyle(.secondary)
+    }
+}
+
+private extension PowerMark {
+    var symbol: String {
+        switch self {
+        case .on: "bolt.fill"
+        case .supply: "bolt.circle.fill"
+        case .off: "bolt.slash"
+        case .waiting: "clock"
+        case .fault: "exclamationmark.triangle.fill"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .supply: .cyan
+        case .fault: .red
+        case .waiting: .orange
+        case .on, .off: .secondary
+        }
     }
 }
 

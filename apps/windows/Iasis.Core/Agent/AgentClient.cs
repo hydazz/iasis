@@ -191,17 +191,17 @@ public sealed class AgentClient(string socket) : IAgent
             throw error.SocketErrorCode switch
             {
                 SocketError.AccessDenied => new AgentRefusedException(
-                    "Only Administrators and the person signed in at this computer can use the Iasis service."),
+                    "Only Administrators and the person signed in at this computer can use the service."),
                 SocketError.ConnectionRefused or SocketError.AddressNotAvailable or SocketError.InvalidArgument
-                    or SocketError.HostNotFound => new AgentUnavailableException("The Iasis service isn't running."),
-                _ when !File.Exists(Socket) => new AgentUnavailableException("The Iasis service isn't running."),
+                    or SocketError.HostNotFound => new AgentUnavailableException("The service isn't running."),
+                _ when !File.Exists(Socket) => new AgentUnavailableException("The service isn't running."),
                 _ => error,
             };
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
             connection.Dispose();
-            throw new AgentUnavailableException("The Iasis service didn't respond.");
+            throw new AgentUnavailableException("The service didn't respond.");
         }
         catch
         {
@@ -211,7 +211,7 @@ public sealed class AgentClient(string socket) : IAgent
     }
 }
 
-public sealed class AgentUnavailableException(string message = "The Iasis agent closed the connection.") : Exception(message);
+public sealed class AgentUnavailableException(string message = "The agent closed the connection.") : Exception(message);
 
 public sealed class AgentRefusedException(string message) : Exception(message);
 

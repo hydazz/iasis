@@ -1,5 +1,4 @@
-//! A port row: its number, the device kind and name, one note, then marks in fixed places for
-//! sharing, the USB link, PD power and the operation.
+//! Keep status beside the attachment and align port labels and indicators across hubs.
 
 use std::{
     cell::{Cell, RefCell},
@@ -9,7 +8,7 @@ use std::{
 
 use adw::prelude::*;
 use gtk::cairo;
-use iasis_api::{HubView, Hue, PowerAgreement, PowerPolicy, Sharing, UsbLink};
+use iasis_api::{HubView, Hue, PortStatus, PowerAgreement, PowerPolicy, Sharing, Supply, UsbLink};
 
 use crate::model::{self, Device, Mark};
 
@@ -21,6 +20,7 @@ pub enum Glyph {
     Ring(f64),
     Spinner,
     Failed,
+    Intervention,
     Unconfirmed,
     Complete,
     Pending,
@@ -36,7 +36,7 @@ impl From<Mark> for Glyph {
             Mark::Progress(Some(fraction)) => Self::Ring(fraction),
             Mark::Progress(None) => Self::Spinner,
             Mark::Complete => Self::Complete,
-            Mark::Intervention => Self::Icon(WARNING_ICON),
+            Mark::Intervention => Self::Intervention,
             Mark::Failed => Self::Failed,
             Mark::Unconfirmed => Self::Unconfirmed,
         }
@@ -55,6 +55,7 @@ pub struct MarkView {
 impl MarkView {
     pub fn new(size: i32) -> Self {
         let widget = gtk::Stack::builder()
+            .accessible_role(gtk::AccessibleRole::Img)
             .width_request(size)
             .height_request(size)
             .halign(gtk::Align::Center)
@@ -89,13 +90,17 @@ impl MarkView {
     pub fn show(&self, glyph: Glyph, tooltip: Option<&str>) {
         self.widget
             .set_tooltip_text(tooltip.filter(|text| !text.is_empty()));
+        self.widget
+            .update_property(&[gtk::accessible::Property::Label(
+                tooltip.unwrap_or_default(),
+            )]);
         if self.glyph.replace(glyph) == glyph && self.widget.visible_child().is_some() {
             return;
         }
         let class = match glyph {
             Glyph::Ring(_) => Some("accent"),
             Glyph::Failed | Glyph::NotStarted => Some("error"),
-            Glyph::Unconfirmed | Glyph::Icon(WARNING_ICON) => Some("warning"),
+            Glyph::Intervention | Glyph::Unconfirmed => Some("warning"),
             Glyph::Complete => Some("success"),
             Glyph::Pending | Glyph::Skipped | Glyph::Icon(_) => Some("dimmed"),
             Glyph::Empty | Glyph::Spinner => None,
@@ -157,7 +162,7 @@ fn draw(cairo: &cairo::Context, color: gtk::gdk::RGBA, width: i32, height: i32, 
             );
             let _ = cairo.stroke();
         }
-        Glyph::Failed | Glyph::Unconfirmed | Glyph::Complete => {
+        Glyph::Failed | Glyph::Intervention | Glyph::Unconfirmed | Glyph::Complete => {
             paint(1.0);
             circle(radius);
             let _ = cairo.fill();
@@ -177,6 +182,13 @@ fn draw(cairo: &cairo::Context, color: gtk::gdk::RGBA, width: i32, height: i32, 
                     cairo.line_to(x - 0.8 * unit, y + 2.4 * unit);
                     cairo.line_to(x + 3.2 * unit, y - 2.4 * unit);
                     let _ = cairo.stroke();
+                }
+                Glyph::Intervention => {
+                    cairo.move_to(x, y - 3.4 * unit);
+                    cairo.line_to(x, y + 0.8 * unit);
+                    let _ = cairo.stroke();
+                    cairo.arc(x, y + 3.4 * unit, 1.0 * unit, 0.0, TAU);
+                    let _ = cairo.fill();
                 }
                 _ => {
                     cairo.new_sub_path();
@@ -234,28 +246,22 @@ pub fn limit_to_hub_text(field: &impl IsA<gtk::Editable>) {
 }
 
 pub const SHARING_ICON: &str = "network-wired-symbolic";
-pub const LINK_ICON: &str = "tools.iasis-usb-symbolic";
+pub const LINK_ICON: &str = "tools.iasis-cable-symbolic";
 pub const POWER_ICON: &str = "tools.iasis-zap-symbolic";
 pub const POWER_OFF_ICON: &str = "tools.iasis-zap-off-symbolic";
 pub const PLUG_ICON: &str = "tools.iasis-plug-symbolic";
 pub const WARNING_ICON: &str = "dialog-warning-symbolic";
-pub const INFO_ICON: &str = "dialog-information-symbolic";
+pub const INFO_ICON: &str = "help-about-symbolic";
 
 pub struct PortRow {
     pub row: gtk::ListBoxRow,
     kind: gtk::Image,
     name: gtk::Label,
-    note: gtk::Label,
+    status: gtk::Label,
     label: gtk::Label,
     sharing: gtk::Image,
     link: gtk::Image,
     power: gtk::Image,
-    /// Takes the wider view's width, so the label stays put between them.
-    views: gtk::Stack,
-    marks: gtk::Box,
-    /// The Power view's columns, which keep their width so a policy stays put as devices
-    /// come and go.
-    allocation: gtk::Box,
     policy: gtk::Label,
     rating: gtk::Label,
     mark: MarkView,
@@ -274,7 +280,7 @@ impl PortRow {
         let number = gtk::Label::builder()
             .label(number.to_string())
             .css_classes(["dimmed", "numeric"])
-            .width_chars(2)
+            .width_chars(1)
             .build();
         let kind = gtk::Image::builder()
             .pixel_size(16)
@@ -285,12 +291,22 @@ impl PortRow {
             .xalign(0.0)
             .ellipsize(gtk::pango::EllipsizeMode::End)
             .build();
-        let note = gtk::Label::builder()
+        let status = gtk::Label::builder().xalign(0.0).wrap(true).build();
+        let attachment = gtk::Box::builder()
+            .spacing(7)
+            .halign(gtk::Align::Start)
+            .hexpand(true)
+            .build();
+        attachment.append(&name);
+        attachment.append(&status);
+        // The label gets the space left by the reading and connection marks.
+        let label = gtk::Label::builder()
             .xalign(0.0)
             .ellipsize(gtk::pango::EllipsizeMode::End)
+            .hexpand(true)
+            .max_width_chars(0)
+            .css_classes(["dimmed"])
             .build();
-        let spacer = gtk::Box::builder().hexpand(true).build();
-        let label = gtk::Label::builder().css_classes(["dimmed"]).build();
         let place = || {
             gtk::Image::builder()
                 .pixel_size(16)
@@ -302,11 +318,9 @@ impl PortRow {
         let mark = MarkView::new(18);
         line.append(&number);
         line.append(&kind);
-        line.append(&name);
-        line.append(&note);
-        line.append(&spacer);
-        line.append(&label);
-        let views = gtk::Stack::new();
+        let policy = gtk::Label::builder().css_classes(["dimmed"]).build();
+        line.append(&attachment);
+        line.append(&policy);
         let marks = gtk::Box::builder()
             .spacing(4)
             .halign(gtk::Align::End)
@@ -314,34 +328,30 @@ impl PortRow {
         marks.append(&sharing);
         marks.append(&link);
         marks.append(&power);
-        views.add_child(&marks);
-        let column = |width, classes: &[&str]| {
-            gtk::Label::builder()
-                .xalign(1.0)
-                .width_request(width)
-                .css_classes(classes.to_vec())
-                .build()
-        };
-        let (policy, rating) = (column(100, &["dimmed"]), column(56, &["numeric"]));
-        let allocation = gtk::Box::builder().spacing(8).build();
-        allocation.append(&policy);
-        allocation.append(&rating);
-        views.add_child(&allocation);
-        line.append(&views);
+        let rating = gtk::Label::builder()
+            .xalign(1.0)
+            .css_classes(["numeric"])
+            .build();
+        let details = gtk::Box::builder()
+            .spacing(8)
+            .width_request(180)
+            .hexpand(false)
+            .build();
+        details.append(&label);
+        details.append(&rating);
+        details.append(&marks);
+        line.append(&details);
         line.append(&mark.widget);
         let row = gtk::ListBoxRow::builder().child(&line).build();
         Self {
             row,
             kind,
             name,
-            note,
+            status,
             label,
             sharing,
             link,
             power,
-            views,
-            marks,
-            allocation,
             policy,
             rating,
             mark,
@@ -350,47 +360,78 @@ impl PortRow {
     }
 
     pub fn show_power(&self, power: bool) {
-        self.views
-            .set_visible_child(if power { &self.allocation } else { &self.marks });
+        if let Some(device) = self.shown.borrow().as_ref() {
+            self.show_status(device, power);
+        }
     }
 
-    pub fn update(&self, device: &Device) {
+    fn show_status(&self, device: &Device, power: bool) {
+        self.sharing.set_visible(!power);
+        self.link.set_visible(!power);
+        let policy = match device.port.power_policy {
+            PowerPolicy::Limit(watts) if power => format!("Limit {watts} W"),
+            PowerPolicy::Priority(watts) if power => format!("Priority {watts} W"),
+            _ => String::new(),
+        };
+        self.policy.set_visible(!policy.is_empty());
+        self.policy.set_label(&policy);
+        let rating = if power {
+            device.power_rating()
+        } else {
+            String::new()
+        };
+        self.rating.set_label(&rating);
+        self.rating.set_tooltip_text(device.power_help().as_deref());
+        let status = if power {
+            device.power_issue().or_else(|| device.row_status())
+        } else {
+            device.row_status()
+        };
+        self.status.set_visible(status.is_some());
+        self.status.set_label(status.as_deref().unwrap_or_default());
+        let mark = device.mark();
+        let error = (power && device.port.fault.is_some()) || mark == Mark::Failed;
+        let warning = !error
+            && (matches!(mark, Mark::Intervention | Mark::Unconfirmed)
+                || device.output().is_some()
+                || device.port.status == PortStatus::WaitingForPower);
+        set_class(&self.status, "error", error);
+        set_class(&self.status, "warning", warning);
+        set_class(&self.status, "dimmed", !error && !warning);
+    }
+
+    pub fn update(&self, device: &Device, power: bool) {
         if self.shown.borrow().as_ref() == Some(device) {
             return;
         }
         let port = &device.port;
         self.kind.set_icon_name(device.kind());
         let name = device.name();
-        self.name.set_label(name.unwrap_or_default());
-        self.name.set_tooltip_text(name);
+        self.name.set_label(name.as_deref().unwrap_or_default());
+        self.name.set_visible(name.is_some());
+        self.name.set_tooltip_text(name.as_deref());
+        let supply = port.power_policy.setpoint().is_some();
         let label = port.label.as_deref();
         self.label.set_label(label.unwrap_or_default());
+        self.label.set_tooltip_text(label);
         if !port.enabled || port.status == iasis_api::PortStatus::Empty {
             let state = if port.enabled { "not connected" } else { "off" };
             let mut spoken = format!("Port {}", port.number.number());
-            for part in label.into_iter().chain([state]) {
+            for part in name.as_deref().into_iter().chain(label).chain([state]) {
                 spoken.push_str(&format!(", {part}"));
-            }
-            if let Some(fault) = &port.fault {
-                spoken.push_str(&format!(", {fault}"));
             }
             self.row
                 .update_property(&[gtk::accessible::Property::Label(&spoken)]);
         } else {
             self.row.reset_property(gtk::AccessibleProperty::Label);
         }
-        set_class(&self.name, "dimmed", port.device.is_none());
-        match device.note() {
-            Some(note) => {
-                self.note.set_label(&note.text);
-                set_class(&self.note, "error", note.alert);
-                set_class(&self.note, "dimmed", !note.alert);
-            }
-            None => {
-                self.note.set_label("");
-            }
-        }
-
+        set_class(
+            &self.name,
+            "dimmed",
+            !port.enabled || (!supply && port.device.is_none()),
+        );
+        self.show_status(device, power);
+        let mark = device.mark();
         match device.sharing.as_ref().filter(|_| port.enabled) {
             Some(sharing) if sharing.problem.is_some() => {
                 self.sharing.set_icon_name(Some(WARNING_ICON));
@@ -408,19 +449,7 @@ impl PortRow {
                 self.sharing.set_tooltip_text(None);
             }
         }
-        self.policy.set_label(&match port.power_policy {
-            PowerPolicy::Automatic => String::new(),
-            PowerPolicy::Limit(watts) => format!("Limit {watts} W"),
-            PowerPolicy::Priority(watts) => format!("Priority {watts} W"),
-            PowerPolicy::Supply(setpoint) => format!(
-                "{} V {} A",
-                model::scaled(setpoint.millivolts.into(), 1000),
-                model::scaled(setpoint.milliamps.into(), 1000)
-            ),
-        });
-        self.rating.set_label(&device.power_rating());
-        self.rating.set_tooltip_text(Some(&device.power()));
-        set_class(&self.rating, "dimmed", !port.enabled);
+        let reason = device.power_help();
         let link = port.link.filter(|_| port.enabled);
         self.link.set_icon_name(link.map(|_| LINK_ICON));
         self.link.set_tooltip_text(
@@ -432,21 +461,23 @@ impl PortRow {
         } else {
             &["dimmed"]
         });
-        if !port.enabled {
-            self.power.set_icon_name(Some(POWER_OFF_ICON));
-            self.power.set_tooltip_text(Some("Port Off"));
-        } else {
-            let power = port
-                .power
-                .filter(|power| power.agreement != PowerAgreement::TypeC && power.milliamps > 0);
-            self.power.set_icon_name(power.map(|_| POWER_ICON));
-            let supply = power.is_some_and(|power| power.agreement == PowerAgreement::Supply);
-            set_class(&self.power, "supply", supply);
-            set_class(&self.power, "dimmed", !supply);
-            self.power
-                .set_tooltip_text(power.map(|power| model::power_reading(&power)).as_deref());
-        }
-        let mark = device.mark();
+        let (icon, class) = match port.power.map(|power| power.agreement) {
+            _ if port.fault.is_some() => (Some(WARNING_ICON), "error"),
+            _ if !port.enabled => (Some(POWER_OFF_ICON), "dimmed"),
+            _ if port.status == PortStatus::WaitingForPower => {
+                (Some("document-open-recent-symbolic"), "warning")
+            }
+            _ if port.feed == Supply::Off => (None, "dimmed"),
+            Some(PowerAgreement::Supply) => (Some("tools.iasis-supply-symbolic"), "supply"),
+            _ => (Some(POWER_ICON), "dimmed"),
+        };
+        self.power.set_icon_name(icon);
+        self.power.set_css_classes(&[class]);
+        self.power.set_tooltip_text(reason.as_deref());
+        self.row
+            .update_property(&[gtk::accessible::Property::Description(
+                reason.as_deref().unwrap_or_default(),
+            )]);
         let summary = device.summary().filter(|_| mark != Mark::None);
         self.mark.show(mark.into(), summary.as_deref());
         *self.shown.borrow_mut() = Some(device.clone());
@@ -454,54 +485,44 @@ impl PortRow {
 }
 
 pub struct HubHeader {
-    pub widget: gtk::Box,
-    pub install: gtk::Button,
-    notice: gtk::Label,
-    pub details: gtk::Button,
+    pub widget: gtk::Button,
+    update: gtk::Label,
+    indicators: gtk::Box,
     pool: gtk::Box,
     reserved: gtk::Label,
 }
 
 impl HubHeader {
     pub fn new(hub: &HubView, sharing: Option<&Sharing>) -> Self {
-        let header = gtk::Box::builder()
-            .spacing(12)
-            .margin_top(12)
-            .margin_bottom(4)
-            .margin_start(12)
-            .margin_end(12)
-            .css_classes(["hub-header"])
+        let header = adw::WrapBox::builder()
+            .child_spacing(12)
+            .line_spacing(4)
+            .wrap_policy(adw::WrapPolicy::Natural)
             .build();
         let title = gtk::Label::builder()
             .label(&hub.title)
             .xalign(0.0)
-            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .wrap(true)
+            .wrap_mode(gtk::pango::WrapMode::WordChar)
             .css_classes(["heading"])
             .build();
-        let details = gtk::Button::builder()
-            .icon_name("help-about-symbolic")
-            .css_classes(["flat", "dimmed"])
-            .valign(gtk::Align::Center)
-            .tooltip_text("Hub Details")
-            .build();
-        let heading = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        let details = gtk::Image::from_icon_name("help-about-symbolic");
+        details.add_css_class("dimmed");
+        let heading = gtk::Box::builder().spacing(8).build();
         heading.append(&title);
         heading.append(&details);
-        header.append(&heading);
-        let install = gtk::Button::builder()
+        let update = gtk::Label::builder()
             .label("Update Available")
-            .css_classes(["flat", "accent"])
-            .valign(gtk::Align::Center)
-            .visible(false)
+            .css_classes(["accent", "heading"])
             .build();
-        if let Some(update) = &hub.update {
-            install.set_tooltip_text(Some(&format!(
-                "Installed: IasisOS {}\nAvailable: IasisOS {}",
-                hub.firmware, update.version
-            )));
-        }
-        header.append(&install);
-        header.append(&gtk::Box::builder().hexpand(true).build());
+        heading.append(&update);
+        header.append(&heading);
+        let indicators = gtk::Box::builder()
+            .spacing(10)
+            .hexpand(true)
+            .halign(gtk::Align::End)
+            .build();
+        header.append(&indicators);
         let caption = |icon: &str, tooltip: &str| {
             let item = gtk::Box::builder()
                 .spacing(4)
@@ -509,19 +530,18 @@ impl HubHeader {
                 .tooltip_text(tooltip)
                 .build();
             item.append(&gtk::Image::from_icon_name(icon));
-
             item
         };
         if let Some(sharing) = sharing {
             match &sharing.problem {
                 Some(problem) => {
                     let item = caption(WARNING_ICON, problem);
-                    header.append(&item);
+                    indicators.append(&item);
                     item.remove_css_class("dimmed");
                     item.add_css_class("warning");
                 }
                 None => {
-                    header.append(&caption(SHARING_ICON, "Sharing internet over USB"));
+                    indicators.append(&caption(SHARING_ICON, "Sharing internet over USB"));
                 }
             }
         }
@@ -535,7 +555,7 @@ impl HubHeader {
                 LINK_ICON,
                 &format!("Connected at {}", model::link_title(link, Some(speed))),
             );
-            header.append(&item);
+            indicators.append(&item);
             if link == UsbLink::Usb3 {
                 item.remove_css_class("dimmed");
                 item.add_css_class("accent");
@@ -544,41 +564,40 @@ impl HubHeader {
         let pool = caption(PLUG_ICON, "");
         let reserved = gtk::Label::new(None);
         pool.append(&reserved);
-        header.append(&pool);
-        let widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        widget.append(&header);
-        let notice = gtk::Label::builder()
-            .label(crate::hub::UPDATE_NOTICE)
-            .xalign(0.0)
-            .wrap(true)
-            .margin_start(12)
-            .margin_end(12)
+        indicators.append(&pool);
+        let widget = gtk::Button::builder()
+            .child(&header)
+            .css_classes(["flat"])
+            .tooltip_text("Hub Details")
+            .margin_top(10)
             .margin_bottom(4)
-            .css_classes(["caption"])
             .build();
-        widget.append(&notice);
         Self {
             widget,
-            install,
-            notice,
-            details,
+            update,
+            indicators,
             pool,
             reserved,
         }
     }
 
     pub fn update(&self, hub: &HubView, updating: bool) {
-        self.install.set_visible(hub.update.is_some() && !updating);
-        self.notice.set_visible(hub.update.is_some() && !updating);
+        self.update.set_visible(hub.update.is_some() && !updating);
         self.pool.set_visible(hub.pool.is_some());
-        let Some(pool) = hub.pool else { return };
+        self.indicators.set_visible(
+            self.pool.get_visible()
+                || self.indicators.first_child().as_ref() != Some(self.pool.upcast_ref()),
+        );
+        let Some(pool) = hub.pool else {
+            return;
+        };
         self.reserved.set_label(&format!(
             "{} / {} W",
             model::whole_watts(pool.reserved_mw),
             model::whole_watts(pool.budget_mw)
         ));
         self.pool.set_tooltip_text(Some(&format!(
-            "{} reserved of {}",
+            "{} of {} reserved",
             model::watts(pool.reserved_mw),
             model::watts(pool.budget_mw)
         )));
@@ -634,7 +653,13 @@ pub fn popup(
         let popover = popover.clone();
         gtk::glib::idle_add_local_once(move || popover.unparent());
     });
-    popover.popup();
+    // GTK adds section separators on idle. Let them contribute to the menu's height.
+    let weak = popover.downgrade();
+    gtk::glib::idle_add_local_once(move || {
+        if let Some(menu) = weak.upgrade().filter(|menu| menu.parent().is_some()) {
+            menu.popup();
+        }
+    });
     popover
 }
 

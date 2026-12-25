@@ -1,57 +1,69 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct ImageSettings: View {
+struct RestoreImagesView: View {
+    static let windowID = "restore-images"
+
     let model: AgentModel
     @State private var choosingRelease = false
     @State private var choosingFile = false
     @State private var inspecting: AgentState.Image?
 
     var body: some View {
-        Form {
-            if let error = model.state?.images.error {
-                Section {
-                    Text(error)
+        let available = model.state != nil && model.state?.images.error == nil
+        let canImport = available && model.importing == nil
+        Group {
+            if let store = model.state?.images {
+                if let error = store.error {
+                    ContentUnavailableView("Images Unavailable", systemImage: "exclamationmark.triangle", description: Text(error))
                         .textSelection(.enabled)
-                }
-            } else if let store = model.state?.images {
-                Section {
-                    ForEach(store.images) { image in
-                        ImageRow(model: model, image: image) { inspecting = image }
-                            .contextMenu { menu(for: image) }
-                    }
-                    if let importing = model.importing {
-                        ImportRow(importing: importing)
-                    }
-                    if store.images.isEmpty, model.importing == nil {
-                        Text("No Images")
-                            .foregroundStyle(.secondary)
-                    }
-                } footer: {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Text(summary(of: store.images))
-                                .monospacedDigit()
-                            Spacer()
-                            Menu("Add Image") {
-                                Button("Download…") { choosingRelease = true }
-                                Button("From File…") { choosingFile = true }
-                                    .disabled(model.importing != nil)
+                } else if store.images.isEmpty, model.importing == nil {
+                    ContentUnavailableView("No Restore Images", systemImage: "internaldrive", description: Text("Drop IPSW files here or use + to download or import an image."))
+                } else {
+                    let transfers = store.images.filter { !$0.ready }
+                    let stored = store.images.filter(\.ready)
+                    let hasTransfers = !transfers.isEmpty || model.importing != nil
+                    List {
+                        if hasTransfers {
+                            Section {
+                                if let importing = model.importing {
+                                    ImportRow(importing: importing)
+                                }
+                                rows(transfers)
+                            } header: {
+                                Text("Transfers").listRowSeparator(.hidden, edges: .bottom)
                             }
-                            .fixedSize()
                         }
-                        Text("Missing IPSWs download automatically during restore.")
+                        if !stored.isEmpty {
+                            if hasTransfers {
+                                Section { rows(stored) } header: {
+                                    Text("Stored").listRowSeparator(.hidden, edges: .bottom)
+                                }
+                            } else {
+                                rows(stored)
+                            }
+                        }
                     }
+                    .navigationSubtitle(summary(of: stored))
                 }
             } else {
-                Section {
-                    Text("Agent Not Running")
-                        .foregroundStyle(.secondary)
-                }
+                AgentUnavailable(model: model)
             }
         }
-        .formStyle(.grouped)
-        .frame(height: 440)
+        .frame(minWidth: 480, minHeight: 300)
+        .dropDestination(for: URL.self, isEnabled: canImport) { files, _ in
+            model.importImages(files)
+        }
+        .toolbar {
+            Menu("Add Restore Images", systemImage: "plus") {
+                Button("Download…", systemImage: "arrow.down.circle") { choosingRelease = true }
+                Button("Import…", systemImage: "square.and.arrow.down") { choosingFile = true }
+                    .disabled(!canImport)
+            }
+            .menuIndicator(.hidden)
+            .help("Download or import restore images")
+            .disabled(!available)
+        }
         .sheet(isPresented: $choosingRelease) {
             ReleasePicker(model: model)
         }
@@ -60,12 +72,21 @@ struct ImageSettings: View {
         }
         .fileImporter(
             isPresented: $choosingFile,
-            allowedContentTypes: [UTType(filenameExtension: "ipsw") ?? .data]
+            allowedContentTypes: [UTType(filenameExtension: "ipsw") ?? .data],
+            allowsMultipleSelection: true
         ) { chosen in
             switch chosen {
-            case let .success(file): model.importImage(file)
-            case let .failure(error): NSApp.presentError(error)
+            case let .success(files): model.importImages(files)
+            case let .failure(error): model.report(error)
             }
+        }
+    }
+
+    private func rows(_ images: [AgentState.Image]) -> some View {
+        ForEach(images) { image in
+            ImageRow(model: model, image: image) { inspecting = image }
+                .contextMenu { menu(for: image) }
+                .padding(.vertical, 4)
         }
     }
 
@@ -86,9 +107,8 @@ struct ImageSettings: View {
         model.perform([image.ready ? .remove(image: image.id) : .cancelDownload(image: image.id)])
     }
 
-    private func summary(of images: [AgentState.Image]) -> String {
-        let held = images.filter(\.ready)
-        guard !held.isEmpty else { return "0 images" }
+    private func summary(of held: [AgentState.Image]) -> String {
+        guard !held.isEmpty else { return "" }
         let size = held.reduce(0) { $0 + $1.bytes }.formatted(.byteCount(style: .file))
         return "\(held.count) image\(held.count == 1 ? "" : "s") · \(size)"
     }
@@ -104,25 +124,23 @@ extension AgentState.Image {
     }
 }
 
-struct ImageRow: View {
+private struct ImageRow: View {
     let model: AgentModel
     let image: AgentState.Image
-    var inspect: (() -> Void)?
+    let inspect: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
-            if inspect != nil {
-                Image(systemName: DeviceSymbol.system(image.os))
-                    .font(.title2)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 30)
-                    .accessibilityHidden(true)
-            }
+            Image(systemName: DeviceSymbol.system(image.os))
+                .font(.title2)
+                .foregroundStyle(.secondary)
+                .frame(width: 30)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(image.title) \(Text("(\(image.build))").foregroundStyle(.secondary))")
                 Group {
                     let fetch = model.state?.images.fetch
-                    if inspect == nil, let fetch, fetch.id == image.id, let date = fetch.estimatedCompletionAt {
+                    if let fetch, fetch.id == image.id, let date = fetch.estimatedCompletionAt {
                         TimelineView(.periodic(from: .now, by: 1)) { context in
                             Text([image.subtitle(fetch: fetch), TimeEstimate(finish: date).about(at: context.date)].compactMap(\.self).joined(separator: " — "))
                         }
@@ -142,7 +160,7 @@ struct ImageRow: View {
                 }
             }
             Spacer(minLength: 4)
-            if image.ready, let inspect {
+            if image.ready {
                 Button("Get Info", systemImage: "info.circle", action: inspect)
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)

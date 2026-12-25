@@ -1,4 +1,4 @@
-//! Download controls shared by the model picker, image library and toolbar.
+//! Download controls shared by the model picker and image library.
 
 use std::{
     cell::RefCell,
@@ -6,12 +6,10 @@ use std::{
 };
 
 use adw::prelude::*;
-use chrono::{DateTime, Utc};
-use iasis_api::{Fetch, Image, Images, Request};
+use iasis_api::{Fetch, Image, Request};
 
 use crate::{
     app::App,
-    model::{self, Download},
     row::{Glyph, MarkView},
     window::DOWNLOAD_ICON,
 };
@@ -29,7 +27,7 @@ impl DownloadControl {
         let content = gtk::Stack::new();
         content.add_named(&mark.widget, Some("state"));
         content.add_named(
-            &gtk::Image::from_icon_name("process-stop-symbolic"),
+            &gtk::Image::from_icon_name("tools.iasis-circle-x-symbolic"),
             Some("cancel"),
         );
         let button = gtk::Button::builder()
@@ -120,101 +118,5 @@ fn show_action(button: &gtk::Button, action: &Option<Request>) {
         && button.state_flags().intersects(hover);
     if let Some(content) = button.child().and_downcast::<gtk::Stack>() {
         content.set_visible_child_name(if cancel { "cancel" } else { "state" });
-    }
-}
-
-struct DownloadRow {
-    id: String,
-    summary: Option<String>,
-    row: adw::ActionRow,
-    control: DownloadControl,
-}
-
-pub struct DownloadList {
-    pub widget: gtk::ScrolledWindow,
-    list: gtk::ListBox,
-    rows: RefCell<Vec<DownloadRow>>,
-}
-
-impl DownloadList {
-    pub fn new() -> Self {
-        let list = gtk::ListBox::builder()
-            .selection_mode(gtk::SelectionMode::None)
-            .css_classes(["boxed-list"])
-            .build();
-        let widget = gtk::ScrolledWindow::builder()
-            .child(&list)
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .min_content_width(340)
-            .max_content_height(380)
-            .propagate_natural_height(true)
-            .build();
-        Self {
-            widget,
-            list,
-            rows: RefCell::default(),
-        }
-    }
-
-    pub fn show(&self, owner: &Weak<App>, store: Option<&Images>) {
-        let mut rows = self.rows.borrow_mut();
-        let pending = store
-            .into_iter()
-            .flat_map(|s| &s.images)
-            .filter(|image| !image.ready);
-        if !rows
-            .iter()
-            .map(|r| &r.id)
-            .eq(pending.clone().map(|i| &i.id))
-        {
-            self.list.remove_all();
-            *rows = pending
-                .clone()
-                .map(|image| {
-                    let row = adw::ActionRow::builder()
-                        .use_markup(false)
-                        .title(format!(
-                            "{} ({})",
-                            model::image_title(&image.os, &image.version),
-                            image.build
-                        ))
-                        .build();
-                    let control = DownloadControl::new(owner.clone());
-                    row.add_suffix(&control.widget);
-                    self.list.append(&row);
-                    DownloadRow {
-                        id: image.id.clone(),
-                        summary: image.summary.clone(),
-                        row,
-                        control,
-                    }
-                })
-                .collect();
-        }
-        for (item, image) in rows.iter().zip(pending) {
-            let fetch = store.and_then(|s| s.fetch.as_ref());
-            item.control.show(Some(image), fetch, None);
-            item.row.set_subtitle(
-                &image
-                    .error
-                    .clone()
-                    .unwrap_or_else(|| model::image_subtitle(image, fetch)),
-            );
-        }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.rows.borrow().is_empty()
-    }
-
-    pub fn tick(&self, download: &Download, now: DateTime<Utc>) {
-        if let Some(item) = self.rows.borrow().iter().find(|r| r.id == download.id) {
-            let detail = download.detail(now);
-            if let Some(name) = &item.summary {
-                item.row.set_subtitle(&format!("{name} · {detail}"));
-            } else {
-                item.row.set_subtitle(&detail);
-            }
-        }
     }
 }

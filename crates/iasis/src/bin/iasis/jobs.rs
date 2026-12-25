@@ -113,7 +113,7 @@ fn watch_jobs<'a>(
             }
             if Instant::now() >= deadline {
                 bail!(
-                    "Lost contact with the Iasis agent. When it's available, run `iasis jobs show {}`.",
+                    "Lost contact with the agent. When it's available, run `iasis jobs show {}`.",
                     numbers(ids)
                 );
             }

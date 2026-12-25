@@ -1,6 +1,5 @@
 //! The main window: every hub's ports in one list, the inspector for the selection and the
-//! actions that apply to it. The subtitle follows restores and a Downloads button appears while
-//! an image downloads.
+//! actions that apply to it.
 
 use std::{
     cell::{Cell, RefCell},
@@ -9,20 +8,19 @@ use std::{
 };
 
 use adw::prelude::*;
-use chrono::{DateTime, Utc};
 use gtk::{gdk, gio, glib};
-use iasis_api::{HubView, Operation, Port, PowerPolicy, Request, Sharing, State};
+use iasis_api::{HubView, Operation, Port, PowerPolicy, Request, SetupChoices, Sharing, State};
 
 use crate::{
     app::App,
-    downloads::DownloadList,
+    hub::HubDetails,
     inspector::Inspector,
     model::{self, Device, DeviceActions, DeviceId, Download, HubDevices},
-    row::{self, LINK_ICON, PortRow, WARNING_ICON},
+    row::{self, PortRow, WARNING_ICON},
 };
 
-pub const OFFLINE_ICON: &str = "network-offline-symbolic";
-pub const DOWNLOAD_ICON: &str = "folder-download-symbolic";
+pub const OFFLINE_ICON: &str = crate::row::POWER_OFF_ICON;
+pub const DOWNLOAD_ICON: &str = "tools.iasis-circle-arrow-down-symbolic";
 
 /// What decides the list's rows. Anything else updates rows in place.
 #[derive(Clone, PartialEq)]
@@ -36,6 +34,7 @@ struct Section {
 /// Only changes to the fixed captions require a new header.
 struct Header {
     hub: HubView,
+    updating: bool,
     sharing: Option<Sharing>,
     view: row::HubHeader,
 }
@@ -62,7 +61,7 @@ pub struct Window {
     list: gtk::ListBox,
     entries: RefCell<Vec<Entry>>,
     sections: RefCell<Vec<Section>>,
-    /// Each hub's header, without its ports.
+    /// Each hub's selectable header, in list order.
     headers: Rc<RefCell<Vec<Header>>>,
     /// The hub of each row, by index.
     row_hubs: Rc<RefCell<Vec<String>>>,
@@ -70,19 +69,15 @@ pub struct Window {
     rebuilding: Cell<bool>,
     split: adw::OverlaySplitView,
     inspector: Inspector,
+    hub: RefCell<Option<Rc<HubDetails>>>,
     actions_button: gtk::MenuButton,
     context: glib::WeakRef<gtk::PopoverMenu>,
     actions: RefCell<DeviceActions>,
-    title: adw::WindowTitle,
     /// Switches every row and the inspector between Devices and Power.
     mode: adw::ToggleGroup,
-    /// When each restore in progress should finish, if known.
-    finishes: RefCell<Vec<Option<DateTime<Utc>>>>,
-    downloads: gtk::MenuButton,
+    downloads: gtk::Button,
     download_fraction: Rc<Cell<f64>>,
     download_icon: gtk::DrawingArea,
-    download_list: DownloadList,
-    download: RefCell<Option<Download>>,
 }
 
 const ACTIONS: [&str; 10] = [
@@ -103,27 +98,26 @@ impl Window {
         let window = adw::ApplicationWindow::builder()
             .application(application)
             .title("Iasis")
-            .default_width(960)
+            .default_width(1000)
             .default_height(640)
-            .width_request(360)
+            .width_request(900)
             .height_request(294)
             .build();
 
+        let action_title = adw::ButtonContent::builder()
+            .icon_name("view-more-horizontal-symbolic")
+            .label("Actions")
+            .build();
         let actions = gtk::MenuButton::builder()
-            .child(
-                &adw::ButtonContent::builder()
-                    .icon_name("view-more-horizontal-symbolic")
-                    .label("Actions")
-                    .build(),
-            )
-            .menu_model(&action_menu(None, [None; 3]))
+            .child(&action_title)
+            .menu_model(&action_menu(&DeviceActions::default(), false))
             .tooltip_text("Actions for the selected ports")
             .build();
 
         let primary = gio::Menu::new();
         let section = gio::Menu::new();
         section.append(Some("New Window"), Some("app.new-window"));
-        section.append(Some("Add Restore Image…"), Some("app.add-image"));
+        section.append(Some("Restore Images"), Some("app.images"));
         primary.append_section(None, &section);
         let section = gio::Menu::new();
         section.append(Some("Preferences"), Some("app.preferences"));
@@ -141,7 +135,7 @@ impl Window {
             .tooltip_text("Main Menu")
             .build();
         let activity = gtk::Button::builder()
-            .icon_name("document-open-recent-symbolic")
+            .icon_name("tools.iasis-history-symbolic")
             .action_name("app.activity")
             .tooltip_text("Show recent device activity")
             .build();
@@ -161,18 +155,16 @@ impl Window {
                 draw_progress(area, cairo, width, height, fraction.get())
             }
         });
-        let download_list = DownloadList::new();
-        let downloads = gtk::MenuButton::builder()
+        let downloads = gtk::Button::builder()
             .child(&download_icon)
-            .popover(&gtk::Popover::builder().child(&download_list.widget).build())
-            .tooltip_text("Show downloads")
+            .action_name("app.images")
+            .tooltip_text("Restore Images")
             .visible(false)
             .build();
-        downloads.update_property(&[gtk::accessible::Property::Label("Downloads")]);
+        downloads.update_property(&[gtk::accessible::Property::Label("Restore Images")]);
 
-        let title = adw::WindowTitle::new("Iasis", "");
         // The Details toggle sits at the end, over the pane it shows.
-        let header = adw::HeaderBar::builder().title_widget(&title).build();
+        let header = adw::HeaderBar::new();
         let mode = adw::ToggleGroup::new();
         for label in ["Devices", "Power"] {
             mode.add(adw::Toggle::builder().label(label).build());
@@ -181,7 +173,7 @@ impl Window {
         header.pack_end(&toggle);
         header.pack_end(&primary);
         header.pack_end(&activity);
-        header.pack_end(&actions);
+        header.pack_start(&actions);
         header.pack_end(&downloads);
 
         let list = gtk::ListBox::builder()
@@ -206,11 +198,9 @@ impl Window {
         content.add_named(&scrolled, Some("list"));
         content.add_named(&status, Some("status"));
 
-        let list_view = adw::ToolbarView::builder().content(&content).build();
-
         let inspector = Inspector::new();
         let split = adw::OverlaySplitView::builder()
-            .content(&list_view)
+            .content(&content)
             .sidebar(&inspector.widget)
             .sidebar_position(gtk::PackType::End)
             .sidebar_width_unit(adw::LengthUnit::Px)
@@ -226,11 +216,6 @@ impl Window {
         let view = adw::ToolbarView::builder().content(&split).build();
         view.add_top_bar(&header);
         window.set_content(Some(&view));
-        let breakpoint = adw::Breakpoint::new(
-            adw::BreakpointCondition::parse("max-width: 640sp").expect("a valid condition"),
-        );
-        breakpoint.add_setter(&split, "collapsed", Some(&true.to_value()));
-        window.add_breakpoint(breakpoint);
 
         let this = Rc::new(Self {
             window,
@@ -246,17 +231,14 @@ impl Window {
             rebuilding: Cell::new(false),
             split,
             inspector,
+            hub: RefCell::default(),
             actions_button: actions,
             context: glib::WeakRef::new(),
             actions: RefCell::default(),
-            title,
             mode,
-            finishes: RefCell::default(),
             downloads,
             download_fraction,
             download_icon,
-            download_list,
-            download: RefCell::default(),
         });
         this.connect();
         this.show();
@@ -272,6 +254,7 @@ impl Window {
                         row.show_power(this.shows_power());
                     }
                 }
+                this.inspector.scroll_to_top();
                 this.show_selection();
             }
         });
@@ -325,6 +308,7 @@ impl Window {
             if let Some(this) = weak.upgrade()
                 && !this.rebuilding.get()
             {
+                this.inspector.scroll_to_top();
                 this.show_selection();
             }
         });
@@ -387,7 +371,7 @@ impl Window {
     }
 
     /// Shows the agent's state, or why there is none.
-    pub fn show(&self) {
+    pub fn show(self: &Rc<Self>) {
         let Some(app) = self.app() else { return };
         let state = app.state();
         let groups = state.as_ref().map(model::hub_devices).unwrap_or_default();
@@ -397,25 +381,26 @@ impl Window {
                 self.status.set_title("Agent Unavailable");
                 self.status.set_description(Some(&glib::markup_escape_text(
                     &app.problem()
-                        .unwrap_or_else(|| "Connecting to the Iasis agent…".into()),
+                        .unwrap_or_else(|| "Connecting to the agent…".into()),
                 )));
                 self.content.set_visible_child_name("status");
             }
             Some(_) if groups.is_empty() => {
-                self.status.set_icon_name(Some(LINK_ICON));
+                self.status
+                    .set_icon_name(Some("tools.iasis-unplug-symbolic"));
                 self.status.set_title("No Hubs Connected");
                 self.status.set_description(None);
                 self.content.set_visible_child_name("status");
             }
             Some(_) => self.content.set_visible_child_name("list"),
         }
-        self.show_list(&groups, state.as_ref(), &app);
+        self.show_list(&groups, state.as_ref());
         self.show_progress(state.as_ref());
         drop(state);
         self.show_selection();
     }
 
-    fn show_list(&self, groups: &[HubDevices], state: Option<&State>, app: &App) {
+    fn show_list(self: &Rc<Self>, groups: &[HubDevices], state: Option<&State>) {
         let sections: Vec<Section> = groups
             .iter()
             .map(|group| Section {
@@ -450,10 +435,7 @@ impl Window {
                 let (old, new) = (&header.hub, &group.hub);
                 old.serial != new.serial
                     || old.title != new.title
-                    || old.firmware != new.firmware
-                    || old.update != new.update
                     || old.upstream_mbps != new.upstream_mbps
-                    || old.ports.len() != new.ports.len()
                     || header.sharing != sharing
             });
         drop(headers);
@@ -462,21 +444,15 @@ impl Window {
                 .iter()
                 .map(|group| {
                     let view = row::HubHeader::new(&group.hub, sharing.as_ref());
-                    let (owner, serial) = (self.owner.clone(), group.hub.serial.clone());
-                    view.install.connect_clicked(move |_| {
-                        if let Some(app) = owner.upgrade() {
-                            app.update_firmware(&serial);
-                        }
-                    });
-                    let (owner, serial) = (self.owner.clone(), group.hub.serial.clone());
-                    let parent = self.window.downgrade();
-                    view.details.connect_clicked(move |_| {
-                        if let (Some(app), Some(parent)) = (owner.upgrade(), parent.upgrade()) {
-                            app.open_hub_details(&parent, &serial);
+                    let (weak, serial) = (Rc::downgrade(self), group.hub.serial.clone());
+                    view.widget.connect_clicked(move |_| {
+                        if let Some(this) = weak.upgrade() {
+                            this.open_hub(&serial);
                         }
                     });
                     Header {
                         hub: group.hub.clone(),
+                        updating: group.updating,
                         sharing: sharing.clone(),
                         view,
                     }
@@ -484,11 +460,10 @@ impl Window {
                 .collect();
             self.list.invalidate_headers();
         }
-        let updating = app.updating();
-        for (header, group) in self.headers.borrow().iter().zip(groups) {
-            header
-                .view
-                .update(&group.hub, updating.contains(&group.hub.serial));
+        for (header, group) in self.headers.borrow_mut().iter_mut().zip(groups) {
+            header.hub.clone_from(&group.hub);
+            header.updating = group.updating;
+            header.view.update(&group.hub, group.updating);
         }
         let devices: Vec<Device> = groups
             .iter()
@@ -498,7 +473,7 @@ impl Window {
             if let Entry::Port(row, id) = entry
                 && let Some(device) = devices.iter().find(|device| &device.id() == id)
             {
-                row.update(device);
+                row.update(device, self.shows_power());
             }
         }
         *self.devices.borrow_mut() = devices;
@@ -533,8 +508,7 @@ impl Window {
             }
             for device in &group.devices {
                 let row = Box::new(PortRow::new(device.port.number.number()));
-                row.update(device);
-                row.show_power(self.shows_power());
+                row.update(device, self.shows_power());
                 entries.push(Entry::Port(row, device.id()));
                 hubs.push(serial.clone());
             }
@@ -567,10 +541,26 @@ impl Window {
         for id in ids {
             hubs.entry(id.hub.clone()).or_default().push(id.port);
         }
+        let confirm = matches!(policy, PowerPolicy::Supply(_))
+            && self
+                .selected()
+                .iter()
+                .any(|d| !matches!(d.port.power_policy, PowerPolicy::Supply(_)));
         let parent = self.window.clone();
         let editor = Rc::downgrade(&self.inspector.policy);
         let ids = ids.to_vec();
         glib::spawn_future_local(async move {
+            if confirm {
+                let dialog = adw::AlertDialog::new(
+                    Some("Switch to Power Supply?"),
+                    Some("The wrong voltage can damage connected equipment."),
+                );
+                dialog.add_responses(&[("cancel", "_Cancel"), ("apply", "_Apply")]);
+                dialog.set_response_appearance("apply", adw::ResponseAppearance::Suggested);
+                if crate::app::choose(&parent, dialog).await != "apply" {
+                    return;
+                }
+            }
             for (hub, ports) in hubs {
                 if !app
                     .send_in(&parent, Request::SetPowerPolicy { hub, ports, policy })
@@ -607,15 +597,61 @@ impl Window {
             .collect()
     }
 
+    pub fn open_hub(&self, serial: &str) {
+        let headers = self.headers.borrow();
+        let Some(header) = headers.iter().find(|h| h.hub.serial == serial) else {
+            return;
+        };
+        if self
+            .hub
+            .borrow()
+            .as_ref()
+            .is_some_and(|details| details.serial == serial)
+        {
+            self.split.set_show_sidebar(true);
+            return;
+        }
+        self.list.unselect_all();
+        self.clear_hub();
+        let details = HubDetails::new(self.owner.clone(), &header.hub);
+        self.inspector.widget.add_child(&details.widget);
+        self.hub.replace(Some(details));
+        self.show_selection();
+        self.split.set_show_sidebar(true);
+    }
+
+    fn clear_hub(&self) {
+        if let Some(details) = self.hub.take() {
+            self.inspector.widget.remove(&details.widget);
+        }
+    }
+
     /// Updates the inspector and the actions after the selection or state changes.
-    pub fn show_selection(&self) {
+    fn show_selection(&self) {
         let selected = self.selected();
         let actions = DeviceActions::new(&selected);
         let labels = actions.power_labels();
-        self.inspector.show(&selected, self.shows_power(), labels);
+        let headers = self.headers.borrow();
+        let mut showing_hub = false;
+        for header in headers.iter() {
+            let details = self.hub.borrow();
+            let selected_hub = details
+                .as_ref()
+                .filter(|details| selected.is_empty() && details.serial == header.hub.serial);
+            row::set_class(&header.view.widget, "selected-hub", selected_hub.is_some());
+            if let Some(details) = selected_hub {
+                details.show(&header.hub, header.updating);
+                self.inspector.widget.set_visible_child(&details.widget);
+                showing_hub = true;
+            }
+        }
+        if !showing_hub {
+            self.clear_hub();
+            self.inspector.show(&selected, self.shows_power(), &actions);
+        }
         for (name, enabled) in [
             ("restore", actions.restore.is_some()),
-            ("revive", actions.revive.is_some()),
+            ("revive", actions.restore.is_some()),
             ("dfu", actions.dfu.is_some()),
             ("restart", actions.restart.is_some()),
             ("advance-setup", actions.advance_setup.is_some()),
@@ -636,11 +672,16 @@ impl Window {
         if *self.actions.borrow() != actions {
             // Targets or setpoints can change even when the labels stay the same.
             if let Some(menu) = self.context.upgrade() {
-                menu.popdown();
+                if menu.get_visible() {
+                    menu.popdown();
+                } else {
+                    // The menu may still be waiting for GTK to lay out its sections.
+                    menu.unparent();
+                }
             }
             self.actions_button.popdown();
             self.actions_button
-                .set_menu_model(Some(&action_menu(None, labels)));
+                .set_menu_model(Some(&action_menu(&actions, false)));
             self.actions.replace(actions);
         }
     }
@@ -650,11 +691,14 @@ impl Window {
         let actions = self.actions.borrow().clone();
         let request = match name {
             "restore" => return app.begin(&self.window, Operation::Restore, actions.restore),
-            "revive" => return app.begin(&self.window, Operation::Revive, actions.revive),
-            "dfu" => actions.dfu,
-            "restart" => actions.restart,
-            "power-cycle" => actions.power_cycle,
-            "advance-setup" => actions.advance_setup,
+            "revive" => return app.begin(&self.window, Operation::Revive, actions.restore),
+            "dfu" => actions.dfu.map(|hubs| Request::Dfu { hubs }),
+            "restart" => actions.restart.map(|hubs| Request::Restart { hubs }),
+            "power-cycle" => actions.power_cycle.map(|hubs| Request::PowerCycle { hubs }),
+            "advance-setup" => actions.advance_setup.map(|hubs| Request::AdvanceSetup {
+                hubs,
+                setup: SetupChoices::default(),
+            }),
             "power-on" | "power-off" => {
                 let requests = if name == "power-on" {
                     actions.power_on
@@ -700,7 +744,7 @@ impl Window {
         }
         let menu = {
             let actions = self.actions.borrow();
-            action_menu(Some(&actions), actions.power_labels())
+            action_menu(&actions, true)
         };
         if menu.n_items() == 0 {
             return;
@@ -726,28 +770,15 @@ impl Window {
     }
 
     fn show_progress(&self, state: Option<&State>) {
-        *self.finishes.borrow_mut() = model::restore_finishes(self.devices.borrow().iter());
         let download = state.and_then(Download::new);
-        self.download_list
-            .show(&self.owner, state.map(|s| &s.images));
-        self.downloads.set_visible(!self.download_list.is_empty());
+        self.downloads
+            .set_visible(state.is_some_and(|s| s.images.images.iter().any(|image| !image.ready)));
         self.download_fraction
             .set(download.as_ref().map_or(0.0, |d| d.fraction));
         self.download_icon.queue_draw();
-        *self.download.borrow_mut() = download;
-        self.tick();
     }
 
-    /// Moves the time remaining on as the clock runs.
     pub fn tick(&self) {
-        let now = model::now();
-        let finishes = self.finishes.borrow();
-        let minutes = model::minutes_remaining(finishes.iter().copied(), now);
-        self.title
-            .set_subtitle(&model::restores_subtitle(finishes.len(), minutes));
-        if let Some(download) = self.download.borrow().as_ref() {
-            self.download_list.tick(download, now);
-        }
         self.inspector.tick();
     }
 }
@@ -792,25 +823,36 @@ fn draw_progress(
 
 /// The Actions menu lists every action. Given the selection's actions, the context menu lists
 /// only the ones it supports.
-fn action_menu(
-    supported: Option<&DeviceActions>,
-    [on, off, cycle]: [Option<&str>; 3],
-) -> gio::Menu {
-    let listed = |available: fn(&DeviceActions) -> bool| supported.is_none_or(available);
+fn action_menu(actions: &DeviceActions, context: bool) -> gio::Menu {
+    let [on, off, cycle] = actions.power_labels();
+    let [restore, revive, dfu, restart, setup] = actions.device_labels();
+    let listed = |available| !context || available;
     let menu = gio::Menu::new();
     for section in [
         vec![
-            ("Restore…", "win.restore", listed(|a| a.restore.is_some())),
-            ("Revive", "win.revive", listed(|a| a.revive.is_some())),
+            (
+                restore.as_str(),
+                "win.restore",
+                listed(actions.restore.is_some()),
+            ),
+            (
+                revive.as_str(),
+                "win.revive",
+                listed(actions.restore.is_some()),
+            ),
         ],
         vec![
-            ("Enter DFU", "win.dfu", listed(|a| a.dfu.is_some())),
-            ("Restart", "win.restart", listed(|a| a.restart.is_some())),
+            (dfu.as_str(), "win.dfu", listed(actions.dfu.is_some())),
+            (
+                restart.as_str(),
+                "win.restart",
+                listed(actions.restart.is_some()),
+            ),
         ],
         vec![(
-            "Advance Setup",
+            setup.as_str(),
             "win.advance-setup",
-            listed(|a| a.advance_setup.is_some()),
+            listed(actions.advance_setup.is_some()),
         )],
         vec![
             (on.unwrap_or_default(), "win.power-on", on.is_some()),
@@ -821,11 +863,11 @@ fn action_menu(
             ),
             (off.unwrap_or_default(), "win.power-off", off.is_some()),
         ],
-        vec![("Edit Port Label…", "win.edit-label", listed(|a| a.label))],
+        vec![("Edit Port Label…", "win.edit-label", listed(actions.label))],
         vec![(
             "Show in Activity",
             "win.show-job",
-            listed(|a| a.job.is_some()),
+            listed(actions.job.is_some()),
         )],
     ] {
         let items = gio::Menu::new();

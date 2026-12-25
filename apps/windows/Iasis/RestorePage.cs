@@ -225,7 +225,7 @@ public sealed partial class RestorePage : SettingsPage
             Title = "Import Supervision Identity",
             Content = new TextBlock
             {
-                Text = "Importing replaces this computer's supervision identity. Devices enrolled with its current certificate may ask you to tap Trust until they enroll with the new one.\n\nWindows asks for an administrator's approval, then the iasis command asks for the file's password.",
+                Text = "Importing replaces the supervision identity. Devices enrolled with the current certificate may ask you to tap Trust until they enroll with the new one.\n\nWindows asks for an administrator's approval, then the iasis command asks for the file's password.",
                 TextWrapping = TextWrapping.Wrap,
             },
             PrimaryButtonText = "Replace…",

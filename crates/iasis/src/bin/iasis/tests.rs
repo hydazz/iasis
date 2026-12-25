@@ -41,7 +41,7 @@ fn an_erase_verdict_is_reported_whatever_the_installation_outcome() {
     let job = &mut state.jobs[0];
     let step = &mut job.run.steps[0];
     step.state = iasis_api::StepState::Unconfirmed;
-    step.error = Some("The Iasis agent stopped during the restore.".into());
+    step.error = Some("The agent stopped during the restore.".into());
     job.run.steps.truncate(1);
     job.operations = job.run.operations();
     let interrupted = jobs::detail(&state, &state.jobs[0], &screen(80));

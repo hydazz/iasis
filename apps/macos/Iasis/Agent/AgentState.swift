@@ -76,7 +76,7 @@ nonisolated struct AgentState: Codable, Equatable {
 
         var title: String {
             switch self {
-            case .external: "PD IN"
+            case .external: "External"
             case .host: "Host"
             case .off: "Off"
             }
@@ -678,7 +678,7 @@ nonisolated struct PowerPolicy: Codable, Equatable {
 
     var title: String {
         if let watts { return "\(mode.title) \(watts) W" }
-        if let millivolts, let milliamps { return "\(scaled(millivolts, by: 1000)) V \(scaled(milliamps, by: 1000)) A" }
+        if let millivolts, let milliamps { return voltageAndCurrent(millivolts, milliamps) }
         return mode.title
     }
 }

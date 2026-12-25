@@ -26,6 +26,9 @@
             <Style x:Key="Critical" TargetType="TextBlock">
                 <Setter Property="Foreground" Value="{ThemeResource SystemFillColorCriticalBrush}" />
             </Style>
+            <Style x:Key="Caution" TargetType="TextBlock">
+                <Setter Property="Foreground" Value="{ThemeResource SystemFillColorCautionBrush}" />
+            </Style>
             <Style x:Key="CaptionSecondary" TargetType="TextBlock" BasedOn="{StaticResource CaptionTextBlockStyle}">
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
             </Style>
@@ -67,16 +70,15 @@
                 <Setter Property="CornerRadius" Value="{StaticResource OverlayCornerRadius}" />
                 <Setter Property="Padding" Value="12,10" />
             </Style>
-            <!-- A details pane on the window's layer. In a narrow window it covers the list, so an opaque base goes under it. -->
             <Style x:Key="Pane" TargetType="Border">
                 <Setter Property="Background" Value="{ThemeResource LayerFillColorDefaultBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
                 <Setter Property="BorderThickness" Value="1,1,0,0" />
                 <Setter Property="CornerRadius" Value="8,0,0,0" />
             </Style>
-            <Style x:Key="PaneBase" TargetType="Border">
-                <Setter Property="Background" Value="{ThemeResource SolidBackgroundFillColorBaseBrush}" />
-                <Setter Property="CornerRadius" Value="8,0,0,0" />
+            <Style x:Key="HubHeaderButton" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderBrush" Value="Transparent" />
             </Style>
             <!-- Dialog choices longer than a third of the dialog wrap instead of trimming. -->
             <Style x:Key="WrappingDialogButton" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">

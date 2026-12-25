@@ -5,7 +5,6 @@ import ServiceManagement
 
 @Observable
 final class AgentModel {
-    var showsAllJobs = true
     var jobToReveal: UInt64?
 
     private(set) var state: AgentState?
@@ -126,27 +125,32 @@ final class AgentModel {
         return state?.jobs.contains { $0.finishedAt == nil }
     }
 
-    func updateFirmware(of hub: String) {
-        guard !updating.contains(hub) else { return }
+    func updateFirmware(of hub: String, to offer: AgentState.FirmwareUpdate) {
+        guard !updating.contains(hub), state?.hubs.first(where: { $0.serial == hub })?.update == offer else { return }
         perform([.update(hub: hub, bytes: nil)])
     }
 
-    func importImage(_ file: URL) {
-        guard importing == nil else { return }
-        do {
-            importing = try Importing(file: file)
-        } catch {
-            report(error)
+    func importImages(_ files: [URL]) {
+        guard files.allSatisfy({ $0.isFileURL && $0.pathExtension.lowercased() == "ipsw" }) else {
+            report(AgentError.refused("Choose IPSW files to import."))
             return
         }
         Task {
+            guard importing == nil else { return }
             defer { importing = nil }
-            do {
-                try await agent.importImage(file) { sent in
-                    Task { @MainActor in self.importing?.sent = sent }
+            for file in files {
+                let access = file.startAccessingSecurityScopedResource()
+                defer { if access { file.stopAccessingSecurityScopedResource() } }
+                do {
+                    importing = try Importing(file: file)
+                    try await agent.importImage(file) { sent in
+                        Task { @MainActor in
+                            if self.importing?.name == file.lastPathComponent { self.importing?.sent = sent }
+                        }
+                    }
+                } catch {
+                    report(error)
                 }
-            } catch {
-                report(error)
             }
         }
     }
@@ -189,11 +193,12 @@ final class AgentModel {
 
     @discardableResult
     func send(_ request: AgentRequest) async -> Bool {
+        let window = NSApp?.keyWindow
         do {
             try await agent.send(request)
             return true
         } catch {
-            report(error)
+            report(error, in: window)
             return false
         }
     }
@@ -216,7 +221,7 @@ final class AgentModel {
         }
     }
 
-    private func report(_ error: any Error) {
+    func report(_ error: any Error, in window: NSWindow? = nil) {
         Log.agent.error("Action failed. \(error.localizedDescription)")
         let alert = NSAlert()
         if case let AgentError.skipped(result) = error {
@@ -225,8 +230,16 @@ final class AgentModel {
             alert.messageText = "Action Failed"
         }
         alert.informativeText = error.localizedDescription
-        NSApp.activate()
-        alert.runModal()
+        // A modal loop stops delivery to the other windows, including live timelines.
+        if let parent = window.flatMap({ $0.isVisible ? $0 : nil }) ?? NSApp.keyWindow ?? NSApp.mainWindow
+            ?? NSApp.orderedWindows.first(where: \.canBecomeMain)
+        {
+            alert.beginSheetModal(for: parent, completionHandler: nil)
+        } else {
+            // A menu bar action may have no window.
+            NSApp.activate()
+            alert.runModal()
+        }
     }
 }
 

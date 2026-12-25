@@ -141,7 +141,7 @@ fn following_reconnects_to_the_same_interrupted_job_without_repeating_the_operat
     let active = state.clone();
     let job = &mut state.jobs[0];
     let reason =
-        "The Iasis agent stopped during the restore. Check the device before restoring it again.";
+        "The agent stopped during the restore. Check the device before restoring it again.";
     job.run.steps[0].state = StepState::Unconfirmed;
     job.run.steps[0].error = Some(reason.into());
     job.run.steps[0].estimated_completion_at = None;

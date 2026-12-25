@@ -73,27 +73,18 @@ internal sealed class Tray : IDisposable
         var updating = model.Updating;
         foreach (var hub in hubs)
         {
-            menu.Items.Add(Disabled(hub.Hub.Title));
+            var serial = hub.Hub.Serial;
+            menu.Items.Add(new MenuFlyoutItem { Text = hub.Hub.Title, Command = new Command(() => main.OpenHub(serial)) });
             var devices = hub.Devices.Where(device => device.AppearsInTrayMenu).ToList();
             if (hub.Hub.TrayMessage() is { } notice)
             {
                 menu.Items.Add(Disabled(notice));
             }
-            else if (hub.Hub.Update?.Required == true)
+            if (hub.Hub.Update is not null && !updating.Contains(serial))
             {
-                var serial = hub.Hub.Serial;
-                menu.Items.Add(new MenuFlyoutItem
-                {
-                    Text = "Update IasisOS",
-                    IsEnabled = !updating.Contains(serial),
-                    Command = new Command(() => model.UpdateFirmware(serial)),
-                });
-                if (!updating.Contains(serial))
-                {
-                    menu.Items.Add(Disabled(HubDetails.UpdateWarning));
-                }
+                menu.Items.Add(new MenuFlyoutItem { Text = "Update Available", Command = new Command(() => main.OpenHub(serial)) });
             }
-            else if (devices.Count == 0)
+            else if (devices.Count == 0 && hub.Hub.TrayMessage() is null)
             {
                 menu.Items.Add(Disabled("No Devices"));
             }
@@ -105,11 +96,16 @@ internal sealed class Tray : IDisposable
         }
         if (state?.Images.Fetch is { } fetch)
         {
-            menu.Items.Add(Disabled($"Downloading {state.Images.Fetching()?.Title() ?? fetch.Version}\t{fetch.Percent()}%"));
+            menu.Items.Add(new MenuFlyoutItem
+            {
+                Text = $"Downloading {state.Images.Fetching()?.Title() ?? fetch.Version}\t{fetch.Percent()}%",
+                Command = new Command(app.ShowImages),
+            });
             menu.Items.Add(new MenuFlyoutSeparator());
         }
         menu.Items.Add(new MenuFlyoutItem { Text = "Open Iasis", Command = new Command(main.ShowWindow) });
         menu.Items.Add(new MenuFlyoutItem { Text = "Activity", Command = new Command(app.ShowActivity) });
+        menu.Items.Add(new MenuFlyoutItem { Text = "Restore Images", Command = new Command(app.ShowImages) });
         menu.Items.Add(new MenuFlyoutItem { Text = "Settings", Command = new Command(app.ShowSettings) });
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(new MenuFlyoutItem { Text = "Quit", Command = new Command(app.Quit) });
@@ -119,32 +115,28 @@ internal sealed class Tray : IDisposable
     private MenuFlyoutSubItem DeviceMenu(Device device)
     {
         var item = new MenuFlyoutSubItem { Text = device.TrayLabel };
-        var actions = new DeviceActions([device]);
-        item.Items.Add(new MenuFlyoutItem { Text = "Open Device", Command = new Command(() => main.OpenDevice(device.Id)) });
-        item.Items.Add(new MenuFlyoutSeparator());
-        item.Items.Add(Action("Restore…", actions.Restore is not null, device, live => main.Begin(Operation.Restore, live.Restore)));
-        item.Items.Add(Action("Revive", actions.Revive is not null, device, live => main.Begin(Operation.Revive, live.Revive)));
-        item.Items.Add(new MenuFlyoutSeparator());
-        item.Items.Add(Action("Enter DFU", actions.Dfu is not null, device, live => model.Perform(live.Dfu)));
-        item.Items.Add(Action("Restart", actions.Restart is not null, device, live => model.Perform(live.Restart)));
-        item.Items.Add(new MenuFlyoutSeparator());
-        item.Items.Add(Action("Advance Setup", actions.AdvanceSetup is not null, device, live => model.Perform(live.AdvanceSetup)));
+        item.Items.Add(new MenuFlyoutItem { Text = "Open Port", Command = new Command(() => main.OpenDevice(device.Id)) });
+        if (device.Job is { } job)
+        {
+            item.Items.Add(new MenuFlyoutItem { Text = "Show in Activity", Command = new Command(() => app.ShowJob(job)) });
+        }
+        if (new DeviceActions([device]).PowerCycle is { } cycle)
+        {
+            item.Items.Add(new MenuFlyoutItem
+            {
+                Text = "Cycle Power",
+                Command = new Command(() =>
+                {
+                    var current = model.State?.Devices().FirstOrDefault(port => port.Id == device.Id);
+                    if (device.Follow(current)?.Port.PowerCycle == true)
+                    {
+                        model.Perform(cycle);
+                    }
+                }),
+            });
+        }
         return item;
     }
-
-    /// Acts on the attachment the menu showed, if it is still there.
-    private MenuFlyoutItem Action(string text, bool enabled, Device device, Action<DeviceActions> act) => new()
-    {
-        Text = text,
-        IsEnabled = enabled,
-        Command = new Command(() =>
-        {
-            if (device.Follow(model.State?.Devices().FirstOrDefault(current => current.Id == device.Id)) is { } live)
-            {
-                act(new DeviceActions([live]));
-            }
-        }),
-    };
 
     private static MenuFlyoutItem Disabled(string text) => new() { Text = text, IsEnabled = false };
 }

@@ -1,5 +1,5 @@
 //! Sets the power policy for every selected port. A mode takes effect as soon as it has a
-//! wattage, and a new wattage once it's applied. A supply needs an explicit Apply or Save.
+//! wattage, and a new wattage once it's applied. A supply needs an explicit Apply.
 
 use std::{
     cell::{Cell, RefCell},
@@ -10,7 +10,7 @@ use adw::prelude::*;
 use gtk::gio;
 use iasis_api::{PowerPolicy, Setpoint};
 
-use crate::model::{Device, DeviceId, scaled};
+use crate::model::{Device, DeviceId};
 
 /// The last choice, listed only while the selected ports have different policies.
 const MIXED: u32 = 4;
@@ -21,8 +21,8 @@ pub struct PolicyEditor {
     mixed: gtk::StringList,
     mode: adw::ComboRow,
     watts: adw::EntryRow,
-    volts: adw::EntryRow,
-    amps: adw::EntryRow,
+    volts: adw::SpinRow,
+    amps: adw::SpinRow,
     apply: adw::ButtonRow,
     note: gtk::Label,
     shown: RefCell<Selection>,
@@ -34,21 +34,18 @@ pub struct PolicyEditor {
 struct Selection {
     ids: Vec<DeviceId>,
     policy: Option<PowerPolicy>,
-    live: bool,
 }
 
 impl PolicyEditor {
     pub fn new() -> Rc<Self> {
-        let widget = adw::PreferencesGroup::builder()
-            .description("Policies last until the hub restarts.")
-            .build();
+        let widget = adw::PreferencesGroup::new();
         let mixed = gtk::StringList::new(&[]);
         let sections = gio::ListStore::new::<gtk::StringList>();
         sections.append(&gtk::StringList::new(&["Automatic", "Limit", "Priority"]));
         sections.append(&gtk::StringList::new(&["Power Supply"]));
         sections.append(&mixed);
         let mode = adw::ComboRow::builder()
-            .title("Power Policy")
+            .title("Policy")
             .model(&gtk::FlattenListModel::new(Some(sections)))
             .header_factory(&dividers())
             .css_classes(["sections"])
@@ -58,16 +55,24 @@ impl PolicyEditor {
             .show_apply_button(true)
             .tooltip_text("5-80 W")
             .build();
-        let setting = |title, range| {
-            adw::EntryRow::builder()
-                .title(title)
-                .input_purpose(gtk::InputPurpose::Number)
-                .tooltip_text(range)
-                .build()
+        let setting = |title, tooltip, min, max, step| {
+            let row = adw::SpinRow::with_range(min, max, step);
+            row.set_title(title);
+            row.set_tooltip_text(Some(tooltip));
+            row.set_digits(2);
+            row.set_numeric(true);
+            row.set_update_policy(gtk::SpinButtonUpdatePolicy::IfValid);
+            row
         };
-        let volts = setting("Voltage (V)", "4.2-20 V in 0.02 V steps");
-        let amps = setting("Current Limit (A)", "0.05-4 A in 0.05 A steps");
-        let button = adw::ButtonRow::new();
+        let volts = setting("Voltage (V)", "4.2-20 V in 0.02 V steps", 4.2, 20.0, 0.1);
+        let amps = setting(
+            "Current Limit (A)",
+            "0.05-4 A in 0.05 A steps",
+            0.05,
+            4.0,
+            0.05,
+        );
+        let button = adw::ButtonRow::builder().title("Apply").build();
         let note = gtk::Label::builder()
             .xalign(0.0)
             .wrap(true)
@@ -123,7 +128,11 @@ impl PolicyEditor {
             let commit = commit.clone();
             move |_| commit()
         });
-        for row in [&self.watts, &self.volts, &self.amps] {
+        for row in [
+            self.watts.upcast_ref::<gtk::Editable>(),
+            self.volts.upcast_ref(),
+            self.amps.upcast_ref(),
+        ] {
             row.connect_changed({
                 let weak = Rc::downgrade(self);
                 move |_| {
@@ -153,7 +162,6 @@ impl PolicyEditor {
         let next = Selection {
             ids: devices.iter().map(Device::id).collect(),
             policy,
-            live: devices.iter().any(|device| device.port.enabled),
         };
         if *self.shown.borrow() == next {
             return;
@@ -180,16 +188,10 @@ impl PolicyEditor {
         self.mode.set_selected(selected);
         self.watts
             .set_text(&watts.map(|watts| watts.to_string()).unwrap_or_default());
-        let (volts, amps) = supply
-            .map(|supply| {
-                (
-                    scaled(supply.millivolts.into(), 1000),
-                    scaled(supply.milliamps.into(), 1000),
-                )
-            })
-            .unwrap_or_default();
-        self.volts.set_text(&volts);
-        self.amps.set_text(&amps);
+        self.volts
+            .set_value(supply.map_or(5.0, |s| f64::from(s.millivolts) / 1000.0));
+        self.amps
+            .set_value(supply.map_or(1.0, |s| f64::from(s.milliamps) / 1000.0));
         self.show_fields();
         self.placing.set(false);
     }
@@ -203,21 +205,6 @@ impl PolicyEditor {
         let selected = self.shown.borrow();
         self.apply
             .set_sensitive(policy.is_some() && policy != selected.policy);
-        if supply {
-            let target = match selected.ids.as_slice() {
-                [id] => format!("Port {}", id.port.number()),
-                ids => format!("{} Ports", ids.len()),
-            };
-            let voltage = policy
-                .and_then(PowerPolicy::setpoint)
-                .map(|s| format!(" {} V", scaled(s.millivolts.into(), 1000)))
-                .unwrap_or_default();
-            self.apply.set_title(&if selected.live {
-                format!("Apply{voltage} to {target}")
-            } else {
-                format!("Save{voltage} for {target}")
-            });
-        }
         let title = match self.mode.selected() {
             1 => "Maximum (W)",
             2 => "Target (W)",
@@ -229,7 +216,6 @@ impl PolicyEditor {
             1 | 2 if policy.is_none() && !self.watts.text().is_empty() => {
                 "Enter a whole number from 5 to 80 W."
             }
-            1 | 2 => "Limit and Priority apply only on PD IN.",
             SUPPLY
                 if policy.is_none()
                     && !self.volts.text().is_empty()
@@ -237,7 +223,6 @@ impl PolicyEditor {
             {
                 "Enter 4.2-20 V in 0.02 V steps and 0.05-4 A in 0.05 A steps."
             }
-            SUPPLY => "The wrong voltage can damage connected equipment. Off ports stay off.",
             _ => "",
         };
         self.note.set_label(note);
@@ -279,7 +264,7 @@ fn dividers() -> gtk::SignalListItemFactory {
 
 /// Volts or amps, if they're a whole number of thousandths.
 fn thousandths(text: &str) -> Option<u16> {
-    let value = text.trim().parse::<f64>().ok()? * 1000.0;
+    let value = text.trim().replace(',', ".").parse::<f64>().ok()? * 1000.0;
     let rounded = value.round();
     ((value - rounded).abs() < 1e-6).then_some(rounded as u16)
 }

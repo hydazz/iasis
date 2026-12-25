@@ -23,6 +23,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Content Include="Assets\Iasis.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\Lucide.ttf" CopyToOutputDirectory="PreserveNewest" />
     <!-- H.NotifyIcon's packages carry no licence file of their own. -->
     <None Update="Notices\**" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>

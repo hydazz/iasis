@@ -47,7 +47,7 @@ fn only(mut state: State, hub: Option<&str>) -> Result<State> {
 pub fn view(state: &State, screen: &Screen) -> String {
     let mut text = String::new();
     if state.hubs.is_empty() && state.updating_hubs.is_empty() {
-        text.push_str("No Iasis hubs are connected.\n");
+        text.push_str("No hubs are connected.\n");
     }
     let grids: Vec<_> = state
         .hubs

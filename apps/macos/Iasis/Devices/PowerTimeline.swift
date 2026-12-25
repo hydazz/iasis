@@ -105,7 +105,7 @@ struct PowerTimeline: View {
             contentTypes: [.commaSeparatedText],
             defaultFilename: "\(hub?.title ?? port.hub) Port \(port.port).csv"
         ) { result in
-            if case let .failure(error) = result { NSApp.presentError(error) }
+            if case let .failure(error) = result { model.report(error) }
         }
         .task(id: isRecording) {
             guard isRecording else { return }

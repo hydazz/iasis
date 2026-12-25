@@ -154,7 +154,7 @@ private struct ImportSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Import Supervision Identity").font(.headline)
-            Text("Importing replaces this Mac's supervision identity. Devices enrolled with its current certificate may ask you to tap Trust until they enroll with the new one.")
+            Text("Importing replaces the supervision identity. Devices enrolled with the current certificate may ask you to tap Trust until they enroll with the new one.")
                 .fixedSize(horizontal: false, vertical: true)
             SecureField("Password", text: $password)
             HStack {

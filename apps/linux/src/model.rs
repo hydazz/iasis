@@ -6,8 +6,8 @@ use iasis_api::{
     DeviceKind, DeviceMode, DfuAction, EraseVerdict, HubView, Image, JobKind, JobRecord,
     OperationState, OperationStep, OperationSummary, Planned, Port, PortPower, PortStatus,
     PortView, PowerAgreement, PowerPolicy, Prerequisite, Progress, Request, Selection, SetupAction,
-    SetupChoices, SharingPort, Shortage, State, StepKind, StepState, Supply, SupplyProfile,
-    SupplyVoltage, Target, UsbIdentity, UsbLink,
+    SharingPort, Shortage, State, StepKind, StepState, Supply, SupplyProfile, SupplyVoltage,
+    Target, UsbIdentity, UsbLink,
 };
 
 use crate::locales;
@@ -22,6 +22,7 @@ pub struct DeviceId {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Device {
     pub hub_title: String,
+    pub hub_supply: Supply,
     pub hub: String,
     pub session: Option<u32>,
     pub port: PortView,
@@ -49,54 +50,74 @@ impl Device {
         self.port.enabled && (self.port.occupied || self.port.device.is_some())
     }
 
-    pub fn name(&self) -> Option<&str> {
+    pub fn name(&self) -> Option<String> {
         if !self.port.enabled {
-            None
-        } else if self.port.status == PortStatus::Identifying {
-            Some("Identifying…")
-        } else if self.is_supply() {
-            Some("Power Supply")
-        } else {
-            self.port
-                .device
-                .as_deref()
-                .or(self.port.occupied.then_some("Unknown Device"))
+            return None;
         }
+        if let Some(name) = &self.port.device {
+            return Some(name.clone());
+        }
+        if self.is_supply() {
+            return Some("Power Supply".into());
+        }
+        if self.port.status == PortStatus::Identifying {
+            return Some("Identifying…".into());
+        }
+        self.port.occupied.then(|| "Unknown Device".into())
     }
 
-    /// The hub drives the port itself and doesn't look for a device.
-    fn is_supply(&self) -> bool {
+    pub fn is_supply(&self) -> bool {
         self.port.occupied && matches!(self.port.power_policy, PowerPolicy::Supply(_))
     }
 
-    pub fn power_rating(&self) -> String {
-        match (self.port.feed, self.port.power) {
-            _ if !self.port.enabled => "Off".into(),
-            (Supply::Host, _) => "Host".into(),
-            (Supply::External, Some(power)) if power.agreement != PowerAgreement::Supply => {
-                watts(power.milliwatts())
-            }
-            (Supply::External, _) => "PD IN".into(),
-            (Supply::Off, _) => String::new(),
+    pub fn alternate_source(&self) -> Option<&'static str> {
+        if self.port.enabled && self.port.feed != self.hub_supply {
+            power_source(self.port.feed)
+        } else {
+            None
         }
     }
 
-    pub fn power(&self) -> String {
-        match self.port.feed {
-            Supply::Host => "Host · 5 V shared".into(),
-            Supply::External => match &self.port.power {
-                Some(power) => format!("PD IN · {}", power_reading(power)),
-                None => "PD IN".into(),
-            },
-            Supply::Off => match self.port.power_policy {
-                PowerPolicy::Supply(setting) if !self.port.enabled => format!(
-                    "Off · {} V / {} saved",
-                    scaled(setting.millivolts.into(), 1000),
-                    amps(setting.milliamps.into()),
-                ),
-                _ => "Off".into(),
-            },
+    pub fn power_rating(&self) -> String {
+        if let Some(name) = self.alternate_source() {
+            return name.into();
         }
+        if let PowerPolicy::Supply(setting) = self.port.power_policy {
+            return voltage_and_current(setting.millivolts, setting.milliamps);
+        }
+        self.port
+            .power
+            .map(|power| voltage_and_current(power.millivolts, power.milliamps))
+            .unwrap_or_default()
+    }
+
+    /// Only Power and the tray spell these out beside the port.
+    pub fn power_issue(&self) -> Option<String> {
+        self.port.fault.clone().or_else(|| {
+            (self.port.status == PortStatus::WaitingForPower).then(|| "Waiting for power".into())
+        })
+    }
+
+    pub fn power_help(&self) -> Option<String> {
+        if let Some(mut issue) = self.power_issue() {
+            if self.port.status == PortStatus::WaitingForPower
+                && let Some(hint) = &self.port.hint
+            {
+                issue.push_str(&format!(". {}", hint.detail));
+            }
+            return Some(issue);
+        }
+        if !self.port.enabled {
+            return Some("Power off".into());
+        }
+        if let Some(power) = self.port.power {
+            return Some(format!(
+                "{} {}",
+                power_title_for(power.agreement),
+                power_reading(power)
+            ));
+        }
+        power_source(self.port.feed).map(|source| format!("{source} power"))
     }
 
     pub fn output(&self) -> Option<&'static str> {
@@ -104,20 +125,21 @@ impl Device {
             return None;
         };
         Some(match voltage {
-            SupplyVoltage::AtSetpoint => "At setpoint",
+            SupplyVoltage::AtSetpoint => return None,
             SupplyVoltage::Below => "Below setpoint",
             SupplyVoltage::Above => "Above setpoint",
-            SupplyVoltage::Unavailable => "Unavailable",
+            SupplyVoltage::Unavailable => "Voltage unavailable",
         })
     }
 
-    /// The device-kind icon for anything attached. A device the agent hasn't identified gets
-    /// the unknown icon.
     pub fn kind(&self) -> Option<&'static str> {
-        if self.is_supply() {
-            return Some("ac-adapter-symbolic");
-        }
-        self.is_present().then(|| kind_icon(self.port.kind))
+        self.is_present().then(|| {
+            if self.is_supply() {
+                crate::row::PLUG_ICON
+            } else {
+                kind_icon(self.port.kind)
+            }
+        })
     }
 
     pub fn state(&self) -> Option<&'static str> {
@@ -187,10 +209,42 @@ impl Device {
             }
             PortStatus::Finished { .. } => {
                 let op = self.port.operation()?;
+                if let Some(instruction) = self.port.intervention() {
+                    return Some(instruction.into());
+                }
                 format!("{} {}", operation_title(op.kind), op.status.to_lowercase())
             }
             _ => return None,
         })
+    }
+
+    /// The result that needs attention wins over an idle mode. The inspector keeps
+    /// the complete instruction and the outcome of each step.
+    pub fn row_status(&self) -> Option<String> {
+        let port = &self.port;
+        if port.status == PortStatus::WaitingForPower || !port.enabled {
+            return None;
+        }
+        if let Some(op) = port.operation() {
+            let action = match op.kind {
+                JobKind::AdvanceSetup => "Setup",
+                kind => operation_title(kind),
+            };
+            match op.state {
+                OperationState::Intervention => return Some(op.status.clone()),
+                OperationState::Failed => return Some(format!("{action} Failed")),
+                OperationState::Unconfirmed => return Some(format!("{action} Unconfirmed")),
+                _ => {}
+            }
+        }
+        if let Some(hint) = &port.hint {
+            return Some(hint.title.clone());
+        }
+        match port.status {
+            PortStatus::DfuUnconfirmed | PortStatus::WaitingForImage => self.activity(),
+            PortStatus::Supplying { .. } => self.output().map(str::to_owned),
+            _ => None,
+        }
     }
 
     pub fn summary(&self) -> Option<String> {
@@ -300,7 +354,7 @@ pub fn operation_mark(job: &JobRecord, op: &OperationSummary) -> Mark {
 }
 
 /// Capture the hub session and port generation so replacements cannot inherit pending actions.
-pub fn selections(devices: &[&Device]) -> Option<Vec<Selection>> {
+fn selections(devices: &[&Device]) -> Option<Vec<Selection>> {
     let mut hubs: Vec<Selection> = Vec::new();
     for device in devices {
         let session = device.session?;
@@ -314,12 +368,13 @@ pub fn selections(devices: &[&Device]) -> Option<Vec<Selection>> {
             }),
         }
     }
-    Some(hubs)
+    (!hubs.is_empty()).then_some(hubs)
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct HubDevices {
     pub hub: HubView,
+    pub updating: bool,
     pub devices: Vec<Device>,
 }
 
@@ -333,6 +388,7 @@ pub fn hub_devices(state: &State) -> Vec<HubDevices> {
                 .iter()
                 .map(|port| Device {
                     hub_title: hub.title.clone(),
+                    hub_supply: hub.supply,
                     hub: hub.serial.clone(),
                     session: hub.session,
                     port: port.clone(),
@@ -356,6 +412,7 @@ pub fn hub_devices(state: &State) -> Vec<HubDevices> {
                 .collect();
             HubDevices {
                 hub: hub.clone(),
+                updating: state.updating_hubs.contains(&hub.serial),
                 devices,
             }
         })
@@ -372,14 +429,10 @@ pub fn devices(state: &State) -> Vec<Device> {
 
 /// The download under way, as the window and tray show it.
 pub struct Download {
-    pub id: String,
     /// The image, such as `iPadOS 27.2.1`.
     pub title: String,
     pub fraction: f64,
     pub percent: u64,
-    done: u64,
-    bytes: u64,
-    finish: Option<DateTime<Utc>>,
 }
 
 impl Download {
@@ -391,7 +444,6 @@ impl Download {
             .iter()
             .find(|image| image.id == fetch.id);
         Some(Self {
-            id: fetch.id.clone(),
             title: image.map_or_else(
                 || fetch.version.clone(),
                 |image| image_title(&image.os, &image.version),
@@ -402,58 +454,35 @@ impl Download {
                 0.0
             },
             percent: fetch.done.saturating_mul(100) / fetch.bytes.max(1),
-            done: fetch.done,
-            bytes: fetch.bytes,
-            finish: fetch.estimated_completion_at,
         })
-    }
-
-    /// The line under the progress bar, such as `4.7 GB of 10.9 GB — About 4 min`.
-    pub fn detail(&self, now: DateTime<Utc>) -> String {
-        let size = format!("{} of {}", byte_count(self.done), byte_count(self.bytes));
-        match minutes_remaining([self.finish], now) {
-            Some(minutes) => format!("{size} — {}", about_minutes(minutes)),
-            None => size,
-        }
     }
 }
 
 /// Only retry a fault on its own. A group power-on skips enabled ports.
-fn power_targets(rows: &[Device], on: bool) -> Vec<&Device> {
+fn power_targets(rows: &[Device], on: bool) -> Option<Vec<&Device>> {
     let retry =
         on && matches!(rows, [device] if device.port.enabled && device.port.fault.is_some());
-    let targets: Vec<_> = rows
-        .iter()
+    rows.iter()
         .filter(|d| d.port.enabled != on || retry)
-        .collect();
-    if targets.iter().all(|device| device.port.switchable) {
-        targets
-    } else {
-        Vec::new()
-    }
+        .map(|d| d.port.switchable.then_some(d))
+        .collect()
 }
 
-fn power_on_title(targets: &[&Device]) -> Option<String> {
-    let name = if targets.first()?.port.enabled {
-        "Retry Power"
+fn power_on_title(targets: &[&Device], multiple: bool) -> Option<String> {
+    Some(if targets.first()?.port.enabled {
+        "Retry Power".into()
     } else {
-        "Turn Power On"
-    };
-    let outputs = targets
-        .iter()
-        .map(|device| device.port.power_policy.setpoint().map(|s| s.millivolts))
-        .collect::<std::collections::BTreeSet<_>>();
-    if outputs.iter().all(Option::is_none) {
-        return Some(name.into());
+        power_title(targets.len(), multiple, "On")
+    })
+}
+
+fn power_title(count: usize, multiple: bool, state: &str) -> String {
+    if multiple {
+        let ports = if count == 1 { "Port" } else { "Ports" };
+        format!("Turn {count} {ports} {state}")
+    } else {
+        format!("Turn Power {state}")
     }
-    let labels = outputs
-        .into_iter()
-        .map(|mv| match mv {
-            None => "USB".into(),
-            Some(mv) => format!("{} V", scaled(mv.into(), 1000)),
-        })
-        .collect::<Vec<_>>();
-    Some(format!("{name} ({})", labels.join(", ")))
 }
 
 fn power_requests(targets: Vec<&Device>, on: bool) -> Vec<Request> {
@@ -474,84 +503,99 @@ pub struct DeviceActions {
     pub job: Option<u64>,
     /// One port is selected, with or without a device.
     pub label: bool,
-    pub dfu: Option<Request>,
-    pub restart: Option<Request>,
+    multiple: bool,
+    pub dfu: Option<Vec<Selection>>,
+    pub restart: Option<Vec<Selection>>,
     pub power_on: Vec<Request>,
     pub power_off: Vec<Request>,
     power_on_title: Option<String>,
-    pub power_cycle: Option<Request>,
-    pub advance_setup: Option<Request>,
-    pub revive: Option<Vec<Selection>>,
+    power_off_title: Option<String>,
+    pub power_cycle: Option<Vec<Selection>>,
+    pub advance_setup: Option<Vec<Selection>>,
     pub restore: Option<Vec<Selection>>,
 }
 
 impl DeviceActions {
+    pub fn device_labels(&self) -> [String; 5] {
+        let suffix = |targets: &Option<Vec<Selection>>, connector: &str| {
+            let Some(hubs) = targets.as_ref().filter(|_| self.multiple) else {
+                return String::new();
+            };
+            let count = hubs.iter().map(|hub| hub.targets.len()).sum::<usize>();
+            format!(
+                "{connector} {count} Device{}",
+                if count == 1 { "" } else { "s" }
+            )
+        };
+        let install = suffix(&self.restore, "");
+        [
+            format!("Restore{install}…"),
+            format!("Revive{install}"),
+            format!("Enter DFU{}", suffix(&self.dfu, " on")),
+            format!("Restart{}", suffix(&self.restart, "")),
+            format!("Advance Setup{}", suffix(&self.advance_setup, " on")),
+        ]
+    }
+
     pub fn power_labels(&self) -> [Option<&str>; 3] {
         [
             self.power_on_title.as_deref(),
-            (!self.power_off.is_empty()).then_some("Turn Power Off"),
+            self.power_off_title.as_deref(),
             self.power_cycle.as_ref().map(|_| "Cycle Power"),
         ]
     }
 
     pub fn new(rows: &[Device]) -> Self {
-        let enable = power_targets(rows, true);
+        let enable = power_targets(rows, true).unwrap_or_default();
+        let disable = power_targets(rows, false).unwrap_or_default();
+        let multiple = rows.len() > 1;
         let mut actions = Self {
-            power_on_title: power_on_title(&enable),
+            multiple,
+            power_on_title: power_on_title(&enable, multiple),
+            power_off_title: (!disable.is_empty())
+                .then(|| power_title(disable.len(), multiple, "Off")),
             power_on: power_requests(enable, true),
-            power_off: power_requests(power_targets(rows, false), false),
+            power_off: power_requests(disable, false),
             ..Self::default()
         };
         if let [device] = rows {
             actions.job = device.job.as_ref().map(|job| job.id);
             actions.label = true;
         }
-        let devices: Vec<&Device> = rows.iter().filter(|device| device.is_present()).collect();
-        if devices.is_empty() || !devices.iter().all(|device| device.port.occupied) {
-            return actions;
+        let devices: Vec<&Device> = rows
+            .iter()
+            .filter(|d| d.is_present() && !d.is_supply())
+            .collect();
+        if let [device] = rows
+            && device.port.occupied
+            && device.port.power_cycle
+        {
+            actions.power_cycle = selections(&[device]);
         }
-        if let Some(hubs) = selections(&devices) {
-            if rows.len() == 1 && rows[0].port.power_cycle {
-                actions.power_cycle = Some(Request::PowerCycle { hubs: hubs.clone() });
+        // A retained identity is still selected during a restart, but the hub
+        // can't act on it until it is attached again.
+        let targets = |needed: &[&Device], accepts: fn(&PortView) -> bool| {
+            if needed.iter().all(|d| d.port.occupied && accepts(&d.port)) {
+                selections(needed)
+            } else {
+                None
             }
-            if devices.iter().all(|device| device.port.restore) {
-                actions.restore = Some(hubs.clone());
-                actions.revive = Some(hubs.clone());
-            }
-            if devices.iter().all(|device| device.port.restart) {
-                actions.restart = Some(Request::Restart { hubs });
-            }
-        }
-        let entering: Vec<&Device> = devices
+        };
+        actions.restore = targets(&devices, |p| p.restore);
+        actions.restart = targets(&devices, |p| p.restart);
+        let entering: Vec<_> = devices
             .iter()
             .copied()
-            .filter(|device| device.port.dfu != Some(DfuAction::Complete))
+            .filter(|device| !device.port.occupied || device.port.dfu != Some(DfuAction::Complete))
             .collect();
-        if !entering.is_empty()
-            && entering
-                .iter()
-                .all(|device| device.port.dfu == Some(DfuAction::Enter))
-            && let Some(hubs) = selections(&entering)
-        {
-            actions.dfu = Some(Request::Dfu { hubs });
-        }
-        // Leave out devices that already have everything the restore settings ask for.
-        if devices
-            .iter()
-            .all(|device| device.port.advance_setup.is_some())
-        {
-            let needing: Vec<&Device> = devices
-                .iter()
-                .copied()
-                .filter(|device| device.port.advance_setup != Some(SetupAction::Complete))
-                .collect();
-            if let Some(hubs) = selections(&needing).filter(|hubs| !hubs.is_empty()) {
-                actions.advance_setup = Some(Request::AdvanceSetup {
-                    hubs,
-                    setup: SetupChoices::default(),
-                });
-            }
-        }
+        actions.dfu = targets(&entering, |p| p.dfu == Some(DfuAction::Enter));
+        let setup: Vec<_> = devices
+            .into_iter()
+            .filter(|device| {
+                !device.port.occupied || device.port.advance_setup != Some(SetupAction::Complete)
+            })
+            .collect();
+        actions.advance_setup = targets(&setup, |p| p.advance_setup.is_some());
         actions
     }
 }
@@ -595,12 +639,36 @@ pub fn usb_id(device: &UsbIdentity) -> String {
     format!("{:04x}:{:04x}", device.vendor_id, device.product_id)
 }
 
-pub fn power_reading(power: &PortPower) -> String {
-    let kind = match power.agreement {
-        PowerAgreement::Pd | PowerAgreement::Supply => "",
-        PowerAgreement::TypeC => "USB-C ",
-    };
-    format!("{kind}{}", profile(power.millivolts, power.milliamps))
+pub fn power_source(feed: Supply) -> Option<&'static str> {
+    match feed {
+        Supply::Host => Some("Host"),
+        Supply::External => Some("External"),
+        Supply::Off => None,
+    }
+}
+
+pub fn power_title_for(agreement: PowerAgreement) -> &'static str {
+    match agreement {
+        PowerAgreement::Pd => "PD Contract",
+        PowerAgreement::TypeC => "Advertised Power",
+        PowerAgreement::Supply => "Setpoint",
+    }
+}
+
+fn voltage_and_current(millivolts: u16, milliamps: u16) -> String {
+    format!(
+        "{} V {}",
+        scaled(millivolts.into(), 1000),
+        amps(milliamps.into())
+    )
+}
+
+pub fn power_reading(power: PortPower) -> String {
+    if power.agreement == PowerAgreement::Supply {
+        voltage_and_current(power.millivolts, power.milliamps)
+    } else {
+        profile(power.millivolts, power.milliamps)
+    }
 }
 
 pub fn supply_profile_reading(supply: SupplyProfile) -> String {
@@ -609,12 +677,11 @@ pub fn supply_profile_reading(supply: SupplyProfile) -> String {
 
 /// Such as `15 V 3 A (45 W)`.
 fn profile(millivolts: u16, milliamps: u16) -> String {
-    let (millivolts, milliamps) = (u64::from(millivolts), u64::from(milliamps));
+    let microwatts = u64::from(millivolts) * u64::from(milliamps);
     format!(
-        "{} V {} ({} W)",
-        scaled(millivolts, 1000),
-        amps(milliamps),
-        scaled(millivolts * milliamps, 1_000_000)
+        "{} ({} W)",
+        voltage_and_current(millivolts, milliamps),
+        scaled(microwatts, 1_000_000)
     )
 }
 
@@ -654,14 +721,14 @@ pub fn whole_watts(milliwatts: u32) -> u32 {
     (milliwatts + 500) / 1000
 }
 
-/// The port's USB connection, such as `USB 3 (10 Gb/s) · Debug USB`.
+/// The port's USB connection, such as `USB 3 (10 Gb/s), Debug USB`.
 pub fn usb_title(port: &PortView) -> Option<String> {
     let Some(link) = port.link else {
         return port.debug_usb.then(|| "Debug USB".into());
     };
     let mut title = link_title(link, port.link_mbps);
     if port.debug_usb {
-        title.push_str(" · Debug USB");
+        title.push_str(", Debug USB");
     }
     Some(title)
 }
@@ -782,30 +849,9 @@ pub fn erase_title(erase: &EraseVerdict) -> String {
     }
 }
 
-/// When each restore or revive under way among the devices should finish, if known.
-pub fn restore_finishes<'a>(
-    devices: impl IntoIterator<Item = &'a Device>,
-) -> Vec<Option<DateTime<Utc>>> {
-    devices
-        .into_iter()
-        .filter_map(|device| match device.port.status {
-            PortStatus::Working {
-                kind: JobKind::Restore | JobKind::Revive,
-                percent: Some(_),
-                finish_at,
-                ..
-            } => Some(finish_at),
-            _ => None,
-        })
-        .collect()
-}
-
-/// Minutes until the last finish, while every finish is known and still ahead.
-pub fn minutes_remaining(
-    finishes: impl IntoIterator<Item = Option<DateTime<Utc>>>,
-    now: DateTime<Utc>,
-) -> Option<i64> {
-    let seconds = iasis_api::restore_remaining_secs(finishes, now)?;
+/// Round live estimates to minutes. An elapsed estimate is no longer useful.
+pub fn minutes_remaining(finish: Option<DateTime<Utc>>, now: DateTime<Utc>) -> Option<i64> {
+    let seconds = iasis_api::restore_remaining_secs([finish], now)?;
     Some(if seconds < 60 {
         0
     } else {
@@ -815,20 +861,6 @@ pub fn minutes_remaining(
 
 pub fn time_remaining(minutes: i64) -> String {
     format!("{} remaining", about_minutes(minutes))
-}
-
-/// The window subtitle while restores run, such as `3 restores — About 14 min remaining`.
-pub fn restores_subtitle(count: usize, minutes: Option<i64>) -> String {
-    let restores = if count == 1 {
-        "1 restore".to_owned()
-    } else {
-        format!("{count} restores")
-    };
-    match (count, minutes) {
-        (0, _) => String::new(),
-        (_, None) => format!("{restores} in progress"),
-        (_, Some(minutes)) => format!("{restores} — {}", time_remaining(minutes)),
-    }
 }
 
 pub fn about_minutes(minutes: i64) -> String {
@@ -867,6 +899,10 @@ pub fn duration_text(duration: TimeDelta) -> String {
     }
 }
 
+pub fn port_location(hub: &str, port: Port) -> String {
+    format!("{hub} · {}", port.number())
+}
+
 /// The local date and time to the second, in the locale's own formats.
 pub fn local_time(at: DateTime<Utc>) -> String {
     gtk::glib::DateTime::from_unix_local(at.timestamp())
@@ -887,6 +923,9 @@ pub fn image_subtitle(image: &Image, fetch: Option<&iasis_api::Fetch>) -> String
     let mut size = byte_count(image.bytes);
     if let Some(progress) = fetch.filter(|f| f.id == image.id) {
         size = format!("{} of {size}", byte_count(progress.done));
+        if let Some(minutes) = minutes_remaining(progress.estimated_completion_at, now()) {
+            size.push_str(&format!(" · {}", time_remaining(minutes)));
+        }
     }
     if let Some(summary) = &image.summary {
         format!("{summary} · {size}")
@@ -913,30 +952,38 @@ pub fn byte_count(bytes: u64) -> String {
 
 pub fn kind_icon(kind: Option<DeviceKind>) -> &'static str {
     match kind {
-        Some(DeviceKind::IPad) => "computer-apple-ipad-symbolic",
+        Some(DeviceKind::IPad) => TABLET_ICON,
         Some(DeviceKind::IPhone) => "phone-apple-iphone-symbolic",
         Some(DeviceKind::IPod) => "multimedia-player-apple-ipod-touch-symbolic",
+        Some(DeviceKind::MacBook) => "tools.iasis-laptop-symbolic",
+        Some(DeviceKind::MacPro) => "tools.iasis-pc-case-symbolic",
         Some(kind) if kind.is_mac() => "computer-symbolic",
         Some(DeviceKind::HomePod | DeviceKind::HomePodMini) => "audio-speakers-symbolic",
         Some(DeviceKind::AppleTv) => "tv-symbolic",
-        Some(DeviceKind::AppleWatch) => "preferences-system-time-symbolic",
-        Some(DeviceKind::UsbHub) => "tools.iasis-usb-symbolic",
+        Some(DeviceKind::AppleWatch) => WATCH_ICON,
+        Some(DeviceKind::AppleVision) => GOGGLES_ICON,
+        Some(DeviceKind::UsbHub) => crate::row::LINK_ICON,
         Some(DeviceKind::Iasis) => "tools.iasis-symbolic",
         _ => UNKNOWN_ICON,
     }
 }
 
 pub const UNKNOWN_ICON: &str = "dialog-question-symbolic";
+pub const ARCHIVE_ICON: &str = "tools.iasis-file-archive-symbolic";
+const TABLET_ICON: &str = "tools.iasis-tablet-symbolic";
+const WATCH_ICON: &str = "tools.iasis-watch-symbolic";
+const GOGGLES_ICON: &str = "tools.iasis-rectangle-goggles-symbolic";
 
 pub fn system_icon(os: &str) -> &'static str {
     match os {
         "macOS" => "computer-symbolic",
-        "iPadOS" => "computer-apple-ipad-symbolic",
+        "iPadOS" => TABLET_ICON,
         "iOS" => "phone-apple-iphone-symbolic",
         "tvOS" => "tv-symbolic",
-        "watchOS" => "preferences-system-time-symbolic",
+        "watchOS" => WATCH_ICON,
+        "visionOS" => GOGGLES_ICON,
         "HomePod Software" => "audio-speakers-symbolic",
-        _ => "package-x-generic-symbolic",
+        _ => ARCHIVE_ICON,
     }
 }
 
@@ -975,6 +1022,19 @@ mod tests {
     }
 
     #[test]
+    fn attachment_name_follows_discovery() {
+        let mut device = devices(&fixtures::state()).remove(0);
+        device.port.occupied = true;
+        device.port.device = None;
+        device.port.status = PortStatus::Identifying;
+        assert_eq!(device.name().as_deref(), Some("Identifying…"));
+        device.port.status = PortStatus::Idle;
+        assert_eq!(device.name().as_deref(), Some("Unknown Device"));
+        device.port.device = Some("USB Serial".into());
+        assert_eq!(device.name().as_deref(), Some("USB Serial"));
+    }
+
+    #[test]
     fn job_duration_stops_at_the_recorded_finish() {
         let jobs = fixtures::state().jobs;
         let now = jobs[0].started_at + TimeDelta::seconds(90);
@@ -1010,12 +1070,7 @@ mod tests {
         state.hubs[0].ports[0].switchable = false;
         assert!(actions(&devices(&state)[..2]).power_on.is_empty());
 
-        assert_eq!(
-            actions(&list[1..2]).power_cycle,
-            Some(Request::PowerCycle {
-                hubs: selections(&[&list[1]]).unwrap()
-            })
-        );
+        assert_eq!(actions(&list[1..2]).power_cycle, selections(&[&list[1]]));
         assert!(
             actions(&[list[1].clone(), list[3].clone()])
                 .power_cycle
@@ -1024,7 +1079,7 @@ mod tests {
     }
 
     #[test]
-    fn power_follows_the_port_feed_and_only_names_voltages_being_enabled() {
+    fn power_marks_the_actual_feed_and_commands_keep_the_setpoint() {
         let mut rows = devices(&fixtures::state());
         let supply = |millivolts| {
             PowerPolicy::Supply(iasis_api::Setpoint {
@@ -1032,37 +1087,35 @@ mod tests {
                 milliamps: 1000,
             })
         };
-        assert_eq!(rows[1].power_rating(), "27 W");
+        assert_eq!(rows[1].power_rating(), "9 V 3 A");
         assert_eq!(rows[0].power_rating(), "");
+        rows[0].hub_supply = Supply::Host;
         rows[0].port.feed = Supply::Host;
+        assert_eq!(rows[0].power_rating(), "");
+        assert_eq!(rows[0].power_help().as_deref(), Some("Host power"));
+        rows[0].hub_supply = Supply::External;
         assert_eq!(rows[0].power_rating(), "Host");
-        assert_eq!(rows[0].power(), "Host · 5 V shared");
+        assert_eq!(power_source(rows[0].port.feed), Some("Host"));
         rows[0].port.feed = Supply::Off;
         rows[0].port.enabled = false;
         rows[0].port.power_policy = supply(20_000);
         rows[4].port.power_policy = supply(9000);
-        assert_eq!(rows[0].power_rating(), "Off");
-        assert_eq!(rows[0].power(), "Off · 20 V / 1 A saved");
-        assert_eq!(
-            actions(&rows[4..]).power_labels()[0],
-            Some("Retry Power (9 V)")
-        );
-        assert_eq!(
-            actions(&rows).power_labels()[0],
-            Some("Turn Power On (20 V)")
-        );
+        assert_eq!(rows[0].power_rating(), "20 V 1 A");
+        assert!(rows[0].name().is_none());
+        assert_eq!(rows[0].power_issue(), None);
+        assert_eq!(rows[0].power_help().as_deref(), Some("Power off"));
+        assert!(rows[0].row_status().is_none());
+        assert_eq!(actions(&rows[4..]).power_labels()[0], Some("Retry Power"));
+        assert_eq!(actions(&rows).power_labels()[0], Some("Turn 1 Port On"));
         rows[1].port.enabled = false;
         assert_eq!(
             actions(&rows[1..2]).power_labels()[0],
             Some("Turn Power On")
         );
-        assert_eq!(
-            actions(&rows).power_labels()[0],
-            Some("Turn Power On (USB, 20 V)")
-        );
+        assert_eq!(actions(&rows).power_labels()[0], Some("Turn 2 Ports On"));
         rows[1].port.power_policy = supply(9000);
         let menu = actions(&rows);
-        assert_eq!(menu.power_labels()[0], Some("Turn Power On (9 V, 20 V)"));
+        assert_eq!(menu.power_labels()[0], Some("Turn 2 Ports On"));
         rows[0].port.power_policy = supply(9000);
         rows[1].port.power_policy = supply(20_000);
         assert_eq!(menu.power_labels(), actions(&rows).power_labels());
@@ -1070,20 +1123,38 @@ mod tests {
     }
 
     #[test]
+    fn a_waiting_port_is_enabled_and_can_be_switched_off() {
+        let mut row = devices(&fixtures::state()).remove(1);
+        row.port.status = PortStatus::WaitingForPower;
+        row.port.hint = row.port.connection_hint(Supply::External);
+        row.port.feed = Supply::Off;
+        row.port.power = None;
+        row.port.power_cycle = false;
+        assert_eq!(row.power_issue().as_deref(), Some("Waiting for power"));
+        assert!(row.row_status().is_none());
+        assert!(power_source(row.port.feed).is_none());
+        assert_eq!(
+            actions(&[row]).power_labels(),
+            [None, Some("Turn Power Off"), None]
+        );
+    }
+
+    #[test]
     fn power_readings_mark_a_type_c_current_and_scale_their_units() {
         for (agreement, millivolts, milliamps, expected) in [
-            (PowerAgreement::TypeC, 5000, 1500, "USB-C 5 V 1.5 A (7.5 W)"),
+            (PowerAgreement::Pd, 15000, 2330, "15 V 2.33 A (34.95 W)"),
+            (PowerAgreement::TypeC, 5000, 1500, "5 V 1.5 A (7.5 W)"),
             (PowerAgreement::Pd, 20000, 780, "20 V 780 mA (15.6 W)"),
             (PowerAgreement::Pd, 20000, 2250, "20 V 2.25 A (45 W)"),
             (PowerAgreement::Pd, 20000, 0, "20 V 0 A (0 W)"),
-            (PowerAgreement::Supply, 12000, 1500, "12 V 1.5 A (18 W)"),
+            (PowerAgreement::Supply, 12000, 1500, "12 V 1.5 A"),
         ] {
             let power = PortPower {
                 agreement,
                 millivolts,
                 milliamps,
             };
-            assert_eq!(power_reading(&power), expected);
+            assert_eq!(power_reading(power), expected);
         }
     }
 
@@ -1111,6 +1182,7 @@ mod tests {
             ),
         ];
         let device = &devices(&state)[3];
+        assert_eq!(device.row_status().as_deref(), Some("Setup Failed"));
         assert_eq!(device.mark(), Mark::Failed);
         assert_eq!(device.summary().as_deref(), Some("Advance Setup failed"));
 
@@ -1133,6 +1205,10 @@ mod tests {
             ),
         ];
         assert_eq!(devices(&state)[3].mark(), Mark::Unconfirmed);
+        assert_eq!(
+            devices(&state)[3].row_status().as_deref(),
+            Some("Restore Unconfirmed")
+        );
     }
 
     #[test]
@@ -1142,43 +1218,23 @@ mod tests {
         state.hubs[0].ports[2].operations = vec![OperationSummary {
             kind: JobKind::Restore,
             state: OperationState::Intervention,
-            status: "Waiting".into(),
+            status: "Unlock".into(),
             detail: Some(instruction.into()),
         }];
         let device = &devices(&state)[2];
+        assert_eq!(device.row_status().as_deref(), Some("Unlock"));
         assert_eq!(device.summary().as_deref(), Some(instruction));
         assert_eq!(device.mark(), Mark::Intervention);
     }
 
     #[test]
-    fn the_estimate_is_the_last_finish_while_every_active_restore_has_one() {
-        let mut state = fixtures::state();
-        let remaining =
-            |state: &State, now| minutes_remaining(restore_finishes(&devices(state)), now);
-        let working = |kind, finish_at| PortStatus::Working {
-            kind,
-            percent: Some(0),
-            finish_at,
-        };
-        // The iPad's restore is due at 1000 s and a Mac's revive at 1090 s.
-        state.hubs[0].ports[2].status = working(JobKind::Restore, Some(at(1000)));
-        state.hubs[0].ports[3].status = working(JobKind::Revive, Some(at(1090)));
-        assert_eq!(remaining(&state, at(935)), Some(3));
-        assert_eq!(remaining(&state, at(999)), Some(2));
-        assert_eq!(remaining(&state, at(1000)), None);
-
-        // A restore with no estimate makes the whole estimate unknown.
-        state.hubs[0].ports[1].status = working(JobKind::Restore, None);
-        assert!(remaining(&state, at(935)).is_none());
-
-        // Setup steps and finished restores leave the estimate. Under a minute reads as zero.
-        state.hubs[0].ports[1].status = working(JobKind::AdvanceSetup, None);
-        state.hubs[0].ports[2].status = PortStatus::Finished {
-            kind: JobKind::Restore,
-        };
-        assert_eq!(remaining(&state, at(1030)), Some(1));
-        assert_eq!(remaining(&state, at(1031)), Some(0));
-        assert_eq!(remaining(&state, at(1090)), None);
+    fn an_individual_estimate_expires_at_its_finish() {
+        let finish = Some(at(1090));
+        assert_eq!(minutes_remaining(finish, at(935)), Some(3));
+        assert_eq!(minutes_remaining(finish, at(1030)), Some(1));
+        assert_eq!(minutes_remaining(finish, at(1031)), Some(0));
+        assert_eq!(minutes_remaining(finish, at(1090)), None);
+        assert_eq!(minutes_remaining(None, at(935)), None);
     }
 
     #[test]
@@ -1211,11 +1267,40 @@ mod tests {
             ])
         );
         let mixed = actions(&on(&state, &[3, 4]));
-        assert!(mixed.restore.is_none() && mixed.revive.is_none());
-        let ready = actions(&on(&state, &[2, 4]));
-        assert_eq!(ready.restore, ready.revive);
+        assert!(mixed.restore.is_none());
         state.hubs[1].session = None;
         assert!(actions(&on(&state, &[2, 4])).restore.is_none());
+    }
+
+    #[test]
+    fn counts_and_requests_skip_only_empty_or_satisfied_targets() {
+        let mut state = fixtures::state();
+        state.hubs[0].ports[1].restore = true;
+        let rows = on(&state, &[1, 2, 4]);
+        let offered = actions(&rows);
+        assert_eq!(rows[1].state(), Some("DFU"));
+        assert!(rows[1].row_status().is_none());
+        assert_eq!(
+            offered.device_labels(),
+            [
+                "Restore 2 Devices…",
+                "Revive 2 Devices",
+                "Enter DFU on 1 Device",
+                "Restart 2 Devices",
+                "Advance Setup",
+            ]
+        );
+        assert_eq!(offered.restore, selections(&[&rows[1], &rows[2]]));
+        assert_eq!(offered.restart, offered.restore);
+        assert_eq!(offered.dfu, selections(&[&rows[2]]));
+        assert_eq!(offered.power_labels()[1], Some("Turn 3 Ports Off"));
+        assert_eq!(offered.power_off.len(), 3);
+
+        // A retained identity is not an empty socket or a confirmed DFU device.
+        state.hubs[0].ports[1].occupied = false;
+        let pending = actions(&on(&state, &[1, 2, 4]));
+        assert!(pending.dfu.is_none() && pending.restart.is_none() && pending.restore.is_none());
+        assert!(actions(&on(&state, &[2, 3])).power_off.is_empty());
     }
 
     #[test]
@@ -1227,7 +1312,7 @@ mod tests {
             target(2, 2, 0x0010_0000_a515_0007),
             target(4, 4, 0x0002_0000_a515_0009),
         );
-        assert!(all.dfu.is_none() && all.restart.is_none() && all.revive.is_none());
+        assert!(all.dfu.is_none() && all.restart.is_none());
         let selection = |targets: Vec<Target>| {
             vec![Selection {
                 hub: hub.into(),
@@ -1237,23 +1322,11 @@ mod tests {
         };
         let list = devices(&state);
         let pair = actions(&[list[1].clone(), list[3].clone()]);
-        assert_eq!(
-            pair.dfu,
-            Some(Request::Dfu {
-                hubs: selection(vec![other])
-            })
-        );
-        assert_eq!(
-            pair.restart,
-            Some(Request::Restart {
-                hubs: selection(vec![mac, other])
-            })
-        );
+        assert_eq!(pair.dfu, Some(selection(vec![other])));
+        assert_eq!(pair.restart, Some(selection(vec![mac, other])));
         assert_eq!(
             actions(&[list[3].clone()]).dfu,
-            Some(Request::Dfu {
-                hubs: selection(vec![other])
-            })
+            Some(selection(vec![other]))
         );
         state.hubs[0].ports[1].restore = true;
         assert_eq!(
@@ -1272,21 +1345,16 @@ mod tests {
         let offered = actions(&chosen(&state));
         assert!(offered.restart.is_some());
         assert!(offered.restore.is_none());
-        assert!(offered.revive.is_none() && offered.advance_setup.is_none());
-        assert_eq!(
-            offered.dfu,
-            Some(Request::Dfu {
-                hubs: selections(&[&devices(&state)[3]]).unwrap()
-            })
-        );
+        assert!(offered.advance_setup.is_none());
+        assert_eq!(offered.dfu, selections(&[&devices(&state)[3]]));
         state.hubs[0].ports[3].dfu = None;
         for mode in [DeviceMode::Dfu, DeviceMode::PortDfu] {
             state.hubs[0].ports[3].mode = Some(mode);
             assert!(actions(&chosen(&state)).dfu.is_none());
         }
         state.hubs[0].ports[3].dfu = Some(DfuAction::Enter);
+        // The displayed mode survives even when the agent can no longer confirm it.
         state.hubs[0].ports[1].dfu = None;
-        state.hubs[0].ports[1].mode = Some(DeviceMode::PortDfu);
         assert!(actions(&chosen(&state)).dfu.is_none());
     }
 
@@ -1296,19 +1364,20 @@ mod tests {
         let offered = |state: &State, ports: &[u8]| -> Vec<u8> {
             match actions(&on(state, ports)).advance_setup {
                 None => Vec::new(),
-                Some(Request::AdvanceSetup { hubs, setup }) => {
-                    assert!(setup.is_empty());
-                    hubs.iter()
-                        .flat_map(|hub| &hub.targets)
-                        .map(|target| target.port.number())
-                        .collect()
-                }
-                Some(request) => panic!("{request:?} is not Advance Setup"),
+                Some(hubs) => hubs
+                    .iter()
+                    .flat_map(|hub| &hub.targets)
+                    .map(|target| target.port.number())
+                    .collect(),
             }
         };
         state.hubs[0].ports[1].advance_setup = Some(SetupAction::Advance);
         state.hubs[0].ports[3].advance_setup = Some(SetupAction::Complete);
         assert_eq!(offered(&state, &[2, 4]), [2]);
+        assert_eq!(
+            actions(&on(&state, &[2, 4])).device_labels()[4],
+            "Advance Setup on 1 Device"
+        );
         assert!(offered(&state, &[4]).is_empty());
 
         state.hubs[0].ports[2].advance_setup = Some(SetupAction::Check);

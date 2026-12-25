@@ -1,7 +1,7 @@
-using CommunityToolkit.WinUI.Controls;
 using Iasis.Agent;
 using Iasis.Devices;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
@@ -10,30 +10,28 @@ using Hub = Iasis.Agent.Hub;
 namespace Iasis;
 
 /// The hub's settings, power input and identity.
-public sealed partial class HubDetails : SettingsPage
+public sealed partial class HubDetails : StackPanel
 {
-    internal const string UpdateWarning = "Disconnects all devices. All ports restart on Automatic.";
     private readonly AgentModel model;
+    private readonly Window owner;
     private readonly string serial;
     private readonly TextBox name = new()
     {
         PlaceholderText = "Iasis",
-        MinWidth = 180,
     };
-    private readonly SettingsCard nameCard;
-    private readonly Slider brightness = new() { Minimum = 10, Maximum = 100, MinWidth = 180, StepFrequency = 1 };
-    private readonly SettingsCard brightnessCard;
+    private readonly TextBlock title = Make.Text("", "BodyStrongTextBlockStyle", wrap: true);
+    private readonly StackPanel configuration;
+    private readonly Slider brightness = new() { Minimum = 10, Maximum = 100, StepFrequency = 1 };
     private readonly TextBlock powerHeader;
-    private readonly FactRow source = new("Source");
-    private readonly FactRow input = new("Input");
-    private readonly FactRow profiles = new("Supply Profiles");
+    private readonly FactRow link = new("USB Link");
+    private readonly FactRow source = new("Power Source");
+    private readonly FactRow input = new("PD Contract");
     private readonly FactRow reserved = new("Reserved");
     private readonly FactRow hostCurrent = new("Host Current");
     private readonly FactRow hostLimit = new("Shared by Ports");
     private readonly FactRow hardware = new("Hardware Version");
     private readonly FactRow firmware = new("IasisOS");
-    private readonly Button update = new() { HorizontalAlignment = HorizontalAlignment.Right };
-    private readonly TextBlock updateWarning = Make.Text(UpdateWarning, "CaptionSecondary", wrap: true);
+    private readonly Button update = new() { Content = "Update IasisOS…", HorizontalAlignment = HorizontalAlignment.Right };
     private readonly ProgressRing updating = new() { IsActive = true, Width = 16, Height = 16, MinWidth = 16, MinHeight = 16, HorizontalAlignment = HorizontalAlignment.Right };
     private readonly LightLevelEdit level = new();
     private string? editingName;
@@ -41,17 +39,27 @@ public sealed partial class HubDetails : SettingsPage
     private bool placing;
     private Hub? hub;
 
-    public HubDetails(AgentModel model, string serial)
+    public HubDetails(Window owner, AgentModel model, string serial)
     {
+        this.owner = owner;
         this.model = model;
         this.serial = serial;
-        nameCard = Card("Name", name);
+        Spacing = 8;
         Make.LimitToHubText(name);
-        brightnessCard = Card("Light Brightness", brightness);
+        name.Header = "Name";
+        brightness.Header = "LED Brightness";
+        AutomationProperties.SetName(name, "Hub Name");
+        AutomationProperties.SetName(brightness, "LED Brightness");
+        Children.Add(title);
+        Children.Add(firmware);
+        Children.Add(updating);
+        Children.Add(update);
+        configuration = new StackPanel { Spacing = 8, Children = { name, brightness } };
+        Children.Add(configuration);
         powerHeader = Section("Power");
-        Facts(source, input, profiles, reserved, hostCurrent, hostLimit);
+        Facts(source, input, reserved, hostCurrent, hostLimit);
         Section("About");
-        Facts(new FactRow("Serial Number") { Value = serial }, hardware, firmware, updating, updateWarning, update);
+        Facts(new FactRow("Serial Number") { Value = serial }, hardware, link);
 
         name.TextChanged += (_, _) =>
         {
@@ -77,7 +85,7 @@ public sealed partial class HubDetails : SettingsPage
         };
         brightness.AddHandler(PointerCaptureLostEvent, new PointerEventHandler((_, _) => ReleaseLevel()), true);
         brightness.AddHandler(KeyUpEvent, new KeyEventHandler((_, _) => ReleaseLevel()), true);
-        update.Click += (_, _) => model.UpdateFirmware(serial);
+        update.Click += (_, _) => ConfirmUpdate();
         Loaded += (_, _) => model.Changed += Render;
         Unloaded += (_, _) =>
         {
@@ -87,19 +95,16 @@ public sealed partial class HubDetails : SettingsPage
         Render();
     }
 
-    /// The hub was unplugged.
-    public event Action? Gone;
-
-    public override void Render()
+    private void Render()
     {
         hub = model.State?.Hubs.FirstOrDefault(hub => hub.Serial == serial);
         if (hub is not { } current)
         {
-            Gone?.Invoke();
             return;
         }
         var usable = current.Ports.Count > 0;
-        foreach (var part in new UIElement[] { nameCard, brightnessCard, powerHeader, source })
+        title.Text = current.Title;
+        foreach (var part in new UIElement[] { configuration, powerHeader })
         {
             Make.Collapse(part, !usable);
         }
@@ -112,26 +117,63 @@ public sealed partial class HubDetails : SettingsPage
         brightness.Value = level.Value(current.Brightness);
         placing = false;
 
-        source.Value = current.Supply switch
+        var onHost = usable && (current.Supply == Supply.Host || current.Ports.Any(port => port.Feed == Supply.Host));
+        var hostAllowance = onHost && current.HostAllowanceMa is { } allowance ? PowerReadings.Amps(allowance) : null;
+        // A contract or a host current already says where the power comes from.
+        Show(source, !usable || current.SupplyProfile is not null || hostAllowance is not null ? null : current.Supply switch
         {
-            Supply.External => "PD IN",
+            Supply.External => "External",
             Supply.Host => "Host",
             _ => "None",
-        };
+        });
         Show(input, current.SupplyProfile?.Reading());
-        Show(profiles, current.SupplyProfiles.Count > 0 ? string.Join('\n', current.SupplyProfiles.Select(profile => profile.Reading())) : null);
         Show(reserved, current.Pool is { } pool ? $"{PowerReadings.Watts(pool.ReservedMw)} of {PowerReadings.Watts(pool.BudgetMw)}" : null);
-        var onHost = usable && (current.Supply == Supply.Host || current.Ports.Any(port => port.Feed == Supply.Host));
-        Show(hostCurrent, onHost && current.HostAllowanceMa is { } allowance ? PowerReadings.Amps(allowance) : null);
+        Show(hostCurrent, hostAllowance);
         Show(hostLimit, onHost && current.HostLimitMa is { } limit ? PowerReadings.Amps(limit) : null);
 
         hardware.Value = current.Hardware ?? "Unknown";
+        Show(link, current.Upstream()?.Title(current.UpstreamMbps));
         Show(firmware, current.Firmware.Length > 0 ? current.Firmware : null);
         var installing = model.Updating.Contains(serial);
         Make.Collapse(update, current.Update is null || installing);
-        Make.Collapse(updateWarning, current.Update is null || installing);
-        update.Content = current.Update is { } offered ? $"Update to {offered.Version}" : "";
         Make.Collapse(updating, !installing);
+    }
+
+    private async void ConfirmUpdate()
+    {
+        if (hub is not { Update: { } offer } shown || model.Updating.Contains(serial))
+        {
+            return;
+        }
+        var answer = await Dialogs.Show(new ContentDialog
+        {
+            Title = $"Update {shown.Title} to IasisOS {offer.Version}?",
+            Content = Make.Text("Updating this hub will disconnect all devices and reset each port's power settings.", wrap: true),
+            PrimaryButtonText = "Update",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close,
+        }, owner);
+        if (answer != ContentDialogResult.Primary)
+        {
+            return;
+        }
+        var current = model.State?.Hubs.FirstOrDefault(item => item.Serial == serial);
+        if (current?.Update?.Version == offer.Version && current.Session == shown.Session)
+        {
+            model.UpdateFirmware(serial);
+        }
+        else
+        {
+            await Dialogs.Alert(owner, "Update Changed", "Review the available update in Hub Details.");
+        }
+    }
+
+    private TextBlock Section(string label)
+    {
+        var header = Make.Text(label, "BodyStrongTextBlockStyle");
+        header.Margin = new Thickness(0, 8, 0, 0);
+        Children.Add(header);
+        return header;
     }
 
     private static void Show(FactRow row, string? value)

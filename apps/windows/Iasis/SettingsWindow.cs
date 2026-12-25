@@ -4,7 +4,7 @@ using Microsoft.UI.Xaml.Controls;
 
 namespace Iasis;
 
-/// General, Restore and Images settings.
+/// Defaults for this computer.
 public sealed partial class SettingsWindow : Window
 {
     private readonly AgentModel model;
@@ -19,10 +19,10 @@ public sealed partial class SettingsWindow : Window
     private readonly ScrollViewer scroller = new();
     private SettingsPage? page;
 
-    public SettingsWindow(App app, AgentModel model)
+    public SettingsWindow(AgentModel model)
     {
         this.model = model;
-        foreach (var (title, glyph) in new[] { ("General", Glyphs.Settings), ("Restore", Glyphs.Restore), ("Images", "\uEDA2") })
+        foreach (var (title, glyph) in new[] { ("General", Glyphs.Settings), ("Restore", Glyphs.Restore) })
         {
             navigation.MenuItems.Add(new NavigationViewItem { Content = title, Tag = title, Icon = new FontIcon { Glyph = glyph } });
         }
@@ -47,7 +47,6 @@ public sealed partial class SettingsWindow : Window
         page = name switch
         {
             "Restore" => new RestorePage(this, model),
-            "Images" => new ImagesPage(this, model),
             _ => new GeneralPage(),
         };
         scroller.Content = new StackPanel

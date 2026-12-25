@@ -59,62 +59,18 @@ extension AgentState.OperationStep {
     }
 }
 
-/// Restores and revives under way, and when the last should finish.
-struct ActiveRestores {
-    let count: Int
-    let estimate: TimeEstimate?
-
-    init(devices: [Device]) {
-        var finishes: [Date?] = []
-        for device in devices {
-            if case let .working(step, .some, finishAt) = device.port.status, step == .restore || step == .revive {
-                finishes.append(finishAt)
-            }
-        }
-        count = finishes.count
-        let known = finishes.compactMap(\.self)
-        if known.count == count, let first = known.min(), let last = known.max() {
-            estimate = TimeEstimate(finish: last, validUntil: first)
-        } else {
-            estimate = nil
-        }
-    }
-}
-
 struct TimeEstimate {
-    private let firstFinish: Date
-    private let lastFinish: Date
+    let finish: Date
 
-    init(finish: Date, validUntil: Date? = nil) {
-        firstFinish = validUntil ?? finish
-        lastFinish = finish
-    }
-
-    /// Nil once the first finish has passed.
-    func secondsRemaining(at date: Date) -> TimeInterval? {
-        date < firstFinish ? lastFinish.timeIntervalSince(date) : nil
-    }
-
-    /// Such as "About 4 min".
     func about(at date: Date) -> String? {
-        text(at: date, remaining: false)
-    }
-
-    /// Such as "About 4 min remaining".
-    func remaining(at date: Date) -> String? {
-        text(at: date, remaining: true)
-    }
-
-    private func text(at date: Date, remaining: Bool) -> String? {
-        guard let seconds = secondsRemaining(at: date) else { return nil }
-        // Foundation would say "About 0 min".
-        guard seconds >= 60 else { return remaining ? "Less than a minute remaining" : "Less than a minute" }
+        let seconds = finish.timeIntervalSince(date)
+        guard seconds > 0 else { return nil }
+        guard seconds >= 60 else { return "Less than a minute" }
         let formatter = DateComponentsFormatter()
         formatter.allowedUnits = [.hour, .minute]
         formatter.maximumUnitCount = 1
         formatter.unitsStyle = .short
         formatter.includesApproximationPhrase = true
-        formatter.includesTimeRemainingPhrase = remaining
         return formatter.string(from: seconds)
     }
 }

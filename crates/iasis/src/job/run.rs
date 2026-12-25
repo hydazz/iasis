@@ -327,12 +327,12 @@ impl Run {
                 "Installation complete. The agent stopped during restart. Check the device."
             }
             StepKind::Restore => {
-                "The Iasis agent stopped during the restore. Check the device before restoring it again."
+                "The agent stopped during the restore. Check the device before restoring it again."
             }
             StepKind::Revive => {
-                "The Iasis agent stopped during the revive. Check the device before reviving it again."
+                "The agent stopped during the revive. Check the device before reviving it again."
             }
-            _ => "The Iasis agent stopped during setup. Check the device before continuing setup.",
+            _ => "The agent stopped during setup. Check the device before continuing setup.",
         };
         self.stop(StepState::Unconfirmed, message.into());
     }
