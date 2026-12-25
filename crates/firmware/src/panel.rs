@@ -10,6 +10,7 @@ const OFF: [u8; 3] = [0; 3];
 const RED: [u8; 3] = [32, 0, 0];
 const GREEN: [u8; 3] = [0, 12, 0];
 const WHITE: [u8; 3] = [8, 8, 8];
+const CYAN: [u8; 3] = [0, 14, 14];
 const BLUE: [u8; 3] = [0, 8, 24];
 const AMBER: [u8; 3] = [24, 10, 0];
 const PURPLE: [u8; 3] = [24, 0, 24];
@@ -26,6 +27,7 @@ fn port(status: &Status, index: Port, now: u64) -> ([u8; 3], bool) {
         Hue::Green => GREEN,
         Hue::White => WHITE,
         Hue::Blue => BLUE,
+        Hue::Cyan => CYAN,
         Hue::Amber => AMBER,
         Hue::Purple => PURPLE,
     };
@@ -76,7 +78,7 @@ fn indicators(status: &Status, control: &Button, now: u64, threshold: u8) -> [[u
         let mut pixels = egg::lights(played / egg::FRAME_MS);
         for index in Port::ALL {
             let (color, _) = port(status, index, now);
-            if color == RED {
+            if matches!(color, RED | CYAN) {
                 pixels[5 - index.index()] = color;
             }
         }
@@ -106,7 +108,7 @@ fn indicators(status: &Status, control: &Button, now: u64, threshold: u8) -> [[u
     let marked = control.marked(status);
     for index in Port::ALL {
         let (mut color, steady) = port(status, index, now);
-        if color != RED && marked & (1 << index.index()) == 0 {
+        if !matches!(color, RED | CYAN) && marked & (1 << index.index()) == 0 {
             color = color.map(|value| value.div_ceil(4));
         }
         let peak = scale(color);
@@ -252,13 +254,14 @@ mod tests {
     }
 
     #[test]
-    fn unselected_ports_dim_and_faults_stay_bright() {
+    fn unselected_ports_dim_and_faults_and_supplies_stay_bright() {
         let mut status = ready();
+        status.ports[2].state = PortState::Supplying;
         status.ports[3].state = PortState::Fault;
         status.ports[4].state = PortState::Unattached;
         let mut button = Button::default();
         let all = steady(&status);
-        assert_eq!(all[1..], [OFF, RED, GREEN, GREEN, GREEN]);
+        assert_eq!(all[1..], [OFF, RED, CYAN, GREEN, GREEN]);
         for now in (0..3600).step_by(30) {
             assert_eq!(indicators(&status, &button, now), all);
         }
@@ -267,7 +270,8 @@ mod tests {
         assert_eq!(pixels[0], all[0]);
         assert_eq!(pixels[1..3], [OFF, RED]);
         assert_eq!(pixels[4], GREEN);
-        assert!(dimmed(pixels[3], GREEN) && dimmed(pixels[5], GREEN));
+        assert_eq!(pixels[3], CYAN);
+        assert!(dimmed(pixels[5], GREEN));
     }
 
     #[test]

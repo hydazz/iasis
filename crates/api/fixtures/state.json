@@ -862,7 +862,7 @@
       "firmware": "0.1.0",
       "update": null,
       "upstream_mbps": null,
-      "supply": "host",
+      "supply": "external",
       "supply_profiles": [],
       "supply_profile": null,
       "host_allowance_ma": 3000,
@@ -926,10 +926,11 @@
           "enabled": true,
           "occupied": true,
           "status": {
-            "state": "dfu"
+            "state": "supplying",
+            "limiting": true
           },
-          "device": "MacBook Air (M1, 2020)",
-          "kind": "macbook",
+          "device": null,
+          "kind": null,
           "downstream_hub": null,
           "usb_device": null,
           "connected_devices": [],
@@ -937,28 +938,34 @@
           "serial": null,
           "system": null,
           "ecid": null,
-          "usb": "apple",
-          "mode": "dfu",
+          "usb": null,
+          "mode": null,
           "light": {
-            "hue": "purple",
-            "pulse": true,
+            "hue": "cyan",
+            "pulse": false,
             "dim": false
           },
-          "link": "usb2",
-          "link_mbps": 480,
-          "debug_usb": true,
-          "power": null,
-          "switchable": true,
-          "power_cycle": true,
-          "power_policy": {
-            "mode": "automatic"
+          "link": null,
+          "link_mbps": null,
+          "debug_usb": false,
+          "power": {
+            "agreement": "supply",
+            "millivolts": 12000,
+            "milliamps": 1500
           },
-          "reserved_mw": 0,
+          "switchable": true,
+          "power_cycle": false,
+          "power_policy": {
+            "mode": "supply",
+            "millivolts": 12000,
+            "milliamps": 1500
+          },
+          "reserved_mw": 18360,
           "fault": null,
           "dfu": false,
           "advance_setup": null,
-          "reboot": true,
-          "restore": true,
+          "reboot": false,
+          "restore": false,
           "job": null,
           "awaiting": null,
           "operations": [],

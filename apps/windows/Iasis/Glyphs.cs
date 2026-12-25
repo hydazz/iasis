@@ -76,6 +76,7 @@ internal static class Theme
         Agent.Hue.Red => "HueRed",
         Agent.Hue.Green => "HueGreen",
         Agent.Hue.Blue => "HueBlue",
+        Agent.Hue.Cyan => "HueCyan",
         Agent.Hue.Amber => "HueAmber",
         Agent.Hue.Purple => "HuePurple",
         _ => "HueWhite",

@@ -279,6 +279,7 @@ pub struct Inspector {
     label: adw::ActionRow,
     usb: adw::ActionRow,
     power: adw::ActionRow,
+    output: adw::ActionRow,
     reserved: adw::ActionRow,
     sharing: adw::ActionRow,
     connection: adw::PreferencesGroup,
@@ -370,15 +371,16 @@ impl Inspector {
         for row in [&state, &system, &usb_id, &serial, &ecid] {
             identity.add(row);
         }
-        let (port, label, usb, power, reserved, sharing) = (
+        let (port, label, usb, power, output, reserved, sharing) = (
             property("Port"),
             property("Label"),
             property("USB"),
             property("Power"),
+            property("Output"),
             property("Reserved"),
             property("Internet Sharing"),
         );
-        for row in [&port, &label, &usb, &power, &reserved, &sharing] {
+        for row in [&port, &label, &usb, &power, &output, &reserved, &sharing] {
             connection.add(row);
         }
         let policy = PolicyEditor::new(set_policy);
@@ -420,6 +422,7 @@ impl Inspector {
             label,
             usb,
             power,
+            output,
             reserved,
             sharing,
             connection,
@@ -436,6 +439,7 @@ impl Inspector {
             return self.show_power(selected);
         }
         self.connection.set_visible(true);
+        self.output.set_visible(false);
         self.reserved.set_visible(false);
         let off =
             matches!(selected, [device] if !device.port.enabled && device.port.fault.is_none());
@@ -488,6 +492,7 @@ impl Inspector {
         let power = port.power.as_ref().map(model::power_reading);
         let power = power.as_deref().unwrap_or("None");
         show_value(&self.power, Some(if port.enabled { power } else { "Off" }));
+        show_value(&self.output, device.output());
         show_value(&self.reserved, Some(&model::watts(port.reserved_mw)));
     }
 

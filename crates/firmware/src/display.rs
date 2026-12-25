@@ -369,6 +369,7 @@ fn label(port: &PortStatus, now: u64, restore_ready: bool) -> &'static str {
     match port.state {
         PortState::Disabled => "OFF",
         PortState::WaitingPower => "WAIT",
+        PortState::Supplying => "PSU",
         PortState::Unattached => "--",
         PortState::Ready | PortState::Contract if port.operable(restore_ready) => "RDY",
         PortState::Ready
@@ -446,10 +447,12 @@ fn port_line(status: &Status, port: &PortStatus) -> String<32> {
     } else if let Some(power) = port.power() {
         let (mv, ma) = (power.millivolts, power.milliamps);
         let prefix = match power.agreement {
-            PowerAgreement::Pd => "",
+            PowerAgreement::Pd | PowerAgreement::Supply => "",
             PowerAgreement::TypeC => "USB-C ",
         };
-        write!(line, "{prefix}{}V ", mv / 1000).unwrap();
+        line.push_str(prefix).unwrap();
+        iasis_pd::write_voltage(&mut line, mv).unwrap();
+        line.push(' ').unwrap();
         iasis_pd::write_current(&mut line, ma).unwrap();
         line.push_str(" (").unwrap();
         iasis_pd::write_power(&mut line, u32::from(mv) * u32::from(ma) / 1000).unwrap();
@@ -941,6 +944,14 @@ mod tests {
             (usb(1500), "USB-C 5V 1.5A (7.5W)"),
             (usb(3000), "USB-C 5V 3A (15W)"),
             (contract(9000, 2220), "9V 2.22A (19.98W)"),
+            (
+                PortStatus {
+                    state: PortState::Supplying,
+                    orientation: None,
+                    ..contract(4760, 500)
+                },
+                "4.76V 500mA (2.38W)",
+            ),
             // The host's 5 V / 0 mA contract carries Apple commands without supplying power.
             (
                 PortStatus {

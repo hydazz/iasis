@@ -5,9 +5,9 @@ use chrono::{DateTime, TimeDelta, Utc};
 use iasis_api::{
     Confirmed, DeviceKind, DeviceMode, EraseVerdict, HubView, Image, JobKind, JobRecord,
     OperationState, OperationStep, OperationSummary, Planned, Port, PortPower, PortStatus,
-    PortView, PowerAgreement, Prerequisite, Progress, Request, RestoreOptions, Selection,
-    SetupAction, SetupChoices, SharingPort, Shortage, State, StepKind, StepState, SupplyProfile,
-    Target, UsbIdentity, UsbLink,
+    PortView, PowerAgreement, PowerPolicy, Prerequisite, Progress, Request, RestoreOptions,
+    Selection, SetupAction, SetupChoices, SharingPort, Shortage, State, StepKind, StepState,
+    SupplyProfile, Target, UsbIdentity, UsbLink,
 };
 
 use crate::locales;
@@ -54,6 +54,8 @@ impl Device {
             None
         } else if self.port.status == PortStatus::Identifying {
             Some("Identifying…")
+        } else if self.is_supply() {
+            Some("Power Supply")
         } else {
             self.port
                 .device
@@ -62,9 +64,27 @@ impl Device {
         }
     }
 
+    /// The hub drives the port itself and doesn't look for a device.
+    fn is_supply(&self) -> bool {
+        self.port.occupied && matches!(self.port.power_policy, PowerPolicy::Supply(_))
+    }
+
+    /// What a supply is doing.
+    pub fn output(&self) -> Option<&'static str> {
+        match self.port.status {
+            PortStatus::Supplying { limiting: false } => Some("Supplying Power"),
+            PortStatus::Supplying { limiting: true } => Some("Limiting Current"),
+            PortStatus::WaitingForPower if self.is_supply() => Some("Waiting for Power"),
+            _ => None,
+        }
+    }
+
     /// The device-kind icon for anything attached. A device the agent hasn't identified gets
     /// the unknown icon.
     pub fn kind(&self) -> Option<&'static str> {
+        if self.is_supply() {
+            return Some("ac-adapter-symbolic");
+        }
         self.is_present().then(|| kind_icon(self.port.kind))
     }
 
@@ -547,7 +567,7 @@ pub fn usb_id(device: &UsbIdentity) -> String {
 
 pub fn power_reading(power: &PortPower) -> String {
     let kind = match power.agreement {
-        PowerAgreement::Pd => "",
+        PowerAgreement::Pd | PowerAgreement::Supply => "",
         PowerAgreement::TypeC => "USB-C ",
     };
     format!("{kind}{}", profile(power.millivolts, power.milliamps))
@@ -972,6 +992,7 @@ mod tests {
             (PowerAgreement::Pd, 20000, 780, "20 V 780 mA (15.6 W)"),
             (PowerAgreement::Pd, 20000, 2250, "20 V 2.25 A (45 W)"),
             (PowerAgreement::Pd, 20000, 0, "20 V 0 A (0 W)"),
+            (PowerAgreement::Supply, 12000, 1500, "12 V 1.5 A (18 W)"),
         ] {
             let power = PortPower {
                 agreement,

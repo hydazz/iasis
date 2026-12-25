@@ -192,7 +192,7 @@
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                     <!-- The label stays put between the views because both take this width. -->
-                                    <Grid Width="156">
+                                    <Grid Width="164">
                                         <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right"
                                                     Visibility="{x:Bind MarksVisibility, Mode=OneWay}">
                                             <Grid Width="18" ToolTipService.ToolTip="{x:Bind LinkHelp, Mode=OneWay}">
@@ -203,7 +203,7 @@
                                             </Grid>
                                             <Grid Width="18" ToolTipService.ToolTip="{x:Bind PowerHelp, Mode=OneWay}">
                                                 <FontIcon Glyph="&#xE945;" FontSize="14" Visibility="{x:Bind PowerVisibility, Mode=OneWay}"
-                                                          Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                          Style="{x:Bind PowerStyle, Mode=OneWay}" />
                                                 <Viewbox Width="14" Height="14" Visibility="{x:Bind PowerOffVisibility, Mode=OneWay}">
                                                     <Path Width="24" Height="24" Stroke="{ThemeResource TextFillColorSecondaryBrush}"
                                                           StrokeThickness="2" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
@@ -213,7 +213,7 @@
                                         </StackPanel>
                                         <!-- Fixed widths keep a policy in place as devices come and go. -->
                                         <StackPanel Orientation="Horizontal" Spacing="8" Visibility="{x:Bind AllocationVisibility, Mode=OneWay}">
-                                            <TextBlock Text="{x:Bind Policy, Mode=OneWay}" Width="92" TextAlignment="Right"
+                                            <TextBlock Text="{x:Bind Policy, Mode=OneWay}" Width="100" TextAlignment="Right"
                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                             <TextBlock Text="{x:Bind Rating, Mode=OneWay}" Width="56" TextAlignment="Right"
                                                        ToolTipService.ToolTip="{x:Bind PowerHelp, Mode=OneWay}" />

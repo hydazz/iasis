@@ -280,7 +280,7 @@ pub fn port(
         details.add("Power", words::power(power));
         details.add("Agreement", words::agreement(power.agreement));
     }
-    details.add("Policy", port.power_policy.to_string());
+    details.add("Policy", words::policy(port.power_policy));
     let summary = status(cx, port);
     if !matches!(port.status, PortStatus::Finished { .. })
         && port.intervention().is_none()
@@ -449,6 +449,7 @@ fn connection(state: PortState) -> &'static str {
         PortState::Debouncing => "Debouncing CC",
         PortState::Starting => "Starting VBUS",
         PortState::Ready | PortState::Contract => "Attached",
+        PortState::Supplying => "Supplying power",
         PortState::Discharging => "Releasing",
         PortState::Fault => "Held off after a fault",
     }

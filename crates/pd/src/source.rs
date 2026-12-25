@@ -21,6 +21,11 @@ pub const fn setpoint_mv(mv: u16) -> u16 {
     if mv == 5000 { 5100 } else { mv }
 }
 
+/// Write a voltage without rounding or trailing zeros.
+pub fn write_voltage(out: &mut impl core::fmt::Write, mv: u16) -> core::fmt::Result {
+    write_thousandths(out, mv.into(), "V")
+}
+
 /// Write an operating current without rounding or trailing zeros.
 pub fn write_current(out: &mut impl core::fmt::Write, ma: u16) -> core::fmt::Result {
     if (1..1000).contains(&ma) {
@@ -87,18 +92,22 @@ impl Contract {
         u32::from(self.millivolts) * u32::from(self.limit_ma) / 1000
     }
 
+    /// The converter can make this voltage from the input, within the budget.
+    pub fn funded(self, budget_mw: u32, input_mv: u16) -> bool {
+        supports_voltage(self.millivolts, input_mv) && self.cost_mw() <= budget_mw
+    }
+
     pub fn permitted(self, budget_mw: u32, input_mv: u16) -> bool {
-        supports_voltage(self.millivolts, input_mv)
+        self.funded(budget_mw, input_mv)
             && self.limit_ma <= Cable::FiveAmp.limit_ma(self.millivolts)
-            && self.cost_mw() <= budget_mw
     }
 }
 
 fn supports_voltage(mv: u16, input_mv: u16) -> bool {
     match mv {
-        5000 | 9000 => input_mv >= 7000,
+        ..=9000 => input_mv >= 7000,
         // A live falling transition returns energy to the input in forced PWM.
-        15_000 | 20_000 => input_mv >= 14_250,
+        9001..=20_000 => input_mv >= 14_250,
         _ => false,
     }
 }

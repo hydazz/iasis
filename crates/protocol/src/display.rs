@@ -95,6 +95,7 @@ named! {
         Starting => "starting VBUS",
         Ready => "attached, no PD contract",
         Contract => "attached, PD contract",
+        Supplying => "supplying power",
         Discharging => "releasing the port",
         Fault => "held off after a fault",
     }

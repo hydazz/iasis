@@ -6,7 +6,8 @@ use iasis_api::{
     UsbIdentity, UsbLink,
 };
 use iasis_protocol::{
-    DebugActions, Info, Link, Observed, PORT_COUNT, Port, PortAction, PortState, PortStatus, Status,
+    DebugActions, Info, Link, Observed, PORT_COUNT, Port, PortAction, PortState, PortStatus,
+    Setpoint, Status,
 };
 
 use crate::{
@@ -386,6 +387,19 @@ pub(crate) fn status(row: &PortView, port: &PortStatus, context: &Context) -> ap
     }
     if port.state == PortState::WaitingPower && !context.unpowered {
         return S::WaitingForPower;
+    }
+    if port.state == PortState::Supplying {
+        let output = Setpoint {
+            millivolts: port.contract_mv,
+            milliamps: port.contract_ma,
+        };
+        // The old output stays on until the hub can fund a new one.
+        if port.power_policy.setpoint() != Some(output) {
+            return S::WaitingForPower;
+        }
+        return S::Supplying {
+            limiting: !port.vbus_ok,
+        };
     }
     if working && !matches!(row.status, S::Finished { .. }) {
         return match row.status {
@@ -906,6 +920,48 @@ pub(crate) mod tests {
         );
         port.state = PortState::Unattached;
         assert_eq!(port.power(), None);
+    }
+
+    #[test]
+    fn a_supply_reports_its_setpoint_whatever_is_connected() {
+        use iasis_protocol::{PowerPolicy, Supply};
+        let mut status = Status::default();
+        let port = &mut status.ports[0];
+        port.enabled = true;
+        port.power_policy = PowerPolicy::Supply(Setpoint {
+            millivolts: 12_000,
+            milliamps: 1500,
+        });
+        let shown = |status: &Status| {
+            let row = &hub(1, &info(), status).ports[0];
+            let context = Context {
+                identifying_ms: 0,
+                uptime_ms: 0,
+                restarting: false,
+                job: None,
+                unpowered: false,
+                supply: api::Supply::External,
+            };
+            let power = row.power.map(crate::text::words::power);
+            (super::status(row, &status.ports[0], &context), power)
+        };
+        status.ports[0].state = PortState::WaitingPower;
+        assert_eq!(shown(&status), (S::WaitingForPower, None));
+        let port = &mut status.ports[0];
+        port.state = PortState::Supplying;
+        port.supply = Supply::External;
+        (port.contract_mv, port.contract_ma) = (12_000, 1500);
+        let power = Some("12V 1.5A (18W)".to_owned());
+        for (vbus_ok, limiting) in [(true, false), (false, true)] {
+            status.ports[0].vbus_ok = vbus_ok;
+            assert_eq!(shown(&status), (S::Supplying { limiting }, power.clone()));
+        }
+        // A new setpoint the hub can't fund yet.
+        status.ports[0].power_policy = PowerPolicy::Supply(Setpoint {
+            millivolts: 20_000,
+            milliamps: 1500,
+        });
+        assert_eq!(shown(&status), (S::WaitingForPower, power));
     }
 
     #[test]

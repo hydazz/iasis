@@ -186,6 +186,8 @@ nonisolated struct AgentState: Codable, Equatable {
         case finished(JobKind)
         case empty
         case waitingForPower
+        /// The port is a power supply. `limiting` means the load has reached the current limit.
+        case supplying(limiting: Bool)
         /// The Mac reports that this connector can't take it into DFU.
         case notDfuPort
         case identifying
@@ -201,7 +203,7 @@ nonisolated struct AgentState: Codable, Equatable {
         case idle
 
         private enum State: String, Codable {
-            case off, fault, working, restarting, finished, empty, identifying, dfu, recovery, idle
+            case off, fault, working, restarting, finished, empty, supplying, identifying, dfu, recovery, idle
             case waitingForImage = "waiting_for_image"
             case enteringDfu = "entering_dfu"
             case dfuUnconfirmed = "dfu_unconfirmed"
@@ -212,7 +214,7 @@ nonisolated struct AgentState: Codable, Equatable {
         }
 
         private enum CodingKeys: String, CodingKey {
-            case state, percent, finishAt, kind
+            case state, percent, finishAt, kind, limiting
         }
 
         init(from decoder: any Decoder) throws {
@@ -234,6 +236,7 @@ nonisolated struct AgentState: Codable, Equatable {
                 )
             case .empty: .empty
             case .waitingForPower: .waitingForPower
+            case .supplying: try .supplying(limiting: fields.decode(Bool.self, forKey: .limiting))
             case .notDfuPort: .notDfuPort
             case .identifying: .identifying
             case .waitingForUsb: .waitingForUsb
@@ -257,6 +260,7 @@ nonisolated struct AgentState: Codable, Equatable {
             case .finished: .finished
             case .empty: .empty
             case .waitingForPower: .waitingForPower
+            case .supplying: .supplying
             case .notDfuPort: .notDfuPort
             case .identifying: .identifying
             case .waitingForUsb: .waitingForUsb
@@ -273,6 +277,8 @@ nonisolated struct AgentState: Codable, Equatable {
                 try fields.encodeIfPresent(finishAt, forKey: .finishAt)
             case let .finished(kind):
                 try fields.encode(kind, forKey: .kind)
+            case let .supplying(limiting):
+                try fields.encode(limiting, forKey: .limiting)
             default:
                 break
             }
@@ -317,6 +323,8 @@ nonisolated struct AgentState: Codable, Equatable {
             case pd
             /// The current the port advertises at 5 V to a device without a contract.
             case typeC = "type_c"
+            /// The voltage and current limit set by the port's policy.
+            case supply
         }
 
         var agreement: Agreement
@@ -408,7 +416,7 @@ nonisolated struct AgentState: Codable, Equatable {
     }
 
     enum Hue: String, Codable {
-        case off, red, green, blue, amber, purple, white
+        case off, red, green, blue, cyan, amber, purple, white
     }
 
     /// One active or recent job. Its ID survives agent restarts.
@@ -617,23 +625,36 @@ nonisolated struct AgentState: Codable, Equatable {
 
 nonisolated struct PowerPolicy: Codable, Equatable {
     enum Mode: String, Codable, CaseIterable {
-        case automatic, limit, priority
+        case automatic, limit, priority, supply
 
         var title: String {
-            rawValue.capitalized
+            self == .supply ? "Power Supply" : rawValue.capitalized
         }
     }
 
     var mode: Mode
+    /// For a limit or priority.
     var watts: Int?
+    /// For a supply.
+    var millivolts: Int?
+    var milliamps: Int?
 
-    /// A limit or priority needs a wattage within the hub's range.
+    /// Whether the hub can set it. A supply moves in 0.02 V and 0.05 A steps.
     var isValid: Bool {
-        mode == .automatic || watts.map((5 ... 80).contains) == true
+        switch mode {
+        case .automatic: true
+        case .limit, .priority: watts.map((5 ... 80).contains) == true
+        case .supply:
+            if let millivolts, let milliamps {
+                (4200 ... 20000).contains(millivolts) && millivolts.isMultiple(of: 20) &&
+                    (50 ... 4000).contains(milliamps) && milliamps.isMultiple(of: 50)
+            } else { false }
+        }
     }
 
     var title: String {
         if let watts { return "\(mode.title) \(watts) W" }
+        if let millivolts, let milliamps { return "\(scaled(millivolts, by: 1000)) V \(scaled(milliamps, by: 1000)) A" }
         return mode.title
     }
 }

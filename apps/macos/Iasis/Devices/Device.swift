@@ -30,7 +30,22 @@ struct Device: Identifiable, Equatable {
     var name: String? {
         guard port.enabled else { return nil }
         if port.status == .identifying { return "Identifying…" }
+        if isSupply { return "Power Supply" }
         return port.device ?? (port.occupied ? "Unknown Device" : nil)
+    }
+
+    /// The hub drives the port itself and doesn't look for a device.
+    private var isSupply: Bool {
+        port.occupied && port.powerPolicy.mode == .supply
+    }
+
+    /// What a supply is doing.
+    var output: String? {
+        switch port.status {
+        case let .supplying(limiting): limiting ? "Limiting Current" : "Supplying Power"
+        case .waitingForPower: isSupply ? "Waiting for Power" : nil
+        default: nil
+        }
     }
 
     static func shortName(_ name: String) -> String {
@@ -39,7 +54,8 @@ struct Device: Identifiable, Equatable {
 
     /// Anything attached has a symbol. A device the agent hasn't identified gets the unknown one.
     var symbol: String? {
-        isPresent ? port.kind.map(DeviceSymbol.kind) ?? DeviceSymbol.unknown : nil
+        if isSupply { return DeviceSymbol.supply }
+        return isPresent ? port.kind.map(DeviceSymbol.kind) ?? DeviceSymbol.unknown : nil
     }
 
     var hasIdentity: Bool {
@@ -307,7 +323,7 @@ struct RestoreConfirmation {
 
 extension AgentState.PortPower {
     var reading: String {
-        "\(agreement == .pd ? "" : "USB-C ")\(profile(millivolts: millivolts, milliamps: milliamps))"
+        "\(agreement == .typeC ? "USB-C " : "")\(profile(millivolts: millivolts, milliamps: milliamps))"
     }
 }
 
@@ -327,7 +343,7 @@ func amps(_ milliamps: Int) -> String {
     (1 ..< 1000).contains(milliamps) ? "\(milliamps) mA" : "\(scaled(milliamps, by: 1000)) A"
 }
 
-func scaled(_ value: Int, by divisor: Int) -> String {
+nonisolated func scaled(_ value: Int, by divisor: Int) -> String {
     (Decimal(value) / Decimal(divisor))
         .formatted(.number.grouping(.never).precision(.fractionLength(0 ... 6)))
 }

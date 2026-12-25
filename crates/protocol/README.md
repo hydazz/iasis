@@ -60,6 +60,8 @@ Use the port's next command ID, incrementing `command_id` and wrapping from `0xf
 
 `PolicyChange` sets the same policy on every port in a nonempty 5-bit mask. Policies belong to the connector, so they need no attachment generation. They clear on hub restart.
 
+`Supply` drives the connector at a fixed voltage and current limit without CC or PD. It needs a port the host could switch off, and stalls otherwise. The port reports `WaitingPower` until its share covers the whole setpoint, then `Supplying` with the output in `contract_mv` and `contract_ma`. `vbus_ok` is false while the load holds the voltage down at the current limit. A new setpoint applies without cutting power, once the port's share covers it. After a fault, enable the port or set the policy again.
+
 Enable and Disable act on the connector. PowerCycle requires the same live attachment. DFU, Reboot and Debug USB require the same attachment generation and a settled PD contract. The target must list the action on that connector. DFU also requires the DFU USB action (`0x0606`) so the host can reach the target after it restarts. A pending action list gives `NotReady`. A missing action gives `Unsupported`.
 
 | Result                     | What the Host Knows                                                                               |

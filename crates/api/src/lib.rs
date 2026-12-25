@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
 pub use iasis_protocol::{
-    AppleMode, Hue, JobKind, Light, Port, PortPower, PowerAgreement, PowerPolicy, Status, StepKind,
+    AppleMode, Hue, JobKind, Light, Port, PortPower, PowerAgreement, PowerPolicy, Setpoint, Status,
+    StepKind,
 };
 use serde::{Deserialize, Serialize};
 
@@ -14,14 +15,33 @@ use serde::{Deserialize, Serialize};
 #[serde(
     remote = "PowerPolicy",
     tag = "mode",
-    content = "watts",
     rename_all = "snake_case",
     deny_unknown_fields
 )]
 enum Policy {
     Automatic,
-    Priority(u8),
-    Limit(u8),
+    Priority(#[serde(with = "watts")] u8),
+    Limit(#[serde(with = "watts")] u8),
+    Supply(Setpoint),
+}
+
+/// Name the wattage beside the mode.
+mod watts {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Watts {
+        watts: u8,
+    }
+
+    pub fn serialize<S: Serializer>(&watts: &u8, serializer: S) -> Result<S::Ok, S::Error> {
+        Watts { watts }.serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u8, D::Error> {
+        Watts::deserialize(deserializer).map(|Watts { watts }| watts)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -649,6 +669,11 @@ pub enum PortStatus {
     /// The operation whose result the port should show.
     Finished {
         kind: JobKind,
+    },
+    /// Driven at the policy's setpoint. `limiting` means the load has pulled the voltage below
+    /// it.
+    Supplying {
+        limiting: bool,
     },
     /// Nothing is attached.
     Empty,

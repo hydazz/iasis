@@ -278,7 +278,7 @@ fn state() -> State {
             "Apple Watch Series 11",
         ),
         (PortStatus::Idle, Some(K::AppleVision), "Apple Vision Pro"),
-        (PortStatus::Dfu, Some(K::MacBook), "MacBook Air (M1, 2020)"),
+        (PortStatus::Supplying { limiting: true }, None, ""),
         (
             PortStatus::Idle,
             Some(K::HomePod),
@@ -358,6 +358,26 @@ fn state() -> State {
     for row in &mut ports {
         row.hint = row.connection_hint(Supply::Host);
     }
+    // A bench supply, with a load that wants more than its current limit.
+    ports[11] = PortView {
+        usb: None,
+        mode: None,
+        link: None,
+        link_mbps: None,
+        power: Some(PortPower {
+            agreement: PowerAgreement::Supply,
+            millivolts: 12_000,
+            milliamps: 1_500,
+        }),
+        reserved_mw: 18_360,
+        power_policy: PowerPolicy::Supply(Setpoint {
+            millivolts: 12_000,
+            milliamps: 1_500,
+        }),
+        power_cycle: false,
+        light: light(Hue::Cyan, false, false),
+        ..ports[11].clone()
+    };
     // Bench B, wired to this hub by its host port.
     ports[14] = PortView {
         usb: Some(Usb::Other),
@@ -404,7 +424,10 @@ fn state() -> State {
         shortage: Some(Shortage::Limit),
         ..hub("A0000000A5150011", "Bench", "Bench · 0011", c)
     };
-    let bench_d = hub("A0000000A5150012", "Bench", "Bench · 0012", d);
+    let bench_d = HubView {
+        supply: Supply::External,
+        ..hub("A0000000A5150012", "Bench", "Bench · 0012", d)
+    };
     State {
         version: "0.2.0".into(),
         hubs: vec![
@@ -745,6 +768,14 @@ fn requests() -> Vec<Request> {
             hub: hub(),
             ports: vec![Port::ALL[1], Port::ALL[2]],
             policy: PowerPolicy::Limit(10),
+        },
+        Request::SetPowerPolicy {
+            hub: hub(),
+            ports: vec![Port::ALL[1]],
+            policy: PowerPolicy::Supply(Setpoint {
+                millivolts: 12_000,
+                milliamps: 1_500,
+            }),
         },
         Request::SetPortLabel {
             hub: hub(),

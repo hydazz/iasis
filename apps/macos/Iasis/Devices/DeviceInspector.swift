@@ -106,6 +106,9 @@ struct DeviceInspector: View {
     @ViewBuilder private var power: some View {
         port
         LabeledContent("Power", value: device.port.enabled ? device.port.power?.reading ?? "None" : "Off")
+        if let output = device.output {
+            LabeledContent("Output", value: output)
+        }
         LabeledContent("Reserved", value: watts(device.port.reservedMw))
     }
 

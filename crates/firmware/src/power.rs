@@ -7,7 +7,7 @@ use iasis_pd::{
     input::{MAX_INPUT_MV, MIN_BUS_MV, supply_window},
     power::{self as pool, Grant, PortDemand},
 };
-use iasis_protocol::{Status, Supply};
+use iasis_protocol::{Setpoint, Status, Supply};
 
 /// Nominal ADC conversion with the 47 kΩ load on the 90.9 kΩ / 10 kΩ divider.
 pub fn millivolts(raw: u16) -> Option<u16> {
@@ -23,6 +23,18 @@ pub fn holds(supply: Supply, millivolts: u16, vbus_mv: Option<u16>) -> bool {
         }
         Supply::Off => false,
     }
+}
+
+/// A supply below this window is limiting its current.
+pub fn regulating(millivolts: u16, vbus_mv: Option<u16>) -> bool {
+    let margin = millivolts / 20;
+    vbus_mv.is_some_and(|mv| (millivolts - margin..=millivolts + margin).contains(&mv))
+}
+
+/// Let a supply limit its current down to where the output switch's driver could lose power
+/// and chatter. The LM74502 can reset at 3.1 V.
+pub fn supply_holds(millivolts: u16, vbus_mv: Option<u16>) -> bool {
+    vbus_mv.is_some_and(|mv| (3500..=millivolts + millivolts / 20).contains(&mv))
 }
 
 /// A collapsing input can explain undervoltage on a converter-fed port.
@@ -275,6 +287,26 @@ pub fn cycling(demand: PortDemand, mw: u32) -> PortDemand {
     }
 }
 
+/// What a supply can draw at its setpoint.
+pub fn supplied(setpoint: Setpoint) -> Contract {
+    Contract {
+        millivolts: setpoint.millivolts,
+        operating_ma: setpoint.milliamps,
+        limit_ma: setpoint.milliamps,
+    }
+}
+
+/// What a supply takes from the pool, which is more than there is if the input can't reach its
+/// voltage.
+pub fn supply_mw(setpoint: Setpoint, input_mv: u16) -> u32 {
+    let output = supplied(setpoint);
+    if output.funded(u32::MAX, input_mv) {
+        output.cost_mw()
+    } else {
+        u32::MAX
+    }
+}
+
 pub fn allocate(
     input_mw: u32,
     input_mv: u16,
@@ -396,6 +428,34 @@ pub fn cc_detached(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_supply_may_limit_its_current_but_not_drop_out_or_overshoot() {
+        for (mv, regulates, holds) in [
+            (3400, false, false),
+            (3500, false, true),
+            (11_390, false, true),
+            (11_400, true, true),
+            (12_600, true, true),
+            (12_610, false, false),
+        ] {
+            assert_eq!(regulating(12_000, Some(mv)), regulates, "{mv}");
+            assert_eq!(supply_holds(12_000, Some(mv)), holds, "{mv}");
+        }
+        assert!(!supply_holds(12_000, None));
+    }
+
+    #[test]
+    fn a_supply_above_9_v_needs_a_higher_input() {
+        let mut setpoint = Setpoint {
+            millivolts: 9000,
+            milliamps: 1000,
+        };
+        assert_eq!(supply_mw(setpoint, 8730), supplied(setpoint).cost_mw());
+        setpoint.millivolts += Setpoint::STEP_MV;
+        assert_eq!(supply_mw(setpoint, 8730), u32::MAX);
+        assert_eq!(supply_mw(setpoint, 19_400), supplied(setpoint).cost_mw());
+    }
 
     #[test]
     fn a_fault_requires_continuous_cc_disconnect_before_rearming() {

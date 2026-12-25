@@ -9,6 +9,7 @@ const PORTS: &[(Hue, Option<&str>, &str, &str)] = &[
     (Hue::White, None, "White", "Device connected"),
     (Hue::Green, None, "Green", "Ready for hub actions"),
     (Hue::Amber, None, "Amber", "Waiting for power"),
+    (Hue::Cyan, None, "Cyan", "Supplying power"),
     (Hue::Purple, None, "Purple", "Awaiting host report"),
     (
         Hue::White,

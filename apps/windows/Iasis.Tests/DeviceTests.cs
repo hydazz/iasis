@@ -22,6 +22,17 @@ public class DeviceTests
     }
 
     [Fact]
+    public void ASupplyTakesOnlyWhatTheHubCanSet()
+    {
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-AU");
+        Assert.Equal("12.02 V 1.5 A", PowerReadings.Supply("12.02", "1.5")?.Title());
+        Assert.Null(PowerReadings.Supply("12.01", "1.5"));
+        Assert.Null(PowerReadings.Supply("20.02", "1.5"));
+        Assert.Null(PowerReadings.Supply("12", "0.01"));
+        Assert.Null(PowerReadings.Supply("12", ""));
+    }
+
+    [Fact]
     public void JobDurationStopsAtTheRecordedFinish()
     {
         var job = Fixtures.State.Jobs[0];

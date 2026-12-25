@@ -10,6 +10,7 @@ struct IndicatorLightsView: View {
                     light(.white, "White", "Device connected")
                     light(.green, "Green", "Ready for hub actions")
                     light(.amber, "Amber", "Waiting for power")
+                    light(.cyan, "Cyan", "Supplying power")
                     light(.purple, "Purple", "Awaiting host report")
                     light(.white, "Pulsing White", "DFU or reboot requested", .pulse)
                     light(.purple, "Pulsing Purple", "Operation in progress", .pulse)
@@ -105,6 +106,7 @@ private extension AgentState.Hue {
         case .red: .systemRed
         case .green: .systemGreen
         case .blue: .systemBlue
+        case .cyan: .systemCyan
         case .amber: .systemOrange
         case .purple: .systemPurple
         case .white: .secondaryLabelColor

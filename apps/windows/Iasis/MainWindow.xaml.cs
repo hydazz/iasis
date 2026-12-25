@@ -37,6 +37,7 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         Inspector.TurnOn.Click += PowerOn_Click;
         Inspector.Policy.Apply = SetPolicy;
+        Inspector.Policy.ConfirmSupply = ConfirmSupply;
         Mode.SelectionChanged += (_, _) => Render();
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
@@ -541,6 +542,15 @@ public sealed partial class MainWindow : Window
             model.Perform(new SetPortLabelRequest(device.Id.Hub, device.Port.Number, label.Text));
         }
     }
+
+    private async Task<bool> ConfirmSupply() => await Dialogs.Show(new ContentDialog
+    {
+        Title = "Switch to Power Supply?",
+        Content = Message("The wrong voltage can damage connected equipment."),
+        PrimaryButtonText = "Switch",
+        CloseButtonText = "Cancel",
+        DefaultButton = ContentDialogButton.Close,
+    }, this) == ContentDialogResult.Primary;
 
     private async void SetPolicy(PowerPolicy policy)
     {

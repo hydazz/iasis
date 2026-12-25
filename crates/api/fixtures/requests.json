@@ -119,6 +119,18 @@
     }
   },
   {
+    "op": "set_power_policy",
+    "hub": "80000000A515000F",
+    "ports": [
+      2
+    ],
+    "policy": {
+      "mode": "supply",
+      "millivolts": 12000,
+      "milliamps": 1500
+    }
+  },
+  {
     "op": "set_port_label",
     "hub": "80000000A515000F",
     "port": 2,

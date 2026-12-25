@@ -31,6 +31,7 @@ At rest, the status light is green when the host agent is connected and white wh
 | Green          | Ready for hub actions   |
 | Pulsing White  | DFU or reboot requested |
 | Amber          | Waiting for power       |
+| Cyan           | Supplying power         |
 | Purple         | Awaiting host report    |
 | Pulsing Purple | Operation in progress   |
 | Red            | Port fault              |
@@ -52,6 +53,7 @@ The screen turns off after 2 minutes idle, unless an operation is running. A pre
 | `--`, `OFF`    | Empty or switched off                 |
 | `CONN`, `RDY`  | Connected or ready for a hub action   |
 | `BUSY`, `WAIT` | Action requested or waiting for power |
+| `PSU`          | Supplying a set voltage               |
 | `DFU`, `REC`   | DFU or recovery confirmed by the host |
 | `REST`         | Restore or revive in progress         |
 | `SET`          | Setup in progress                     |

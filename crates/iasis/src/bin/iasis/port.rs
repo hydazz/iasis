@@ -3,9 +3,9 @@
 use anyhow::Result;
 use iasis::{
     agent::Client,
-    text::{self, Section},
+    text::{self, Section, words},
 };
-use iasis_api::{Port, PowerPolicy, Request, State};
+use iasis_api::{Port, PowerPolicy, Request, Setpoint, State};
 
 use crate::{
     cli::{self, PortCommand, PowerSwitch},
@@ -57,12 +57,17 @@ pub fn run(client: &mut Client, command: PortCommand) -> Result<bool> {
         PortCommand::Policy {
             limit,
             priority,
+            supply,
             act,
             ..
         } => {
-            let policy = match (limit, priority) {
-                (Some(watts), _) => PowerPolicy::Limit(watts),
-                (_, Some(watts)) => PowerPolicy::Priority(watts),
+            let policy = match (limit, priority, supply.as_deref()) {
+                (Some(watts), ..) => PowerPolicy::Limit(watts),
+                (_, Some(watts), _) => PowerPolicy::Priority(watts),
+                (_, _, Some(&[millivolts, milliamps])) => PowerPolicy::Supply(Setpoint {
+                    millivolts,
+                    milliamps,
+                }),
                 _ => PowerPolicy::Automatic,
             };
             let state = client.state()?;
@@ -72,7 +77,7 @@ pub fn run(client: &mut Client, command: PortCommand) -> Result<bool> {
                 ports: act.ports.clone(),
                 policy,
             })?;
-            done(&hub.title, &act.ports, &policy.to_string())
+            done(&hub.title, &act.ports, &words::policy(policy))
         }
         PortCommand::DebugUsb { state, act } => switch(client, &act, |hub, port| {
             let request = Request::DebugUsb {

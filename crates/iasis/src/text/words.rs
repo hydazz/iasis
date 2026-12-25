@@ -3,7 +3,7 @@
 use chrono::{DateTime, Utc};
 use iasis_api::{
     DeviceMode, HubView, JobKind, OperationSummary, Pool, PortPower, PortStatus, PortView,
-    PowerAgreement, Supply, SupplyProfile, SystemVersion, UsbIdentity, UsbLink,
+    PowerAgreement, PowerPolicy, Supply, SupplyProfile, SystemVersion, UsbIdentity, UsbLink,
 };
 use iasis_protocol::ThermistorLocation;
 
@@ -30,6 +30,8 @@ pub fn status(port: &PortView, now: DateTime<Utc>) -> String {
         PortStatus::Finished { kind } => port
             .operation()
             .map_or_else(|| job_kind(kind).into(), headline),
+        PortStatus::Supplying { limiting: false } => "Supplying power".into(),
+        PortStatus::Supplying { limiting: true } => "Limiting current".into(),
         PortStatus::Empty => "No device".into(),
         PortStatus::Idle => port
             .hint
@@ -143,6 +145,18 @@ pub fn agreement(agreement: PowerAgreement) -> &'static str {
     match agreement {
         PowerAgreement::Pd => "USB PD",
         PowerAgreement::TypeC => "Type-C current",
+        PowerAgreement::Supply => "None",
+    }
+}
+
+pub fn policy(policy: PowerPolicy) -> String {
+    match policy.setpoint() {
+        Some(setpoint) => format!(
+            "Supply {} {}",
+            volts(setpoint.millivolts.into()),
+            amps(setpoint.milliamps.into())
+        ),
+        None => policy.to_string(),
     }
 }
 
@@ -196,9 +210,11 @@ pub fn rate(mbps: u16) -> String {
 
 /// The port's device by name, as the apps show it.
 pub fn device(port: &PortView) -> Option<String> {
-    port.device
-        .clone()
-        .or_else(|| port.occupied.then(|| "Unknown device".into()))
+    port.device.clone().or_else(|| match port.power_policy {
+        _ if !port.occupied => None,
+        PowerPolicy::Supply(_) => Some("Power supply".into()),
+        _ => Some("Unknown device".into()),
+    })
 }
 
 /// A USB device by its vendor and IDs, such as `Lenovo (17ef:a513)`.

@@ -1,4 +1,4 @@
-use iasis_protocol::PortError;
+use iasis_protocol::{PortError, Setpoint};
 
 use super::bus::Bus;
 
@@ -10,7 +10,7 @@ const MODE: u8 = 6;
 const OFF: u8 = 0x3f; // Hiccup protection, discharge and forced PWM while OE is clear.
 const ON: u8 = OFF | 0x80;
 // Short circuit and overvoltage trip the port. During ordinary current limiting, the
-// connector VBUS window determines whether the port stays on.
+// connector voltage determines whether the port stays on.
 const FAULT_BITS: u8 = 0xa0;
 
 async fn write_checked(bus: &mut Bus, register: u8, value: u8) -> Result<(), PortError> {
@@ -130,6 +130,22 @@ pub async fn set_contract(bus: &mut Bus, millivolts: u16, milliamps: u16) -> Res
         set_reference(bus, code).await?;
     }
     Ok(())
+}
+
+/// Move to a supply's setpoint, without the voltage and current margins a contract gets.
+pub async fn set_supply(bus: &mut Bus, setpoint: Setpoint) -> Result<(), PortError> {
+    let code = (setpoint.millivolts - 800) / 20;
+    let limit = 0x80 | (setpoint.milliamps / 50) as u8;
+    expect_on(bus).await?;
+    check_status(bus).await?;
+    // Neither step can draw more than the larger of the 2 setpoints.
+    if limit < bus.register(ADDRESS, 2).await? {
+        write_checked(bus, 2, limit).await?;
+        set_reference(bus, code).await
+    } else {
+        set_reference(bus, code).await?;
+        write_checked(bus, 2, limit).await
+    }
 }
 
 pub async fn set_limit(bus: &mut Bus, milliamps: u16) -> Result<(), PortError> {

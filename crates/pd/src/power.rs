@@ -173,6 +173,8 @@ pub struct PortDemand {
     pub priority_mw: u32,
     /// Ceiling for new offers. An existing commitment can cost more until renegotiated.
     pub limit_mw: Option<u32>,
+    /// What a fixed supply costs at its setpoint. It can use no less.
+    pub supply_mw: Option<u32>,
     /// Prioritize the contract and refuse requests above the grant, even if an earlier
     /// advertisement offered more.
     pub protect_contract: bool,
@@ -195,15 +197,16 @@ impl PortDemand {
         !matches!(self.demand, DemandState::Unknown | DemandState::Silent)
     }
 
-    /// Power that peers can't claim. A protected contract is fixed, and a sink without PD
-    /// keeps its Type-C current up to the port's limit.
+    /// Power that peers can't claim. A protected contract is fixed, a sink without PD keeps
+    /// its Type-C current up to the port's limit, and a supply keeps its output.
     fn fixed_mw(self) -> u32 {
         if self.protect_contract {
             self.contract_mw()
         } else if self.negotiated() {
             0
         } else {
-            self.contract_mw().min(self.limit_mw.unwrap_or(u32::MAX))
+            let limit = self.supply_mw.or(self.limit_mw);
+            self.contract_mw().min(limit.unwrap_or(u32::MAX))
         }
     }
 
@@ -296,7 +299,8 @@ pub fn allocate(pool_mw: u32, input_mv: u16, ports: [PortDemand; 5]) -> [Grant; 
     let mut floored = 0;
     for i in order {
         let port = ports[i];
-        if !port.attached || (held[i] > 0 && !kept[i]) {
+        let starting_supply = port.supply_mw.is_some() && held[i] == 0;
+        if !port.attached || (held[i] > 0 && !kept[i]) || starting_supply {
             continue;
         }
         let floor = start.max(port.fixed_mw());
@@ -319,6 +323,18 @@ pub fn allocate(pool_mw: u32, input_mv: u16, ports: [PortDemand; 5]) -> [Grant; 
             u32::MAX
         };
         caps[i] = wanted.min(usable).min(ceilings[i].1).max(floor);
+    }
+    // A supply gets all it needs or nothing more, so peers don't give up power for one that
+    // can't fit.
+    for i in 0..5 {
+        if let Some(mw) = ports[i].supply_mw.filter(|_| ports[i].attached) {
+            let more = mw.saturating_sub(floors[i]);
+            if more <= pool_mw - floored {
+                floored += more;
+                floors[i] += more;
+            }
+            caps[i] = floors[i];
+        }
     }
     // A preference must never affect admission or turn a partial increase into
     // a mandatory start. Competing preferences share the available surplus.
@@ -389,6 +405,9 @@ pub fn allocate(pool_mw: u32, input_mv: u16, ports: [PortDemand; 5]) -> [Grant; 
     let mut grants = [Grant::Off; 5];
     for i in order {
         if floors[i] == 0 {
+            if ports[i].attached && ports[i].supply_mw.is_some() {
+                grants[i] = Grant::Waiting;
+            }
             continue;
         }
         let mw = targets[i].min(reserved[i] + shares[i]) + extra[i];
@@ -1971,13 +1990,22 @@ mod tests {
                         0
                     },
                     limit_mw: (i == 1).then_some(crate::offer_budget_mw(INPUT_MV, 10)),
+                    supply_mw: None,
                 });
                 let automatic = ports.map(|port| PortDemand {
                     priority_mw: 0,
                     limit_mw: None,
                     ..port
                 });
-                for ports in [automatic, ports] {
+                let mut supplies = ports;
+                for (port, output) in supplies[2..4]
+                    .iter_mut()
+                    .zip([contract(12_000, 1000), contract(20_000, 2000)])
+                {
+                    port.demand = DemandState::Unknown;
+                    port.supply_mw = Some(output.cost_mw());
+                }
+                for ports in [automatic, ports, supplies] {
                     let held = ports.map(PortDemand::held_mw);
                     for pool in (0..=90_000).step_by(1301) {
                         let grants = shares(pool, INPUT_MV, ports);
@@ -1998,6 +2026,55 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_supply_gets_its_whole_output_or_leaves_its_peers_alone() {
+        let output = contract(12_000, 2500).cost_mw();
+        let supply = |active| PortDemand {
+            attached: true,
+            active,
+            supply_mw: Some(output),
+            ..Default::default()
+        };
+        let laptop = |limit_ma, priority_mw| PortDemand {
+            active: Some(contract(20_000, limit_ma)),
+            demand: DemandState::AtLimit,
+            priority_mw,
+            ..sink()
+        };
+        let passive = PortDemand {
+            active: Some(contract(5000, 3000)),
+            demand: DemandState::Silent,
+            ..sink()
+        };
+        let none = PortDemand::default();
+
+        // The laptop shrinks first, whatever its priority.
+        for priority in [0, 80_000] {
+            let ports =
+                |limit_ma, active| [supply(active), laptop(limit_ma, priority), none, none, none];
+            let before = shares(80_000, INPUT_MV, ports(3000, None));
+            assert!(before[0] < output && before[1] == 80_000 - output);
+            assert_eq!(shares(80_000, INPUT_MV, ports(2300, None))[0], output);
+            let running = ports(2300, Some(contract(12_000, 2500)));
+            assert_eq!(
+                shares(80_000, INPUT_MV, running)[..2],
+                [output, 80_000 - output]
+            );
+        }
+
+        // Fixed peers leave too little, so the laptop keeps the rest.
+        let fixed = 3 * contract(5000, 3000).cost_mw();
+        let starting = [supply(None), laptop(500, 0), passive, passive, passive];
+        assert_eq!(allocate(80_000, INPUT_MV, starting)[0], Grant::Waiting);
+        assert_eq!(shares(80_000, INPUT_MV, starting)[1], 80_000 - fixed);
+        let old = contract(5000, 1000);
+        let raising = [supply(Some(old)), laptop(500, 0), passive, passive, passive];
+        assert_eq!(
+            shares(80_000, INPUT_MV, raising)[..2],
+            [old.cost_mw(), 80_000 - fixed - old.cost_mw()]
+        );
     }
 
     #[test]

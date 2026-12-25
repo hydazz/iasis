@@ -22,6 +22,7 @@ public sealed partial class LightsWindow : Window
             Light(Hue.White, "White", "Device connected"),
             Light(Hue.Green, "Green", "Ready for hub actions"),
             Light(Hue.Amber, "Amber", "Waiting for power"),
+            Light(Hue.Cyan, "Cyan", "Supplying power"),
             Light(Hue.Purple, "Purple", "Awaiting host report"),
             Light(Hue.White, "Pulsing White", "DFU or reboot requested", Pattern.Pulse),
             Light(Hue.Purple, "Pulsing Purple", "Operation in progress", Pattern.Pulse),

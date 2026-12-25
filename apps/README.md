@@ -51,6 +51,11 @@ Each port follows a policy. Select one or more ports in **Power** and change it 
 - **Automatic** shares power according to demand.
 - **Limit** caps the power on offer.
 - **Priority** favours the port up to a target when devices compete. Spare power can take it above the target.
+- **Power Supply** outputs 4.2-20 V with a current limit of 0.05-4 A. Enter both, then choose **Apply**.
+
+A supply outputs its voltage whatever is connected, without USB-C or USB PD, and the port light turns cyan. The wrong voltage can damage equipment. You can change the voltage or current limit while it runs. It stops when you turn the port off or choose another policy.
+
+Supplies need external power, and 15 or 20 V of it for anything above 9 V. A supply waits until the hub can fund its full voltage and current. A change waits too, with the old output still on. **Details** shows **Waiting for Power** meanwhile, and **Limiting Current** while the load is at the limit. If a load pulls the voltage below 3.5 V, the port faults and stays off until you choose **Retry Power** or apply the policy again.
 
 The hub funds starts and active restores first.
 

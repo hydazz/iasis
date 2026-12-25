@@ -284,7 +284,7 @@ pub enum PortCommand {
         hub: HubArg,
     },
     /// Set how ports share power until the hub restarts
-    #[command(group(clap::ArgGroup::new("policy").required(true).args(["auto", "limit", "priority"])))]
+    #[command(group(clap::ArgGroup::new("policy").required(true).args(["auto", "limit", "priority", "supply"])))]
     Policy {
         /// Share power according to demand
         #[arg(long)]
@@ -295,6 +295,10 @@ pub enum PortCommand {
         /// Favour the ports up to this many watts when devices compete (5-80)
         #[arg(long, value_name = "WATTS", value_parser = clap::value_parser!(u8).range(5..=80))]
         priority: Option<u8>,
+        /// Drive the ports at this voltage and current limit, such as 12 1.5, whatever is
+        /// connected. The wrong voltage can damage equipment
+        #[arg(long, num_args = 2, value_names = ["VOLTS", "AMPS"], value_parser = parse_thousandths)]
+        supply: Option<Vec<u16>>,
         #[command(flatten)]
         act: Act,
     },
@@ -448,6 +452,16 @@ pub fn parse_port(value: &str) -> Result<Port, String> {
         .ok_or_else(|| "ports are numbered 1 to 5".into())
 }
 
+/// Read volts or amps to the nearest thousandth.
+fn parse_thousandths(value: &str) -> Result<u16, String> {
+    let (whole, fraction) = value.split_once('.').unwrap_or((value, ""));
+    let digits = format!("{whole}{fraction:0<3}");
+    (fraction.len() <= 3)
+        .then(|| digits.parse().ok())
+        .flatten()
+        .ok_or_else(|| "expected a number such as 12 or 1.5".into())
+}
+
 #[cfg(test)]
 mod tests {
     use clap::CommandFactory;
@@ -489,7 +503,13 @@ mod tests {
 
     #[test]
     fn a_policy_is_one_explicit_choice() {
-        for args in ["1 --priority 80", "1,2 --limit 5", "1 --auto"] {
+        for args in [
+            "1 --priority 80",
+            "1,2 --limit 5",
+            "1 --auto",
+            "1 --supply 12 1.5",
+            "--supply 4.98 0.05 1,2",
+        ] {
             assert!(parse(&format!("port policy {args}")).is_ok(), "{args}");
         }
         for args in [
@@ -498,6 +518,9 @@ mod tests {
             "1 --limit 81",
             "1 --auto --priority 10",
             "1 --priority 20 --limit 10",
+            "1 --supply 12",
+            "1 --supply 12.0005 1",
+            "1 --supply 12 1 --auto",
         ] {
             assert!(parse(&format!("port policy {args}")).is_err(), "{args}");
         }

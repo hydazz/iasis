@@ -22,9 +22,21 @@ public sealed record Device(
     public string? Name => Port switch
     {
         { Enabled: false } => null,
+        _ when IsSupply => "Power Supply",
         { Device: { } device } => device,
         { Status: PortStatus.Identifying } => "Identifying…",
         _ => Port.Occupied ? "Unknown Device" : null,
+    };
+
+    /// The hub drives the port itself and doesn't look for a device.
+    public bool IsSupply => Port.Occupied && Port.PowerPolicy.Mode == PolicyMode.Supply;
+
+    /// What a supply is doing.
+    public string? Output => Port.Status switch
+    {
+        PortStatus.Supplying(var limiting) => limiting ? "Limiting Current" : "Supplying Power",
+        PortStatus.WaitingForPower when IsSupply => "Waiting for Power",
+        _ => null,
     };
 
     public static string ShortName(string name) => name.Split(" (")[0];
@@ -348,9 +360,29 @@ public static class Numeric
 public static class PowerReadings
 {
     public static string Reading(this PortPower power) =>
-        $"{(power.Agreement == PowerAgreement.Pd ? "" : "USB-C ")}{Profile(power.Millivolts, power.Milliamps)}";
+        $"{(power.Agreement == PowerAgreement.TypeC ? "USB-C " : "")}{Profile(power.Millivolts, power.Milliamps)}";
 
     public static string Reading(this SupplyProfile profile) => Profile(profile.Millivolts, profile.Milliamps);
+
+    /// For a list, which names the mode only when the value doesn't say it.
+    public static string Title(this PowerPolicy policy) => policy switch
+    {
+        { Watts: int watts } => $"{policy.Mode} {watts} W",
+        { Millivolts: int millivolts, Milliamps: int milliamps } => $"{Scaled(millivolts, 1000)} V {Scaled(milliamps, 1000)} A",
+        _ => policy.Mode.ToString(),
+    };
+
+    /// Volts or amps, or nothing without a value.
+    public static string Thousandths(int? value) => value is int thousandths ? Scaled(thousandths, 1000) : "";
+
+    /// The supply as entered, if the hub can set it: 0.02 V and 0.05 A steps.
+    public static PowerPolicy? Supply(string volts, string amps) =>
+        Setting(volts, 4.2m, 20, 0.02m) is int millivolts && Setting(amps, 0.05m, 4, 0.05m) is int milliamps
+            ? new(PolicyMode.Supply, Millivolts: millivolts, Milliamps: milliamps) : null;
+
+    private static int? Setting(string text, decimal low, decimal high, decimal step) =>
+        decimal.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out var value)
+            && value >= low && value <= high && value % step == 0 ? (int)(value * 1000) : null;
 
     public static string Amps(int milliamps) =>
         milliamps is > 0 and < 1000 ? $"{milliamps} mA" : $"{Scaled(milliamps, 1000)} A";

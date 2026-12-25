@@ -135,7 +135,7 @@ fn grid(state: &State, hub: &HubView, screen: &Screen) -> Grid {
             measurement(port.power.map(words::power)),
             match port.power_policy {
                 PowerPolicy::Automatic => String::new(),
-                policy => policy.to_string(),
+                policy => words::policy(policy),
             },
             overview_status(state, hub, port, screen),
         ]);

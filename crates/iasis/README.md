@@ -70,15 +70,16 @@ Options given to `restore` or `advance-setup` apply to that operation.
 
 `iasis status` shows how much of the hub's budget is reserved, including outstanding offers and estimated conversion losses. `iasis port show` gives the power available to the device.
 
-Set a [policy](../../apps/README.md#port-power) for one or more ports. This example limits ports 1 and 2, favours port 3 and then returns all 3 to automatic allocation.
+Set a [policy](../../apps/README.md#port-power) for one or more ports. This example limits ports 1 and 2, favours port 3, supplies 12 V at up to 1.5 A from port 4 and then returns all 4 to automatic allocation.
 
 ```sh
 iasis port policy 1,2 --limit 10
 iasis port policy 3 --priority 30
-iasis port policy 1,2,3 --auto
+iasis port policy 4 --supply 12 1.5
+iasis port policy 1,2,3,4 --auto
 ```
 
-Limits and priorities take 5-80 W per port. They stay on the port when you unplug the device or turn the port off, and clear when the hub restarts.
+Limits and priorities take 5-80 W per port. Supplies take 4.2-20 V in 0.02 V steps and 0.05-4 A in 0.05 A steps. Policies stay on the port when you unplug the device or turn the port off, and clear when the hub restarts.
 
 To restart a device's connection, cycle its power:
 

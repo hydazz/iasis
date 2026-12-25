@@ -55,6 +55,7 @@ public sealed partial class DeviceInspector : UserControl
     private readonly FactRow label = new("Label");
     private readonly FactRow usb = new("USB");
     private readonly FactRow power = new("Power");
+    private readonly FactRow output = new("Output");
     private readonly FactRow reserved = new("Reserved");
     private readonly Border connectionCard = Card();
 
@@ -139,7 +140,7 @@ public sealed partial class DeviceInspector : UserControl
         identityCard.Child = new StackPanel { Spacing = 8, Children = { state, system, usbId, serial, ecid } };
         device.Children.Add(identityCard);
 
-        connectionCard.Child = new StackPanel { Spacing = 8, Children = { port, label, usb, power, reserved } };
+        connectionCard.Child = new StackPanel { Spacing = 8, Children = { port, label, usb, power, output, reserved } };
         device.Children.Add(connectionCard);
 
         policyCard.Child = Policy;
@@ -272,6 +273,8 @@ public sealed partial class DeviceInspector : UserControl
         usb.Value = connection ?? "";
         Make.Collapse(power, !showsPower && device.Port.Power is null);
         power.Value = showsPower && !device.Port.Enabled ? "Off" : device.Port.Power?.Reading() ?? "None";
+        Make.Collapse(output, !showsPower || device.Output is null);
+        output.Value = device.Output ?? "";
         reserved.Value = PowerReadings.Watts(device.Port.ReservedMw);
 
         var devices = device.Port.ConnectedDevices;

@@ -11,6 +11,7 @@
             <SolidColorBrush x:Key="HueRed" Color="#D13438" />
             <SolidColorBrush x:Key="HueGreen" Color="#107C10" />
             <SolidColorBrush x:Key="HueBlue" Color="#0078D4" />
+            <SolidColorBrush x:Key="HueCyan" Color="#00838F" />
             <SolidColorBrush x:Key="HueAmber" Color="#CA5010" />
             <SolidColorBrush x:Key="HuePurple" Color="#8764B8" />
             <SolidColorBrush x:Key="HueWhite" Color="#8A8886" />
@@ -18,6 +19,9 @@
             <!-- Code-built views take theme colours through these styles so they follow theme changes. -->
             <Style x:Key="Secondary" TargetType="TextBlock">
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+            </Style>
+            <Style x:Key="IconSupply" TargetType="FontIcon">
+                <Setter Property="Foreground" Value="{StaticResource HueCyan}" />
             </Style>
             <Style x:Key="Critical" TargetType="TextBlock">
                 <Setter Property="Foreground" Value="{ThemeResource SystemFillColorCriticalBrush}" />

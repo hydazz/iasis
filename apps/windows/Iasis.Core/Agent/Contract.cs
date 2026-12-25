@@ -77,12 +77,10 @@ public sealed class Hub
 public sealed record FirmwareUpdate(string Version, bool Required);
 
 [JsonConverter(typeof(SnakeCaseEnum<PolicyMode>))]
-public enum PolicyMode { Automatic, Limit, Priority }
+public enum PolicyMode { Automatic, Limit, Priority, Supply }
 
-public sealed record PowerPolicy(PolicyMode Mode, int? Watts = null)
-{
-    public override string ToString() => Watts is int watts ? $"{Mode} {watts} W" : Mode.ToString();
-}
+/// `Watts` goes with a limit or priority, and the other values with a supply.
+public sealed record PowerPolicy(PolicyMode Mode, int? Watts = null, int? Millivolts = null, int? Milliamps = null);
 
 public sealed record SupplyProfile(int Millivolts, int Milliamps);
 
@@ -160,6 +158,7 @@ public sealed record Light(Hue Hue, bool Pulse, bool Dim);
 [JsonDerivedType(typeof(PortStatus.Finished), "finished")]
 [JsonDerivedType(typeof(PortStatus.Empty), "empty")]
 [JsonDerivedType(typeof(PortStatus.WaitingForPower), "waiting_for_power")]
+[JsonDerivedType(typeof(PortStatus.Supplying), "supplying")]
 [JsonDerivedType(typeof(PortStatus.NotDfuPort), "not_dfu_port")]
 [JsonDerivedType(typeof(PortStatus.Identifying), "identifying")]
 [JsonDerivedType(typeof(PortStatus.WaitingForUsb), "waiting_for_usb")]
@@ -195,6 +194,9 @@ public abstract record PortStatus
 
     /// The hub needs more power before it can supply the device.
     public sealed record WaitingForPower : PortStatus;
+
+    /// The port is a power supply. `Limiting` means the load has reached the current limit.
+    public sealed record Supplying(bool Limiting) : PortStatus;
 
     /// The Mac reports that this connector can't take it into DFU.
     public sealed record NotDfuPort : PortStatus;
@@ -448,15 +450,15 @@ public enum DeviceKind
 }
 
 [JsonConverter(typeof(SnakeCaseEnum<Hue>))]
-public enum Hue { Off, Red, Green, White, Blue, Amber, Purple }
+public enum Hue { Off, Red, Green, White, Blue, Cyan, Amber, Purple }
 
 [JsonConverter(typeof(SnakeCaseEnum<UsbLink>))]
 public enum UsbLink { Usb, Usb2, Usb3 }
 
-/// A negotiated USB Power Delivery contract, or the current the port advertises at 5 V to a
-/// device without one.
+/// A negotiated USB Power Delivery contract, the current the port advertises at 5 V to a
+/// device without one, or the voltage and current limit set by the port's policy.
 [JsonConverter(typeof(SnakeCaseEnum<PowerAgreement>))]
-public enum PowerAgreement { Pd, TypeC }
+public enum PowerAgreement { Pd, TypeC, Supply }
 
 [JsonConverter(typeof(SnakeCaseEnum<Operation>))]
 public enum Operation { Restore, Revive }

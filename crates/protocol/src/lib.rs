@@ -293,6 +293,7 @@ pub struct PortStatus {
     /// What the sink can draw at 5 V from the external supply while it has no PD contract.
     /// Otherwise 0.
     pub type_c_ma: u16,
+    /// The PD contract, or the setpoint in effect while supplying.
     pub contract_mv: u16,
     pub contract_ma: u16,
     pub pd_transition: bool,
@@ -414,6 +415,7 @@ pub enum Hue {
     Blue,
     Amber,
     Purple,
+    Cyan,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -426,7 +428,7 @@ pub struct Light {
 
 pub const IDENTIFY_MS: u32 = 3000;
 
-/// The power agreement with the attached device. Iasis doesn't measure what the device draws.
+/// The power available at the connector. Iasis doesn't measure what the device draws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PortPower {
     pub agreement: PowerAgreement,
@@ -441,6 +443,8 @@ pub enum PowerAgreement {
     Pd,
     /// The current the port advertises at 5 V to a device without a contract.
     TypeC,
+    /// A setpoint nothing negotiated.
+    Supply,
 }
 
 impl PortPower {
@@ -458,7 +462,11 @@ impl PortStatus {
         }
         if self.contract_mv > 0 {
             return Some(PortPower {
-                agreement: PowerAgreement::Pd,
+                agreement: if self.state == PortState::Supplying {
+                    PowerAgreement::Supply
+                } else {
+                    PowerAgreement::Pd
+                },
                 millivolts: self.contract_mv,
                 milliamps: self.contract_ma,
             });
@@ -511,6 +519,9 @@ impl PortStatus {
         if self.error.is_some() || self.state == PortState::Fault {
             return light(Hue::Red, false);
         }
+        if self.state == PortState::Supplying {
+            return light(Hue::Cyan, false);
+        }
         if !self.occupied() {
             return light(Hue::Off, false);
         }
@@ -543,7 +554,9 @@ impl PortStatus {
         self.error.is_some()
             || match self.state {
                 PortState::Disabled | PortState::Unattached => false,
-                PortState::WaitingPower | PortState::Discharging => self.orientation.is_some(),
+                PortState::WaitingPower | PortState::Discharging => {
+                    self.orientation.is_some() || self.power_policy.setpoint().is_some()
+                }
                 _ => true,
             }
     }
@@ -883,6 +896,8 @@ pub enum PortState {
     Starting,
     Ready,
     Contract,
+    /// Driven by [`PowerPolicy::Supply`].
+    Supplying,
     Discharging,
     Fault,
 }
@@ -968,7 +983,8 @@ pub enum I2cFailure {
     Timeout,
 }
 
-/// Nominal watts at the connector. The sink still chooses its contract.
+/// How a port gets its power. `Priority` and `Limit` are nominal watts at the connector, and
+/// the sink still chooses its contract.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 #[serde(rename_all = "snake_case")]
 pub enum PowerPolicy {
@@ -976,6 +992,30 @@ pub enum PowerPolicy {
     Automatic,
     Priority(u8),
     Limit(u8),
+    /// Drive the connector as a bench supply, whatever is on it. USB-C and PD are off.
+    Supply(Setpoint),
+}
+
+/// The converter's exact voltage and current limit.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Setpoint {
+    pub millivolts: u16,
+    pub milliamps: u16,
+}
+
+impl Setpoint {
+    /// The output switch can need 3.9 V to turn on.
+    pub const MILLIVOLTS: core::ops::RangeInclusive<u16> = 4200..=20_000;
+    pub const STEP_MV: u16 = 20;
+    pub const MILLIAMPS: core::ops::RangeInclusive<u16> = 50..=4000;
+    pub const STEP_MA: u16 = 50;
+
+    fn valid(self) -> bool {
+        Self::MILLIVOLTS.contains(&self.millivolts)
+            && Self::MILLIAMPS.contains(&self.milliamps)
+            && self.millivolts.is_multiple_of(Self::STEP_MV)
+            && self.milliamps.is_multiple_of(Self::STEP_MA)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -991,6 +1031,14 @@ impl PowerPolicy {
         match self {
             Self::Automatic => true,
             Self::Limit(w) | Self::Priority(w) => Self::WATTS.contains(&w),
+            Self::Supply(setpoint) => setpoint.valid(),
+        }
+    }
+
+    pub fn setpoint(self) -> Option<Setpoint> {
+        match self {
+            Self::Supply(setpoint) => Some(setpoint),
+            _ => None,
         }
     }
 }
@@ -1001,6 +1049,15 @@ impl core::fmt::Display for PowerPolicy {
             Self::Automatic => f.write_str("Automatic"),
             Self::Priority(w) => write!(f, "Priority {w}W"),
             Self::Limit(w) => write!(f, "Limit {w}W"),
+            Self::Supply(Setpoint {
+                millivolts,
+                milliamps,
+            }) => write!(
+                f,
+                "Supply {}V {}A",
+                Milli((*millivolts).into()),
+                Milli((*milliamps).into())
+            ),
         }
     }
 }
@@ -1296,6 +1353,27 @@ mod tests {
     }
 
     #[test]
+    fn a_supply_takes_only_what_the_converter_can_set() {
+        for (millivolts, milliamps, valid) in [
+            (4200, 50, true),
+            (20_000, 4000, true),
+            (4760, 1450, true),
+            (4180, 1000, false),
+            (20_020, 1000, false),
+            (12_010, 1000, false),
+            (12_000, 0, false),
+            (12_000, 4050, false),
+            (12_000, 1010, false),
+        ] {
+            let policy = PowerPolicy::Supply(Setpoint {
+                millivolts,
+                milliamps,
+            });
+            assert_eq!(policy.valid(), valid, "{policy}");
+        }
+    }
+
+    #[test]
     fn readings_alone_leave_the_state_unchanged() {
         let mut status = Status::default();
         let state = status.state();
@@ -1359,7 +1437,10 @@ mod tests {
                 pd_source_pdos: [u32::MAX; 4],
                 pd_request: Some(u32::MAX),
                 reserved_mw: u32::MAX,
-                power_policy: PowerPolicy::Limit(u8::MAX),
+                power_policy: PowerPolicy::Supply(Setpoint {
+                    millivolts: u16::MAX,
+                    milliamps: u16::MAX,
+                }),
                 type_c_ma: u16::MAX,
                 contract_mv: u16::MAX,
                 contract_ma: u16::MAX,
@@ -1688,6 +1769,7 @@ mod tests {
         for (index, (port, restore_ready, shown)) in [
             (stale, true, light(Off, false)),
             (empty(PortState::Disabled), false, light(Off, false)),
+            (empty(PortState::Supplying), false, light(Cyan, false)),
             (empty(PortState::Discharging), false, light(Off, false)),
             (empty(PortState::WaitingPower), false, light(Off, false)),
             (waiting, false, amber),

@@ -322,7 +322,7 @@ impl PortRow {
                 .css_classes(classes.to_vec())
                 .build()
         };
-        let (policy, rating) = (column(92, &["dimmed"]), column(56, &["numeric"]));
+        let (policy, rating) = (column(100, &["dimmed"]), column(56, &["numeric"]));
         let allocation = gtk::Box::builder().spacing(8).build();
         allocation.append(&policy);
         allocation.append(&rating);
@@ -412,6 +412,11 @@ impl PortRow {
             PowerPolicy::Automatic => String::new(),
             PowerPolicy::Limit(watts) => format!("Limit {watts} W"),
             PowerPolicy::Priority(watts) => format!("Priority {watts} W"),
+            PowerPolicy::Supply(setpoint) => format!(
+                "{} V {} A",
+                model::scaled(setpoint.millivolts.into(), 1000),
+                model::scaled(setpoint.milliamps.into(), 1000)
+            ),
         });
         let power = port.power.as_ref().filter(|_| port.enabled);
         self.rating.set_label(&match power {
@@ -441,8 +446,11 @@ impl PortRow {
         } else {
             let power = port
                 .power
-                .filter(|power| power.agreement == PowerAgreement::Pd && power.milliamps > 0);
+                .filter(|power| power.agreement != PowerAgreement::TypeC && power.milliamps > 0);
             self.power.set_icon_name(power.map(|_| POWER_ICON));
+            let supply = power.is_some_and(|power| power.agreement == PowerAgreement::Supply);
+            set_class(&self.power, "supply", supply);
+            set_class(&self.power, "dimmed", !supply);
             self.power
                 .set_tooltip_text(power.map(|power| model::power_reading(&power)).as_deref());
         }
@@ -633,6 +641,7 @@ pub fn hue_class(hue: Hue) -> &'static str {
         Hue::Green => "green",
         Hue::White => "white",
         Hue::Blue => "blue",
+        Hue::Cyan => "cyan",
         Hue::Amber => "amber",
         Hue::Purple => "purple",
     }

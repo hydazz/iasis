@@ -20,7 +20,7 @@ public sealed partial class PortRow(Device device) : INotifyPropertyChanged
     public string Number => Device.Port.Number.ToString(System.Globalization.CultureInfo.CurrentCulture);
 
     /// A present device the agent hasn't identified shows a question mark.
-    public string KindGlyph => Device.IsPresent ? Glyphs.Kind(Device.Port.Kind) : "";
+    public string KindGlyph => Device.IsSupply ? Glyphs.Bolt : Device.IsPresent ? Glyphs.Kind(Device.Port.Kind) : "";
 
     public string Name => Device.Name ?? "";
 
@@ -41,7 +41,9 @@ public sealed partial class PortRow(Device device) : INotifyPropertyChanged
 
     public string LinkHelp => Link?.Title(Device.Port.LinkMbps) ?? "";
 
-    public Visibility PowerVisibility => Visible(Device.Port.Enabled && Device.Port.Power is { Agreement: PowerAgreement.Pd, Milliamps: > 0 });
+    public Visibility PowerVisibility => Visible(Device.Port.Enabled && Device.Port.Power is { Agreement: not PowerAgreement.TypeC, Milliamps: > 0 });
+
+    public Style PowerStyle => Theme.Style(Device.Port.Power?.Agreement == PowerAgreement.Supply ? "IconSupply" : "IconSecondary");
 
     public Visibility PowerOffVisibility => Visible(!Device.Port.Enabled);
 
@@ -52,7 +54,7 @@ public sealed partial class PortRow(Device device) : INotifyPropertyChanged
 
     public Visibility MarksVisibility => Visible(AllocationVisibility == Visibility.Collapsed);
 
-    public string Policy => Device.Port.PowerPolicy is { Mode: not PolicyMode.Automatic } policy ? policy.ToString() : "";
+    public string Policy => Device.Port.PowerPolicy is { Mode: not PolicyMode.Automatic } policy ? policy.Title() : "";
 
     public string Rating => !Device.Port.Enabled ? "Off"
         : Device.Port.Power is { } power ? PowerReadings.Watts((long)power.Millivolts * power.Milliamps / 1000) : "";

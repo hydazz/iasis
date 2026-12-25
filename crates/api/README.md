@@ -101,7 +101,7 @@ A restore estimate is an optional UTC timestamp, also in a `working` status as `
 
 Use `power` with `hub`, `port` and `on` for a physical port, including an empty one. Check `switchable` first. For a connected device with `power_cycle` set, send `power_cycle` with the same `hubs` selections as `reboot`. It waits for valid VBUS. USB can enumerate later.
 
-Send one `set_power_policy` per hub. Use `limit` or `priority` with integer `watts` from 5 to 80, or `{"mode":"automatic"}` to clear the [policy](../iasis/README.md#port-power).
+Send one `set_power_policy` per hub. Use `limit` or `priority` with integer `watts` from 5 to 80, `supply` with `millivolts` and `milliamps`, or `{"mode":"automatic"}` to clear the [policy](../iasis/README.md#port-power). A supply needs a `switchable` port.
 
 ```json
 {
@@ -112,7 +112,7 @@ Send one `set_power_policy` per hub. Use `limit` or `priority` with integer `wat
 }
 ```
 
-The port reports the configured `power_policy`. Acknowledgement confirms the setting. Read `power` separately for the active agreement or Type-C allowance.
+The port reports the configured `power_policy`. Acknowledgement confirms the setting. Read `power` separately for the active agreement, Type-C allowance or supply. A running supply has the `supplying` status, and its `limiting` field is true while the load is at the current limit.
 
 `pool.budget_mw` is the available external power budget. `pool.reserved_mw` sums the ports' `reserved_mw`, including outstanding offers and estimated losses. These figures do not measure consumption.
 

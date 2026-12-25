@@ -101,6 +101,38 @@ fn a_falling_transition_keeps_the_old_limit_through_the_slew() {
 }
 
 #[test]
+fn a_supply_gets_its_exact_setpoint_and_never_both_maxima() {
+    use iasis_protocol::{PortError, Setpoint};
+    let mut bus = bus::Bus::default();
+    let to = |millivolts, milliamps| Setpoint {
+        millivolts,
+        milliamps,
+    };
+    run(async {
+        stage::off(&mut bus).await.unwrap();
+        stage::five_volts(&mut bus, 900).await.unwrap();
+        stage::set_supply(&mut bus, to(5000, 3000)).await.unwrap();
+        assert_eq!(&bus.registers[..3], &[210, 0, 0x80 | 60]);
+
+        // With the write that would follow blocked, the first step alone shows.
+        bus.ignore_write = Some(0);
+        assert!(matches!(
+            stage::set_supply(&mut bus, to(20_000, 500)).await,
+            Err(PortError::StageReadback { register: 0, .. })
+        ));
+        assert_eq!(&bus.registers[..3], &[210, 0, 0x80 | 10]);
+        bus.ignore_write = None;
+        stage::set_supply(&mut bus, to(20_000, 500)).await.unwrap();
+        bus.ignore_write = Some(2);
+        assert!(matches!(
+            stage::set_supply(&mut bus, to(4200, 4000)).await,
+            Err(PortError::StageReadback { register: 2, .. })
+        ));
+        assert_eq!(&bus.registers[..3], &[170, 0, 0x80 | 10]);
+    });
+}
+
+#[test]
 fn converter_faults_report_the_register_values_that_tripped_the_guard() {
     use iasis_protocol::PortError;
     let mut bus = bus::Bus::default();

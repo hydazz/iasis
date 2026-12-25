@@ -1,6 +1,7 @@
 //! Per-port USB-C attachment, PD negotiation and fault recovery.
 
 mod apple;
+mod supply;
 
 use core::{
     cell::{Cell, RefCell},
@@ -162,6 +163,7 @@ enum End {
     NotRd,
     Disabled,
     Cycled,
+    PolicyChanged,
     NoSupply,
     SupplyChanged,
     Unfunded,
@@ -194,6 +196,7 @@ impl fmt::Display for End {
             Self::NotRd => "CC wasn't Rd after the debounce",
             Self::Disabled => "port turned off",
             Self::Cycled => "cycling power",
+            Self::PolicyChanged => "power policy changed",
             Self::NoSupply => "no target supply",
             Self::SupplyChanged => "supply changed",
             Self::Unfunded => "supply can't cover the port",
@@ -341,7 +344,12 @@ impl Shared {
             vbus_mv: self.vbus.get().mv,
             vbus_ok: {
                 let (supply, millivolts) = self.expected.get();
-                power::holds(supply, millivolts, self.vbus.get().mv)
+                let mv = self.vbus.get().mv;
+                if status.state == PortState::Supplying {
+                    power::regulating(millivolts, mv)
+                } else {
+                    power::holds(supply, millivolts, mv)
+                }
             },
             faults: self.pins.get(),
             link: self.link.get(),
@@ -532,6 +540,9 @@ impl Ports {
                     let limit = iasis_pd::offer_budget_mw(input_mv, watts);
                     demand.limit_mw = Some(demand.limit_mw.unwrap_or(limit).min(limit));
                 }
+                PowerPolicy::Supply(setpoint) => {
+                    demand.supply_mw = Some(power::supply_mw(setpoint, input_mv));
+                }
             }
             // A host report can arrive before the port task publishes again.
             demand.protect_contract |= power_requirements(&status).protect_contract;
@@ -668,15 +679,30 @@ impl Ports {
     }
 
     pub fn set_power_policy(&self, PolicyChange { mask, policy }: PolicyChange) -> bool {
-        if mask == 0 || mask >> PORT_COUNT != 0 || !policy.valid() {
+        let selected = || {
+            self.ports
+                .iter()
+                .filter(|port| mask & (1 << port.index) != 0)
+        };
+        let supply = policy.setpoint().is_some();
+        if mask == 0
+            || mask >> PORT_COUNT != 0
+            || !policy.valid()
+            // Starting a supply cuts the device's power.
+            || supply && selected().any(|port| !port.snapshot().can_switch(now_ms()))
+        {
             return false;
         }
-        for port in self
-            .ports
-            .iter()
-            .filter(|port| mask & (1 << port.index) != 0)
-        {
-            if port.power_policy.replace(policy) != policy {
+        for port in selected() {
+            let before = port.power_policy.replace(policy);
+            if supply || before.setpoint().is_some() {
+                // Applying a supply again retries it after a fault.
+                if port.status.get().state == PortState::Fault {
+                    port.rearm.set(true);
+                }
+                port.wake.signal(());
+            }
+            if before != policy {
                 // A limit can change the advertised profiles without changing the grant.
                 port.reoffer.signal(());
                 log!(Info, port port.index, "power policy: {policy}");
@@ -782,11 +808,18 @@ impl Ports {
             stage_on: Cell::new(false),
             booked: Cell::new(false),
             powered: Cell::new(false),
+            driving: Cell::new(false),
         };
         let mut strikes = Strikes::default();
         loop {
             port.idle(&mut int).await;
-            let outcome = port.attachment(&mut int).await;
+            port.driving
+                .set(port.shared.power_policy.get().setpoint().is_some());
+            let outcome = if port.driving.get() {
+                port.drive().await
+            } else {
+                port.attachment(&mut int).await
+            };
             port.recover(outcome, &mut strikes, &mut int).await;
         }
     }
@@ -884,6 +917,8 @@ struct Port<'a> {
     /// `enforced` is reserved, from before VBUS starts until its switch opens.
     booked: Cell<bool>,
     powered: Cell<bool>,
+    /// The port runs as a supply, without USB-C.
+    driving: Cell<bool>,
 }
 
 impl Port<'_> {
@@ -967,6 +1002,8 @@ impl Port<'_> {
             Some(End::Disabled)
         } else if self.shared.power_cycle.get() == PowerCycle::Opening {
             Some(End::Cycled)
+        } else if self.shared.power_policy.get().setpoint().is_some() != self.driving.get() {
+            Some(End::PolicyChanged)
         } else if grant.supply == Supply::Off {
             Some(End::NoSupply)
         } else if supplied
@@ -1075,7 +1112,7 @@ impl Port<'_> {
     fn demand(&self) -> PortDemand {
         let status = self.status();
         let attached = status.enabled
-            && status.orientation.is_some()
+            && (status.orientation.is_some() || self.driving.get())
             && !matches!(status.state, PortState::Fault | PortState::Discharging);
         // Keep budgeting for a withdrawn port until its switch opens.
         let external = self.booked.get() && self.supply.get() == Supply::External;
@@ -1094,6 +1131,7 @@ impl Port<'_> {
             cable: self.cable.get(),
             priority_mw: 0,
             limit_mw: None,
+            supply_mw: None,
             active: external.then(|| self.enforced.get()),
             pending: pending.filter(|_| external),
             advertised_mw: if external {
@@ -2050,7 +2088,9 @@ impl Port<'_> {
                 *converter_status = stage::status(bus).await.ok();
             }
         }
-        let (ended, fault) = if before.orientation.is_some() {
+        let (ended, fault) = if self.driving.get() {
+            ("supply stopped", "supply stopped by a fault")
+        } else if before.orientation.is_some() {
             ("attachment ended", "attachment ended by a fault")
         } else {
             (
@@ -2221,7 +2261,8 @@ impl Port<'_> {
         let input = self.shared.grant.get().input_supply();
         let before = self.shared.snapshot();
         if let Some((error, orientation)) = self.finish(outcome).await {
-            let reason = if holds_off(error) {
+            // A supply can't tell when its load changes, so only a command retries it.
+            let reason = if holds_off(error) || self.driving.get() {
                 Hold::Protection
             } else if strikes.strike(now_ms()) {
                 Hold::Strikes(input)

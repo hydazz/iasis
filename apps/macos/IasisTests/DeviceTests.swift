@@ -13,6 +13,14 @@ struct DeviceTests {
         #expect(pd.reading == "20 V 0 A (0 W)")
     }
 
+    @Test func aSupplyNamesItsPort() throws {
+        var state = try Fixtures.state
+        state.hubs[0].ports[0].occupied = true
+        state.hubs[0].ports[0].powerPolicy = .init(mode: .supply, millivolts: 12000, milliamps: 1500)
+        #expect(state.devices[0].name == "Power Supply")
+        #expect(state.devices[0].port.powerPolicy.title == "12 V 1.5 A")
+    }
+
     /// The port's status names the operation whose result the row shows.
     @Test func restoredDeviceStillShowsFailedSetup() throws {
         var state = try Fixtures.state

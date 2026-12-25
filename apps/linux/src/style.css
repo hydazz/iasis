@@ -21,6 +21,14 @@
   background-color: var(--blue-3);
 }
 
+.light.cyan {
+  background-color: #00a9b7;
+}
+
+.supply {
+  color: #00a9b7;
+}
+
 .light.amber {
   background-color: var(--orange-3);
 }
@@ -52,4 +60,13 @@
 row.alert .subtitle {
   color: var(--error-color);
   opacity: 1;
+}
+
+.sections header {
+  min-height: 0;
+  padding: 0;
+}
+
+.sections header separator {
+  margin: 6px 0;
 }

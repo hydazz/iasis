@@ -729,6 +729,14 @@ fn check_targets(status: &iasis_protocol::Status, selected: &[Target]) -> Result
     Ok(())
 }
 
+fn ensure_switchable(snapshot: &Snapshot, port: Port) -> Result<()> {
+    ensure!(
+        snapshot.can_switch(port),
+        "Cannot switch power on a port that may connect another Iasis hub"
+    );
+    Ok(())
+}
+
 fn check_power_cycle(
     status: &iasis_protocol::Status,
     snapshot: &crate::topology::Snapshot,
@@ -997,10 +1005,7 @@ impl Agent {
             return Ok(());
         }
         let (status, snapshot) = link.observe()?;
-        ensure!(
-            snapshot.can_switch(port),
-            "Cannot switch power on a port that may connect another Iasis hub"
-        );
+        ensure_switchable(&snapshot, port)?;
         let state = &status.ports[port.index()];
         link.command_for_generation(port, state.generation, action)?;
         Ok(())
@@ -1009,7 +1014,21 @@ impl Agent {
     fn set_power_policy(&self, serial: &str, ports: &[Port], policy: PowerPolicy) -> Result<()> {
         let mask = ports.iter().fold(0, |mask, port| mask | 1 << port.index());
         ensure!(mask != 0, "No ports selected");
-        let (_, link) = self.hub(serial)?;
+        ensure!(
+            policy.valid(),
+            "A limit or priority takes 5-80 W. A supply takes 4.2-20 V in 0.02 V steps and \
+             0.05-4 A in 0.05 A steps"
+        );
+        let (hub, link) = self.hub(serial)?;
+        let mut commands = vec![];
+        if policy.setpoint().is_some() {
+            // Starting a supply cuts the port's power.
+            let (_, snapshot) = link.observe()?;
+            for &port in ports {
+                commands.push(self.reserve_command(&hub, port)?);
+                ensure_switchable(&snapshot, port)?;
+            }
+        }
         link.hub().set_power_policy(PolicyChange { mask, policy })?;
         link.wait_for_setting(|status| {
             ports

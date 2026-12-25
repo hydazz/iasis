@@ -45,7 +45,7 @@ struct DeviceRowView: View {
                     ConnectionMarks(device: device)
                 }
             }
-            .frame(width: 156, alignment: .trailing)
+            .frame(width: 164, alignment: .trailing)
             ProgressMark(mark: device.mark, activity: device.activity)
         }
         .accessibilityElement(children: .combine)
@@ -59,7 +59,7 @@ private struct PowerColumns: View {
     var body: some View {
         Text(port.powerPolicy.mode == .automatic ? "" : port.powerPolicy.title)
             .foregroundStyle(.secondary)
-            .frame(width: 92, alignment: .trailing)
+            .frame(width: 100, alignment: .trailing)
         Group {
             if !port.enabled {
                 Text("Off").foregroundStyle(.secondary)
@@ -107,8 +107,9 @@ private struct ConnectionMarks: View {
                     Image(systemName: "bolt.slash")
                         .help("Port Off")
                         .accessibilityLabel("Off")
-                } else if let power = device.port.power, power.agreement == .pd, power.milliamps > 0 {
+                } else if let power = device.port.power, power.agreement != .typeC, power.milliamps > 0 {
                     Image(systemName: "bolt.fill")
+                        .foregroundStyle(power.agreement == .supply ? AnyShapeStyle(.cyan) : AnyShapeStyle(.secondary))
                         .help(power.reading)
                         .accessibilityLabel("Powered, \(power.reading)")
                 }
