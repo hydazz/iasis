@@ -309,7 +309,9 @@ pub fn port(
     );
     if let Some(power) = port.power {
         details.add("Power", words::power(power));
-        details.add("Agreement", words::agreement(power.agreement));
+    }
+    if port.feed == iasis_api::Supply::External || port.reserved_mw != 0 {
+        details.add("Reserved", words::watts(port.reserved_mw));
     }
     details.add("Policy", words::policy(port.power_policy));
     let summary = status(cx, port);
@@ -368,7 +370,7 @@ pub fn commands(port: &PortView) -> Vec<&'static str> {
     if port.dfu {
         commands.push("dfu");
     }
-    if port.reboot {
+    if port.restart {
         commands.push("restart");
     }
     if matches!(
@@ -402,10 +404,12 @@ fn port_evidence(
         }),
     );
     details.add("Attachment", state.generation.to_string());
-    details.add(
-        "Contract",
-        contract(state.contract_mv, state.contract_ma).unwrap_or_else(|| "None".into()),
-    );
+    if state.state != PortState::Supplying {
+        details.add(
+            "PD contract",
+            contract(state.contract_mv, state.contract_ma).unwrap_or_else(|| "None".into()),
+        );
+    }
     details.add_all("Source PDOs", pdos(&state.pd_source_pdos));
     details.add_all("Sink PDOs", pdos(&state.pd_sink_pdos));
     details.add_some("Request", request(state));
@@ -413,7 +417,6 @@ fn port_evidence(
         details.add("Type-C current", words::amps(state.type_c_ma.into()));
     }
     details.reading("VBUS", measured(state.vbus_mv));
-    details.add("Reserved", words::watts(state.reserved_mw));
     details.add(
         "Hub link",
         match state.link {

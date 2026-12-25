@@ -171,7 +171,7 @@ public class DeviceTests
         Assert.Null(all.Revive);
         var pair = Actions([state.Devices()[1], state.Devices()[3]]);
         Assert.Equal(Fixtures.Wire(new DfuRequest([new(hub, 77, [other])])), Fixtures.Wire(pair.Dfu));
-        Assert.Equal(Fixtures.Wire(new RebootRequest([new(hub, 77, [mac, other])])), Fixtures.Wire(pair.Restart));
+        Assert.Equal(Fixtures.Wire(new RestartRequest([new(hub, 77, [mac, other])])), Fixtures.Wire(pair.Restart));
 
         state.Hubs[0].Ports[1].Restore = true;
         Assert.Equal(Fixtures.Wire(new ReviveRequest([new(hub, 77, [mac])], false)), Fixtures.Wire(new ReviveRequest(Actions([state.Devices()[1]]).Restore!, false)));

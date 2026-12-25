@@ -28,7 +28,7 @@ Each reply occupies a single line and contains `"ok"`, `"firmware_current"`, an 
 | `timeline`                                                               | Stream [voltage and events](#timeline) for 1 port                             |
 | `report`                                                                 | Read recent events as a [report](../iasis/README.md#save-a-diagnostic-report) |
 | `plan`, `restore`, `revive`, `advance_setup`, `cancel_job`               | Identify devices, submit work or withdraw a job waiting for an image          |
-| `dfu`, `reboot`, `power_cycle`, `power`, `set_power_policy`, `debug_usb` | Control a device or port                                                      |
+| `dfu`, `restart`, `power_cycle`, `power`, `set_power_policy`, `debug_usb` | Control a device or port                                                      |
 | `rename`, `brightness`, `update`                                         | Change hub settings or write firmware                                         |
 | `catalog`, `releases`, `download`, `import`, `remove`                    | Find, fetch, import or remove an IPSW                                         |
 | `cancel_download`, `retry_download`                                      | Cancel a transfer, dismiss its error or retry it                              |
@@ -51,7 +51,7 @@ A job appears only after its initial record is saved. If `can_cancel` is true, s
 
 Job IDs and saved results survive agent restarts. Reconnect and watch the same IDs. A live result can be newer than the saved record if storage fails. The agent reports the failure in the operation. After a restart, an interrupted step is `unconfirmed` and later steps are skipped. A recorded installation or erase result survives that interruption. The agent never resumes an interrupted install automatically.
 
-Revive, DFU, reboot and standalone setup use physical port selections. A known ECID must still match. A firmware update excludes device work on the same hub and known downstream Iasis hubs. Updating stops power on every port and resets the policies to enabled Automatic. A bundled update returns `"firmware_current"` without rebooting if the hub already runs that image or a newer compatible release. An explicit upload bypasses version and protocol checks. The agent rejects an image that excludes the hub's hardware ID.
+Revive, DFU, restart and standalone setup use physical port selections. A known ECID must still match. A firmware update excludes device work on the same hub and known downstream Iasis hubs. Updating stops power on every port and resets the policies to enabled Automatic. A bundled update returns `"firmware_current"` without restarting if the hub already runs that image or a newer compatible release. An explicit upload bypasses version and protocol checks. The agent rejects an image that excludes the hub's hardware ID.
 
 Use a model identifier from `catalog` to request its signed `releases`. Match each release's `image` to `state.images.images[].id` by SHA-256. Several models can use the same file, and a build number alone can identify several files.
 
@@ -104,7 +104,7 @@ A restore estimate is an optional UTC timestamp, also in a `working` status as `
 
 ## Port Power
 
-Use `power` with `hub`, `port` and `on` for a physical port, including an empty one. Check `switchable` first. To enable a manual supply, include the observed setpoint in `supply`, for example `{"millivolts":12000,"milliamps":1500}`. Omit it for USB operation. A different supply setting or mode at enable time fails the request. Refresh before retrying. For a connected device with `power_cycle` set, send `power_cycle` with the same `hubs` selections as `reboot`. It waits for valid VBUS. USB can enumerate later.
+Use `power` with `hub`, `port` and `on` for a physical port, including an empty one. Check `switchable` first. To enable a manual supply, include the observed setpoint in `supply`, for example `{"millivolts":12000,"milliamps":1500}`. Omit it for USB operation. A different supply setting or mode at enable time fails the request. Refresh before retrying. For a connected device with `power_cycle` set, send `power_cycle` with the same `hubs` selections as `restart`. It waits for valid VBUS. USB can enumerate later.
 
 Send one `set_power_policy` per hub. Use `limit` or `priority` with integer `watts` from 5 to 80, `supply` with `millivolts` and `milliamps`, or `{"mode":"automatic"}` to clear the [policy](../iasis/README.md#port-power). A supply needs a `switchable` port.
 

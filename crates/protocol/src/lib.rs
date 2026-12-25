@@ -357,7 +357,7 @@ pub struct PortStatus {
     /// Last known target ECID on this attachment. Retained through host disconnect and USB
     /// re-enumeration.
     pub ecid: Option<u64>,
-    /// Last DFU or reboot awaiting observation or expiry.
+    /// Last DFU or restart awaiting observation or expiry.
     pub request: Option<Request>,
     /// Image download progress in percent while the host is fetching it.
     pub fetch: Option<u8>,
@@ -410,7 +410,7 @@ impl Observed {
     }
 }
 
-/// DFU or reboot sent over PD. Only USB enumeration can confirm the target's mode.
+/// DFU or restart sent over PD. Only USB enumeration can confirm the target's mode.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Request {
     pub action: PortAction,
@@ -541,7 +541,7 @@ impl PortStatus {
     /// Capabilities of this attachment persist while a live PD contract changes.
     pub fn operable(&self, restore_ready: bool) -> bool {
         self.offers(PortAction::Dfu)
-            || self.offers(PortAction::Reboot)
+            || self.offers(PortAction::Restart)
             || (restore_ready && self.supports_restore())
     }
 
@@ -566,8 +566,8 @@ impl PortStatus {
         if !self.occupied() {
             return light(Hue::Off, false);
         }
-        if self.operating() {
-            return light(Hue::Purple, self.live_operation());
+        if self.operating() && !self.live_operation() {
+            return light(Hue::Purple, false);
         }
         if self.state == PortState::WaitingPower {
             return Light {
@@ -576,16 +576,26 @@ impl PortStatus {
                 dim: true,
             };
         }
-        if matches!(self.state, PortState::Ready | PortState::Contract) {
-            if self
+        let ready = matches!(self.state, PortState::Ready | PortState::Contract);
+        if ready
+            && !self.operating()
+            && self
                 .mode_request()
                 .is_some_and(|request| request.pending(now))
-            {
-                return light(Hue::White, true);
-            }
-            if self.operable(restore_ready) {
-                return light(Hue::Green, false);
-            }
+        {
+            return light(Hue::White, true);
+        }
+        if self
+            .operation
+            .is_some_and(|job| job.phase.needs_attention())
+        {
+            return light(Hue::Amber, true);
+        }
+        if self.operating() {
+            return light(Hue::Purple, true);
+        }
+        if ready && self.operable(restore_ready) {
+            return light(Hue::Green, false);
         }
         light(Hue::White, false)
     }
@@ -617,12 +627,12 @@ impl PortStatus {
         self.state == PortState::Contract && self.lists(action)
     }
 
-    /// This port lists DFU or reboot but cannot carry the target's DFU USB.
+    /// This port lists DFU or restart but cannot carry the target's DFU USB.
     pub fn dfu_on_another_port(&self) -> bool {
         match self.debug_actions {
             DebugActions::Listed(list) => {
                 !list.contains(&DFU_USB)
-                    && [PortAction::Dfu, PortAction::Reboot]
+                    && [PortAction::Dfu, PortAction::Restart]
                         .into_iter()
                         .filter_map(PortAction::debug_action)
                         .any(|id| list.contains(&id))
@@ -651,13 +661,13 @@ impl PortStatus {
         self.operation.is_some_and(|job| job.phase.active())
     }
 
-    /// A current report includes an observation even while USB is absent during a reboot.
+    /// A current report includes an observation even while USB is absent during a restart.
     /// The target's USB mode alone cannot tell us whether a restore is running.
     pub fn live_operation(&self) -> bool {
         self.observed.is_some() && self.operating()
     }
 
-    /// During a restore, the port keeps its supply path and refuses DFU and reboot.
+    /// During a restore, the port keeps its supply path and refuses DFU and restart.
     pub fn restoring(&self) -> bool {
         self.operation
             .is_some_and(|job| job.phase == OperationPhase::Running)
@@ -686,12 +696,12 @@ impl PortStatus {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Gesture {
     Dfu,
-    Reboot,
+    Restart,
     Restore,
 }
 
 impl Gesture {
-    pub const ALL: [Self; 3] = [Self::Dfu, Self::Reboot, Self::Restore];
+    pub const ALL: [Self; 3] = [Self::Dfu, Self::Restart, Self::Restore];
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -813,6 +823,19 @@ pub enum OperationPhase {
 impl OperationPhase {
     pub fn succeeded(self) -> bool {
         matches!(self, Self::Complete | Self::ShuttingDown)
+    }
+
+    pub fn needs_attention(self) -> bool {
+        matches!(
+            self,
+            Self::Trust
+                | Self::Unlock
+                | Self::OnDevice(_)
+                | Self::NotStarted
+                | Self::EraseFailed
+                | Self::Failed(_)
+                | Self::Unconfirmed(_)
+        )
     }
 
     pub fn active(self) -> bool {
@@ -1110,7 +1133,7 @@ pub enum PortAction {
     Disable,
     PowerCycle,
     Dfu,
-    Reboot,
+    Restart,
     /// Carry the target's Apple Debug USB on its primary USB 2 pair.
     MapDebugUsb,
     UnmapDebugUsb,
@@ -1127,7 +1150,7 @@ impl PortAction {
         match self {
             Self::Enable(_) | Self::Disable | Self::PowerCycle => None,
             Self::Dfu => Some(0x0106),
-            Self::Reboot => Some(0x0105),
+            Self::Restart => Some(0x0105),
             Self::MapDebugUsb | Self::UnmapDebugUsb => Some(DEBUG_USB),
         }
     }
@@ -1652,7 +1675,7 @@ mod tests {
             0b00001
         );
         assert_eq!(
-            status.signal_targets(PortAction::Reboot) & status.ready_mask(),
+            status.signal_targets(PortAction::Restart) & status.ready_mask(),
             0b00101
         );
         assert_eq!(status.restore_mask(), 0);
@@ -1754,7 +1777,7 @@ mod tests {
             pulse,
             dim: false,
         };
-        // DFU over USB, DFU and reboot, as a Mac's DFU port lists them.
+        // DFU over USB, DFU and restart, as a Mac's DFU port lists them.
         let ready = PortStatus {
             state: PortState::Contract,
             debug_actions: DebugActions::Listed([
@@ -1861,7 +1884,7 @@ mod tests {
                 light(Green, false),
             ),
             (
-                asked(PortAction::Reboot, seeing(dfu)),
+                asked(PortAction::Restart, seeing(dfu)),
                 false,
                 light(White, true),
             ),
@@ -1877,7 +1900,35 @@ mod tests {
             (
                 job(Failed(StepKind::Restore), seeing(Usb::Absent)),
                 true,
-                light(Green, false),
+                light(Amber, true),
+            ),
+            (job(Trust, seeing(booted)), true, light(Amber, true)),
+            (job(Unlock, seeing(booted)), true, light(Amber, true)),
+            (job(Unlock, ready), false, light(Purple, false)),
+            (
+                job(OnDevice(StepKind::Activate), seeing(booted)),
+                true,
+                light(Amber, true),
+            ),
+            (
+                job(Unconfirmed(StepKind::Restore), ready),
+                true,
+                light(Amber, true),
+            ),
+            (
+                job(Failed(StepKind::RequestEnrollment), ready),
+                true,
+                light(Amber, true),
+            ),
+            (
+                asked(PortAction::Dfu, job(NotStarted, ready)),
+                true,
+                light(White, true),
+            ),
+            (
+                faulted(job(Unlock, seeing(booted))),
+                true,
+                light(Red, false),
             ),
         ]
         .into_iter()

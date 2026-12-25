@@ -142,7 +142,7 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
                         .or_else(|| (state.state == PortState::Fault).then(|| "Port fault".into())),
                     dfu: false,
                     advance_setup: None,
-                    reboot: false,
+                    restart: false,
                     restore: restore & (1 << port.index()) != 0,
                     job: None,
                     awaiting: None,
@@ -222,7 +222,7 @@ pub(crate) fn describe_devices(
             .actions(slot, crate::native::mux::missing_for);
         row.restore &= host.store.is_some() && actions.restore.is_ok();
         row.dfu = actions.dfu.is_ok();
-        row.reboot = actions.reboot.is_ok();
+        row.restart = actions.restart.is_ok();
         row.switchable = status.host.is_some()
             && slot.can_switch(status.uptime_ms)
             && (!slot.enabled || snapshot.can_switch(port));
@@ -245,7 +245,7 @@ pub(crate) fn describe_devices(
         let agreed = slot.observed == Some(seen);
         if !agreed {
             row.dfu = false;
-            row.reboot = false;
+            row.restart = false;
             row.restore = false;
             let known = slot.ecid.or_else(|| slot.observed?.identity(None));
             if crate::host::contradicts_target(seen, known) {
@@ -403,7 +403,7 @@ pub(crate) fn status(row: &PortView, port: &PortStatus, context: &Context) -> ap
     let working = matches!(row.status, S::Working { .. } | S::Restarting) || context.job.is_some();
     if !working && let Some(request) = port.request {
         return match request.action {
-            PortAction::Reboot => S::Restarting,
+            PortAction::Restart => S::Restarting,
             _ if request.pending(context.uptime_ms) => S::EnteringDfu,
             _ => S::DfuUnconfirmed,
         };
@@ -612,7 +612,7 @@ pub(crate) fn describe_job(row: &mut PortView, job: &PortJob) -> Option<JobKind>
     row.awaiting = job.download.as_ref().map(|download| download.image.clone());
     row.dfu = false;
     row.advance_setup = None;
-    row.reboot = false;
+    row.restart = false;
     row.restore = false;
     Some(job.status.kind)
 }
@@ -835,7 +835,7 @@ pub(crate) mod tests {
         describe_devices(&mut overview, 1, &status, &usb, &host);
         let row = &overview.ports[0];
         assert_eq!(row.ecid.as_deref(), Some("000000000000002a"));
-        assert!(row.dfu && row.reboot);
+        assert!(row.dfu && row.restart);
         assert!(row.switchable && row.power_cycle);
         assert!(!row.restore && !overview.restores);
     }
@@ -877,13 +877,17 @@ pub(crate) mod tests {
             let row = &overview.ports[i];
             assert_eq!(row.usb, Some(Usb::InterfaceUnavailable));
             assert!(
-                row.ecid.is_none() && row.mode.is_none() && !row.restore && !row.dfu && !row.reboot
+                row.ecid.is_none()
+                    && row.mode.is_none()
+                    && !row.restore
+                    && !row.dfu
+                    && !row.restart
             );
             let port = Port::ALL[i];
             assert_eq!(observe(&usb, port).identity(Some(42)), None);
             let assessment = dfu::assess(1, port, &status, &usb, None);
             let actions = assessment.actions(&status.ports[i], |_| None);
-            assert!(actions.dfu.is_err() && actions.restore.is_err() && actions.reboot.is_err());
+            assert!(actions.dfu.is_err() && actions.restore.is_err() && actions.restart.is_err());
         }
         // Windows publishes ordinary DFU before the three Debug USB drivers bind.
         let mut dfu = apple(AppleMode::Dfu, 0x1227, Some(77));
@@ -947,12 +951,15 @@ pub(crate) mod tests {
                 milliamps: 3_000
             })
         );
+        let reading = |port: &PortStatus| port.power().map(crate::text::words::power);
+        assert_eq!(reading(&port).as_deref(), Some("USB-C 3A"));
         port.supply = iasis_protocol::Supply::HostPresence;
         port.contract_mv = 5_000;
         assert_eq!(port.power(), None);
         port.supply = iasis_protocol::Supply::External;
         port.contract_mv = 20_000;
         port.contract_ma = 780;
+        assert_eq!(reading(&port).as_deref(), Some("PD 20V 780mA (15.6W)"));
         assert_eq!(
             port.power(),
             Some(PortPower {
@@ -994,7 +1001,7 @@ pub(crate) mod tests {
         port.state = PortState::Supplying;
         port.supply = Supply::External;
         (port.contract_mv, port.contract_ma) = (12_000, 1500);
-        let power = Some("12V 1.5A (18W)".to_owned());
+        let power = Some("12V 1.5A limit".to_owned());
         use api::SupplyVoltage::*;
         for (mv, voltage) in [
             (Some(12_000), AtSetpoint),
@@ -1357,7 +1364,7 @@ pub(crate) mod tests {
             (row.kind, row.ecid.as_ref()),
             (Some(DeviceKind::UsbHub), None)
         );
-        assert!(!row.restore && !row.dfu && !row.reboot && row.advance_setup.is_none());
+        assert!(!row.restore && !row.dfu && !row.restart && row.advance_setup.is_none());
         let names = |devices: &[UsbIdentity]| -> Vec<_> {
             devices
                 .iter()
@@ -1441,7 +1448,7 @@ pub(crate) mod tests {
         let row = &upstream.ports[4];
         assert_eq!(row.kind, Some(DeviceKind::Iasis));
         assert_eq!(row.downstream_hub.as_deref(), Some("A0E012192CDFDB67"));
-        assert!(row.ecid.is_none() && !row.restore && !row.dfu && !row.reboot);
+        assert!(row.ecid.is_none() && !row.restore && !row.dfu && !row.restart);
     }
 
     #[test]

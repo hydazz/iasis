@@ -78,7 +78,7 @@
     ]
   },
   {
-    "op": "reboot",
+    "op": "restart",
     "hubs": [
       {
         "hub": "80000000A515000F",

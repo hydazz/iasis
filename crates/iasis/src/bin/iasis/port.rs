@@ -8,7 +8,7 @@ use iasis::{
 use iasis_api::{Port, PowerPolicy, Request, Setpoint, State};
 
 use crate::{
-    cli::{self, PortCommand, PowerSwitch},
+    cli::{self, PortCommand},
     hub::{self, Shown},
     output::{self, Feed, Screen, Watch},
     target,
@@ -37,38 +37,15 @@ pub fn run(client: &mut Client, command: PortCommand) -> Result<bool> {
             };
             done(&hub.title, &[port], &result)
         }
-        PortCommand::Power {
-            state: PowerSwitch::Cycle,
-            act,
-        } => {
+        PortCommand::Cycle(act) => {
             let state = client.state()?;
             let hub = target::hub(&state, act.hub.hub.as_deref())?;
             let hubs = vec![target::selection(hub, &act.ports)?];
             client.request(&Request::PowerCycle { hubs })?;
             done(&hub.title, &act.ports, "power cycled")
         }
-        PortCommand::Power { state, act } => {
-            let on = state == PowerSwitch::On;
-            switch(client, &act, |hub, port, policy| {
-                let supply = policy.setpoint().filter(|_| on);
-                let done = if supply.is_some() {
-                    format!("enabled {}", words::policy(policy))
-                } else if on {
-                    "enabled".into()
-                } else {
-                    "off".into()
-                };
-                (
-                    Request::Power {
-                        hub,
-                        port,
-                        on,
-                        supply,
-                    },
-                    done,
-                )
-            })
-        }
+        PortCommand::On(act) => power(client, &act, true),
+        PortCommand::Off(act) => power(client, &act, false),
         PortCommand::Policy {
             limit,
             priority,
@@ -109,6 +86,28 @@ pub fn run(client: &mut Client, command: PortCommand) -> Result<bool> {
         }),
     }?;
     Ok(true)
+}
+
+fn power(client: &mut Client, act: &cli::Act, on: bool) -> Result<()> {
+    switch(client, act, |hub, port, policy| {
+        let supply = policy.setpoint().filter(|_| on);
+        let done = if supply.is_some() {
+            format!("enabled {}", words::policy(policy))
+        } else if on {
+            "enabled".into()
+        } else {
+            "off".into()
+        };
+        (
+            Request::Power {
+                hub,
+                port,
+                on,
+                supply,
+            },
+            done,
+        )
+    })
 }
 
 fn done(hub: &str, ports: &[Port], result: &str) -> Result<()> {

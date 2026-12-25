@@ -280,7 +280,7 @@ public static class StateDevices
 public sealed class DeviceActions
 {
     public DfuRequest? Dfu { get; }
-    public RebootRequest? Restart { get; }
+    public RestartRequest? Restart { get; }
     public PowerCycleRequest? PowerCycle { get; }
     public AdvanceSetupRequest? AdvanceSetup { get; }
     public List<Selection>? Revive { get; }
@@ -307,9 +307,9 @@ public sealed class DeviceActions
                 Restore = hubs;
                 Revive = hubs;
             }
-            if (devices.All(device => device.Port.Reboot))
+            if (devices.All(device => device.Port.Restart))
             {
-                Restart = new RebootRequest(hubs);
+                Restart = new RestartRequest(hubs);
             }
         }
         var entering = devices.Where(device => device.Port.Mode != DeviceMode.Dfu).ToList();

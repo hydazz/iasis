@@ -131,27 +131,19 @@ pub fn mode(mode: DeviceMode) -> &'static str {
     }
 }
 
-/// The power agreement, such as `20V 3.25A (65W)` or `5V 900mA (4.5W)`. The watts are what it
-/// allows, not what the device draws.
+/// Mark the source of a number so a contract or a current limit cannot read as a measurement.
 pub fn power(power: PortPower) -> String {
-    let (millivolts, milliamps) = (u32::from(power.millivolts), u32::from(power.milliamps));
-    let current = if (1..1000).contains(&milliamps) {
-        format!("{milliamps}mA")
+    let ma = u32::from(power.milliamps);
+    let current = if (1..1000).contains(&ma) {
+        format!("{ma}mA")
     } else {
-        amps(milliamps)
+        amps(ma)
     };
-    format!(
-        "{} {current} ({})",
-        volts(millivolts),
-        watts(millivolts * milliamps / 1000)
-    )
-}
-
-pub fn agreement(agreement: PowerAgreement) -> &'static str {
-    match agreement {
-        PowerAgreement::Pd => "USB PD",
-        PowerAgreement::TypeC => "Type-C current",
-        PowerAgreement::Supply => "None",
+    let voltage = volts(power.millivolts.into());
+    match power.agreement {
+        PowerAgreement::Pd => format!("PD {voltage} {current} ({})", watts(power.milliwatts())),
+        PowerAgreement::TypeC => format!("USB-C {current}"),
+        PowerAgreement::Supply => format!("{voltage} {current} limit"),
     }
 }
 

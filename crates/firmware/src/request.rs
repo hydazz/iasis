@@ -1,4 +1,4 @@
-//! Port command delivery and the subsequent USB observation of DFU or reboot.
+//! Port command delivery and the subsequent USB observation of DFU or restart.
 
 use iasis_protocol::{
     CommandError, CommandResult, DebugActions, PortAction, PortCommand, PortState, PortStatus,
@@ -30,7 +30,7 @@ pub fn check_device_action(port: &PortStatus, command: PortCommand) -> Result<()
     }
     // Debug USB routing is dispatched by the PD engine after the link is quiet.
     if port.restoring()
-        || (port.pd_transition && matches!(command.action, PortAction::Dfu | PortAction::Reboot))
+        || (port.pd_transition && matches!(command.action, PortAction::Dfu | PortAction::Restart))
     {
         return Err(CommandError::Busy);
     }
@@ -89,7 +89,7 @@ impl Tx {
     }
 }
 
-/// A reboot can disconnect the target for about 1 second. Allow time for it to return.
+/// A restart can disconnect the target for about 1 second. Allow time for it to return.
 pub const VACANT_MS: u64 = 3000;
 
 pub fn check_power(port: &PortStatus, now: u64, command: PortCommand) -> Result<(), CommandError> {
@@ -246,7 +246,7 @@ mod tests {
             command.action = action;
             assert_eq!(check_device_action(&port, command), Ok(()));
         }
-        for action in [PortAction::Dfu, PortAction::Reboot] {
+        for action in [PortAction::Dfu, PortAction::Restart] {
             command.action = action;
             assert_eq!(check_device_action(&port, command), Err(CommandError::Busy));
         }
@@ -467,8 +467,8 @@ mod tests {
     }
 
     #[test]
-    fn a_reboot_lasts_as_long_as_the_target_takes() {
-        let mut tracker = Tracker::sent(PortAction::Reboot, 3, 1000);
+    fn a_restart_lasts_as_long_as_the_target_takes() {
+        let mut tracker = Tracker::sent(PortAction::Restart, 3, 1000);
         let mut port = attached(3);
         port.observed = seen(AppleMode::Dfu);
         tracker.update(&port, 1000 + REQUEST_MS - 1);

@@ -80,7 +80,7 @@ pub enum Request {
     Dfu {
         hubs: Vec<Selection>,
     },
-    Reboot {
+    Restart {
         hubs: Vec<Selection>,
     },
     /// `setup` overrides the restore settings' setup choices for this request only.
@@ -764,7 +764,7 @@ pub struct PortView {
     pub dfu: bool,
     /// Standalone setup with the current defaults. Absent while checking or unavailable.
     pub advance_setup: Option<SetupAction>,
-    pub reboot: bool,
+    pub restart: bool,
     /// Enables both restore and revive.
     pub restore: bool,
     /// The job shown on this attachment. Detailed steps live in job history.
@@ -1210,11 +1210,11 @@ impl OperationSummary {
         let (mut state, mut status) = match step.state {
             StepState::Pending | StepState::Active if let Some(prompt) = step.prompt => {
                 detail = Some(prompt.instruction(step.kind).into());
-                let waiting = match prompt {
-                    PairingPrompt::Trust => "Waiting for trust",
-                    PairingPrompt::Unlock => "Waiting for unlock",
+                let action = match prompt {
+                    PairingPrompt::Trust => "Tap Trust",
+                    PairingPrompt::Unlock => "Unlock",
                 };
-                (S::Intervention, waiting.into())
+                (S::Intervention, action.into())
             }
             StepState::Pending => (S::Running, "Preparing…".into()),
             StepState::Active if step.restarting() => (S::Running, "Restarting".into()),
@@ -1231,7 +1231,7 @@ impl OperationSummary {
                     .map_or_else(|| "In progress".into(), |p| format!("{}%", p.percent));
                 (S::Running, status)
             }
-            StepState::OnDevice => (S::Intervention, "Incomplete".into()),
+            StepState::OnDevice => (S::Intervention, "Finish on Device".into()),
             StepState::Failed => (S::Failed, "Failed".into()),
             StepState::NotStarted => (S::Failed, "Didn't start".into()),
             StepState::Unconfirmed if step.installed_at.is_some() => {

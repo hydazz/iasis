@@ -518,8 +518,8 @@ impl DeviceActions {
                 actions.restore = Some(hubs.clone());
                 actions.revive = Some(hubs.clone());
             }
-            if devices.iter().all(|device| device.port.reboot) {
-                actions.restart = Some(Request::Reboot { hubs });
+            if devices.iter().all(|device| device.port.restart) {
+                actions.restart = Some(Request::Restart { hubs });
             }
         }
         let entering: Vec<&Device> = devices
@@ -1243,7 +1243,7 @@ mod tests {
         );
         assert_eq!(
             pair.restart,
-            Some(Request::Reboot {
+            Some(Request::Restart {
                 hubs: selection(vec![mac, other])
             })
         );

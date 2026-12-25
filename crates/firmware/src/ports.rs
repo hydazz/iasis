@@ -210,7 +210,7 @@ impl fmt::Display for End {
             Self::Unfunded => "supply can't cover the port",
             Self::Withdrawn => "supply withdrawn",
             Self::NotEnabled => "starting power refused",
-            Self::DebugUsbHeld => "Debug USB still mapped after a reboot",
+            Self::DebugUsbHeld => "Debug USB still mapped after a restart",
         })
     }
 }

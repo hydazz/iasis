@@ -158,7 +158,7 @@ nonisolated struct AgentState: Codable, Equatable {
         var powerPolicy: PowerPolicy
         var fault: String?
         var dfu: Bool
-        var reboot: Bool
+        var restart: Bool
         var restore: Bool
         var advanceSetup: SetupAction?
         var job: UInt64?

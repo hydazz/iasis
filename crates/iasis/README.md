@@ -29,7 +29,7 @@ Restore ports 1 and 2 and shut down any restored Macs:
 iasis restore 1,2 --hub "Bench A" --shutdown-macs on
 ```
 
-With `--shutdown-macs on`, the hub keeps the port off when the Mac disconnects after a confirmed erase. Leave the cable unplugged for at least a second before connecting another device. If the port stays off, run `iasis port power on 1` for port 1. Restoring power can start the Mac.
+With `--shutdown-macs on`, the hub keeps the port off when the Mac disconnects after a confirmed erase. Leave the cable unplugged for at least a second before connecting another device. If the port stays off, run `iasis port on 1` for port 1. Restoring power can start the Mac.
 
 `restore` and `revive` prepare all selected devices before starting any jobs. If prompted, unlock the device and tap **Trust**, or put it into recovery on the same port. Press Control-C during preparation to cancel the selection. Identifying a device can put it into recovery or DFU.
 
@@ -85,12 +85,12 @@ iasis port policy 1,2,3,4 --auto
 
 Limits and priorities take 5-80 W per port and apply on PD IN. Supplies take 4.2-20 V in 0.02 V steps and 0.05-4 A in 0.05 A steps. Policies stay on the port when you unplug the device or turn the port off, and clear when the hub restarts.
 
-On an enabled port, `--supply` applies the voltage without negotiation. On a disabled port it saves the setting. Check `iasis port show 4` before `iasis port power on 4`. If PD IN can't cover a new setting, the command fails and the previous setting stays in effect. A supply disabled by loss of input power stays off until you turn it on.
+On an enabled port, `--supply` applies the voltage without negotiation. On a disabled port it saves the setting. Check `iasis port show 4` before `iasis port on 4`. If PD IN can't cover a new setting, the command fails and the previous setting stays in effect. A supply disabled by loss of input power stays off until you turn it on.
 
 To restart a device's connection, cycle its power:
 
 ```sh
-iasis port power cycle 1
+iasis port cycle 1
 ```
 
 Cycling interrupts USB and holds the port's reservation for the next start while the supply allows. Success means power returned. USB may still be absent.

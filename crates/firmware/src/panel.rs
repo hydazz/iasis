@@ -96,7 +96,7 @@ fn indicators(status: &Status, control: &Button, now: u64, threshold: u8) -> [[u
     } else if let Some(action) = control.action() {
         match action {
             Gesture::Dfu => BLUE,
-            Gesture::Reboot => AMBER,
+            Gesture::Restart => AMBER,
             Gesture::Restore => PURPLE,
         }
     } else if status.host.is_some() {
@@ -108,7 +108,13 @@ fn indicators(status: &Status, control: &Button, now: u64, threshold: u8) -> [[u
     let marked = control.marked(status);
     for index in Port::ALL {
         let (mut color, steady) = port(status, index, now);
-        if !matches!(color, RED | CYAN) && marked & (1 << index.index()) == 0 {
+        let selected = marked & (1 << index.index()) != 0;
+        // Show which ports the gesture will reach, even over a previous job result.
+        if selected && control.action().is_some() && color == AMBER && !steady {
+            pixels[5 - index.index()] = scale(GREEN);
+            continue;
+        }
+        if !matches!(color, RED | CYAN) && !selected {
             color = color.map(|value| value.div_ceil(4));
         }
         let peak = scale(color);
@@ -169,7 +175,9 @@ impl Lights {
                 last.flicker = None;
                 continue;
             }
-            let result = port.operation.filter(|job| previous == Some(job.ecid));
+            let result = port
+                .operation
+                .filter(|job| previous == Some(job.ecid) && job.phase.succeeded());
             if result.is_some() || failed {
                 last.flicker = Some((now, result));
             }
@@ -181,7 +189,7 @@ impl Lights {
                 }
                 let color = if !step.is_multiple_of(2) {
                     OFF
-                } else if result.is_some_and(|job| job.phase.succeeded()) {
+                } else if result.is_some() {
                     GREEN
                 } else {
                     RED
@@ -296,6 +304,9 @@ mod tests {
         assert_eq!(indicators(&status, &button, pressed)[0], connected);
         let opened = sample(&mut button, &status, None, true, 500);
         assert_eq!(indicators(&status, &button, opened)[0], BLUE);
+        status.ports[0].operation = job(OperationPhase::Failed(StepKind::Restore));
+        assert_eq!(indicators(&status, &button, opened)[5], GREEN);
+        status.ports[0].operation = None;
         sample(&mut button, &status, None, false, 10);
         let released = sample(&mut button, &status, None, false, 40);
         assert_eq!(indicators(&status, &button, released)[0], BLUE);
@@ -383,16 +394,16 @@ mod tests {
     }
 
     #[test]
-    fn a_job_flickers_its_outcome_as_it_ends_and_then_shows_readiness() {
+    fn success_flashes_and_attention_lasts_until_the_job_or_attachment_changes() {
         let mut status = ready();
         let button = Button::default();
         let mut lights = Lights::default();
         let mut frame = |status: &Status, now| lights.show(status, &button, now)[5];
         let done = 2 * FLICKERS * FLICKER_MS;
-        for (start, outcome, color) in [
-            (1000, OperationPhase::Complete, GREEN),
-            (5000, OperationPhase::Failed(StepKind::Restore), RED),
-            (9000, OperationPhase::Unconfirmed(StepKind::Restore), RED),
+        for (start, outcome) in [
+            (1000, OperationPhase::Complete),
+            (5000, OperationPhase::Failed(StepKind::Activate)),
+            (9600, OperationPhase::Unconfirmed(StepKind::Restore)),
         ] {
             status.ports[0].operation = job(OperationPhase::Running);
             assert_eq!(frame(&status, start - 200), PURPLE);
@@ -400,10 +411,15 @@ mod tests {
             status.ports[0].operation = job(OperationPhase::Setup(StepKind::Activate));
             assert_eq!(frame(&status, start - 100), PURPLE);
             status.ports[0].operation = job(outcome);
-            assert_eq!(frame(&status, start), color);
-            assert_eq!(frame(&status, start + FLICKER_MS), OFF);
-            for now in [start + done, start + done + FLICKER_MS] {
-                assert_eq!(frame(&status, now), GREEN);
+            if outcome == OperationPhase::Complete {
+                assert_eq!(frame(&status, start), GREEN);
+                assert_eq!(frame(&status, start + FLICKER_MS), OFF);
+                assert_eq!(frame(&status, start + done), GREEN);
+            } else {
+                assert!(dimmed(frame(&status, start), AMBER));
+                let next = start.next_multiple_of(PULSE_MS);
+                assert_eq!(frame(&status, next + PULSE_MS / 2), AMBER);
+                assert!(dimmed(frame(&status, next + 2 * PULSE_MS), AMBER));
             }
         }
 
@@ -423,7 +439,9 @@ mod tests {
             operation: job(OperationPhase::Failed(StepKind::Restore)),
             ..attached
         };
-        assert_eq!(lights.show(&status, &Button::default(), 0)[5], GREEN);
+        assert_eq!(lights.show(&status, &Button::default(), 120_600)[5], AMBER);
+        status.ports[0].operation = None;
+        assert_eq!(lights.show(&status, &Button::default(), 120_700)[5], GREEN);
     }
 
     #[test]

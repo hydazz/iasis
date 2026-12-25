@@ -13,7 +13,7 @@ nonisolated enum AgentRequest: Encodable, Equatable {
     case revive(hubs: [RestoreSelection], latest: Bool)
     case cancelJob(id: UInt64)
     case dfu(hubs: [RestoreSelection])
-    case reboot(hubs: [RestoreSelection])
+    case restart(hubs: [RestoreSelection])
     case advanceSetup(hubs: [RestoreSelection])
     case power(hub: String, port: Int, on: Bool, supply: AgentState.SupplyProfile? = nil)
     case setPowerPolicy(hub: String, ports: [Int], policy: PowerPolicy)
@@ -91,8 +91,8 @@ nonisolated enum AgentRequest: Encodable, Equatable {
         case let .dfu(hubs):
             try fields.encode("dfu", forKey: .op)
             try fields.encode(hubs, forKey: .hubs)
-        case let .reboot(hubs):
-            try fields.encode("reboot", forKey: .op)
+        case let .restart(hubs):
+            try fields.encode("restart", forKey: .op)
             try fields.encode(hubs, forKey: .hubs)
         case let .advanceSetup(hubs):
             try fields.encode("advance_setup", forKey: .op)

@@ -132,7 +132,7 @@ impl Assessment {
         } else {
             Ok(())
         };
-        let reboot = match self.signal {
+        let restart = match self.signal {
             signal @ (Signal::Ambiguous
             | Signal::Restoring
             | Signal::Fault
@@ -148,7 +148,7 @@ impl Assessment {
             _ if port.debug_actions == DebugActions::Pending || !self.ready => {
                 refused(Signal::Settling)
             }
-            _ if !port.offers(PortAction::Reboot) => Err("restart not offered".into()),
+            _ if !port.offers(PortAction::Restart) => Err("restart not offered".into()),
             _ => Ok(()),
         };
         let path = match self.signal {
@@ -178,7 +178,7 @@ impl Assessment {
         };
         Actions {
             dfu,
-            reboot,
+            restart,
             restore,
             needs,
         }
@@ -219,7 +219,7 @@ impl Assessment {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Actions {
     pub dfu: Result<(), String>,
-    pub reboot: Result<(), String>,
+    pub restart: Result<(), String>,
     pub restore: Result<RestoreAccess, String>,
     pub needs: Option<Prerequisite>,
 }
@@ -941,7 +941,7 @@ pub(crate) mod tests {
         let running = report(&st, &usb, None);
         assert_eq!(running.signal, Signal::Restoring);
         let running = running.actions(&st.ports[0], none);
-        assert!(running.dfu.is_err() && running.reboot.is_err() && running.restore.is_err());
+        assert!(running.dfu.is_err() && running.restart.is_err() && running.restore.is_err());
         st.ports[0].operation = None;
 
         // Lightning uses host-initiated recovery and needs a working usbmux service.
@@ -949,7 +949,7 @@ pub(crate) mod tests {
         usb.ports[0].devices = vec![apple(AppleMode::Booted, 0x12a8, Some(42))];
         let iphone = report(&st, &usb, None).actions(&st.ports[0], none);
         assert_eq!(iphone.dfu, Err(Signal::NoDebug.description().into()));
-        assert!(iphone.reboot.is_err());
+        assert!(iphone.restart.is_err());
         assert_eq!(iphone.restore, Ok(RestoreAccess::EnterRecovery));
         assert_eq!(iphone.needs, None);
         let lacks = |mode| (mode == AppleMode::Booted).then(lacking);
@@ -961,7 +961,7 @@ pub(crate) mod tests {
         usb.ports[0].devices = vec![apple(AppleMode::Dfu, 0x1227, Some(42))];
         let dfu = report(&st, &usb, None).actions(&st.ports[0], |_| Some(lacking()));
         assert_eq!(dfu.dfu, Err(Signal::AlreadyDfu.description().into()));
-        assert_eq!(dfu.reboot, Ok(()));
+        assert_eq!(dfu.restart, Ok(()));
         assert_eq!(dfu.needs, Some(lacking()));
         assert!(dfu.restore.is_err());
 
@@ -974,7 +974,7 @@ pub(crate) mod tests {
             Err(Signal::Settling.description().into())
         );
         assert_eq!(
-            renegotiating.reboot,
+            renegotiating.restart,
             Err(Signal::Settling.description().into())
         );
         assert_eq!(renegotiating.restore, Ok(RestoreAccess::EnterDfu));

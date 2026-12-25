@@ -1,6 +1,6 @@
 # IasisOS
 
-IasisOS runs on the hub's RP2354. It supplies power to the target ports and sends Apple DFU and reboot commands over USB-C. Restore data goes directly through the USB hub. See the [hub controls](../../hardware/boards/iasis/README.md#controls) for the button, lights and screen.
+IasisOS runs on the hub's RP2354. It supplies power to the target ports and sends Apple DFU and restart commands over USB-C. Restore data goes directly through the USB hub. See the [hub controls](../../hardware/boards/iasis/README.md#controls) for the button, lights and screen.
 
 Run `iasis hub show <hub-serial>` to see the hardware and IasisOS versions. The same firmware runs with or without a display. IasisOS reads the hardware ID from the RP2354's one-time programmable memory (OTP) before enabling the ports. Erasing flash preserves the ID.
 
@@ -113,7 +113,7 @@ The [linker script](memory.x) uses Embassy's Apache-2.0 [RP235x layout](https://
 
 `iasis hub show -v --watch` shows port faults and temperatures. The firmware samples temperatures once a second. A thermistor reads the board beside the part it's named after, and the part itself runs hotter. [`hardware.rs`](src/hardware.rs) places them for each board. The RP2354 die reading uses the nominal 3.3 V ADC reference and is uncalibrated.
 
-An I²C transaction times out after 20 ms. IasisOS resets the mux and I²C controller and isolates the affected branch until reboot. A timeout on channel 7 affects both the screen and the controller for the power input. An unrecoverable root fault cuts target power and leaves USB diagnostics available.
+An I²C transaction times out after 20 ms. IasisOS resets the mux and I²C controller and isolates the affected branch until restart. A timeout on channel 7 affects both the screen and the controller for the power input. An unrecoverable root fault cuts target power and leaves USB diagnostics available.
 
 The hub logs PD traffic, attachment changes, power faults and USB events. Read it with [request 9](../protocol/README.md#read-the-log) or [save a diagnostic report](../iasis/README.md#save-a-diagnostic-report).
 

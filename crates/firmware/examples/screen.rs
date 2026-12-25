@@ -28,7 +28,7 @@ const CONTRACTS: [(u16, u16); 5] = [
     (15_000, 1_000),
     (20_000, 600),
 ];
-/// Action codes for DFU over USB, DFU and reboot.
+/// Action codes for DFU over USB, DFU and restart.
 const READY: [u16; 12] = [0x0606, 0x0106, 0x0105, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 /// Simulated VBUS offset above each contract voltage, in mV.
 const OVER: [u16; 5] = [20, 80, 30, 30, 20];

@@ -294,8 +294,8 @@ struct DeviceActions: Equatable {
                 restore = hubs
                 revive = hubs
             }
-            if devices.allSatisfy(\.port.reboot) {
-                restart = [.reboot(hubs: hubs)]
+            if devices.allSatisfy(\.port.restart) {
+                restart = [.restart(hubs: hubs)]
             }
         }
         let enteringDfu = devices.filter { $0.port.mode != .dfu }

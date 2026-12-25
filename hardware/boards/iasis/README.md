@@ -13,10 +13,10 @@ Hold to open Actions. Tap to highlight the next action, or tap past the last one
 | Status Light | Action                                                     |
 | ------------ | ---------------------------------------------------------- |
 | Blue         | Enter DFU on the selected devices.                         |
-| Amber        | Reboot the selected devices.                               |
+| Amber        | Restart the selected devices.                              |
 | Purple       | Ask the host to identify the selected devices for restore. |
 
-DFU and reboot work without a host or screen. A Mac can also accept a reboot outside its DFU port. Restore requires the [host agent](../../../apps/README.md), which can use recovery for paired mobile devices, including over Lightning.
+DFU and restart work without a host or screen. A Mac can also accept a restart outside its DFU port. Restore requires the [host agent](../../../apps/README.md), which can use recovery for paired mobile devices, including over Lightning.
 
 Restore may restart a device into DFU or recovery during identification. If preparation fails, check the Iasis app for the reason. When the status light blinks purple, the screen shows the identified count. **Hold for 3 seconds to erase and restore, or tap to cancel.** Confirmation follows the identified devices if they move ports. The host skips absent devices and replacements.
 
@@ -24,19 +24,20 @@ After 2 minutes without a press, the hub closes Actions and the erase prompt and
 
 At rest, the status light is green when the host agent is connected and white when the hub is on its own. Red means a fault at the power input or on the controller bus. It can flash red briefly as the power supply disconnects.
 
-| Port Light     | Meaning                 |
-| -------------- | ----------------------- |
-| Off            | Empty or switched off   |
-| White          | Device connected        |
-| Green          | Ready for hub actions   |
-| Pulsing White  | DFU or reboot requested |
-| Amber          | Waiting for power       |
-| Cyan           | Supplying power         |
-| Purple         | Awaiting host report    |
-| Pulsing Purple | Operation in progress   |
-| Red            | Port fault              |
+| Port Light     | Meaning                  |
+| -------------- | ------------------------ |
+| Off            | Empty or switched off    |
+| White          | Device connected         |
+| Green          | Ready for hub actions    |
+| Pulsing White  | DFU or restart requested |
+| Amber          | Waiting for power        |
+| Cyan           | Supplying power          |
+| Purple         | Awaiting host report     |
+| Pulsing Purple | Operation in progress    |
+| Pulsing Amber  | Job needs attention      |
+| Red            | Port fault               |
 
-Leave the device connected while its port light is purple. After a brief green or red flash, the light shows readiness again. On a screenless hub, check the app or `iasis status` for the result.
+Leave the device connected while its port light is purple. A successful job flashes green. Pulsing amber means a device needs input or a job failed or ended without confirmation. Check the screen, app or `iasis status`. The light follows that job until it clears or the device is replaced. Opening Actions shows the eligible ports.
 
 Some cables keep the light white after you unplug the device. Check `iasis port show` for what the host sees. Set all 6 lights with `iasis hub brightness 35` (10–100%, default 50%). The hub remembers the setting.
 
@@ -44,7 +45,7 @@ Some cables keep the light white after you unplug the device. Check `iasis port 
 
 <img src="../../../crates/firmware/screen.svg" alt="Annotated hub screen" width="560">
 
-Tap to select a port and read its current step, instruction or result. When there is no job, a powered port shows the agreed voltage, current and power. With **All** selected, the screen shows the power reserved for ports against the budget. During installation it shows the time remaining instead.
+Tap to select a port and read its current step, instruction or result. Otherwise the screen shows the PD contract, advertised USB-C current, shared host supply or manual setpoint. With **All** selected, the screen shows the power reserved for ports against the budget. On host power it shows the voltage reaching the ports and the current limit they share. During installation it shows the time remaining instead.
 
 The screen turns off after 2 minutes idle, unless an operation is running. A press, attaching or removing a device, a job changing stage, a fault, or connecting or disconnecting the host or power supply wakes it. The press that wakes it does nothing else. The lights keep showing each port's state.
 
@@ -58,7 +59,7 @@ The screen turns off after 2 minutes idle, unless an operation is running. A pre
 | `REST`         | Restore or revive in progress         |
 | `SET`          | Setup in progress                     |
 | `USER`         | Action needed on the device           |
-| `HOLD`         | Awaiting host report                  |
+| `SYNC`         | Awaiting host report                  |
 | `DONE`         | Operation complete                    |
 | `UNKN`         | Outcome unconfirmed                   |
 | `FAIL`         | Port fault or failed operation        |
@@ -102,7 +103,7 @@ Ports preparing or running a restore or revive on host power keep that feed whil
 
 ### Recovery
 
-A protection trip shuts off the affected port. Unplug the target, or run `iasis port power on 1` to retry port 1. A port also shuts off after 3 negotiation or voltage failures in 30 seconds. Changing supply can clear that lockout.
+A protection trip shuts off the affected port. Unplug the target, or run `iasis port on 1` to retry port 1. A port also shuts off after 3 negotiation or voltage failures in 30 seconds. Changing supply can clear that lockout.
 
 ## Fabrication
 

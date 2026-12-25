@@ -237,7 +237,7 @@ pub fn advance_setup(client: &mut Client, args: cli::AdvanceSetup) -> Result<boo
 }
 
 fn submit(client: &mut Client, request: &Request, follow: &cli::Follow) -> Result<bool> {
-    let (ids, complete) = match (request, client.ask(request)?) {
+    let (mut ids, complete) = match (request, client.ask(request)?) {
         (Request::Restore { devices, .. }, Reply::Submission(result)) => {
             let complete = result.skipped.is_empty()
                 && result.jobs.len() == devices.len()
@@ -256,6 +256,7 @@ fn submit(client: &mut Client, request: &Request, follow: &cli::Follow) -> Resul
         _ => bail!("Unexpected job submission reply"),
     };
     ensure!(!ids.is_empty(), "The agent started no jobs");
+    ids.sort_unstable();
     if follow.detach {
         if follow.json {
             output::json(&ids)?;
@@ -281,7 +282,7 @@ fn submit(client: &mut Client, request: &Request, follow: &cli::Follow) -> Resul
 pub fn restart(client: &mut Client, args: cli::Act) -> Result<()> {
     let state = client.state()?;
     let hub = target::hub(&state, args.hub.hub.as_deref())?;
-    client.request(&Request::Reboot {
+    client.request(&Request::Restart {
         hubs: vec![target::selection(hub, &args.ports)?],
     })?;
     for port in args.ports {

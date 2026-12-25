@@ -203,7 +203,7 @@ fn install(
     };
     if session.is_some() {
         output::warning(&format!(
-            "Updating {title} disconnects all devices. All ports restart on Automatic."
+            "Updating {title} will disconnect all devices and reset each port's power settings."
         ));
     }
     let writing = progress::waiting("Updating IasisOS");

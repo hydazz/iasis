@@ -10,7 +10,7 @@ use usbpd::{
 
 /// DFU hold via Set Action.
 pub const DFU: [u32; 3] = [0x05ac_8012, 0x0106, 0x8001_0000];
-pub const REBOOT: [u32; 3] = [0x05ac_8012, 0x0105, 0x8000_0000];
+pub const RESTART: [u32; 3] = [0x05ac_8012, 0x0105, 0x8000_0000];
 /// Route Debug USB to primary D+/D− (pin set 1), leave conflicting modes and retain the
 /// mapping through soft reset. Matches macvdmtool's debugusb.
 pub const MAP_DEBUG_USB: [u32; 2] = [0x05ac_8012, 0x0182_4606];
@@ -290,7 +290,7 @@ mod tests {
                 0x0103, 0
             ]
         );
-        assert!(list.contains(&action(&DFU)) && list.contains(&action(&REBOOT)));
+        assert!(list.contains(&action(&DFU)) && list.contains(&action(&RESTART)));
         let plain = actions(&[0x05ac_8050, 0x0302_0501, 0x0301_0000, 0x0106_0000]).unwrap();
         assert_eq!(plain[..4], [0x0302, 0x0501, 0x0301, 0]);
         assert_eq!(actions(&[0x05ac_8050]), Some([0; MAX_ACTIONS]));

@@ -84,7 +84,7 @@ fn port(number: u8) -> PortView {
         fault: None,
         dfu: false,
         advance_setup: None,
-        reboot: true,
+        restart: true,
         restore: true,
         job: None,
         awaiting: None,
@@ -188,7 +188,7 @@ fn state() -> State {
             }),
             reserved_mw: 8_010,
             power_policy: PowerPolicy::Limit(10),
-            reboot: false,
+            restart: false,
             restore: false,
             light: light(Hue::White, false, true),
             ..port(2)
@@ -204,7 +204,7 @@ fn state() -> State {
             link_mbps: None,
             power: None,
             reserved_mw: 0,
-            reboot: false,
+            restart: false,
             restore: false,
             fault: Some("Overcurrent".into()),
             light: light(Hue::Red, true, false),
@@ -249,7 +249,7 @@ fn state() -> State {
             link_mbps: None,
             power: None,
             reserved_mw: 0,
-            reboot: false,
+            restart: false,
             restore: false,
             light: light(Hue::Off, false, false),
             ..port(5)
@@ -351,7 +351,7 @@ fn state() -> State {
             serial: None,
             ecid: None,
             restore: named,
-            reboot: named,
+            restart: named,
             usb: (!empty).then_some(Usb::Apple),
             link: (!empty).then_some(UsbLink::Usb2),
             link_mbps: (!empty).then_some(480),
@@ -420,7 +420,7 @@ fn state() -> State {
         power_cycle: false,
         link: Some(UsbLink::Usb3),
         link_mbps: Some(10_000),
-        reboot: false,
+        restart: false,
         restore: false,
         advance_setup: None,
         light: light(Hue::White, false, false),
@@ -786,7 +786,7 @@ fn requests() -> Vec<Request> {
         Request::Dfu {
             hubs: vec![selection()],
         },
-        Request::Reboot {
+        Request::Restart {
             hubs: vec![selection()],
         },
         Request::AdvanceSetup {

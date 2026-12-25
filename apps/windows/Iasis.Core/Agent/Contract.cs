@@ -130,7 +130,7 @@ public sealed class Port
     public string? Fault { get; set; }
     public bool Dfu { get; set; }
     public SetupAction? AdvanceSetup { get; set; }
-    public bool Reboot { get; set; }
+    public bool Restart { get; set; }
     /// Enables both restore and revive.
     public bool Restore { get; set; }
     public ulong? Job { get; set; }
@@ -530,7 +530,7 @@ public sealed class UtcTimestamp : JsonConverter<DateTimeOffset>
 [JsonDerivedType(typeof(ReviveRequest), "revive")]
 [JsonDerivedType(typeof(CancelJobRequest), "cancel_job")]
 [JsonDerivedType(typeof(DfuRequest), "dfu")]
-[JsonDerivedType(typeof(RebootRequest), "reboot")]
+[JsonDerivedType(typeof(RestartRequest), "restart")]
 [JsonDerivedType(typeof(AdvanceSetupRequest), "advance_setup")]
 [JsonDerivedType(typeof(PowerRequest), "power")]
 [JsonDerivedType(typeof(PowerCycleRequest), "power_cycle")]
@@ -577,7 +577,7 @@ public sealed record CancelJobRequest(ulong Id) : Request;
 
 public sealed record DfuRequest(List<Selection> Hubs) : Request;
 
-public sealed record RebootRequest(List<Selection> Hubs) : Request;
+public sealed record RestartRequest(List<Selection> Hubs) : Request;
 
 public sealed record AdvanceSetupRequest(List<Selection> Hubs) : Request;
 

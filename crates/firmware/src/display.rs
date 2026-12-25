@@ -241,7 +241,7 @@ pub fn view(status: &Status, button: &Button, now: u64) -> View {
         view.lines = pair("Identifying devices", "Tap to cancel");
     } else if let Some(action) = button.action() {
         view.action = Some((button.actions().collect(), action));
-        if action == Gesture::Reboot && selected.is_some_and(PortStatus::dfu_on_another_port) {
+        if action == Gesture::Restart && selected.is_some_and(PortStatus::dfu_on_another_port) {
             view.lines = pair("Use target's DFU port", "");
         }
     } else if let Some(fault) = selected.and_then(fault) {
@@ -271,8 +271,7 @@ pub fn view(status: &Status, button: &Button, now: u64) -> View {
                 if mv >= 9950 {
                     write!(cell, "{}V", (mv + 500) / 1000).unwrap();
                 } else {
-                    let tenths = (mv + 50) / 100;
-                    write!(cell, "{}.{}V", tenths / 10, tenths % 10).unwrap();
+                    tenths(cell, mv);
                 }
             }
         }
@@ -295,18 +294,9 @@ fn faulted(status: &Status) -> bool {
 fn attention(port: &PortStatus) -> bool {
     port.error.is_some()
         || port.state == PortState::Fault
-        || port.operation.is_some_and(|r| {
-            matches!(
-                r.phase,
-                OperationPhase::Failed(_)
-                    | OperationPhase::EraseFailed
-                    | OperationPhase::NotStarted
-                    | OperationPhase::Unconfirmed(_)
-                    | OperationPhase::OnDevice(_)
-                    | OperationPhase::Trust
-                    | OperationPhase::Unlock
-            )
-        })
+        || port
+            .operation
+            .is_some_and(|job| job.phase.needs_attention())
 }
 
 fn fetching(port: &PortStatus) -> Option<u8> {
@@ -340,7 +330,7 @@ fn label(port: &PortStatus, now: u64, restore_ready: bool) -> &'static str {
     if let Some(job) = port.operation {
         use OperationPhase::*;
         return match job.phase {
-            phase if phase.active() && !port.live_operation() => "HOLD",
+            phase if phase.active() && !port.live_operation() => "SYNC",
             Preflight | Preparing | Running | Restarting => "REST",
             Setup(_) => "SET",
             Trust | Unlock | OnDevice(_) => "USER",
@@ -391,7 +381,7 @@ fn watts(milliwatts: u32) -> u32 {
     (milliwatts + 500) / 1000
 }
 
-/// The selected port has room for 21 characters.
+/// The small type on the bottom line fits 25 characters.
 fn operation_line(port: &PortStatus, job: iasis_protocol::OperationStatus) -> &'static str {
     use OperationPhase::*;
     let revive = job.kind == JobKind::Revive;
@@ -446,19 +436,40 @@ fn port_line(status: &Status, port: &PortStatus) -> String<32> {
         line.push_str("Connect external power").unwrap();
     } else if let Some(power) = port.power() {
         let (mv, ma) = (power.millivolts, power.milliamps);
-        let prefix = match power.agreement {
-            PowerAgreement::Pd | PowerAgreement::Supply => "",
-            PowerAgreement::TypeC => "USB-C ",
-        };
-        line.push_str(prefix).unwrap();
+        match power.agreement {
+            PowerAgreement::Pd => line.push_str("PD ").unwrap(),
+            PowerAgreement::TypeC => line.push_str("USB-C ").unwrap(),
+            PowerAgreement::Supply => line.push_str("Supply ").unwrap(),
+        }
         iasis_pd::write_voltage(&mut line, mv).unwrap();
         line.push(' ').unwrap();
         iasis_pd::write_current(&mut line, ma).unwrap();
-        line.push_str(" (").unwrap();
-        iasis_pd::write_power(&mut line, u32::from(mv) * u32::from(ma) / 1000).unwrap();
-        line.push(')').unwrap();
+        if power.agreement == PowerAgreement::Pd {
+            line.push_str(" (").unwrap();
+            iasis_pd::write_power(&mut line, power.milliwatts()).unwrap();
+            line.push(')').unwrap();
+        }
+    } else if port.supply == Supply::HostPresence {
+        host(&mut line, status, port.vbus_mv);
     }
     line
+}
+
+/// A measured voltage, to tell it from an agreed one.
+fn tenths<const N: usize>(out: &mut String<N>, mv: u32) {
+    let tenths = (mv + 50) / 100;
+    write!(out, "{}.{}V", tenths / 10, tenths % 10).unwrap();
+}
+
+/// What the ports on host power share, named as the connector is. HOST only takes 5 V and
+/// the board doesn't sample it, so the voltage is what reaches a port.
+fn host(line: &mut String<32>, status: &Status, vbus_mv: Option<u16>) {
+    line.push_str("HOST ").unwrap();
+    if let Some(mv) = vbus_mv {
+        tenths(line, mv.into());
+        line.push(' ').unwrap();
+    }
+    iasis_pd::write_current(line, status.host_limit_ma).unwrap();
 }
 
 fn overview(status: &Status, restoring: bool) -> String<32> {
@@ -480,10 +491,23 @@ fn overview(status: &Status, restoring: bool) -> String<32> {
         }
     } else if status.supply == Supply::HostPresence && status.host_power_short {
         line.push_str("Connect external power").unwrap();
+    } else if status.supply == Supply::HostPresence {
+        // The limiter and each port's switch drop a little, so the highest reading is nearest
+        // the shared rail.
+        let rail = status
+            .ports
+            .iter()
+            .filter(|port| port.supply == Supply::HostPresence);
+        host(
+            &mut line,
+            status,
+            rail.filter_map(|port| port.vbus_mv).max(),
+        );
     } else if status.supply == Supply::External {
         if let Some(mv) = status.bus_mv {
             write!(line, "{}.{}V  ", mv / 1000, mv % 1000 / 100).unwrap();
         }
+        // Unlabelled on purpose. The board's README says what the pair counts.
         write!(
             line,
             "{}/{}W",
@@ -498,7 +522,7 @@ fn overview(status: &Status, restoring: bool) -> String<32> {
 fn name(action: Gesture) -> &'static str {
     match action {
         Gesture::Dfu => "DFU",
-        Gesture::Reboot => "Reboot",
+        Gesture::Restart => "Restart",
         Gesture::Restore => "Restore",
     }
 }
@@ -873,7 +897,7 @@ mod tests {
             (asked(PortAction::Dfu, seen(AppleMode::Booted)), "BUSY"),
             (asked(PortAction::Dfu, seen(AppleMode::Dfu)), "DFU"),
             (asked(PortAction::Dfu, seen(AppleMode::KisDfu)), "DFU"),
-            (asked(PortAction::Reboot, seen(AppleMode::Booted)), "BUSY"),
+            (asked(PortAction::Restart, seen(AppleMode::Booted)), "BUSY"),
             (seen(AppleMode::Recovery), "REC"),
             (asked(PortAction::Dfu, job(Preflight)), "REST"),
             (job(Running), "REST"),
@@ -882,7 +906,7 @@ mod tests {
                     observed: None,
                     ..job(Running)
                 },
-                "HOLD",
+                "SYNC",
             ),
             (job(Setup(StepKind::Activate)), "SET"),
             (job(Trust), "USER"),
@@ -937,34 +961,62 @@ mod tests {
             ..contract(0, 0)
         };
         for (port, row) in [
-            (contract(20_000, 2250), "20V 2.25A (45W)"),
-            (contract(20_000, 780), "20V 780mA (15.6W)"),
-            (contract(5000, 0), "5V 0A (0W)"),
-            (usb(900), "USB-C 5V 900mA (4.5W)"),
-            (usb(1500), "USB-C 5V 1.5A (7.5W)"),
-            (usb(3000), "USB-C 5V 3A (15W)"),
-            (contract(9000, 2220), "9V 2.22A (19.98W)"),
+            (contract(20_000, 2250), "PD 20V 2.25A (45W)"),
+            (contract(20_000, 780), "PD 20V 780mA (15.6W)"),
+            (contract(5000, 0), "PD 5V 0A (0W)"),
+            (usb(900), "USB-C 5V 900mA"),
+            (usb(1500), "USB-C 5V 1.5A"),
+            (usb(3000), "USB-C 5V 3A"),
+            (contract(9000, 2220), "PD 9V 2.22A (19.98W)"),
             (
                 PortStatus {
                     state: PortState::Supplying,
                     orientation: None,
                     ..contract(4760, 500)
                 },
-                "4.76V 500mA (2.38W)",
+                "Supply 4.76V 500mA",
             ),
             // The host's 5 V / 0 mA contract carries Apple commands without supplying power.
             (
                 PortStatus {
                     supply: Supply::HostPresence,
+                    vbus_mv: Some(4767),
                     ..contract(5000, 0)
                 },
-                "",
+                "HOST 4.8V 1.89A",
             ),
         ] {
-            let mut status = Status::default();
+            let mut status = Status {
+                host_limit_ma: 1890,
+                ..Status::default()
+            };
             status.ports[0] = port;
             assert_eq!(view(&status, &selecting(0), 0).lines, pair("", row));
         }
+    }
+
+    #[test]
+    fn host_power_shows_the_reading_nearest_the_shared_rail() {
+        let fed = |mv| PortStatus {
+            supply: Supply::HostPresence,
+            vbus_mv: Some(mv),
+            ..contract(5000, 0)
+        };
+        let mut status = Status {
+            supply: Supply::HostPresence,
+            host_limit_ma: 1890,
+            ..Status::default()
+        };
+        let line = |status: &Status| view(status, &Button::default(), 0).lines[1].clone();
+        assert_eq!(line(&status), "HOST 1.89A");
+        status.ports[0] = fed(4615);
+        status.ports[3] = fed(4767);
+        // A port on its own converter says nothing about the host's rail.
+        status.ports[4] = PortStatus {
+            vbus_mv: Some(9011),
+            ..contract(9000, 1000)
+        };
+        assert_eq!(line(&status), "HOST 4.8V 1.89A");
     }
 
     #[test]

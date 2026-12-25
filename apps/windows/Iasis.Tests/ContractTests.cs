@@ -39,7 +39,7 @@ public class ContractTests
             confirmation.Request(latest: true),
             new ReviveRequest(selection, false),
             new DfuRequest(selection),
-            new RebootRequest(selection),
+            new RestartRequest(selection),
             new AdvanceSetupRequest(selection),
             new PowerRequest(hub, 2, true, new(9000, 1500)),
             new SetPowerPolicyRequest(hub, [2, 3], new PowerPolicy(PolicyMode.Limit, 10)),

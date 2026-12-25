@@ -12,7 +12,8 @@ struct IndicatorLightsView: View {
                     light(.amber, "Amber", "Waiting for power")
                     light(.cyan, "Cyan", "Supplying power")
                     light(.purple, "Purple", "Awaiting host report")
-                    light(.white, "Pulsing White", "DFU or reboot requested", .pulse)
+                    light(.white, "Pulsing White", "DFU or restart requested", .pulse)
+                    light(.amber, "Pulsing Amber", "Job needs attention", .pulse)
                     light(.purple, "Pulsing Purple", "Operation in progress", .pulse)
                     light(.red, "Red", "Port fault")
                 }
@@ -23,7 +24,7 @@ struct IndicatorLightsView: View {
                 }
                 section("Action Selection") {
                     light(.blue, "Blue", "DFU")
-                    light(.amber, "Amber", "Reboot")
+                    light(.amber, "Amber", "Restart")
                     light(.purple, "Purple", "Restore")
                     light(.purple, "Blinking Purple", "Erase confirmation", .blink)
                 }

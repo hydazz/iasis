@@ -67,7 +67,7 @@ impl Port<'_> {
         None
     }
 
-    /// A reboot out of Debug USB DFU can leave the USB 2 pair mapped to the debug
+    /// A restart out of Debug USB DFU can leave the USB 2 pair mapped to the debug
     /// controller. Reattach only after the host sees DFU end.
     pub(super) fn debug_usb_held(&self) -> bool {
         if !self.leave_debug_dfu.get() {
@@ -76,7 +76,7 @@ impl Port<'_> {
         let port = self.shared.snapshot();
         if port.operating()
             || !port.request.is_some_and(|request| {
-                request.action == PortAction::Reboot && request.pending(now_ms())
+                request.action == PortAction::Restart && request.pending(now_ms())
             })
         {
             self.leave_debug_dfu.set(false);
@@ -108,7 +108,7 @@ impl Port<'_> {
     }
 
     async fn dispatch(&self, command: PortCommand) -> Result<(), PortError> {
-        if command.action != PortAction::Reboot {
+        if command.action != PortAction::Restart {
             self.phy.send_debug(&apple::PROBE).await?;
             Timer::after_millis(20).await;
         }
@@ -138,7 +138,7 @@ impl Port<'_> {
             PortAction::Dfu => &apple::DFU,
             PortAction::MapDebugUsb => &apple::MAP_DEBUG_USB,
             PortAction::UnmapDebugUsb => &apple::UNMAP_DEBUG_USB,
-            PortAction::Reboot => &apple::REBOOT,
+            PortAction::Restart => &apple::RESTART,
             PortAction::Enable(_) | PortAction::Disable | PortAction::PowerCycle => {
                 self.update(|status| {
                     request::complete(
@@ -151,7 +151,7 @@ impl Port<'_> {
             }
         };
         let mapping = matches!(action, PortAction::MapDebugUsb | PortAction::UnmapDebugUsb);
-        let leave_debug_dfu = action == PortAction::Reboot
+        let leave_debug_dfu = action == PortAction::Restart
             && self
                 .shared
                 .snapshot()

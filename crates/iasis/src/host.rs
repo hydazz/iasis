@@ -1779,7 +1779,7 @@ mod tests {
             row.power_cycle = true;
             slot.describe(&mut row);
             assert!(row.operations.last().unwrap().state == iasis_api::OperationState::Complete);
-            assert!(!row.dfu && !row.restore && !row.reboot);
+            assert!(!row.dfu && !row.restore && !row.restart);
             assert!(!row.switchable && !row.power_cycle);
             assert!(restarting(&slot, &row, &status.ports[0]));
         }
@@ -1982,7 +1982,7 @@ mod tests {
             .remove(0);
         slots[0].describe(&mut row);
         assert!(restarting(&slots[0], &row, &port));
-        assert!(!row.restore && row.advance_setup.is_none() && !row.reboot && !row.dfu);
+        assert!(!row.restore && row.advance_setup.is_none() && !row.restart && !row.dfu);
         run.complete();
         slots[0].describe(&mut row);
         assert!(!restarting(&slots[0], &row, &port));
@@ -2330,13 +2330,13 @@ mod tests {
         assert_eq!(gap.device, row.device);
         assert_eq!(gap.mode, row.mode);
         assert_eq!(gap.usb, row.usb);
-        assert!(!gap.restore && !gap.dfu && !gap.reboot && gap.advance_setup.is_none());
+        assert!(!gap.restore && !gap.dfu && !gap.restart && gap.advance_setup.is_none());
         usb.ports[0].devices.push(apple(77, "iPad13,18"));
         let replacement = render(&status, &usb, &models);
         assert!(
             replacement.ecid.is_none() && replacement.mode.is_none() && replacement.usb.is_none()
         );
-        assert!(!replacement.restore && !replacement.dfu && !replacement.reboot);
+        assert!(!replacement.restore && !replacement.dfu && !replacement.restart);
         usb.ports[0].devices.clear();
         let silent = sample(&mut status, &usb, &models);
         assert_eq!(silent.device, row.device);

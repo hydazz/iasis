@@ -24,7 +24,8 @@ public sealed partial class LightsWindow : Window
             Light(Hue.Amber, "Amber", "Waiting for power"),
             Light(Hue.Cyan, "Cyan", "Supplying power"),
             Light(Hue.Purple, "Purple", "Awaiting host report"),
-            Light(Hue.White, "Pulsing White", "DFU or reboot requested", Pattern.Pulse),
+            Light(Hue.White, "Pulsing White", "DFU or restart requested", Pattern.Pulse),
+            Light(Hue.Amber, "Pulsing Amber", "Job needs attention", Pattern.Pulse),
             Light(Hue.Purple, "Pulsing Purple", "Operation in progress", Pattern.Pulse),
             Light(Hue.Red, "Red", "Port fault")));
         page.Children.Add(new TextBlock
@@ -40,7 +41,7 @@ public sealed partial class LightsWindow : Window
             Light(Hue.Red, "Red", "Power or I²C fault")));
         page.Children.Add(Section("Action Selection",
             Light(Hue.Blue, "Blue", "DFU"),
-            Light(Hue.Amber, "Amber", "Reboot"),
+            Light(Hue.Amber, "Amber", "Restart"),
             Light(Hue.Purple, "Purple", "Restore"),
             Light(Hue.Purple, "Blinking Purple", "Erase confirmation", Pattern.Blink)));
         Chrome.Frame(this, "Indicator Lights", new ScrollViewer { Content = page });

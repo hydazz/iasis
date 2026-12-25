@@ -256,7 +256,7 @@ struct DeviceTests {
         #expect(all.revive == nil)
         let pair = DeviceActions([state.devices[1], state.devices[3]])
         #expect(pair.dfu == [.dfu(hubs: [RestoreSelection(hub: hub, session: 77, targets: [other])])])
-        #expect(pair.restart == [.reboot(hubs: [RestoreSelection(hub: hub, session: 77, targets: [mac, other])])])
+        #expect(pair.restart == [.restart(hubs: [RestoreSelection(hub: hub, session: 77, targets: [mac, other])])])
         #expect(DeviceActions([state.devices[3]]).dfu == [.dfu(hubs: [RestoreSelection(hub: hub, session: 77, targets: [other])])])
 
         state.hubs[0].ports[1].restore = true

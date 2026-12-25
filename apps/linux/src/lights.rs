@@ -15,7 +15,13 @@ const PORTS: &[(Hue, Option<&str>, &str, &str)] = &[
         Hue::White,
         Some("pulse"),
         "Pulsing White",
-        "DFU or reboot requested",
+        "DFU or restart requested",
+    ),
+    (
+        Hue::Amber,
+        Some("pulse"),
+        "Pulsing Amber",
+        "Job needs attention",
     ),
     (
         Hue::Purple,
@@ -34,7 +40,7 @@ const HUB: &[(Hue, Option<&str>, &str, &str)] = &[
 
 const ACTIONS: &[(Hue, Option<&str>, &str, &str)] = &[
     (Hue::Blue, None, "Blue", "DFU"),
-    (Hue::Amber, None, "Amber", "Reboot"),
+    (Hue::Amber, None, "Amber", "Restart"),
     (Hue::Purple, None, "Purple", "Restore"),
     (
         Hue::Purple,

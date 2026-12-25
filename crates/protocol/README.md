@@ -75,17 +75,17 @@ A rejected policy stalls the transfer. Read request 10 IN for `Option<(PolicyCha
 
 Enable and Disable act on the connector. Send `Enable(Some(setpoint))` for a manual supply or `Enable(None)` for USB. A mismatch returns `StalePolicy`. Read the policy again before retrying.
 
-PowerCycle requires the same live attachment. DFU, Reboot and Debug USB require the same attachment generation and a settled PD contract. The target must list the action on that connector. DFU also requires the DFU USB action (`0x0606`) so the host can reach the target after it restarts. A pending action list gives `NotReady`. A missing action gives `Unsupported`.
+PowerCycle requires the same live attachment. DFU, Restart and Debug USB require the same attachment generation and a settled PD contract. The target must list the action on that connector. DFU also requires the DFU USB action (`0x0606`) so the host can reach the target after it restarts. A pending action list gives `NotReady`. A missing action gives `Unsupported`.
 
-| Result                     | What the Host Knows                                                                               |
-| -------------------------- | ------------------------------------------------------------------------------------------------- |
-| Enable complete            | The port is enabled. Check its output or wait for a contract before sending an Apple command.     |
-| Disable complete           | Source requests are off. A port that was already faulted may still have voltage on its connector. |
-| DFU or reboot acknowledged | The target acknowledged the PD message. Check USB enumeration for its resulting mode.             |
-| DFU or reboot unconfirmed  | The target may have acted despite the missing GoodCRC.                                            |
-| Debug USB complete         | The target confirmed the requested pin mapping.                                                   |
-| Debug USB acknowledged     | The target acknowledged delivery. Its mapping could not be confirmed for this command.            |
-| Debug USB failed (mapping) | The target reported a different pin mapping.                                                      |
+| Result                      | What the Host Knows                                                                               |
+| --------------------------- | ------------------------------------------------------------------------------------------------- |
+| Enable complete             | The port is enabled. Check its output or wait for a contract before sending an Apple command.     |
+| Disable complete            | Source requests are off. A port that was already faulted may still have voltage on its connector. |
+| DFU or restart acknowledged | The target acknowledged the PD message. Check USB enumeration for its resulting mode.             |
+| DFU or restart unconfirmed  | The target may have acted despite the missing GoodCRC.                                            |
+| Debug USB complete          | The target confirmed the requested pin mapping.                                                   |
+| Debug USB acknowledged      | The target acknowledged delivery. Its mapping could not be confirmed for this command.            |
+| Debug USB failed (mapping)  | The target reported a different pin mapping.                                                      |
 
 `debug_usb_mapped` records the latest primary-pin mapping reported on this attachment. A late pin report updates this observation. The command keeps the outcome established at its deadline.
 
@@ -99,13 +99,13 @@ Each report replaces the previous report. A port entry applies only to the match
 
 The port retains its last known target ECID across USB mode changes and host disconnects. A different target ECID replaces it. An ambiguous or non-Apple device clears it, as does finding that ECID on another connector. In Port DFU the observed ECID belongs to the port controller.
 
-After DFU or reboot, `request` records what the hub sent and when. Confirmed DFU clears it. A reboot clears after 15 seconds. After 15 seconds a DFU request clears when the host sees another mode or the settled attachment changes. A sustained unplug, port fault, disable or running restore also clears the request.
+After DFU or restart, `request` records what the hub sent and when. Confirmed DFU clears it. A restart clears after 15 seconds. After 15 seconds a DFU request clears when the host sees another mode or the settled attachment changes. A sustained unplug, port fault, disable or running restore also clears the request.
 
 Report `operation` with the target ECID, job kind and phase. Report installation progress below 100, and include `fetch` only while a `Preparing` job waits for its image. Report 100 and `Complete` when the whole job succeeds, including requested setup.
 
 For a successful Mac restore with a confirmed erase and shutdown requested, report 100 and `ShuttingDown` on the attachment that finished. When that Mac opens CC, the hub keeps the port off until unplug or an explicit power command.
 
-Only two phases require power protection. `Preparing` keeps the host feed while the agent gets the image and enters DFU or recovery. `Running` also protects the contract and blocks DFU and reboot. Preflight, Trust, unlock, restart, setup and results impose no power reservation. The button skips active jobs.
+Only two phases require power protection. `Preparing` keeps the host feed while the agent gets the image and enters DFU or recovery. `Running` also protects the contract and blocks DFU and restart. Preflight, Trust, unlock, restart, setup and results impose no power reservation. The button skips active jobs.
 
 Keep reporting across expected restarts, using `Usb::Absent` while the target is off USB. Keep the result on the same attachment until a new job replaces it or the device leaves. A matching entry with an empty `operation` clears the hub's copy. If the entry is missing or the session ends, the hub keeps the last phase and its power requirements. An absent `observed` means progress is stale.
 

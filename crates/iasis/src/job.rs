@@ -310,7 +310,7 @@ impl PortSlot {
         if self.busy() {
             row.restore = false;
             row.advance_setup = None;
-            row.reboot = false;
+            row.restart = false;
             row.dfu = false;
             row.switchable = false;
             row.power_cycle = false;

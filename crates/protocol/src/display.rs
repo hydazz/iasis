@@ -115,7 +115,7 @@ named! {
     }
     Gesture {
         Dfu => "DFU",
-        Reboot => "reboot",
+        Restart => "restart",
         Restore => "identify for restore",
     }
     PortAction {
@@ -123,7 +123,7 @@ named! {
         Disable => "power off",
         PowerCycle => "cycle power",
         Dfu => "DFU",
-        Reboot => "reboot",
+        Restart => "restart",
         MapDebugUsb => "map Debug USB",
         UnmapDebugUsb => "unmap Debug USB",
     }

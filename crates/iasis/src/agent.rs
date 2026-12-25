@@ -1180,7 +1180,7 @@ impl Agent {
             } else {
                 let (hub, link, _, snapshot) = self.checked(selection, |actions| match action {
                     PortAction::Dfu => actions.dfu,
-                    _ => actions.reboot,
+                    _ => actions.restart,
                 })?;
                 (hub, link, snapshot)
             };
@@ -1921,7 +1921,7 @@ impl Agent {
             }
             Request::Revive { hubs, latest } => return job_reply(self.revive(&hubs, latest)),
             Request::Dfu { hubs } => self.signal(&hubs, PortAction::Dfu),
-            Request::Reboot { hubs } => self.signal(&hubs, PortAction::Reboot),
+            Request::Restart { hubs } => self.signal(&hubs, PortAction::Restart),
             Request::AdvanceSetup { hubs, setup } => {
                 return job_reply(
                     self.restore_settings

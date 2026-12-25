@@ -3,11 +3,11 @@
 use heapless::{Deque, Vec};
 use iasis_protocol::{ButtonEvent, Gesture, Port, PortAction, RestoreSelection, Status};
 
-/// DFU and reboot run on the board. Restore asks the host to identify the devices first.
+/// DFU and restart run on the board. Restore asks the host to identify the devices first.
 pub fn command(gesture: Gesture) -> Option<PortAction> {
     match gesture {
         Gesture::Dfu => Some(PortAction::Dfu),
-        Gesture::Reboot => Some(PortAction::Reboot),
+        Gesture::Restart => Some(PortAction::Restart),
         Gesture::Restore => None,
     }
 }
@@ -333,7 +333,7 @@ impl Button {
     fn run(&mut self, gesture: Gesture, status: &Status, now: u64) -> Event {
         match gesture {
             Gesture::Dfu => self.tell("DFU requested", now),
-            Gesture::Reboot => self.tell("Reboot requested", now),
+            Gesture::Restart => self.tell("Restart requested", now),
             Gesture::Restore => self.restore = RestorePrompt::Identifying,
         }
         self.next_id = self.next_id.wrapping_add(1).max(1);
@@ -528,7 +528,7 @@ mod tests {
         use iasis_protocol::PortAction;
         for (command, words) in [
             (PortAction::Dfu, &apple::DFU[..]),
-            (PortAction::Reboot, &apple::REBOOT[..]),
+            (PortAction::Restart, &apple::RESTART[..]),
             (PortAction::MapDebugUsb, &apple::MAP_DEBUG_USB[..]),
             (PortAction::UnmapDebugUsb, &apple::UNMAP_DEBUG_USB[..]),
         ] {
@@ -539,7 +539,7 @@ mod tests {
     #[test]
     fn a_hold_offers_only_what_the_selected_targets_list() {
         let mut r = Rig::new(0b01111);
-        // Cases below cover a silent cable, an unrelated action list and a reboot-only
+        // Cases below cover a silent cable, an unrelated action list and a restart-only
         // port.
         r.status.ports[1].debug_actions = DebugActions::Silent;
         r.status.ports[2].debug_actions =
@@ -549,8 +549,8 @@ mod tests {
         r.sample(false, 10);
         assert_eq!(r.button.reach(), 0b01001);
         assert!(action(Gesture::Dfu, 0b00001, None)(r.run(Gesture::Dfu)));
-        assert!(action(Gesture::Reboot, 0b01001, None)(
-            r.run(Gesture::Reboot)
+        assert!(action(Gesture::Restart, 0b01001, None)(
+            r.run(Gesture::Restart)
         ));
 
         r.tap();
@@ -582,8 +582,8 @@ mod tests {
         r.tap();
         r.sample(false, 10);
         assert_eq!(r.selected(), Some(4));
-        assert!(action(Gesture::Reboot, 0b01000, None)(
-            r.run(Gesture::Reboot)
+        assert!(action(Gesture::Restart, 0b01000, None)(
+            r.run(Gesture::Restart)
         ));
 
         r.session = None;
@@ -623,8 +623,8 @@ mod tests {
         assert_eq!(r.sample(false, 12_000), None);
         assert_eq!(r.button.action(), Some(Gesture::Dfu));
         assert_eq!(r.tap(), None);
-        assert_eq!(r.button.action(), Some(Gesture::Reboot));
-        assert!(action(Gesture::Reboot, 0b11000, None)(r.hold()));
+        assert_eq!(r.button.action(), Some(Gesture::Restart));
+        assert!(action(Gesture::Restart, 0b11000, None)(r.hold()));
         assert_eq!(r.button.action(), None);
 
         for _ in 0..4 {
@@ -632,7 +632,7 @@ mod tests {
         }
         assert_eq!(r.selected(), Some(4));
         assert_eq!(r.hold(), None);
-        for displayed in [Some(Gesture::Reboot), Some(Gesture::Restore), None] {
+        for displayed in [Some(Gesture::Restart), Some(Gesture::Restore), None] {
             assert_eq!(r.tap(), None);
             assert_eq!(r.button.action(), displayed);
         }

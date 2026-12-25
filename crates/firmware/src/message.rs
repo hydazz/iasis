@@ -73,7 +73,7 @@ impl fmt::Display for Message<'_> {
                 (apple::PROBE.as_slice(), "probe"),
                 (&apple::ACTION_LIST, "Get Action List"),
                 (&apple::DFU, "DFU"),
-                (&apple::REBOOT, "reboot"),
+                (&apple::RESTART, "restart"),
                 (&apple::MAP_DEBUG_USB, "map Debug USB"),
                 (&apple::UNMAP_DEBUG_USB, "unmap Debug USB"),
             ] {

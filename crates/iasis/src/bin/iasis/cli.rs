@@ -269,13 +269,12 @@ pub enum PortCommand {
         #[command(flatten)]
         view: View,
     },
-    /// Switch ports on or off, or cycle their power
-    Power {
-        #[arg(value_enum)]
-        state: PowerSwitch,
-        #[command(flatten)]
-        act: Act,
-    },
+    /// Turn on the selected ports or retry a power fault
+    On(Act),
+    /// Turn off power and USB on the selected ports
+    Off(Act),
+    /// Disconnect power and USB, then wait for power to return
+    Cycle(Act),
     /// Label a port, whatever is connected. An empty label clears it
     Label {
         #[arg(value_parser = parse_port)]
@@ -429,14 +428,6 @@ pub enum SupervisionCommand {
     Import { file: PathBuf },
 }
 
-#[derive(Clone, Copy, PartialEq, ValueEnum)]
-pub enum PowerSwitch {
-    On,
-    Off,
-    /// Disconnect power and USB, then wait for power to return
-    Cycle,
-}
-
 #[derive(Clone, Copy, ValueEnum)]
 pub enum Switch {
     On,
@@ -494,16 +485,31 @@ mod tests {
             };
             assert_eq!(ports(&restore.act), [1, 3], "{line}");
         }
-        let Some(Command::Port(PortCommand::Power { state, act })) =
-            parse("port power off 2,4 --hub 80000000A515000F")
+        let Some(Command::Port(PortCommand::Off(act))) =
+            parse("port off 2,4 --hub 80000000A515000F")
                 .unwrap()
                 .command
         else {
-            panic!("port power");
+            panic!("port off");
         };
-        assert!(state == PowerSwitch::Off);
         assert_eq!(ports(&act), [2, 4]);
         assert_eq!(act.hub.hub.as_deref(), Some("80000000A515000F"));
+    }
+
+    #[test]
+    fn cycle_targets_the_port_and_restart_targets_the_device() {
+        assert!(matches!(
+            parse("port cycle 2").unwrap().command,
+            Some(Command::Port(PortCommand::Cycle(_)))
+        ));
+        assert!(matches!(
+            parse("port on 2").unwrap().command,
+            Some(Command::Port(PortCommand::On(_)))
+        ));
+        assert!(matches!(
+            parse("restart 2").unwrap().command,
+            Some(Command::Restart(_))
+        ));
     }
 
     #[test]
@@ -539,8 +545,9 @@ mod tests {
             "advance-setup",
             "dfu",
             "restart",
-            "port power on",
-            "port power cycle",
+            "port on",
+            "port off",
+            "port cycle",
             "port policy --auto",
             "jobs show",
             "jobs follow",
