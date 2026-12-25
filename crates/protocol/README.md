@@ -17,6 +17,7 @@ The management device uses the development IDs `1209:0001`. Its USB serial numbe
 | 8, change a setting                             | OUT       | `Setting`      |
 | 9, [read the log](#read-the-log)                | IN        | Log entries    |
 | 10, set port power policy                       | OUT       | `PolicyChange` |
+| 11, [read the timeline](#read-the-timeline)     | IN        | `Timeline`     |
 
 Read `Info` first. It gives the firmware version, its 20-byte GNU build ID, the hub name, the protocol version and the hardware ID. The hardware ID is an opaque `u16`. A host can update a hub even when it does not recognise the ID. Requests 1 and 3 accept any protocol version. Request 9 uses `wValue` for the log position. Append new `Info` fields at the end. Use `Info::decode` to read the known prefix. All other messages require an exact version match and consume the entire payload. A wire schema change updates `VERSION` automatically. Bump `REVISION` for a change of meaning, such as a change of units.
 
@@ -33,6 +34,12 @@ The hub's `supply` is the preferred path for a new target. A port's `supply` is 
 `host_power_short` stays set while ports wait for host power or retry after an overload. A waiting port reports `WaitingPower` without a port error. The `power` pin in `faults` can pulse without a fault.
 
 On a trip, `fault_sample` keeps the first fault's uptime, connector voltage, protection inputs and active and pending contracts. Cleanup failures leave that sample intact. The port clears it on successful attachment, re-enabling or release from a fault hold.
+
+## Read the Timeline
+
+The hub records every port's VBUS and power agreement about 100 times a second and keeps the last 25 samples, about 250 ms. Request 11 returns them oldest first and leaves them in place. Ask often enough for replies to overlap, then skip samples you already have. Use the recorded times. The interval varies with the ADC loop, and a busy hub can miss a sample.
+
+`ms` is the hub's uptime for all 5 ports in the sample. Start again when `boot` changes. It's the same ID the log uses. `mv` holds single ADC conversions, with `None` for a failed one. `power` is what each port agreed to supply and how, or `None` without an agreement. The hub doesn't measure current.
 
 ## Read the Log
 

@@ -17,7 +17,7 @@ namespace Iasis;
 /// Every hub's ports in one list, with an inspector for the selected device.
 public sealed partial class MainWindow : Window
 {
-
+    private static readonly Dictionary<DeviceId, PowerTimeline> Timelines = [];
     private readonly App app;
     private readonly AgentModel model;
     private readonly ObservableCollection<HubGroup> groups = [];
@@ -30,7 +30,7 @@ public sealed partial class MainWindow : Window
     private string missing = "";
     private AppleDevicesNotice? appleDevicesNotice;
 
-    public MainWindow(App app, AgentModel model)
+    public MainWindow(App app, AgentModel model, bool primary = true)
     {
         this.app = app;
         this.model = model;
@@ -38,6 +38,7 @@ public sealed partial class MainWindow : Window
         Inspector.TurnOn.Click += PowerOn_Click;
         Inspector.Policy.Apply = SetPolicy;
         Inspector.Policy.ConfirmSupply = ConfirmSupply;
+        Inspector.Timeline.Click += (_, _) => ShowTimeline();
         Mode.SelectionChanged += (_, _) => Render();
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
@@ -50,7 +51,7 @@ public sealed partial class MainWindow : Window
         Root.KeyboardAccelerators.Add(settings);
         AppWindow.Closing += (_, args) =>
         {
-            if (!app.Quitting)
+            if (primary && !app.Quitting)
             {
                 args.Cancel = true;
                 HideWindow();
@@ -70,6 +71,16 @@ public sealed partial class MainWindow : Window
         clock.Tick += (_, _) => Tick(DateTimeOffset.Now);
         clock.Start();
         model.Changed += Render;
+        Closed += (_, _) =>
+        {
+            clock.Stop();
+            model.Changed -= Render;
+            Inspector.Voltage.Follow(model, null);
+            if (app.Front == this)
+            {
+                app.Front = null;
+            }
+        };
         Render();
     }
 
@@ -84,6 +95,7 @@ public sealed partial class MainWindow : Window
             presenter.Restore();
         }
         AppWindow.Show();
+        Render();
         Activate();
         Native.SetForegroundWindow(Handle);
         Native.RestartHidden(false);
@@ -92,6 +104,7 @@ public sealed partial class MainWindow : Window
     public void HideWindow()
     {
         AppWindow.Hide();
+        Render();
         Native.RestartHidden(true);
     }
 
@@ -245,6 +258,16 @@ public sealed partial class MainWindow : Window
 
     private DeviceActions Actions => new(Selected);
 
+    private void NewWindow() => new MainWindow(app, model, primary: false).ShowWindow();
+
+    private void NewWindow_Click(object sender, RoutedEventArgs args) => NewWindow();
+
+    private void NewWindowAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        NewWindow();
+    }
+
     private void Render()
     {
         var state = model.State;
@@ -364,6 +387,7 @@ public sealed partial class MainWindow : Window
         LabelItem.IsEnabled = selected.Count == 1;
         ShowJobItem.IsEnabled = selected is [{ Job: not null }];
         Inspector.Show(selected, appleDevicesNotice, ShowsPower);
+        Inspector.Voltage.Follow(model, IsShown && ShowsPower && selected is [var device] ? device : null);
     }
 
     private void Tick(DateTimeOffset now)
@@ -561,6 +585,21 @@ public sealed partial class MainWindow : Window
                 return;
             }
         }
+    }
+
+    private void ShowTimeline()
+    {
+        if (Selected is not [var device])
+        {
+            return;
+        }
+        var id = device.Id;
+        if (!Timelines.TryGetValue(id, out var window))
+        {
+            Timelines[id] = window = new PowerTimeline(model, device);
+            window.Closed += (_, _) => Timelines.Remove(id);
+        }
+        window.Activate();
     }
 
     private async void SwitchPower(bool on)

@@ -1737,7 +1737,7 @@ impl Agent {
                     Err(error) => Reply::Error(format!("{error:#}")),
                 };
             }
-            Request::Plan { .. } => unreachable!("preparation owns its connection"),
+            Request::Plan { .. } | Request::Timeline { .. } => unreachable!("streaming request"),
             Request::Restore {
                 devices,
                 latest,
@@ -2379,6 +2379,7 @@ impl Preparation<'_> {
 
 mod socket {
     use super::*;
+    use crate::host::TimelineBatch;
     use std::{
         fs,
         io::{BufRead, BufReader, Read, Write},
@@ -2471,6 +2472,7 @@ mod socket {
                             handle,
                             |hubs, operation, prep| agent.plan(hubs, operation, prep),
                             || agent.state(),
+                            |hub| agent.hub(hub)?.1.timeline(),
                         );
                     });
                 }
@@ -2504,18 +2506,20 @@ mod socket {
         mut handle: impl FnMut(Request, &mut dyn Read) -> Reply,
         plan: impl FnOnce(Vec<Selection>, Operation, &Preparation) -> Result<Reply> + Send,
         state: impl Fn() -> State + Sync,
+        read: impl Fn(&str) -> Result<Arc<TimelineBatch>> + Sync,
     ) -> Result<()> {
         let mut reader = BufReader::new(stream.try_clone()?);
         // A request line can carry a password.
         let mut line = Zeroizing::new(String::new());
-        let planning = loop {
+        let subscription = loop {
             line.zeroize();
             if reader.read_line(&mut line)? == 0 {
                 return Ok(());
             }
             match serde_json::from_str::<Request>(&line) {
-                Ok(Request::Watch) => break None,
-                Ok(Request::Plan { hubs, operation }) => break Some((hubs, operation)),
+                Ok(
+                    request @ (Request::Watch | Request::Plan { .. } | Request::Timeline { .. }),
+                ) => break request,
                 Ok(request) => {
                     let mut payload = (&mut reader).take(request.payload());
                     let reply = handle(request, &mut payload);
@@ -2531,31 +2535,37 @@ mod socket {
                 )?,
             }
         };
-        // Watches and preparation own their connections. EOF cancels either.
+        // EOF cancels the request even if there is nothing new to write.
+        let notify = !matches!(subscription, Request::Timeline { .. });
         let gone = AtomicBool::new(false);
         thread::scope(|scope| {
             let writer = scope.spawn(|| {
-                let result = if let Some((hubs, operation)) = planning {
-                    let socket = Mutex::new(&mut stream);
-                    let prep = Preparation {
-                        cancelled: &gone,
-                        prompts: Mutex::default(),
-                        report: &|message| {
-                            if send(
-                                &mut socket.lock().unwrap(),
-                                &Reply::Preparing(message.into()),
-                            )
-                            .is_err()
-                            {
-                                gone.store(true, Ordering::Relaxed);
-                            }
-                        },
-                    };
-                    let reply = plan(hubs, operation, &prep)
-                        .unwrap_or_else(|e| Reply::Error(crate::post_restore::message(&e)));
-                    send(socket.into_inner().unwrap(), &reply)
-                } else {
-                    watch(&mut stream, changes, &gone, &state)
+                let result = match subscription {
+                    Request::Watch => watch(&mut stream, changes, &gone, &state),
+                    Request::Timeline { hub, port } => {
+                        timeline(&mut stream, &gone, port, || read(&hub))
+                    }
+                    Request::Plan { hubs, operation } => {
+                        let socket = Mutex::new(&mut stream);
+                        let prep = Preparation {
+                            cancelled: &gone,
+                            prompts: Mutex::default(),
+                            report: &|message| {
+                                if send(
+                                    &mut socket.lock().unwrap(),
+                                    &Reply::Preparing(message.into()),
+                                )
+                                .is_err()
+                                {
+                                    gone.store(true, Ordering::Relaxed);
+                                }
+                            },
+                        };
+                        let reply = plan(hubs, operation, &prep)
+                            .unwrap_or_else(|e| Reply::Error(crate::post_restore::message(&e)));
+                        send(socket.into_inner().unwrap(), &reply)
+                    }
+                    _ => unreachable!(),
                 };
                 let _ = stream.shutdown(Shutdown::Both);
                 result
@@ -2563,9 +2573,33 @@ mod socket {
             let mut rest = [0; 256];
             while matches!(reader.get_mut().read(&mut rest), Ok(1..)) {}
             gone.store(true, Ordering::Relaxed);
-            changes.changed();
+            if notify {
+                changes.changed();
+            }
             writer.join().unwrap_or(Ok(()))
         })
+    }
+
+    fn timeline(
+        stream: &mut UnixStream,
+        gone: &AtomicBool,
+        port: Port,
+        read: impl Fn() -> Result<Arc<TimelineBatch>>,
+    ) -> Result<()> {
+        let mut cursor = crate::timeline::Cursor::new(port);
+        while !gone.load(Ordering::Relaxed) {
+            let read =
+                read().and_then(|batch| Ok((cursor.read(&batch, chrono::Utc::now())?, batch.next)));
+            let (update, next) = match read {
+                Ok(read) => read,
+                Err(error) => return send(stream, &Reply::Error(format!("{error:#}"))),
+            };
+            if let Some(update) = update {
+                send(stream, &Reply::Timeline(update))?;
+            }
+            thread::sleep(next.saturating_duration_since(Instant::now()));
+        }
+        Ok(())
     }
 
     /// Stream changes until the client disconnects.
@@ -2716,6 +2750,72 @@ mod socket {
     }
 
     #[test]
+    fn a_timeline_streams_until_the_hub_restarts_without_waking_state_watchers() {
+        use iasis_protocol::{PowerSample, Timeline};
+        let (server, socket) = UnixStream::pair().unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let changes = Watch::default();
+        let before = changes.count();
+        thread::scope(|scope| {
+            let service = scope.spawn(|| {
+                let windows = Mutex::new(
+                    [(7, [10, 20]), (7, [20, 30]), (7, [20, 30]), (1, [0, 10])].into_iter(),
+                );
+                converse(
+                    server,
+                    &changes,
+                    |_, _| unreachable!(),
+                    |_, _, _| unreachable!(),
+                    || unreachable!(),
+                    |hub| {
+                        assert_eq!(hub, "test");
+                        let (boot, times) =
+                            windows.lock().unwrap().next().context("disconnected")?;
+                        Ok(Arc::new(TimelineBatch {
+                            next: Instant::now(),
+                            status: None,
+                            trace: Timeline {
+                                boot,
+                                samples: times
+                                    .into_iter()
+                                    .map(|ms| PowerSample {
+                                        ms,
+                                        mv: [None; PORT_COUNT],
+                                        power: [None; PORT_COUNT],
+                                    })
+                                    .collect(),
+                            },
+                        }))
+                    },
+                )
+            });
+            let mut client = Client {
+                reader: BufReader::new(socket),
+            };
+            let reply = client
+                .ask(&Request::Timeline {
+                    hub: "test".into(),
+                    port: Port::ALL[1],
+                })
+                .unwrap();
+            let Reply::Timeline(timeline) = reply else {
+                panic!("expected samples")
+            };
+            assert_eq!(timeline.samples.len(), 1);
+            let Reply::Error(error) = client.receive().unwrap() else {
+                panic!("expected the restart")
+            };
+            assert_eq!(error, "The hub restarted");
+            // On Windows a pending socket read needs the peer's EOF.
+            drop(client);
+            service.join().unwrap().unwrap();
+        });
+        assert_eq!(before, changes.count());
+    }
+
+    #[test]
     fn closing_a_plan_cancels_the_batch_without_submitting_a_job() {
         use iasis_api::PairingPrompt::{Trust, Unlock};
         let (server, socket) = UnixStream::pair().unwrap();
@@ -2744,6 +2844,7 @@ mod socket {
                         bail!("cancelled")
                     },
                     State::default,
+                    |_| unreachable!(),
                 );
             });
             let mut client = Client {
@@ -2788,6 +2889,7 @@ mod socket {
                 },
                 |_, _, _| unreachable!(),
                 State::default,
+                |_| unreachable!(),
             )
             .unwrap();
         });
@@ -2833,6 +2935,7 @@ mod socket {
                     },
                     |_, _, _| unreachable!(),
                     State::default,
+                    |_| unreachable!(),
                 )
             });
             let mut client = Client {
@@ -2867,6 +2970,7 @@ mod socket {
                         }),
                         ..State::default()
                     },
+                    |_| unreachable!(),
                 )
                 .unwrap()
             });
@@ -2898,6 +3002,7 @@ mod socket {
                     |_, _| Reply::Ok,
                     |_, _, _| unreachable!(),
                     State::default,
+                    |_| unreachable!(),
                 );
                 let _ = ended.send(());
                 result

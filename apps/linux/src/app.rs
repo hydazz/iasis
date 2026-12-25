@@ -35,6 +35,7 @@ pub struct Importing {
 pub struct App {
     pub application: adw::Application,
     pub window: Rc<Window>,
+    additional: RefCell<Vec<Rc<Window>>>,
     state: RefCell<Option<State>>,
     problem: RefCell<Option<String>>,
     importing: RefCell<Option<Importing>>,
@@ -59,6 +60,7 @@ impl App {
         let this = Rc::new_cyclic(|owner: &Weak<Self>| Self {
             application: application.clone(),
             window: Window::new(application, owner.clone()),
+            additional: RefCell::default(),
             state: RefCell::default(),
             problem: RefCell::default(),
             importing: RefCell::default(),
@@ -78,6 +80,7 @@ impl App {
             window.set_visible(false);
             if let Some(this) = weak.upgrade()
                 && !this.in_tray()
+                && this.additional.borrow().is_empty()
             {
                 this.application.quit();
             }
@@ -107,6 +110,9 @@ impl App {
             };
             if this.window.window.is_visible() {
                 this.window.tick();
+            }
+            for window in this.additional.borrow().iter() {
+                window.tick();
             }
             glib::ControlFlow::Continue
         });
@@ -152,9 +158,31 @@ impl App {
         self.refresh();
     }
 
+    pub fn new_window(self: &Rc<Self>) {
+        let window = Window::new(&self.application, Rc::downgrade(self));
+        let owner = Rc::downgrade(self);
+        window.window.connect_close_request(move |closing| {
+            if let Some(app) = owner.upgrade() {
+                app.additional.borrow_mut().retain(|w| w.window != *closing);
+                if !app.in_tray()
+                    && !app.window.window.is_visible()
+                    && app.additional.borrow().is_empty()
+                {
+                    app.application.quit();
+                }
+            }
+            glib::Propagation::Proceed
+        });
+        window.present();
+        self.additional.borrow_mut().push(window);
+    }
+
     /// Shows the current state everywhere it appears.
     pub fn refresh(&self) {
         self.window.show();
+        for window in self.additional.borrow().iter() {
+            window.show();
+        }
         if let Some(preferences) = self.preferences.borrow().upgrade() {
             preferences.show();
         }

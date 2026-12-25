@@ -25,7 +25,7 @@ pub const VERSION: u16 = {
     ])
 };
 type Messages = (
-    Status,
+    (Status, Timeline<&'static [PowerSample]>),
     HostReport,
     HostControl,
     PortCommand,
@@ -42,6 +42,7 @@ pub const HOST_REPORT: u8 = 6;
 pub const HOST_CONTROL: u8 = 7;
 pub const SETTINGS: u8 = 8;
 pub const SET_POWER_POLICY: u8 = 10;
+pub const GET_TIMELINE: u8 = 11;
 /// Read the hub log. `wValue` is the low 16 bits of the position to read from, and
 /// [`VERSION`] doesn't cover the reply, so any host can read any hub's log. A hub that
 /// doesn't hold that position replies from its oldest entry.
@@ -195,6 +196,26 @@ impl LogHeader {
         };
         Ok((header, entries))
     }
+}
+
+/// The hub's most recent [`PowerSample`]s, oldest first. The hub sends a slice and hosts decode
+/// a `Vec`, which have the same encoding.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Timeline<S> {
+    /// The [`LogHeader::boot`] of this run. Compare sample times only within one boot.
+    pub boot: u32,
+    pub samples: S,
+}
+
+/// Every port at one moment, in connector order.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct PowerSample {
+    /// Hub uptime in milliseconds.
+    pub ms: u64,
+    /// One VBUS conversion from the connector's uncalibrated divider, not an average.
+    pub mv: [Option<u16>; PORT_COUNT],
+    /// What [`PortStatus::power`] allowed.
+    pub power: [Option<PortPower>; PORT_COUNT],
 }
 
 /// [`VERSION`] doesn't cover this either. The hub sends only its letter.
@@ -429,14 +450,14 @@ pub struct Light {
 pub const IDENTIFY_MS: u32 = 3000;
 
 /// The power available at the connector. Iasis doesn't measure what the device draws.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Schema)]
 pub struct PortPower {
     pub agreement: PowerAgreement,
     pub millivolts: u16,
     pub milliamps: u16,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Schema)]
 #[serde(rename_all = "snake_case")]
 pub enum PowerAgreement {
     /// A negotiated USB Power Delivery contract.

@@ -7,8 +7,6 @@ final class DeviceBrowser {
     var selection = Set<Device.ID>()
     var showsDetails = true
     var portToReveal: Device.ID?
-    var showsAllJobs = true
-    var jobToReveal: UInt64?
     var restorePrompt: RestorePrompt?
     /// The port whose label is being edited.
     var labelledPort: Device?
@@ -32,8 +30,8 @@ final class DeviceBrowser {
     }
 
     func openJob(_ job: AgentState.RecordedJob) {
-        if job.kind != .restore { showsAllJobs = true }
-        jobToReveal = job.id
+        if job.kind != .restore { model.showsAllJobs = true }
+        model.jobToReveal = job.id
     }
 
     func begin(_ operation: DeviceOperation, on restore: [RestoreSelection]?, showDevices: () -> Void = {}) {

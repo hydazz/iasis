@@ -18,6 +18,7 @@ nonisolated protocol AgentService: Sendable {
     func exportSupervision(password: String) async throws -> String
 
     func report() async throws -> String
+    func timeline(hub: String, port: Int) -> AsyncThrowingStream<Timeline, any Error>
 
     /// Reports cumulative bytes sent. The agent validates the archive before returning.
     func importImage(_ file: URL, progress: @escaping @Sendable (Int64) -> Void) async throws
@@ -46,15 +47,36 @@ nonisolated struct AgentClient: AgentService {
     var bundled = false
 
     func states() -> AsyncThrowingStream<AgentState, any Error> {
-        let (states, continuation) = AsyncThrowingStream.makeStream(of: AgentState.self)
-        let watching = Task {
+        subscribe(.watch) { reply in
+            guard case let .state(state) = reply else {
+                throw AgentError.refused("The agent sent an unexpected reply to a status request.")
+            }
+            return state
+        }
+    }
+
+    func timeline(hub: String, port: Int) -> AsyncThrowingStream<Timeline, any Error> {
+        // 10 seconds at 20 batches per second.
+        subscribe(.timeline(hub: hub, port: port), buffering: .bufferingNewest(200)) { reply in
+            guard case let .timeline(batch) = reply else {
+                throw AgentError.refused("The agent sent an unexpected timeline.")
+            }
+            return batch
+        }
+    }
+
+    private func subscribe<Value: Sendable>(
+        _ request: AgentRequest,
+        buffering: AsyncThrowingStream<Value, any Error>.Continuation.BufferingPolicy = .unbounded,
+        decode: @Sendable @escaping (AgentReply) throws -> Value
+    ) -> AsyncThrowingStream<Value, any Error> {
+        let (values, continuation) = AsyncThrowingStream.makeStream(of: Value.self, bufferingPolicy: buffering)
+        let watching = Task { @concurrent in
             do {
-                for try await line in try lines(answering: .watch) {
-                    switch try AgentReply(line: line) {
-                    case let .state(state): continuation.yield(state)
-                    case let .error(reason): throw AgentError.refused(reason)
-                    default: throw AgentError.refused("The agent sent an unexpected reply to a status request.")
-                    }
+                for try await line in try lines(answering: request) {
+                    let reply = try AgentReply(line: line)
+                    if case let .error(reason) = reply { throw AgentError.refused(reason) }
+                    try continuation.yield(decode(reply))
                 }
                 continuation.finish(throwing: AgentError.unavailable)
             } catch {
@@ -62,7 +84,7 @@ nonisolated struct AgentClient: AgentService {
             }
         }
         continuation.onTermination = { _ in watching.cancel() }
-        return states
+        return values
     }
 
     func send(_ request: AgentRequest) async throws {

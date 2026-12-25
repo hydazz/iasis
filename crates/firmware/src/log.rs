@@ -42,6 +42,11 @@ pub fn start() {
     BOOT.store(RoscRng.next_u32(), Ordering::Relaxed);
 }
 
+/// The random ID of this run.
+pub fn boot() -> u32 {
+    BOOT.load(Ordering::Relaxed)
+}
+
 /// Add an entry about the port with this index, or about the hub for [`HUB`].
 pub fn write(level: LogLevel, index: usize, text: fmt::Arguments<'_>) {
     let now = Instant::now().as_micros();
@@ -77,7 +82,6 @@ pub fn report_drops() {
 
 /// Fill a reply to [`iasis_protocol::GET_LOG`].
 pub fn reply(low: u16, reply: &mut [u8]) -> Option<&[u8]> {
-    let boot = BOOT.load(Ordering::Relaxed);
     let uptime_us = Instant::now().as_micros();
-    RING.lock(|ring| ring.reply(boot, uptime_us, low, reply))
+    RING.lock(|ring| ring.reply(boot(), uptime_us, low, reply))
 }

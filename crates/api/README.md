@@ -25,6 +25,7 @@ Each reply occupies a single line and contains `"ok"`, `"firmware_current"`, an 
 | Requests                                                                 | Use                                                                           |
 | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------- |
 | `state`, `watch`, `diagnostics`                                          | Read agent state or query one hub's live USB and firmware diagnostics         |
+| `timeline`                                                               | Stream [voltage and events](#timeline) for 1 port                             |
 | `report`                                                                 | Read recent events as a [report](../iasis/README.md#save-a-diagnostic-report) |
 | `plan`, `restore`, `revive`, `advance_setup`                             | Identify devices, submit work and follow its progress                         |
 | `dfu`, `reboot`, `power_cycle`, `power`, `set_power_policy`, `debug_usb` | Control a device or port                                                      |
@@ -116,13 +117,21 @@ The port reports the configured `power_policy`. Acknowledgement confirms the set
 
 `pool.budget_mw` is the available external power budget. `pool.reserved_mw` sums the ports' `reserved_mw`, including outstanding offers and estimated losses. These figures do not measure consumption.
 
-## Change the API
+### Timeline
 
-The [Rust types](src/lib.rs) define the messages. The [fixtures](fixtures) include snapshots and a separate diagnostics reply, whose raw status follows the [hub protocol](../protocol/README.md). After changing a message, regenerate the examples and run the client contract tests:
+Send `{"op":"timeline","hub":"0123456789ABCDEF","port":1}` on a dedicated connection. Each subscription starts with new samples. Subscribers on the same hub share USB reads. Closing the last connection stops those reads.
 
-```sh
-IASIS_FIXTURES=write cargo test --locked -p iasis-api
-mise run //apps/macos:test
-mise run //apps/linux:test
-mise run //apps/windows:test
+```json
+{
+  "timeline": {
+    "average_mv": 9981,
+    "samples": [
+      { "ms": 1800000012345, "mv": 5078 },
+      { "ms": 1800000012355, "mv": 14884, "event": "USB PD 15 V 3 A" },
+      { "ms": 1800000012356, "mv": null }
+    ]
+  }
+}
 ```
+
+`average_mv` covers the last 250 ms, for showing a steady reading. Samples are about 10 ms apart, timed in Unix milliseconds. `mv` is null where a reading failed or samples are missing, so break the trace there. `event` names what changed. USB PD and USB-C agreements are marked on the sample they changed at. Connections and settings are marked when observed, up to 250 ms later. The stream ends with an error if the hub disconnects or restarts.

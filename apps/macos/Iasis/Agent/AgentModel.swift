@@ -5,6 +5,9 @@ import ServiceManagement
 
 @Observable
 final class AgentModel {
+    var showsAllJobs = true
+    var jobToReveal: UInt64?
+
     private(set) var state: AgentState?
     private(set) var connectionProblem: String?
     private(set) var importing: Importing?
@@ -119,6 +122,10 @@ final class AgentModel {
             }
             importing = nil
         }
+    }
+
+    func timeline(hub: String, port: Int) -> AsyncThrowingStream<Timeline, any Error> {
+        agent.timeline(hub: hub, port: port)
     }
 
     func catalog() async throws -> [AgentState.CatalogModel] {

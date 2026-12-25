@@ -19,6 +19,7 @@ use iasis_firmware::{
     rail::{Change, HostRail, Load, OutOfRange},
     request::{self, Tracker},
     settle::{Settle, Settling},
+    timeline::Timeline,
     vbus::Recorder,
 };
 use iasis_pd::{
@@ -29,8 +30,8 @@ use iasis_pd::{
 };
 use iasis_protocol::{
     CommandError, CommandResult, DebugActions, FaultContract, FaultSample, HostReport, Link,
-    LogLevel, Milli, Orientation, PORT_COUNT, PolicyChange, PortAction, PortCommand, PortError,
-    PortFaults, PortReport, PortState, PortStatus, PowerPolicy, Supply,
+    LogLevel, Malformed, Milli, Orientation, PORT_COUNT, PolicyChange, PortAction, PortCommand, PortError,
+    PortFaults, PortReport, PortState, PortStatus, PowerPolicy, PowerSample, Supply,
 };
 use usbpd::{
     protocol_layer::message::data::{
@@ -372,6 +373,7 @@ pub struct Ports {
     rail: RefCell<HostRail>,
     input: RefCell<Recorder>,
     captured: Signal<NoopRawMutex, ()>,
+    timeline: RefCell<Timeline>,
 }
 
 impl Ports {
@@ -393,6 +395,7 @@ impl Ports {
             rail: RefCell::default(),
             input: RefCell::default(),
             captured: Signal::new(),
+            timeline: RefCell::default(),
         }
     }
 
@@ -513,6 +516,20 @@ impl Ports {
             }
             log_capture(&self.input, log::HUB).await;
         }
+    }
+
+    /// Add each port's latest conversion and agreement to the timeline.
+    pub fn record_timeline(&self, ms: u64) {
+        let ports = self.ports.each_ref();
+        self.timeline.borrow_mut().push(PowerSample {
+            ms,
+            mv: ports.map(|port| port.vbus.get().mv),
+            power: ports.map(|port| port.status.get().power()),
+        });
+    }
+
+    pub fn timeline<'a>(&self, buffer: &'a mut [u8]) -> Result<&'a [u8], Malformed> {
+        self.timeline.borrow().reply(log::boot(), buffer)
     }
 
     pub fn links(&self, links: Option<[Link; PORT_COUNT]>) {

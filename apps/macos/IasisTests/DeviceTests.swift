@@ -2,6 +2,23 @@ import Foundation
 import Testing
 
 struct DeviceTests {
+    @Test func aRecordingExportsMoreThanThePlotShows() {
+        var recording = Recording()
+        recording.append(.init(averageMv: 5001, samples: [.init(ms: 1_800_000_000_500, mv: 5001, event: nil)]))
+        recording.append(.init(averageMv: 9014, samples: [
+            .init(ms: 1_800_000_000_501, mv: nil, event: nil),
+            .init(ms: 1_800_000_010_510, mv: 9014, event: "USB PD 9 V 3 A / USB 2"),
+        ]))
+        #expect(recording.latest(seconds: 10).count == 1)
+        #expect(recording.csv == """
+        time,mv,event
+        2027-01-15T08:00:00.500Z,5001,
+        2027-01-15T08:00:00.501Z,,
+        2027-01-15T08:00:10.510Z,9014,"USB PD 9 V 3 A / USB 2"
+
+        """)
+    }
+
     @Test func precisePowerReadingsDistinguishAnAllowanceFromAContract() {
         let typeC = AgentState.PortPower(agreement: .typeC, millivolts: 5000, milliamps: 900)
         #expect(typeC.reading == "USB-C 5 V 900 mA (4.5 W)")

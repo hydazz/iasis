@@ -16,10 +16,13 @@ struct UpdateCommands: Commands {
 }
 
 struct FileCommands: Commands {
+    @Environment(\.openWindow) private var openWindow
     let model: AgentModel
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
+            Button("New Window") { openWindow(id: "additional") }
+                .keyboardShortcut("n")
             Button("Add Restore Image…") {
                 let panel = NSOpenPanel()
                 panel.allowedContentTypes = [UTType(filenameExtension: "ipsw") ?? .data]

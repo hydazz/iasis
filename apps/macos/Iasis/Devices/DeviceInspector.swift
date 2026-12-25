@@ -4,6 +4,7 @@ struct DeviceInspector: View {
     let device: Device
     let model: AgentModel
     let showsPower: Bool
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         Form {
@@ -19,6 +20,9 @@ struct DeviceInspector: View {
             if showsPower {
                 Section { power }
                 PowerPolicyEditor(devices: [device], model: model)
+                Section {
+                    Button("Power Timeline") { openWindow(value: device.id) }
+                }
             } else {
                 details
             }
@@ -105,6 +109,7 @@ struct DeviceInspector: View {
 
     @ViewBuilder private var power: some View {
         port
+        VoltageRow(device: device, model: model)
         LabeledContent("Power", value: device.port.enabled ? device.port.power?.reading ?? "None" : "Off")
         if let output = device.output {
             LabeledContent("Output", value: output)

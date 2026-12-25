@@ -11,6 +11,8 @@ public interface IAgent
     /// Yields the current state immediately, then each change until the connection closes.
     IAsyncEnumerable<AgentState> States(CancellationToken token);
 
+    IAsyncEnumerable<Timeline> Timeline(string hub, int port, CancellationToken token);
+
     Task<Reply> Ask(Request request, CancellationToken token = default, Action<string>? instruction = null);
 
     /// Reports cumulative bytes sent. The agent verifies the archive before it replies.
@@ -61,22 +63,24 @@ public sealed class AgentClient(string socket) : IAgent
 
     public string Socket { get; } = socket;
 
-    public async IAsyncEnumerable<AgentState> States([EnumeratorCancellation] CancellationToken token)
+    public IAsyncEnumerable<AgentState> States(CancellationToken token) =>
+        Subscribe(new WatchRequest(), reply => reply is StateReply state ? state.State
+            : throw new AgentRefusedException("The agent sent an unexpected state."), token);
+
+    public IAsyncEnumerable<Timeline> Timeline(string hub, int port, CancellationToken token) =>
+        Subscribe(new TimelineRequest(hub, port), reply => reply is TimelineReply timeline ? timeline.Timeline
+            : throw new AgentRefusedException("The agent sent an unexpected timeline."), token);
+
+    private async IAsyncEnumerable<T> Subscribe<T>(Request request, Func<Reply, T> select, [EnumeratorCancellation] CancellationToken token)
     {
         using var connection = await Connect(token);
         await using var stream = new NetworkStream(connection);
-        await Write(stream, new WatchRequest(), token);
+        await Write(stream, request, token);
         using var reader = new StreamReader(stream, Encoding.UTF8);
-        while (await reader.ReadLineAsync(token) is { } line)
+        while (true)
         {
-            yield return Decode(line) switch
-            {
-                StateReply reply => reply.State,
-                ErrorReply error => throw new AgentRefusedException(error.Message),
-                _ => throw new AgentRefusedException("The agent sent an unexpected reply to a status request."),
-            };
+            yield return select(Answer(await reader.ReadLineAsync(token)));
         }
-        throw new AgentUnavailableException();
     }
 
     public async Task<Reply> Ask(Request request, CancellationToken token = default, Action<string>? instruction = null)

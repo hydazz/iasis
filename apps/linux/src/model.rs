@@ -607,6 +607,14 @@ pub fn scaled(value: u64, divisor: u64) -> String {
     format!("{whole}.{}", digits.trim_end_matches('0'))
 }
 
+/// A measured voltage, such as `15.02 V`.
+pub fn volts(millivolts: Option<u32>) -> String {
+    millivolts.map_or_else(
+        || "—".into(),
+        |mv| format!("{:.2} V", f64::from(mv) / 1000.0),
+    )
+}
+
 /// Rounded for a list, where [`power_reading`] gives the exact agreement.
 pub fn watts(milliwatts: u32) -> String {
     format!("{} W", scaled(u64::from(milliwatts + 50) / 100, 10))

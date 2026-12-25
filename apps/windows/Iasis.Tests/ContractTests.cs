@@ -61,6 +61,7 @@ public class ContractTests
             new RemoveRequest("233e85a09887579d47d0b195e7db72be7f204261059c6946f719acf6b300814f"),
             new CatalogRequest(),
             new DiagnosticsRequest(hub),
+            new TimelineRequest(hub, 1),
             new ReportRequest(),
         ];
         var written = JsonSerializer.SerializeToNode(requests, AgentJson.Default.ListRequest);

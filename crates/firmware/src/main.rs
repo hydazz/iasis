@@ -42,7 +42,7 @@ use embassy_usb::{
 };
 use iasis_firmware::button::{Button, Edges};
 use iasis_firmware::power::{self, HostLimit, Inputs};
-use iasis_firmware::{history, message::Pdos, thermal};
+use iasis_firmware::{history, message::Pdos, thermal, timeline};
 use iasis_protocol::{
     self as protocol, HostRp, Info, LogLevel, Milli, PortFaults, PortMask, Reading, Status, Supply,
     Thermistor,
@@ -321,6 +321,7 @@ async fn main(_spawner: Spawner) {
         let mut asserted = false;
         let mut assertions = 0u32;
         let mut thermal_due = Instant::MIN;
+        let mut last_tick = None;
         let mut thermistors_mc = [None; 2];
         let mut rp_die_mc = None;
         loop {
@@ -336,6 +337,13 @@ async fn main(_spawner: Spawner) {
                         .and_then(power::millivolts),
                     pins,
                 );
+            }
+            // Sample once per interval without accumulating the ADC loop's scheduling delay.
+            let ms = Instant::now().as_millis();
+            let tick = ms / timeline::INTERVAL_MS;
+            if last_tick != Some(tick) {
+                last_tick = Some(tick);
+                ports.record_timeline(ms);
             }
             let fault = host_limiter_fault.is_low();
             ports.sample_rail(fault);

@@ -59,6 +59,12 @@ Supplies need external power, and 15 or 20 V of it for anything above 9 V. A sup
 
 The hub funds starts and active restores first.
 
+### Power Timeline
+
+Select a port in **Power** and choose **Power Timeline** to record its voltage 100 times a second, with every power agreement, connection and setting change marked. Point at the trace for individual readings. The live reading averages 250 ms, as does **Voltage** in **Details**.
+
+**Stop** keeps the recording, and **Start** clears it for a new one. **Export CSV…** saves everything since **Start**, up to about an hour. Closing the window discards the recording.
+
 ## Images
 
 Iasis downloads signed IPSWs from Apple as needed and verifies their SHA-256. To stage a batch in **Settings > Images**, choose **Add Image > Download…** or import an IPSW with **From File…**.

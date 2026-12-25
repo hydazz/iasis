@@ -3,16 +3,16 @@ import SwiftUI
 struct ActivityView: View {
     static let windowID = "activity"
 
-    let browser: DeviceBrowser
+    let model: AgentModel
     @State private var selection: UInt64?
     @AppStorage("activity.showsDetails") private var showsDetails = true
     @AppStorage("activity.detailsWidth") private var detailsWidth = 310.0
     private static let inspectorWidths: ClosedRange<CGFloat> = 280 ... 460
 
     var body: some View {
-        @Bindable var browser = browser
-        let state = browser.model.state
-        let jobs = (state?.jobs ?? []).reversed().filter { browser.showsAllJobs || $0.kind == .restore }
+        @Bindable var model = model
+        let state = model.state
+        let jobs = (state?.jobs ?? []).reversed().filter { model.showsAllJobs || $0.kind == .restore }
         let selected = jobs.first { $0.id == selection }
 
         ScrollViewReader { proxy in
@@ -50,16 +50,16 @@ struct ActivityView: View {
             }
             .overlay {
                 if state == nil {
-                    ContentUnavailableView("Agent Unavailable", systemImage: "bolt.slash", description: Text(browser.model.connectionProblem ?? "Connecting to the Iasis agent…"))
+                    ContentUnavailableView("Agent Unavailable", systemImage: "bolt.slash", description: Text(model.connectionProblem ?? "Connecting to the Iasis agent…"))
                 } else if state?.jobs.isEmpty == true {
                     ContentUnavailableView("No Recent Activity", systemImage: "clock")
                 } else if jobs.isEmpty {
                     ContentUnavailableView("No Recent Restores", systemImage: "clock")
                 }
             }
-            .onChange(of: browser.jobToReveal, initial: true) { _, id in
+            .onChange(of: model.jobToReveal, initial: true) { _, id in
                 guard let id else { return }
-                browser.jobToReveal = nil
+                model.jobToReveal = nil
                 guard jobs.contains(where: { $0.id == id }) else { return }
                 selection = id
                 showsDetails = true
@@ -71,7 +71,7 @@ struct ActivityView: View {
         .frame(minWidth: 820, minHeight: 320)
         .toolbar {
             ToolbarItem(placement: .principal) {
-                Picker("Show", selection: $browser.showsAllJobs) {
+                Picker("Show", selection: $model.showsAllJobs) {
                     Text("Restores").tag(false)
                     Text("All Jobs").tag(true)
                 }

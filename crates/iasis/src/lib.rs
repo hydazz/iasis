@@ -19,6 +19,7 @@ mod restore_settings;
 pub mod sharing;
 pub mod supervision;
 pub mod text;
+mod timeline;
 pub mod topology;
 #[cfg(target_os = "linux")]
 mod tunnel;
@@ -28,7 +29,9 @@ pub mod watch;
 
 use std::time::{Duration, Instant};
 
-use iasis_protocol::{self as protocol, CommandError, Info, PortCommand, Status};
+use iasis_protocol::{
+    self as protocol, CommandError, Info, PortCommand, PowerSample, Status, Timeline,
+};
 use nusb::{
     DeviceInfo, Endpoint, Interface, MaybeFuture,
     transfer::{Buffer, ControlIn, ControlOut, ControlType, In, Interrupt, Recipient},
@@ -212,6 +215,16 @@ impl Hub {
         )?)
     }
 
+    /// Read recent VBUS readings and power agreements.
+    pub fn timeline(&self) -> Result<Timeline<Vec<PowerSample>>, Error> {
+        self.current()?;
+        decode(&read(
+            &self.interface,
+            protocol::GET_TIMELINE,
+            protocol::VERSION,
+        )?)
+    }
+
     /// Read the log from the position with these low 16 bits. This works with any firmware
     /// that keeps a log, whatever its protocol version.
     pub(crate) fn log(&self, low: u16) -> Result<history::LogReply, Error> {
@@ -324,4 +337,32 @@ pub fn parse_serial(value: &str) -> Result<u64, String> {
         return Err("The serial number must contain 16 hexadecimal digits".into());
     }
     u64::from_str_radix(value, 16).map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_full_timeline_fits_one_transfer_and_retains_the_latest_samples() {
+        let mut timeline = iasis_firmware::timeline::Timeline::default();
+        let mut buffer = [0; protocol::MAX_PACKET];
+        let sample = |age| PowerSample {
+            ms: u64::MAX - age,
+            mv: [Some(u16::MAX); protocol::PORT_COUNT],
+            power: [Some(protocol::PortPower {
+                agreement: protocol::PowerAgreement::Supply,
+                millivolts: u16::MAX,
+                milliamps: u16::MAX,
+            }); protocol::PORT_COUNT],
+        };
+        for age in (0..=25).rev() {
+            timeline.push(sample(age));
+        }
+
+        let reply = timeline.reply(u32::MAX, &mut buffer).unwrap();
+        let read: Timeline<Vec<PowerSample>> = decode(reply).unwrap();
+        assert_eq!(read.boot, u32::MAX);
+        assert_eq!(read.samples, (0..25).rev().map(sample).collect::<Vec<_>>());
+    }
 }

@@ -16,6 +16,7 @@ pub mod request;
 pub mod settings;
 pub mod settle;
 pub mod thermal;
+pub mod timeline;
 pub mod vbus;
 
 #[cfg(test)]

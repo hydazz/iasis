@@ -391,6 +391,10 @@ public static class PowerReadings
     private static string Profile(int millivolts, int milliamps) =>
         $"{Scaled(millivolts, 1000)} V {Amps(milliamps)} ({Scaled((long)millivolts * milliamps, 1_000_000)} W)";
 
+    /// A measured voltage, such as "15.02 V".
+    public static string Volts(int? millivolts) =>
+        millivolts is int mv ? $"{((decimal)mv / 1000).ToString("0.00", CultureInfo.CurrentCulture)} V" : "—";
+
     /// Rounded for a list, where <see cref="Reading(PortPower)"/> gives the exact agreement.
     public static string Watts(long milliwatts) => $"{((decimal)milliwatts / 1000).ToString("0.#", CultureInfo.CurrentCulture)} W";
 

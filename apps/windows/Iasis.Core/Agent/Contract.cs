@@ -541,6 +541,7 @@ public sealed class UtcTimestamp : JsonConverter<DateTimeOffset>
 [JsonDerivedType(typeof(RemoveRequest), "remove")]
 [JsonDerivedType(typeof(CatalogRequest), "catalog")]
 [JsonDerivedType(typeof(DiagnosticsRequest), "diagnostics")]
+[JsonDerivedType(typeof(TimelineRequest), "timeline")]
 [JsonDerivedType(typeof(ReportRequest), "report")]
 public abstract record Request;
 
@@ -620,6 +621,8 @@ public sealed record CatalogRequest : Request;
 
 public sealed record DiagnosticsRequest(string Hub) : Request;
 
+public sealed record TimelineRequest(string Hub, int Port) : Request;
+
 public sealed record ReportRequest : Request;
 
 /// `"ok"`, `"firmware_current"`, or an object whose one member names what it carries.
@@ -650,6 +653,13 @@ public sealed record JobsReply(List<ulong> Ids) : Reply;
 public sealed record SupervisionReply(string Pkcs12) : Reply;
 
 public sealed record DiagnosticsReply(Diagnostics Diagnostics) : Reply;
+
+public sealed record TimelineSample(long Ms, int? Mv, string? Event = null);
+
+/// A port's voltage and events since the previous batch.
+public sealed record Timeline(int? AverageMv, List<TimelineSample> Samples);
+
+public sealed record TimelineReply(Timeline Timeline) : Reply;
 
 /// The report's text, which can be more than 10 MB.
 public sealed record ReportReply(string Text) : Reply;
@@ -686,6 +696,7 @@ public sealed class ReplyConverter : JsonConverter<Reply>
             "jobs" => new JobsReply(Read(ref reader, AgentJson.Default.ListUInt64)),
             "supervision" => new SupervisionReply(reader.GetString() ?? ""),
             "diagnostics" => new DiagnosticsReply(Read(ref reader, AgentJson.Default.Diagnostics)),
+            "timeline" => new TimelineReply(Read(ref reader, AgentJson.Default.Timeline)),
             "report" => new ReportReply(reader.GetString() ?? ""),
             _ => throw new JsonException($"Unknown agent reply \"{kind}\"."),
         };
@@ -758,6 +769,11 @@ public sealed class ReplyConverter : JsonConverter<Reply>
                 writer.WritePropertyName("diagnostics");
                 JsonSerializer.Serialize(writer, diagnostics.Diagnostics, AgentJson.Default.Diagnostics);
                 break;
+            case TimelineReply timeline:
+                writer.WriteStartObject();
+                writer.WritePropertyName("timeline");
+                JsonSerializer.Serialize(writer, timeline.Timeline, AgentJson.Default.Timeline);
+                break;
             case ReportReply report:
                 writer.WriteStartObject();
                 writer.WriteString("report", report.Text);
@@ -786,4 +802,5 @@ public sealed class ReplyConverter : JsonConverter<Reply>
 [JsonSerializable(typeof(RestorePlan))]
 [JsonSerializable(typeof(List<ulong>))]
 [JsonSerializable(typeof(Diagnostics))]
+[JsonSerializable(typeof(Timeline))]
 public sealed partial class AgentJson : JsonSerializerContext;

@@ -54,6 +54,7 @@ public sealed partial class DeviceInspector : UserControl
     private readonly FactRow port = new("Port");
     private readonly FactRow label = new("Label");
     private readonly FactRow usb = new("USB");
+    public VoltageRow Voltage { get; } = new();
     private readonly FactRow power = new("Power");
     private readonly FactRow output = new("Output");
     private readonly FactRow reserved = new("Reserved");
@@ -61,6 +62,7 @@ public sealed partial class DeviceInspector : UserControl
 
     private readonly Border policyCard = Card();
     public PolicyEditor Policy { get; } = new();
+    public Button Timeline { get; } = new() { Content = "Power Timeline" };
 
     private readonly Border connectedCard = Card();
     private readonly StackPanel connected = new() { Spacing = 8 };
@@ -140,11 +142,12 @@ public sealed partial class DeviceInspector : UserControl
         identityCard.Child = new StackPanel { Spacing = 8, Children = { state, system, usbId, serial, ecid } };
         device.Children.Add(identityCard);
 
-        connectionCard.Child = new StackPanel { Spacing = 8, Children = { port, label, usb, power, output, reserved } };
+        connectionCard.Child = new StackPanel { Spacing = 8, Children = { port, label, usb, Voltage, power, output, reserved } };
         device.Children.Add(connectionCard);
 
         policyCard.Child = Policy;
         device.Children.Add(policyCard);
+        device.Children.Add(Timeline);
 
         connectedCard.Child = new StackPanel { Spacing = 8, Children = { Make.Text("Connected Devices", "BodyStrongTextBlockStyle"), connected } };
         device.Children.Add(connectedCard);
@@ -157,7 +160,9 @@ public sealed partial class DeviceInspector : UserControl
     public void Show(IReadOnlyList<Device> selected, AppleDevicesNotice? notice, bool showsPower)
     {
         Make.Collapse(policyCard, !showsPower);
+        Make.Collapse(Voltage, !showsPower);
         Make.Collapse(reserved, !showsPower);
+        Make.Collapse(Timeline, !showsPower || selected.Count != 1);
         if (showsPower && selected.Count > 0)
         {
             Policy.Show(selected);

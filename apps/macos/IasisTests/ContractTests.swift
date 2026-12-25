@@ -59,6 +59,7 @@ struct ContractTests {
             .remove(image: "233e85a09887579d47d0b195e7db72be7f204261059c6946f719acf6b300814f"),
             .catalog,
             .diagnostics(hub: hub),
+            .timeline(hub: hub, port: 1),
             .report,
         ]
         let lines = try requests.map { try $0.line() }
@@ -96,6 +97,7 @@ struct ContractTests {
         case let .prepared(hubs): try written(["prepared": hubs])
         case let .plan(planned): try written(["plan": planned])
         case let .supervision(identity): try written(["supervision": identity])
+        case let .timeline(timeline): try written(["timeline": timeline])
         case let .report(report): try written(["report": report])
         }
     }

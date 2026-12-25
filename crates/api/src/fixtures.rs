@@ -843,6 +843,10 @@ fn requests() -> Vec<Request> {
         },
         Request::Catalog,
         Request::Diagnostics { hub: hub() },
+        Request::Timeline {
+            hub: hub(),
+            port: Port::ALL[0],
+        },
         Request::Report,
     ]
 }
@@ -924,6 +928,26 @@ fn replies() -> Vec<Reply> {
         Reply::Preparing("Tap Trust.".into()),
         Reply::Prepared(vec![selection()]),
         Reply::Report("Iasis report, 2026-11-30T12:00:00.000Z\n".into()),
+        Reply::Timeline(Timeline {
+            average_mv: Some(9981),
+            samples: vec![
+                TimelineSample {
+                    ms: 1_800_000_012_345,
+                    mv: Some(5078),
+                    event: None,
+                },
+                TimelineSample {
+                    ms: 1_800_000_012_355,
+                    mv: Some(14_884),
+                    event: Some("USB PD 15 V 3 A".into()),
+                },
+                TimelineSample {
+                    ms: 1_800_000_012_356,
+                    mv: None,
+                    event: None,
+                },
+            ],
+        }),
     ]
 }
 

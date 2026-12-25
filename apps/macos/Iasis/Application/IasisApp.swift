@@ -38,11 +38,26 @@ struct IasisApp: App {
             HelpCommands(model: model)
         }
 
+        WindowGroup("Iasis", id: "additional") {
+            DevicesView(browser: DeviceBrowser(model: model))
+        }
+        .defaultSize(width: 770, height: 475)
+        .defaultLaunchBehavior(.suppressed)
+
         Window("Activity", id: ActivityView.windowID) {
-            ActivityView(browser: browser)
+            ActivityView(model: model)
         }
         .defaultSize(width: 1180, height: 570)
         .defaultLaunchBehavior(.suppressed)
+
+        WindowGroup("Power Timeline", for: Device.ID.self) { $port in
+            if let port {
+                PowerTimeline(port: port, model: model)
+            }
+        }
+        .defaultSize(width: 660, height: 390)
+        .defaultLaunchBehavior(.suppressed)
+        .commandsRemoved()
 
         Window("Indicator Lights", id: IndicatorLightsView.windowID) {
             IndicatorLightsView()

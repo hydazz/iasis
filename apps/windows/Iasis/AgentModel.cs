@@ -105,6 +105,8 @@ public sealed class AgentModel(IAgent agent)
         Changed?.Invoke();
     }
 
+    public IAsyncEnumerable<Timeline> Timeline(string hub, int port, CancellationToken token) => agent.Timeline(hub, port, token);
+
     public Task<List<CatalogModel>> Catalog() => agent.Catalog();
 
     public Task<List<Release>> Releases(string model) => agent.Releases(model);

@@ -11,7 +11,7 @@ use std::{
 };
 
 use gtk::gio;
-use iasis_api::{Reply, Request, State};
+use iasis_api::{Reply, Request, State, Timeline};
 use zeroize::{Zeroize, Zeroizing};
 
 fn socket() -> PathBuf {
@@ -128,8 +128,45 @@ fn reply(stream: &UnixStream) -> Result<Reply, String> {
     }
 }
 
-/// Dropping this future closes the dedicated preparation connection.
 pub async fn plan(request: Request, instruction: impl Fn(&str)) -> Result<Reply, String> {
+    stream(request, |reply| match reply {
+        Reply::Preparing(message) => {
+            instruction(&message);
+            None
+        }
+        reply => Some(reply),
+    })
+    .await
+}
+
+pub async fn timeline(
+    hub: &str,
+    port: iasis_api::Port,
+    mut update: impl FnMut(Timeline),
+) -> String {
+    let request = Request::Timeline {
+        hub: hub.to_owned(),
+        port,
+    };
+    match stream(request, |reply| match reply {
+        Reply::Timeline(batch) => {
+            update(batch);
+            None
+        }
+        reply => Some(reply),
+    })
+    .await
+    {
+        Err(message) => message,
+        Ok(_) => "The agent sent an unexpected timeline.".into(),
+    }
+}
+
+/// Dropping this future closes the request's connection.
+async fn stream(
+    request: Request,
+    mut receive: impl FnMut(Reply) -> Option<Reply>,
+) -> Result<Reply, String> {
     use gio::prelude::*;
     let address = gio::UnixSocketAddress::new(&socket());
     let stream = gio::SocketClient::new()
@@ -154,9 +191,12 @@ pub async fn plan(request: Request, instruction: impl Fn(&str)) -> Result<Reply,
             .map_err(|e| e.to_string())?
             .ok_or(CLOSED)?;
         match serde_json::from_str(&line).map_err(|e| e.to_string())? {
-            Reply::Preparing(message) => instruction(&message),
             Reply::Error(message) => return Err(message),
-            reply => return Ok(reply),
+            reply => {
+                if let Some(value) = receive(reply) {
+                    return Ok(value);
+                }
+            }
         }
     }
 }

@@ -16,6 +16,7 @@ mod model;
 mod policy;
 mod preferences;
 mod row;
+mod timeline;
 mod tray;
 mod window;
 
@@ -123,6 +124,7 @@ fn add_actions(app: &Rc<App>) {
         });
         app.application.add_action(&action);
     };
+    add("new-window", App::new_window);
     add("preferences", |app| app.open_preferences(None));
     add("activity", App::open_activity);
     add("lights", |app| app.open_lights());
@@ -132,6 +134,7 @@ fn add_actions(app: &Rc<App>) {
     add("quit", |app| app.application.quit());
     for (action, keys) in [
         ("app.quit", ["<Control>q"].as_slice()),
+        ("app.new-window", &["<Control>n"]),
         ("app.preferences", &["<Control>comma"]),
         ("window.close", &["<Control>w"]),
         ("win.restore", &["<Control>r"]),

@@ -17,6 +17,7 @@ use crate::{
     model::{self, Device, Mark, Note},
     policy::PolicyEditor,
     row::{Glyph, INFO_ICON, MarkView, WARNING_ICON, set_class},
+    timeline::Voltage,
 };
 
 pub const RESTORE_ICON: &str = "object-rotate-left-symbolic";
@@ -278,12 +279,14 @@ pub struct Inspector {
     port: adw::ActionRow,
     label: adw::ActionRow,
     usb: adw::ActionRow,
+    voltage: Rc<Voltage>,
     power: adw::ActionRow,
     output: adw::ActionRow,
     reserved: adw::ActionRow,
     sharing: adw::ActionRow,
     connection: adw::PreferencesGroup,
     policy: Rc<PolicyEditor>,
+    pub timeline: gtk::Button,
     connected: adw::PreferencesGroup,
     connected_rows: RefCell<Vec<(UsbIdentity, adw::ActionRow)>>,
 }
@@ -371,23 +374,28 @@ impl Inspector {
         for row in [&state, &system, &usb_id, &serial, &ecid] {
             identity.add(row);
         }
-        let (port, label, usb, power, output, reserved, sharing) = (
+        let (port, label, usb, voltage, power, output, reserved, sharing) = (
             property("Port"),
             property("Label"),
             property("USB"),
+            property("Voltage"),
             property("Power"),
             property("Output"),
             property("Reserved"),
             property("Internet Sharing"),
         );
-        for row in [&port, &label, &usb, &power, &output, &reserved, &sharing] {
+        for row in [
+            &port, &label, &usb, &voltage, &power, &output, &reserved, &sharing,
+        ] {
             connection.add(row);
         }
         let policy = PolicyEditor::new(set_policy);
+        let timeline = gtk::Button::with_label("Power Timeline");
         page.append(&status);
         page.append(&identity);
         page.append(&connection);
         page.append(&policy.widget);
+        page.append(&timeline);
         page.append(&connected);
         let scrolled = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
@@ -421,12 +429,14 @@ impl Inspector {
             port,
             label,
             usb,
+            voltage: Voltage::new(voltage),
             power,
             output,
             reserved,
             sharing,
             connection,
             policy,
+            timeline,
             connected,
             connected_rows: RefCell::default(),
         }
@@ -434,6 +444,12 @@ impl Inspector {
 
     pub fn show(&self, selected: &[Device], power: bool) {
         self.policy.widget.set_visible(power);
+        let single = match selected {
+            [device] if power => Some(device),
+            _ => None,
+        };
+        self.voltage.show(single);
+        self.timeline.set_visible(single.is_some());
         if power && !selected.is_empty() {
             self.policy.show(selected);
             return self.show_power(selected);

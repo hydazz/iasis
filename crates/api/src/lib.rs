@@ -170,6 +170,11 @@ pub enum Request {
     Diagnostics {
         hub: String,
     },
+    /// Stream a port's voltage and events until the client disconnects.
+    Timeline {
+        hub: String,
+        port: Port,
+    },
     /// Current hub state and recent host and firmware events as plain text.
     Report,
 }
@@ -184,6 +189,24 @@ impl Request {
             _ => 0,
         }
     }
+}
+
+/// A port's voltage and events since the previous batch.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Timeline {
+    /// VBUS over the last 250 ms.
+    pub average_mv: Option<u32>,
+    pub samples: Vec<TimelineSample>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct TimelineSample {
+    /// Unix time in milliseconds.
+    pub ms: u64,
+    /// Absent where a reading failed or samples are missing.
+    pub mv: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -206,6 +229,7 @@ pub enum Reply {
     /// The supervision identity as a PKCS #12 archive, in base64.
     Supervision(String),
     Diagnostics(Box<Diagnostics>),
+    Timeline(Timeline),
     /// The report's text, which can be more than 10 MB.
     Report(String),
 }

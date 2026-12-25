@@ -42,6 +42,7 @@ nonisolated enum AgentRequest: Encodable, Equatable {
     case remove(image: String)
     case catalog
     case diagnostics(hub: String)
+    case timeline(hub: String, port: Int)
     case report
 
     /// Number of binary payload bytes following the JSON line.
@@ -170,6 +171,10 @@ nonisolated enum AgentRequest: Encodable, Equatable {
             try fields.encode(image, forKey: .image)
         case .catalog:
             try fields.encode("catalog", forKey: .op)
+        case let .timeline(hub, port):
+            try fields.encode("timeline", forKey: .op)
+            try fields.encode(hub, forKey: .hub)
+            try fields.encode(port, forKey: .port)
         case let .diagnostics(hub):
             try fields.encode("diagnostics", forKey: .op)
             try fields.encode(hub, forKey: .hub)
@@ -193,9 +198,10 @@ nonisolated enum AgentReply: Decodable, Equatable {
     case jobs([UInt64])
     case supervision(String)
     case report(String)
+    case timeline(Timeline)
 
     private enum CodingKeys: String, CodingKey {
-        case error, state, catalog, releases, plan, preparing, prepared, submission, jobs, supervision, report
+        case error, state, catalog, releases, plan, preparing, prepared, submission, jobs, supervision, report, timeline
     }
 
     init(line: Data) throws {
@@ -225,6 +231,8 @@ nonisolated enum AgentReply: Decodable, Equatable {
                 self = .jobs(jobs)
             } else if let identity = try fields.decodeIfPresent(String.self, forKey: .supervision) {
                 self = .supervision(identity)
+            } else if let timeline = try fields.decodeIfPresent(Timeline.self, forKey: .timeline) {
+                self = .timeline(timeline)
             } else if let report = try fields.decodeIfPresent(String.self, forKey: .report) {
                 self = .report(report)
             } else {
@@ -271,4 +279,16 @@ nonisolated struct RestoreOptions: Equatable {
         var locale: String?
         var enroll: Bool?
     }
+}
+
+/// A port's voltage and events since the previous batch.
+nonisolated struct Timeline: Codable, Equatable {
+    struct Sample: Codable, Equatable {
+        let ms: Int
+        let mv: Int?
+        let event: String?
+    }
+
+    let averageMv: Int?
+    let samples: [Sample]
 }

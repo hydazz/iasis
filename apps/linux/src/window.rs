@@ -121,6 +121,7 @@ impl Window {
 
         let primary = gio::Menu::new();
         let section = gio::Menu::new();
+        section.append(Some("New Window"), Some("app.new-window"));
         section.append(Some("Add Restore Image…"), Some("app.add-image"));
         primary.append_section(None, &section);
         let section = gio::Menu::new();
@@ -277,6 +278,14 @@ impl Window {
                     }
                 }
                 this.show_selection();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.inspector.timeline.connect_clicked(move |_| {
+            if let Some(this) = weak.upgrade()
+                && let [device] = this.selected().as_slice()
+            {
+                crate::timeline::open(&this.window, device);
             }
         });
         for name in ACTIONS {

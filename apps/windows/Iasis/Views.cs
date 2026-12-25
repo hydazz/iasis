@@ -167,7 +167,7 @@ public sealed partial class MarkView : UserControl
 }
 
 /// A fact and its value, as a form row.
-public sealed partial class FactRow : Grid
+public partial class FactRow : Grid
 {
     private readonly TextBlock value = new()
     {

@@ -92,6 +92,10 @@ actor FakeAgent: AgentService {
         ""
     }
 
+    nonisolated func timeline(hub _: String, port _: Int) -> AsyncThrowingStream<Timeline, any Error> {
+        AsyncThrowingStream { _ in }
+    }
+
     func report() async throws -> String {
         ""
     }

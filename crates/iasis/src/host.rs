@@ -1063,7 +1063,14 @@ impl Shared {
     }
 }
 
+pub(crate) struct TimelineBatch {
+    pub next: Instant,
+    pub trace: iasis_protocol::Timeline<Vec<iasis_protocol::PowerSample>>,
+    pub status: Option<Status>,
+}
+
 pub struct Link {
+    timeline: Mutex<Option<Arc<TimelineBatch>>>,
     shared: Arc<Shared>,
     threads: Vec<thread::JoinHandle<()>>,
 }
@@ -1142,6 +1149,7 @@ impl Link {
             thread::spawn(move || work(&shared))
         });
         Ok(Self {
+            timeline: Mutex::default(),
             shared,
             threads: threads.into_iter().chain([follow, place]).collect(),
         })
@@ -1163,6 +1171,24 @@ impl Link {
             bail!("The hub accepted the change but did not report the new setting");
         }
         Ok(())
+    }
+
+    /// One transfer covers every port for about 250 ms. The first subscriber due
+    /// refreshes it for everyone. Socket writes never hold the acquisition lock.
+    pub(crate) fn timeline(&self) -> Result<Arc<TimelineBatch>> {
+        let mut last = self.timeline.lock().unwrap();
+        if let Some(batch) = &*last
+            && Instant::now() < batch.next
+        {
+            return Ok(batch.clone());
+        }
+        let batch = Arc::new(TimelineBatch {
+            status: self.status(),
+            trace: self.hub().timeline()?,
+            next: Instant::now() + Duration::from_millis(50),
+        });
+        *last = Some(batch.clone());
+        Ok(batch)
     }
 
     pub fn hub(&self) -> &Hub {

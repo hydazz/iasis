@@ -115,6 +115,7 @@ impl Handler for Management<'_> {
                     .filter(|selection| Some(selection.session) == session);
                 protocol::encode(&status, buffer)
             }
+            protocol::GET_TIMELINE => self.ports.timeline(buffer),
             _ => return Some(InResponse::Rejected),
         };
         Some(match result {
