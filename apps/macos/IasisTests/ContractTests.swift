@@ -30,7 +30,8 @@ struct ContractTests {
             .plan(hubs: selection, operation: .restore),
             .restore(
                 devices: [ConfirmedDevice(ecid: "00020000a5150009", build: "26B131"), ConfirmedDevice(ecid: "00100000a5150007", build: nil)],
-                latest: true
+                latest: true,
+                options: .init(shutdownMacs: false, advanceSetup: true, setup: .init(language: "en-AU", locale: "en_AU", enroll: true))
             ),
             .revive(hubs: selection, latest: false),
             .dfu(hubs: selection),
@@ -61,6 +62,7 @@ struct ContractTests {
             .diagnostics(hub: hub),
             .timeline(hub: hub, port: 1),
             .report,
+            .cancelJob(id: 7),
         ]
         let lines = try requests.map { try $0.line() }
         let sent = Data("[".utf8) + lines.joined(separator: Data(",".utf8)) + Data("]".utf8)

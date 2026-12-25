@@ -124,6 +124,8 @@ pub struct Status {
 pub enum JobsCommand {
     /// List active and recent jobs (the default)
     List(View),
+    /// Cancel a restore or revive while it waits for an image
+    Cancel { id: u64 },
     /// Show jobs' steps and results
     Show {
         #[command(flatten)]
@@ -343,7 +345,10 @@ pub enum HubCommand {
         ))]
         percent: u8,
     },
-    /// Install the bundled IasisOS or a UF2 file. The ports lose power briefly
+    /// Install IasisOS. Restarts all ports and resets power policies
+    ///
+    /// Finish work on downstream hubs before updating. Specify a UF2 file to
+    /// use it in place of the bundled image.
     Update {
         /// Name or serial (optional for one running hub, serial required in boot ROM)
         hub: Option<String>,

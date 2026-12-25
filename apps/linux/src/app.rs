@@ -17,10 +17,10 @@ use crate::{
     agent::{self, Event, Failure},
     hub::HubDetails,
     lights,
-    model::{self, Device, DeviceActions, RestoreConfirmation},
+    model::{Device, RestoreConfirmation},
     preferences::Preferences,
     row::limit_to_hub_text,
-    tray::{self, Command, DeviceCommand},
+    tray::{self, Command},
     window::Window,
 };
 
@@ -43,7 +43,7 @@ pub struct App {
     prompting: Cell<bool>,
     tray: Option<ksni::blocking::Handle<tray::Tray>>,
     preferences: RefCell<Weak<Preferences>>,
-    hub_details: RefCell<Weak<HubDetails>>,
+    hub_details: RefCell<Vec<Weak<HubDetails>>>,
     activity: RefCell<Weak<Activity>>,
     /// Whether Activity shows its details pane, kept while the window is closed.
     pub activity_details: Cell<bool>,
@@ -186,9 +186,13 @@ impl App {
         if let Some(preferences) = self.preferences.borrow().upgrade() {
             preferences.show();
         }
-        if let Some(details) = self.hub_details.borrow().upgrade() {
+        self.hub_details.borrow_mut().retain(|weak| {
+            let Some(details) = weak.upgrade() else {
+                return false;
+            };
             self.show_hub_details(&details);
-        }
+            true
+        });
         if let Some(activity) = self.activity.borrow().upgrade() {
             activity.show();
         }
@@ -201,11 +205,23 @@ impl App {
         }
     }
 
-    /// Sends a request, and shows why if the agent refuses it.
+    /// App-wide actions use the active window. A window action supplies its own parent.
+    fn parent(&self) -> gtk::Window {
+        self.application
+            .active_window()
+            .filter(|window| window.is_visible())
+            .unwrap_or_else(|| self.window.window.clone().upcast())
+    }
+
     pub fn perform(self: &Rc<Self>, request: Request) {
+        self.perform_in(&self.parent(), request);
+    }
+
+    pub fn perform_in(self: &Rc<Self>, parent: &impl IsA<gtk::Window>, request: Request) {
         let this = self.clone();
+        let parent = parent.as_ref().clone();
         glib::spawn_future_local(async move {
-            this.send(request).await;
+            this.send_in(&parent, request).await;
         });
     }
 
@@ -222,10 +238,14 @@ impl App {
 
     /// Sends one request, and says whether the agent took it.
     pub async fn send(&self, request: Request) -> bool {
+        self.send_in(&self.parent(), request).await
+    }
+
+    pub async fn send_in(&self, parent: &impl IsA<gtk::Window>, request: Request) -> bool {
         match agent::perform(request).await {
             Ok(()) => true,
             Err(failure) => {
-                self.alert(failure);
+                self.alert_in(parent.as_ref(), failure);
                 false
             }
         }
@@ -234,103 +254,28 @@ impl App {
     /// Prepare the selection and ask for confirmation before erasing.
     pub fn begin(
         self: &Rc<Self>,
+        parent: &adw::ApplicationWindow,
         operation: Operation,
         restore: Option<Vec<Selection>>,
-        show: bool,
     ) {
         let Some(restore) = restore else { return };
-        if self.state().is_none() {
+        if self.state().is_none() || self.prompting.replace(true) {
             return;
         }
-        if show {
-            self.window.present();
-        }
-        if self.prompting.get() {
-            return;
-        }
-        self.prompting.set(true);
+        let parent = parent.clone();
         let this = self.clone();
         glib::spawn_future_local(async move {
-            let dialog = adw::AlertDialog::new(Some("Preparing Devices…"), None);
-            dialog.add_response("cancel", "Cancel");
-            dialog.set_close_response("cancel");
-            let spinner = gtk::Spinner::new();
-            spinner.start();
-            dialog.set_extra_child(Some(&spinner));
-            let cancel = gio::Cancellable::new();
-            let stop = cancel.clone();
-            dialog.connect_response(None, move |_, _| stop.cancel());
-            let delay = {
-                let dialog = dialog.clone();
-                let parent = this.window.window.clone();
-                glib::spawn_future_local(async move {
-                    glib::timeout_future(std::time::Duration::from_millis(300)).await;
-                    dialog.present(Some(&parent));
-                })
-            };
-            let request = Request::Plan {
-                hubs: restore,
-                operation,
-            };
-            let plan = agent::plan(request, |text| dialog.set_body(text));
-            let result = gio::CancellableFuture::new(plan, cancel).await;
-            delay.abort();
-            if dialog.parent().is_some() {
-                dialog.force_close();
-            }
+            let result = prepare(&parent, operation, restore).await;
             this.prompting.set(false);
-            let plan = match result {
-                Err(_) => return,
-                Ok(Ok(Reply::Prepared(hubs))) if operation == Operation::Revive => {
-                    return this.perform(Request::Revive {
-                        hubs,
-                        latest: false,
-                    });
-                }
-                Ok(Ok(Reply::Plan(plan))) if operation == Operation::Restore => plan,
-                Ok(Err(message)) => {
-                    return this.alert(Failure {
-                        title: "Preparation Failed",
-                        message,
-                    });
-                }
-                Ok(Ok(_)) => {
-                    return this.alert(Failure::new("The agent sent an unexpected command reply."));
-                }
-            };
-            this.prompting.set(true);
-            let confirmation = RestoreConfirmation {
-                planned: plan.devices,
-            };
-            let dialog = adw::AlertDialog::new(
-                Some(&confirmation.title()),
-                Some(RestoreConfirmation::MESSAGE),
-            );
-            let choices = confirmation.choices();
-            dialog.add_response("cancel", "Cancel");
-            dialog.set_close_response("cancel");
-            dialog.set_default_response(Some("cancel"));
-            for (index, choice) in choices.iter().enumerate() {
-                let id = index.to_string();
-                dialog.add_response(&id, choice.title);
-                dialog.set_response_appearance(&id, adw::ResponseAppearance::Destructive);
-            }
-            if choices.len() > 1 {
-                dialog.set_prefer_wide_layout(true);
-            }
-            let response = dialog.choose_future(Some(&this.window.window)).await;
-            this.prompting.set(false);
-            if let Some(choice) = response
-                .parse::<usize>()
-                .ok()
-                .and_then(|index| choices.get(index))
-            {
-                this.perform(confirmation.request(choice.latest));
+            match result {
+                Ok(Some(request)) => this.perform_in(&parent, request),
+                Ok(None) => {}
+                Err(failure) => this.alert_in(parent.upcast_ref(), failure),
             }
         });
     }
 
-    pub fn edit_label(self: &Rc<Self>, device: &Device) {
+    pub fn edit_label(self: &Rc<Self>, parent: &adw::ApplicationWindow, device: &Device) {
         let dialog = adw::AlertDialog::new(
             Some(&format!("Label for Port {}", device.port.number.number())),
             None,
@@ -345,14 +290,17 @@ impl App {
             .build();
         limit_to_hub_text(&entry);
         dialog.set_extra_child(Some(&entry));
-        let (this, id) = (self.clone(), device.id());
+        let (this, id, parent) = (self.clone(), device.id(), parent.clone());
         glib::spawn_future_local(async move {
-            if dialog.choose_future(Some(&this.window.window)).await == "save" {
-                this.perform(Request::SetPortLabel {
-                    hub: id.hub,
-                    port: id.port,
-                    label: entry.text().into(),
-                });
+            if choose(&parent, dialog).await == "save" {
+                this.perform_in(
+                    &parent,
+                    Request::SetPortLabel {
+                        hub: id.hub,
+                        port: id.port,
+                        label: entry.text().into(),
+                    },
+                );
             }
         });
     }
@@ -437,15 +385,15 @@ impl App {
             .filters(&filters)
             .modal(true)
             .build();
-        self.window.present();
+        let parent = self.parent();
         let this = self.clone();
         glib::spawn_future_local(async move {
-            let Ok(file) = chooser.open_future(Some(&this.window.window)).await else {
+            let Ok(file) = chooser.open_future(Some(&parent)).await else {
                 return;
             };
             if let Some(path) = file.path() {
-                this.import_image(path);
                 this.open_preferences(Some(crate::preferences::IMAGES));
+                this.import_image(path);
             }
         });
     }
@@ -460,10 +408,10 @@ impl App {
             .initial_name(format!("Iasis Diagnostic Report {date}.log"))
             .modal(true)
             .build();
-        self.window.present();
+        let parent = self.parent();
         let this = self.clone();
         glib::spawn_future_local(async move {
-            let Ok(file) = chooser.save_future(Some(&this.window.window)).await else {
+            let Ok(file) = chooser.save_future(Some(&parent)).await else {
                 return;
             };
             let Some(path) = file.path() else { return };
@@ -480,11 +428,23 @@ impl App {
     }
 
     pub fn alert(&self, failure: Failure) {
-        show_failure(&self.window, failure);
+        self.alert_in(&self.parent(), failure);
+    }
+
+    fn alert_in(&self, parent: &gtk::Window, failure: Failure) {
+        let parent = if parent.is_visible() {
+            parent.clone()
+        } else {
+            self.parent()
+        };
+        eprintln!("Action failed. {}", failure.message);
+        parent.present();
+        let dialog = adw::AlertDialog::new(Some(failure.title), Some(&failure.message));
+        dialog.add_response("ok", "OK");
+        dialog.present(Some(&parent));
     }
 
     pub fn open_preferences(self: &Rc<Self>, page: Option<&str>) {
-        self.window.present();
         let preferences = self.preferences.borrow().upgrade();
         let preferences = preferences.unwrap_or_else(|| {
             let preferences = Preferences::new(Rc::downgrade(self));
@@ -494,12 +454,16 @@ impl App {
         if let Some(page) = page {
             preferences.dialog.set_visible_page_name(page);
         }
-        if preferences.dialog.parent().is_none() {
-            preferences.dialog.present(Some(&self.window.window));
+        if let Some(parent) = preferences.dialog.root().and_downcast::<gtk::Window>() {
+            parent.present();
+        } else {
+            let parent = self.parent();
+            parent.present();
+            preferences.dialog.present(Some(&parent));
         }
     }
 
-    pub fn open_hub_details(self: &Rc<Self>, serial: &str) {
+    pub fn open_hub_details(self: &Rc<Self>, parent: &adw::ApplicationWindow, serial: &str) {
         let details = {
             let state = self.state();
             let hubs = state.as_ref().map_or(&[][..], |state| &state.hubs);
@@ -508,9 +472,9 @@ impl App {
             };
             HubDetails::new(Rc::downgrade(self), hub)
         };
-        *self.hub_details.borrow_mut() = Rc::downgrade(&details);
+        self.hub_details.borrow_mut().push(Rc::downgrade(&details));
         self.show_hub_details(&details);
-        details.dialog.present(Some(&self.window.window));
+        details.dialog.present(Some(parent));
     }
 
     /// Closes the details of a hub that has gone.
@@ -561,54 +525,20 @@ impl App {
             .issue_url("https://github.com/hydazz/iasis/issues")
             .license_type(gtk::License::Apache20)
             .build()
-            .present(Some(&self.window.window));
+            .present(Some(&self.parent()));
     }
 
     fn command(self: &Rc<Self>, command: Command) {
         match command {
             Command::Open => self.window.present(),
             Command::Activity => self.open_activity(),
-            Command::Device(attachment, command) => {
-                let live = self.state().as_ref().and_then(|state| {
-                    model::devices(state)
-                        .into_iter()
-                        .find(|device| attachment.holds(device))
-                });
-                let Some(live) = live else { return };
-                let actions = DeviceActions::new(std::slice::from_ref(&live));
-                let request = match command {
-                    DeviceCommand::Open => {
-                        self.window.present();
-                        self.window.open_device(&live.id());
-                        None
-                    }
-                    DeviceCommand::Revive => {
-                        self.begin(Operation::Revive, actions.revive, true);
-                        None
-                    }
-                    DeviceCommand::Restore => {
-                        self.begin(Operation::Restore, actions.restore, true);
-                        None
-                    }
-                    DeviceCommand::Dfu => actions.dfu,
-                    DeviceCommand::Restart => actions.restart,
-                    DeviceCommand::AdvanceSetup => actions.advance_setup,
-                };
-                if let Some(request) = request {
-                    self.perform(request);
-                }
+            Command::OpenDevice(id) => {
+                self.window.present();
+                self.window.open_device(&id);
             }
-            Command::UpdateFirmware(hub) => {
-                let required = self.state().as_ref().is_some_and(|state| {
-                    state.hubs.iter().any(|shown| {
-                        shown.serial == hub
-                            && shown.notice.is_none()
-                            && shown.update.as_ref().is_some_and(|update| update.required)
-                    })
-                });
-                if required {
-                    self.update_firmware(&hub);
-                }
+            Command::HubDetails(serial) => {
+                self.window.present();
+                self.open_hub_details(&self.window.window, &serial);
             }
             Command::Preferences => self.open_preferences(None),
             Command::Quit => self.application.quit(),
@@ -616,10 +546,112 @@ impl App {
     }
 }
 
-fn show_failure(window: &Window, failure: Failure) {
-    eprintln!("Action failed. {}", failure.message);
-    window.present();
-    let dialog = adw::AlertDialog::new(Some(failure.title), Some(&failure.message));
-    dialog.add_response("ok", "OK");
-    dialog.present(Some(&window.window));
+/// Closing the preparation connection cancels the request. Only a confirmed plan
+/// produces an erase command.
+async fn prepare(
+    parent: &adw::ApplicationWindow,
+    operation: Operation,
+    restore: Vec<Selection>,
+) -> Result<Option<Request>, Failure> {
+    if !parent.is_visible() {
+        return Ok(None);
+    }
+    let dialog = adw::AlertDialog::new(Some("Preparing Devices…"), None);
+    dialog.add_response("cancel", "Cancel");
+    dialog.set_close_response("cancel");
+    let spinner = gtk::Spinner::new();
+    spinner.start();
+    dialog.set_extra_child(Some(&spinner));
+    let cancel = gio::Cancellable::new();
+    let stop = cancel.clone();
+    dialog.connect_response(None, move |_, _| stop.cancel());
+    let stop = cancel.clone();
+    let hidden = parent.connect_hide(move |_| stop.cancel());
+    let delay = {
+        let dialog = dialog.clone();
+        let parent = parent.clone();
+        glib::spawn_future_local(async move {
+            glib::timeout_future(std::time::Duration::from_millis(300)).await;
+            dialog.present(Some(&parent));
+        })
+    };
+    let request = Request::Plan {
+        hubs: restore,
+        operation,
+        options: Default::default(),
+    };
+    let plan = agent::plan(request, |text| dialog.set_body(text));
+    let result = gio::CancellableFuture::new(plan, cancel).await;
+    parent.disconnect(hidden);
+    delay.abort();
+    if dialog.parent().is_some() {
+        dialog.force_close();
+    }
+    let Ok(result) = result else { return Ok(None) };
+    if !parent.is_visible() {
+        return Ok(None);
+    }
+    let plan = match result {
+        Ok(Reply::Prepared(hubs)) if operation == Operation::Revive => {
+            return Ok(Some(Request::Revive {
+                hubs,
+                latest: false,
+            }));
+        }
+        Ok(Reply::Plan(plan)) if operation == Operation::Restore => plan,
+        Err(message) => {
+            return Err(Failure {
+                title: "Preparation Failed",
+                message,
+            });
+        }
+        Ok(_) => return Err(Failure::new("The agent sent an unexpected command reply.")),
+    };
+    let confirmation = RestoreConfirmation {
+        planned: &plan.devices,
+    };
+    let latest = if let Some(choice) = &plan.software {
+        let dialog = adw::AlertDialog::new(
+            Some("Which software do you want to use?"),
+            Some(&choice.message),
+        );
+        dialog.add_responses(&[
+            ("cancel", "Cancel"),
+            ("local", &choice.local),
+            ("latest", &choice.latest),
+        ]);
+        dialog.set_close_response("cancel");
+        dialog.set_prefer_wide_layout(true);
+        match choose(parent, dialog).await.as_str() {
+            "local" => false,
+            "latest" => true,
+            _ => return Ok(None),
+        }
+    } else {
+        false
+    };
+    let dialog = adw::AlertDialog::new(
+        Some(&confirmation.title()),
+        Some(RestoreConfirmation::MESSAGE),
+    );
+    dialog.add_responses(&[("cancel", "Cancel"), ("restore", "Restore")]);
+    dialog.set_close_response("cancel");
+    dialog.set_default_response(Some("cancel"));
+    dialog.set_response_appearance("restore", adw::ResponseAppearance::Destructive);
+    let confirmed = choose(parent, dialog).await == "restore";
+    Ok(confirmed.then(|| plan.request(latest)))
+}
+
+/// Closing a window may only hide it in the tray. Don't leave a prompt waiting there.
+async fn choose(parent: &adw::ApplicationWindow, dialog: adw::AlertDialog) -> glib::GString {
+    if !parent.is_visible() {
+        return "cancel".into();
+    }
+    let hidden = parent.connect_hide({
+        let dialog = dialog.clone();
+        move |_| dialog.force_close()
+    });
+    let response = dialog.choose_future(Some(parent)).await;
+    parent.disconnect(hidden);
+    response
 }

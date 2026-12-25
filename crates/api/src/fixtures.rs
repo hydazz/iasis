@@ -586,6 +586,7 @@ fn jobs() -> Vec<JobRecord> {
         let run = run(steps);
         JobRecord {
             id,
+            can_cancel: false,
             kind,
             hub: "80000000A515000F".into(),
             port: Port::ALL[port - 1],
@@ -745,6 +746,7 @@ fn requests() -> Vec<Request> {
         Request::Plan {
             operation: Operation::Restore,
             hubs: vec![selection()],
+            options: RestoreOptions::default(),
         },
         Request::Restore {
             devices: vec![
@@ -758,7 +760,7 @@ fn requests() -> Vec<Request> {
                 },
             ],
             latest: true,
-            options: RestoreOptions::default(),
+            options: planned_options(),
         },
         Request::Revive {
             hubs: vec![selection()],
@@ -863,7 +865,20 @@ fn requests() -> Vec<Request> {
             port: Port::ALL[0],
         },
         Request::Report,
+        Request::CancelJob { id: 7 },
     ]
+}
+
+fn planned_options() -> RestoreOptions {
+    RestoreOptions {
+        shutdown_macs: Some(false),
+        advance_setup: Some(true),
+        setup: SetupChoices {
+            language: Some("en-AU".into()),
+            locale: Some("en_AU".into()),
+            enroll: Some(true),
+        },
+    }
 }
 
 fn setup() -> SetupOptions {
@@ -903,8 +918,8 @@ fn replies() -> Vec<Reply> {
         Reply::Catalog(vec![macbook_air()]),
         Reply::Releases(vec![release()]),
         Reply::Jobs(vec![1, 2]),
-        Reply::Plan(RestorePlan {
-            devices: vec![
+        Reply::Plan(RestorePlan::new(
+            vec![
                 Planned {
                     ecid: "00020000a5150009".into(),
                     hub: "80000000A515000F".into(),
@@ -919,7 +934,6 @@ fn replies() -> Vec<Reply> {
                             ..release()
                         }),
                         problem: Some("The image catalog did not respond".into()),
-                        newer: true,
                     }),
                 },
                 Planned {
@@ -930,7 +944,8 @@ fn replies() -> Vec<Reply> {
                     offer: None,
                 },
             ],
-        }),
+            planned_options(),
+        )),
         Reply::Submission(Submission {
             jobs: [("00020000a5150009".into(), 1)].into(),
             skipped: [(
@@ -1128,6 +1143,55 @@ fn every_message_matches_its_fixture() {
     let diagnostics = Reply::Diagnostics(Box::new(diagnostics()));
     round_trip(&diagnostics);
     check("diagnostics.json", &diagnostics);
+}
+
+#[test]
+fn ask_once_only_when_the_software_preference_changes_a_build() {
+    let target = |held, latest| Planned {
+        ecid: "00020000a5150009".into(),
+        hub: "80000000A515000F".into(),
+        port: Port::ALL[1],
+        device: None,
+        offer: Some(Offer {
+            held,
+            latest,
+            problem: None,
+        }),
+    };
+    let single = |held, latest| SoftwareChoice::for_devices(&[target(held, latest)]);
+    assert!(single(None, Some(release())).is_none());
+    assert!(single(Some(release()), None).is_none());
+    assert!(single(Some(release()), Some(release())).is_none());
+
+    let local = Release {
+        build: "26B131a".into(),
+        ..release()
+    };
+    let same = single(Some(local.clone()), Some(release())).unwrap();
+    assert_eq!(same.local, "Use 26B131a");
+    assert_eq!(same.latest, "Use 26B131");
+
+    let imported = Release {
+        version: "27.3".into(),
+        ..local
+    };
+    let one = target(Some(imported.clone()), Some(release()));
+    let mut other = target(
+        Some(imported),
+        Some(Release {
+            image: None,
+            ..release()
+        }),
+    );
+    other.port = Port::ALL[2];
+    other.ecid = "00100000a5150007".into();
+    let choice = SoftwareChoice::for_devices(&[one.clone(), other.clone()]).unwrap();
+    assert_eq!(choice.local, "Use 27.3");
+    assert_eq!(choice.latest, "Use 27.2.1");
+    other.offer = None;
+    let mixed = SoftwareChoice::for_devices(&[one, other]).unwrap();
+    assert_eq!(mixed.local, "Prefer Local");
+    assert_eq!(mixed.latest, "Prefer Latest");
 }
 
 #[test]

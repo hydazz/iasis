@@ -431,6 +431,7 @@ nonisolated struct AgentState: Codable, Equatable {
     /// One active or recent job. Its ID survives agent restarts.
     struct RecordedJob: Codable, Equatable, Identifiable {
         var id: UInt64
+        var canCancel: Bool
         var kind: JobKind
         var hub: String
         var port: Int
@@ -559,6 +560,14 @@ nonisolated struct AgentState: Codable, Equatable {
 
     struct RestorePlan: Codable, Equatable {
         var devices: [Planned]
+        var options: RestoreOptions
+        var software: SoftwareChoice?
+    }
+
+    struct SoftwareChoice: Codable, Equatable {
+        var message: String
+        var local: String
+        var latest: String
     }
 
     struct Planned: Codable, Equatable {
@@ -577,13 +586,8 @@ nonisolated struct AgentState: Codable, Equatable {
         /// Newest compatible local image eligible for this restore.
         var held: Release?
         var problem: String?
-        /// `latest` isn't `held`, so preferring the latest downloads it.
-        var newer: Bool
-
-        /// The release a device gets: the stored one, unless `latest` asks for a newer one or
-        /// none is stored.
         func chosen(latest: Bool) -> Release? {
-            if let held, !(latest && newer) { held } else { self.latest }
+            if latest { self.latest ?? held } else { held ?? self.latest }
         }
     }
 

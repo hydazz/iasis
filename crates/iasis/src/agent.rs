@@ -19,7 +19,7 @@ use anyhow::{Context, Result, bail, ensure};
 use base64::Engine;
 use iasis_api::{
     Diagnostics, HubView, JobRecord, Operation, Planned, PowerPolicy, Reply, Request,
-    RestoreOptions, RestorePlan, Selection, SetupOptions, State, Submission, Target,
+    RestoreOptions, Selection, SetupOptions, State, Submission, Target,
 };
 use iasis_protocol::{
     ButtonEvent, CommandResult, PORT_COUNT, PolicyChange, Port, PortAction, RestoreSelection,
@@ -293,15 +293,35 @@ impl Jobs {
         Ok(last + 1..=end)
     }
 
-    fn register(&mut self, id: u64, run: PortWork) {
-        self.prune();
-        if let Err(error) = run.assign(id, self.path(id), self.models.clone()) {
-            run.stop(
-                iasis_api::StepState::NotStarted,
-                format!("Couldn't save job {id}: {error:#}"),
-            );
+    // Register every job before starting the first worker. A failed batch
+    // must leave no devices running without an ID returned to the caller.
+    fn register(&mut self, batch: impl IntoIterator<Item = (u64, PortWork)>) -> Result<()> {
+        let batch: Vec<_> = batch.into_iter().collect();
+        for (index, (id, run)) in batch.iter().enumerate() {
+            if let Err(error) = run.assign(*id, self.path(*id), self.models.clone()) {
+                let reason = format!("Couldn't save job {id}: {error:#}");
+                // A rejected batch must not appear as new jobs on restart.
+                // Only unlink the files this attempt successfully created.
+                for (written, _) in &batch[..index] {
+                    if let Err(error) = fs::remove_file(self.path(*written)) {
+                        log::warn!("Couldn't remove unstarted job {written}: {error}");
+                    }
+                }
+                bail!(reason);
+            }
         }
-        self.entries.push_back((id, run));
+        self.prune();
+        self.entries.extend(batch);
+        Ok(())
+    }
+
+    fn cancel(&self, id: u64) -> Result<()> {
+        let (_, run) = self
+            .entries
+            .iter()
+            .find(|(job, _)| *job == id)
+            .with_context(|| format!("No job {id}"))?;
+        run.cancel()
     }
 
     fn prune(&mut self) {
@@ -355,7 +375,10 @@ fn job_records(
 ) -> Vec<JobRecord> {
     jobs.into_iter()
         .map(|(id, work)| {
-            let (run, finished_at) = work.record();
+            let record = work.record();
+            let can_cancel = record.can_cancel();
+            let unsaved = record.unsaved();
+            let run = record.run;
             let waiting = !run.finished()
                 && hubs
                     .iter()
@@ -363,8 +386,10 @@ fn job_records(
                     .any(|port| port.job == Some(id) && port.awaiting.is_some());
             let ecid = run.device_ecid();
             let [device, model] = ecid.map(&identity).unwrap_or_default();
+            let operations = view::operations(&run, waiting, unsaved);
             JobRecord {
                 id,
+                can_cancel,
                 kind: work.kind,
                 hub: format!("{:016X}", work.hub),
                 port: work.port,
@@ -372,8 +397,8 @@ fn job_records(
                 device,
                 serial: ecid.and_then(|id| work.serial(id)),
                 started_at: work.started_at,
-                finished_at,
-                operations: view::operations(&run, waiting),
+                finished_at: record.finished_at,
+                operations,
                 run,
             }
         })
@@ -387,35 +412,100 @@ fn job_reply(result: Result<Vec<u64>>) -> Reply {
     }
 }
 
-/// Hub serials and the device ECIDs disconnected by each firmware update.
-type FirmwareUpdates = BTreeMap<u64, Vec<u64>>;
+/// An update disconnects every hub below it, even where they have their own PD IN.
+struct UpdateScope {
+    // Keep the path while the management device is in the bootloader.
+    management: Option<crate::Topology>,
+    downstream: Vec<u64>,
+    ecids: Vec<u64>,
+}
+
+type FirmwareUpdates = BTreeMap<u64, UpdateScope>;
 
 fn available(updating: &FirmwareUpdates, serial: u64) -> Result<()> {
     ensure!(
         !updating.contains_key(&serial),
         "The hub is updating IasisOS"
     );
+    ensure!(
+        !updating
+            .values()
+            .any(|scope| scope.downstream.contains(&serial)),
+        "An upstream hub is updating IasisOS"
+    );
     Ok(())
+}
+
+fn downstream_of(parent: &crate::Topology, child: &crate::Topology) -> bool {
+    matches!(crate::topology::physical_port(parent, child), Ok(Some(_)))
+}
+
+fn downstream_hub(
+    parent: Option<&crate::Topology>,
+    snapshot: Option<&Snapshot>,
+    child: &Attendance,
+    enumerated: &BTreeMap<u64, crate::Topology>,
+) -> bool {
+    let serial = child.work.hub;
+    // The session can end while its worker and the USB device both remain.
+    // Management always uses USB 2, so the path covers every nested hub.
+    if let Some(parent) = parent {
+        if let Some(link) = child.link() {
+            return downstream_of(parent, link.hub().topology());
+        }
+        if let Some(path) = enumerated.get(&serial) {
+            return downstream_of(parent, path);
+        }
+    }
+    snapshot.is_some_and(|usb| usb.ports.iter().any(|p| p.hub() == Some(serial)))
 }
 
 fn begin_update(
     updating: &mut FirmwareUpdates,
     serial: u64,
+    management: Option<crate::Topology>,
     hub: Option<&Attendance>,
-    sample: Option<(iasis_protocol::Status, crate::topology::Snapshot)>,
+    sample: Option<(iasis_protocol::Status, Snapshot)>,
+    downstream: &[Arc<Attendance>],
 ) -> Result<()> {
     available(updating, serial)?;
-    let working = hub.is_some_and(|hub| {
+    if let Some(path) = &management {
+        for other in updating
+            .values()
+            .filter_map(|update| update.management.as_ref())
+        {
+            ensure!(
+                !downstream_of(path, other) && !downstream_of(other, path),
+                "A connected hub on the same path is updating IasisOS"
+            );
+        }
+    }
+    let busy = |hub: &Attendance| {
         hub.work
             .ports
             .lock()
             .unwrap()
             .iter()
             .any(job::PortSlot::busy)
-    }) || sample
-        .as_ref()
-        .is_some_and(|(status, _)| status.ports.iter().any(|p| p.operating()));
-    ensure!(!working, "The hub is busy with device work");
+    };
+    let operating = |status: &iasis_protocol::Status| status.ports.iter().any(|p| p.operating());
+    ensure!(
+        !hub.is_some_and(busy) && !sample.as_ref().is_some_and(|(s, _)| operating(s)),
+        "The hub is busy with device work"
+    );
+    for child in downstream {
+        available(updating, child.work.hub)?;
+        ensure!(
+            !busy(child)
+                && !child
+                    .link()
+                    .and_then(|l| l.status())
+                    .as_ref()
+                    .is_some_and(operating),
+            "Downstream hub {:016X} is busy with device work",
+            child.work.hub
+        );
+    }
     let ecids = sample
         .map(|(status, snapshot)| {
             Port::ALL
@@ -424,7 +514,14 @@ fn begin_update(
                 .collect()
         })
         .unwrap_or_default();
-    updating.insert(serial, ecids);
+    updating.insert(
+        serial,
+        UpdateScope {
+            management,
+            downstream: downstream.iter().map(|h| h.work.hub).collect(),
+            ecids,
+        },
+    );
     Ok(())
 }
 
@@ -511,7 +608,7 @@ fn device_ecid(
 }
 
 fn unavailable_device(ecid: u64, updating: &FirmwareUpdates) -> &'static str {
-    if updating.values().any(|devices| devices.contains(&ecid)) {
+    if updating.values().any(|scope| scope.ecids.contains(&ecid)) {
         "The hub is updating IasisOS."
     } else {
         "The device is no longer available."
@@ -657,7 +754,7 @@ fn check_prepared(
         status.restore_session() == Some(selection.session),
         "The hub isn't ready to restore."
     );
-    check_targets(status, &selection.targets)?;
+    check_targets(status, snapshot, &selection.targets)?;
     for target in &selection.targets {
         let port = target.port;
         let ecid = target.ecid.context("Missing device identity")?;
@@ -704,7 +801,11 @@ fn check_batch(groups: &[Selection], models: &Models) -> Result<()> {
 }
 
 /// A port can be selected once, on the attachment the client saw.
-fn check_targets(status: &iasis_protocol::Status, selected: &[Target]) -> Result<()> {
+fn check_targets(
+    status: &iasis_protocol::Status,
+    snapshot: &Snapshot,
+    selected: &[Target],
+) -> Result<()> {
     ensure!(!selected.is_empty(), "no ports selected");
     for (index, target) in selected.iter().enumerate() {
         let port = target.port;
@@ -717,14 +818,25 @@ fn check_targets(status: &iasis_protocol::Status, selected: &[Target]) -> Result
             target.generation == status.ports[port.index()].generation,
             "The connection on port {number} changed. Check the device and select it again."
         );
-        // A port holds a restarting device's ECID before its new attachment
-        // learns it again.
-        ensure!(
-            target.ecid.is_none_or(|id| status.ports[port.index()]
-                .ecid
-                .is_none_or(|known| known == id)),
-            "A different device is on port {number}. Check your selection."
-        );
+        // An active cable can keep the generation across a swap. The firmware's
+        // remembered identity and the current USB device must both agree when known.
+        let live = snapshot
+            .target(port)
+            .and_then(|device| device.apple.as_ref())
+            .and_then(|apple| apple.target_ecid());
+        if let Some(expected) = target.ecid {
+            ensure!(
+                !snapshot.ecid_elsewhere(port, expected),
+                "The device selected on port {number} appears on another port. Check your selection."
+            );
+            ensure!(
+                [status.ports[port.index()].ecid, live]
+                    .into_iter()
+                    .flatten()
+                    .all(|id| id == expected),
+                "A different device is on port {number}. Check your selection."
+            );
+        }
     }
     Ok(())
 }
@@ -742,21 +854,11 @@ fn check_power_cycle(
     snapshot: &crate::topology::Snapshot,
     selected: &[Target],
 ) -> Result<()> {
-    check_targets(status, selected)?;
+    check_targets(status, snapshot, selected)?;
     let ready = status.ready_mask();
     for target in selected {
         let port = target.port;
         let state = &status.ports[port.index()];
-        // A replacement behind an active cable can keep the same generation.
-        let known = snapshot
-            .target(port)
-            .and_then(|d| d.apple.as_ref())
-            .and_then(|apple| apple.target_ecid());
-        ensure!(
-            target.ecid.zip(known).is_none_or(|(old, new)| old == new),
-            "A different device is on port {}. Check your selection.",
-            port.number()
-        );
         ensure!(
             state.enabled
                 && state.can_switch(status.uptime_ms)
@@ -771,6 +873,7 @@ fn check_power_cycle(
 
 /// The caller holds the reservation lock across hubs. Check all ports before replacing any result.
 fn reserve(
+    jobs: &Mutex<Jobs>,
     hubs: &[(Arc<Attendance>, Vec<Target>)],
     make_run: impl Fn(&Attendance, Target) -> PortWork,
 ) -> Result<Vec<(Arc<Attendance>, Target, PortWork)>> {
@@ -783,10 +886,16 @@ fn reserve(
     let mut reserved = Vec::new();
     for (hub, targets) in hubs {
         for target in targets {
-            let work = make_run(hub, *target);
-            hub.work.ports.lock().unwrap()[target.port.index()] = job::PortSlot::new(work.clone());
-            reserved.push((hub.clone(), *target, work));
+            reserved.push((hub.clone(), *target, make_run(hub, *target)));
         }
+    }
+    {
+        let mut jobs = jobs.lock().unwrap();
+        let ids = jobs.allocate(reserved.len())?;
+        jobs.register(ids.zip(reserved.iter().map(|(_, _, run)| run.clone())))?;
+    }
+    for (hub, target, work) in &reserved {
+        hub.work.ports.lock().unwrap()[target.port.index()] = job::PortSlot::new(work.clone());
     }
     Ok(reserved)
 }
@@ -1129,30 +1238,37 @@ impl Agent {
             }
         }
         crate::post_restore::validate(setup)?;
-        let mut submitted = Vec::new();
         let updating = self.updating.lock().unwrap();
         for (serial, _, _) in &asked {
             available(&updating, *serial)?;
         }
-        let ids = self.jobs.lock().unwrap().allocate(asked.len())?;
-        for (id, (serial, group, target)) in ids.zip(asked) {
-            let changes = self.changes.clone();
-            let run = Run::setup(serial, target, setup, changes);
-            let busy = target
-                .ecid
-                .is_some_and(|ecid| self.jobs.lock().unwrap().owns(ecid));
-            self.jobs.lock().unwrap().register(id, run.clone());
-            if run.busy() {
-                if busy {
-                    run.fail(&anyhow::anyhow!("The device is busy"));
-                } else if let Err(error) = self.start_setup(group, target, &run) {
-                    run.fail(&error);
-                }
+        let mut jobs = self.jobs.lock().unwrap();
+        let ids = jobs.allocate(asked.len())?;
+        let mut claimed = HashSet::new();
+        let batch: Vec<_> = asked
+            .into_iter()
+            .map(|(serial, group, target)| {
+                let run = Run::setup(serial, target, setup, self.changes.clone());
+                let busy = target
+                    .ecid
+                    .is_some_and(|id| jobs.owns(id) || !claimed.insert(id));
+                (group, target, run, busy)
+            })
+            .collect();
+        jobs.register(
+            ids.clone()
+                .zip(batch.iter().map(|(_, _, run, _)| run.clone())),
+        )?;
+        drop(jobs);
+        for (group, target, run, busy) in batch {
+            if busy {
+                run.fail(&anyhow::anyhow!("The device is busy"));
+            } else if let Err(error) = self.start_setup(group, target, &run) {
+                run.fail(&error);
             }
-            submitted.push(id);
         }
         self.changes.changed();
-        Ok(submitted)
+        Ok(ids.collect())
     }
 
     fn start_setup(&self, group: &Selection, target: Target, run: &PortWork) -> Result<()> {
@@ -1205,10 +1321,8 @@ impl Agent {
         takes: impl Fn(crate::dfu::Actions) -> Result<(), String>,
     ) -> Result<(Arc<Attendance>, Arc<Link>, iasis_protocol::Status, Snapshot)> {
         let (hub, link) = self.selected_hub(selection)?;
-        let (status, snapshot) = link
-            .sample()
-            .context("The agent is waiting for the hub's status")?;
-        check_targets(&status, &selection.targets)?;
+        let (status, snapshot) = link.observe()?;
+        check_targets(&status, &snapshot, &selection.targets)?;
         let serial = link.hub().serial();
         let refusals: Vec<_> = selection
             .targets
@@ -1327,7 +1441,7 @@ impl Agent {
 
         let identify = |target: Target| -> Result<u64> {
             let port = target.port;
-            check_targets(&status, &[target])?;
+            check_targets(&status, &snapshot, &[target])?;
             if let Some(reason) = snapshot
                 .restore_issue(port)
                 .or_else(|| target.ecid.and_then(|ecid| self.models.restore_issue(ecid)))
@@ -1391,8 +1505,20 @@ impl Agent {
         &self,
         mut groups: Vec<Selection>,
         operation: Operation,
+        options: RestoreOptions,
         prep: &Preparation,
     ) -> Result<Reply> {
+        // Preparation itself can move a device to recovery.
+        let after = match operation {
+            Operation::Restore => self.restore_settings.after_erase(&options)?,
+            Operation::Revive => {
+                ensure!(
+                    options.is_empty(),
+                    "Restore settings do not apply to Revive"
+                );
+                job::AfterErase::default()
+            }
+        };
         let store = self.store()?;
         let host = self.job_host(store);
         check_batch(&groups, &self.models)?;
@@ -1500,7 +1626,7 @@ impl Agent {
             self.prepared(group, operation, &updating)?;
         }
         Ok(match operation {
-            Operation::Restore => Reply::Plan(RestorePlan { devices }),
+            Operation::Restore => Reply::Plan(crate::restore_settings::plan(devices, after)),
             Operation::Revive => Reply::Prepared(groups),
         })
     }
@@ -1576,7 +1702,7 @@ impl Agent {
         // all the jobs have been admitted.
         let updating = self.updating.lock().unwrap();
         let samples = hubs.into_iter().filter_map(|hub| {
-            if updating.contains_key(&hub.work.hub) {
+            if available(&updating, hub.work.hub).is_err() {
                 return None;
             }
             let link = hub.link()?;
@@ -1627,9 +1753,7 @@ impl Agent {
                 );
             }
         }
-        let count = hubs.iter().map(|(_, targets)| targets.len()).sum();
-        let allocated = self.jobs.lock().unwrap().allocate(count)?;
-        let reserved = reserve(hubs, |hub, target| {
+        let reserved = reserve(&self.jobs, hubs, |hub, target| {
             let link = hub.link();
             let sample = link.as_ref().and_then(|l| l.sample());
             let mobile = self.models.supports_setup(
@@ -1644,14 +1768,11 @@ impl Agent {
                 self.changes.clone(),
             )
         })?;
-        let mut ids = Vec::new();
-        for (id, (hub, target, run)) in allocated.zip(reserved) {
+        let mut ids = Vec::with_capacity(reserved.len());
+        for (hub, target, run) in reserved {
+            ids.push(run.id().expect("registered before reservation"));
             *hub.notice.lock().unwrap() = None;
-            self.jobs.lock().unwrap().register(id, run.clone());
-            ids.push(id);
-            if run.busy() {
-                job::spawn(self.job_host(store), hub, target, ask.clone(), run);
-            }
+            job::spawn(self.job_host(store), hub, target, ask.clone(), run);
         }
         self.changes.changed();
         Ok(ids)
@@ -1696,13 +1817,44 @@ impl Agent {
                 return Ok(Reply::FirmwareCurrent);
             }
         }
+        let management = match &running {
+            Some(hub) => Some(hub.topology().clone()),
+            None => update::rom(&self.inventory.devices(), serial)
+                .map(|device| crate::topology::device_path(&device)),
+        };
+        let enumerated = crate::hubs(self.inventory.devices(), None)
+            .into_iter()
+            .filter_map(|device| {
+                let id = parse_serial(device.serial_number()?).ok()?;
+                Some((id, crate::topology::device_path(&device)))
+            })
+            .collect();
         {
             let mut updating = self.updating.lock().unwrap();
+            let sample = link.as_ref().and_then(|link| link.sample());
+            let downstream: Vec<_> = self
+                .hubs
+                .lock()
+                .unwrap()
+                .values()
+                .filter(|other| other.work.hub != serial)
+                .filter(|other| {
+                    downstream_hub(
+                        management.as_ref(),
+                        sample.as_ref().map(|(_, usb)| usb),
+                        other,
+                        &enumerated,
+                    )
+                })
+                .cloned()
+                .collect();
             begin_update(
                 &mut updating,
                 serial,
+                management,
                 hub.as_deref(),
-                link.as_ref().and_then(|link| link.sample()),
+                sample,
+                &downstream,
             )?;
         }
         self.changes.changed();
@@ -1830,6 +1982,7 @@ impl Agent {
                     Err(error) => Reply::Error(format!("{error:#}")),
                 };
             }
+            Request::CancelJob { id } => self.jobs.lock().unwrap().cancel(id),
             Request::CancelDownload { image } => {
                 self.store().and_then(|store| store.cancel_download(&image))
             }
@@ -2470,7 +2623,9 @@ mod socket {
                             stream,
                             &agent.changes,
                             handle,
-                            |hubs, operation, prep| agent.plan(hubs, operation, prep),
+                            |hubs, operation, options, prep| {
+                                agent.plan(hubs, operation, options, prep)
+                            },
                             || agent.state(),
                             |hub| agent.hub(hub)?.1.timeline(),
                         );
@@ -2504,7 +2659,8 @@ mod socket {
         mut stream: UnixStream,
         changes: &Watch,
         mut handle: impl FnMut(Request, &mut dyn Read) -> Reply,
-        plan: impl FnOnce(Vec<Selection>, Operation, &Preparation) -> Result<Reply> + Send,
+        plan: impl FnOnce(Vec<Selection>, Operation, RestoreOptions, &Preparation) -> Result<Reply>
+        + Send,
         state: impl Fn() -> State + Sync,
         read: impl Fn(&str) -> Result<Arc<TimelineBatch>> + Sync,
     ) -> Result<()> {
@@ -2545,7 +2701,11 @@ mod socket {
                     Request::Timeline { hub, port } => {
                         timeline(&mut stream, &gone, port, || read(&hub))
                     }
-                    Request::Plan { hubs, operation } => {
+                    Request::Plan {
+                        hubs,
+                        operation,
+                        options,
+                    } => {
                         let socket = Mutex::new(&mut stream);
                         let prep = Preparation {
                             cancelled: &gone,
@@ -2561,7 +2721,7 @@ mod socket {
                                 }
                             },
                         };
-                        let reply = plan(hubs, operation, &prep)
+                        let reply = plan(hubs, operation, options, &prep)
                             .unwrap_or_else(|e| Reply::Error(crate::post_restore::message(&e)));
                         send(socket.into_inner().unwrap(), &reply)
                     }
@@ -2767,7 +2927,7 @@ mod socket {
                     server,
                     &changes,
                     |_, _| unreachable!(),
-                    |_, _, _| unreachable!(),
+                    |_, _, _, _| unreachable!(),
                     || unreachable!(),
                     |hub| {
                         assert_eq!(hub, "test");
@@ -2829,7 +2989,7 @@ mod socket {
                     server,
                     &changes,
                     |_, _| panic!("unexpected job submission"),
-                    |_, operation, prep| {
+                    |_, operation, _, prep| {
                         assert_eq!(operation, Operation::Restore);
                         let seen = changes.count();
                         for port in 1..=4 {
@@ -2854,6 +3014,7 @@ mod socket {
                 .ask(&Request::Plan {
                     hubs: vec![],
                     operation: Operation::Restore,
+                    options: RestoreOptions::default(),
                 })
                 .unwrap();
             let Reply::Preparing(mixed) = client.receive().unwrap() else {
@@ -2887,7 +3048,7 @@ mod socket {
                     assert_eq!(bytes, b"ipsw");
                     Reply::Error("received 4 of 8 bytes".into())
                 },
-                |_, _, _| unreachable!(),
+                |_, _, _, _| unreachable!(),
                 State::default,
                 |_| unreachable!(),
             )
@@ -2930,10 +3091,10 @@ mod socket {
                     server,
                     &changes,
                     |_, _| {
-                        jobs.lock().unwrap().register(1, run.clone());
+                        jobs.lock().unwrap().register([(1, run.clone())]).unwrap();
                         Reply::Jobs(vec![1])
                     },
-                    |_, _, _| unreachable!(),
+                    |_, _, _, _| unreachable!(),
                     State::default,
                     |_| unreachable!(),
                 )
@@ -2963,7 +3124,7 @@ mod socket {
                     server,
                     &changes,
                     |_, _| Reply::Ok,
-                    |_, _, _| unreachable!(),
+                    |_, _, _, _| unreachable!(),
                     || State {
                         jobs: job_records(jobs.lock().unwrap().recent(), &[], |_| {
                             Default::default()
@@ -3000,7 +3161,7 @@ mod socket {
                     server,
                     &changes,
                     |_, _| Reply::Ok,
-                    |_, _, _| unreachable!(),
+                    |_, _, _, _| unreachable!(),
                     State::default,
                     |_| unreachable!(),
                 );
@@ -3399,6 +3560,69 @@ mod tests {
     }
 
     #[test]
+    fn an_update_excludes_device_work_on_a_downstream_hub_in_either_order() {
+        let child = Arc::new(Attendance::new(2, Arc::default()));
+        let mut updating = FirmwareUpdates::default();
+        let path = |ports: &[u8]| crate::Topology {
+            bus: "1".to_owned(),
+            port_chain: ports.to_vec(),
+        };
+        let parent = path(&[4, 6]);
+        let enumerated = BTreeMap::from([(2, path(&[4, 1, 3, 6]))]);
+        assert!(child.link().is_none());
+        assert!(!downstream_hub(
+            Some(&path(&[4, 2, 6])),
+            None,
+            &child,
+            &enumerated
+        ));
+        let chain = [child.clone()]
+            .into_iter()
+            .filter(|hub| downstream_hub(Some(&parent), None, hub, &enumerated))
+            .collect::<Vec<_>>();
+        let chain = chain.as_slice();
+        let run = Run::restore(
+            2,
+            Target {
+                port: Port::ALL[0],
+                generation: 2,
+                ecid: Some(42),
+            },
+            Operation::Restore,
+            None,
+            Arc::default(),
+        );
+        child.work.ports.lock().unwrap()[0] = job::PortSlot::new(run.clone());
+        assert!(begin_update(&mut updating, 1, None, None, None, chain).is_err());
+        run.start();
+        run.complete();
+        begin_update(&mut updating, 1, None, None, None, chain).unwrap();
+        assert!(available(&updating, 2).is_err());
+        assert!(available(&updating, 3).is_ok());
+        updating.remove(&1);
+        assert!(available(&updating, 2).is_ok());
+    }
+
+    #[test]
+    fn an_update_keeps_its_path_during_the_bootloader_disconnect() {
+        let path = |ports: &[u8]| {
+            Some(crate::Topology {
+                bus: "1".to_owned(),
+                port_chain: ports.to_vec(),
+            })
+        };
+        let mut updates = FirmwareUpdates::default();
+        let mut start =
+            |serial, ports: &[u8]| begin_update(&mut updates, serial, path(ports), None, None, &[]);
+        start(2, &[4, 1, 3, 6]).unwrap();
+        assert!(start(1, &[4, 6]).is_err());
+        assert!(start(3, &[4, 1, 3, 2, 6]).is_err());
+        start(4, &[4, 1, 4, 6]).unwrap();
+        updates.remove(&2);
+        begin_update(&mut updates, 5, path(&[4, 1, 3, 6]), None, None, &[]).unwrap();
+    }
+
+    #[test]
     fn firmware_and_device_work_exclude_each_other_on_the_same_hub() {
         let hub = Attendance::new(3, Arc::default());
         let mut updating = FirmwareUpdates::default();
@@ -3414,7 +3638,7 @@ mod tests {
             Arc::default(),
         );
         hub.work.ports.lock().unwrap()[0] = job::PortSlot::new(run.clone());
-        assert!(begin_update(&mut updating, 3, Some(&hub), None).is_err());
+        assert!(begin_update(&mut updating, 3, None, Some(&hub), None, &[]).is_err());
         run.start();
         run.complete();
         let mut status = Status::default();
@@ -3430,7 +3654,7 @@ mod tests {
             port.devices.push(device);
         }
         let sample = (status, snapshot);
-        begin_update(&mut updating, 3, Some(&hub), Some(sample)).unwrap();
+        begin_update(&mut updating, 3, None, Some(&hub), Some(sample), &[]).unwrap();
         assert!(available(&updating, 3).is_err());
         for id in [42, 44] {
             assert!(unavailable_device(id, &updating).contains("updating"));
@@ -3438,7 +3662,7 @@ mod tests {
         for id in [43, 45] {
             assert!(unavailable_device(id, &updating).contains("no longer available"));
         }
-        assert!(begin_update(&mut updating, 3, Some(&hub), None).is_err());
+        assert!(begin_update(&mut updating, 3, None, Some(&hub), None, &[]).is_err());
         assert!(available(&updating, 4).is_ok());
         updating.remove(&3);
         assert!(available(&updating, 3).is_ok());
@@ -3480,12 +3704,23 @@ mod tests {
             None,
             Arc::default(),
         );
-        jobs.register(id, run.clone());
-        assert!(!run.busy() && !jobs.owns(42));
-        assert_eq!(
-            run.snapshot().steps[0].state,
-            iasis_api::StepState::NotStarted
+        let peer = Run::restore(
+            1,
+            Target {
+                port: Port::ALL[1],
+                generation: 1,
+                ecid: Some(43),
+            },
+            Operation::Restore,
+            None,
+            Arc::default(),
         );
+        let second = jobs.allocate(1).unwrap().next().unwrap();
+        let error = jobs.register([(second, peer), (id, run)]).unwrap_err();
+        assert!(error.to_string().contains("Couldn't save job"));
+        assert!(jobs.recent().is_empty() && !jobs.owns(42) && !jobs.owns(43));
+        assert!(!jobs.path(second).exists());
+        assert!(jobs.path(id).is_dir());
     }
 
     #[test]
@@ -3533,7 +3768,7 @@ mod tests {
                     (id != 4).then_some(&setup),
                     Arc::default(),
                 );
-                jobs.register(id, run.clone());
+                jobs.register([(id, run.clone())]).unwrap();
                 let erase = erase.clone();
                 threads.spawn(move || {
                     run.start();
@@ -3623,7 +3858,7 @@ mod tests {
                 ecid: Some(40 + id),
             };
             let run = Run::restore(1, target, Operation::Restore, None, Arc::default());
-            jobs.register(id, run.clone());
+            jobs.register([(id, run.clone())]).unwrap();
             run.start();
             if id == 1 {
                 models.remember_serial(41, "ORIGINAL");
@@ -3664,10 +3899,10 @@ mod tests {
         };
         let active = run();
         let active_id = 1;
-        jobs.register(active_id, active.clone());
+        jobs.register([(active_id, active.clone())]).unwrap();
         for id in 2..=RECENT_JOBS + 6 {
             let r = run();
-            jobs.register(id as u64, r.clone());
+            jobs.register([(id as u64, r.clone())]).unwrap();
             r.start();
             r.complete();
         }
@@ -3712,16 +3947,16 @@ mod tests {
         );
         let second = hub.work.reserve_command(other).unwrap();
         let mut updating = FirmwareUpdates::default();
-        assert!(begin_update(&mut updating, 3, Some(&hub), None).is_err());
+        assert!(begin_update(&mut updating, 3, None, Some(&hub), None, &[]).is_err());
         drop(command);
         assert!(
             hub.work.ports.lock().unwrap()[first.index()]
                 .require_idle(first)
                 .is_ok()
         );
-        assert!(begin_update(&mut updating, 3, Some(&hub), None).is_err());
+        assert!(begin_update(&mut updating, 3, None, Some(&hub), None, &[]).is_err());
         drop(second);
-        begin_update(&mut updating, 3, Some(&hub), None).unwrap();
+        begin_update(&mut updating, 3, None, Some(&hub), None, &[]).unwrap();
     }
 
     #[test]
@@ -3743,7 +3978,9 @@ mod tests {
             let hub = hub.work.hub;
             Run::restore(hub, target, Operation::Restore, None, Arc::default())
         };
-        let previous = reserve(&group[..1], new).unwrap().remove(0).2;
+        let dir = tempfile::tempdir().unwrap();
+        let jobs = Mutex::new(Jobs::open(dir.path().join("last-job"), Arc::default()));
+        let previous = reserve(&jobs, &group[..1], new).unwrap().remove(0).2;
         let replacement = Target {
             generation: 10,
             ecid: Some(19),
@@ -3751,6 +3988,7 @@ mod tests {
         };
         assert!(
             reserve(
+                &jobs,
                 &[
                     (second.clone(), vec![b]),
                     (first.clone(), vec![replacement])
@@ -3774,7 +4012,7 @@ mod tests {
             Default::default(),
         );
         second.work.ports.lock().unwrap()[b.port.index()].run = Some(manual.clone());
-        assert!(reserve(&group, new).is_err());
+        assert!(reserve(&jobs, &group, new).is_err());
         assert!(Arc::ptr_eq(
             first.work.ports.lock().unwrap()[a.port.index()]
                 .run
@@ -3784,7 +4022,29 @@ mod tests {
         ));
         manual.start();
         manual.checked_setup(&iasis_api::StepKind::SETUP);
-        let reserved = reserve(&group, new).unwrap();
+        let blocked = {
+            let jobs = jobs.lock().unwrap();
+            jobs.path(jobs.last + 2)
+        };
+        fs::create_dir(&blocked).unwrap();
+        assert!(reserve(&jobs, &group, new).is_err());
+        assert!(Arc::ptr_eq(
+            first.work.ports.lock().unwrap()[a.port.index()]
+                .run
+                .as_ref()
+                .unwrap(),
+            &previous
+        ));
+        assert!(Arc::ptr_eq(
+            second.work.ports.lock().unwrap()[b.port.index()]
+                .run
+                .as_ref()
+                .unwrap(),
+            &manual
+        ));
+        fs::remove_dir(&blocked).unwrap();
+
+        let reserved = reserve(&jobs, &group, new).unwrap();
         assert_eq!(reserved.len(), 2);
         assert!(reserved.iter().all(|(_, _, work)| work.busy()));
         assert_eq!(
@@ -3826,7 +4086,63 @@ mod tests {
     }
 
     #[test]
+    fn a_swap_behind_the_same_cable_invalidates_a_device_command() {
+        use crate::dfu::tests::{apple, snapshot};
+        let mut status = restorable_port();
+        status.ports[0].generation = 2;
+        status.ports[0].ecid = Some(101);
+        let target = Target {
+            port: Port::ALL[0],
+            generation: 2,
+            ecid: Some(101),
+        };
+        let mut usb = snapshot();
+        let mut device = apple(iasis_protocol::AppleMode::Booted, 0x1903, Some(202));
+        device.topology = usb.ports[0].usb2.clone();
+        usb.ports[0].devices.push(device);
+        assert!(
+            check_targets(&status, &usb, &[target])
+                .unwrap_err()
+                .to_string()
+                .contains("different device")
+        );
+        assert!(
+            check_targets(
+                &status,
+                &usb,
+                &[Target {
+                    ecid: None,
+                    ..target
+                }]
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_device_seen_elsewhere_overrides_a_cable_that_still_looks_attached() {
+        use crate::dfu::tests::{apple, snapshot};
+        let mut status = restorable_port();
+        let mut usb = snapshot();
+        let selected = Target {
+            port: Port::ALL[0],
+            generation: status.ports[0].generation,
+            ecid: Some(101),
+        };
+        let mut moved = apple(iasis_protocol::AppleMode::Booted, 0x1903, Some(101));
+        moved.topology = usb.ports[1].usb2.clone();
+        usb.ports[1].devices.push(moved);
+        for cached in [None, Some(101)] {
+            status.ports[0].ecid = cached;
+            assert!(check_targets(&status, &usb, &[selected]).is_err());
+        }
+        usb.ports[1].devices.clear();
+        assert!(check_targets(&status, &usb, &[selected]).is_ok());
+    }
+
+    #[test]
     fn restore_rejects_a_target_that_is_not_the_selected_device() {
+        let usb = crate::dfu::tests::snapshot();
         let mut status = restorable_port();
         status.ports[0].generation = 7;
         status.ports[0].ecid = Some(42);
@@ -3835,21 +4151,21 @@ mod tests {
             generation: 7,
             ecid: Some(42),
         };
-        assert!(check_targets(&status, &[selected]).is_ok());
+        assert!(check_targets(&status, &usb, &[selected]).is_ok());
         status.ports[0].ecid = Some(43);
-        assert!(check_targets(&status, &[selected]).is_err());
+        assert!(check_targets(&status, &usb, &[selected]).is_err());
         // A client can select a restarting device before the new generation learns its ECID.
         status.ports[0].ecid = None;
-        assert!(check_targets(&status, &[selected]).is_ok());
+        assert!(check_targets(&status, &usb, &[selected]).is_ok());
         status.ports[0].generation = 8;
-        assert!(check_targets(&status, &[selected]).is_err());
+        assert!(check_targets(&status, &usb, &[selected]).is_err());
         status.ports[0].generation = 7;
         let unidentified = Target {
             ecid: None,
             ..selected
         };
-        assert!(check_targets(&status, &[unidentified]).is_ok());
+        assert!(check_targets(&status, &usb, &[unidentified]).is_ok());
         status.ports[0].generation = 8;
-        assert!(check_targets(&status, &[unidentified]).is_err());
+        assert!(check_targets(&status, &usb, &[unidentified]).is_err());
     }
 }

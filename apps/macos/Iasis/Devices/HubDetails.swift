@@ -2,6 +2,8 @@ import SwiftUI
 
 /// The hub's settings, power input and identity.
 struct HubDetails: View {
+    static let updateNotice = "Disconnects all devices. All ports restart on Automatic."
+
     let hub: AgentState.Hub
     let model: AgentModel
 
@@ -29,6 +31,11 @@ struct HubDetails: View {
                                 Button("Update to \(update.version)") { model.updateFirmware(of: hub.serial) }
                             }
                         }
+                    }
+                    if hub.update != nil, !model.updating.contains(hub.serial) {
+                        Text(Self.updateNotice)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
                     }
                 }
             }

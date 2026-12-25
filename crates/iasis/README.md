@@ -35,9 +35,13 @@ With `--shutdown-macs on`, the hub keeps the port off when the Mac disconnects a
 
 The agent checks [host power limits per hub](../../hardware/boards/iasis/README.md#power) even with `--yes`. Check the host allowance with `iasis hub show -v`. If the selection needs more power, connect external power or try a smaller batch.
 
-`restore` shows the devices, images and settings before asking you to confirm erasure. Use `--yes` to skip the question. The agent looks for each confirmed ECID even if the device moved. If any confirmed device can't start, the CLI reports why and exits with a nonzero status, including with `--detach`. Other devices continue independently.
+`restore` shows the devices, images and settings before asking you to confirm erasure. Use `--yes` to skip the question. Explicit language, region and enrollment choices require Advance Setup. Use `--advance-setup on` to enable it for this operation. The agent checks options before entering recovery.
 
-The CLI follows the jobs it starts until they finish. Press Control-C to stop following and leave the jobs running. `--detach` prints the job IDs and returns at once. Use `iasis jobs` to list active and recent jobs, including those started by an app or the hub button, and `iasis jobs follow 12 13` to follow them from another terminal.
+The agent looks for each confirmed ECID even if the device moved. If any confirmed device can't start, the CLI reports why and exits with a nonzero status, including with `--detach`. Other devices continue independently.
+
+The CLI follows the jobs it starts until they finish. Control-C stops following and leaves the jobs running. `--detach` prints the job IDs and returns at once. Use `iasis jobs` to list active and recent jobs, including those started by an app or the hub button. Run `iasis jobs follow 12 13` to follow them from another terminal.
+
+While job 12 waits for an image, `iasis jobs cancel 12` withdraws the job. Other devices waiting for the same image continue. Once the worker takes the image, cancellation is refused. Check `iasis jobs show 12` for the result.
 
 Iasis can retry the initial handoff through DFU or recovery. Once it asks the device to start installing, it can retry individual transfers within that session. If the connection can't be recovered, the operation fails. Check the device and the erase result before starting another restore.
 

@@ -33,12 +33,13 @@ public sealed partial class ActivityWindow : Window
     private readonly StackPanel empty = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Spacing = 8 };
     private readonly TextBlock emptyTitle = new() { Style = Theme.Style("SubtitleTextBlockStyle"), HorizontalAlignment = HorizontalAlignment.Center };
     private readonly TextBlock emptyMessage = new() { Style = Theme.Style("Secondary"), TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center };
-    private readonly JobInspector inspector = new();
+    private readonly JobInspector inspector;
     private readonly DetailsPane details;
 
     public ActivityWindow(App app, AgentModel model)
     {
         this.model = model;
+        inspector = new JobInspector(model);
         filter.Items.Add(new SegmentedItem { Content = "Restores" });
         filter.Items.Add(new SegmentedItem { Content = "All Jobs" });
         filter.SelectedIndex = 1;
@@ -308,14 +309,31 @@ public sealed partial class JobInspector : UserControl
     private readonly FactRow started = new("Started");
     private readonly FactRow finished = new("Finished");
     private readonly FactRow duration = new("Duration");
+    private readonly Button cancel = new() { Content = "Cancel Job" };
     private readonly StepList steps = new();
     private JobRecord? shown;
 
-    public JobInspector()
+    public JobInspector(AgentModel model)
     {
         var page = new StackPanel { Spacing = 12, Padding = new Thickness(16, 12, 16, 16) };
         page.Children.Add(Card(new StackPanel { Spacing = 8, Children = { hub, port } }));
         page.Children.Add(Card(new StackPanel { Spacing = 8, Children = { started, finished, duration } }));
+        page.Children.Add(cancel);
+        cancel.Click += async (_, _) =>
+        {
+            if (shown is { CanCancel: true } job)
+            {
+                cancel.IsEnabled = false;
+                try
+                {
+                    await model.Send(new CancelJobRequest(job.Id));
+                }
+                finally
+                {
+                    cancel.IsEnabled = true;
+                }
+            }
+        };
         var heading = Make.Text("Steps", "BodyStrongTextBlockStyle");
         heading.Margin = new Thickness(1, 8, 0, -6);
         page.Children.Add(heading);
@@ -329,6 +347,7 @@ public sealed partial class JobInspector : UserControl
     {
         Make.Collapse(scroller, job is null);
         Make.Collapse(empty, job is not null);
+        Make.Collapse(cancel, job?.CanCancel != true);
         if (job is null)
         {
             shown = null;

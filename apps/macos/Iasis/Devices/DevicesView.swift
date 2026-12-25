@@ -133,6 +133,19 @@ struct DevicesView: View {
             .frame(width: 340)
         }
         .alert(
+            "Which software do you want to use?",
+            isPresented: Binding { browser.software != nil } set: { shown in
+                if !shown { browser.software = nil }
+            },
+            presenting: browser.software
+        ) { software in
+            Button(software.choice.local) { browser.restorePrompt = .restore(software.plan, latest: false) }
+            Button(software.choice.latest) { browser.restorePrompt = .restore(software.plan, latest: true) }
+            Button("Cancel", role: .cancel) {}
+        } message: { software in
+            Text(software.choice.message)
+        }
+        .alert(
             browser.restorePrompt?.title ?? "",
             isPresented: Binding { browser.restorePrompt != nil } set: { shown in
                 if !shown {
@@ -144,10 +157,8 @@ struct DevicesView: View {
             switch prompt {
             case .failure:
                 Button("OK") {}
-            case let .restore(confirmation):
-                ForEach(confirmation.choices) { choice in
-                    Button(choice.title, role: .destructive) { model.perform([.restore(devices: confirmation.devices(latest: choice.latest), latest: choice.latest)]) }
-                }
+            case let .restore(confirmation, latest):
+                Button("Restore", role: .destructive) { model.perform([confirmation.request(latest: latest)]) }
                 Button("Cancel", role: .cancel) {}
             }
         } message: { prompt in
@@ -196,8 +207,9 @@ struct DevicesView: View {
                             .foregroundStyle(.secondary)
                             .selectionDisabled()
                     }
-                    if group.hub.update?.required == true {
-                        Label("Update IasisOS to use this hub", systemImage: "arrow.down.circle")
+                    if let update = group.hub.update, !model.updating.contains(group.hub.serial) {
+                        let notice = HubDetails.updateNotice
+                        Label(update.required ? "Update IasisOS to use this hub. \(notice)" : notice, systemImage: "arrow.down.circle")
                             .foregroundStyle(.secondary)
                             .selectionDisabled()
                     }

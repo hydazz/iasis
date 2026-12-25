@@ -12,6 +12,7 @@ namespace Iasis;
 /// The hub's settings, power input and identity.
 public sealed partial class HubDetails : SettingsPage
 {
+    internal const string UpdateWarning = "Disconnects all devices. All ports restart on Automatic.";
     private readonly AgentModel model;
     private readonly string serial;
     private readonly TextBox name = new()
@@ -32,6 +33,7 @@ public sealed partial class HubDetails : SettingsPage
     private readonly FactRow hardware = new("Hardware Version");
     private readonly FactRow firmware = new("IasisOS");
     private readonly Button update = new() { HorizontalAlignment = HorizontalAlignment.Right };
+    private readonly TextBlock updateWarning = Make.Text(UpdateWarning, "CaptionSecondary", wrap: true);
     private readonly ProgressRing updating = new() { IsActive = true, Width = 16, Height = 16, MinWidth = 16, MinHeight = 16, HorizontalAlignment = HorizontalAlignment.Right };
     private readonly LightLevelEdit level = new();
     private string? editingName;
@@ -49,7 +51,7 @@ public sealed partial class HubDetails : SettingsPage
         powerHeader = Section("Power");
         Facts(source, input, profiles, reserved, hostCurrent, hostLimit);
         Section("About");
-        Facts(new FactRow("Serial Number") { Value = serial }, hardware, firmware, updating, update);
+        Facts(new FactRow("Serial Number") { Value = serial }, hardware, firmware, updating, updateWarning, update);
 
         name.TextChanged += (_, _) =>
         {
@@ -127,6 +129,7 @@ public sealed partial class HubDetails : SettingsPage
         Show(firmware, current.Firmware.Length > 0 ? current.Firmware : null);
         var installing = model.Updating.Contains(serial);
         Make.Collapse(update, current.Update is null || installing);
+        Make.Collapse(updateWarning, current.Update is null || installing);
         update.Content = current.Update is { } offered ? $"Update to {offered.Version}" : "";
         Make.Collapse(updating, !installing);
     }

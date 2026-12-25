@@ -101,15 +101,19 @@ internal static class Dialogs
 {
     private static readonly SemaphoreSlim Gate = new(1, 1);
 
-    public static async Task<ContentDialogResult> Show(ContentDialog dialog, Window owner)
+    public static async Task<ContentDialogResult> Show(ContentDialog dialog, Window owner, CancellationToken token = default)
     {
-        await Gate.WaitAsync();
+        await Gate.WaitAsync(token);
         try
         {
+            token.ThrowIfCancellationRequested();
             dialog.XamlRoot = owner.Content.XamlRoot;
             dialog.Style ??= (Style)Application.Current.Resources["DefaultContentDialogStyle"];
             dialog.RequestedTheme = ((FrameworkElement)owner.Content).ActualTheme;
-            return await dialog.ShowAsync();
+            var shown = dialog.ShowAsync();
+            // The owner cancels on the UI thread while the dialog is queued or shown.
+            using var dismiss = token.Register(dialog.Hide);
+            return await shown;
         }
         finally
         {

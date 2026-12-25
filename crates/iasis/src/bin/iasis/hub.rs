@@ -201,6 +201,11 @@ fn install(
         hub: serial.clone(),
         bytes,
     };
+    if session.is_some() {
+        output::warning(&format!(
+            "Updating {title} disconnects all devices. All ports restart on Automatic."
+        ));
+    }
     let writing = progress::waiting("Updating IasisOS");
     if let Some(path) = file {
         // The agent may run as another user, so the file goes over the socket.

@@ -290,28 +290,22 @@ public sealed class DeviceActions
     }
 }
 
-public sealed record RestoreChoice(string Title, bool Latest);
-
-public sealed record RestoreConfirmation(List<Planned> Planned)
+public sealed record RestoreConfirmation(RestorePlan Plan)
 {
     /// Pin each known build so a catalog refresh cannot change the selection.
-    public List<Confirmed> Devices(bool latest) =>
-        Planned.Select(planned => new Confirmed(planned.Ecid, planned.Offer?.Chosen(latest)?.Build)).ToList();
+    public RestoreRequest Request(bool latest) => new(
+        Plan.Devices.Select(planned => new Confirmed(planned.Ecid, planned.Offer?.Chosen(latest)?.Build)).ToList(),
+        latest, Plan.Options);
 
     /// Names the model only when one device is planned.
-    public string Title => $"Restore {Planned switch
+    public string Title => $"Restore {Plan.Devices switch
     {
         [{ Device: { } device }] => $"“{Device.ShortName(device)}”",
         [_] => "this device",
-        _ => $"{Planned.Count} devices",
+        _ => $"{Plan.Devices.Count} devices",
     }} to factory settings?";
 
     public const string Message = "This erases all data and can't be undone.";
-
-    public List<RestoreChoice> Choices =>
-        Planned.Any(planned => planned.Offer?.Newer == true)
-            ? [new("Restore with Latest Signed Releases", true), new("Prefer Local Images and Restore", false)]
-            : [new("Restore", false)];
 }
 
 /// Compares strings as Finder does, with digit runs as numbers.

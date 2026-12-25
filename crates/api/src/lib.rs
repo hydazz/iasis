@@ -54,6 +54,8 @@ pub enum Request {
     Plan {
         operation: Operation,
         hubs: Vec<Selection>,
+        #[serde(default, skip_serializing_if = "RestoreOptions::is_empty")]
+        options: RestoreOptions,
     },
     /// The client must confirm erasure of the planned devices before sending this request.
     /// `options` overrides the restore settings for this request only.
@@ -69,6 +71,10 @@ pub enum Request {
     Revive {
         hubs: Vec<Selection>,
         latest: bool,
+    },
+    /// Withdraw this job while it waits for an image. Other users of the image keep it.
+    CancelJob {
+        id: u64,
     },
     /// Validate the whole selection before signalling DFU on any port.
     Dfu {
@@ -307,6 +313,90 @@ impl Submission {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RestorePlan {
     pub devices: Vec<Planned>,
+    /// Effective settings at preparation, returned unchanged with the selected builds.
+    pub options: RestoreOptions,
+    /// One choice for the batch, only when the preference affects a known build.
+    pub software: Option<SoftwareChoice>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SoftwareChoice {
+    pub message: String,
+    pub local: String,
+    pub latest: String,
+}
+
+impl SoftwareChoice {
+    fn for_devices(devices: &[Planned]) -> Option<Self> {
+        let mut choices = devices
+            .iter()
+            .map(|device| device.offer.as_ref()?.alternatives());
+        let (local, latest) = choices.clone().flatten().next()?;
+        // Models can use different IPSWs for the same release.
+        let same = |a: &Release, b: &Release| a.os == b.os && a.build == b.build;
+        if !choices.all(|pair| pair.is_some_and(|(a, b)| same(a, local) && same(b, latest))) {
+            return Some(Self {
+                message: "Use downloaded software where available or get the latest release from Apple for each device.".into(),
+                local: "Prefer Local".into(),
+                latest: "Prefer Latest".into(),
+            });
+        }
+        let use_build = local.version == latest.version;
+        let label = |release: &Release| {
+            let version = if use_build {
+                &release.build
+            } else {
+                &release.version
+            };
+            format!("Use {version}")
+        };
+        let name = |release: &Release| {
+            let title = format!("{} {}", release.os, release.version);
+            if use_build {
+                format!("{} ({})", title.trim(), release.build)
+            } else {
+                title.trim().to_owned()
+            }
+        };
+        Some(Self {
+            message: format!(
+                "{} is already downloaded. {} is available from Apple.",
+                name(local),
+                name(latest)
+            ),
+            local: label(local),
+            latest: label(latest),
+        })
+    }
+}
+
+impl RestorePlan {
+    pub fn new(devices: Vec<Planned>, options: RestoreOptions) -> Self {
+        Self {
+            software: SoftwareChoice::for_devices(&devices),
+            devices,
+            options,
+        }
+    }
+
+    pub fn request(&self, latest: bool) -> Request {
+        Request::Restore {
+            devices: self
+                .devices
+                .iter()
+                .map(|device| Confirmed {
+                    ecid: device.ecid.clone(),
+                    build: device
+                        .offer
+                        .as_ref()
+                        .and_then(|offer| offer.chosen(latest))
+                        .map(|release| release.build.clone()),
+                })
+                .collect(),
+            latest,
+            options: self.options.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -329,16 +419,20 @@ pub struct Offer {
     pub held: Option<Release>,
     /// Catalog error, if signing status is unavailable.
     pub problem: Option<String>,
-    /// `latest` isn't `held`, so preferring the latest downloads it.
-    pub newer: bool,
 }
 
 impl Offer {
+    /// An imported build can also be ahead of the public release.
+    pub fn alternatives(&self) -> Option<(&Release, &Release)> {
+        let (local, public) = (self.held.as_ref()?, self.latest.as_ref()?);
+        (local.build != public.build).then_some((local, public))
+    }
+
     pub fn chosen(&self, latest: bool) -> Option<&Release> {
-        match &self.held {
-            Some(held) if !(latest && self.newer) => Some(held),
-            _ => self.latest.as_ref(),
+        if latest && let Some((_, release)) = self.alternatives() {
+            return Some(release);
         }
+        self.held.as_ref().or(self.latest.as_ref())
     }
 }
 
@@ -396,6 +490,7 @@ pub enum Overall {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JobRecord {
     pub id: u64,
+    pub can_cancel: bool,
     pub kind: JobKind,
     pub hub: String,
     pub port: Port,

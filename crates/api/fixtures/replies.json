@@ -54,8 +54,7 @@
               "build": "26A100",
               "bytes": 19000000000
             },
-            "problem": "The image catalog did not respond",
-            "newer": true
+            "problem": "The image catalog did not respond"
           }
         },
         {
@@ -65,7 +64,21 @@
           "device": null,
           "offer": null
         }
-      ]
+      ],
+      "options": {
+        "shutdown_macs": false,
+        "advance_setup": true,
+        "setup": {
+          "language": "en-AU",
+          "locale": "en_AU",
+          "enroll": true
+        }
+      },
+      "software": {
+        "message": "Use downloaded software where available or get the latest release from Apple for each device.",
+        "local": "Prefer Local",
+        "latest": "Prefer Latest"
+      }
     }
   },
   {

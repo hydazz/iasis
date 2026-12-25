@@ -173,10 +173,7 @@ impl Hub {
             interface,
             serial,
             info,
-            topology: Topology {
-                bus: device.bus_id().to_owned(),
-                port_chain: device.port_chain().to_vec(),
-            },
+            topology: topology::device_path(device),
         })
     }
 

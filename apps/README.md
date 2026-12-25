@@ -24,11 +24,13 @@ Iasis prepares the whole selection together. If a device asks for trust, unlock 
 
 **Cancel** stops preparation for the entire selection. It doesn't undo pairing or restart a device that already entered recovery or DFU.
 
-Once all devices are ready, **Revive** starts immediately. **Restore** asks you to confirm erasure. If a cached IPSW is older than the latest signed release, choose which to prefer. Iasis finds each confirmed device by ECID, reports any that are missing and starts each restore independently.
+Once all devices are ready, **Revive** starts immediately. **Restore** asks you to confirm erasure. If an already downloaded image differs from the latest signed release, choose the software first. For a mixed batch, **Prefer Local** uses downloaded images where possible. **Prefer Latest** uses the latest signed release for each device where available.
+
+Iasis keeps the selected builds and setup options with the plan. It finds each confirmed device by ECID, reports any that are missing and starts each restore independently.
 
 A tick stays on the port until the device leaves or another job starts. **Details** shows each operation's result, including the installed version after a restore and any device error. To see the steps behind a result, select a device and choose **Actions > Show in Activity**.
 
-**Activity** keeps recent jobs after devices disconnect or the agent restarts. Open it from the toolbar, menu bar or system tray. Choose **Restores** to see only erase and reinstall jobs.
+**Activity** keeps recent jobs after devices disconnect or the agent restarts. Open it from the toolbar, menu bar or system tray. Choose **Restores** to see only erase and reinstall jobs. While a job waits for an image, **Cancel Job** withdraws just that job. Once installation work starts, the job can no longer be cancelled.
 
 If the hub disconnects, reconnect the host cable and leave the devices in place. Iasis can retry entry into DFU or recovery and recover interrupted transfers within a restore. Once it asks the device to start installing, it won't start another installation automatically. If the job fails or the agent stops, check **Activity** and the device before trying again.
 
@@ -123,4 +125,6 @@ To label a port, select it and choose **Actions > Edit Port Label…**. The hub 
 
 Click the info button beside a hub's name for its details. Set its name and LED brightness there. Both are stored on the hub. **Power** shows what the hub gets from its power supply, or how much current the ports share on host power. **About** shows the serial number, hardware version and installed IasisOS version. The hardware version is unknown if the agent cannot read the hub.
 
-Hover over **Update Available** beside a hub's name to compare the installed and available IasisOS versions. Finish active restores before clicking it. Installation starts immediately and briefly disconnects the hub and cuts port power. You can also update from the hub's details.
+Hover over **Update Available** beside a hub's name to compare IasisOS versions. Clicking it starts installation immediately. You can also update from the hub's details.
+
+An update cuts power and USB to every port, including downstream hubs. It turns off manual supplies and restarts all ports enabled on **Automatic**. Finish transfers and jobs first. Iasis refuses updates that would interrupt known device work on the hub or a connected Iasis below it.

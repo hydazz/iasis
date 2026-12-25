@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization.Metadata;
 using Iasis.Agent;
+using Iasis.Devices;
 using Xunit;
 
 namespace Iasis.Tests;
@@ -28,12 +29,14 @@ public class ContractTests
         const string hub = "80000000A515000F";
         const string identity = "MIIJ4QIBAzCCCZcGCSqGSIb3DQEHAaCCCYgEggmEMIIJgDCCBDcGCSqGSIb3DQEH";
         List<Selection> selection = [new(hub, 3, [new(2, 7, "00020000a5150009")])];
+        var replies = JsonSerializer.Deserialize(File.ReadAllText(Fixtures.Path("replies.json")), AgentJson.Default.ListReply)!;
+        var confirmation = new RestoreConfirmation(replies.OfType<PlanReply>().Single().Plan);
         List<Request> requests =
         [
             new StateRequest(),
             new WatchRequest(),
             new PlanRequest(selection, Operation.Restore),
-            new RestoreRequest([new("00020000a5150009", "26B131"), new("00100000a5150007")], true),
+            confirmation.Request(latest: true),
             new ReviveRequest(selection, false),
             new DfuRequest(selection),
             new RebootRequest(selection),
@@ -63,6 +66,7 @@ public class ContractTests
             new DiagnosticsRequest(hub),
             new TimelineRequest(hub, 1),
             new ReportRequest(),
+            new CancelJobRequest(7),
         ];
         var written = JsonSerializer.SerializeToNode(requests, AgentJson.Default.ListRequest);
         Assert.True(JsonNode.DeepEquals(JsonNode.Parse(File.ReadAllText(Fixtures.Path("requests.json"))), written), written!.ToJsonString());

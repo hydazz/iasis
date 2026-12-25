@@ -54,7 +54,7 @@ public sealed class AgentClientTests : IDisposable
             await writer.WriteLineAsync("""{"submission":{"jobs":{},"skipped":{"00100000a5150007":"The device is busy."}}}""");
         });
         var error = await Assert.ThrowsAsync<SkippedDevicesException>(() =>
-            new AgentClient(path).Send(new RestoreRequest([new("00100000a5150007", "26B131")], false), token));
+            new AgentClient(path).Send(new RestoreRequest([new("00100000a5150007", "26B131")], false, new()), token));
         Assert.Contains("The device is busy.", error.Message);
         await serving;
     }

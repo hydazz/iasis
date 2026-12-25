@@ -176,6 +176,65 @@ fn following_a_finished_job_exits_on_the_last_frame() {
 }
 
 #[test]
+fn restore_sends_explicit_setup_options_for_validation_before_confirmation() {
+    let mut state: State =
+        serde_json::from_str(include_str!("../../api/fixtures/state.json")).unwrap();
+    state.hubs.truncate(1);
+    state.restore_settings.advance_setup = false;
+    for flags in [
+        &["--enroll", "on"][..],
+        &["--advance-setup", "off", "--language", "en-AU"][..],
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let listener = UnixListener::bind(home.path().join("agent.sock")).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let child = Command::new(env!("CARGO_BIN_EXE_iasis"))
+            .env("IASIS_HOME", home.path())
+            .args(["restore", "1", "--yes", "--detach"])
+            .args(flags)
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut client = BufReader::new(accept(&listener));
+        let mut line = String::new();
+        client.read_line(&mut line).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Request>(&line).unwrap(),
+            Request::State
+        );
+        client.get_mut().write_all(&frame(&state)).unwrap();
+        let mut preparation = BufReader::new(accept(&listener));
+        line.clear();
+        preparation.read_line(&mut line).unwrap();
+        let Request::Plan { options, .. } = serde_json::from_str(&line).unwrap() else {
+            panic!("expected a restore plan");
+        };
+        if flags[0] == "--enroll" {
+            assert_eq!(options.setup.enroll, Some(true));
+            assert_eq!(options.advance_setup, None);
+        } else {
+            assert_eq!(options.advance_setup, Some(false));
+            assert_eq!(options.setup.language.as_deref(), Some("en-AU"));
+        }
+        let refusal = Reply::Error("Use --advance-setup on".into());
+        writeln!(
+            preparation.get_mut(),
+            "{}",
+            serde_json::to_string(&refusal).unwrap()
+        )
+        .unwrap();
+        assert_eq!(
+            client.read_line(&mut line).unwrap(),
+            0,
+            "unexpected submission"
+        );
+        let result = child.wait_with_output().unwrap();
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("--advance-setup on"));
+    }
+}
+
+#[test]
 fn a_partial_restore_reports_the_refusal_even_if_every_admitted_job_succeeds() {
     let state: State = serde_json::from_str(include_str!("../../api/fixtures/state.json")).unwrap();
     let done = state.jobs.iter().find(|job| job.succeeded()).unwrap();
@@ -227,12 +286,15 @@ fn a_partial_restore_reports_the_refusal_even_if_every_admitted_job_succeeds() {
             input.read_line(&mut line).unwrap();
             let request: Request = serde_json::from_str(&line).unwrap();
             assert!(matches!(
-                (index, request),
+                (index, &request),
                 (0, Request::State)
                     | (1, Request::Plan { .. })
                     | (2, Request::Restore { .. })
                     | (3, Request::Watch)
             ));
+            if let (Request::Restore { .. }, Reply::Plan(plan)) = (&request, plan) {
+                assert_eq!(request, plan.request(false));
+            }
             if index == 1 {
                 writeln!(input.get_mut(), "{preparing}").unwrap();
             }

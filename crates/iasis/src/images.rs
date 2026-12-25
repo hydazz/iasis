@@ -1584,8 +1584,6 @@ impl Store {
             .first()
             .map(|image| image.describe(state.target_system(chip, board, &image.ipsw)));
         Offer {
-            // Preferring the latest takes Apple's newest signed release, as `pick` does.
-            newer: matches!((&latest, &held), (Some(latest), Some(held)) if latest.build != held.build),
             latest,
             held,
             problem: listed.err().map(|error| format!("{error:#}")),

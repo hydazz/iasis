@@ -278,45 +278,25 @@ struct DeviceActions: Equatable {
     }
 }
 
-struct RestoreConfirmation {
-    struct Choice: Equatable, Identifiable {
-        let title: String
-        let latest: Bool
-        var id: Bool {
-            latest
-        }
-    }
-
-    let planned: [AgentState.Planned]
-    static let message = "This erases all data and can't be undone."
-
-    /// Pin each known build so a catalog refresh cannot change the selection.
-    func devices(latest: Bool) -> [ConfirmedDevice] {
-        planned.map { device in
+extension AgentState.RestorePlan {
+    /// A catalog refresh or settings change must not change the confirmed restore.
+    func request(latest: Bool) -> AgentRequest {
+        let confirmed = devices.map { device in
             ConfirmedDevice(ecid: device.ecid, build: device.offer?.chosen(latest: latest)?.build)
         }
+        return .restore(devices: confirmed, latest: latest, options: options)
     }
 
     /// Names the model only when one device is planned.
     var title: String {
-        let subject = if planned.count > 1 {
-            "\(planned.count) devices"
-        } else if let device = planned.first?.device {
+        let subject = if devices.count > 1 {
+            "\(devices.count) devices"
+        } else if let device = devices.first?.device {
             "“\(Device.shortName(device))”"
         } else {
             "this device"
         }
         return "Restore \(subject) to factory settings?"
-    }
-
-    var choices: [Choice] {
-        guard planned.contains(where: { $0.offer?.newer == true }) else {
-            return [Choice(title: "Restore", latest: false)]
-        }
-        return [
-            Choice(title: "Restore with Latest Signed Releases", latest: true),
-            Choice(title: "Prefer Local Images and Restore", latest: false),
-        ]
     }
 }
 

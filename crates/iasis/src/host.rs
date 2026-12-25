@@ -1927,7 +1927,8 @@ mod tests {
                 build: "24C69".into(),
             },
             Some(&setup),
-        );
+        )
+        .unwrap();
         run.progress(
             &iasis_api::Progress {
                 percent: 99,

@@ -8,9 +8,8 @@ use std::{
 use anyhow::{Result, bail, ensure};
 use iasis::{agent::Client, text::words};
 use iasis_api::{
-    Confirmed, DeviceKind, DeviceMode, HubView, Offer, Operation, Planned, PortStatus, PortView,
-    Reply, Request, RestoreOptions, RestorePlan, RestoreSettings, Selection, SetupChoices,
-    Shortage, State, Target,
+    DeviceKind, DeviceMode, HubView, Offer, Operation, Planned, PortStatus, PortView, Reply,
+    Request, RestoreOptions, RestorePlan, Selection, Shortage, State, Target,
 };
 
 use crate::{
@@ -31,7 +30,8 @@ pub fn restore(client: &mut Client, args: cli::Restore) -> Result<bool> {
     if hub.shortage == Some(Shortage::Limit) {
         output::warning(&format!("{}: host power limit reached", hub.title));
     }
-    let Reply::Plan(restore_plan) = prepare(selection, Operation::Restore)? else {
+    let Reply::Plan(restore_plan) = prepare(selection, Operation::Restore, args.options.into())?
+    else {
         bail!("The agent returned no restore plan");
     };
     let planned = &restore_plan.devices;
@@ -39,9 +39,7 @@ pub fn restore(client: &mut Client, args: cli::Restore) -> Result<bool> {
         !planned.is_empty(),
         "None of those ports has a device to restore"
     );
-    // Resolve every setting now, so the agent erases with exactly what was shown.
-    let options = resolve(&state.restore_settings, args.options.into());
-    eprint!("{}", plan(&state, &restore_plan, &options, args.latest));
+    eprint!("{}", plan(&state, &restore_plan, args.latest));
     if !args.yes {
         let question = match planned.len() {
             1 => "Erase and restore this device?".to_owned(),
@@ -52,59 +50,12 @@ pub fn restore(client: &mut Client, args: cli::Restore) -> Result<bool> {
             return Ok(true);
         }
     }
-    submit(
-        client,
-        &Request::Restore {
-            devices: planned
-                .iter()
-                .map(|device| Confirmed {
-                    ecid: device.ecid.clone(),
-                    build: device
-                        .offer
-                        .as_ref()
-                        .and_then(|offer| offer.chosen(args.latest))
-                        .map(|release| release.build.clone()),
-                })
-                .collect(),
-            latest: args.latest,
-            options,
-        },
-        &args.follow,
-    )
-}
-
-/// The restore settings with the command's overrides, every field filled in. Setup choices
-/// apply only when setup is advanced.
-pub fn resolve(settings: &RestoreSettings, overrides: RestoreOptions) -> RestoreOptions {
-    let advance_setup = overrides.advance_setup.unwrap_or(settings.advance_setup);
-    let setup = &settings.setup;
-    RestoreOptions {
-        shutdown_macs: Some(overrides.shutdown_macs.unwrap_or(settings.shutdown_macs)),
-        advance_setup: Some(advance_setup),
-        setup: if advance_setup {
-            SetupChoices {
-                language: Some(
-                    overrides
-                        .setup
-                        .language
-                        .unwrap_or_else(|| setup.region.language.clone()),
-                ),
-                locale: Some(
-                    overrides
-                        .setup
-                        .locale
-                        .unwrap_or_else(|| setup.region.locale.clone()),
-                ),
-                enroll: Some(overrides.setup.enroll.unwrap_or(setup.enroll)),
-            }
-        } else {
-            SetupChoices::default()
-        },
-    }
+    submit(client, &restore_plan.request(args.latest), &args.follow)
 }
 
 /// What a restore will erase and install, and what follows.
-pub fn plan(state: &State, plan: &RestorePlan, options: &RestoreOptions, latest: bool) -> String {
+pub fn plan(state: &State, plan: &RestorePlan, latest: bool) -> String {
+    let options = &plan.options;
     let mut text = String::new();
     text.push_str("Restore will erase:\n");
     let mut alternatives = Vec::new();
@@ -135,8 +86,8 @@ pub fn plan(state: &State, plan: &RestorePlan, options: &RestoreOptions, latest:
                 .clone()
                 .or_else(|| row.and_then(|row| row.device.clone()))
                 .unwrap_or_else(|| "Unknown device".into());
-            if let Some(offer) = device.offer.as_ref().filter(|offer| offer.newer && !latest)
-                && let Some(release) = &offer.latest
+            if !latest
+                && let Some((_, release)) = device.offer.as_ref().and_then(Offer::alternatives)
             {
                 alternatives.push(format!(
                     "{} {} ({})",
@@ -231,12 +182,13 @@ fn image(offer: Option<&Offer>, latest: bool) -> String {
     }
 }
 
-fn prepare(selection: Selection, operation: Operation) -> Result<Reply> {
+fn prepare(selection: Selection, operation: Operation, options: RestoreOptions) -> Result<Reply> {
     let mut client = Client::connect(&iasis::home::Home::locate()?)?;
     let waiting = progress::waiting("Preparing devices");
     let mut reply = client.ask(&Request::Plan {
         hubs: vec![selection],
         operation,
+        options,
     })?;
     while let Reply::Preparing(message) = reply {
         if waiting.is_hidden() && !message.is_empty() {
@@ -263,7 +215,8 @@ pub fn revive(client: &mut Client, args: cli::Revive) -> Result<bool> {
         output::warning(&format!("{}: host power limit reached", hub.title));
     }
     let selection = target::selection(hub, &args.act.ports)?;
-    let Reply::Prepared(hubs) = prepare(selection, Operation::Revive)? else {
+    let Reply::Prepared(hubs) = prepare(selection, Operation::Revive, RestoreOptions::default())?
+    else {
         bail!("The agent returned no devices to revive");
     };
     let request = Request::Revive {
@@ -565,28 +518,5 @@ mod tests {
         );
         state.hubs[0].ports[0].ecid = Some("000000000000002a".into());
         assert_eq!(result(&state).unwrap(), None);
-    }
-
-    #[test]
-    fn every_setting_is_resolved_and_setup_only_when_it_is_advanced() {
-        let settings = RestoreSettings::default();
-        let options = resolve(
-            &settings,
-            RestoreOptions {
-                advance_setup: Some(true),
-                setup: SetupChoices {
-                    language: Some("fr-CA".into()),
-                    ..SetupChoices::default()
-                },
-                ..RestoreOptions::default()
-            },
-        );
-        assert_eq!(options.shutdown_macs, Some(false));
-        assert_eq!(options.setup.language.as_deref(), Some("fr-CA"));
-        assert_eq!(options.setup.locale.as_deref(), Some("en_US"));
-        assert_eq!(options.setup.enroll, Some(false));
-        let options = resolve(&settings, RestoreOptions::default());
-        assert_eq!(options.advance_setup, Some(false));
-        assert!(options.setup.is_empty());
     }
 }

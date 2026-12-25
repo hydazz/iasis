@@ -1236,6 +1236,7 @@
   "jobs": [
     {
       "id": 1,
+      "can_cancel": false,
       "kind": "restore",
       "hub": "80000000A515000F",
       "port": 2,
@@ -1295,6 +1296,7 @@
     },
     {
       "id": 2,
+      "can_cancel": false,
       "kind": "advance_setup",
       "hub": "80000000A515000F",
       "port": 3,
@@ -1338,6 +1340,7 @@
     },
     {
       "id": 3,
+      "can_cancel": false,
       "kind": "restore",
       "hub": "80000000A515000F",
       "port": 1,
@@ -1396,6 +1399,7 @@
     },
     {
       "id": 4,
+      "can_cancel": false,
       "kind": "revive",
       "hub": "80000000A515000F",
       "port": 2,
@@ -1425,6 +1429,7 @@
     },
     {
       "id": 5,
+      "can_cancel": false,
       "kind": "restore",
       "hub": "80000000A515000F",
       "port": 4,
@@ -1457,6 +1462,7 @@
     },
     {
       "id": 6,
+      "can_cancel": false,
       "kind": "restore",
       "hub": "80000000A515000F",
       "port": 1,
@@ -1510,6 +1516,7 @@
     },
     {
       "id": 7,
+      "can_cancel": false,
       "kind": "advance_setup",
       "hub": "80000000A515000F",
       "port": 2,
@@ -1555,6 +1562,7 @@
     },
     {
       "id": 8,
+      "can_cancel": false,
       "kind": "restore",
       "hub": "80000000A515000F",
       "port": 3,
@@ -1614,6 +1622,7 @@
     },
     {
       "id": 9,
+      "can_cancel": false,
       "kind": "advance_setup",
       "hub": "80000000A515000F",
       "port": 4,
@@ -1653,6 +1662,7 @@
     },
     {
       "id": 10,
+      "can_cancel": false,
       "kind": "revive",
       "hub": "80000000A515000F",
       "port": 5,
@@ -1682,6 +1692,7 @@
     },
     {
       "id": 11,
+      "can_cancel": false,
       "kind": "restore",
       "hub": "80000000A515000F",
       "port": 2,

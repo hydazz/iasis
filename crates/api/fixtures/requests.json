@@ -33,7 +33,16 @@
         "ecid": "00100000a5150007"
       }
     ],
-    "latest": true
+    "latest": true,
+    "options": {
+      "shutdown_macs": false,
+      "advance_setup": true,
+      "setup": {
+        "language": "en-AU",
+        "locale": "en_AU",
+        "enroll": true
+      }
+    }
   },
   {
     "op": "revive",
@@ -240,5 +249,9 @@
   },
   {
     "op": "report"
+  },
+  {
+    "op": "cancel_job",
+    "id": 7
   }
 ]

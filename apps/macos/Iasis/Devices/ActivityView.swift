@@ -37,7 +37,11 @@ struct ActivityView: View {
                 .width(min: 221, ideal: 245)
             }
             .contextMenu(forSelectionType: UInt64.self) { ids in
-                if let serial = jobs.first(where: { ids.contains($0.id) })?.serial {
+                let job = jobs.first { ids.contains($0.id) }
+                if let job, job.canCancel {
+                    Button("Cancel Job") { model.perform([.cancelJob(id: job.id)]) }
+                }
+                if let serial = job?.serial {
                     Button("Copy Serial Number") {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(serial, forType: .string)
@@ -50,7 +54,7 @@ struct ActivityView: View {
             }
             .overlay {
                 if state == nil {
-                    ContentUnavailableView("Agent Unavailable", systemImage: "bolt.slash", description: Text(model.connectionProblem ?? "Connecting to the Iasis agent…"))
+                    AgentUnavailable(model: model)
                 } else if state?.jobs.isEmpty == true {
                     ContentUnavailableView("No Recent Activity", systemImage: "clock")
                 } else if jobs.isEmpty {
@@ -88,7 +92,7 @@ struct ActivityView: View {
             VStack(spacing: 0) {
                 if let selected {
                     let hub = state?.hubs.first { $0.serial == selected.hub }
-                    JobInspector(job: selected, hub: hub?.title ?? selected.hub)
+                    JobInspector(job: selected, hub: hub?.title ?? selected.hub, model: model)
                         .id(selected.id)
                 } else {
                     Text("No Selection")
@@ -132,6 +136,7 @@ private struct JobOperations: View {
 private struct JobInspector: View {
     let job: AgentState.RecordedJob
     let hub: String
+    let model: AgentModel
     private let durationFormat = Duration.UnitsFormatStyle(allowedUnits: [.hours, .minutes, .seconds], width: .abbreviated)
 
     var body: some View {
@@ -139,6 +144,9 @@ private struct JobInspector: View {
             Section {
                 LabeledContent("Hub", value: hub)
                 LabeledContent("Port", value: String(job.port))
+                if job.canCancel {
+                    Button("Cancel Job") { model.perform([.cancelJob(id: job.id)]) }
+                }
             }
             Section {
                 LabeledContent("Started", value: job.startedAt.formatted(date: .numeric, time: .standard))

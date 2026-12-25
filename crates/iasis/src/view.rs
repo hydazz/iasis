@@ -489,9 +489,18 @@ pub(crate) fn job_kind(run: &OperationRun) -> JobKind {
     run.steps[0].kind.operation()
 }
 
+// An incomplete erase or installation takes precedence over subsequent setup.
+fn primary(operations: &[api::OperationSummary]) -> usize {
+    operations
+        .iter()
+        .position(|op| op.state != api::OperationState::Complete)
+        .unwrap_or(0)
+}
+
 pub(crate) fn operations(
     run: &OperationRun,
     waiting_for_image: bool,
+    unsaved: bool,
 ) -> Vec<api::OperationSummary> {
     let mut operations = run.operations();
     if waiting_for_image
@@ -501,17 +510,21 @@ pub(crate) fn operations(
     {
         operation.status = "Waiting for image".into();
     }
+    if unsaved {
+        let index = primary(&operations);
+        if let Some(operation) = operations.get_mut(index) {
+            operation.status.push_str(" (result not saved)");
+        }
+    }
     operations
 }
 
-pub(crate) fn describe_run(row: &mut PortView, run: &OperationRun) {
-    row.operations = operations(run, row.awaiting.is_some());
+pub(crate) fn describe_run(row: &mut PortView, run: &OperationRun, unsaved: bool) {
+    row.operations = operations(run, row.awaiting.is_some(), unsaved);
     if run.finished() {
-        // An incomplete erase or installation takes precedence over subsequent setup.
         let kind = row
             .operations
-            .iter()
-            .find(|op| op.state != api::OperationState::Complete)
+            .get(primary(&row.operations))
             .map_or_else(|| job_kind(run), |op| op.kind);
         row.status = api::PortStatus::Finished { kind };
     } else {
@@ -1202,7 +1215,8 @@ pub(crate) mod tests {
                 step(StepKind::SetRegion, StepState::Failed),
             ],
         };
-        describe_run(&mut row, &run);
+        describe_run(&mut row, &run, true);
+        assert!(row.operation().unwrap().status.contains("result not saved"));
         let port = &status.ports[0];
         let quiet = context(IDENTIFYING_MS);
         assert_eq!(
@@ -1212,7 +1226,7 @@ pub(crate) mod tests {
             }
         );
         run.steps[1].state = StepState::OnDevice;
-        describe_run(&mut row, &run);
+        describe_run(&mut row, &run, false);
         assert_eq!(row.operations[0].state, api::OperationState::Complete);
         assert_eq!(row.operations[1].state, api::OperationState::Intervention);
         assert!(matches!(
@@ -1223,14 +1237,14 @@ pub(crate) mod tests {
         ));
         run.steps[0].erase = Some(api::EraseVerdict::Unconfirmed);
         run.steps[1].state = StepState::Complete;
-        describe_run(&mut row, &run);
+        describe_run(&mut row, &run, false);
         assert_eq!(
             row.operation().unwrap().state,
             api::OperationState::Unconfirmed
         );
         assert_eq!(row.operation().unwrap().kind, JobKind::Restore);
         run.steps[1].state = StepState::Active;
-        describe_run(&mut row, &run);
+        describe_run(&mut row, &run, false);
         assert_eq!(
             super::status(&row, port, &quiet),
             S::Working {

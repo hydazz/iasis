@@ -464,6 +464,7 @@ impl PortRow {
 pub struct HubHeader {
     pub widget: gtk::Box,
     pub install: gtk::Button,
+    notice: gtk::Label,
     pub details: gtk::Button,
     pool: gtk::Box,
     reserved: gtk::Label,
@@ -552,16 +553,31 @@ impl HubHeader {
         let reserved = gtk::Label::new(None);
         pool.append(&reserved);
         header.append(&pool);
+        let widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        widget.append(&header);
+        let notice = gtk::Label::builder()
+            .label(crate::hub::UPDATE_NOTICE)
+            .xalign(0.0)
+            .wrap(true)
+            .margin_start(12)
+            .margin_end(12)
+            .margin_bottom(4)
+            .css_classes(["caption"])
+            .build();
+        widget.append(&notice);
         Self {
-            widget: header,
+            widget,
             install,
+            notice,
             details,
             pool,
             reserved,
         }
     }
 
-    pub fn update(&self, hub: &HubView) {
+    pub fn update(&self, hub: &HubView, updating: bool) {
+        self.install.set_visible(hub.update.is_some() && !updating);
+        self.notice.set_visible(hub.update.is_some() && !updating);
         self.pool.set_visible(hub.pool.is_some());
         let Some(pool) = hub.pool else { return };
         self.reserved.set_label(&format!(

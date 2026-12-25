@@ -1176,6 +1176,60 @@ printf '%s\n' '{FINISHED}'
     }
 
     #[test]
+    fn a_stalled_worker_leaves_its_erase_evidence_in_the_job_before_exit() {
+        use crate::job::Run;
+        use iasis_api::{StepState, Target};
+        use iasis_protocol::Port;
+
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("1.json");
+        let target = Target {
+            port: Port::ALL[0],
+            generation: 1,
+            ecid: Some(1),
+        };
+        let run = Run::restore(1, target, Operation::Restore, None, Default::default());
+        run.assign(1, path.clone(), Arc::default()).unwrap();
+        run.start();
+
+        let timing = mac(Operation::Restore);
+        let worker = Worker::reserve(1, timing.clone(), &Active::default()).unwrap();
+        worker.status.lock().unwrap().state = RestoreState::Running;
+        let estimate = Estimate::new(timing, worker.active.clone());
+        let changes = Watch::default();
+        thread::scope(|scope| {
+            let (input, mut output) = std::io::pipe().unwrap();
+            scope.spawn(|| follow_records(input, &worker, &changes, &Mutex::new(None), estimate));
+            let mut seen = changes.count();
+            for verdict in [
+                EraseVerdict::Confirmed {
+                    evidence: "result=0".into(),
+                },
+                EraseVerdict::Failed {
+                    evidence: "result=-1".into(),
+                },
+            ] {
+                let record = Record::Obliteration(verdict.clone());
+                writeln!(output, "{}", serde_json::to_string(&record).unwrap()).unwrap();
+                let deadline = std::time::Instant::now() + Duration::from_secs(5);
+                let next = changes.wait(seen, Some(deadline));
+                assert_ne!(next, seen);
+                seen = next;
+                run.observe_worker(&worker.status());
+                let saved = Run::reopen(1, &path, Arc::default()).unwrap();
+                assert!(!saved.snapshot().installed());
+                assert_eq!(saved.snapshot().steps[0].erase.as_ref(), Some(&verdict));
+            }
+            // No terminal record. The pipe stays open through recovery.
+            let recovered = Run::reopen(1, &path, Arc::default()).unwrap();
+            recovered.interrupt();
+            let step = &recovered.snapshot().steps[0];
+            assert_eq!(step.state, StepState::Unconfirmed);
+            assert!(matches!(step.erase, Some(EraseVerdict::Failed { .. })));
+        });
+    }
+
+    #[test]
     fn a_device_milestone_updates_the_forecast_without_completing_the_installation() {
         let timing = mac(Operation::Restore);
         let worker = Worker::reserve(1, timing.clone(), &Active::default()).unwrap();

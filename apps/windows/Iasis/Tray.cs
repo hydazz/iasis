@@ -88,6 +88,10 @@ internal sealed class Tray : IDisposable
                     IsEnabled = !updating.Contains(serial),
                     Command = new Command(() => model.UpdateFirmware(serial)),
                 });
+                if (!updating.Contains(serial))
+                {
+                    menu.Items.Add(Disabled(HubDetails.UpdateWarning));
+                }
             }
             else if (devices.Count == 0)
             {

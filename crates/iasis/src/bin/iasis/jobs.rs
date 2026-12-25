@@ -48,6 +48,11 @@ pub fn run(client: &mut Client, command: Option<JobsCommand>, list: cli::View) -
                 )?;
             }
         }
+        JobsCommand::Cancel { id } => {
+            client.request(&Request::CancelJob { id })?;
+            println!("Cancelled job {id} before installation. The device may be in recovery.");
+            Ok(true)
+        }
         JobsCommand::Show { ids, json } => {
             let ids = unique(&ids.ids)?;
             let state = client.state()?;
@@ -259,6 +264,9 @@ pub fn detail(state: &State, job: &JobRecord, screen: &Screen) -> String {
     let title = format!("Job {}", job.id);
     let mut details = Details::default();
     details.add_some("Device", job.device.clone());
+    if job.can_cancel {
+        details.add("Cancel", format!("iasis jobs cancel {}", job.id));
+    }
     for op in &job.operations {
         details.add(words::job_kind(op.kind), op.status.clone());
     }

@@ -27,6 +27,7 @@ public sealed class AgentState
 public sealed class JobRecord
 {
     public ulong Id { get; set; }
+    public bool CanCancel { get; set; }
     public JobKind Kind { get; set; }
     public string Hub { get; set; } = "";
     public int Port { get; set; }
@@ -327,16 +328,18 @@ public sealed record SetupOptions(string Language, string Locale, bool Enroll);
 
 public sealed record Submission(Dictionary<string, ulong> Jobs, Dictionary<string, string> Skipped);
 
-public sealed record RestorePlan(List<Planned> Devices);
+public sealed record RestoreOptions(bool? ShutdownMacs = null, bool? AdvanceSetup = null, SetupChange? Setup = null);
+
+public sealed record RestorePlan(List<Planned> Devices, RestoreOptions Options, SoftwareChoice? Software = null);
+
+public sealed record SoftwareChoice(string Message, string Local, string Latest);
 
 /// Device is the model's catalog name, absent when the catalog doesn't list the model.
 public sealed record Planned(string Ecid, string Hub, int Port, string? Device = null, Offer? Offer = null);
 
-/// Newer means preferring the latest release downloads it rather than using the held image.
-public sealed record Offer(Release? Latest = null, Release? Held = null, string? Problem = null, bool Newer = false)
+public sealed record Offer(Release? Latest = null, Release? Held = null, string? Problem = null)
 {
-    /// The held image unless the operator prefers the latest release and it's newer.
-    public Release? Chosen(bool latest) => Held is not null && !(latest && Newer) ? Held : Latest;
+    public Release? Chosen(bool latest) => latest ? Latest ?? Held : Held ?? Latest;
 }
 
 public sealed record Release(string Os, string Version, string Build, long Bytes, string? Image = null);
@@ -521,6 +524,7 @@ public sealed class UtcTimestamp : JsonConverter<DateTimeOffset>
 [JsonDerivedType(typeof(PlanRequest), "plan")]
 [JsonDerivedType(typeof(RestoreRequest), "restore")]
 [JsonDerivedType(typeof(ReviveRequest), "revive")]
+[JsonDerivedType(typeof(CancelJobRequest), "cancel_job")]
 [JsonDerivedType(typeof(DfuRequest), "dfu")]
 [JsonDerivedType(typeof(RebootRequest), "reboot")]
 [JsonDerivedType(typeof(AdvanceSetupRequest), "advance_setup")]
@@ -555,15 +559,17 @@ public sealed record StateRequest : Request;
 public sealed record WatchRequest : Request;
 
 /// Identify the selected devices for restore confirmation. This may enter DFU or recovery.
-public sealed record PlanRequest(List<Selection> Hubs, Operation Operation) : Request;
+public sealed record PlanRequest(List<Selection> Hubs, Operation Operation, RestoreOptions? Options = null) : Request;
 
 /// Confirm erasure before sending this request. Latest applies only to devices without a build.
-public sealed record RestoreRequest(List<Confirmed> Devices, bool Latest) : Request;
+public sealed record RestoreRequest(List<Confirmed> Devices, bool Latest, RestoreOptions Options) : Request;
 
 /// Build is the release selected from the device's offer, if known.
 public sealed record Confirmed(string Ecid, string? Build = null);
 
 public sealed record ReviveRequest(List<Selection> Hubs, bool Latest) : Request;
+
+public sealed record CancelJobRequest(ulong Id) : Request;
 
 public sealed record DfuRequest(List<Selection> Hubs) : Request;
 

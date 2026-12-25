@@ -2,7 +2,7 @@
 //! status.
 
 use chrono::DateTime;
-use iasis_api::{Reply, RestoreOptions, State};
+use iasis_api::{Reply, State};
 
 use crate::{actions, jobs, output::Screen, status};
 
@@ -62,9 +62,8 @@ fn the_erase_confirmation_names_each_device_and_the_build_it_installs() {
             _ => None,
         })
         .unwrap();
-    let options = actions::resolve(&state.restore_settings, RestoreOptions::default());
-    let stored = actions::plan(&state, &plan, &options, false);
-    let latest = actions::plan(&state, &plan, &options, true);
+    let stored = actions::plan(&state, &plan, false);
+    let latest = actions::plan(&state, &plan, true);
     for device in &plan.devices {
         let ecid = iasis::text::words::ecid(&device.ecid);
         assert!(stored.contains(&ecid) && latest.contains(&ecid));

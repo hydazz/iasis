@@ -3,11 +3,11 @@
 
 use chrono::{DateTime, TimeDelta, Utc};
 use iasis_api::{
-    Confirmed, DeviceKind, DeviceMode, EraseVerdict, HubView, Image, JobKind, JobRecord,
-    OperationState, OperationStep, OperationSummary, Planned, Port, PortPower, PortStatus,
-    PortView, PowerAgreement, PowerPolicy, Prerequisite, Progress, Request, RestoreOptions,
-    Selection, SetupAction, SetupChoices, SharingPort, Shortage, State, StepKind, StepState,
-    SupplyProfile, Target, UsbIdentity, UsbLink,
+    DeviceKind, DeviceMode, EraseVerdict, HubView, Image, JobKind, JobRecord, OperationState,
+    OperationStep, OperationSummary, Planned, Port, PortPower, PortStatus, PortView,
+    PowerAgreement, PowerPolicy, Prerequisite, Progress, Request, Selection, SetupAction,
+    SetupChoices, SharingPort, Shortage, State, StepKind, StepState, SupplyProfile,
+    Target, UsbIdentity, UsbLink,
 };
 
 use crate::locales;
@@ -330,6 +330,7 @@ pub fn hub_devices(state: &State) -> Vec<HubDevices> {
         .collect()
 }
 
+#[cfg(test)]
 pub fn devices(state: &State) -> Vec<Device> {
     hub_devices(state)
         .into_iter()
@@ -487,72 +488,23 @@ pub fn hub_message(hub: &HubView) -> Option<&str> {
         }))
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Choice {
-    pub title: &'static str,
-    pub latest: bool,
+pub struct RestoreConfirmation<'a> {
+    pub planned: &'a [Planned],
 }
 
-pub struct RestoreConfirmation {
-    pub planned: Vec<Planned>,
-}
-
-impl RestoreConfirmation {
+impl RestoreConfirmation<'_> {
     pub const MESSAGE: &str = "This erases all data and can't be undone.";
-
-    /// Pin each known build so a catalog refresh cannot change the selection.
-    pub fn request(&self, latest: bool) -> Request {
-        Request::Restore {
-            devices: self
-                .planned
-                .iter()
-                .map(|planned| Confirmed {
-                    ecid: planned.ecid.clone(),
-                    build: planned
-                        .offer
-                        .as_ref()
-                        .and_then(|offer| offer.chosen(latest))
-                        .map(|release| release.build.clone()),
-                })
-                .collect(),
-            latest,
-            options: RestoreOptions::default(),
-        }
-    }
 
     /// Names the model only when one device is planned.
     pub fn title(&self) -> String {
-        let subject = match self.planned.as_slice() {
+        let subject = match self.planned {
             [one] => one.device.as_deref().map_or_else(
                 || "this device".into(),
                 |name| format!("“{}”", short_name(name)),
             ),
             planned => format!("{} devices", planned.len()),
         };
-        format!("Restore {subject} to factory settings?")
-    }
-
-    pub fn choices(&self) -> Vec<Choice> {
-        if !self
-            .planned
-            .iter()
-            .any(|planned| planned.offer.as_ref().is_some_and(|offer| offer.newer))
-        {
-            return vec![Choice {
-                title: "Restore",
-                latest: false,
-            }];
-        }
-        vec![
-            Choice {
-                title: "Restore with Latest Signed Releases",
-                latest: true,
-            },
-            Choice {
-                title: "Prefer Local Images and Restore",
-                latest: false,
-            },
-        ]
+        format!("Restore {subject}\nto factory settings?")
     }
 }
 
@@ -915,7 +867,6 @@ mod tests {
 
     use super::*;
     use crate::fixtures;
-    use iasis_api::{Offer, Release};
 
     fn actions(devices: &[Device]) -> DeviceActions {
         DeviceActions::new(devices)
@@ -1140,88 +1091,6 @@ mod tests {
         assert_eq!(ready.restore, ready.revive);
         state.hubs[1].session = None;
         assert!(actions(&on(&state, &[2, 4])).restore.is_none());
-    }
-
-    #[test]
-    fn a_restore_offers_the_latest_release_only_when_it_is_newer_than_the_held_one() {
-        let release = |version: &str, build: &str| Release {
-            image: None,
-            os: "macOS".into(),
-            version: version.into(),
-            build: build.into(),
-            bytes: 25_600_000_000,
-        };
-        let (newest, older) = (release("27.2.1", "26B131"), release("26.6", "25G80"));
-        let offer = |held: &Release| Offer {
-            latest: Some(newest.clone()),
-            held: Some(held.clone()),
-            problem: None,
-            newer: *held != newest,
-        };
-        let planned = |number: u8, ecid: &str, offer: Offer| Planned {
-            ecid: ecid.into(),
-            hub: "A0000000A5150010".into(),
-            port: port(number),
-            device: None,
-            offer: Some(offer),
-        };
-        let mut plan = vec![
-            planned(2, "00100000a5150007", offer(&newest)),
-            planned(
-                4,
-                "00020000a5150009",
-                Offer {
-                    latest: Some(newest.clone()),
-                    ..Offer::default()
-                },
-            ),
-        ];
-        let confirm = |planned: &[Planned]| RestoreConfirmation {
-            planned: planned.to_vec(),
-        };
-        let latest_flags = |planned: &[Planned]| -> Vec<bool> {
-            confirm(planned)
-                .choices()
-                .iter()
-                .map(|choice| choice.latest)
-                .collect()
-        };
-        assert_eq!(latest_flags(&plan), [false]);
-
-        plan[0].offer = Some(offer(&older));
-        assert_eq!(latest_flags(&plan), [true, false]);
-        let builds = |latest| -> Vec<Option<String>> {
-            let Request::Restore { devices, .. } = confirm(&plan).request(latest) else {
-                panic!("expected a restore");
-            };
-            devices.into_iter().map(|device| device.build).collect()
-        };
-        let build = |build: &str| Some(build.to_owned());
-        assert_eq!(builds(true), [build("26B131"), build("26B131")]);
-        assert_eq!(builds(false), [build("25G80"), build("26B131")]);
-        plan[0].offer = Some(Offer {
-            problem: Some("no route".into()),
-            ..Offer::default()
-        });
-        assert_eq!(latest_flags(&plan), [false]);
-
-        assert_eq!(
-            confirm(&plan).request(true),
-            Request::Restore {
-                devices: vec![
-                    Confirmed {
-                        ecid: "00100000a5150007".into(),
-                        build: None,
-                    },
-                    Confirmed {
-                        ecid: "00020000a5150009".into(),
-                        build: Some("26B131".into()),
-                    },
-                ],
-                latest: true,
-                options: RestoreOptions::default(),
-            }
-        );
     }
 
     #[test]

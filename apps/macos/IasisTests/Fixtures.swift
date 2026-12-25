@@ -11,8 +11,8 @@ nonisolated enum Fixtures {
     {"number":5,"connected_devices":[],"power_cycle":false,"power_policy":{"mode":"automatic"},"switchable":true,"generation":5,"enabled":true,"occupied":true,"status":{"state":"fault"},"light":{"hue":"red","pulse":false,"dim":false},"usb":null,"link":null,"debug_usb":false,"power":null,"reserved_mw":0,"fault":"Protection tripped","dfu":false,"reboot":false,"advance_setup":null,"restore":false,"job":null,"operations":[]}]}],
     "updating_hubs":[],
     "jobs":[
-    {"id":1,"kind":"restore","hub":"A0000000A5150010","port":4,"started_at":"2027-01-15T05:14:20Z","finished_at":"2027-01-15T05:39:20Z","operations":[{"kind":"restore","state":"complete","status":"Complete"}],"run":{"ecid":"00020000a5150009","steps":[{"kind":"restore","state":"complete","system":{"os":"macOS","version":"27.2.1","build":"26B131"},"progress":{"name":"Complete","percent":100}}]}},
-    {"id":2,"kind":"restore","hub":"A0000000A5150010","port":3,"device":"iPad","started_at":"2027-01-15T05:40:00Z","operations":[{"kind":"restore","state":"running","status":"43%"}],"run":{"ecid":null,"steps":[{"kind":"restore","state":"active","system":{"os":"iPadOS","version":"27.2.1","build":"24B156"},"progress":{"name":"Sending filesystem","percent":43}},{"kind":"set_region","state":"pending","language":{"language":"en-AU","locale":"en_AU"}},{"kind":"activate","state":"pending"},{"kind":"request_enrollment","state":"pending"}]}}],
+    {"id":1,"can_cancel":false,"kind":"restore","hub":"A0000000A5150010","port":4,"started_at":"2027-01-15T05:14:20Z","finished_at":"2027-01-15T05:39:20Z","operations":[{"kind":"restore","state":"complete","status":"Complete"}],"run":{"ecid":"00020000a5150009","steps":[{"kind":"restore","state":"complete","system":{"os":"macOS","version":"27.2.1","build":"26B131"},"progress":{"name":"Complete","percent":100}}]}},
+    {"id":2,"can_cancel":false,"kind":"restore","hub":"A0000000A5150010","port":3,"device":"iPad","started_at":"2027-01-15T05:40:00Z","operations":[{"kind":"restore","state":"running","status":"43%"}],"run":{"ecid":null,"steps":[{"kind":"restore","state":"active","system":{"os":"iPadOS","version":"27.2.1","build":"24B156"},"progress":{"name":"Sending filesystem","percent":43}},{"kind":"set_region","state":"pending","language":{"language":"en-AU","locale":"en_AU"}},{"kind":"activate","state":"pending"},{"kind":"request_enrollment","state":"pending"}]}}],
     "images":{"images":[
     {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","os":"macOS","version":"27.2.1","build":"26B131","bytes":25595954706,"models":[{"identifier":"MacBookAir10,1","name":"MacBook Air (M1, Late 2020)","ambiguous":false,"kind":"macbook"},{"identifier":"Macmini9,1","name":"Mac mini (M1, Late 2020)","ambiguous":false,"kind":"mac_mini"}],"ready":true,"error":null,"path":"/Users/Shared/Iasis/images/UniversalMac_27.2.1_26B131_Restore.ipsw","in_use":false},
     {"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","os":"iPadOS","version":"27.2.1","build":"24B156","bytes":10941876409,"models":[],"ready":false,"error":null,"path":null,"in_use":false}],
@@ -125,7 +125,7 @@ actor FakeAgent: AgentService {
                 target.ecid.map { AgentState.Planned(hub: hub.hub, port: target.port, ecid: $0) }
             }
         }
-        return .plan(AgentState.RestorePlan(devices: devices))
+        return .plan(AgentState.RestorePlan(devices: devices, options: .init(advanceSetup: false)))
     }
 
     func importImage(_: URL, progress _: @escaping @Sendable (Int64) -> Void) async throws {}

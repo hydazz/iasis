@@ -468,9 +468,10 @@ impl Window {
                         }
                     });
                     let (owner, serial) = (self.owner.clone(), group.hub.serial.clone());
+                    let parent = self.window.downgrade();
                     view.details.connect_clicked(move |_| {
-                        if let Some(app) = owner.upgrade() {
-                            app.open_hub_details(&serial);
+                        if let (Some(app), Some(parent)) = (owner.upgrade(), parent.upgrade()) {
+                            app.open_hub_details(&parent, &serial);
                         }
                     });
                     Header {
@@ -486,9 +487,7 @@ impl Window {
         for (header, group) in self.headers.borrow().iter().zip(groups) {
             header
                 .view
-                .install
-                .set_visible(group.hub.update.is_some() && !updating.contains(&group.hub.serial));
-            header.view.update(&group.hub);
+                .update(&group.hub, updating.contains(&group.hub.serial));
         }
         let devices: Vec<Device> = groups
             .iter()
@@ -644,8 +643,8 @@ impl Window {
         let Some(app) = self.app() else { return };
         let actions = self.actions();
         let request = match name {
-            "restore" => return app.begin(Operation::Restore, actions.restore, false),
-            "revive" => return app.begin(Operation::Revive, actions.revive, false),
+            "restore" => return app.begin(&self.window, Operation::Restore, actions.restore),
+            "revive" => return app.begin(&self.window, Operation::Revive, actions.revive),
             "dfu" => actions.dfu,
             "restart" => actions.restart,
             "power-cycle" => actions.power_cycle,
@@ -663,14 +662,14 @@ impl Window {
             }
             "edit-label" => {
                 return if let [device] = self.selected().as_slice() {
-                    app.edit_label(device);
+                    app.edit_label(&self.window, device);
                 };
             }
             "show-job" => return app.show_activity(actions.job),
             _ => None,
         };
         if let Some(request) = request {
-            app.perform(request);
+            app.perform_in(&self.window, request);
         }
     }
 

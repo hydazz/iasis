@@ -299,9 +299,9 @@ impl PortSlot {
             .run
             .as_ref()
             .and_then(|run| Some((run.id(), run.visible(row, held)?)));
-        if let Some((id, run)) = shown {
+        if let Some((id, record)) = shown {
             row.job = id;
-            crate::view::describe_run(row, &run);
+            crate::view::describe_run(row, &record.run, record.unsaved());
         } else {
             row.job = None;
             row.operations.clear();
@@ -678,7 +678,7 @@ impl Job {
             port: self.port,
             ecid: self.ecid.context("The device has no ECID")?,
         };
-        let image = self.obtain(&model, &tracker)?;
+        let image = self.run.clone().acquire(|| self.obtain(&model, &tracker))?;
         let worker = self.launch(&tracker, &image, Purpose::Install)?;
         Ok((worker, tracker, image))
     }
@@ -695,6 +695,7 @@ impl Job {
             .context("The device did not report its chip and board")?;
         let mut absent = None;
         let image = store.obtain(chip, board, &self.ask.release.clone(), |image, fetch| {
+            self.run.check_acquisition()?;
             let here = if let Some(link) = self.hub.link()
                 && let Some((status, mut snapshot)) = link.sample()
             {
@@ -752,14 +753,16 @@ impl Job {
             image.build_version,
             model.identifier().unwrap_or("unknown")
         );
-        self.run.image(
-            SystemVersion {
-                os: os.into(),
-                version: image.product_version.clone(),
-                build: image.build_version.clone(),
-            },
-            setup,
-        );
+        self.run
+            .image(
+                SystemVersion {
+                    os: os.into(),
+                    version: image.product_version.clone(),
+                    build: image.build_version.clone(),
+                },
+                setup,
+            )
+            .context("Couldn't save the device and build before installation")?;
         Ok(TargetImage {
             ipsw: image,
             after: after(self.ask.operation, self.ask.after.shutdown_macs, os),
@@ -773,6 +776,7 @@ impl Job {
         image: &TargetImage,
         purpose: Purpose,
     ) -> Result<Worker> {
+        image.ipsw.check_unchanged()?;
         let seen = enter(
             &self.host,
             &self.hub,
@@ -780,7 +784,7 @@ impl Job {
             self.generation,
             Some(tracker.ecid),
             purpose,
-            || Ok(()),
+            || image.ipsw.check_metadata(),
         )?;
         self.generation = seen.generation;
         // A Mac can still be running the iBoot that lost a command reply.
@@ -851,23 +855,7 @@ impl Job {
                 retry_failed(&mut failure.message, &job.message);
                 return failure;
             }
-            // Save live evidence before the worker exits. Only the final attempt
-            // can report that no checkpoint arrived.
-            if !job.state.is_terminal()
-                && let Some(erase) = &job.erase
-                && !matches!(erase, EraseVerdict::Unconfirmed)
-            {
-                self.run.erase(erase);
-            }
-            if job.pid.is_some()
-                && !matches!(
-                    job.state,
-                    RestoreState::Starting | RestoreState::RestoreReported
-                )
-            {
-                self.run
-                    .progress(&job.progress, job.estimated_completion_at);
-            }
+            self.run.observe_worker(&job);
             let link = self.hub.link();
             let sample = link.as_ref().and_then(|link| link.sample());
             let observed = sample

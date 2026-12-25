@@ -137,7 +137,7 @@ public class DeviceTests
     }
 
     [Fact]
-    public void ARestoreAsksWhichImageOnlyWhenTheStoreHasAnOlderOne()
+    public void RestorePinsKnownBuildsAndKeepsUnresolvedDevices()
     {
         const string hub = "A0000000A5150010";
         static Release Release(string version, string build) => new("macOS", version, build, 25_600_000_000);
@@ -148,19 +148,14 @@ public class DeviceTests
             new("00100000a5150007", hub, 2, Offer: new Offer(newest, newest)),
             new("00020000a5150009", hub, 4, Offer: new Offer(newest)),
         ];
-        var confirmation = new RestoreConfirmation(planned);
-        Assert.Equal([false], confirmation.Choices.Select(choice => choice.Latest));
+        var confirmation = new RestoreConfirmation(new(planned, new()));
 
-        planned[0] = planned[0] with { Offer = new Offer(newest, older, Newer: true) };
-        confirmation = new RestoreConfirmation(planned);
-        Assert.Equal([true, false], confirmation.Choices.Select(choice => choice.Latest));
-        Assert.Equal(["25G80", "26B131"], confirmation.Devices(false).Select(device => device.Build));
-        Assert.Equal(["26B131", "26B131"], confirmation.Devices(true).Select(device => device.Build));
+        planned[0] = planned[0] with { Offer = new Offer(newest, older) };
+        Assert.Equal(["25G80", "26B131"], confirmation.Request(false).Devices.Select(device => device.Build));
+        Assert.Equal(["26B131", "26B131"], confirmation.Request(true).Devices.Select(device => device.Build));
 
         planned[0] = planned[0] with { Offer = new Offer(Problem: "no route") };
-        confirmation = new RestoreConfirmation(planned);
-        Assert.Equal([false], confirmation.Choices.Select(choice => choice.Latest));
-        Assert.Equal([new Confirmed("00100000a5150007"), new Confirmed("00020000a5150009", "26B131")], confirmation.Devices(false));
+        Assert.Equal([new Confirmed("00100000a5150007"), new Confirmed("00020000a5150009", "26B131")], confirmation.Request(false).Devices);
     }
 
     [Fact]

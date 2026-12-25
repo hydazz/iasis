@@ -9,8 +9,9 @@ nonisolated enum AgentRequest: Encodable, Equatable {
     case watch
     case plan(hubs: [RestoreSelection], operation: DeviceOperation)
     /// The caller must confirm the erase before sending this request.
-    case restore(devices: [ConfirmedDevice], latest: Bool)
+    case restore(devices: [ConfirmedDevice], latest: Bool, options: RestoreOptions)
     case revive(hubs: [RestoreSelection], latest: Bool)
+    case cancelJob(id: UInt64)
     case dfu(hubs: [RestoreSelection])
     case reboot(hubs: [RestoreSelection])
     case advanceSetup(hubs: [RestoreSelection])
@@ -55,8 +56,7 @@ nonisolated enum AgentRequest: Encodable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case op, operation, hub, hubs, devices, port, ports, policy, label, name, on, percent, bytes, model, build, enabled, image, latest, pkcs12, password, setup
-        case shutdownMacs = "shutdown_macs", advanceSetup = "advance_setup"
+        case op, operation, hub, hubs, devices, port, ports, policy, label, name, on, percent, bytes, model, build, enabled, image, latest, pkcs12, password, options, id
     }
 
     func line() throws -> Data {
@@ -76,14 +76,18 @@ nonisolated enum AgentRequest: Encodable, Equatable {
             try fields.encode(operation, forKey: .operation)
             try fields.encode("plan", forKey: .op)
             try fields.encode(hubs, forKey: .hubs)
-        case let .restore(devices, latest):
+        case let .restore(devices, latest, options):
             try fields.encode("restore", forKey: .op)
             try fields.encode(devices, forKey: .devices)
             try fields.encode(latest, forKey: .latest)
+            try fields.encode(options, forKey: .options)
         case let .revive(hubs, latest):
             try fields.encode("revive", forKey: .op)
             try fields.encode(hubs, forKey: .hubs)
             try fields.encode(latest, forKey: .latest)
+        case let .cancelJob(id):
+            try fields.encode("cancel_job", forKey: .op)
+            try fields.encode(id, forKey: .id)
         case let .dfu(hubs):
             try fields.encode("dfu", forKey: .op)
             try fields.encode(hubs, forKey: .hubs)
@@ -133,11 +137,7 @@ nonisolated enum AgentRequest: Encodable, Equatable {
             try fields.encode(enabled, forKey: .enabled)
         case let .restoreSettings(options):
             try fields.encode("restore_settings", forKey: .op)
-            try fields.encodeIfPresent(options.shutdownMacs, forKey: .shutdownMacs)
-            try fields.encodeIfPresent(options.advanceSetup, forKey: .advanceSetup)
-            if options.setup != RestoreOptions.Setup() {
-                try fields.encode(options.setup, forKey: .setup)
-            }
+            try options.encode(to: encoder)
         case .createSupervision:
             try fields.encode("create_supervision", forKey: .op)
         case .checkSupervisionAccess:
@@ -269,15 +269,26 @@ nonisolated struct RestoreTarget: Codable, Equatable {
 }
 
 /// Restore settings to change. Nil fields keep their current value.
-nonisolated struct RestoreOptions: Equatable {
+nonisolated struct RestoreOptions: Codable, Equatable {
     var shutdownMacs: Bool?
     var advanceSetup: Bool?
-    var setup = Setup()
+    var setup: Setup?
 
-    nonisolated struct Setup: Encodable, Equatable {
+    nonisolated struct Setup: Codable, Equatable {
         var language: String?
         var locale: String?
         var enroll: Bool?
+    }
+
+    private enum RequestKeys: String, CodingKey {
+        case shutdownMacs = "shutdown_macs", advanceSetup = "advance_setup", setup
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var fields = encoder.container(keyedBy: RequestKeys.self)
+        try fields.encodeIfPresent(shutdownMacs, forKey: .shutdownMacs)
+        try fields.encodeIfPresent(advanceSetup, forKey: .advanceSetup)
+        try fields.encodeIfPresent(setup, forKey: .setup)
     }
 }
 

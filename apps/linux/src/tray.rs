@@ -1,5 +1,4 @@
-//! The tray icon, where the desktop shows StatusNotifierItems: each hub's devices with their
-//! actions, the download under way, and the window, Preferences and Quit.
+//! The tray icon shows each hub's devices and the download under way.
 
 use std::collections::BTreeSet;
 
@@ -8,61 +7,20 @@ use iasis_api::{Overall, PortStatus, State};
 use ksni::{
     MenuItem, ToolTip,
     blocking::{Handle, TrayMethods},
-    menu::{StandardItem, SubMenu},
+    menu::StandardItem,
 };
 
-use crate::model::{self, Device, DeviceActions, DeviceId, Download, HubDevices, Mark};
+use crate::model::{self, Device, DeviceId, Download, HubDevices, Mark};
 use crate::row::{INFO_ICON, WARNING_ICON};
 
-/// A device as a menu showed it. An ECID survives a restart; until one is known, a command
-/// applies only to the attachment it was shown for.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Attachment {
-    pub id: DeviceId,
-    session: Option<u32>,
-    ecid: Option<String>,
-    generation: u32,
-}
-
-impl Attachment {
-    pub fn new(device: &Device) -> Self {
-        Self {
-            id: device.id(),
-            session: device.session,
-            ecid: device.port.ecid.clone(),
-            generation: device.port.generation,
-        }
-    }
-
-    /// Whether the live device is the one this menu showed.
-    pub fn holds(&self, device: &Device) -> bool {
-        device.id() == self.id
-            && device.appears_in_status_menu()
-            && device.session == self.session
-            && match &self.ecid {
-                Some(ecid) => device.port.ecid.as_ref() == Some(ecid),
-                None => device.port.generation == self.generation,
-            }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DeviceCommand {
-    Open,
-    Dfu,
-    Restart,
-    Revive,
-    Restore,
-    AdvanceSetup,
-}
-
-/// What a choice in the tray asks the app to do.
+/// ksni keeps menu IDs when a replacement has the same layout. Let the tray navigate
+/// to a port, and leave commands that affect hardware to its window.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     Open,
     Activity,
-    Device(Attachment, DeviceCommand),
-    UpdateFirmware(String),
+    OpenDevice(DeviceId),
+    HubDetails(String),
     Preferences,
     Quit,
 }
@@ -139,11 +97,6 @@ impl Tray {
     }
 
     fn device(&self, device: &Device) -> MenuItem<Self> {
-        let actions = DeviceActions::new(std::slice::from_ref(device));
-        let attachment = Attachment::new(device);
-        let command = |command: DeviceCommand, available: bool| {
-            available.then(|| Command::Device(attachment.clone(), command))
-        };
         let number = device.port.number.number();
         let mut text = match device.name() {
             Some(name) => format!("{number}  {}", model::short_name(name)),
@@ -169,38 +122,7 @@ impl Tray {
             Mark::None if device.note().is_some() => INFO_ICON,
             Mark::None => "",
         };
-        SubMenu {
-            label: label(&text),
-            icon_name: icon.into(),
-            submenu: vec![
-                self.item("Open Device", command(DeviceCommand::Open, true)),
-                MenuItem::Separator,
-                self.item(
-                    "Restore…",
-                    command(DeviceCommand::Restore, actions.restore.is_some()),
-                ),
-                self.item(
-                    "Revive",
-                    command(DeviceCommand::Revive, actions.revive.is_some()),
-                ),
-                MenuItem::Separator,
-                self.item(
-                    "Enter DFU",
-                    command(DeviceCommand::Dfu, actions.dfu.is_some()),
-                ),
-                self.item(
-                    "Restart",
-                    command(DeviceCommand::Restart, actions.restart.is_some()),
-                ),
-                MenuItem::Separator,
-                self.item(
-                    "Advance Setup",
-                    command(DeviceCommand::AdvanceSetup, actions.advance_setup.is_some()),
-                ),
-            ],
-            ..Default::default()
-        }
-        .into()
+        self.icon_item(&text, icon, Some(Command::OpenDevice(device.id())))
     }
 
     /// Without the agent, nothing is connected.
@@ -231,8 +153,8 @@ impl Tray {
             items.push(self.icon_item(notice, "dialog-warning-symbolic", None));
         } else if hub.update.as_ref().is_some_and(|update| update.required) {
             let command = (!self.updating.contains(&hub.serial))
-                .then(|| Command::UpdateFirmware(hub.serial.clone()));
-            items.push(self.icon_item("Update IasisOS", crate::window::DOWNLOAD_ICON, command));
+                .then(|| Command::HubDetails(hub.serial.clone()));
+            items.push(self.icon_item("Update IasisOS…", crate::window::DOWNLOAD_ICON, command));
         } else if devices.is_empty() {
             items.push(self.item("No Devices", None));
         }
@@ -320,43 +242,9 @@ mod tests {
     use super::*;
     use crate::fixtures;
 
-    #[test]
-    fn a_command_applies_to_the_attachment_the_menu_showed() {
-        let mut state = fixtures::state();
-        let mut port = state.hubs[0].ports[3].clone();
-        port.device = Some("iPad Air".into());
-        port.ecid = None;
-        state.hubs[0].ports[3] = port.clone();
-        let shown = Attachment::new(&model::devices(&state)[3]);
-        assert!(shown.holds(&model::devices(&state)[3]));
-
-        // Restarting keeps the device while the hub counts a new attachment.
-        state.hubs[0].ports[3].occupied = false;
-        state.hubs[0].ports[3].generation += 1;
-        state.hubs[0].ports[3].status = iasis_api::PortStatus::Restarting;
-        assert!(!shown.holds(&model::devices(&state)[3]));
-
-        // A different device on the same port is a different attachment.
-        port.generation += 6;
-        state.hubs[0].ports[3] = port;
-        assert!(!shown.holds(&model::devices(&state)[3]));
-
-        // Once the device has an ECID, its restarts keep the command.
-        let mut state = fixtures::state();
-        let shown = Attachment::new(&model::devices(&state)[1]);
-        state.hubs[0].ports[1].generation += 1;
-        assert!(shown.holds(&model::devices(&state)[1]));
-        // A replacement with its own ECID never inherits the command.
-        let mut replaced = state.clone();
-        replaced.hubs[0].ports[1].ecid = Some("0000000000001234".into());
-        assert!(!shown.holds(&model::devices(&replaced)[1]));
-        state.hubs[0].session = state.hubs[0].session.map(|session| session + 1);
-        assert!(!shown.holds(&model::devices(&state)[1]));
-    }
-
     /// At login the app can start before the desktop's tray, which must still show it.
     #[test]
-    fn the_icon_registers_with_a_tray_that_starts_later() {
+    fn a_late_tray_registers_and_old_device_ids_only_navigate() {
         use std::{
             cell::RefCell,
             rc::Rc,
@@ -371,8 +259,8 @@ mod tests {
             !watcher_running(&bus),
             "this test needs a session bus without a tray, as `mise run test` provides"
         );
-        let (commands, _) = async_channel::unbounded();
-        let _tray = spawn(commands).expect("a tray service");
+        let (commands, received) = async_channel::unbounded();
+        let tray = spawn(commands).expect("a tray service");
 
         let context = glib::MainContext::new();
         let registered = context
@@ -414,9 +302,50 @@ mod tests {
                 registered.take()
             })
             .unwrap();
-        assert!(
-            registered.is_some_and(|item| item.starts_with("org.kde.StatusNotifierItem-")),
-            "the icon never registered"
+        let service = registered.expect("the icon never registered");
+        assert!(service.starts_with("org.kde.StatusNotifierItem-"));
+
+        // Exercise the actual D-Bus ID the desktop retained across a same-model swap.
+        let menu = |method, args| {
+            bus.call_sync(
+                Some(&service),
+                "/MenuBar",
+                "com.canonical.dbusmenu",
+                method,
+                Some(&args),
+                None,
+                gio::DBusCallFlags::NONE,
+                5000,
+                gio::Cancellable::NONE,
+            )
+            .unwrap()
+        };
+        let mut state = fixtures::state();
+        let id = model::devices(&state)[1].id();
+        tray.update(|tray| tray.state = Some(state.clone()))
+            .unwrap();
+        let layout = menu("GetLayout", (0, -1, vec!["label"]).to_variant());
+        let item = layout
+            .child_value(1)
+            .child_value(2)
+            .iter()
+            .filter_map(|item| item.as_variant())
+            .find(|item| {
+                let props = glib::VariantDict::new(Some(&item.child_value(1)));
+                props.lookup::<String>("label").unwrap().as_deref() == Some("2  MacBook Air")
+            })
+            .expect("port 2 in the tray");
+        assert_eq!(item.child_value(2).n_children(), 0);
+        let old_id = item.child_get::<i32>(0);
+        let port = &mut state.hubs[0].ports[1];
+        port.generation += 1;
+        port.ecid = Some("0000000000001234".into());
+        port.serial = Some("REPLACEMENT".into());
+        tray.update(|tray| tray.state = Some(state)).unwrap();
+        menu(
+            "Event",
+            (old_id, "clicked", 0.to_variant(), 0u32).to_variant(),
         );
+        assert_eq!(received.try_recv().unwrap(), Command::OpenDevice(id));
     }
 }

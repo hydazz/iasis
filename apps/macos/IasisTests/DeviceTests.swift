@@ -144,7 +144,7 @@ struct DeviceTests {
         #expect(DeviceActions(state.devices.filter { [2, 4].contains($0.port.number) }).restore == nil)
     }
 
-    @Test func aRestoreAsksWhichImageOnlyWhenTheStoreHasAnOlderOne() {
+    @Test func restorePinsKnownBuildsAndKeepsUnresolvedDevices() {
         let hub = "A0000000A5150010"
         let release = { (version: String, build: String) in
             AgentState.Release(os: "macOS", version: version, build: build, bytes: 25_600_000_000)
@@ -152,26 +152,23 @@ struct DeviceTests {
         let newest = release("27.2.1", "26B131")
         let older = release("26.6", "25G80")
 
-        var planned: [AgentState.Planned] = [
-            .init(hub: hub, port: 2, ecid: "00100000a5150007", offer: .init(latest: newest, held: newest, newer: false)),
-            .init(hub: hub, port: 4, ecid: "00020000a5150009", offer: .init(latest: newest, newer: false)),
+        let planned: [AgentState.Planned] = [
+            .init(hub: hub, port: 2, ecid: "00100000a5150007", offer: .init(latest: newest, held: newest)),
+            .init(hub: hub, port: 4, ecid: "00020000a5150009", offer: .init(latest: newest)),
         ]
-        var confirmation = RestoreConfirmation(planned: planned)
-        #expect(confirmation.choices.map(\.latest) == [false])
+        let options = RestoreOptions(shutdownMacs: true, advanceSetup: false)
+        var confirmation = AgentState.RestorePlan(devices: planned, options: options)
 
-        planned[0].offer = .init(latest: newest, held: older, newer: true)
-        confirmation = RestoreConfirmation(planned: planned)
-        #expect(confirmation.choices.map(\.latest) == [true, false])
-        #expect(confirmation.devices(latest: false).map(\.build) == ["25G80", "26B131"])
-        #expect(confirmation.devices(latest: true).map(\.build) == ["26B131", "26B131"])
+        confirmation.devices[0].offer = .init(latest: newest, held: older)
+        let local = ConfirmedDevice(ecid: "00100000a5150007", build: "25G80")
+        let latest = ConfirmedDevice(ecid: "00100000a5150007", build: "26B131")
+        let other = ConfirmedDevice(ecid: "00020000a5150009", build: "26B131")
+        #expect(confirmation.request(latest: false) == .restore(devices: [local, other], latest: false, options: options))
+        #expect(confirmation.request(latest: true) == .restore(devices: [latest, other], latest: true, options: options))
 
-        planned[0].offer = .init(problem: "no route", newer: false)
-        confirmation = RestoreConfirmation(planned: planned)
-        #expect(confirmation.choices.map(\.latest) == [false])
-        #expect(confirmation.devices(latest: false) == [
-            ConfirmedDevice(ecid: "00100000a5150007", build: nil),
-            ConfirmedDevice(ecid: "00020000a5150009", build: "26B131"),
-        ])
+        confirmation.devices[0].offer = .init(problem: "no route")
+        let unresolved = ConfirmedDevice(ecid: "00100000a5150007", build: nil)
+        #expect(confirmation.request(latest: false) == .restore(devices: [unresolved, other], latest: false, options: options))
     }
 
     @Test func actionsRequireEverySelectedDevice() throws {

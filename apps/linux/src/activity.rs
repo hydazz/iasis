@@ -41,6 +41,7 @@ struct JobInspector {
     started: adw::ActionRow,
     finished: adw::ActionRow,
     duration: adw::ActionRow,
+    cancel: gtk::Button,
     steps: adw::PreferencesGroup,
     step_rows: RefCell<Vec<gtk::Widget>>,
     progress: RefCell<Option<ProgressDetail>>,
@@ -78,7 +79,9 @@ impl JobInspector {
             times.add(row);
         }
         let steps = adw::PreferencesGroup::builder().title("Steps").build();
+        let cancel = gtk::Button::with_label("Cancel Job");
         page.append(&place);
+        page.append(&cancel);
         page.append(&times);
         page.append(&steps);
         let scrolled = gtk::ScrolledWindow::builder()
@@ -96,6 +99,7 @@ impl JobInspector {
             started,
             finished,
             duration,
+            cancel,
             steps,
             step_rows: RefCell::default(),
             progress: RefCell::default(),
@@ -114,6 +118,7 @@ impl JobInspector {
             return;
         };
         self.widget.set_visible_child_name("job");
+        self.cancel.set_visible(job.can_cancel);
         self.hub.set_subtitle(hub);
         self.port.set_subtitle(&job.port.number().to_string());
         self.started
@@ -325,6 +330,15 @@ impl Activity {
                 && !split.is_collapsed()
             {
                 app.activity_details.set(split.shows_sidebar());
+            }
+        });
+        let weak = Rc::downgrade(&this);
+        this.inspector.cancel.connect_clicked(move |_| {
+            if let Some(this) = weak.upgrade()
+                && let Some(job) = this.selected().filter(|job| job.can_cancel)
+                && let Some(app) = this.owner.upgrade()
+            {
+                app.perform_in(&this.window, iasis_api::Request::CancelJob { id: job.id });
             }
         });
         this.connect_context_menu();

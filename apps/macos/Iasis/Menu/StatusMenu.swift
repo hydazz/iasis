@@ -54,6 +54,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
                 warning.isEnabled = false
             } else if hub.update?.required == true {
                 let update = menu.addItem(withTitle: "Update IasisOS", action: #selector(updateFirmware), keyEquivalent: "")
+                update.subtitle = HubDetails.updateNotice
                 update.target = self
                 update.representedObject = hub.serial
                 update.image = NSImage(systemSymbolName: DeviceSymbol.download, accessibilityDescription: nil)

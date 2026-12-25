@@ -32,6 +32,7 @@ pub struct HubDetails {
     host_limit: adw::ActionRow,
     hardware: adw::ActionRow,
     firmware: adw::ActionRow,
+    about: adw::PreferencesGroup,
     update: gtk::Button,
     updating: adw::Spinner,
 }
@@ -80,7 +81,7 @@ impl HubDetails {
         let updating = adw::Spinner::new();
         firmware.add_suffix(&updating);
         firmware.add_suffix(&update);
-        for row in [&serial, &hardware, &firmware] {
+        for row in [&firmware, &serial, &hardware] {
             about.add(row);
         }
 
@@ -115,6 +116,7 @@ impl HubDetails {
             host_limit,
             hardware,
             firmware,
+            about,
             update,
             updating,
         });
@@ -226,10 +228,15 @@ impl HubDetails {
             self.update
                 .set_label(&format!("Update to {}", update.version));
         }
-        self.update.set_visible(hub.update.is_some() && !updating);
+        let available = hub.update.is_some() && !updating;
+        self.update.set_visible(available);
+        self.about
+            .set_description(available.then_some(UPDATE_NOTICE));
         self.updating.set_visible(updating);
     }
 }
+
+pub const UPDATE_NOTICE: &str = "Disconnects all devices. All ports restart on Automatic.";
 
 /// A drag shows at once, and is sent once the thumb rests.
 fn connect_brightness(

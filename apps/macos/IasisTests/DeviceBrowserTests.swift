@@ -28,11 +28,13 @@ struct DeviceBrowserTests {
         await agent.answerTrust()
         try await waitUntil { browser.restorePrompt != nil }
         #expect(browser.preparation == nil)
-        guard case let .restore(confirmation) = browser.restorePrompt else {
+        guard case let .restore(confirmation, false) = browser.restorePrompt else {
             Issue.record("Expected a single erase confirmation")
             return
         }
-        #expect(confirmation.devices(latest: false).map(\.ecid) == state.devices.compactMap(\.port.ecid))
+        #expect(confirmation.devices.map(\.ecid) == state.devices.compactMap(\.port.ecid))
+        #expect(browser.restorePrompt?.title == "Restore 5 devices to factory settings?")
+        #expect(browser.restorePrompt?.message == "This erases all data and can't be undone.")
         #expect(await agent.received == [.plan(hubs: hubs, operation: .restore)])
     }
 

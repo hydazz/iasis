@@ -80,6 +80,9 @@ struct HubMenuItems: View {
                 Section(hub.title) {
                     Button("Update IasisOS") { model.updateFirmware(of: hub.serial) }
                         .disabled(hub.update == nil || model.updating.contains(hub.serial))
+                    if hub.update != nil, !model.updating.contains(hub.serial) {
+                        Text(HubDetails.updateNotice)
+                    }
                 }
             }
         } else {

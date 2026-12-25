@@ -7,6 +7,7 @@ final class DeviceBrowser {
     var selection = Set<Device.ID>()
     var showsDetails = true
     var portToReveal: Device.ID?
+    var software: (plan: AgentState.RestorePlan, choice: AgentState.SoftwareChoice)?
     var restorePrompt: RestorePrompt?
     /// The port whose label is being edited.
     var labelledPort: Device?
@@ -37,7 +38,7 @@ final class DeviceBrowser {
     func begin(_ operation: DeviceOperation, on restore: [RestoreSelection]?, showDevices: () -> Void = {}) {
         guard let restore, model.state != nil else { return }
         showDevices()
-        guard restorePrompt == nil, planning == nil else { return }
+        guard software == nil, restorePrompt == nil, planning == nil else { return }
         planning = Task {
             let delay = Task {
                 try await Task.sleep(for: .milliseconds(300))
@@ -55,7 +56,11 @@ final class DeviceBrowser {
                 try Task.checkCancellation()
                 switch result {
                 case let .plan(plan) where !plan.devices.isEmpty:
-                    restorePrompt = .restore(RestoreConfirmation(planned: plan.devices))
+                    if let choice = plan.software {
+                        software = (plan, choice)
+                    } else {
+                        restorePrompt = .restore(plan, latest: false)
+                    }
                 case let .prepared(hubs):
                     model.perform([.revive(hubs: hubs, latest: false)])
                 default: throw AgentError.unavailable
@@ -91,20 +96,20 @@ final class DeviceBrowser {
 }
 
 enum RestorePrompt {
-    case restore(RestoreConfirmation)
+    case restore(AgentState.RestorePlan, latest: Bool)
     case failure(String)
 
     var title: String {
         switch self {
         case .failure: "Preparation Failed"
-        case let .restore(confirmation): confirmation.title
+        case let .restore(confirmation, _): confirmation.title
         }
     }
 
     var message: String {
         switch self {
         case let .failure(reason): reason
-        case .restore: RestoreConfirmation.message
+        case .restore: "This erases all data and can't be undone."
         }
     }
 }

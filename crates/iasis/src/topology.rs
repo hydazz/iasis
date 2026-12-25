@@ -175,6 +175,13 @@ impl Attachment {
     }
 }
 
+pub(crate) fn device_path(device: &DeviceInfo) -> Topology {
+    Topology {
+        bus: device.bus_id().to_owned(),
+        port_chain: device.port_chain().to_vec(),
+    }
+}
+
 impl From<DeviceInfo> for UsbDevice {
     fn from(device: DeviceInfo) -> Self {
         // Windows reports string descriptors with their trailing NULs.
@@ -185,10 +192,7 @@ impl From<DeviceInfo> for UsbDevice {
         });
         let product = text(device.product_string());
         Self {
-            topology: Topology {
-                bus: device.bus_id().to_owned(),
-                port_chain: device.port_chain().to_vec(),
-            },
+            topology: device_path(&device),
             vendor_id: device.vendor_id(),
             product_id: device.product_id(),
             apple: AppleDevice::from_usb(

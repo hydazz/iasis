@@ -3,7 +3,10 @@
 use std::{fs, io, path::PathBuf, sync::Mutex};
 
 use anyhow::{Context, Result, ensure};
-use iasis_api::{RestoreOptions, RestoreSettings, SetupChoices, SetupLanguage, SetupOptions};
+use iasis_api::{
+    Planned, RestoreOptions, RestorePlan, RestoreSettings, SetupChoices, SetupLanguage,
+    SetupOptions,
+};
 
 use crate::{job::AfterErase, post_restore};
 
@@ -52,13 +55,13 @@ impl Settings {
         Ok(())
     }
 
-    /// Resolve the settings once when the job is accepted.
+    /// Validate explicit overrides even when the saved setup defaults do not apply.
     pub fn after_erase(&self, options: &RestoreOptions) -> Result<AfterErase> {
         let settings = apply(&self.get(), options);
         ensure!(
             settings.advance_setup || options.setup.is_empty(),
-            "The language, region and enrollment choices apply only when setup is advanced after \
-             the erase"
+            "Language, region and enrollment require Advance Setup after erase. \
+             Use --advance-setup on or omit those options."
         );
         let setup = settings.advance_setup.then_some(settings.setup);
         if let Some(setup) = &setup {
@@ -75,6 +78,23 @@ impl Settings {
         post_restore::validate(&setup)?;
         Ok(setup)
     }
+}
+
+/// Resolve once, before preparation, and return exactly these settings at confirmation.
+pub(crate) fn plan(devices: Vec<Planned>, after: AfterErase) -> RestorePlan {
+    let options = RestoreOptions {
+        shutdown_macs: Some(after.shutdown_macs),
+        advance_setup: Some(after.setup.is_some()),
+        setup: after
+            .setup
+            .map(|setup| SetupChoices {
+                language: Some(setup.region.language),
+                locale: Some(setup.region.locale),
+                enroll: Some(setup.enroll),
+            })
+            .unwrap_or_default(),
+    };
+    RestorePlan::new(devices, options)
 }
 
 fn apply(settings: &RestoreSettings, options: &RestoreOptions) -> RestoreSettings {
@@ -231,6 +251,78 @@ mod tests {
     }
 
     #[test]
+    fn confirmation_freezes_defaults_and_the_exact_build() {
+        use iasis_api::{Offer, Port, Release, Request};
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Settings::open(dir.path().join("restore-settings.json"));
+        let chosen = RestoreOptions {
+            shutdown_macs: Some(false),
+            advance_setup: Some(true),
+            setup: SetupChoices {
+                enroll: Some(true),
+                language: Some("en-AU".into()),
+                locale: Some("en_AU".into()),
+            },
+        };
+        settings.change(&chosen).unwrap();
+        let release = |build: &str| Release {
+            os: "iOS".into(),
+            version: "27.3".into(),
+            build: build.into(),
+            bytes: 500,
+            image: None,
+        };
+        let device = Planned {
+            ecid: "00010000a5150001".into(),
+            port: Port::ALL[0],
+            hub: "80000000A515000F".into(),
+            device: Some("iPhone 17".into()),
+            offer: Some(Offer {
+                held: Some(release("24C56")),
+                latest: Some(release("24C57")),
+                problem: None,
+            }),
+        };
+        let after = || settings.after_erase(&RestoreOptions::default()).unwrap();
+        let other = Planned {
+            ecid: "00010000a5150002".into(),
+            port: Port::ALL[1],
+            offer: None,
+            ..device.clone()
+        };
+        let both = plan(vec![device, other], after());
+        settings
+            .change(&RestoreOptions {
+                advance_setup: Some(false),
+                shutdown_macs: Some(true),
+                ..RestoreOptions::default()
+            })
+            .unwrap();
+        for latest in [false, true] {
+            let Request::Restore {
+                devices, options, ..
+            } = both.request(latest)
+            else {
+                panic!()
+            };
+            assert_eq!(
+                devices[0].build.as_deref(),
+                Some(if latest { "24C57" } else { "24C56" })
+            );
+            assert_eq!(devices[1].build, None);
+            assert_eq!(options, chosen);
+            assert!(
+                settings
+                    .after_erase(&options)
+                    .unwrap()
+                    .setup
+                    .unwrap()
+                    .enroll
+            );
+        }
+    }
+
+    #[test]
     fn overrides_apply_to_one_request() {
         let dir = tempfile::tempdir().unwrap();
         let settings = Settings::open(dir.path().join("restore-settings.json"));
@@ -242,7 +334,28 @@ mod tests {
             setup: choices("fr-CA"),
             ..RestoreOptions::default()
         };
-        assert!(settings.after_erase(&language).is_err());
+        for invalid in [
+            language.clone(),
+            RestoreOptions {
+                advance_setup: Some(false),
+                ..language.clone()
+            },
+            RestoreOptions {
+                setup: SetupChoices {
+                    enroll: Some(true),
+                    ..SetupChoices::default()
+                },
+                ..RestoreOptions::default()
+            },
+        ] {
+            assert!(
+                settings
+                    .after_erase(&invalid)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("--advance-setup on")
+            );
+        }
         let after = settings
             .after_erase(&RestoreOptions {
                 advance_setup: Some(true),
