@@ -82,16 +82,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         // Session restoration would bypass the Open at Login setting.
         NSApp.disableRelaunchOnLogin()
         updates.startUpdater()
-        let agent = BundledHelper.agent
-        if agent.isBundled {
-            Task {
-                do {
-                    try await agent.reconcileRegistration()
-                } catch {
-                    Log.agent.error("Couldn't register the background agent. \(error.localizedDescription, privacy: .public)")
-                }
-            }
-        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_: NSApplication) -> Bool {

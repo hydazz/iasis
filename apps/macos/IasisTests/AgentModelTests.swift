@@ -3,10 +3,28 @@ import ServiceManagement
 import Testing
 
 struct AgentModelTests {
+    @Test func aFailedAgentReplacementCanBeRetriedWithoutAConnection() async throws {
+        let service = FakeHelperService()
+        let failure = NSError(domain: NSPOSIXErrorDomain, code: Int(EPERM))
+        service.status = .enabled
+        service.changed = true
+        service.updateFailure = (failure, .notRegistered)
+        let model = AgentModel(agent: FakeAgent(reports: []), agentService: service)
+        model.start()
+        try await waitUntil { model.registrationProblem == failure.localizedDescription }
+        #expect(service.updates == 1)
+        #expect(!model.agentNeedsApproval)
+
+        model.registerAgent()
+        try await waitUntil { model.agentNeedsApproval }
+        #expect(service.registrations == 1)
+        #expect(model.registrationProblem == nil)
+    }
+
     @Test(arguments: [false, true])
     func aFailedSharingUpdateShowsTheSystemApprovalState(approvalRequired: Bool) async throws {
         let agent = try FakeAgent(reports: [Fixtures.state])
-        let service = FakeSharingService()
+        let service = FakeHelperService()
         let failure = NSError(domain: NSPOSIXErrorDomain, code: Int(EPERM))
         service.changed = true
         service.status = .enabled
@@ -25,7 +43,7 @@ struct AgentModelTests {
         var state = try Fixtures.state
         state.sharing.enabled = initiallyEnabled
         let agent = FakeAgent(reports: [state])
-        let service = FakeSharingService()
+        let service = FakeHelperService()
         let model = AgentModel(agent: agent, sharingService: service)
         model.start()
         try await waitUntil { model.state != nil }
@@ -76,7 +94,7 @@ struct AgentModelTests {
     }
 }
 
-private final class FakeSharingService: SharingService {
+private final class FakeHelperService: HelperService {
     var status: SMAppService.Status = .notRegistered
     var changed = false
     var updateFailure: (NSError, SMAppService.Status)?

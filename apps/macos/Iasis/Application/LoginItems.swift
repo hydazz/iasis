@@ -21,12 +21,12 @@ enum OpenAtLogin {
     }
 }
 
-protocol SharingService {
+protocol HelperService {
     var status: SMAppService.Status { get }
     func reconcileRegistration() async throws
 }
 
-struct BundledHelper: SharingService {
+struct BundledHelper: HelperService {
     static let agent = BundledHelper("tools.iasis.daemon.plist", kind: .agent, program: "iasisd")
     static let gateway = BundledHelper("tools.iasis.gateway.plist", kind: .daemon, program: "iasis-gateway")
 

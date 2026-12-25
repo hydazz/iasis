@@ -15,6 +15,7 @@ struct IasisApp: App {
         let bundled = BundledHelper.agent.isBundled
         let model = AgentModel(
             agent: AgentClient(bundled: bundled),
+            agentService: bundled ? BundledHelper.agent : nil,
             sharingService: bundled ? BundledHelper.gateway : nil
         )
         model.start()

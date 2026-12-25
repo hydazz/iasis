@@ -29,20 +29,8 @@ struct DevicesView: View {
             browser.selection.formIntersection(ports)
         }
         .overlay {
-            if state == nil, BundledHelper.agent.isBundled, BundledHelper.agent.status == .requiresApproval {
-                ContentUnavailableView {
-                    Label("Agent Not Running", systemImage: "bolt.slash")
-                } description: {
-                    Text("Turn Iasis on under Background App Activity in Login Items & Extensions.")
-                } actions: {
-                    Button("Open System Settings") { SMAppService.openSystemSettingsLoginItems() }
-                }
-            } else if state == nil {
-                ContentUnavailableView(
-                    "Agent Unavailable",
-                    systemImage: "bolt.slash",
-                    description: Text(model.connectionProblem ?? "Connecting to the Iasis agent…")
-                )
+            if state == nil {
+                AgentUnavailable(model: model)
             } else if hubs.isEmpty {
                 ContentUnavailableView("No Hubs Connected", systemImage: "cable.connector.slash")
             }
@@ -231,6 +219,36 @@ struct DevicesView: View {
         } primaryAction: { ids in
             browser.selection = ids
             browser.showsDetails = true
+        }
+    }
+}
+
+struct AgentUnavailable: View {
+    let model: AgentModel
+
+    var body: some View {
+        if model.agentNeedsApproval {
+            ContentUnavailableView {
+                Label("Agent Not Running", systemImage: "bolt.slash")
+            } description: {
+                Text("Turn Iasis on under Background App Activity in Login Items & Extensions.")
+            } actions: {
+                Button("Open System Settings") { SMAppService.openSystemSettingsLoginItems() }
+            }
+        } else if let problem = model.registrationProblem {
+            ContentUnavailableView {
+                Label("Agent Registration Failed", systemImage: "bolt.slash")
+            } description: {
+                Text(problem).textSelection(.enabled)
+            } actions: {
+                Button("Retry", action: model.registerAgent)
+            }
+        } else {
+            ContentUnavailableView(
+                "Agent Unavailable",
+                systemImage: "bolt.slash",
+                description: Text(model.connectionProblem ?? "Connecting to the Iasis agent…")
+            )
         }
     }
 }

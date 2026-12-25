@@ -10,15 +10,19 @@ final class AgentModel {
 
     private(set) var state: AgentState?
     private(set) var connectionProblem: String?
+    private(set) var registrationProblem: String?
     private(set) var importing: Importing?
     private(set) var sharingApproval: SharingApproval?
     private let agent: any AgentService
-    private let sharingService: (any SharingService)?
+    private let agentService: (any HelperService)?
+    private let sharingService: (any HelperService)?
+    private var registeringAgent = false
     private var updatingSharingService = false
     private var watching: Task<Void, Never>?
 
-    init(agent: any AgentService, sharingService: (any SharingService)? = nil) {
+    init(agent: any AgentService, agentService: (any HelperService)? = nil, sharingService: (any HelperService)? = nil) {
         self.agent = agent
+        self.agentService = agentService
         self.sharingService = sharingService
     }
 
@@ -26,6 +30,7 @@ final class AgentModel {
         guard watching == nil else {
             return
         }
+        registerAgent()
         watching = Task {
             while !Task.isCancelled {
                 do {
@@ -54,6 +59,25 @@ final class AgentModel {
                     sharingApproval = nil
                 }
                 try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+
+    var agentNeedsApproval: Bool {
+        !registeringAgent && agentService?.status == .requiresApproval
+    }
+
+    func registerAgent() {
+        guard let agentService, !registeringAgent else { return }
+        registeringAgent = true
+        registrationProblem = nil
+        Task {
+            defer { registeringAgent = false }
+            do {
+                try await agentService.reconcileRegistration()
+            } catch {
+                Log.agent.error("Couldn't register the background agent. \(error.localizedDescription, privacy: .public)")
+                registrationProblem = error.localizedDescription
             }
         }
     }
