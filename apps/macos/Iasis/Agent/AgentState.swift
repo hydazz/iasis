@@ -38,6 +38,14 @@ nonisolated struct AgentState: Codable, Equatable {
         var update: FirmwareUpdate?
         var upstreamMbps: Int?
         var supply: Supply
+        /// Fixed profiles the external supply offers.
+        var supplyProfiles: [SupplyProfile]
+        /// The profile in use, at the current the supply's cable can carry.
+        var supplyProfile: SupplyProfile?
+        /// Current the host's port advertises, unless it is the USB default.
+        var hostAllowanceMa: Int?
+        /// Current the ports share on host power.
+        var hostLimitMa: Int?
         /// Why attached devices go without power. The hub needs the power, not each port.
         var shortage: Shortage?
         /// Available only with an external power supply.
@@ -65,6 +73,19 @@ nonisolated struct AgentState: Codable, Equatable {
         case external
         case host
         case off
+
+        var title: String {
+            switch self {
+            case .external: "Power Supply"
+            case .host: "Host"
+            case .off: "None"
+            }
+        }
+    }
+
+    struct SupplyProfile: Codable, Equatable {
+        var millivolts: Int
+        var milliamps: Int
     }
 
     enum Shortage: String, Codable {
@@ -90,6 +111,8 @@ nonisolated struct AgentState: Codable, Equatable {
 
     struct Port: Codable, Equatable, Identifiable {
         var number: Int
+        /// Saved on the hub, whatever is connected.
+        var label: String?
         var generation: UInt32
         var enabled: Bool
         var occupied: Bool
@@ -595,13 +618,22 @@ nonisolated struct AgentState: Codable, Equatable {
 nonisolated struct PowerPolicy: Codable, Equatable {
     enum Mode: String, Codable, CaseIterable {
         case automatic, limit, priority
+
+        var title: String {
+            rawValue.capitalized
+        }
     }
 
     var mode: Mode
     var watts: Int?
 
+    /// A limit or priority needs a wattage within the hub's range.
+    var isValid: Bool {
+        mode == .automatic || watts.map((5 ... 80).contains) == true
+    }
+
     var title: String {
-        if let watts { return "\(mode.rawValue.capitalized) \(watts) W" }
-        return "Automatic"
+        if let watts { return "\(mode.title) \(watts) W" }
+        return mode.title
     }
 }

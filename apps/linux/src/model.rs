@@ -6,8 +6,8 @@ use iasis_api::{
     Confirmed, DeviceKind, DeviceMode, EraseVerdict, HubView, Image, JobKind, JobRecord,
     OperationState, OperationStep, OperationSummary, Planned, Port, PortPower, PortStatus,
     PortView, PowerAgreement, Prerequisite, Progress, Request, RestoreOptions, Selection,
-    SetupAction, SetupChoices, SharingPort, Shortage, State, StepKind, StepState, Target,
-    UsbIdentity, UsbLink,
+    SetupAction, SetupChoices, SharingPort, Shortage, State, StepKind, StepState, SupplyProfile,
+    Target, UsbIdentity, UsbLink,
 };
 
 use crate::locales;
@@ -392,6 +392,8 @@ pub fn power_requests(rows: &[Device], on: bool) -> Vec<Request> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DeviceActions {
     pub job: Option<u64>,
+    /// One port is selected, with or without a device.
+    pub label: bool,
     pub dfu: Option<Request>,
     pub restart: Option<Request>,
     pub power_cycle: Option<Request>,
@@ -405,6 +407,7 @@ impl DeviceActions {
         let mut actions = Self::default();
         if let [device] = rows {
             actions.job = device.job.as_ref().map(|job| job.id);
+            actions.label = true;
         }
         let devices: Vec<&Device> = rows.iter().filter(|device| device.is_present()).collect();
         if devices.is_empty() || !devices.iter().all(|device| device.port.occupied) {
@@ -543,26 +546,38 @@ pub fn usb_id(device: &UsbIdentity) -> String {
 }
 
 pub fn power_reading(power: &PortPower) -> String {
-    let (millivolts, milliamps) = (u64::from(power.millivolts), u64::from(power.milliamps));
-    let current = if (1..1000).contains(&milliamps) {
-        format!("{milliamps} mA")
-    } else {
-        format!("{} A", scaled(milliamps, 1000))
+    let kind = match power.agreement {
+        PowerAgreement::Pd => "",
+        PowerAgreement::TypeC => "USB-C ",
     };
+    format!("{kind}{}", profile(power.millivolts, power.milliamps))
+}
+
+pub fn supply_profile_reading(supply: SupplyProfile) -> String {
+    profile(supply.millivolts, supply.milliamps)
+}
+
+/// Such as `15 V 3 A (45 W)`.
+fn profile(millivolts: u16, milliamps: u16) -> String {
+    let (millivolts, milliamps) = (u64::from(millivolts), u64::from(milliamps));
     format!(
-        "{}{} V {current} ({} W)",
-        if power.agreement == PowerAgreement::Pd {
-            ""
-        } else {
-            "USB-C "
-        },
+        "{} V {} ({} W)",
         scaled(millivolts, 1000),
+        amps(milliamps),
         scaled(millivolts * milliamps, 1_000_000)
     )
 }
 
+pub fn amps(milliamps: u64) -> String {
+    if (1..1000).contains(&milliamps) {
+        format!("{milliamps} mA")
+    } else {
+        format!("{} A", scaled(milliamps, 1000))
+    }
+}
+
 /// `value / divisor` for a power-of-ten divisor, without trailing zeros.
-fn scaled(value: u64, divisor: u64) -> String {
+pub fn scaled(value: u64, divisor: u64) -> String {
     let (whole, fraction) = (value / divisor, value % divisor);
     if fraction == 0 {
         return whole.to_string();
@@ -570,6 +585,11 @@ fn scaled(value: u64, divisor: u64) -> String {
     let width = divisor.ilog10() as usize;
     let digits = format!("{fraction:0width$}");
     format!("{whole}.{}", digits.trim_end_matches('0'))
+}
+
+/// Rounded for a list, where [`power_reading`] gives the exact agreement.
+pub fn watts(milliwatts: u32) -> String {
+    format!("{} W", scaled(u64::from(milliwatts + 50) / 100, 10))
 }
 
 pub fn whole_watts(milliwatts: u32) -> u32 {

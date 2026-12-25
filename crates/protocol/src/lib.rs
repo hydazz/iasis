@@ -32,7 +32,7 @@ type Messages = (
     Setting,
     PolicyChange,
 );
-pub const MAX_PACKET: usize = 1536;
+pub const MAX_PACKET: usize = 2048;
 pub const INTERFACE: u8 = 0;
 pub const GET_INFO: u8 = 1;
 pub const GET_STATUS: u8 = 2;
@@ -53,7 +53,7 @@ pub const LOG_ENTRY_MAX: usize = 200;
 pub const EVENT_INTERFACE: u8 = 1;
 pub const EVENT_ENDPOINT: u8 = 0x81;
 pub const EVENT_SIZE: usize = 4;
-pub const HUB_NAME_MAX: usize = 16;
+pub const LABEL_MAX: usize = 16;
 pub const BRIGHTNESS_DEFAULT: u8 = 50;
 pub const BRIGHTNESS_MIN: u8 = 10;
 pub const BRIGHTNESS_MAX: u8 = 100;
@@ -137,7 +137,7 @@ pub struct Info {
     pub firmware: [u16; 3],
     pub build: Build,
     pub debug_assertions: bool,
-    pub name: HubName,
+    pub name: Label,
     pub hardware: HardwareId,
 }
 
@@ -792,20 +792,20 @@ pub enum Supply {
     External,
 }
 
-/// A hub name that fits the screen. An empty name selects the factory default.
+/// A hub name or port label that fits the screen. An empty label clears the setting.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct HubName([u8; HUB_NAME_MAX]);
+pub struct Label([u8; LABEL_MAX]);
 
-impl Schema for HubName {
+impl Schema for Label {
     const SCHEMA: &'static NamedType = &NamedType {
-        name: "HubName",
+        name: "Label",
         ty: &DataModelType::String,
     };
 }
 
-impl HubName {
+impl Label {
     pub fn new(name: &str) -> Result<Self, &'static str> {
-        if name.len() > HUB_NAME_MAX
+        if name.len() > LABEL_MAX
             || name.starts_with(' ')
             || name.ends_with(' ')
             || !name.bytes().all(|b| (b' '..=b'~').contains(&b))
@@ -814,35 +814,35 @@ impl HubName {
                 "use up to 16 printable ASCII characters without leading or trailing spaces",
             );
         }
-        let mut bytes = [0; HUB_NAME_MAX];
+        let mut bytes = [0; LABEL_MAX];
         bytes[..name.len()].copy_from_slice(name.as_bytes());
         Ok(Self(bytes))
     }
 
     pub fn as_str(&self) -> &str {
-        let end = self.0.iter().position(|&b| b == 0).unwrap_or(HUB_NAME_MAX);
+        let end = self.0.iter().position(|&b| b == 0).unwrap_or(LABEL_MAX);
         core::str::from_utf8(&self.0[..end]).unwrap()
     }
 }
 
-impl Serialize for HubName {
+impl Serialize for Label {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(self.as_str())
     }
 }
 
-impl<'de> Deserialize<'de> for HubName {
+impl<'de> Deserialize<'de> for Label {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct Name;
         impl serde::de::Visitor<'_> for Name {
-            type Value = HubName;
+            type Value = Label;
 
             fn expecting(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-                f.write_str("a hub name")
+                f.write_str("a hub name or port label")
             }
 
-            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<HubName, E> {
-                HubName::new(value).map_err(E::custom)
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Label, E> {
+                Label::new(value).map_err(E::custom)
             }
         }
         deserializer.deserialize_str(Name)
@@ -851,14 +851,16 @@ impl<'de> Deserialize<'de> for HubName {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Settings {
-    pub name: HubName,
+    pub name: Label,
+    pub port_labels: [Label; PORT_COUNT],
     pub brightness: u8,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            name: HubName::default(),
+            name: Label::default(),
+            port_labels: Default::default(),
             brightness: BRIGHTNESS_DEFAULT,
         }
     }
@@ -866,7 +868,8 @@ impl Default for Settings {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Setting {
-    Name(HubName),
+    Name(Label),
+    PortLabel(Port, Label),
     Brightness(u8),
 }
 
@@ -1253,19 +1256,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hub_names_fit_the_screen_and_validate_on_the_wire() {
+    fn labels_fit_the_screen_and_validate_on_the_wire() {
         for text in ["", "A1708 #2", "abcdefghijklmnop"] {
-            let name = HubName::new(text).unwrap();
+            let name = Label::new(text).unwrap();
             let mut buf = [0; MAX_PACKET];
-            assert_eq!(
-                decode::<HubName>(encode(&text, &mut buf).unwrap()),
-                Ok(name)
-            );
+            assert_eq!(decode::<Label>(encode(&text, &mut buf).unwrap()), Ok(name));
             assert_eq!(name.as_str(), text);
         }
         for text in [" abc", "abc ", "abc\t1", "Desk😺", "abcdefghijklmnopq"] {
             let mut buf = [0; MAX_PACKET];
-            assert!(decode::<HubName>(encode(&text, &mut buf).unwrap()).is_err());
+            assert!(decode::<Label>(encode(&text, &mut buf).unwrap()).is_err());
         }
     }
 
@@ -1442,7 +1442,8 @@ mod tests {
                 restore_remaining_secs: Some(u32::MAX),
             }),
             settings: Settings {
-                name: HubName::new("ABCDEFGHIJKLMNOP").unwrap(),
+                name: Label::new("ABCDEFGHIJKLMNOP").unwrap(),
+                port_labels: [Label::new("ABCDEFGHIJKLMNOP").unwrap(); PORT_COUNT],
                 brightness: u8::MAX,
             },
             settings_full: true,
@@ -1767,7 +1768,7 @@ mod tests {
             firmware: [0, 1, 0],
             build: Build([0xab; 20]),
             debug_assertions: false,
-            name: HubName::new("Desk").unwrap(),
+            name: Label::new("Desk").unwrap(),
             hardware: HardwareId::V1_0_0,
         };
         let mut buffer = [0; MAX_PACKET];

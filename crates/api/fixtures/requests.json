@@ -119,6 +119,12 @@
     }
   },
   {
+    "op": "set_port_label",
+    "hub": "80000000A515000F",
+    "port": 2,
+    "label": "Meters"
+  },
+  {
     "op": "power_cycle",
     "hubs": [
       {

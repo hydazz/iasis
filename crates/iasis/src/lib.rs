@@ -225,8 +225,13 @@ impl Hub {
     }
 
     pub fn rename(&self, name: &str) -> Result<(), Error> {
-        let name = protocol::HubName::new(name).map_err(Error::InvalidSetting)?;
+        let name = protocol::Label::new(name).map_err(Error::InvalidSetting)?;
         self.setting(protocol::Setting::Name(name))
+    }
+
+    pub fn set_port_label(&self, port: protocol::Port, label: &str) -> Result<(), Error> {
+        let label = protocol::Label::new(label).map_err(Error::InvalidSetting)?;
+        self.setting(protocol::Setting::PortLabel(port, label))
     }
 
     pub fn set_power_policy(&self, change: protocol::PolicyChange) -> Result<(), Error> {

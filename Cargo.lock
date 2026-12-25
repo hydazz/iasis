@@ -1985,6 +1985,7 @@ dependencies = [
  "futures-core",
  "iasis-api",
  "iasis-firmware",
+ "iasis-pd",
  "iasis-protocol",
  "indicatif",
  "io-kit-sys",

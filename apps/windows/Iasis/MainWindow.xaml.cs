@@ -4,6 +4,7 @@ using Iasis.Devices;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Data;
@@ -35,6 +36,8 @@ public sealed partial class MainWindow : Window
         this.model = model;
         InitializeComponent();
         Inspector.TurnOn.Click += PowerOn_Click;
+        Inspector.Policy.Apply = SetPolicy;
+        Mode.SelectionChanged += (_, _) => Render();
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
         Chrome.Decorate(this);
@@ -222,7 +225,22 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private async void ShowHubDetails(string serial)
+    {
+        var details = new HubDetails(model, serial);
+        var dialog = new ContentDialog
+        {
+            Title = groups.First(group => group.Serial == serial).Title,
+            Content = new ScrollViewer { Content = details },
+            CloseButtonText = "Close",
+        };
+        details.Gone += dialog.Hide;
+        await Dialogs.Show(dialog, this);
+    }
+
     private List<Device> Selected => Ports.SelectedItems.OfType<PortRow>().Select(row => row.Device).ToList();
+
+    private bool ShowsPower => Mode.SelectedIndex == 1;
 
     private DeviceActions Actions => new(Selected);
 
@@ -237,14 +255,14 @@ public sealed partial class MainWindow : Window
             var group = groups.Skip(index).FirstOrDefault(group => group.Serial == hub.Hub.Serial);
             if (group is null)
             {
-                group = new HubGroup(hub.Hub.Serial) { UpdateFirmware = model.UpdateFirmware };
+                group = new HubGroup(hub.Hub.Serial) { UpdateFirmware = model.UpdateFirmware, OpenDetails = ShowHubDetails };
                 groups.Insert(index, group);
             }
             else if (groups.IndexOf(group) is var at && at != index)
             {
                 groups.Move(at, index);
             }
-            group.Update(hub, updating.Contains(hub.Hub.Serial));
+            group.Update(hub, updating.Contains(hub.Hub.Serial), ShowsPower);
         }
         while (groups.Count > hubs.Count)
         {
@@ -342,8 +360,9 @@ public sealed partial class MainWindow : Window
         Make.Collapse(PowerCycleItem, actions.PowerCycle is null);
         Make.Collapse(PowerSeparator, on == 0 && off == 0);
         Inspector.TurnOn.IsEnabled = on > 0;
+        LabelItem.IsEnabled = selected.Count == 1;
         ShowJobItem.IsEnabled = selected is [{ Job: not null }];
-        Inspector.Show(selected, appleDevicesNotice);
+        Inspector.Show(selected, appleDevicesNotice, ShowsPower);
     }
 
     private void Tick(DateTimeOffset now)
@@ -433,12 +452,17 @@ public sealed partial class MainWindow : Window
         {
             power.Add(Item(PowerOffItem.Text, Glyphs.Bolt, () => SwitchPower(false)));
         }
+        var labels = new List<MenuFlyoutItemBase>();
+        if (Selected is [var labelled])
+        {
+            labels.Add(Item("Edit Port Label…", Glyphs.Label, () => EditLabel(labelled)));
+        }
         var history = new List<MenuFlyoutItemBase>();
         if (Selected is [{ Job: { } job }])
         {
             history.Add(Item("Show in Activity", Glyphs.Activity, () => app.ShowJob(job)));
         }
-        foreach (var section in new[] { restores, devices, setups, power, history }.Where(section => section.Count > 0))
+        foreach (var section in new[] { restores, devices, setups, power, labels, history }.Where(section => section.Count > 0))
         {
             if (menu.Items.Count > 0)
             {
@@ -489,6 +513,45 @@ public sealed partial class MainWindow : Window
     private void PowerCycle_Click(object sender, RoutedEventArgs args) => model.Perform(Actions.PowerCycle);
 
     private void PowerOff_Click(object sender, RoutedEventArgs args) => SwitchPower(false);
+
+    private void Label_Click(object sender, RoutedEventArgs args)
+    {
+        if (Selected is [var device])
+        {
+            EditLabel(device);
+        }
+    }
+
+    private async void EditLabel(Device device)
+    {
+        var label = new TextBox { Text = device.Port.Label ?? "" };
+        AutomationProperties.SetName(label, "Label");
+        Make.LimitToHubText(label);
+        label.SelectAll();
+        var answer = await Dialogs.Show(new ContentDialog
+        {
+            Title = $"Label for Port {device.Port.Number}",
+            Content = label,
+            PrimaryButtonText = "Save",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+        }, this);
+        if (answer == ContentDialogResult.Primary)
+        {
+            model.Perform(new SetPortLabelRequest(device.Id.Hub, device.Port.Number, label.Text));
+        }
+    }
+
+    private async void SetPolicy(PowerPolicy policy)
+    {
+        foreach (var hub in Selected.GroupBy(device => device.Id.Hub).ToList())
+        {
+            if (!await model.Send(new SetPowerPolicyRequest(hub.Key, hub.Select(device => device.Port.Number).ToList(), policy)))
+            {
+                return;
+            }
+        }
+    }
 
     private async void SwitchPower(bool on)
     {

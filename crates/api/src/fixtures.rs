@@ -48,6 +48,7 @@ const fn light(hue: Hue, pulse: bool, dim: bool) -> Light {
 fn port(number: u8) -> PortView {
     PortView {
         number: Port::ALL[usize::from(number) - 1],
+        label: Some("Meters".into()),
         generation: 7,
         enabled: true,
         switchable: true,
@@ -384,6 +385,8 @@ fn state() -> State {
             hardware: Some("1.0.0".into()),
             firmware: "0.1.0".into(),
             supply: Supply::Host,
+            host_allowance_ma: Some(3000),
+            host_limit_ma: Some(1890),
             host: true,
             ports: ports.to_vec(),
             notice: None,
@@ -418,6 +421,18 @@ fn state() -> State {
                 }),
                 upstream_mbps: Some(10_000),
                 supply: Supply::External,
+                supply_profiles: [(5000, 3000), (9000, 3000), (15_000, 3000), (20_000, 5000)]
+                    .map(|(millivolts, milliamps)| SupplyProfile {
+                        millivolts,
+                        milliamps,
+                    })
+                    .to_vec(),
+                supply_profile: Some(SupplyProfile {
+                    millivolts: 20_000,
+                    milliamps: 5000,
+                }),
+                host_allowance_ma: Some(3000),
+                host_limit_ma: None,
                 shortage: None,
                 pool: Some(Pool {
                     budget_mw: 90_000,
@@ -730,6 +745,11 @@ fn requests() -> Vec<Request> {
             hub: hub(),
             ports: vec![Port::ALL[1], Port::ALL[2]],
             policy: PowerPolicy::Limit(10),
+        },
+        Request::SetPortLabel {
+            hub: hub(),
+            port: Port::ALL[1],
+            label: "Meters".into(),
         },
         Request::PowerCycle {
             hubs: vec![selection()],

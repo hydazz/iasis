@@ -1,16 +1,15 @@
-//! Preferences: opening at login, internet sharing, the agent's restore settings, each hub's
-//! name, lights and IasisOS, and the agent's restore images.
+//! Preferences: opening at login, internet sharing, the agent's restore settings and its
+//! restore images.
 
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
-    time::Duration,
 };
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use iasis_api::{
-    CatalogModel, Fetch, HubView, Image, Release, Reply, Request, RestoreOptions, SetupChoices,
+    CatalogModel, Fetch, Image, Release, Reply, Request, RestoreOptions, SetupChoices,
     SetupLanguage, Supervision,
 };
 
@@ -25,7 +24,6 @@ use crate::{
 
 pub const GENERAL: &str = "general";
 pub const RESTORE: &str = "restore";
-pub const HUBS: &str = "hubs";
 pub const IMAGES: &str = "images";
 
 pub struct Preferences {
@@ -48,9 +46,6 @@ pub struct Preferences {
     identity_actions: gio::SimpleActionGroup,
     supervision: RefCell<Supervision>,
     supervision_problem: adw::ActionRow,
-    hubs_page: adw::PreferencesPage,
-    hub: RefCell<Option<String>>,
-    hub_view: RefCell<Option<HubSettings>>,
     images: adw::PreferencesGroup,
     image_rows: RefCell<Vec<ImageRow>>,
     import_row: RefCell<Option<ImportRow>>,
@@ -152,8 +147,6 @@ impl Preferences {
         restore.add(&setup);
         restore.add(&supervision);
 
-        let hubs_page = page("Hubs", HUBS, "tools.iasis-cpu-symbolic");
-
         let images_page = page("Images", IMAGES, "drive-harddisk-symbolic");
         let images = adw::PreferencesGroup::new();
         let add = gio::Menu::new();
@@ -168,7 +161,7 @@ impl Preferences {
         ));
         images_page.add(&images);
 
-        for page in [&general, &restore, &hubs_page, &images_page] {
+        for page in [&general, &restore, &images_page] {
             dialog.add(page);
         }
 
@@ -190,9 +183,6 @@ impl Preferences {
             identity_actions: gio::SimpleActionGroup::new(),
             supervision: RefCell::default(),
             supervision_problem,
-            hubs_page,
-            hub: RefCell::default(),
-            hub_view: RefCell::default(),
             images,
             image_rows: RefCell::default(),
             import_row: RefCell::default(),
@@ -423,8 +413,6 @@ impl Preferences {
         show_problem(&self.supervision_problem, supervision.problem.as_deref());
         *self.supervision.borrow_mut() = supervision;
 
-        let updating = app.updating();
-        self.show_hubs(state.as_ref().map(|state| state.hubs.as_slice()), &updating);
         let importing = app.importing();
         self.show_images(
             state.as_ref().map(|state| &state.images),
@@ -489,56 +477,6 @@ impl Preferences {
             .position(|(id, _)| *id == region)
         {
             self.region.set_selected(index as u32);
-        }
-    }
-
-    fn show_hubs(
-        self: &Rc<Self>,
-        hubs: Option<&[HubView]>,
-        updating: &std::collections::BTreeSet<String>,
-    ) {
-        let selected = hubs.and_then(|hubs| {
-            let chosen = self.hub.borrow().clone();
-            hubs.iter()
-                .find(|hub| Some(&hub.serial) == chosen.as_ref())
-                .or_else(|| hubs.first())
-        });
-        let titles: Vec<(String, String)> = hubs
-            .unwrap_or_default()
-            .iter()
-            .map(|hub| (hub.serial.clone(), hub.title.clone()))
-            .collect();
-        let shape = HubShape {
-            connected: hubs.is_some(),
-            titles,
-            selected: selected.map(|hub| hub.serial.clone()),
-            usable: selected.is_some_and(|hub| !hub.ports.is_empty()),
-            notice: selected.and_then(|hub| hub.notice.clone()),
-            update_required: selected
-                .and_then(|hub| hub.update.as_ref())
-                .is_some_and(|update| update.required),
-            hardware: selected.and_then(|hub| hub.hardware.clone()),
-            firmware: selected.map(|hub| hub.firmware.clone()),
-            update: selected
-                .and_then(|hub| hub.update.as_ref())
-                .map(|update| update.version.clone()),
-            updating: selected.is_some_and(|hub| updating.contains(&hub.serial)),
-        };
-        let current = self
-            .hub_view
-            .borrow()
-            .as_ref()
-            .map(|view| view.shape.clone());
-        if current.as_ref() != Some(&shape) {
-            if let Some(view) = self.hub_view.take() {
-                for group in view.groups {
-                    self.hubs_page.remove(&group);
-                }
-            }
-            *self.hub_view.borrow_mut() = Some(HubSettings::new(self, shape, selected));
-        }
-        if let (Some(view), Some(hub)) = (self.hub_view.borrow().as_ref(), selected) {
-            view.show(hub);
         }
     }
 
@@ -916,298 +854,6 @@ struct ImagesShape {
     images: Vec<(String, bool, bool)>,
     importing: bool,
     connected: bool,
-}
-
-/// What decides the Hubs page's groups. Other changes update them in place.
-#[derive(Clone, PartialEq)]
-struct HubShape {
-    connected: bool,
-    titles: Vec<(String, String)>,
-    selected: Option<String>,
-    usable: bool,
-    notice: Option<String>,
-    update_required: bool,
-    hardware: Option<String>,
-    firmware: Option<String>,
-    update: Option<String>,
-    updating: bool,
-}
-
-struct HubSettings {
-    shape: HubShape,
-    groups: Vec<adw::PreferencesGroup>,
-    name: Option<adw::EntryRow>,
-    shown_name: Rc<RefCell<String>>,
-    brightness: Option<gtk::Scale>,
-    level: Rc<RefCell<LightLevelEdit>>,
-    reading: Rc<Cell<u8>>,
-}
-
-impl HubSettings {
-    fn new(preferences: &Rc<Preferences>, shape: HubShape, hub: Option<&HubView>) -> Self {
-        let page = &preferences.hubs_page;
-        let mut groups = Vec::new();
-        let mut name = None;
-        let mut brightness = None;
-        let level = Rc::new(RefCell::new(LightLevelEdit::default()));
-        let reading = Rc::new(Cell::new(hub.map_or(0, |hub| hub.brightness)));
-        let shown_name = Rc::new(RefCell::new(String::new()));
-        let Some(hub) = hub else {
-            let group = adw::PreferencesGroup::new();
-            group.add(
-                &adw::ActionRow::builder()
-                    .title(if shape.connected {
-                        "No Hubs Connected"
-                    } else {
-                        "Agent Not Running"
-                    })
-                    .css_classes(["dimmed"])
-                    .build(),
-            );
-            page.add(&group);
-            groups.push(group);
-            return Self {
-                shape,
-                groups,
-                name,
-                shown_name,
-                brightness,
-                level,
-                reading,
-            };
-        };
-
-        let settings = adw::PreferencesGroup::new();
-        if shape.titles.len() > 1 {
-            let titles: Vec<&str> = shape
-                .titles
-                .iter()
-                .map(|(_, title)| title.as_str())
-                .collect();
-            let picker = adw::ComboRow::builder()
-                .title("Hub")
-                .model(&gtk::StringList::new(&titles))
-                .build();
-            if let Some(index) = shape
-                .titles
-                .iter()
-                .position(|(serial, _)| *serial == hub.serial)
-            {
-                picker.set_selected(index as u32);
-            }
-            let (weak, serials) = (
-                Rc::downgrade(preferences),
-                shape
-                    .titles
-                    .iter()
-                    .map(|(serial, _)| serial.clone())
-                    .collect::<Vec<_>>(),
-            );
-            picker.connect_selected_notify(move |picker| {
-                let Some(this) = weak.upgrade() else { return };
-                if let Some(serial) = serials.get(picker.selected() as usize) {
-                    *this.hub.borrow_mut() = Some(serial.clone());
-                    glib::idle_add_local_once(move || this.show());
-                }
-            });
-            let pick = adw::PreferencesGroup::new();
-            pick.add(&picker);
-            page.add(&pick);
-            groups.push(pick);
-        }
-        if hub.ports.is_empty() {
-            settings.add(
-                &adw::ActionRow::builder()
-                    .title(glib::markup_escape_text(match &hub.notice {
-                        Some(notice) => notice,
-                        None if shape.update_required => "Update IasisOS to use this hub.",
-                        None => "Hub Unavailable",
-                    }))
-                    .title_lines(0)
-                    .build(),
-            );
-        } else {
-            let entry = adw::EntryRow::builder()
-                .title("Name")
-                .text(&hub.name)
-                .show_apply_button(true)
-                .tooltip_text("Use up to 16 printable ASCII characters. Leave blank for Iasis.")
-                .build();
-            shown_name.replace(hub.name.clone());
-            let (weak, serial) = (preferences.owner.clone(), hub.serial.clone());
-            let shown = shown_name.clone();
-            entry.connect_apply(move |entry| {
-                let name = entry.text().to_string();
-                if name != *shown.borrow()
-                    && let Some(app) = weak.upgrade()
-                {
-                    app.perform(Request::Rename {
-                        hub: serial.clone(),
-                        name,
-                    });
-                }
-            });
-            settings.add(&entry);
-            name = Some(entry);
-
-            let scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, 10.0, 100.0, 1.0);
-            scale.set_hexpand(true);
-            scale.set_valign(gtk::Align::Center);
-            scale.set_draw_value(false);
-            scale.set_value(f64::from(hub.brightness));
-            scale.update_property(&[gtk::accessible::Property::Label("Light Brightness")]);
-            let row = adw::ActionRow::builder().title("Light Brightness").build();
-            scale.set_width_request(180);
-            row.add_suffix(&scale);
-            settings.add(&row);
-            connect_brightness(preferences, &scale, &level, &reading, &hub.serial);
-            brightness = Some(scale);
-        }
-        page.add(&settings);
-        groups.push(settings);
-
-        let about = group("About");
-        let serial = property("Serial Number");
-        serial.set_subtitle(&hub.serial);
-        about.add(&serial);
-        let hardware = property("Hardware Version");
-        hardware.set_subtitle(hub.hardware.as_deref().unwrap_or("Unknown"));
-        about.add(&hardware);
-        if !hub.firmware.is_empty() {
-            let firmware = property("IasisOS");
-            firmware.set_subtitle(&hub.firmware);
-            if shape.updating {
-                firmware.add_suffix(&adw::Spinner::new());
-            } else if let Some(update) = &hub.update {
-                let button = gtk::Button::builder()
-                    .label(format!("Update to {}", update.version))
-                    .valign(gtk::Align::Center)
-                    .build();
-                let (weak, serial) = (preferences.owner.clone(), hub.serial.clone());
-                button.connect_clicked(move |_| {
-                    if let Some(app) = weak.upgrade() {
-                        app.update_firmware(&serial);
-                    }
-                });
-                firmware.add_suffix(&button);
-            }
-            about.add(&firmware);
-        }
-        page.add(&about);
-        groups.push(about);
-        Self {
-            shape,
-            groups,
-            name,
-            shown_name,
-            brightness,
-            level,
-            reading,
-        }
-    }
-
-    fn show(&self, hub: &HubView) {
-        if let Some(entry) = &self.name {
-            let mut shown = self.shown_name.borrow_mut();
-            // Keep an edit the user hasn't applied.
-            if entry.text() == *shown && *shown != hub.name {
-                entry.set_text(&hub.name);
-            }
-            shown.clone_from(&hub.name);
-        }
-        self.reading.set(hub.brightness);
-        if let Some(scale) = &self.brightness {
-            let value = self.level.borrow().value(hub.brightness);
-            if (scale.value() - value).abs() >= 0.5 {
-                scale.set_value(value);
-            }
-        }
-    }
-}
-
-/// A drag shows at once, and is sent once the thumb rests.
-fn connect_brightness(
-    preferences: &Rc<Preferences>,
-    scale: &gtk::Scale,
-    level: &Rc<RefCell<LightLevelEdit>>,
-    reading: &Rc<Cell<u8>>,
-    serial: &str,
-) {
-    let resting: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
-    let (owner, level, reading, serial) = (
-        preferences.owner.clone(),
-        level.clone(),
-        reading.clone(),
-        serial.to_owned(),
-    );
-    let shown = scale.downgrade();
-    scale.connect_change_value(move |_, _, value| {
-        level.borrow_mut().drag(value.clamp(10.0, 100.0));
-        if let Some(source) = resting.take() {
-            source.remove();
-        }
-        let (owner, level, reading, serial, shown, resting_slot) = (
-            owner.clone(),
-            level.clone(),
-            reading.clone(),
-            serial.clone(),
-            shown.clone(),
-            resting.clone(),
-        );
-        let source = glib::timeout_add_local_once(Duration::from_millis(250), move || {
-            resting_slot.take();
-            let Some(percent) = level.borrow_mut().release(reading.get()) else {
-                return;
-            };
-            let Some(app) = owner.upgrade() else { return };
-            glib::spawn_future_local(async move {
-                app.send(Request::Brightness {
-                    hub: serial,
-                    percent,
-                })
-                .await;
-                level.borrow_mut().reconcile(percent);
-                if let Some(scale) = shown.upgrade() {
-                    scale.set_value(level.borrow().value(reading.get()));
-                }
-            });
-        });
-        resting.replace(Some(source));
-        glib::Propagation::Proceed
-    });
-}
-
-/// Shows a submitted brightness until the agent has written it.
-#[derive(Debug, Default)]
-pub struct LightLevelEdit {
-    drag: Option<f64>,
-    submitted: Option<u8>,
-}
-
-impl LightLevelEdit {
-    pub fn value(&self, reading: u8) -> f64 {
-        self.drag
-            .unwrap_or_else(|| f64::from(self.submitted.unwrap_or(reading)))
-    }
-
-    pub fn drag(&mut self, value: f64) {
-        self.drag = Some(value);
-    }
-
-    pub fn release(&mut self, reading: u8) -> Option<u8> {
-        let percent = self.drag.take()?.round() as u8;
-        if percent == self.submitted.unwrap_or(reading) {
-            return None;
-        }
-        self.submitted = Some(percent);
-        Some(percent)
-    }
-
-    pub fn reconcile(&mut self, percent: u8) {
-        if self.submitted == Some(percent) {
-            self.submitted = None;
-        }
-    }
 }
 
 struct ImageRow {

@@ -7,11 +7,13 @@ mod app;
 mod downloads;
 #[cfg(test)]
 mod fixtures;
+mod hub;
 mod inspector;
 mod lights;
 mod locales;
 mod login;
 mod model;
+mod policy;
 mod preferences;
 mod row;
 mod tray;

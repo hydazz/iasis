@@ -4,13 +4,14 @@
 
 use std::{
     cell::{Cell, RefCell},
+    collections::BTreeMap,
     rc::{Rc, Weak},
 };
 
 use adw::prelude::*;
 use chrono::{DateTime, Utc};
 use gtk::{gdk, gio, glib};
-use iasis_api::{HubView, Operation, Port, Sharing, State};
+use iasis_api::{HubView, Operation, Port, PowerPolicy, Request, Sharing, State};
 
 use crate::{
     app::App,
@@ -32,8 +33,7 @@ struct Section {
     ports: Vec<Port>,
 }
 
-/// Only changes to the fixed captions require a new header. Allocation
-/// changes update labels in place so an open power popover stays open.
+/// Only changes to the fixed captions require a new header.
 struct Header {
     hub: HubView,
     sharing: Option<Sharing>,
@@ -73,6 +73,8 @@ pub struct Window {
     actions_button: gtk::MenuButton,
     power_labels: Cell<[Option<&'static str>; 3]>,
     title: adw::WindowTitle,
+    /// Switches every row and the inspector between Devices and Power.
+    mode: adw::ToggleGroup,
     /// When each restore in progress should finish, if known.
     finishes: RefCell<Vec<Option<DateTime<Utc>>>>,
     downloads: gtk::MenuButton,
@@ -82,7 +84,7 @@ pub struct Window {
     download: RefCell<Option<Download>>,
 }
 
-const ACTIONS: [&str; 9] = [
+const ACTIONS: [&str; 10] = [
     "restore",
     "revive",
     "dfu",
@@ -91,6 +93,7 @@ const ACTIONS: [&str; 9] = [
     "power-on",
     "power-off",
     "power-cycle",
+    "edit-label",
     "show-job",
 ];
 
@@ -168,6 +171,11 @@ impl Window {
         let title = adw::WindowTitle::new("Iasis", "");
         // The Details toggle sits at the end, over the pane it shows.
         let header = adw::HeaderBar::builder().title_widget(&title).build();
+        let mode = adw::ToggleGroup::new();
+        for label in ["Devices", "Power"] {
+            mode.add(adw::Toggle::builder().label(label).build());
+        }
+        header.pack_start(&mode);
         header.pack_end(&toggle);
         header.pack_end(&primary);
         header.pack_end(&activity);
@@ -198,7 +206,14 @@ impl Window {
 
         let list_view = adw::ToolbarView::builder().content(&content).build();
 
-        let inspector = Inspector::new();
+        let inspector = Inspector::new({
+            let owner = owner.clone();
+            move |policy| {
+                if let Some(app) = owner.upgrade() {
+                    app.window.set_policy(policy);
+                }
+            }
+        });
         let split = adw::OverlaySplitView::builder()
             .content(&list_view)
             .sidebar(&inspector.widget)
@@ -239,6 +254,7 @@ impl Window {
             actions_button: actions,
             power_labels: Cell::new([None; 3]),
             title,
+            mode,
             finishes: RefCell::default(),
             downloads,
             download_fraction,
@@ -252,6 +268,17 @@ impl Window {
     }
 
     fn connect(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.mode.connect_active_notify(move |_| {
+            if let Some(this) = weak.upgrade() {
+                for entry in this.entries.borrow().iter() {
+                    if let Entry::Port(row, _) = entry {
+                        row.show_power(this.shows_power());
+                    }
+                }
+                this.show_selection();
+            }
+        });
         for name in ACTIONS {
             let action = gio::SimpleAction::new(name, None);
             action.set_enabled(false);
@@ -416,7 +443,6 @@ impl Window {
                     || old.firmware != new.firmware
                     || old.update != new.update
                     || old.upstream_mbps != new.upstream_mbps
-                    || old.pool.is_some() != new.pool.is_some()
                     || old.ports.len() != new.ports.len()
                     || header.sharing != sharing
             });
@@ -430,6 +456,12 @@ impl Window {
                     view.install.connect_clicked(move |_| {
                         if let Some(app) = owner.upgrade() {
                             app.update_firmware(&serial);
+                        }
+                    });
+                    let (owner, serial) = (self.owner.clone(), group.hub.serial.clone());
+                    view.details.connect_clicked(move |_| {
+                        if let Some(app) = owner.upgrade() {
+                            app.open_hub_details(&serial);
                         }
                     });
                     Header {
@@ -493,6 +525,7 @@ impl Window {
             for device in &group.devices {
                 let row = Box::new(PortRow::new(device.port.number.number()));
                 row.update(device);
+                row.show_power(self.shows_power());
                 entries.push(Entry::Port(row, device.id()));
                 hubs.push(serial.clone());
             }
@@ -510,6 +543,21 @@ impl Window {
         }
         *self.entries.borrow_mut() = entries;
         self.rebuilding.set(false);
+    }
+
+    fn shows_power(&self) -> bool {
+        self.mode.active() == 1
+    }
+
+    fn set_policy(&self, policy: PowerPolicy) {
+        let Some(app) = self.app() else { return };
+        let mut hubs = BTreeMap::<String, Vec<Port>>::new();
+        for device in self.selected() {
+            hubs.entry(device.hub).or_default().push(device.port.number);
+        }
+        for (hub, ports) in hubs {
+            app.perform(Request::SetPowerPolicy { hub, ports, policy });
+        }
     }
 
     fn selected_ids(&self) -> Vec<DeviceId> {
@@ -541,7 +589,7 @@ impl Window {
     /// Updates the inspector and the actions after the selection or state changes.
     pub fn show_selection(&self) {
         let selected = self.selected();
-        self.inspector.show(&selected);
+        self.inspector.show(&selected, self.shows_power());
         let actions = DeviceActions::new(&selected);
         let power = [
             match model::power_requests(&selected, true).len() {
@@ -570,6 +618,7 @@ impl Window {
             ("power-on", power[0].is_some()),
             ("power-off", power[1].is_some()),
             ("power-cycle", power[2].is_some()),
+            ("edit-label", actions.label),
             ("show-job", actions.job.is_some()),
         ] {
             if let Some(action) = self
@@ -602,6 +651,11 @@ impl Window {
                     }
                 });
                 return;
+            }
+            "edit-label" => {
+                return if let [device] = self.selected().as_slice() {
+                    app.edit_label(device);
+                };
             }
             "show-job" => return app.show_activity(actions.job),
             _ => None,
@@ -744,6 +798,7 @@ fn action_menu(
             ),
             (off.unwrap_or_default(), "win.power-off", off.is_some()),
         ],
+        vec![("Edit Port Label…", "win.edit-label", listed(|a| a.label))],
         vec![(
             "Show in Activity",
             "win.show-job",

@@ -72,6 +72,14 @@ struct DeviceActionButtons: View {
                 }
             }
         }
+        Section {
+            if fullMenu || devices.count == 1 {
+                Button("Edit Port Label…", systemImage: "tag") {
+                    if let device = devices.first { browser?.editLabel(of: device) }
+                }
+                .disabled(devices.count != 1)
+            }
+        }
         if devices.count == 1, let job = devices.first?.job {
             Section {
                 Button("Show in Activity", systemImage: DeviceSymbol.activity) {

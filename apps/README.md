@@ -44,9 +44,9 @@ A slashed bolt means the port is off. Select it and choose **Turn On Port** in *
 
 **Cycle Power** briefly removes power from one connected device and starts the connection again. This can interrupt USB or wake a Mac. Wait for active jobs to finish.
 
-The hub shows how much of its power budget is reserved, including outstanding offers and estimated conversion losses. Choose the wattage to see the voltage, current and power available to each device. Iasis doesn't measure consumption.
+Each hub shows how much of its power budget is reserved, including outstanding offers and estimated conversion losses. Choose **Power** at the top of the window to see the policy and power available on every port. **Details** adds the port's share of the reservation. Iasis doesn't measure consumption.
 
-Each port follows a policy, which you can change with the [CLI](../crates/iasis/README.md#port-power):
+Each port follows a policy. Select one or more ports in **Power** and change it in **Details**, or use the [CLI](../crates/iasis/README.md#port-power):
 
 - **Automatic** shares power according to demand.
 - **Limit** caps the power on offer.
@@ -106,8 +106,10 @@ Sharing resumes after a device restarts and keeps the host awake while a port is
 
 Choose **Save Diagnostic Report…** from the **Help** menu on a Mac, the main menu on Linux or the toolbar's **…** menu on Windows. From the command line, run [`iasis report`](../crates/iasis/README.md#save-a-diagnostic-report).
 
-## Hub Settings
+## Hub Details and Port Labels
 
-In **Settings > Hubs**, select a hub to set its name and LED brightness. Both are stored on the hub. **About** shows the serial number, hardware version and installed IasisOS version. The hardware version is unknown if the agent cannot read the hub.
+To label a port, select it and choose **Actions > Edit Port Label…**. The hub stores the label, whatever is connected.
 
-Hover over **Update Available** beside a hub's name to compare the installed and available IasisOS versions. Finish active restores before clicking it. Installation starts immediately and briefly disconnects the hub and cuts port power. You can also update from **Settings > Hubs**.
+Click the info button beside a hub's name for its details. Set its name and LED brightness there. Both are stored on the hub. **Power** shows what the hub gets from its power supply, or how much current the ports share on host power. **About** shows the serial number, hardware version and installed IasisOS version. The hardware version is unknown if the agent cannot read the hub.
+
+Hover over **Update Available** beside a hub's name to compare the installed and available IasisOS versions. Finish active restores before clicking it. Installation starts immediately and briefly disconnects the hub and cuts port power. You can also update from the hub's details.

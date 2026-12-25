@@ -5,6 +5,7 @@ struct DevicesView: View {
     static let windowID = "devices"
 
     @Environment(\.openWindow) private var openWindow
+    @SceneStorage("showsPower") private var showsPower = false
     let browser: DeviceBrowser
     private var model: AgentModel {
         browser.model
@@ -60,6 +61,14 @@ struct DevicesView: View {
             }
         }
         .toolbar {
+            ToolbarItem(placement: .principal) {
+                Picker("View", selection: $showsPower) {
+                    Text("Devices").tag(false)
+                    Text("Power").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
             if let state, state.images.images.contains(where: { !$0.ready }) {
                 ToolbarItem {
                     DownloadsButton(model: model)
@@ -86,7 +95,9 @@ struct DevicesView: View {
         .inspector(isPresented: $browser.showsDetails) {
             Group {
                 let inspected = browser.inspected
-                if let device = inspected, !device.port.enabled, device.port.fault == nil {
+                if showsPower, !browser.selection.isEmpty {
+                    powerInspector(browser.selected)
+                } else if let device = inspected, !device.port.enabled, device.port.fault == nil {
                     let requests = [device].powerRequests(on: true)
                     Button("Turn On Port \(device.port.number)", systemImage: "bolt.fill") {
                         model.perform(requests)
@@ -94,7 +105,7 @@ struct DevicesView: View {
                     .disabled(requests.isEmpty)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let device = inspected, device.port.status != .empty {
-                    DeviceInspector(device: device)
+                    DeviceInspector(device: device, model: model, showsPower: false)
                         .id(device.id)
                 } else {
                     VStack {
@@ -154,9 +165,37 @@ struct DevicesView: View {
         } message: { prompt in
             Text(prompt.message)
         }
+        .alert(
+            "Label for Port \(browser.labelledPort?.port.number ?? 0)",
+            isPresented: Binding { browser.labelledPort != nil } set: { shown in
+                if !shown { browser.labelledPort = nil }
+            },
+            presenting: browser.labelledPort
+        ) { device in
+            TextField("Label", text: Bindable(browser).label)
+            Button("Save") {
+                model.perform([.setPortLabel(hub: device.serial, port: device.port.number, label: browser.label)])
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+        .limitToHubText($browser.label)
         .focusedSceneValue(\.deviceBrowser, browser)
         .focusedSceneValue(\.detailsVisibility, $browser.showsDetails)
         .frame(minWidth: 400, minHeight: 260)
+    }
+
+    @ViewBuilder private func powerInspector(_ devices: [Device]) -> some View {
+        if let device = devices.first, devices.count == 1 {
+            DeviceInspector(device: device, model: model, showsPower: true)
+                .id(device.id)
+        } else {
+            Form {
+                Section { Text("\(devices.count) Ports Selected") }
+                PowerPolicyEditor(devices: devices, model: model)
+            }
+            .formStyle(.grouped)
+            .id(devices.map(\.id))
+        }
     }
 
     private func portList(_ hubs: [HubDevices]) -> some View {
@@ -175,7 +214,7 @@ struct DevicesView: View {
                             .selectionDisabled()
                     }
                     ForEach(group.devices) { device in
-                        DeviceRowView(device: device)
+                        DeviceRowView(device: device, showsPower: showsPower)
                             .contentShape(.rect)
                             .simultaneousGesture(TapGesture().onEnded {
                                 browser.showsDetails = true
@@ -199,14 +238,21 @@ struct DevicesView: View {
 private struct HubHeader: View {
     let group: HubDevices
     let model: AgentModel
-    @State private var showsPower = false
+    @State private var showsDetails = false
 
     var body: some View {
         HStack {
             let hub = group.hub
             Text(hub.title)
                 .lineLimit(1)
-                .help("IasisOS \(hub.firmware), serial \(hub.serial)")
+            Button("Hub Details", systemImage: "info.circle") { showsDetails = true }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .help("Hub Details")
+                .accessibilityLabel("\(hub.title) Details")
+                .popover(isPresented: $showsDetails, arrowEdge: .bottom) {
+                    HubDetails(hub: hub, model: model)
+                }
             if let update = hub.update, !model.updating.contains(hub.serial) {
                 Button("Update Available") { model.updateFirmware(of: hub.serial) }
                     .buttonStyle(.link)
@@ -239,16 +285,8 @@ private struct HubHeader: View {
                         .accessibilityLabel(detail)
                 }
                 if let pool = group.hub.pool {
-                    Button {
-                        showsPower.toggle()
-                    } label: {
-                        Label("\(wholeWatts(pool.reservedMw)) / \(wholeWatts(pool.budgetMw)) W", systemImage: "powerplug.portrait")
-                    }
-                    .buttonStyle(.plain)
-                    .help("Show power agreements by port")
-                    .popover(isPresented: $showsPower) {
-                        PowerBreakdown(ports: group.hub.ports)
-                    }
+                    Label("\(wholeWatts(pool.reservedMw)) / \(wholeWatts(pool.budgetMw)) W", systemImage: "powerplug.portrait")
+                        .help("\(watts(pool.reservedMw)) reserved of \(watts(pool.budgetMw))")
                 }
             }
             .labelStyle(.titleAndIcon)
@@ -256,35 +294,6 @@ private struct HubHeader: View {
             .monospacedDigit()
             .foregroundStyle(.secondary)
         }
-    }
-}
-
-private struct PowerBreakdown: View {
-    let ports: [AgentState.Port]
-
-    var body: some View {
-        Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 8) {
-            GridRow {
-                Text("Port")
-                Text("Agreement")
-            }
-            .foregroundStyle(.secondary)
-            ForEach(ports) { port in
-                GridRow {
-                    Text(port.number.formatted())
-                    VStack(alignment: .leading) {
-                        Text(port.enabled ? port.power?.reading ?? "—" : "Off")
-                        if port.powerPolicy.mode != .automatic {
-                            Text(port.powerPolicy.title).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-            }
-        }
-        .font(.body)
-        .foregroundStyle(.primary)
-        .monospacedDigit()
-        .padding()
     }
 }
 

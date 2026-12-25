@@ -55,6 +55,14 @@ public sealed class Hub
     public FirmwareUpdate? Update { get; set; }
     public int? UpstreamMbps { get; set; }
     public Supply Supply { get; set; }
+    /// Fixed profiles the external supply offers.
+    public List<SupplyProfile> SupplyProfiles { get; set; } = [];
+    /// The profile in use, at the current the supply's cable can carry.
+    public SupplyProfile? SupplyProfile { get; set; }
+    /// Current the host's port advertises. Null for default USB power.
+    public int? HostAllowanceMa { get; set; }
+    /// Current the ports share on host power.
+    public int? HostLimitMa { get; set; }
     /// Why attached devices go without power. Null while the hub powers them all.
     public Shortage? Shortage { get; set; }
     public Pool? Pool { get; set; }
@@ -76,11 +84,15 @@ public sealed record PowerPolicy(PolicyMode Mode, int? Watts = null)
     public override string ToString() => Watts is int watts ? $"{Mode} {watts} W" : Mode.ToString();
 }
 
+public sealed record SupplyProfile(int Millivolts, int Milliamps);
+
 public sealed record Pool(uint BudgetMw, uint ReservedMw);
 
 public sealed class Port
 {
     public int Number { get; set; }
+    /// Saved on the hub, whatever is connected.
+    public string? Label { get; set; }
     public uint Generation { get; set; }
     public bool Enabled { get; set; }
     public bool Occupied { get; set; }
@@ -508,6 +520,7 @@ public sealed class UtcTimestamp : JsonConverter<DateTimeOffset>
 [JsonDerivedType(typeof(PowerRequest), "power")]
 [JsonDerivedType(typeof(PowerCycleRequest), "power_cycle")]
 [JsonDerivedType(typeof(SetPowerPolicyRequest), "set_power_policy")]
+[JsonDerivedType(typeof(SetPortLabelRequest), "set_port_label")]
 [JsonDerivedType(typeof(DebugUsbRequest), "debug_usb")]
 [JsonDerivedType(typeof(RenameRequest), "rename")]
 [JsonDerivedType(typeof(BrightnessRequest), "brightness")]
@@ -553,6 +566,9 @@ public sealed record AdvanceSetupRequest(List<Selection> Hubs) : Request;
 public sealed record PowerRequest(string Hub, int Port, bool On) : Request;
 
 public sealed record SetPowerPolicyRequest(string Hub, List<int> Ports, PowerPolicy Policy) : Request;
+
+/// An empty label clears it.
+public sealed record SetPortLabelRequest(string Hub, int Port, string Label) : Request;
 
 public sealed record PowerCycleRequest(List<Selection> Hubs) : Request;
 

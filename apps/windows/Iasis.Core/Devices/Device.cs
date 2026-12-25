@@ -347,19 +347,20 @@ public static class Numeric
 
 public static class PowerReadings
 {
-    public static string Reading(this PortPower power)
-    {
-        var volts = Scaled(power.Millivolts, 1000);
-        var current = power.Milliamps is > 0 and < 1000 ? $"{power.Milliamps} mA" : $"{Scaled(power.Milliamps, 1000)} A";
-        var watts = Scaled((long)power.Millivolts * power.Milliamps, 1_000_000);
-        return $"{(power.Agreement == PowerAgreement.Pd ? "" : "USB-C ")}{volts} V {current} ({watts} W)";
-    }
+    public static string Reading(this PortPower power) =>
+        $"{(power.Agreement == PowerAgreement.Pd ? "" : "USB-C ")}{Profile(power.Millivolts, power.Milliamps)}";
 
-    public static string Agreement(this Port port)
-    {
-        var agreement = port.Enabled ? port.Power?.Reading() ?? "—" : "Off";
-        return port.PowerPolicy.Mode == PolicyMode.Automatic ? agreement : $"{agreement}\n{port.PowerPolicy}";
-    }
+    public static string Reading(this SupplyProfile profile) => Profile(profile.Millivolts, profile.Milliamps);
+
+    public static string Amps(int milliamps) =>
+        milliamps is > 0 and < 1000 ? $"{milliamps} mA" : $"{Scaled(milliamps, 1000)} A";
+
+    /// Such as "15 V 3 A (45 W)".
+    private static string Profile(int millivolts, int milliamps) =>
+        $"{Scaled(millivolts, 1000)} V {Amps(milliamps)} ({Scaled((long)millivolts * milliamps, 1_000_000)} W)";
+
+    /// Rounded for a list, where <see cref="Reading(PortPower)"/> gives the exact agreement.
+    public static string Watts(long milliwatts) => $"{((decimal)milliwatts / 1000).ToString("0.#", CultureInfo.CurrentCulture)} W";
 
     public static int WholeWatts(uint milliwatts) => (int)((milliwatts + 500) / 1000);
 

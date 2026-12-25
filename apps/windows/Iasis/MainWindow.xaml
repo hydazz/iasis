@@ -3,6 +3,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:Iasis"
+    xmlns:toolkit="using:CommunityToolkit.WinUI.Controls"
     Title="Iasis">
     <Grid x:Name="Root" RowDefinitions="Auto,Auto,Auto,*">
         <Grid.KeyboardAccelerators>
@@ -18,6 +19,11 @@
         </TitleBar>
 
         <!-- Commands sit at the trailing edge, with Details outermost, over the pane it shows. -->
+        <toolkit:Segmented x:Name="Mode" Grid.Row="1" SelectedIndex="0" Margin="16,0" HorizontalAlignment="Left"
+                           VerticalAlignment="Center" AutomationProperties.Name="View">
+            <toolkit:SegmentedItem Content="Devices" />
+            <toolkit:SegmentedItem Content="Power" />
+        </toolkit:Segmented>
         <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,4,0">
             <CommandBar DefaultLabelPosition="Right" Background="Transparent" IsDynamicOverflowEnabled="False">
                 <AppBarButton x:Name="DownloadsButton" Label="Downloads" Visibility="Collapsed"
@@ -80,6 +86,12 @@
                             <MenuFlyoutItem x:Name="PowerOffItem" Click="PowerOff_Click">
                                 <MenuFlyoutItem.Icon>
                                     <FontIcon Glyph="&#xE945;" />
+                                </MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem x:Name="LabelItem" Text="Edit Port Label…" Click="Label_Click">
+                                <MenuFlyoutItem.Icon>
+                                    <FontIcon Glyph="&#xE8EC;" />
                                 </MenuFlyoutItem.Icon>
                             </MenuFlyoutItem>
                             <MenuFlyoutSeparator />
@@ -166,7 +178,7 @@
                     </ListView.ItemContainerStyle>
                     <ListView.ItemTemplate>
                         <DataTemplate x:DataType="local:PortRow">
-                            <Grid ColumnSpacing="8" ColumnDefinitions="Auto,20,*,Auto">
+                            <Grid ColumnSpacing="8" ColumnDefinitions="Auto,20,*,Auto,Auto">
                                 <TextBlock Text="{x:Bind Number, Mode=OneWay}" VerticalAlignment="Center"
                                            Width="18" TextAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 <local:KindIcon Grid.Column="1" Glyph="{x:Bind KindGlyph, Mode=OneWay}" Size="16" />
@@ -176,21 +188,36 @@
                                     <TextBlock Text="{x:Bind NoteText, Mode=OneWay}" Style="{x:Bind NoteStyle, Mode=OneWay}"
                                                TextTrimming="CharacterEllipsis" Margin="12,0,0,0" />
                                 </local:KeepFirst>
-                                <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                    <Grid Width="18" ToolTipService.ToolTip="{x:Bind LinkHelp, Mode=OneWay}">
-                                        <FontIcon Glyph="&#xECF0;" FontSize="14" Visibility="{x:Bind Usb2Visibility, Mode=OneWay}"
-                                                  Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                        <FontIcon Glyph="&#xECF0;" FontSize="14" Visibility="{x:Bind Usb3Visibility, Mode=OneWay}"
-                                                  Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-                                    </Grid>
-                                    <Grid Width="18" ToolTipService.ToolTip="{x:Bind PowerHelp, Mode=OneWay}">
-                                        <FontIcon Glyph="&#xE945;" FontSize="14" Visibility="{x:Bind PowerVisibility, Mode=OneWay}"
-                                                  Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                        <Viewbox Width="14" Height="14" Visibility="{x:Bind PowerOffVisibility, Mode=OneWay}">
-                                            <Path Width="24" Height="24" Stroke="{ThemeResource TextFillColorSecondaryBrush}"
-                                                  StrokeThickness="2" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                                                  Data="M2 2L22 22 M10 6L13.5 2.5A1.5 1.5 0 0 1 15.9 4.1L14 10H18.5A1.5 1.5 0 0 1 19.6 12.6L18 14 M14 18L10.5 21.5A1.5 1.5 0 0 1 8.1 19.9L10 14H5.5A1.5 1.5 0 0 1 4.4 11.4L8 8" />
-                                        </Viewbox>
+                                <TextBlock Grid.Column="3" Text="{x:Bind Label, Mode=OneWay}" VerticalAlignment="Center"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                    <!-- The label stays put between the views because both take this width. -->
+                                    <Grid Width="156">
+                                        <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right"
+                                                    Visibility="{x:Bind MarksVisibility, Mode=OneWay}">
+                                            <Grid Width="18" ToolTipService.ToolTip="{x:Bind LinkHelp, Mode=OneWay}">
+                                                <FontIcon Glyph="&#xECF0;" FontSize="14" Visibility="{x:Bind Usb2Visibility, Mode=OneWay}"
+                                                          Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                <FontIcon Glyph="&#xECF0;" FontSize="14" Visibility="{x:Bind Usb3Visibility, Mode=OneWay}"
+                                                          Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                            </Grid>
+                                            <Grid Width="18" ToolTipService.ToolTip="{x:Bind PowerHelp, Mode=OneWay}">
+                                                <FontIcon Glyph="&#xE945;" FontSize="14" Visibility="{x:Bind PowerVisibility, Mode=OneWay}"
+                                                          Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                <Viewbox Width="14" Height="14" Visibility="{x:Bind PowerOffVisibility, Mode=OneWay}">
+                                                    <Path Width="24" Height="24" Stroke="{ThemeResource TextFillColorSecondaryBrush}"
+                                                          StrokeThickness="2" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                          Data="M2 2L22 22 M10 6L13.5 2.5A1.5 1.5 0 0 1 15.9 4.1L14 10H18.5A1.5 1.5 0 0 1 19.6 12.6L18 14 M14 18L10.5 21.5A1.5 1.5 0 0 1 8.1 19.9L10 14H5.5A1.5 1.5 0 0 1 4.4 11.4L8 8" />
+                                                </Viewbox>
+                                            </Grid>
+                                        </StackPanel>
+                                        <!-- Fixed widths keep a policy in place as devices come and go. -->
+                                        <StackPanel Orientation="Horizontal" Spacing="8" Visibility="{x:Bind AllocationVisibility, Mode=OneWay}">
+                                            <TextBlock Text="{x:Bind Policy, Mode=OneWay}" Width="92" TextAlignment="Right"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            <TextBlock Text="{x:Bind Rating, Mode=OneWay}" Width="56" TextAlignment="Right"
+                                                       ToolTipService.ToolTip="{x:Bind PowerHelp, Mode=OneWay}" />
+                                        </StackPanel>
                                     </Grid>
                                     <local:MarkView Mark="{x:Bind Mark, Mode=OneWay}" Activity="{x:Bind Activity, Mode=OneWay}" />
                                 </StackPanel>
@@ -209,10 +236,14 @@
                                 <DataTemplate x:DataType="local:HubGroup">
                                     <StackPanel Spacing="6">
                                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                                            <Grid ColumnDefinitions="*,Auto" HorizontalAlignment="Left" ColumnSpacing="8">
+                                            <Grid ColumnDefinitions="*,Auto,Auto" HorizontalAlignment="Left" ColumnSpacing="8">
                                                 <TextBlock Text="{x:Bind Title, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}"
-                                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTipService.ToolTip="{x:Bind Detail, Mode=OneWay}" />
-                                                <HyperlinkButton Grid.Column="1" Content="Update Available" Padding="0" MinHeight="0"
+                                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                <Button Grid.Column="1" Background="Transparent" BorderThickness="0" Padding="4" MinHeight="0" MinWidth="0"
+                                                        Click="{x:Bind ShowDetails}" ToolTipService.ToolTip="Hub Details" AutomationProperties.Name="Hub Details">
+                                                    <FontIcon Glyph="&#xE946;" FontSize="14" />
+                                                </Button>
+                                                <HyperlinkButton Grid.Column="2" Content="Update Available" Padding="0" MinHeight="0"
                                                                  Visibility="{x:Bind UpdateVisibility, Mode=OneWay}" Click="{x:Bind InstallUpdate}"
                                                                  ToolTipService.ToolTip="{x:Bind UpdateHelp, Mode=OneWay}" />
                                             </Grid>
@@ -224,37 +255,15 @@
                                                     <FontIcon Glyph="&#xECF0;" FontSize="12" Visibility="{x:Bind Usb3Visibility, Mode=OneWay}"
                                                               Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                                                 </Grid>
-                                                <Button Visibility="{x:Bind PoolVisibility, Mode=OneWay}" Padding="4,0"
-                                                        Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="Show power agreements by port">
-                                                    <Button.Flyout>
-                                                        <Flyout>
-                                                            <StackPanel Spacing="8">
-                                                                <Grid ColumnDefinitions="44,210">
-                                                                    <TextBlock Text="Port" Style="{StaticResource CaptionSecondary}" />
-                                                                    <TextBlock Grid.Column="1" Text="Agreement" Style="{StaticResource CaptionSecondary}" />
-                                                                </Grid>
-                                                                <ItemsControl ItemsSource="{x:Bind}">
-                                                                    <ItemsControl.ItemTemplate>
-                                                                        <DataTemplate x:DataType="local:PortRow">
-                                                                            <Grid ColumnDefinitions="44,210" Padding="0,4">
-                                                                                <TextBlock Text="{x:Bind Number, Mode=OneWay}" />
-                                                                                <TextBlock Grid.Column="1" Text="{x:Bind Agreement, Mode=OneWay}" TextWrapping="Wrap" />
-                                                                            </Grid>
-                                                                        </DataTemplate>
-                                                                    </ItemsControl.ItemTemplate>
-                                                                </ItemsControl>
-                                                            </StackPanel>
-                                                        </Flyout>
-                                                    </Button.Flyout>
-                                                    <StackPanel Orientation="Horizontal" Spacing="4">
-                                                        <!-- Segoe Fluent Icons has no plug. This is apps/linux's tools.iasis-plug-symbolic. -->
-                                                        <Viewbox Width="12" Height="12">
-                                                            <Path Width="24" Height="24" Fill="{ThemeResource TextFillColorSecondaryBrush}"
-                                                                  Data="M8 8V2.5A1 1 0 0 1 10 2.5V8ZM14 8V2.5A1 1 0 0 1 16 2.5V8ZM5 8A1 1 0 0 1 6 7H18A1 1 0 0 1 19 8V12A5 5 0 0 1 14 17H10A5 5 0 0 1 5 12ZM7 9V12A3 3 0 0 0 10 15H14A3 3 0 0 0 17 12V9ZM13 16V21.5A1 1 0 0 1 11 21.5V16Z" />
-                                                        </Viewbox>
-                                                        <TextBlock Text="{x:Bind PoolText, Mode=OneWay}" Style="{StaticResource CaptionSecondary}" />
-                                                    </StackPanel>
-                                                </Button>
+                                                <StackPanel Orientation="Horizontal" Spacing="4" Visibility="{x:Bind PoolVisibility, Mode=OneWay}"
+                                                            ToolTipService.ToolTip="{x:Bind PoolDetail, Mode=OneWay}">
+                                                    <!-- Segoe Fluent Icons has no plug. This is apps/linux's tools.iasis-plug-symbolic. -->
+                                                    <Viewbox Width="12" Height="12">
+                                                        <Path Width="24" Height="24" Fill="{ThemeResource TextFillColorSecondaryBrush}"
+                                                              Data="M8 8V2.5A1 1 0 0 1 10 2.5V8ZM14 8V2.5A1 1 0 0 1 16 2.5V8ZM5 8A1 1 0 0 1 6 7H18A1 1 0 0 1 19 8V12A5 5 0 0 1 14 17H10A5 5 0 0 1 5 12ZM7 9V12A3 3 0 0 0 10 15H14A3 3 0 0 0 17 12V9ZM13 16V21.5A1 1 0 0 1 11 21.5V16Z" />
+                                                    </Viewbox>
+                                                    <TextBlock Text="{x:Bind PoolText, Mode=OneWay}" Style="{StaticResource CaptionSecondary}" />
+                                                </StackPanel>
                                             </StackPanel>
                                         </Grid>
                                         <StackPanel Orientation="Horizontal" Spacing="8" Visibility="{x:Bind NoticeVisibility, Mode=OneWay}">

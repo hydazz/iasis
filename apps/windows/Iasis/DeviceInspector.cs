@@ -52,8 +52,14 @@ public sealed partial class DeviceInspector : UserControl
     private readonly FactRow ecid = new("ECID");
 
     private readonly FactRow port = new("Port");
+    private readonly FactRow label = new("Label");
     private readonly FactRow usb = new("USB");
     private readonly FactRow power = new("Power");
+    private readonly FactRow reserved = new("Reserved");
+    private readonly Border connectionCard = Card();
+
+    private readonly Border policyCard = Card();
+    public PolicyEditor Policy { get; } = new();
 
     private readonly Border connectedCard = Card();
     private readonly StackPanel connected = new() { Spacing = 8 };
@@ -133,22 +139,37 @@ public sealed partial class DeviceInspector : UserControl
         identityCard.Child = new StackPanel { Spacing = 8, Children = { state, system, usbId, serial, ecid } };
         device.Children.Add(identityCard);
 
-        var connection = Card();
-        connection.Child = new StackPanel { Spacing = 8, Children = { port, usb, power } };
-        device.Children.Add(connection);
+        connectionCard.Child = new StackPanel { Spacing = 8, Children = { port, label, usb, power, reserved } };
+        device.Children.Add(connectionCard);
+
+        policyCard.Child = Policy;
+        device.Children.Add(policyCard);
 
         connectedCard.Child = new StackPanel { Spacing = 8, Children = { Make.Text("Connected Devices", "BodyStrongTextBlockStyle"), connected } };
         device.Children.Add(connectedCard);
 
         scroller.Content = device;
         Content = new Grid { Children = { scroller, empty } };
-        Show([], null);
+        Show([], null, false);
     }
 
-    public void Show(IReadOnlyList<Device> selected, AppleDevicesNotice? notice)
+    public void Show(IReadOnlyList<Device> selected, AppleDevicesNotice? notice, bool showsPower)
     {
-        var off = selected is [{ Port: { Enabled: false, Fault: null } }];
-        var device = !off && selected is [var single] && single.Port.Status is not PortStatus.Empty ? single : null;
+        Make.Collapse(policyCard, !showsPower);
+        Make.Collapse(reserved, !showsPower);
+        if (showsPower && selected.Count > 0)
+        {
+            Policy.Show(selected);
+        }
+        if (showsPower && selected.Count > 1)
+        {
+            ShowSelection(selected.Count);
+            return;
+        }
+        Make.Collapse(connectionCard, false);
+        Make.Collapse(kind, false);
+        var off = !showsPower && selected is [{ Port: { Enabled: false, Fault: null } }];
+        var device = !off && selected is [var single] && (showsPower || single.Port.Status is not PortStatus.Empty) ? single : null;
         Make.Collapse(emptyTitle, off);
         Make.Collapse(TurnOn, !off);
         if (off)
@@ -226,7 +247,7 @@ public sealed partial class DeviceInspector : UserControl
 
         Make.Collapse(statusCard, note is null && results.Count == 0 && device.Activity is null && device.Needs is null);
 
-        Make.Collapse(identityCard, !device.HasIdentity);
+        Make.Collapse(identityCard, showsPower || !device.HasIdentity);
         Make.Collapse(state, device.State is null);
         state.Value = device.State ?? "";
         Make.Collapse(system, device.Port.System is null);
@@ -245,13 +266,16 @@ public sealed partial class DeviceInspector : UserControl
 
         port.Value = $"{device.HubTitle} · {device.Port.Number}";
         var connection = device.Usb;
-        Make.Collapse(usb, connection is null);
+        Make.Collapse(label, device.Port.Label is null);
+        label.Value = device.Port.Label ?? "";
+        Make.Collapse(usb, showsPower || connection is null);
         usb.Value = connection ?? "";
-        Make.Collapse(power, device.Port.Power is null);
-        power.Value = device.Port.Power?.Reading() ?? "";
+        Make.Collapse(power, !showsPower && device.Port.Power is null);
+        power.Value = showsPower && !device.Port.Enabled ? "Off" : device.Port.Power?.Reading() ?? "None";
+        reserved.Value = PowerReadings.Watts(device.Port.ReservedMw);
 
         var devices = device.Port.ConnectedDevices;
-        Make.Collapse(connectedCard, devices.Count == 0);
+        Make.Collapse(connectedCard, showsPower || devices.Count == 0);
         while (connected.Children.Count > devices.Count)
         {
             connected.Children.RemoveAt(connected.Children.Count - 1);
@@ -266,6 +290,23 @@ public sealed partial class DeviceInspector : UserControl
             row.Label.Text = devices[i].Product ?? "Unknown Device";
             row.Value = devices[i].UsbId();
             ToolTipService.SetToolTip(row, devices[i].Vendor);
+        }
+    }
+
+    /// Several ports share only their policy.
+    private void ShowSelection(int count)
+    {
+        shown = null;
+        emptyTime.Tag = null;
+        Make.Collapse(empty, true);
+        Make.Collapse(scroller, false);
+        Make.Collapse(header, false);
+        Make.Collapse(kind, true);
+        name.Text = $"{count} Ports Selected";
+        ToolTipService.SetToolTip(name, null);
+        foreach (var card in new UIElement[] { model, statusCard, identityCard, connectionCard, connectedCard })
+        {
+            Make.Collapse(card, true);
         }
     }
 

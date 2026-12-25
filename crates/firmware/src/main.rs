@@ -179,7 +179,7 @@ async fn main(_spawner: Spawner) {
         firmware: FIRMWARE_VERSION,
         build: board::build(),
         debug_assertions: cfg!(debug_assertions),
-        name: protocol::HubName::default(),
+        name: protocol::Label::default(),
         hardware: hardware.id,
     };
     let run = Run {

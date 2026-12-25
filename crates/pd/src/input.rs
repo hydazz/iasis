@@ -21,17 +21,28 @@ pub struct Gear {
     current_50ma: u8,
 }
 
+/// The millivolts and milliamps a fixed PDO offers.
+pub fn fixed_profile(pdo: u32) -> Option<(u16, u16)> {
+    match parse_raw_pdo(pdo) {
+        PowerDataObject::FixedSupply(supply) => Some(profile(supply)),
+        _ => None,
+    }
+}
+
+fn profile(supply: FixedSupply) -> (u16, u16) {
+    (supply.raw_voltage() * 50, supply.raw_max_current() * 10)
+}
+
 impl Gear {
     fn from_fixed(supply: FixedSupply) -> Option<Self> {
-        let mv = u32::from(supply.raw_voltage()) * 50;
-        let ma = u32::from(supply.raw_max_current()) * 10;
+        let (mv, ma) = profile(supply);
         if !(50..=5000).contains(&ma) {
             return None;
         }
-        let selector = FIXED_MV.iter().position(|&v| in_range(v, mv))?;
+        let selector = FIXED_MV.iter().position(|&v| in_range(v, mv.into()))?;
         Some(Self {
             selector: selector as u8,
-            pdo_mv: mv as u16,
+            pdo_mv: mv,
             current_50ma: (ma / 50) as u8,
         })
     }

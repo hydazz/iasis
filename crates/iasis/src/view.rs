@@ -2,7 +2,8 @@
 
 use iasis_api::{
     self as api, AppleMode, AppleUsb, DeviceKind, DeviceMode, Diagnostics, HubView, JobKind,
-    OperationRun, Pool, PortUsb, PortView, StepState, Supply, Usb, UsbDevice, UsbIdentity, UsbLink,
+    OperationRun, Pool, PortUsb, PortView, StepState, Supply, SupplyProfile, Usb, UsbDevice,
+    UsbIdentity, UsbLink,
 };
 use iasis_protocol::{
     DebugActions, Info, Link, Observed, PORT_COUNT, Port, PortAction, PortState, PortStatus, Status,
@@ -52,6 +53,25 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
             iasis_protocol::Supply::HostPresence => Supply::Host,
             iasis_protocol::Supply::Off => Supply::Off,
         },
+        supply_profiles: status
+            .input_pdos
+            .into_iter()
+            .take_while(|&pdo| pdo != 0)
+            .filter_map(iasis_pd::input::fixed_profile)
+            .map(|(millivolts, milliamps)| SupplyProfile {
+                millivolts,
+                milliamps,
+            })
+            .collect(),
+        supply_profile: status
+            .ch224_current_50ma
+            .filter(|_| status.supply == iasis_protocol::Supply::External)
+            .map(|units| SupplyProfile {
+                millivolts: status.input_requested_mv,
+                milliamps: u16::from(units) * 50,
+            }),
+        host_allowance_ma: some(status.host_allowance_ma),
+        host_limit_ma: some(status.host_limit_ma),
         shortage: shortage(status),
         pool: (status.supply == iasis_protocol::Supply::External).then(|| Pool {
             budget_mw: status.power_budget_mw,
@@ -64,8 +84,10 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
             .map(|port| {
                 let state = &status.ports[port.index()];
                 let power = state.power();
+                let label = status.settings.port_labels[port.index()].as_str();
                 PortView {
                     number: port,
+                    label: (!label.is_empty()).then(|| label.to_owned()),
                     generation: state.generation,
                     enabled: state.enabled,
                     occupied: state.occupied(),
@@ -115,6 +137,11 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
             .into(),
         notice: None,
     }
+}
+
+/// The firmware reports an absent current as 0.
+fn some(milliamps: u16) -> Option<u16> {
+    (milliamps != 0).then_some(milliamps)
 }
 
 /// Why attached devices go without power. A port still on host power keeps the limit after
@@ -721,7 +748,7 @@ pub(crate) mod tests {
             firmware: [0, 1, 0],
             build: iasis_protocol::Build([0; 20]),
             debug_assertions: false,
-            name: iasis_protocol::HubName::default(),
+            name: iasis_protocol::Label::default(),
             hardware: HardwareId::V1_0_0,
         }
     }
@@ -879,6 +906,34 @@ pub(crate) mod tests {
         );
         port.state = PortState::Unattached;
         assert_eq!(port.power(), None);
+    }
+
+    #[test]
+    fn a_hub_reports_its_supply_and_host_power() {
+        let profile = |millivolts, milliamps| SupplyProfile {
+            millivolts,
+            milliamps,
+        };
+        let mut status = Status {
+            supply: iasis_protocol::Supply::External,
+            // 5 V 3 A, a 3.3-21 V 5 A PPS profile, then 20 V 5 A.
+            input_pdos: [0x0801_912c, 0xc1a4_2164, 0x0006_41f4, 0, 0, 0, 0],
+            input_requested_mv: 20_000,
+            // The cable carries 3 A.
+            ch224_current_50ma: Some(60),
+            host_allowance_ma: 3000,
+            ..Status::default()
+        };
+        let view = hub(1, &info(), &status);
+        assert_eq!(
+            view.supply_profiles,
+            [profile(5000, 3000), profile(20_000, 5000)]
+        );
+        assert_eq!(view.supply_profile, Some(profile(20_000, 3000)));
+        assert_eq!(view.host_allowance_ma, Some(3000));
+        assert_eq!(view.host_limit_ma, None);
+        status.supply = iasis_protocol::Supply::HostPresence;
+        assert_eq!(hub(1, &info(), &status).supply_profile, None);
     }
 
     #[test]

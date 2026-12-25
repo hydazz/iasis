@@ -115,7 +115,10 @@ fn header(state: &State, hub: &HubView) -> String {
 }
 
 fn grid(state: &State, hub: &HubView, screen: &Screen) -> Grid {
-    let mut grid = Grid::new(["PORT", "DEVICE", "LINK", "POWER", "POLICY", "STATUS"]).flexible(1);
+    let mut grid = Grid::new([
+        "PORT", "LABEL", "DEVICE", "LINK", "POWER", "POLICY", "STATUS",
+    ])
+    .flexible(2);
     for port in &hub.ports {
         let measurement = |value: Option<String>| {
             if port.enabled && port.occupied {
@@ -126,6 +129,7 @@ fn grid(state: &State, hub: &HubView, screen: &Screen) -> Grid {
         };
         grid.row([
             port.number.number().to_string(),
+            port.label.clone().unwrap_or_default(),
             words::device(port).unwrap_or_default(),
             measurement(words::link(port)),
             measurement(port.power.map(words::power)),

@@ -22,6 +22,21 @@ pub fn run(client: &mut Client, command: PortCommand) -> Result<bool> {
             verbose,
             view,
         } => return show(client, &ports, hub.hub.as_deref(), verbose.verbose, view),
+        PortCommand::Label { port, label, hub } => {
+            let state = client.state()?;
+            let hub = target::hub(&state, hub.hub.as_deref())?;
+            client.request(&Request::SetPortLabel {
+                hub: hub.serial.clone(),
+                port,
+                label: label.clone(),
+            })?;
+            let result = if label.is_empty() {
+                "label cleared".into()
+            } else {
+                format!("label {label:?}")
+            };
+            done(&hub.title, &[port], &result)
+        }
         PortCommand::Power {
             state: PowerSwitch::Cycle,
             act,

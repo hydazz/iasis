@@ -295,6 +295,13 @@
       },
       "settings": {
         "name": "",
+        "port_labels": [
+          "",
+          "",
+          "",
+          "",
+          ""
+        ],
         "brightness": 50
       },
       "settings_full": false

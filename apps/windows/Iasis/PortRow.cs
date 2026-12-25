@@ -24,7 +24,7 @@ public sealed partial class PortRow(Device device) : INotifyPropertyChanged
 
     public string Name => Device.Name ?? "";
 
-    public string Agreement => Device.Port.Agreement();
+    public string Label => Device.Port.Label ?? "";
 
     /// The name reads secondary until the agent identifies a device.
     public Style? NameStyle => Device.Port.Device is null ? Theme.Style("Secondary") : null;
@@ -47,21 +47,33 @@ public sealed partial class PortRow(Device device) : INotifyPropertyChanged
 
     public string PowerHelp => !Device.Port.Enabled ? "Port Off" : Device.Port.Power is { } power ? $"Powered, {power.Reading()}" : "";
 
+    /// The Power view replaces the connection marks with the policy and allocation.
+    public Visibility AllocationVisibility { get; private set; } = Visibility.Collapsed;
+
+    public Visibility MarksVisibility => Visible(AllocationVisibility == Visibility.Collapsed);
+
+    public string Policy => Device.Port.PowerPolicy is { Mode: not PolicyMode.Automatic } policy ? policy.ToString() : "";
+
+    public string Rating => !Device.Port.Enabled ? "Off"
+        : Device.Port.Power is { } power ? PowerReadings.Watts((long)power.Millivolts * power.Milliamps / 1000) : "";
+
     public Mark Mark => Device.Mark;
 
     public string Activity => Device.Activity ?? "";
 
-    public void Update(Device device)
+    public void Update(Device device, bool power)
     {
         Device = device;
+        AllocationVisibility = Visible(power);
         PropertyChanged?.Invoke(this, All);
     }
 
     /// Names the list item for screen readers.
     public override string ToString()
     {
-        var label = $"Port {Number}, {Device.Name ?? (Device.Port.Enabled ? "not connected" : "off")}";
-        return Device.Summary is { } status ? $"{label}, {status}" : label;
+        var label = Device.Port.Label is { } text ? $", {text}" : "";
+        var port = $"Port {Number}{label}, {Device.Name ?? (Device.Port.Enabled ? "not connected" : "off")}";
+        return Device.Summary is { } status ? $"{port}, {status}" : port;
     }
 
     private static Visibility Visible(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
@@ -76,8 +88,6 @@ public sealed partial class HubGroup(string serial) : ObservableCollection<PortR
 
     public string Title { get; private set; } = "";
 
-    public string Detail { get; private set; } = "";
-
     private UsbLink? upstream;
 
     public string UpstreamDetail { get; private set; } = "";
@@ -87,6 +97,8 @@ public sealed partial class HubGroup(string serial) : ObservableCollection<PortR
     public Visibility Usb3Visibility => upstream == UsbLink.Usb3 ? Visibility.Visible : Visibility.Collapsed;
 
     public string PoolText { get; private set; } = "";
+
+    public string PoolDetail { get; private set; } = "";
 
     public Visibility PoolVisibility => PoolText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
@@ -102,17 +114,21 @@ public sealed partial class HubGroup(string serial) : ObservableCollection<PortR
 
     public Action<string>? UpdateFirmware { get; set; }
 
+    public Action<string>? OpenDetails { get; set; }
+
     public void InstallUpdate() => UpdateFirmware?.Invoke(Serial);
+
+    public void ShowDetails() => OpenDetails?.Invoke(Serial);
 
     public override string ToString() => Title;
 
-    public void Update(HubDevices hub, bool updating)
+    public void Update(HubDevices hub, bool updating, bool power)
     {
         Title = hub.Hub.Title;
-        Detail = hub.Hub.Detail();
         upstream = hub.Hub.Upstream();
         UpstreamDetail = hub.Hub.UpstreamDetail() ?? "";
         PoolText = hub.Hub.PoolText() ?? "";
+        PoolDetail = hub.Hub.PoolDetail() ?? "";
         Notice = hub.Hub.Message() ?? "";
         var update = hub.Hub.Update;
         UpdateVisibility = update is not null && !updating ? Visibility.Visible : Visibility.Collapsed;
@@ -125,7 +141,8 @@ public sealed partial class HubGroup(string serial) : ObservableCollection<PortR
             var existing = this.Skip(index).FirstOrDefault(row => row.Id == device.Id);
             if (existing is null)
             {
-                Insert(index, new PortRow(device));
+                existing = new PortRow(device);
+                Insert(index, existing);
             }
             else
             {
@@ -134,8 +151,8 @@ public sealed partial class HubGroup(string serial) : ObservableCollection<PortR
                 {
                     Move(at, index);
                 }
-                existing.Update(device);
             }
+            existing.Update(device, power);
             index++;
         }
         while (Count > index)

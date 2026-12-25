@@ -15,9 +15,11 @@ use iasis_api::{Operation, Reply, Request, Selection, State};
 use crate::{
     activity::Activity,
     agent::{self, Event, Failure},
+    hub::HubDetails,
     lights,
-    model::{self, DeviceActions, RestoreConfirmation},
+    model::{self, Device, DeviceActions, RestoreConfirmation},
     preferences::Preferences,
+    row::limit_to_hub_text,
     tray::{self, Command, DeviceCommand},
     window::Window,
 };
@@ -40,6 +42,7 @@ pub struct App {
     prompting: Cell<bool>,
     tray: Option<ksni::blocking::Handle<tray::Tray>>,
     preferences: RefCell<Weak<Preferences>>,
+    hub_details: RefCell<Weak<HubDetails>>,
     activity: RefCell<Weak<Activity>>,
     /// Whether Activity shows its details pane, kept while the window is closed.
     pub activity_details: Cell<bool>,
@@ -62,6 +65,7 @@ impl App {
             prompting: Cell::new(false),
             tray,
             preferences: RefCell::default(),
+            hub_details: RefCell::default(),
             activity: RefCell::default(),
             activity_details: Cell::new(true),
             lights: glib::WeakRef::new(),
@@ -153,6 +157,9 @@ impl App {
         self.window.show();
         if let Some(preferences) = self.preferences.borrow().upgrade() {
             preferences.show();
+        }
+        if let Some(details) = self.hub_details.borrow().upgrade() {
+            self.show_hub_details(&details);
         }
         if let Some(activity) = self.activity.borrow().upgrade() {
             activity.show();
@@ -295,6 +302,33 @@ impl App {
         });
     }
 
+    pub fn edit_label(self: &Rc<Self>, device: &Device) {
+        let dialog = adw::AlertDialog::new(
+            Some(&format!("Label for Port {}", device.port.number.number())),
+            None,
+        );
+        dialog.add_responses(&[("cancel", "Cancel"), ("save", "Save")]);
+        dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
+        dialog.set_default_response(Some("save"));
+        dialog.set_close_response("cancel");
+        let entry = gtk::Entry::builder()
+            .text(device.port.label.as_deref().unwrap_or_default())
+            .activates_default(true)
+            .build();
+        limit_to_hub_text(&entry);
+        dialog.set_extra_child(Some(&entry));
+        let (this, id) = (self.clone(), device.id());
+        glib::spawn_future_local(async move {
+            if dialog.choose_future(Some(&this.window.window)).await == "save" {
+                this.perform(Request::SetPortLabel {
+                    hub: id.hub,
+                    port: id.port,
+                    label: entry.text().into(),
+                });
+            }
+        });
+    }
+
     /// The agent lists a hub once it accepts its update.
     pub fn updating(&self) -> BTreeSet<String> {
         self.state()
@@ -428,6 +462,32 @@ impl App {
         }
         if preferences.dialog.parent().is_none() {
             preferences.dialog.present(Some(&self.window.window));
+        }
+    }
+
+    pub fn open_hub_details(self: &Rc<Self>, serial: &str) {
+        let details = {
+            let state = self.state();
+            let hubs = state.as_ref().map_or(&[][..], |state| &state.hubs);
+            let Some(hub) = hubs.iter().find(|hub| hub.serial == serial) else {
+                return;
+            };
+            HubDetails::new(Rc::downgrade(self), hub)
+        };
+        *self.hub_details.borrow_mut() = Rc::downgrade(&details);
+        self.show_hub_details(&details);
+        details.dialog.present(Some(&self.window.window));
+    }
+
+    /// Closes the details of a hub that has gone.
+    fn show_hub_details(&self, details: &HubDetails) {
+        let state = self.state();
+        let hubs = state.as_ref().map_or(&[][..], |state| &state.hubs);
+        match hubs.iter().find(|hub| hub.serial == details.serial) {
+            Some(hub) => details.show(hub, self.updating().contains(&hub.serial)),
+            None => {
+                details.dialog.force_close();
+            }
         }
     }
 

@@ -3,7 +3,7 @@
 use chrono::{DateTime, Utc};
 use iasis_api::{
     DeviceMode, HubView, JobKind, OperationSummary, Pool, PortPower, PortStatus, PortView,
-    PowerAgreement, Supply, SystemVersion, UsbIdentity, UsbLink,
+    PowerAgreement, Supply, SupplyProfile, SystemVersion, UsbIdentity, UsbLink,
 };
 use iasis_protocol::ThermistorLocation;
 
@@ -159,6 +159,14 @@ pub fn supply(hub: &HubView) -> &'static str {
         Supply::Host => "Host",
         Supply::Off => "None",
     }
+}
+
+pub fn supply_profile(profile: SupplyProfile) -> String {
+    format!(
+        "{} {}",
+        volts(profile.millivolts.into()),
+        amps(profile.milliamps.into())
+    )
 }
 
 fn generation(link: UsbLink) -> &'static str {

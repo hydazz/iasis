@@ -221,6 +221,18 @@ pub fn set_class(widget: &impl IsA<gtk::Widget>, class: &str, on: bool) {
     }
 }
 
+/// Refuses an edit the hub couldn't store, which holds up to 16 printable ASCII characters.
+pub fn limit_to_hub_text(field: &impl IsA<gtk::Editable>) {
+    let text = field.delegate().and_downcast::<gtk::Text>().unwrap();
+    text.set_max_length(16);
+    text.connect_insert_text(|text, added, _| {
+        if !added.bytes().all(|byte| (b' '..=b'~').contains(&byte)) {
+            text.error_bell();
+            text.stop_signal_emission_by_name("insert-text");
+        }
+    });
+}
+
 pub const SHARING_ICON: &str = "network-wired-symbolic";
 pub const LINK_ICON: &str = "tools.iasis-usb-symbolic";
 pub const POWER_ICON: &str = "tools.iasis-zap-symbolic";
@@ -234,9 +246,18 @@ pub struct PortRow {
     kind: gtk::Image,
     name: gtk::Label,
     note: gtk::Label,
+    label: gtk::Label,
     sharing: gtk::Image,
     link: gtk::Image,
     power: gtk::Image,
+    /// Takes the wider view's width, so the label stays put between them.
+    views: gtk::Stack,
+    marks: gtk::Box,
+    /// The Power view's columns, which keep their width so a policy stays put as devices
+    /// come and go.
+    allocation: gtk::Box,
+    policy: gtk::Label,
+    rating: gtk::Label,
     mark: MarkView,
     shown: RefCell<Option<Device>>,
 }
@@ -269,6 +290,7 @@ impl PortRow {
             .ellipsize(gtk::pango::EllipsizeMode::End)
             .build();
         let spacer = gtk::Box::builder().hexpand(true).build();
+        let label = gtk::Label::builder().css_classes(["dimmed"]).build();
         let place = || {
             gtk::Image::builder()
                 .pixel_size(16)
@@ -283,11 +305,29 @@ impl PortRow {
         line.append(&name);
         line.append(&note);
         line.append(&spacer);
-        let marks = gtk::Box::builder().spacing(4).build();
+        line.append(&label);
+        let views = gtk::Stack::new();
+        let marks = gtk::Box::builder()
+            .spacing(4)
+            .halign(gtk::Align::End)
+            .build();
         marks.append(&sharing);
         marks.append(&link);
         marks.append(&power);
-        line.append(&marks);
+        views.add_child(&marks);
+        let column = |width, classes: &[&str]| {
+            gtk::Label::builder()
+                .xalign(1.0)
+                .width_request(width)
+                .css_classes(classes.to_vec())
+                .build()
+        };
+        let (policy, rating) = (column(92, &["dimmed"]), column(56, &["numeric"]));
+        let allocation = gtk::Box::builder().spacing(8).build();
+        allocation.append(&policy);
+        allocation.append(&rating);
+        views.add_child(&allocation);
+        line.append(&views);
         line.append(&mark.widget);
         let row = gtk::ListBoxRow::builder().child(&line).build();
         Self {
@@ -295,12 +335,23 @@ impl PortRow {
             kind,
             name,
             note,
+            label,
             sharing,
             link,
             power,
+            views,
+            marks,
+            allocation,
+            policy,
+            rating,
             mark,
             shown: RefCell::default(),
         }
+    }
+
+    pub fn show_power(&self, power: bool) {
+        self.views
+            .set_visible_child(if power { &self.allocation } else { &self.marks });
     }
 
     pub fn update(&self, device: &Device) {
@@ -312,14 +363,19 @@ impl PortRow {
         let name = device.name();
         self.name.set_label(name.unwrap_or_default());
         self.name.set_tooltip_text(name);
+        let label = port.label.as_deref();
+        self.label.set_label(label.unwrap_or_default());
         if !port.enabled || port.status == iasis_api::PortStatus::Empty {
             let state = if port.enabled { "not connected" } else { "off" };
-            let mut label = format!("Port {}, {state}", port.number.number());
+            let mut spoken = format!("Port {}", port.number.number());
+            for part in label.into_iter().chain([state]) {
+                spoken.push_str(&format!(", {part}"));
+            }
             if let Some(fault) = &port.fault {
-                label.push_str(&format!(", {fault}"));
+                spoken.push_str(&format!(", {fault}"));
             }
             self.row
-                .update_property(&[gtk::accessible::Property::Label(&label)]);
+                .update_property(&[gtk::accessible::Property::Label(&spoken)]);
         } else {
             self.row.reset_property(gtk::AccessibleProperty::Label);
         }
@@ -352,6 +408,22 @@ impl PortRow {
                 self.sharing.set_tooltip_text(None);
             }
         }
+        self.policy.set_label(&match port.power_policy {
+            PowerPolicy::Automatic => String::new(),
+            PowerPolicy::Limit(watts) => format!("Limit {watts} W"),
+            PowerPolicy::Priority(watts) => format!("Priority {watts} W"),
+        });
+        let power = port.power.as_ref().filter(|_| port.enabled);
+        self.rating.set_label(&match power {
+            Some(power) => {
+                model::watts(u32::from(power.millivolts) * u32::from(power.milliamps) / 1000)
+            }
+            None if port.enabled => String::new(),
+            None => "Off".into(),
+        });
+        self.rating
+            .set_tooltip_text(power.map(model::power_reading).as_deref());
+        set_class(&self.rating, "dimmed", !port.enabled);
         let link = port.link.filter(|_| port.enabled);
         self.link.set_icon_name(link.map(|_| LINK_ICON));
         self.link.set_tooltip_text(
@@ -384,8 +456,9 @@ impl PortRow {
 pub struct HubHeader {
     pub widget: gtk::Box,
     pub install: gtk::Button,
-    pool: gtk::Label,
-    rows: Vec<gtk::Label>,
+    pub details: gtk::Button,
+    pool: gtk::Box,
+    reserved: gtk::Label,
 }
 
 impl HubHeader {
@@ -403,9 +476,17 @@ impl HubHeader {
             .xalign(0.0)
             .ellipsize(gtk::pango::EllipsizeMode::End)
             .css_classes(["heading"])
-            .tooltip_text(format!("IasisOS {}, serial {}", hub.firmware, hub.serial))
             .build();
-        header.append(&title);
+        let details = gtk::Button::builder()
+            .icon_name("help-about-symbolic")
+            .css_classes(["flat", "dimmed"])
+            .valign(gtk::Align::Center)
+            .tooltip_text("Hub Details")
+            .build();
+        let heading = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        heading.append(&title);
+        heading.append(&details);
+        header.append(&heading);
         let install = gtk::Button::builder()
             .label("Update Available")
             .css_classes(["flat", "accent"])
@@ -459,78 +540,32 @@ impl HubHeader {
                 item.add_css_class("accent");
             }
         }
-        let pool = gtk::Label::new(None);
-        let mut rows = Vec::new();
-        if hub.pool.is_some() {
-            let label = caption(PLUG_ICON, "Show power agreements by port");
-            label.append(&pool);
-            let grid = gtk::Grid::builder()
-                .column_spacing(18)
-                .row_spacing(8)
-                .margin_top(8)
-                .margin_bottom(8)
-                .margin_start(8)
-                .margin_end(8)
-                .build();
-            let cell = |column, row, text: Option<&str>| {
-                let label = gtk::Label::new(text);
-                label.set_xalign(0.0);
-                label.add_css_class(if row == 0 { "dimmed" } else { "numeric" });
-                grid.attach(&label, column, row, 1, 1);
-                label
-            };
-            cell(0, 0, Some("Port"));
-            cell(1, 0, Some("Agreement"));
-            for port in &hub.ports {
-                let row = i32::from(port.number.number());
-                cell(0, row, Some(&row.to_string()));
-                rows.push(cell(1, row, None));
-            }
-            let button = gtk::MenuButton::builder()
-                .child(&label)
-                .css_classes(["flat"])
-                .popover(&gtk::Popover::builder().child(&grid).build())
-                .build();
-            button.update_property(&[gtk::accessible::Property::Label("Power agreements")]);
-            header.append(&button);
-        }
+        let pool = caption(PLUG_ICON, "");
+        let reserved = gtk::Label::new(None);
+        pool.append(&reserved);
+        header.append(&pool);
         Self {
             widget: header,
             install,
+            details,
             pool,
-            rows,
+            reserved,
         }
     }
 
     pub fn update(&self, hub: &HubView) {
+        self.pool.set_visible(hub.pool.is_some());
         let Some(pool) = hub.pool else { return };
-        self.pool.set_label(&format!(
+        self.reserved.set_label(&format!(
             "{} / {} W",
             model::whole_watts(pool.reserved_mw),
             model::whole_watts(pool.budget_mw)
         ));
-        for (port, reading) in hub.ports.iter().zip(&self.rows) {
-            let mut agreement = if port.enabled {
-                port.power
-                    .as_ref()
-                    .map(model::power_reading)
-                    .unwrap_or_else(|| "—".into())
-            } else {
-                "Off".into()
-            };
-            match port.power_policy {
-                PowerPolicy::Automatic => {}
-                PowerPolicy::Priority(w) => agreement.push_str(&format!(
-                    "
-Priority {w} W"
-                )),
-                PowerPolicy::Limit(w) => agreement.push_str(&format!(
-                    "
-Limit {w} W"
-                )),
-            }
-            reading.set_label(&agreement);
-        }
+        self.pool.set_tooltip_text(Some(&format!(
+            "{} reserved of {}",
+            model::watts(pool.reserved_mw),
+            model::watts(pool.budget_mw)
+        )));
     }
 }
 

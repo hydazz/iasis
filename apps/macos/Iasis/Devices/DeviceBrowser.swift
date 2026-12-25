@@ -10,6 +10,9 @@ final class DeviceBrowser {
     var showsAllJobs = true
     var jobToReveal: UInt64?
     var restorePrompt: RestorePrompt?
+    /// The port whose label is being edited.
+    var labelledPort: Device?
+    var label = ""
     private(set) var preparation: String?
     @ObservationIgnored private var planning: Task<Void, Never>?
 
@@ -21,6 +24,11 @@ final class DeviceBrowser {
         selection = [id]
         showsDetails = true
         portToReveal = id
+    }
+
+    func editLabel(of device: Device) {
+        label = device.port.label ?? ""
+        labelledPort = device
     }
 
     func openJob(_ job: AgentState.RecordedJob) {

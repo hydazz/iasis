@@ -4,7 +4,7 @@ using Microsoft.UI.Xaml.Controls;
 
 namespace Iasis;
 
-/// General, Restore, Hubs and Images settings.
+/// General, Restore and Images settings.
 public sealed partial class SettingsWindow : Window
 {
     private readonly AgentModel model;
@@ -22,7 +22,7 @@ public sealed partial class SettingsWindow : Window
     public SettingsWindow(App app, AgentModel model)
     {
         this.model = model;
-        foreach (var (title, glyph) in new[] { ("General", Glyphs.Settings), ("Restore", Glyphs.Restore), ("Hubs", Glyphs.Hubs), ("Images", "\uEDA2") })
+        foreach (var (title, glyph) in new[] { ("General", Glyphs.Settings), ("Restore", Glyphs.Restore), ("Images", "\uEDA2") })
         {
             navigation.MenuItems.Add(new NavigationViewItem { Content = title, Tag = title, Icon = new FontIcon { Glyph = glyph } });
         }
@@ -47,7 +47,6 @@ public sealed partial class SettingsWindow : Window
         page = name switch
         {
             "Restore" => new RestorePage(this, model),
-            "Hubs" => new HubsPage(model),
             "Images" => new ImagesPage(this, model),
             _ => new GeneralPage(),
         };
@@ -83,8 +82,12 @@ public abstract partial class SettingsPage : StackPanel
     {
     }
 
-    protected void Section(string title) =>
-        Children.Add(new TextBlock { Text = title, Style = Theme.Style("SectionHeader") });
+    protected TextBlock Section(string title)
+    {
+        var header = new TextBlock { Text = title, Style = Theme.Style("SectionHeader") };
+        Children.Add(header);
+        return header;
+    }
 
     protected void Footer(string text) => Children.Add(new TextBlock
     {

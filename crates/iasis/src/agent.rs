@@ -1771,13 +1771,21 @@ impl Agent {
             Request::SetPowerPolicy { hub, ports, policy } => {
                 self.set_power_policy(&hub, &ports, policy)
             }
+            Request::SetPortLabel { hub, port, label } => self.hub(&hub).and_then(|(_, link)| {
+                let label = label.trim();
+                link.hub().set_port_label(port, label)?;
+                link.wait_for_setting(|status| {
+                    status.settings.port_labels[port.index()].as_str() == label
+                })
+            }),
             Request::DebugUsb { hub, port, on } => self.debug_usb(&hub, port, on),
             Request::Brightness { hub, percent } => self.hub(&hub).and_then(|(_, link)| {
                 link.hub().brightness(percent)?;
                 link.wait_for_setting(|status| status.settings.brightness == percent)
             }),
             Request::Rename { hub, name } => self.hub(&hub).and_then(|(_, link)| {
-                link.hub().rename(&name)?;
+                let name = name.trim();
+                link.hub().rename(name)?;
                 link.wait_for_setting(|status| status.settings.name.as_str() == name)
             }),
             Request::Update { hub, bytes } => {

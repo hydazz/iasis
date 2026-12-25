@@ -2,6 +2,7 @@ import SwiftUI
 
 struct DeviceRowView: View {
     let device: Device
+    let showsPower: Bool
 
     var body: some View {
         HStack(spacing: 8) {
@@ -30,10 +31,47 @@ struct DeviceRowView: View {
                     .layoutPriority(1)
             }
             Spacer(minLength: 8)
-            ConnectionMarks(device: device)
+            if let label = device.port.label {
+                Text(label)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .layoutPriority(1)
+            }
+            // The label stays put between the views because both take this width.
+            HStack(spacing: 8) {
+                if showsPower {
+                    PowerColumns(port: device.port)
+                } else {
+                    ConnectionMarks(device: device)
+                }
+            }
+            .frame(width: 156, alignment: .trailing)
             ProgressMark(mark: device.mark, activity: device.activity)
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Every row keeps the same columns, so a policy stays put as devices come and go.
+private struct PowerColumns: View {
+    let port: AgentState.Port
+
+    var body: some View {
+        Text(port.powerPolicy.mode == .automatic ? "" : port.powerPolicy.title)
+            .foregroundStyle(.secondary)
+            .frame(width: 92, alignment: .trailing)
+        Group {
+            if !port.enabled {
+                Text("Off").foregroundStyle(.secondary)
+            } else if let power = port.power {
+                Text(watts(power.millivolts * power.milliamps / 1000))
+                    .help(power.reading)
+            } else {
+                Text("")
+            }
+        }
+        .monospacedDigit()
+        .frame(width: 56, alignment: .trailing)
     }
 }
 

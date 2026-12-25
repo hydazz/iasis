@@ -40,6 +40,7 @@ public class ContractTests
             new AdvanceSetupRequest(selection),
             new PowerRequest(hub, 2, true),
             new SetPowerPolicyRequest(hub, [2, 3], new PowerPolicy(PolicyMode.Limit, 10)),
+            new SetPortLabelRequest(hub, 2, "Meters"),
             new PowerCycleRequest(selection),
             new DebugUsbRequest(hub, 1, true),
             new RenameRequest(hub, "Bench A"),

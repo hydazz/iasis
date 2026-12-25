@@ -23,8 +23,8 @@ internal static class Glyphs
     public const string Download = "\uE896";
     /// A cable end, for a USB connection.
     public const string Usb = "\uECF0";
-    public const string Hubs = "\uE950";
     public const string Bolt = "\uE945";
+    public const string Label = "\uE8EC";
     public const string Warning = "\uE7BA";
     public const string Info = "\uE946";
     public const string Cancel = "\uE711";

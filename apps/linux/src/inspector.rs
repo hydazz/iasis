@@ -1,17 +1,21 @@
 //! Operations, identity and connection details for the selected device.
 
-use std::cell::{Cell, RefCell};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use adw::prelude::*;
 use chrono::{DateTime, Utc};
 use gtk::{gio, glib};
 use iasis_api::{
     EraseVerdict, JobKind, OperationState, OperationStep, OperationSummary, PortStatus,
-    Prerequisite, StepKind, StepState, UsbIdentity,
+    PowerPolicy, Prerequisite, StepKind, StepState, UsbIdentity,
 };
 
 use crate::{
     model::{self, Device, Mark, Note},
+    policy::PolicyEditor,
     row::{Glyph, INFO_ICON, MarkView, WARNING_ICON, set_class},
 };
 
@@ -272,15 +276,19 @@ pub struct Inspector {
     serial: adw::ActionRow,
     ecid: adw::ActionRow,
     port: adw::ActionRow,
+    label: adw::ActionRow,
     usb: adw::ActionRow,
     power: adw::ActionRow,
+    reserved: adw::ActionRow,
     sharing: adw::ActionRow,
+    connection: adw::PreferencesGroup,
+    policy: Rc<PolicyEditor>,
     connected: adw::PreferencesGroup,
     connected_rows: RefCell<Vec<(UsbIdentity, adw::ActionRow)>>,
 }
 
 impl Inspector {
-    pub fn new() -> Self {
+    pub fn new(set_policy: impl Fn(PowerPolicy) + 'static) -> Self {
         let empty = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(4)
@@ -362,18 +370,22 @@ impl Inspector {
         for row in [&state, &system, &usb_id, &serial, &ecid] {
             identity.add(row);
         }
-        let (port, usb, power, sharing) = (
+        let (port, label, usb, power, reserved, sharing) = (
             property("Port"),
+            property("Label"),
             property("USB"),
             property("Power"),
+            property("Reserved"),
             property("Internet Sharing"),
         );
-        for row in [&port, &usb, &power, &sharing] {
+        for row in [&port, &label, &usb, &power, &reserved, &sharing] {
             connection.add(row);
         }
+        let policy = PolicyEditor::new(set_policy);
         page.append(&status);
         page.append(&identity);
         page.append(&connection);
+        page.append(&policy.widget);
         page.append(&connected);
         let scrolled = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
@@ -405,15 +417,26 @@ impl Inspector {
             serial,
             ecid,
             port,
+            label,
             usb,
             power,
+            reserved,
             sharing,
+            connection,
+            policy,
             connected,
             connected_rows: RefCell::default(),
         }
     }
 
-    pub fn show(&self, selected: &[Device]) {
+    pub fn show(&self, selected: &[Device], power: bool) {
+        self.policy.widget.set_visible(power);
+        if power && !selected.is_empty() {
+            self.policy.show(selected);
+            return self.show_power(selected);
+        }
+        self.connection.set_visible(true);
+        self.reserved.set_visible(false);
         let off =
             matches!(selected, [device] if !device.port.enabled && device.port.fault.is_none());
         self.turn_on.set_visible(off);
@@ -439,8 +462,37 @@ impl Inspector {
         self.widget.set_visible_child_name("empty");
     }
 
-    fn show_device(&self, device: &Device) {
+    fn show_power(&self, selected: &[Device]) {
         self.widget.set_visible_child_name("device");
+        self.identity.set_visible(false);
+        self.connected.set_visible(false);
+        let [device] = selected else {
+            self.header.set_visible(true);
+            self.icon.set_visible(false);
+            self.name
+                .set_label(&format!("{} Ports Selected", selected.len()));
+            self.model.set_visible(false);
+            self.status.set_visible(false);
+            self.shown_status.take();
+            self.progress.take();
+            self.connection.set_visible(false);
+            return;
+        };
+        self.show_header(device);
+        self.show_status(device);
+        self.connection.set_visible(true);
+        self.show_port(device);
+        let port = &device.port;
+        self.usb.set_visible(false);
+        self.sharing.set_visible(false);
+        let power = port.power.as_ref().map(model::power_reading);
+        let power = power.as_deref().unwrap_or("None");
+        show_value(&self.power, Some(if port.enabled { power } else { "Off" }));
+        show_value(&self.reserved, Some(&model::watts(port.reserved_mw)));
+    }
+
+    fn show_header(&self, device: &Device) {
+        self.icon.set_visible(true);
         self.icon
             .set_icon_name(Some(device.kind().unwrap_or(model::UNKNOWN_ICON)));
         let name = device.name();
@@ -450,6 +502,20 @@ impl Inspector {
         self.model
             .set_label(device.port.model.as_deref().unwrap_or_default());
         self.model.set_visible(device.port.model.is_some());
+    }
+
+    fn show_port(&self, device: &Device) {
+        self.port.set_subtitle(&format!(
+            "{} · {}",
+            device.hub_title,
+            device.port.number.number()
+        ));
+        show_value(&self.label, device.port.label.as_deref());
+    }
+
+    fn show_device(&self, device: &Device) {
+        self.widget.set_visible_child_name("device");
+        self.show_header(device);
         self.show_status(device);
 
         let port = &device.port;
@@ -468,8 +534,7 @@ impl Inspector {
         show_value(&self.serial, port.serial.as_deref());
         show_value(&self.ecid, device.ecid().as_deref());
 
-        self.port
-            .set_subtitle(&format!("{} · {}", device.hub_title, port.number.number()));
+        self.show_port(device);
         show_value(&self.usb, model::usb_title(port).as_deref());
         self.power.set_visible(port.power.is_some());
         if let Some(power) = &port.power {

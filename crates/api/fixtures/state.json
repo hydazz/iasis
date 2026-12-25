@@ -14,6 +14,30 @@
       },
       "upstream_mbps": 10000,
       "supply": "external",
+      "supply_profiles": [
+        {
+          "millivolts": 5000,
+          "milliamps": 3000
+        },
+        {
+          "millivolts": 9000,
+          "milliamps": 3000
+        },
+        {
+          "millivolts": 15000,
+          "milliamps": 3000
+        },
+        {
+          "millivolts": 20000,
+          "milliamps": 5000
+        }
+      ],
+      "supply_profile": {
+        "millivolts": 20000,
+        "milliamps": 5000
+      },
+      "host_allowance_ma": 3000,
+      "host_limit_ma": null,
       "shortage": null,
       "pool": {
         "budget_mw": 90000,
@@ -25,6 +49,7 @@
       "ports": [
         {
           "number": 1,
+          "label": "Meters",
           "generation": 7,
           "enabled": true,
           "occupied": true,
@@ -84,6 +109,7 @@
         },
         {
           "number": 2,
+          "label": "Meters",
           "generation": 7,
           "enabled": true,
           "occupied": true,
@@ -152,6 +178,7 @@
         },
         {
           "number": 3,
+          "label": "Meters",
           "generation": 7,
           "enabled": true,
           "occupied": true,
@@ -197,6 +224,7 @@
         },
         {
           "number": 4,
+          "label": "Meters",
           "generation": 7,
           "enabled": true,
           "occupied": true,
@@ -250,6 +278,7 @@
         },
         {
           "number": 5,
+          "label": "Meters",
           "generation": 7,
           "enabled": false,
           "occupied": false,
@@ -306,6 +335,10 @@
       "update": null,
       "upstream_mbps": null,
       "supply": "host",
+      "supply_profiles": [],
+      "supply_profile": null,
+      "host_allowance_ma": 3000,
+      "host_limit_ma": 1890,
       "shortage": "limit",
       "pool": null,
       "host": true,
@@ -314,6 +347,7 @@
       "ports": [
         {
           "number": 1,
+          "label": "Meters",
           "generation": 7,
           "enabled": true,
           "occupied": true,
@@ -359,6 +393,7 @@
         },
         {
           "number": 2,
+          "label": "Meters",
           "generation": 7,
           "enabled": true,
           "occupied": true,
@@ -404,6 +439,7 @@
         },
         {
           "number": 3,
+          "label": "Meters",
           "generation": 7,
           "enabled": true,
           "occupied": true,
@@ -449,6 +485,7 @@
         },
         {
           "number": 4,
+          "label": "Meters",
           "generation": 7,
           "enabled": true,
           "occupied": true,
@@ -494,6 +531,7 @@
         },
         {
           "number": 5,
+          "label": "Meters",
           "generation": 7,
           "enabled": true,
           "occupied": true,
@@ -563,6 +601,10 @@
       "update": null,
       "upstream_mbps": null,
       "supply": "host",
+      "supply_profiles": [],
+      "supply_profile": null,
+      "host_allowance_ma": 3000,
+      "host_limit_ma": 1890,
       "shortage": "limit",
       "pool": null,
       "host": true,
@@ -571,6 +613,7 @@
       "ports": [
         {
           "number": 1,
+          "label": "Meters",
           "generation": 7,
           "enabled": true,
           "occupied": false,
@@ -616,6 +659,7 @@
         },
         {
           "number": 2,
+          "label": "Meters",
           "generation": 7,
           "enabled": true,
           "occupied": true,
@@ -664,6 +708,7 @@
         },
         {
           "number": 3,
+          "label": "Meters",
           "generation": 7,
           "enabled": true,
           "occupied": true,
@@ -712,6 +757,7 @@
         },
         {
           "number": 4,
+          "label": "Meters",
           "generation": 7,
           "enabled": true,
           "occupied": true,
@@ -760,6 +806,7 @@
         },
         {
           "number": 5,
+          "label": "Meters",
           "generation": 7,
           "enabled": true,
           "occupied": true,
@@ -816,6 +863,10 @@
       "update": null,
       "upstream_mbps": null,
       "supply": "host",
+      "supply_profiles": [],
+      "supply_profile": null,
+      "host_allowance_ma": 3000,
+      "host_limit_ma": 1890,
       "shortage": null,
       "pool": null,
       "host": true,
@@ -824,6 +875,7 @@
       "ports": [
         {
           "number": 1,
+          "label": "Meters",
           "generation": 7,
           "enabled": true,
           "occupied": true,
@@ -869,6 +921,7 @@
         },
         {
           "number": 2,
+          "label": "Meters",
           "generation": 7,
           "enabled": true,
           "occupied": true,
@@ -914,6 +967,7 @@
         },
         {
           "number": 3,
+          "label": "Meters",
           "generation": 7,
           "enabled": true,
           "occupied": true,
@@ -959,6 +1013,7 @@
         },
         {
           "number": 4,
+          "label": "Meters",
           "generation": 7,
           "enabled": true,
           "occupied": true,
@@ -1004,6 +1059,7 @@
         },
         {
           "number": 5,
+          "label": "Meters",
           "generation": 7,
           "enabled": true,
           "occupied": true,
@@ -1060,6 +1116,10 @@
       "update": null,
       "upstream_mbps": null,
       "supply": "off",
+      "supply_profiles": [],
+      "supply_profile": null,
+      "host_allowance_ma": null,
+      "host_limit_ma": null,
       "shortage": null,
       "pool": null,
       "host": false,
@@ -1081,6 +1141,10 @@
       },
       "upstream_mbps": null,
       "supply": "off",
+      "supply_profiles": [],
+      "supply_profile": null,
+      "host_allowance_ma": null,
+      "host_limit_ma": null,
       "shortage": null,
       "pool": null,
       "host": false,

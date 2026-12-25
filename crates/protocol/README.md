@@ -4,7 +4,7 @@ Host tools read hub status and control the target ports through the RP2354's USB
 
 ## Open a Hub
 
-The management device uses the development IDs `1209:0001`. Its USB serial number is the RP2354 chip ID. Send vendor control transfers on endpoint 0 with recipient `Interface`, `wIndex = 0` and `wValue = VERSION`. Requests with a payload use a single postcard message of up to 1536 bytes, except for the log format below.
+The management device uses the development IDs `1209:0001`. Its USB serial number is the RP2354 chip ID. Send vendor control transfers on endpoint 0 with recipient `Interface`, `wIndex = 0` and `wValue = VERSION`. Requests with a payload use a single postcard message of up to 2048 bytes, except for the log format below.
 
 | Request                                         | Direction | Payload        |
 | ----------------------------------------------- | --------- | -------------- |
@@ -74,7 +74,7 @@ Enable and Disable act on the connector. PowerCycle requires the same live attac
 
 `debug_usb_mapped` records the latest primary-pin mapping reported on this attachment. A late pin report updates this observation. The command keeps the outcome established at its deadline.
 
-`EnterBootloader` acknowledges before the reset. Wait for the matching boot ROM on the hub's management port. `Setting` acknowledges after saving to flash. An empty name clears the hub name. Other names allow up to 16 printable ASCII characters with no surrounding spaces. Brightness ranges from 10 to 100 percent, with a default of 50. If `settings_full` is set, unplug the targets and retry after it clears.
+`EnterBootloader` acknowledges before the reset. Wait for the matching boot ROM on the hub's management port. `Setting` acknowledges after saving to flash. `Name` sets the hub name and `PortLabel` labels a port. An empty label clears either. Other labels allow up to 16 printable ASCII characters with no surrounding spaces. Brightness ranges from 10 to 100 percent, with a default of 50. If `settings_full` is set, unplug the targets and retry after it clears.
 
 ## Report Targets
 

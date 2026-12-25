@@ -197,7 +197,7 @@ mod tests {
     #[test]
     fn a_lightning_device_can_share_the_550_ma_tier_with_one_usb_c_ipad() {
         let (hub, mut status, mut usb, targets) = devices([MAC, IPAD, USB_C, "iPad15,7", IPAD]);
-        status.settings.name = iasis_protocol::HubName::new("Display Hub").unwrap();
+        status.settings.name = iasis_protocol::Label::new("Display Hub").unwrap();
         status.host_allowance_ma = 1500;
         status.host_limit_ma = 550;
         let models = Models::default();

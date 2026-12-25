@@ -38,6 +38,7 @@ struct ContractTests {
             .advanceSetup(hubs: selection),
             .power(hub: hub, port: 2, on: true),
             .setPowerPolicy(hub: hub, ports: [2, 3], policy: .init(mode: .limit, watts: 10)),
+            .setPortLabel(hub: hub, port: 2, label: "Meters"),
             .powerCycle(hubs: selection),
             .debugUsb(hub: hub, port: 1, on: true),
             .rename(hub: hub, name: "Bench A"),

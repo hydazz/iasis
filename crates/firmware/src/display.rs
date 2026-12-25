@@ -78,7 +78,7 @@ pub struct View {
     pub targets: u8,
     pub connected: bool,
     internet_sharing: bool,
-    name: iasis_protocol::HubName,
+    name: iasis_protocol::Label,
     external: bool,
     face: Face,
     /// USB link speed in bars (1 for USB 2, 2 for USB 3).
@@ -1142,7 +1142,7 @@ mod tests {
                     button = Button::default();
                 }
                 18_400 => {
-                    status.settings.name = iasis_protocol::HubName::new("Workshop Bench 2").unwrap()
+                    status.settings.name = iasis_protocol::Label::new("Workshop Bench 2").unwrap()
                 }
                 18_600 => status.supply = Supply::External,
                 18_800 => {

@@ -2,6 +2,8 @@ import SwiftUI
 
 struct DeviceInspector: View {
     let device: Device
+    let model: AgentModel
+    let showsPower: Bool
 
     var body: some View {
         Form {
@@ -14,22 +16,31 @@ struct DeviceInspector: View {
             if hasStatus {
                 Section { status }
             }
-            if device.hasIdentity {
-                Section { identity }
-            }
-            Section { connection }
-            if !device.port.connectedDevices.isEmpty {
-                Section("Connected Devices") {
-                    ForEach(device.port.connectedDevices.indices, id: \.self) { index in
-                        let usb = device.port.connectedDevices[index]
-                        LabeledContent(usb.product ?? "Unknown Device", value: usb.usbID)
-                            .help(usb.vendor ?? "")
-                    }
-                }
+            if showsPower {
+                Section { power }
+                PowerPolicyEditor(devices: [device], model: model)
+            } else {
+                details
             }
         }
         .formStyle(.grouped)
         .textSelection(.enabled)
+    }
+
+    @ViewBuilder private var details: some View {
+        if device.hasIdentity {
+            Section { identity }
+        }
+        Section { connection }
+        if !device.port.connectedDevices.isEmpty {
+            Section("Connected Devices") {
+                ForEach(device.port.connectedDevices.indices, id: \.self) { index in
+                    let usb = device.port.connectedDevices[index]
+                    LabeledContent(usb.product ?? "Unknown Device", value: usb.usbID)
+                        .help(usb.vendor ?? "")
+                }
+            }
+        }
     }
 
     private var hasStatus: Bool {
@@ -85,8 +96,21 @@ struct DeviceInspector: View {
         }
     }
 
-    @ViewBuilder private var connection: some View {
+    @ViewBuilder private var port: some View {
         LabeledContent("Port", value: "\(device.hubTitle) · \(device.port.number)")
+        if let label = device.port.label {
+            LabeledContent("Label", value: label)
+        }
+    }
+
+    @ViewBuilder private var power: some View {
+        port
+        LabeledContent("Power", value: device.port.enabled ? device.port.power?.reading ?? "None" : "Off")
+        LabeledContent("Reserved", value: watts(device.port.reservedMw))
+    }
+
+    @ViewBuilder private var connection: some View {
+        port
         if let usb = device.usb {
             LabeledContent("USB", value: usb)
         }
@@ -183,5 +207,5 @@ private struct DeviceHeader: View {
 }
 
 #Preview("Active Restore") {
-    DeviceInspector(device: AgentState.preview.devices[0])
+    DeviceInspector(device: AgentState.preview.devices[0], model: DeviceBrowser.preview().model, showsPower: false)
 }

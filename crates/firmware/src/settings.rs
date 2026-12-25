@@ -3,9 +3,9 @@
 use embedded_storage::nor_flash::NorFlash;
 use iasis_protocol::{BRIGHTNESS_MAX, BRIGHTNESS_MIN, Setting, Settings};
 
-const RECORD: usize = 32;
+const RECORD: usize = 128;
 const BLANK: [u8; RECORD] = [0xff; RECORD];
-const MAGIC: [u8; 4] = *b"ISB2";
+const MAGIC: [u8; 4] = *b"ISB3";
 const CRC: crc::Crc<u32> = crc::Crc::<u32>::new(&crc::CRC_32_ISCSI);
 
 fn encode(sequence: u32, settings: Settings) -> [u8; RECORD] {
@@ -93,6 +93,7 @@ impl<F: NorFlash> Store<F> {
         let mut settings = self.settings;
         match change {
             Setting::Name(name) => settings.name = name,
+            Setting::PortLabel(port, label) => settings.port_labels[port.index()] = label,
             Setting::Brightness(percent)
                 if (BRIGHTNESS_MIN..=BRIGHTNESS_MAX).contains(&percent) =>
             {
@@ -133,7 +134,7 @@ impl<F: NorFlash> Store<F> {
 mod tests {
     use super::*;
     use embedded_storage::nor_flash::{ErrorType, NorFlashErrorKind, ReadNorFlash};
-    use iasis_protocol::HubName;
+    use iasis_protocol::Label;
 
     const SECTOR: usize = 2 * RECORD;
 
@@ -199,13 +200,16 @@ mod tests {
 
     #[test]
     fn a_record_keeps_its_layout() {
-        let settings = Settings {
-            name: HubName::new("Desk").unwrap(),
+        let mut settings = Settings {
+            name: Label::new("Desk").unwrap(),
             brightness: 50,
+            ..Settings::default()
         };
+        settings.port_labels[1] = Label::new("Mac").unwrap();
         let mut expected = BLANK;
-        expected[..15].copy_from_slice(&[
-            b'I', b'S', b'B', b'2', 1, 4, b'D', b'e', b's', b'k', 50, 0xbe, 0xc4, 0x22, 0x28,
+        expected[..23].copy_from_slice(&[
+            b'I', b'S', b'B', b'3', 1, 4, b'D', b'e', b's', b'k', 0, 3, b'M', b'a', b'c', 0, 0, 0,
+            50, 0x80, 0x7a, 0xed, 0xeb,
         ]);
         assert_eq!(encode(1, settings), expected);
         assert_eq!(decode(&expected), Some((1, settings)));
@@ -216,7 +220,7 @@ mod tests {
     #[test]
     fn each_change_is_durable_or_rejected_and_collection_preserves_the_latest() {
         let mut store = Store::open(Flash::default()).unwrap();
-        let name = HubName::new("Desk A").unwrap();
+        let name = Label::new("Desk A").unwrap();
         assert_eq!(store.settings, Settings::default());
         assert!(store.save(Setting::Name(name)));
         assert!(!store.save(Setting::Brightness(0)));
@@ -228,6 +232,7 @@ mod tests {
         let expected = Settings {
             name,
             brightness: 62,
+            ..Settings::default()
         };
         assert!(store.full());
         assert!(!store.save(Setting::Brightness(65)));
@@ -238,12 +243,12 @@ mod tests {
             reboot.reclaim().unwrap();
             assert!(reboot.save(Setting::Brightness(percent)));
         }
-        assert!(reboot.save(Setting::Name(HubName::default())));
+        assert!(reboot.save(Setting::Name(Label::default())));
         assert_eq!(
             Store::open(reboot.flash).unwrap().settings,
             Settings {
-                name: HubName::default(),
-                brightness: 100
+                brightness: 100,
+                ..Settings::default()
             }
         );
     }

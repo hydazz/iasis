@@ -16,6 +16,8 @@ nonisolated enum AgentRequest: Encodable, Equatable {
     case advanceSetup(hubs: [RestoreSelection])
     case power(hub: String, port: Int, on: Bool)
     case setPowerPolicy(hub: String, ports: [Int], policy: PowerPolicy)
+    /// An empty label clears it.
+    case setPortLabel(hub: String, port: Int, label: String)
     case powerCycle(hubs: [RestoreSelection])
     case debugUsb(hub: String, port: Int, on: Bool)
     case rename(hub: String, name: String)
@@ -52,7 +54,7 @@ nonisolated enum AgentRequest: Encodable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case op, operation, hub, hubs, devices, port, ports, policy, name, on, percent, bytes, model, build, enabled, image, latest, pkcs12, password, setup
+        case op, operation, hub, hubs, devices, port, ports, policy, label, name, on, percent, bytes, model, build, enabled, image, latest, pkcs12, password, setup
         case shutdownMacs = "shutdown_macs", advanceSetup = "advance_setup"
     }
 
@@ -100,6 +102,11 @@ nonisolated enum AgentRequest: Encodable, Equatable {
             try fields.encode(hub, forKey: .hub)
             try fields.encode(ports, forKey: .ports)
             try fields.encode(policy, forKey: .policy)
+        case let .setPortLabel(hub, port, label):
+            try fields.encode("set_port_label", forKey: .op)
+            try fields.encode(hub, forKey: .hub)
+            try fields.encode(port, forKey: .port)
+            try fields.encode(label, forKey: .label)
         case let .powerCycle(hubs):
             try fields.encode("power_cycle", forKey: .op)
             try fields.encode(hubs, forKey: .hubs)

@@ -25,6 +25,13 @@ internal static class Make
         Style = style is null ? null : Theme.Style(style),
     };
 
+    /// Refuses an edit the hub couldn't store, which holds up to 16 printable ASCII characters.
+    public static void LimitToHubText(TextBox field)
+    {
+        field.MaxLength = 16;
+        field.BeforeTextChanging += (_, args) => args.Cancel = args.NewText.Any(c => c is < ' ' or > '~');
+    }
+
     public static void Collapse(UIElement element, bool collapsed) =>
         element.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
 

@@ -78,6 +78,12 @@ pub enum Request {
         #[serde(with = "Policy")]
         policy: PowerPolicy,
     },
+    /// An empty label clears it.
+    SetPortLabel {
+        hub: String,
+        port: Port,
+        label: String,
+    },
     /// Map Apple Debug USB to the primary USB 2 pair when enabled.
     DebugUsb {
         hub: String,
@@ -472,6 +478,14 @@ pub struct HubView {
     /// The negotiated rate between the host and the hub.
     pub upstream_mbps: Option<u16>,
     pub supply: Supply,
+    /// Fixed profiles the external supply offers.
+    pub supply_profiles: Vec<SupplyProfile>,
+    /// The profile in use, at the current the supply's cable can carry.
+    pub supply_profile: Option<SupplyProfile>,
+    /// Current the host's port advertises. Absent for default USB power.
+    pub host_allowance_ma: Option<u16>,
+    /// Current the ports share on host power.
+    pub host_limit_ma: Option<u16>,
     /// Why attached devices go without power. Absent while the hub powers them all.
     pub shortage: Option<Shortage>,
     pub pool: Option<Pool>,
@@ -497,6 +511,10 @@ impl HubView {
             update: None,
             upstream_mbps: None,
             supply: Supply::Off,
+            supply_profiles: Vec::new(),
+            supply_profile: None,
+            host_allowance_ma: None,
+            host_limit_ma: None,
             shortage: None,
             pool: None,
             host: false,
@@ -534,6 +552,12 @@ pub enum Shortage {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SupplyProfile {
+    pub millivolts: u16,
+    pub milliamps: u16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pool {
     pub budget_mw: u32,
     /// Budget committed to the ports, including outstanding offers and conversion losses.
@@ -543,6 +567,8 @@ pub struct Pool {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PortView {
     pub number: Port,
+    /// Saved on the hub, whatever is connected.
+    pub label: Option<String>,
     pub generation: u32,
     pub enabled: bool,
     pub occupied: bool,

@@ -154,6 +154,7 @@ pub fn hub(cx: Context, hub: &HubView, diagnostics: Option<&Diagnostics>) -> Sec
     details.add("IasisOS", hub.firmware.clone());
     if !hub.ports.is_empty() {
         details.add("Power", words::supply(hub));
+        details.add_some("Input", hub.supply_profile.map(words::supply_profile));
         details.add_some("Reserved", hub.pool.map(words::reserved));
         details.add_some("Upstream", hub.upstream_mbps.map(words::rate));
         details.add("Session", if hub.host { "This computer" } else { "None" });
@@ -165,6 +166,12 @@ pub fn hub(cx: Context, hub: &HubView, diagnostics: Option<&Diagnostics>) -> Sec
     details.add_all("Notice", notices(cx.state, hub));
     if let Some(diagnostics) = diagnostics {
         details.gap();
+        details.add_all(
+            "Input profiles",
+            hub.supply_profiles
+                .iter()
+                .map(|&profile| words::supply_profile(profile)),
+        );
         hub_evidence(&mut details, diagnostics);
     }
     Section {
@@ -241,6 +248,7 @@ pub fn port(
     diagnostics: Option<&Diagnostics>,
 ) -> Section {
     let mut details = Details::default();
+    details.add_some("Label", port.label.clone());
     details.add_some("Device", words::device(port));
     details.add_some("Model", port.model.clone());
     details.add_some("Serial", port.serial.clone());

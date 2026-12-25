@@ -307,16 +307,34 @@ struct RestoreConfirmation {
 
 extension AgentState.PortPower {
     var reading: String {
-        let volts = scaled(millivolts, by: 1000)
-        let current = (1 ..< 1000).contains(milliamps) ? "\(milliamps) mA" : "\(scaled(milliamps, by: 1000)) A"
-        let watts = scaled(millivolts * milliamps, by: 1_000_000)
-        return "\(agreement == .pd ? "" : "USB-C ")\(volts) V \(current) (\(watts) W)"
+        "\(agreement == .pd ? "" : "USB-C ")\(profile(millivolts: millivolts, milliamps: milliamps))"
     }
 }
 
-private func scaled(_ value: Int, by divisor: Int) -> String {
+extension AgentState.SupplyProfile {
+    var reading: String {
+        profile(millivolts: millivolts, milliamps: milliamps)
+    }
+}
+
+/// Such as "15 V 3 A (45 W)".
+private func profile(millivolts: Int, milliamps: Int) -> String {
+    let watts = scaled(millivolts * milliamps, by: 1_000_000)
+    return "\(scaled(millivolts, by: 1000)) V \(amps(milliamps)) (\(watts) W)"
+}
+
+func amps(_ milliamps: Int) -> String {
+    (1 ..< 1000).contains(milliamps) ? "\(milliamps) mA" : "\(scaled(milliamps, by: 1000)) A"
+}
+
+func scaled(_ value: Int, by divisor: Int) -> String {
     (Decimal(value) / Decimal(divisor))
         .formatted(.number.grouping(.never).precision(.fractionLength(0 ... 6)))
+}
+
+/// Rounded for a list, where `reading` gives the exact agreement.
+func watts(_ milliwatts: Int) -> String {
+    "\(scaled((milliwatts + 50) / 100, by: 10)) W"
 }
 
 func wholeWatts(_ milliwatts: Int) -> Int {

@@ -45,7 +45,7 @@ pub enum Command {
     Dfu(Act),
     /// Restart devices
     Restart(Act),
-    /// Show ports and control their power or Debug USB
+    /// Show and control ports
     #[command(subcommand)]
     Port(PortCommand),
     /// List, show, rename and update hubs
@@ -273,6 +273,15 @@ pub enum PortCommand {
         state: PowerSwitch,
         #[command(flatten)]
         act: Act,
+    },
+    /// Label a port, whatever is connected. An empty label clears it
+    Label {
+        #[arg(value_parser = parse_port)]
+        port: Port,
+        /// The new label, such as "Meters"
+        label: String,
+        #[command(flatten)]
+        hub: HubArg,
     },
     /// Set how ports share power until the hub restarts
     #[command(group(clap::ArgGroup::new("policy").required(true).args(["auto", "limit", "priority"])))]
