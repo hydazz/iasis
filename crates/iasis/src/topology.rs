@@ -251,7 +251,7 @@ impl PortDevices {
     }
 
     /// The upstream link of a USB hub. Descendants establish a hub even if the OS hasn't
-    /// supplied its class. They stay in diagnostics and are never a single restore target.
+    /// supplied its class. They are never a single restore target.
     pub(crate) fn direct_hub(&self) -> Option<&UsbDevice> {
         self.devices
             .iter()

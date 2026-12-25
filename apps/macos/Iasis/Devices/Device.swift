@@ -43,7 +43,7 @@ struct Device: Identifiable, Equatable {
     }
 
     var hasIdentity: Bool {
-        port.mode != nil || port.system != nil || port.serial != nil || ecid != nil
+        port.mode != nil || port.system != nil || port.usbDevice != nil || port.serial != nil || ecid != nil
     }
 
     var state: String? {

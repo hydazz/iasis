@@ -143,10 +143,6 @@ public sealed partial class HubsPage : SettingsPage
         unavailable.Header = current.Notice ?? (current.Update?.Required == true ? "Update IasisOS to use this hub." : "Hub Unavailable");
         Make.Collapse(nameCard, !usable);
         Make.Collapse(brightnessCard, !usable);
-        if (editingName == current.Name)
-        {
-            editingName = null;
-        }
         if (editingName is null && name.FocusState == FocusState.Unfocused)
         {
             name.Text = current.Name;
@@ -167,7 +163,9 @@ public sealed partial class HubsPage : SettingsPage
 
     private void SaveName()
     {
-        if (hub is { } current && editingName is { } draft && draft != current.Name)
+        var draft = editingName;
+        editingName = null;
+        if (hub is { } current && draft is not null && draft != current.Name)
         {
             model.Perform(new RenameRequest(current.Serial, draft));
         }

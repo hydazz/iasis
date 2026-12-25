@@ -59,6 +59,8 @@ fn port(number: u8) -> PortView {
         device: Some("MacBook Air (M1, 2020)".into()),
         kind: Some(DeviceKind::MacBook),
         downstream_hub: None,
+        usb_device: None,
+        connected_devices: vec![],
         model: Some("MacBookAir10,1".into()),
         serial: Some("TESTDEVICE23".into()),
         system: None,
@@ -85,6 +87,15 @@ fn port(number: u8) -> PortView {
         operations: vec![],
         hint: None,
         needs: None,
+    }
+}
+
+fn usb(vendor: Option<&str>, vendor_id: u16, product: &str) -> UsbIdentity {
+    UsbIdentity {
+        vendor: vendor.map(str::to_owned),
+        vendor_id,
+        product_id: 0x0411,
+        product: Some(product.into()),
     }
 }
 
@@ -141,8 +152,13 @@ fn state() -> State {
             status: PortStatus::Idle,
             usb: Some(Usb::Other),
             mode: None,
-            device: Some("USB Keyboard".into()),
-            kind: None,
+            device: Some("USB Hub".into()),
+            kind: Some(DeviceKind::UsbHub),
+            usb_device: Some(usb(Some("Realtek Semiconductor Corp."), 0x0bda, "USB Hub")),
+            connected_devices: vec![
+                usb(None, 0x1234, "USB Keyboard"),
+                usb(None, 0x1234, "USB Mouse"),
+            ],
             ecid: None,
             model: None,
             serial: None,

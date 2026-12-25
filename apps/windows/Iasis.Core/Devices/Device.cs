@@ -94,7 +94,7 @@ public sealed record Device(
 
     public Target Target => new(Port.Number, Port.Generation, Port.Ecid);
 
-    public bool HasIdentity => Port.Mode is not null || Port.System is not null || Port.Serial is not null || Ecid is not null;
+    public bool HasIdentity => Port.Mode is not null || Port.System is not null || Port.UsbDevice is not null || Port.Serial is not null || Ecid is not null;
 
     public bool AppearsInTrayMenu => IsPresent || Port.Fault is not null || Port.Status is PortStatus.Working;
 

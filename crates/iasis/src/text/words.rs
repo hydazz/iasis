@@ -3,7 +3,7 @@
 use chrono::{DateTime, Utc};
 use iasis_api::{
     DeviceMode, HubView, JobKind, OperationSummary, Pool, PortPower, PortStatus, PortView,
-    PowerAgreement, Supply, SystemVersion, UsbLink,
+    PowerAgreement, Supply, SystemVersion, UsbIdentity, UsbLink,
 };
 use iasis_protocol::ThermistorLocation;
 
@@ -191,6 +191,15 @@ pub fn device(port: &PortView) -> Option<String> {
     port.device
         .clone()
         .or_else(|| port.occupied.then(|| "Unknown device".into()))
+}
+
+/// A USB device by its vendor and IDs, such as `Lenovo (17ef:a513)`.
+pub fn usb_id(device: &UsbIdentity) -> String {
+    let id = format!("{:04x}:{:04x}", device.vendor_id, device.product_id);
+    match &device.vendor {
+        Some(vendor) => format!("{vendor} ({id})"),
+        None => id,
+    }
 }
 
 /// The device's USB link with its rate, such as `USB 3 (10Gb/s)`.

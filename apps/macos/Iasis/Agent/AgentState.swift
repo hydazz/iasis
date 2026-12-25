@@ -81,6 +81,13 @@ nonisolated struct AgentState: Codable, Equatable {
         }
     }
 
+    struct USBIdentity: Codable, Equatable {
+        let vendorId, productId: Int
+        let vendor, product: String?
+
+        var usbID: String { String(format: "%04x:%04x", vendorId, productId) }
+    }
+
     struct Port: Codable, Equatable, Identifiable {
         var number: Int
         var generation: UInt32
@@ -93,6 +100,9 @@ nonisolated struct AgentState: Codable, Equatable {
         var device: String?
         var kind: DeviceKind?
         var downstreamHub: String?
+        var usbDevice: USBIdentity?
+        /// Behind a third-party USB hub.
+        var connectedDevices: [USBIdentity]
         var model: String?
         var serial: String?
         var system: SystemVersion?
@@ -264,6 +274,7 @@ nonisolated struct AgentState: Codable, Equatable {
         case appleTV = "apple_tv"
         case appleWatch = "apple_watch"
         case appleVision = "apple_vision"
+        case usbHub = "usb_hub"
         /// Another hub, wired to this port by its host port.
         case iasis
     }

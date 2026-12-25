@@ -2,7 +2,8 @@
 
 use iasis_api::{
     self as api, AppleMode, AppleUsb, DeviceKind, DeviceMode, Diagnostics, HubView, JobKind,
-    OperationRun, Pool, PortPower, PortUsb, PortView, StepState, Supply, Usb, UsbDevice, UsbLink,
+    OperationRun, Pool, PortPower, PortUsb, PortView, StepState, Supply, Usb, UsbDevice,
+    UsbIdentity, UsbLink,
 };
 use iasis_protocol::{
     DebugActions, Info, Link, Observed, PORT_COUNT, Port, PortAction, PortState, PortStatus, Status,
@@ -73,6 +74,8 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
                     device: None,
                     kind: None,
                     downstream_hub: None,
+                    usb_device: None,
+                    connected_devices: vec![],
                     model: None,
                     serial: None,
                     system: None,
@@ -220,6 +223,7 @@ pub(crate) fn describe_devices(
             None
         };
         let attached = live.or(hub);
+        row.usb_device = attached.map(usb_identity);
         if row.link.is_none() && agreed && seen.usb != iasis_protocol::Usb::Absent {
             use crate::topology::Speed;
             row.link = Some(match attached.map(|device| device.speed) {
@@ -242,8 +246,15 @@ pub(crate) fn describe_devices(
             continue;
         }
         if let Some(hub) = hub {
+            row.kind = Some(DeviceKind::UsbHub);
             row.device = Some(hub.product_name().unwrap_or("USB Hub").into());
             row.serial = hub.hardware_serial().map(str::to_owned);
+            row.connected_devices = connector
+                .devices
+                .iter()
+                .filter(|device| !connector.direct(device))
+                .map(usb_identity)
+                .collect();
             continue;
         }
         unnamed[port.index()] = identify(row, ecid, live, slot.debug_actions, host);
@@ -680,7 +691,17 @@ fn dfu_refusal(serial: u64, port: Port, status: &Status, snapshot: &Snapshot) ->
         .err()
 }
 
-fn usb_device(device: &topology::UsbDevice) -> UsbDevice {
+fn usb_identity(device: &Device) -> UsbIdentity {
+    use usb_ids::FromId;
+    UsbIdentity {
+        vendor: usb_ids::Vendor::from_id(device.vendor_id).map(|vendor| vendor.name().to_owned()),
+        vendor_id: device.vendor_id,
+        product_id: device.product_id,
+        product: device.product_name().map(str::to_owned),
+    }
+}
+
+fn usb_device(device: &Device) -> UsbDevice {
     UsbDevice {
         topology: device.topology.clone(),
         vendor_id: device.vendor_id,
@@ -1167,6 +1188,7 @@ pub(crate) mod tests {
         keyboard.product = Some("USB Keyboard".into());
         let mut ipad = apple(AppleMode::Dfu, 0x1227, Some(42));
         ipad.topology.port_chain.push(2);
+        ipad.product = Some("iPad".into());
         usb.ports[0].devices = vec![adapter, keyboard, ipad];
 
         let mut status = status();
@@ -1182,8 +1204,19 @@ pub(crate) mod tests {
         describe_devices(&mut view, 1, &status, &usb, &host);
         let row = &view.ports[0];
         assert_eq!(row.downstream_hub, None);
-        assert_eq!((row.kind, row.ecid.as_ref()), (None, None));
+        assert_eq!(
+            (row.kind, row.ecid.as_ref()),
+            (Some(DeviceKind::UsbHub), None)
+        );
         assert!(!row.restore && !row.dfu && !row.reboot && row.advance_setup.is_none());
+        let names = |devices: &[UsbIdentity]| -> Vec<_> {
+            devices
+                .iter()
+                .filter_map(|usb| usb.product.clone())
+                .collect()
+        };
+        assert_eq!(names(row.usb_device.as_slice()), ["Desk Hub"]);
+        assert_eq!(names(&row.connected_devices), ["USB Keyboard", "iPad"]);
         assert_eq!(diagnostics(1, status, &usb).ports[0].devices.len(), 3);
     }
 

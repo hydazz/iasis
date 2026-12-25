@@ -47,12 +47,16 @@ public sealed partial class DeviceInspector : UserControl
     private readonly Border identityCard = Card();
     private readonly FactRow state = new("State");
     private readonly FactRow system = new("");
+    private readonly FactRow usbId = new("USB ID");
     private readonly FactRow serial = new("Serial Number");
     private readonly FactRow ecid = new("ECID");
 
     private readonly FactRow port = new("Port");
     private readonly FactRow usb = new("USB");
     private readonly FactRow power = new("Power");
+
+    private readonly Border connectedCard = Card();
+    private readonly StackPanel connected = new() { Spacing = 8 };
 
     private DeviceId? shown;
     private AppleDevicesNotice? appleDevicesNotice;
@@ -126,12 +130,15 @@ public sealed partial class DeviceInspector : UserControl
         windowsUpdate.Margin = new Thickness(0, 6, 0, 0);
         device.Children.Add(statusCard);
 
-        identityCard.Child = new StackPanel { Spacing = 8, Children = { state, system, serial, ecid } };
+        identityCard.Child = new StackPanel { Spacing = 8, Children = { state, system, usbId, serial, ecid } };
         device.Children.Add(identityCard);
 
         var connection = Card();
         connection.Child = new StackPanel { Spacing = 8, Children = { port, usb, power } };
         device.Children.Add(connection);
+
+        connectedCard.Child = new StackPanel { Spacing = 8, Children = { Make.Text("Connected Devices", "BodyStrongTextBlockStyle"), connected } };
+        device.Children.Add(connectedCard);
 
         scroller.Content = device;
         Content = new Grid { Children = { scroller, empty } };
@@ -198,8 +205,10 @@ public sealed partial class DeviceInspector : UserControl
             }
             ((InspectorOperation)operations.Children[i]).Show(results[i], device);
         }
+        // A running operation shows its own restart.
         var showsActivity = device.Activity is not null && (results.Count == 0 ||
-            device.Port.Status is PortStatus.Restarting or PortStatus.EnteringDfu or PortStatus.DfuUnconfirmed);
+            device.Port.Status is PortStatus.EnteringDfu or PortStatus.DfuUnconfirmed ||
+            (device.Port.Status is PortStatus.Restarting && results.All(result => result.State != OperationState.Running)));
         Make.Collapse(activityRow, !showsActivity);
         activityMark.Mark = device.Mark;
         activityMark.Activity = device.Activity ?? "";
@@ -226,6 +235,9 @@ public sealed partial class DeviceInspector : UserControl
             system.Label.Text = version.Os;
             system.Value = $"{version.Version} ({version.Build})";
         }
+        Make.Collapse(usbId, device.Port.UsbDevice is null);
+        usbId.Value = device.Port.UsbDevice?.UsbId() ?? "";
+        ToolTipService.SetToolTip(usbId, device.Port.UsbDevice?.Vendor);
         Make.Collapse(serial, device.Port.Serial is null);
         serial.Value = device.Port.Serial ?? "";
         Make.Collapse(ecid, device.Ecid is null);
@@ -237,6 +249,24 @@ public sealed partial class DeviceInspector : UserControl
         usb.Value = connection ?? "";
         Make.Collapse(power, device.Port.Power is null);
         power.Value = device.Port.Power?.Reading() ?? "";
+
+        var devices = device.Port.ConnectedDevices;
+        Make.Collapse(connectedCard, devices.Count == 0);
+        while (connected.Children.Count > devices.Count)
+        {
+            connected.Children.RemoveAt(connected.Children.Count - 1);
+        }
+        for (var i = 0; i < devices.Count; i++)
+        {
+            if (i == connected.Children.Count)
+            {
+                connected.Children.Add(new FactRow(""));
+            }
+            var row = (FactRow)connected.Children[i];
+            row.Label.Text = devices[i].Product ?? "Unknown Device";
+            row.Value = devices[i].UsbId();
+            ToolTipService.SetToolTip(row, devices[i].Vendor);
+        }
     }
 
     public void Tick(DateTimeOffset now)

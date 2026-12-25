@@ -7,7 +7,7 @@ use chrono::{DateTime, Utc};
 use gtk::{gio, glib};
 use iasis_api::{
     EraseVerdict, JobKind, OperationState, OperationStep, OperationSummary, PortStatus,
-    Prerequisite, StepKind, StepState,
+    Prerequisite, StepKind, StepState, UsbIdentity,
 };
 
 use crate::{
@@ -268,12 +268,15 @@ pub struct Inspector {
     identity: adw::PreferencesGroup,
     state: adw::ActionRow,
     system: adw::ActionRow,
+    usb_id: adw::ActionRow,
     serial: adw::ActionRow,
     ecid: adw::ActionRow,
     port: adw::ActionRow,
     usb: adw::ActionRow,
     power: adw::ActionRow,
     sharing: adw::ActionRow,
+    connected: adw::PreferencesGroup,
+    connected_rows: RefCell<Vec<(UsbIdentity, adw::ActionRow)>>,
 }
 
 impl Inspector {
@@ -346,13 +349,17 @@ impl Inspector {
         let status = adw::PreferencesGroup::new();
         let identity = adw::PreferencesGroup::new();
         let connection = adw::PreferencesGroup::new();
-        let (state, system, serial, ecid) = (
+        let connected = adw::PreferencesGroup::builder()
+            .title("Connected Devices")
+            .build();
+        let (state, system, usb_id, serial, ecid) = (
             property("State"),
             property("System"),
+            property("USB ID"),
             property("Serial Number"),
             property("ECID"),
         );
-        for row in [&state, &system, &serial, &ecid] {
+        for row in [&state, &system, &usb_id, &serial, &ecid] {
             identity.add(row);
         }
         let (port, usb, power, sharing) = (
@@ -367,6 +374,7 @@ impl Inspector {
         page.append(&status);
         page.append(&identity);
         page.append(&connection);
+        page.append(&connected);
         let scrolled = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .child(&page)
@@ -393,12 +401,15 @@ impl Inspector {
             identity,
             state,
             system,
+            usb_id,
             serial,
             ecid,
             port,
             usb,
             power,
             sharing,
+            connected,
+            connected_rows: RefCell::default(),
         }
     }
 
@@ -450,6 +461,10 @@ impl Inspector {
             self.system
                 .set_subtitle(&format!("{} ({})", system.version, system.build));
         }
+        let usb = port.usb_device.as_ref();
+        show_value(&self.usb_id, usb.map(model::usb_id).as_deref());
+        self.usb_id
+            .set_tooltip_text(usb.and_then(|usb| usb.vendor.as_deref()));
         show_value(&self.serial, port.serial.as_deref());
         show_value(&self.ecid, device.ecid().as_deref());
 
@@ -472,6 +487,25 @@ impl Inspector {
             } else {
                 "Inactive"
             }));
+        self.show_connected(&port.connected_devices);
+    }
+
+    fn show_connected(&self, devices: &[UsbIdentity]) {
+        self.connected.set_visible(!devices.is_empty());
+        let mut rows = self.connected_rows.borrow_mut();
+        if rows.iter().map(|(device, _)| device).eq(devices) {
+            return;
+        }
+        for (_, row) in rows.drain(..) {
+            self.connected.remove(&row);
+        }
+        for device in devices {
+            let row = property(device.product.as_deref().unwrap_or("Unknown Device"));
+            row.set_subtitle(&model::usb_id(device));
+            row.set_tooltip_text(device.vendor.as_deref());
+            self.connected.add(&row);
+            rows.push((device.clone(), row));
+        }
     }
 
     fn show_status(&self, device: &Device) {
@@ -484,6 +518,16 @@ impl Inspector {
                 _ => None,
             },
             activity: match device.port.status {
+                // A running operation shows its own restart.
+                PortStatus::Restarting
+                    if device
+                        .port
+                        .operations
+                        .iter()
+                        .any(|op| op.state == OperationState::Running) =>
+                {
+                    None
+                }
                 PortStatus::Restarting | PortStatus::EnteringDfu | PortStatus::DfuUnconfirmed => {
                     device.activity()
                 }

@@ -83,6 +83,9 @@ public sealed class Port
     public string? Device { get; set; }
     public DeviceKind? Kind { get; set; }
     public string? DownstreamHub { get; set; }
+    public UsbIdentity? UsbDevice { get; set; }
+    /// Behind a third-party USB hub.
+    public List<UsbIdentity> ConnectedDevices { get; set; } = [];
     public string? Model { get; set; }
     public string? Serial { get; set; }
     public SystemVersion? System { get; set; }
@@ -346,6 +349,11 @@ public sealed record UsbDevice(
     Speed Speed,
     AppleUsb? Apple);
 
+public sealed record UsbIdentity(string? Vendor, int VendorId, int ProductId, string? Product)
+{
+    public string UsbId() => $"{VendorId:x4}:{ProductId:x4}";
+}
+
 public sealed record AppleUsb(AppleMode Mode, string? Model, string? Ecid);
 
 [JsonConverter(typeof(SnakeCaseEnum<Supply>))]
@@ -415,6 +423,7 @@ public enum DeviceKind
     AppleTv,
     AppleWatch,
     AppleVision,
+    UsbHub,
     /// Another hub, wired to this port by its host port.
     Iasis,
 }

@@ -70,19 +70,20 @@ Hubs are identified by a 16-digit hexadecimal USB serial. Show a hub by its `tit
 
 The port's `status` describes current activity. For `working` and `finished`, use `kind` to select the operation in `operations` for the row indicator. An unsuccessful or unconfirmed erase takes precedence over setup. A `working` status also carries progress. Display any retained `fault` even when the port is off.
 
-| Field                 | Contract                                                                                                                                                                           |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `generation`, `ecid`  | The generation identifies the attachment. The ECID identifies an Apple device across mode changes.                                                                                 |
-| `device`, `kind`      | The display name and an optional icon hint. An unidentified Mac is named `Mac`. A downstream Iasis hub uses its `title` and kind `iasis`. Catalog entries use the same icon hints. |
-| `downstream_hub`      | The serial of a directly connected Iasis. Match it to `state.hubs` for the child hub's title, session and status.                                                                  |
-| `serial`              | The USB serial of a peripheral, the serial of a downstream hub or the hardware serial of an Apple device, when known.                                                              |
-| `usb`, `mode`, `link` | What the host sees, the Apple device's mode and the link speed. A powered device can be absent from USB.                                                                           |
-| `debug_usb`           | The host sees Apple Debug USB on the port. It's connection information, not a mode, and can sit beside a direct link, so it doesn't say how `link` is carried.                     |
-| `advance_setup`       | With the host defaults, include `check` (pair and assess) and `advance` (work confirmed). Skip `complete`. Null disables the action for the whole selection.                       |
-| `job`, `operations`   | Latest job ID and operation results for this attachment. A result survives an expected restart and clears when the device leaves or another job starts.                            |
-| `hint`                | Connection or capability limitation. Show its `title` alongside the device and `detail` in the inspector.                                                                          |
-| `awaiting`            | ID of an IPSW being fetched for this port. Match it to `images.fetch` for download progress. Use the image ID for removal too. Several archives can share a build number.          |
-| `light`, `fault`      | The physical light's colour, pulse and dimming, and any fault shown on the hub. See the [hub controls](../../hardware/boards/iasis/README.md#controls).                            |
+| Field                             | Contract                                                                                                                                                                           |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `generation`, `ecid`              | The generation identifies the attachment. The ECID identifies an Apple device across mode changes.                                                                                 |
+| `device`, `kind`                  | The display name and an optional icon hint. An unidentified Mac is named `Mac`. A downstream Iasis hub uses its `title` and kind `iasis`. Catalog entries use the same icon hints. |
+| `downstream_hub`                  | The serial of a directly connected Iasis. Match it to `state.hubs` for the child hub's title, session and status.                                                                  |
+| `usb_device`, `connected_devices` | The port's USB device, and any behind a third-party hub. `vendor` names the holder of the USB vendor ID, which can differ from the brand.                                          |
+| `serial`                          | The USB serial of a peripheral, the serial of a downstream hub or the hardware serial of an Apple device, when known.                                                              |
+| `usb`, `mode`, `link`             | What the host sees, the Apple device's mode and the link speed. A powered device can be absent from USB.                                                                           |
+| `debug_usb`                       | The host sees Apple Debug USB on the port. It's connection information, not a mode, and can sit beside a direct link, so it doesn't say how `link` is carried.                     |
+| `advance_setup`                   | With the host defaults, include `check` (pair and assess) and `advance` (work confirmed). Skip `complete`. Null disables the action for the whole selection.                       |
+| `job`, `operations`               | Latest job ID and operation results for this attachment. A result survives an expected restart and clears when the device leaves or another job starts.                            |
+| `hint`                            | Connection or capability limitation. Show its `title` alongside the device and `detail` in the inspector.                                                                          |
+| `awaiting`                        | ID of an IPSW being fetched for this port. Match it to `images.fetch` for download progress. Use the image ID for removal too. Several archives can share a build number.          |
+| `light`, `fault`                  | The physical light's colour, pulse and dimming, and any fault shown on the hub. See the [hub controls](../../hardware/boards/iasis/README.md#controls).                            |
 
 In a `diagnostics` reply, a port's `dfu_refusal` says why `dfu` would be refused, from the same check the agent makes. It's absent when DFU would be signalled. Read the USB descriptors in `devices` independently of it.
 

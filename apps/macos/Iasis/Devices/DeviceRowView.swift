@@ -10,19 +10,18 @@ struct DeviceRowView: View {
                 .foregroundStyle(.secondary)
                 .frame(width: 16)
                 .accessibilityLabel(device.port.status == .empty ? "Port \(device.port.number), not connected" : "Port \(device.port.number)")
-            if let name = device.name {
-                HStack(spacing: 6) {
-                    if let symbol = device.symbol {
-                        DeviceImage(symbol: symbol)
-                            .foregroundStyle(.secondary)
-                            .frame(width: 20)
-                            .accessibilityHidden(true)
-                    }
-                    Text(name)
-                        .foregroundStyle(device.port.device == nil ? .secondary : .primary)
-                        .lineLimit(1)
+            MarkPlace(width: 20) {
+                if let symbol = device.symbol {
+                    DeviceImage(symbol: symbol)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
                 }
-                .help(name)
+            }
+            if let name = device.name {
+                Text(name)
+                    .foregroundStyle(device.port.device == nil ? .secondary : .primary)
+                    .lineLimit(1)
+                    .help(name)
             }
             if let note = device.note {
                 Text(note.text)
@@ -81,11 +80,15 @@ private struct ConnectionMarks: View {
     }
 }
 
+/// Keeps a mark's place in the row when there's nothing to show.
 private struct MarkPlace<Content: View>: View {
+    var width: CGFloat = 18
     @ViewBuilder let content: Content
 
     var body: some View {
-        content.frame(width: 18)
+        Color.clear
+            .frame(width: width, height: 18)
+            .overlay { content }
     }
 }
 
@@ -109,8 +112,11 @@ struct ProgressMark: View {
         Group {
             if let symbol = mark.symbol {
                 Image(systemName: symbol.name).foregroundStyle(symbol.color)
-            } else if case let .progress(fraction) = mark {
+            } else if case let .progress(fraction?) = mark {
                 ProgressView(value: fraction)
+            } else if case .progress = mark {
+                // A view that has shown a fraction doesn't spin once the fraction is nil.
+                ProgressView()
             } else {
                 Color.clear
             }

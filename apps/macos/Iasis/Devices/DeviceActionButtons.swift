@@ -124,6 +124,7 @@ enum DeviceSymbol {
         case .appleTV: "appletv"
         case .appleWatch: "applewatch"
         case .appleVision: "vision.pro"
+        case .usbHub: "cable.connector.horizontal"
         case .iasis: iasis
         }
     }

@@ -248,12 +248,24 @@ pub fn port(
     details.add_some("System", port.system.as_ref().map(words::system));
     details.add_some("Mode", port.mode.map(words::mode));
     details.add_some("USB", words::usb(port));
+    details.add_some("USB ID", port.usb_device.as_ref().map(words::usb_id));
+    details.add_all(
+        "Connected",
+        port.connected_devices
+            .iter()
+            .map(|device| match &device.product {
+                Some(product) => format!("{product}, {}", words::usb_id(device)),
+                None => words::usb_id(device),
+            }),
+    );
     if port.debug_usb && port.enabled && port.occupied {
         details.add("Debug USB", "Yes");
     }
     match port.usb {
         Some(Usb::InterfaceUnavailable) => details.add("Interface", "Unavailable"),
-        Some(Usb::Ambiguous) => details.add("Devices", "Several USB devices"),
+        Some(Usb::Ambiguous) if port.connected_devices.is_empty() => {
+            details.add("Devices", "Several USB devices");
+        }
         _ => {}
     }
     if let Some(power) = port.power {
@@ -539,6 +551,7 @@ fn usb_device(device: &UsbDevice) -> String {
         );
     }
     parts.push(device.speed.to_string());
+    parts.push(path(&device.topology));
     parts.extend(
         device
             .serial_number

@@ -18,6 +18,15 @@ struct DeviceInspector: View {
                 Section { identity }
             }
             Section { connection }
+            if !device.port.connectedDevices.isEmpty {
+                Section("Connected Devices") {
+                    ForEach(device.port.connectedDevices.indices, id: \.self) { index in
+                        let usb = device.port.connectedDevices[index]
+                        LabeledContent(usb.product ?? "Unknown Device", value: usb.usbID)
+                            .help(usb.vendor ?? "")
+                    }
+                }
+            }
         }
         .formStyle(.grouped)
         .textSelection(.enabled)
@@ -50,6 +59,8 @@ struct DeviceInspector: View {
 
     private var separateActivity: String? {
         switch device.port.status {
+        // A running operation shows its own restart.
+        case .restarting where device.port.operations.contains { $0.state == .running }: nil
         case .restarting, .enteringDfu, .dfuUnconfirmed: device.activity
         default: device.port.operations.isEmpty ? device.activity : nil
         }
@@ -61,6 +72,10 @@ struct DeviceInspector: View {
         }
         if let system = device.port.system {
             LabeledContent(system.os, value: "\(system.version) (\(system.build))")
+        }
+        if let usb = device.port.usbDevice {
+            LabeledContent("USB ID", value: usb.usbID)
+                .help(usb.vendor ?? "")
         }
         if let serial = device.port.serial {
             LabeledContent("Serial Number", value: serial)

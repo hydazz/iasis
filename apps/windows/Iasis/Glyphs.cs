@@ -56,6 +56,7 @@ internal static class Glyphs
         DeviceKind.AppleTv => "\uE7F4",
         DeviceKind.AppleWatch => "\uE916",
         DeviceKind.AppleVision => "\uE890",
+        DeviceKind.UsbHub => "\uECF0",
         DeviceKind.Iasis => Iasis,
         _ => Unknown,
     };

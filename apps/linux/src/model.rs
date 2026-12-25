@@ -6,7 +6,8 @@ use iasis_api::{
     Confirmed, DeviceKind, DeviceMode, EraseVerdict, HubView, Image, JobKind, JobRecord,
     OperationState, OperationStep, OperationSummary, Planned, Port, PortPower, PortStatus,
     PortView, PowerAgreement, Prerequisite, Progress, Request, RestoreOptions, Selection,
-    SetupAction, SetupChoices, SharingPort, Shortage, State, StepKind, StepState, Target, UsbLink,
+    SetupAction, SetupChoices, SharingPort, Shortage, State, StepKind, StepState, Target,
+    UsbIdentity, UsbLink,
 };
 
 use crate::locales;
@@ -169,6 +170,7 @@ impl Device {
     pub fn has_identity(&self) -> bool {
         self.port.mode.is_some()
             || self.port.system.is_some()
+            || self.port.usb_device.is_some()
             || self.port.serial.is_some()
             || self.ecid().is_some()
     }
@@ -536,6 +538,10 @@ pub(crate) fn short_name(name: &str) -> &str {
     name.split(" (").next().unwrap_or(name)
 }
 
+pub fn usb_id(device: &UsbIdentity) -> String {
+    format!("{:04x}:{:04x}", device.vendor_id, device.product_id)
+}
+
 pub fn power_reading(power: &PortPower) -> String {
     let (millivolts, milliamps) = (u64::from(power.millivolts), u64::from(power.milliamps));
     let current = if (1..1000).contains(&milliamps) {
@@ -836,6 +842,7 @@ pub fn kind_icon(kind: Option<DeviceKind>) -> &'static str {
         Some(DeviceKind::HomePod | DeviceKind::HomePodMini) => "audio-speakers-symbolic",
         Some(DeviceKind::AppleTv) => "tv-symbolic",
         Some(DeviceKind::AppleWatch) => "preferences-system-time-symbolic",
+        Some(DeviceKind::UsbHub) => "tools.iasis-usb-symbolic",
         Some(DeviceKind::Iasis) => "tools.iasis-symbolic",
         _ => UNKNOWN_ICON,
     }

@@ -538,6 +538,10 @@ pub struct PortView {
     pub kind: Option<DeviceKind>,
     /// The serial of a directly connected Iasis, matching its entry in `State::hubs`.
     pub downstream_hub: Option<String>,
+    /// The USB function representing this port's device on the host.
+    pub usb_device: Option<UsbIdentity>,
+    /// Devices behind a third-party USB hub, in topology order.
+    pub connected_devices: Vec<UsbIdentity>,
     /// The model identifier, such as `Mac17,3`.
     pub model: Option<String>,
     /// USB serial for a peripheral, hub serial for Iasis, or a decoded Apple hardware serial.
@@ -738,6 +742,7 @@ pub enum DeviceKind {
     AppleTv,
     AppleWatch,
     AppleVision,
+    UsbHub,
     /// Another hub, wired to this port by its host port. The port takes that hub's title and
     /// serial, and the hub's own view lists what's attached to it.
     Iasis,
@@ -1242,6 +1247,15 @@ impl std::fmt::Display for Speed {
             Self::SuperPlus => "SuperSpeed+",
         })
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsbIdentity {
+    /// The vendor ID's holder, which can differ from the device's brand.
+    pub vendor: Option<String>,
+    pub vendor_id: u16,
+    pub product_id: u16,
+    pub product: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
