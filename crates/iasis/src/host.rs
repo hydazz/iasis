@@ -449,6 +449,8 @@ fn refused() -> anyhow::Error {
 #[derive(Default)]
 struct View {
     observer: Observer,
+    power_due: Option<Instant>,
+    power_pending: bool,
     /// The devices last logged for each port.
     listed: [Vec<String>; PORT_COUNT],
     unmapped: Option<String>,
@@ -460,6 +462,22 @@ struct View {
 }
 
 impl View {
+    /// Coalesce current readings between health reads. An unrelated job or USB change
+    /// can publish an intermediate reading, so a return to the old value counts too.
+    fn power_changed(&mut self, previous: Option<&Status>, status: &Status, now: Instant) -> bool {
+        self.power_pending |= previous.is_some_and(|old| {
+            old.ports
+                .iter()
+                .zip(&status.ports)
+                .any(|(a, b)| a.current_ua != b.current_ua)
+        });
+        if self.power_due.is_some_and(|due| now < due) {
+            return false;
+        }
+        self.power_due = Some(now + HEALTH);
+        std::mem::take(&mut self.power_pending)
+    }
+
     fn presentation_candidate(&self, port: Port) -> Option<u32> {
         let (status, snapshot) = self.sample.as_ref()?;
         let index = port.index();
@@ -702,11 +720,12 @@ impl Shared {
         let report = (seen, access);
         let unreported = std::mem::replace(&mut *self.reported.lock().unwrap(), report) != report;
         let aged = read.is_some() && ages(&status, &view.observer.identify_from_ms);
+        let power_changed = read.is_some() && view.power_changed(was.as_ref(), &status, now);
         view.sample = Some((status, snapshot));
         drop(view);
         if unreported || slot_changed {
             self.work.report_changed();
-        } else if state_moved || usb_moved || aged {
+        } else if state_moved || usb_moved || aged || power_changed {
             self.changes.changed();
         }
         Ok(())
@@ -2934,6 +2953,20 @@ mod tests {
         assert_eq!(report[0].unwrap().operation, None);
         assert_eq!(report[0].unwrap().fetch, None);
         assert_eq!(report[1].unwrap().operation, None);
+    }
+
+    #[test]
+    fn current_readings_are_coalesced_between_health_reads() {
+        let mut view = View::default();
+        let mut status = Status::default();
+        let now = Instant::now();
+        status.ports[0].current_ua = Some(500_000);
+        assert!(!view.power_changed(None, &status, now));
+        let before = status;
+        status.ports[0].current_ua = Some(510_000);
+        assert!(!view.power_changed(Some(&before), &status, now + HEALTH / 2));
+        assert!(view.power_changed(Some(&status), &status, now + HEALTH));
+        assert!(!view.power_changed(Some(&status), &status, now + HEALTH * 2));
     }
 
     #[test]

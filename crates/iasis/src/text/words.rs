@@ -132,8 +132,14 @@ pub fn mode(mode: DeviceMode) -> &'static str {
 }
 
 /// Mark the source of a number so a contract or a current limit cannot read as a measurement.
-pub fn power(power: PortPower) -> String {
+/// Beside a measurement, the watts a contract allows are left out.
+pub fn power(power: PortPower, measured: bool) -> String {
     match power.agreement {
+        PowerAgreement::Pd if measured => format!(
+            "PD {} {}",
+            volts(power.millivolts.into()),
+            current(power.milliamps)
+        ),
         PowerAgreement::Pd => format!("PD {}", reading(power)),
         PowerAgreement::TypeC => format!("USB-C {}", current(power.milliamps)),
         PowerAgreement::Supply => reading(power),
@@ -173,6 +179,19 @@ pub fn policy(policy: PowerPolicy) -> String {
 pub fn reserved(pool: Pool) -> String {
     let watts = |mw: u32| (mw + 500) / 1000;
     format!("{}/{}W", watts(pool.reserved_mw), watts(pool.budget_mw))
+}
+
+/// Measured power at the connectors against the budget, in whole watts, such as `31/86W`.
+pub fn used(milliwatts: i32, pool: Option<Pool>) -> String {
+    let watts = |mw: i64| (mw + 500).div_euclid(1000);
+    match pool {
+        Some(pool) => format!(
+            "{}/{}W",
+            watts(milliwatts.into()),
+            watts(pool.budget_mw.into())
+        ),
+        None => format!("{}W", watts(milliwatts.into())),
+    }
 }
 
 /// Where the hub's port power comes from.
@@ -282,8 +301,22 @@ pub fn watts(milliwatts: u32) -> String {
 }
 
 /// A measured voltage to 10 mV, steady in width as it changes.
-pub fn measured_volts(millivolts: u16) -> String {
+pub fn measured_volts(millivolts: u32) -> String {
     format!("{:.2}V", f64::from(millivolts) / 1000.0)
+}
+
+/// A measured current to 0.1 mA.
+pub fn measured_amps(microamps: i32) -> String {
+    format!("{:.4}A", f64::from(microamps) / 1e6)
+}
+
+/// Measured power in a table, to 0.1 W.
+pub fn draw(milliwatts: i32) -> String {
+    format!("{:.1}W", f64::from(milliwatts) / 1000.0)
+}
+
+pub fn measured_watts(milliwatts: i32) -> String {
+    format!("{:.2}W", f64::from(milliwatts) / 1000.0)
 }
 
 /// What a thermistor sits beside.

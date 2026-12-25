@@ -107,7 +107,11 @@ fn header(state: &State, hub: &HubView) -> String {
     let mut details = Details::default();
     if !hub.ports.is_empty() {
         details.add("Power source", words::supply(hub));
-        details.add_some("Reserved", hub.pool.map(words::reserved));
+        // A measurement replaces the reservation it would sit beside.
+        match hub.measured_output_mw {
+            Some(used) => details.add("Used", words::used(used, hub.pool)),
+            None => details.add_some("Reserved", hub.pool.map(words::reserved)),
+        }
         details.add_some("Upstream", hub.upstream_mbps.map(words::rate));
     }
     details.add_all("Notice", text::notices(state, hub));
@@ -115,24 +119,26 @@ fn header(state: &State, hub: &HubView) -> String {
 }
 
 fn grid(state: &State, hub: &HubView, screen: &Screen) -> Grid {
-    // Labels and policies take a column only once a port has one.
+    // Labels, policies and measurements take a column only once a port has one.
     let any = |has: fn(&PortView) -> bool| state.hubs.iter().flat_map(|hub| &hub.ports).any(has);
     let labels = any(|port| port.label.is_some());
     let policies = any(|port| words::separate_policy(port).is_some());
-    let columns = [true, labels, true, true, true, policies, true];
-    let shown = |cells: [String; 7]| {
+    let measured = state.hubs.iter().any(|hub| hub.has_power_monitors);
+    let columns = [true, labels, true, true, true, measured, policies, true];
+    let shown = |cells: [String; 8]| {
         cells
             .into_iter()
             .zip(columns)
             .filter_map(|(cell, shown)| shown.then_some(cell))
     };
     let header = [
-        "PORT", "LABEL", "DEVICE", "LINK", "POWER", "POLICY", "STATUS",
+        "PORT", "LABEL", "DEVICE", "LINK", "POWER", "USED", "POLICY", "STATUS",
     ];
     let header = header.into_iter().zip(columns);
     let device = 1 + usize::from(labels);
     let mut grid = Grid::new(header.filter_map(|(name, shown)| shown.then_some(name)))
-        .flexible((1..=device).rev());
+        .flexible((1..=device).rev())
+        .optional(measured.then_some(device + 3));
     for port in &hub.ports {
         let measurement = |value: Option<String>| {
             if port.enabled && port.occupied {
@@ -148,8 +154,12 @@ fn grid(state: &State, hub: &HubView, screen: &Screen) -> Grid {
             measurement(words::link(port)),
             match port.feed {
                 iasis_api::Supply::Host => "Host 5V shared".into(),
-                _ => measurement(port.power.map(words::power)),
+                _ => measurement(port.power.map(|power| words::power(power, measured))),
             },
+            port.measured_mw
+                .filter(|_| port.enabled)
+                .map(words::draw)
+                .unwrap_or_default(),
             words::separate_policy(port)
                 .map(words::policy)
                 .unwrap_or_default(),

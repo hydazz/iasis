@@ -64,9 +64,15 @@ public sealed class Hub
     public int? HostAllowanceMa { get; set; }
     /// Current the ports share on host power.
     public int? HostLimitMa { get; set; }
+    /// Power at the external input.
+    public int? MeasuredInputMw { get; set; }
+    /// Power at the 5 connectors together.
+    public int? MeasuredOutputMw { get; set; }
     /// Why attached devices go without power. Null while the hub powers them all.
     public Shortage? Shortage { get; set; }
     public Pool? Pool { get; set; }
+    /// Current monitors are fitted, even when a reading is unavailable.
+    public bool HasPowerMonitors { get; set; }
     public bool Host { get; set; }
     public bool Restores { get; set; }
     public int Brightness { get; set; }
@@ -108,6 +114,8 @@ public sealed class Port
     public UsbIdentity? PdPartner { get; set; }
     public string? Orientation { get; set; }
     public Cable? Cable { get; set; }
+    /// Microamps, positive toward the device.
+    public int? MeasuredUa { get; set; }
     public string? Model { get; set; }
     public string? Serial { get; set; }
     public SystemVersion? System { get; set; }
@@ -124,6 +132,7 @@ public sealed class Port
     public Supply Feed { get; set; } = Supply.Off;
     public PortPower? Power { get; set; }
     public uint ReservedMw { get; set; }
+    public int? MeasuredMw { get; set; }
     public bool Switchable { get; set; }
     public bool PowerCycle { get; set; }
     public required PowerPolicy PowerPolicy { get; set; }
@@ -228,7 +237,7 @@ public abstract record PortStatus
 [JsonConverter(typeof(SnakeCaseEnum<SupplyVoltage>))]
 public enum SupplyVoltage { AtSetpoint, Below, Above, Unavailable }
 
-/// The power agreement with the attached device. Iasis doesn't measure what the device draws.
+/// The power agreement with the attached device.
 public sealed record PortPower(PowerAgreement Agreement, int Millivolts, int Milliamps);
 
 public sealed class Progress
@@ -674,7 +683,10 @@ public sealed record DiagnosticsReply(Diagnostics Diagnostics) : Reply;
 
 public sealed record TimelineEvent(string Label, bool Fault, bool Observed, int? ContractMv = null);
 
-public sealed record TimelineSample(long Ms, int? Mv, List<TimelineEvent>? Events = null);
+/// A current scan with its own start time. Microamps, positive toward the device.
+public sealed record CurrentSample(long Ms, int? Ua);
+
+public sealed record TimelineSample(long Ms, int? Mv, List<TimelineEvent>? Events = null, CurrentSample? Current = null);
 
 /// A port's voltage and events since the previous batch.
 public sealed record Timeline(int? AverageMv, List<TimelineSample> Samples);

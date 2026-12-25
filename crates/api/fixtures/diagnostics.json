@@ -16,6 +16,8 @@
         {
           "vbus_mv": 30037,
           "vbus_ok": true,
+          "current_ua": 2650400,
+          "monitor_mv": 30012,
           "faults": null,
           "fusb_device_id": null,
           "enabled": true,
@@ -86,6 +88,8 @@
         {
           "vbus_mv": null,
           "vbus_ok": false,
+          "current_ua": null,
+          "monitor_mv": null,
           "faults": null,
           "fusb_device_id": null,
           "enabled": false,
@@ -141,6 +145,8 @@
         {
           "vbus_mv": null,
           "vbus_ok": false,
+          "current_ua": null,
+          "monitor_mv": null,
           "faults": null,
           "fusb_device_id": null,
           "enabled": false,
@@ -196,6 +202,8 @@
         {
           "vbus_mv": null,
           "vbus_ok": false,
+          "current_ua": null,
+          "monitor_mv": null,
           "faults": null,
           "fusb_device_id": null,
           "enabled": false,
@@ -251,6 +259,8 @@
         {
           "vbus_mv": null,
           "vbus_ok": false,
+          "current_ua": null,
+          "monitor_mv": null,
           "faults": null,
           "fusb_device_id": null,
           "enabled": false,
@@ -316,6 +326,16 @@
         }
       ],
       "rp_die_mc": 34200,
+      "power_monitors": {
+        "brick_input_ua": 2825300,
+        "brick_input_mv": 24100,
+        "host_input_ua": -3100,
+        "host_input_mv": 5012,
+        "brick_logic_ua": 440200,
+        "side_power_ua": null,
+        "brick_die_mc": 38125,
+        "host_die_mc": 31500
+      },
       "upstream_fusb_device_id": null,
       "upstream_cc": null,
       "upstream_orientation": null,

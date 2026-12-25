@@ -1390,7 +1390,7 @@ impl Agent {
                     let (status, snapshot) = link.sample()?;
                     // Prefer the clients' view, whose title accounts for the other hubs.
                     let serial = format!("{:016X}", hub.work.hub);
-                    let view = match state.hubs.iter().find(|view| view.serial == serial) {
+                    let mut view = match state.hubs.iter().find(|view| view.serial == serial) {
                         Some(view) => view.clone(),
                         None => HubView {
                             title: serial,
@@ -1400,6 +1400,7 @@ impl Agent {
                             )?
                         },
                     };
+                    view::sample_power(&mut view, &status);
                     Some((view, view::diagnostics(status, &snapshot)))
                 });
                 HubNow {
@@ -2964,6 +2965,7 @@ mod socket {
                                         ms,
                                         mv: [None; PORT_COUNT],
                                         power: [None; PORT_COUNT],
+                                        current: None,
                                     })
                                     .collect(),
                             },

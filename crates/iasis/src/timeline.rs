@@ -66,6 +66,7 @@ impl Cursor {
                     ms: time(last) + 1,
                     mv: None,
                     events: Vec::new(),
+                    current: None,
                 });
             }
             last = sample.ms;
@@ -95,6 +96,10 @@ impl Cursor {
                 ms: time(sample.ms),
                 mv: sample.mv[index],
                 events,
+                current: sample.current.map(|scan| iasis_api::CurrentSample {
+                    ms: time(scan.ms),
+                    ua: scan.ua[index],
+                }),
             });
         }
         if self.from.is_some() && samples.is_empty() {
@@ -245,6 +250,48 @@ mod tests {
     }
 
     #[test]
+    fn a_current_scan_keeps_its_own_time_and_port() {
+        let sample = |ms, scan: Option<u64>| PowerSample {
+            ms,
+            mv: [Some(5000); 5],
+            power: [None; 5],
+            current: scan.map(|ms| iasis_protocol::CurrentSample {
+                ms,
+                ua: [None, Some(-40_000), None, None, None],
+            }),
+        };
+        let mut batch = TimelineBatch {
+            next: Instant::now(),
+            trace: iasis_protocol::Timeline {
+                boot: 1,
+                samples: vec![sample(1000, None)],
+            },
+            status: None,
+        };
+        let now = DateTime::from_timestamp_millis(1_800_000_001_000).unwrap();
+        let mut cursor = Cursor::new(Port::ALL[1]);
+        cursor.read(&batch, now).unwrap();
+        batch
+            .trace
+            .samples
+            .extend([sample(1010, Some(1007)), sample(1020, None)]);
+        let read = cursor.read(&batch, now).unwrap().unwrap();
+        assert_eq!(
+            read.samples
+                .into_iter()
+                .map(|sample| sample.current)
+                .collect::<Vec<_>>(),
+            [
+                Some(iasis_api::CurrentSample {
+                    ms: 1_800_000_001_007,
+                    ua: Some(-40_000)
+                }),
+                None
+            ]
+        );
+    }
+
+    #[test]
     fn a_recording_starts_fresh_and_marks_only_changes_on_its_port() {
         let port = Port::ALL[1];
         let pd = |millivolts, milliamps| PortPower {
@@ -256,6 +303,7 @@ mod tests {
             ms,
             mv: [Some(20_000), mv, None, None, None],
             power: [Some(pd(20_000, 3000)), power, None, None, None],
+            current: None,
         };
         let mut status = Status::default();
         let mut batch = TimelineBatch {
@@ -294,6 +342,7 @@ mod tests {
             ms: 1_800_000_000_000 + ms,
             mv,
             events,
+            current: None,
         };
         let contract = |mv, label: &str| TimelineEvent {
             label: label.into(),

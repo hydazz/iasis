@@ -48,7 +48,7 @@ fn feed(supply: iasis_protocol::Supply) -> Supply {
 pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
     let restore = status.restore_mask();
     let (firmware, update) = crate::update::offer(info);
-    HubView {
+    let mut hub = HubView {
         serial: format!("{serial:016X}"),
         name: status.settings.name.as_str().to_owned(),
         title: String::new(),
@@ -77,7 +77,12 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
             }),
         host_allowance_ma: some(status.host_allowance_ma),
         host_limit_ma: some(status.host_limit_ma),
+        measured_input_mw: status
+            .power_monitors
+            .and_then(|m| measured_mw(m.brick_input_mv, m.brick_input_ua)),
+        measured_output_mw: None,
         shortage: shortage(status),
+        has_power_monitors: status.power_monitors.is_some(),
         pool: (status.supply == iasis_protocol::Supply::External).then(|| Pool {
             budget_mw: status.power_budget_mw,
             reserved_mw: status.reserved_mw(),
@@ -113,6 +118,7 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
                     }),
                     orientation: state.orientation.map(|cc| cc.to_string()),
                     cable: state.cable.and_then(cable),
+                    measured_ua: state.current_ua,
                     model: None,
                     serial: None,
                     system: None,
@@ -136,6 +142,7 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
                     power_cycle: false,
                     power_policy: state.power_policy,
                     reserved_mw: state.reserved_mw,
+                    measured_mw: port_mw(state),
                     fault: fault(state).map(str::to_owned),
                     dfu: None,
                     advance_setup: None,
@@ -150,7 +157,9 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
             })
             .into(),
         notice: None,
-    }
+    };
+    hub.measured_output_mw = output_mw(&hub.ports);
+    hub
 }
 
 pub(crate) fn fault(port: &PortStatus) -> Option<&'static str> {
@@ -841,11 +850,70 @@ fn usb_device(device: &Device) -> UsbDevice {
     }
 }
 
+pub(crate) fn port_mw(port: &PortStatus) -> Option<i32> {
+    measured_mw(port.monitor_mv.map(u32::from), port.current_ua)
+}
+
+/// What the connectors deliver together, from the readings available.
+fn output_mw(ports: &[PortView]) -> Option<i32> {
+    let mut readings = ports.iter().filter_map(|port| port.measured_mw).peekable();
+    readings.peek()?;
+    Some(readings.sum())
+}
+
+/// Use the diagnostic sample for watts, voltage and current, including missing readings.
+pub fn sample_power(hub: &mut HubView, status: &Status) {
+    for row in &mut hub.ports {
+        let port = Some(&status.ports[row.number.index()])
+            .filter(|port| port.generation == row.generation);
+        row.measured_ua = port.and_then(|port| port.current_ua);
+        row.measured_mw = port.and_then(port_mw);
+    }
+    hub.measured_output_mw = output_mw(&hub.ports);
+}
+
+pub fn measured_mw(millivolts: Option<u32>, microamps: Option<i32>) -> Option<i32> {
+    Some((i64::from(millivolts?) * i64::from(microamps?) / 1_000_000) as i32)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use api::{Operation, PortStatus as S};
     use iasis_protocol::{HardwareId, Observed, OperationPhase, OperationStatus};
+
+    #[test]
+    fn diagnostic_watts_follow_the_reading_and_attachment() {
+        let mut status = Status {
+            power_monitors: Some(Default::default()),
+            ..Status::default()
+        };
+        status.ports[0].monitor_mv = Some(5000);
+        status.ports[0].current_ua = Some(1_000_000);
+        status.ports[1].monitor_mv = Some(9000);
+        status.ports[1].current_ua = Some(500_000);
+        let mut view = hub(1, &info(), &status);
+        assert_eq!(view.ports[0].measured_mw, Some(5000));
+        assert_eq!(view.measured_output_mw, Some(9500));
+        for (current, watts) in [
+            (Some(0), Some(0)),
+            (None, None),
+            (Some(-100_000), Some(-500)),
+            (Some(400), Some(2)),
+        ] {
+            status.ports[0].current_ua = current;
+            sample_power(&mut view, &status);
+            assert_eq!(view.ports[0].measured_ua, current);
+            assert_eq!(view.ports[0].measured_mw, watts);
+            assert_eq!(view.measured_output_mw, Some(4500 + watts.unwrap_or(0)));
+        }
+        status.ports[0].generation += 1;
+        sample_power(&mut view, &status);
+        assert_eq!(view.ports[0].measured_mw, None);
+        status.ports[1].monitor_mv = None;
+        sample_power(&mut view, &status);
+        assert_eq!(view.measured_output_mw, None);
+    }
 
     pub(crate) fn info() -> Info {
         Info {
@@ -1034,7 +1102,10 @@ pub(crate) mod tests {
                 milliamps: 3_000
             })
         );
-        let reading = |port: &PortStatus| port.power().map(crate::text::words::power);
+        let reading = |port: &PortStatus| {
+            port.power()
+                .map(|power| crate::text::words::power(power, false))
+        };
         assert_eq!(reading(&port).as_deref(), Some("USB-C 3A"));
         port.supply = iasis_protocol::Supply::HostPresence;
         port.contract_mv = 5_000;
@@ -1074,7 +1145,9 @@ pub(crate) mod tests {
                 job: None,
                 supply: api::Supply::External,
             };
-            let power = row.power.map(crate::text::words::power);
+            let power = row
+                .power
+                .map(|power| crate::text::words::power(power, false));
             (super::status(row, &status.ports[0], &context), power)
         };
         status.ports[0].state = PortState::WaitingPower;
@@ -1125,6 +1198,11 @@ pub(crate) mod tests {
             input_requested_mv: 20_000,
             // The cable carries 3 A.
             ch224_current_50ma: Some(60),
+            power_monitors: Some(iasis_protocol::PowerMonitors {
+                brick_input_mv: Some(20_100),
+                brick_input_ua: Some(2_000_000),
+                ..Default::default()
+            }),
             host_allowance_ma: 3000,
             ..Status::default()
         };
@@ -1134,6 +1212,7 @@ pub(crate) mod tests {
             [profile(5000, 3000), profile(20_000, 5000)]
         );
         assert_eq!(view.supply_profile, Some(profile(20_000, 3000)));
+        assert_eq!(view.measured_input_mw, Some(40_200));
         assert_eq!(view.host_allowance_ma, Some(3000));
         assert_eq!(view.host_limit_ma, None);
         status.supply = iasis_protocol::Supply::HostPresence;

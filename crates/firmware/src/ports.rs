@@ -561,6 +561,7 @@ impl Ports {
             ms,
             mv: ports.map(|port| port.vbus.get().mv),
             power: ports.map(|port| port.status.get().power()),
+            current: None,
         });
     }
 

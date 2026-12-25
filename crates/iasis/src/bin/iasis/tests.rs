@@ -94,4 +94,7 @@ fn a_narrow_terminal_keeps_the_status_of_a_labelled_port() {
     let row = view.lines().find(|line| line.contains("Priority 100W"));
     let (_, status) = row.unwrap().split_once("Priority 100W").unwrap();
     assert!(status.trim().chars().count() >= 8, "{view}");
+    // Measured power gives way first. The hub's total stays in its header.
+    assert!(!view.contains("USED") && view.contains("Used"), "{view}");
+    assert!(status::view(&state, &screen(120)).contains("USED"));
 }

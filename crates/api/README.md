@@ -120,9 +120,11 @@ Send one `set_power_policy` per hub. Use `limit` or `priority` with integer `wat
 
 The configured `power_policy` survives unplugging or disabling the port until the hub restarts. `feed` identifies the port's actual supply path. Read `power` for the active agreement, Type-C allowance or manual output. Powering on uses the current policy. If the hub cannot make room for the whole change, the request fails and leaves the previous setting in effect. A supply that loses its budget turns off and needs an explicit enable.
 
-The `supplying` status reports `voltage` as `at_setpoint`, `below`, `above` or `unavailable`. The hub compares measured voltage with a +/-5% window. It has no current measurement.
+The `supplying` status reports `voltage` as `at_setpoint`, `below`, `above` or `unavailable`. The hub compares measured voltage with a +/-5% window. Rev A has no current measurement.
 
 `pool.budget_mw` is the available external power budget. `pool.reserved_mw` sums the ports' `reserved_mw`, including outstanding offers and estimated losses. These figures do not measure consumption.
+
+On hubs with `has_power_monitors`, a port's `measured_ua` is the connector current in microamps, positive toward the device, and `measured_mw` is its product with the connector voltage. Either is absent without a reading. `measured_output_mw` sums the ports and `measured_input_mw` is the power at the external input. A `watch` stream carries new readings about once a second.
 
 ### Timeline
 
@@ -133,7 +135,7 @@ Send `{"op":"timeline","hub":"0123456789ABCDEF","port":1}` on a dedicated connec
   "timeline": {
     "average_mv": null,
     "samples": [
-      { "ms": 1800000012345, "mv": 5078 },
+      { "ms": 1800000012345, "mv": 5078, "current": { "ms": 1800000012341, "ua": 760400 } },
       {
         "ms": 1800000012355,
         "mv": 14884,
@@ -148,3 +150,5 @@ Send `{"op":"timeline","hub":"0123456789ABCDEF","port":1}` on a dedicated connec
 ```
 
 `average_mv` covers the last 250 ms. Samples are about 10 ms apart, timed in Unix milliseconds. Break the trace where `mv` is null. The optional `events` array lists changes at that sample. USB agreements and active manual settings come from the trace. A status observation (`observed: true`) can arrive later or miss a brief change. Editing a disabled supply produces no output event. The stream ends with an error if the hub disconnects or restarts.
+
+On hubs with current monitors, each new scan appears once in `current`. `current.ms` is the scan's own start time and `ua` is in microamps, positive toward the device. A null `ua` means the port had no reading.

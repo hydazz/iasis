@@ -65,6 +65,7 @@ fn port(number: u8) -> PortView {
         pd_partner: None,
         orientation: None,
         cable: None,
+        measured_ua: None,
         model: Some("MacBookAir10,1".into()),
         serial: Some("TESTDEVICE23".into()),
         system: None,
@@ -81,6 +82,7 @@ fn port(number: u8) -> PortView {
             milliamps: 3_250,
         }),
         reserved_mw: 66_690,
+        measured_mw: None,
         fault: None,
         dfu: None,
         advance_setup: None,
@@ -149,6 +151,8 @@ fn state() -> State {
                 milliamps: 3_000,
             }),
             reserved_mw: 46_440,
+            measured_ua: Some(1_176_400),
+            measured_mw: Some(17_640),
             light: light(Hue::Purple, true, true),
             ..port(1)
         },
@@ -187,6 +191,8 @@ fn state() -> State {
                 milliamps: 1_500,
             }),
             reserved_mw: 8_010,
+            measured_ua: Some(24_300),
+            measured_mw: Some(120),
             power_policy: PowerPolicy::Limit(10),
             restart: false,
             restore: false,
@@ -227,6 +233,8 @@ fn state() -> State {
                 milliamps: 3_000,
             }),
             reserved_mw: 28_440,
+            measured_ua: Some(2_741_200),
+            measured_mw: Some(24_810),
             power_policy: PowerPolicy::Priority(30),
             needs: Some("apple-devices".into()),
             light: light(Hue::White, false, true),
@@ -252,6 +260,8 @@ fn state() -> State {
             restart: false,
             restore: false,
             light: light(Hue::Off, false, false),
+            measured_ua: Some(0),
+            measured_mw: Some(0),
             ..port(5)
         },
     ];
@@ -447,7 +457,12 @@ fn state() -> State {
     };
     let (b, rest) = ports.split_at_mut(5);
     let (c, d) = rest.split_at_mut(5);
+    b[0].measured_ua = Some(130_100);
+    b[0].measured_mw = Some(650);
     let bench_b = HubView {
+        hardware: Some("1.1.0".into()),
+        has_power_monitors: true,
+        measured_output_mw: Some(650),
         shortage: Some(Shortage::Limit),
         ..hub("A0000000A5150010", "Bench B", "Bench B", b)
     };
@@ -468,7 +483,7 @@ fn state() -> State {
                 name: "Bench A".into(),
                 title: "Bench A".into(),
                 session: Some(3),
-                hardware: Some("1.0.0".into()),
+                hardware: Some("1.1.0".into()),
                 firmware: "0.1.0".into(),
                 update: Some(FirmwareUpdate {
                     version: "0.2.0".into(),
@@ -488,7 +503,10 @@ fn state() -> State {
                 }),
                 host_allowance_ma: Some(3000),
                 host_limit_ma: None,
+                measured_input_mw: Some(56_782),
+                measured_output_mw: Some(42_570),
                 shortage: None,
+                has_power_monitors: true,
                 pool: Some(Pool {
                     budget_mw: 90_000,
                     reserved_mw: bench_a.iter().map(|port| port.reserved_mw).sum(),
@@ -984,11 +1002,16 @@ fn replies() -> Vec<Reply> {
             samples: vec![
                 TimelineSample {
                     ms: 1_800_000_012_345,
+                    current: Some(crate::CurrentSample {
+                        ms: 1_800_000_012_341,
+                        ua: Some(760_400),
+                    }),
                     mv: Some(5078),
                     events: vec![],
                 },
                 TimelineSample {
                     ms: 1_800_000_012_355,
+                    current: None,
                     mv: Some(14_884),
                     events: vec![
                         TimelineEvent {
@@ -1009,6 +1032,7 @@ fn replies() -> Vec<Reply> {
                     ms: 1_800_000_012_356,
                     mv: None,
                     events: vec![],
+                    current: None,
                 },
             ],
         }),
@@ -1037,6 +1061,16 @@ fn diagnostics() -> Diagnostics {
             },
         ],
         rp_die_mc: Some(34_200),
+        power_monitors: Some(iasis_protocol::PowerMonitors {
+            brick_input_ua: Some(2_825_300),
+            brick_input_mv: Some(24_100),
+            host_input_ua: Some(-3_100),
+            host_input_mv: Some(5_012),
+            brick_logic_ua: Some(440_200),
+            side_power_ua: None,
+            brick_die_mc: Some(38_125),
+            host_die_mc: Some(31_500),
+        }),
         power_budget_mw: 90_000,
         ..Status::default()
     };
@@ -1047,6 +1081,8 @@ fn diagnostics() -> Diagnostics {
     first.orientation = Some(Orientation::Cc1);
     first.vbus_mv = Some(30_037);
     first.vbus_ok = true;
+    first.current_ua = Some(2_650_400);
+    first.monitor_mv = Some(30_012);
     first.contract_mv = 20_000;
     first.contract_ma = 3_250;
     first.reserved_mw = 68_250;

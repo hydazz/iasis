@@ -11,6 +11,7 @@
         "upstream_mbps": 10000,
         "supply": "external",
         "supply_profiles": [],
+        "has_power_monitors": false,
         "pool": {
           "budget_mw": 70443,
           "reserved_mw": 69662

@@ -535,6 +535,7 @@ mod tests {
                     contract_mv: None,
                 })
                 .collect(),
+            current: None,
         };
         recording.extend(Timeline {
             average_mv: Some(9014),

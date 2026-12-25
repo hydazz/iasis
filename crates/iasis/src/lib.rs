@@ -370,6 +370,10 @@ mod tests {
                 millivolts: u16::MAX,
                 milliamps: u16::MAX,
             }); protocol::PORT_COUNT],
+            current: Some(protocol::CurrentSample {
+                ms: u64::MAX - age,
+                ua: [Some(i32::MIN); protocol::PORT_COUNT],
+            }),
         };
         for age in (0..=25).rev() {
             timeline.push(sample(age));

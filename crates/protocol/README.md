@@ -4,7 +4,7 @@ Host tools read hub status and control the target ports through the RP2354's USB
 
 ## Open a Hub
 
-The management device uses the development IDs `1209:0001`. Its USB serial number is the RP2354 chip ID. Send vendor control transfers on endpoint 0 with recipient `Interface`, `wIndex = 0` and `wValue = VERSION`. Requests with a payload use a single postcard message of up to 2048 bytes, except for the log format below.
+The management device uses the development IDs `1209:0001`. Its USB serial number is the RP2354 chip ID. Send vendor control transfers on endpoint 0 with recipient `Interface`, `wIndex = 0` and `wValue = VERSION`. Requests with a payload use a single postcard message of up to 3072 bytes, except for the log format below.
 
 | Request                                         | Direction | Payload       |
 | ----------------------------------------------- | --------- | ------------- |
@@ -27,11 +27,13 @@ On macOS and Linux, reading `Info`, `Status` or the log requires no claim on int
 
 Physical ports are numbered 1–5. Arrays follow connector order, and bit 0 in a port mask means port 1. A port's generation identifies the current USB-C attachment. It starts at a random value at boot, so a generation from before a hub restart doesn't match. Read it before sending a command or reporting a target.
 
-A change of state advances `Status.revision`, a wrapping `u32`. One client can claim interface 1 for change notifications, usually the host that holds the session. Its interrupt IN endpoint `0x81` sends the latest revision as 4 little-endian bytes. Changes can coalesce. Read status after a notification and periodically for fresh measurements or a missed notification. Uptime, temperature readings, input and port voltages and upstream CC levels do not advance the revision.
+A change of state advances `Status.revision`, a wrapping `u32`. One client can claim interface 1 for change notifications, usually the host that holds the session. Its interrupt IN endpoint `0x81` sends the latest revision as 4 little-endian bytes. Changes can coalesce. Read status after a notification and periodically for fresh measurements or a missed notification. Uptime, temperature readings, voltages, currents and upstream CC levels do not advance the revision.
 
 The hub's `supply` is the preferred path for a new target. A port's `supply` is its actual path. `power_budget_mw` is the downstream budget after accounting for shared host power. A port's `reserved_mw` covers its commitments, including outstanding offers, funded starts and estimated losses. `power_policy` is the configured policy. `type_c_ma` is what a target can draw at 5 V from the external supply before a PD contract, or 0. The port asks the cable's marker for its identity before the first offer, and the device for its sink capabilities and identity once a contract settles. `cable`, `pd_sink_pdos` and `pd_identity` hold the answers until the device detaches. `None` or zeros mean it hasn't answered.
 
 Connector and input voltages are estimates from the board's dividers. Each of the `thermistors` says what it sits beside. Temperatures are in millidegrees Celsius. Missing samples are `None`.
+
+A board with current monitors reports `power_monitors` for its inputs and, for each port, `current_ua` and the monitor's own `monitor_mv`. Currents are in microamps, positive toward the target. Rev A reports none.
 
 `host_power_short` stays set while ports wait for host power or retry after an overload. A waiting port reports `WaitingPower` without a port error. The `power` pin in `faults` can pulse without a fault.
 
@@ -41,7 +43,7 @@ On a trip, `fault_sample` keeps the first fault's uptime, connector voltage, pro
 
 The hub records every port's VBUS and power agreement about 100 times a second and keeps the last 25 samples, about 250 ms. Request 11 returns them oldest first and leaves them in place. Ask often enough for replies to overlap, then skip samples you already have. Use the recorded times. The interval varies with the ADC loop, and a busy hub can miss a sample.
 
-`ms` is the hub's uptime for all 5 ports in the sample. Start again when `boot` changes. It's the same ID the log uses. `mv` holds single ADC conversions, with `None` for a failed one. `power` is what each port agreed to supply and how, or `None` without an agreement. The hub doesn't measure current.
+`ms` is the hub's uptime for all 5 ports in the sample. Start again when `boot` changes. It's the same ID the log uses. `mv` holds single ADC conversions, with `None` for a failed one. `power` is what each port agreed to supply and how, or `None` without an agreement. `current` holds a scan of the port current monitors that finished since the previous sample, with the uptime it started at.
 
 ## Read the Log
 

@@ -72,7 +72,7 @@ Options given to `restore` or `advance-setup` apply to that operation.
 
 ### Port Power
 
-`iasis status` shows how much of the hub's budget is reserved, including outstanding offers and estimated conversion losses. `iasis port show` gives the power available to the device.
+`iasis status` shows how much of the hub's budget is reserved, including outstanding offers and estimated conversion losses. `iasis port show` gives the power available to the device. A hub with current monitors shows what its ports use in place of the reservation, with each port's share under `USED`.
 
 Set a [policy](../../apps/README.md#port-power) for one or more ports. This example limits ports 1 and 2, favours port 3, supplies 12 V at up to 1.5 A from port 4 and then returns all 4 to automatic allocation.
 

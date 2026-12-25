@@ -55,11 +55,14 @@ impl Screen {
 }
 
 /// An indented, borderless table. When the terminal is too narrow, the flexible columns give
-/// way in turn, then the last. Cells that don't fit end in an ellipsis.
+/// way in turn, then the optional column, then the last. Cells that don't fit end in an
+/// ellipsis.
+#[derive(Clone)]
 pub struct Grid {
     header: Vec<&'static str>,
     rows: Vec<Vec<String>>,
     flexible: Vec<usize>,
+    optional: Option<usize>,
     wrap_last: bool,
 }
 
@@ -75,6 +78,7 @@ impl Grid {
             header: header.into_iter().collect(),
             rows: Vec::new(),
             flexible: Vec::new(),
+            optional: None,
             wrap_last: false,
         }
     }
@@ -82,6 +86,12 @@ impl Grid {
     /// Let these columns, such as a device name, shrink before the others.
     pub fn flexible(mut self, columns: impl IntoIterator<Item = usize>) -> Self {
         self.flexible = columns.into_iter().collect();
+        self
+    }
+
+    /// Leave this column out rather than cut the last short.
+    pub fn optional(mut self, column: Option<usize>) -> Self {
+        self.optional = column;
         self
     }
 
@@ -113,14 +123,22 @@ impl Grid {
     /// columns. Tables given the same widths line up.
     pub fn render(&self, indent: usize, widths: &[usize], width: u16) -> String {
         let available = usize::from(width).saturating_sub(indent);
+        let full = widths;
         let mut widths = widths.to_vec();
-        let (last, before) = widths.split_last().expect("a column");
-        let total = before.iter().sum::<usize>() + GAP * before.len() + LAST.min(*last);
+        let (&last, before) = widths.split_last().expect("a column");
+        let total = before.iter().sum::<usize>() + GAP * before.len() + LAST.min(last);
         let mut over = total.saturating_sub(available);
         for &column in &self.flexible {
             let width = widths[column];
             widths[column] = width.saturating_sub(over).max(NARROWEST.min(width));
             over -= width - widths[column];
+        }
+        if let Some(column) = self.optional
+            && over > 0
+        {
+            let mut full = full.to_vec();
+            full.remove(column);
+            return self.without(column).render(indent, &full, width);
         }
         let mut table = Table::new();
         table
@@ -156,6 +174,22 @@ impl Grid {
             writeln!(text, "{:indent$}{}", "", line.trim_end()).unwrap();
         }
         text
+    }
+}
+
+impl Grid {
+    fn without(&self, column: usize) -> Self {
+        let mut grid = self.clone();
+        grid.header.remove(column);
+        for row in &mut grid.rows {
+            row.remove(column);
+        }
+        grid.flexible.retain(|&flexible| flexible != column);
+        for flexible in &mut grid.flexible {
+            *flexible -= usize::from(*flexible > column);
+        }
+        grid.optional = None;
+        grid
     }
 }
 

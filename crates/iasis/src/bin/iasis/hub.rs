@@ -138,10 +138,11 @@ pub fn read(
         } else {
             None
         };
-        shown.push(Shown {
-            hub: hub.clone(),
-            diagnostics,
-        });
+        let mut hub = hub.clone();
+        if let Some(reading) = &diagnostics {
+            iasis::view::sample_power(&mut hub, &reading.status);
+        }
+        shown.push(Shown { hub, diagnostics });
     }
     Ok(shown)
 }

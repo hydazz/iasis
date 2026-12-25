@@ -32,7 +32,8 @@ type Messages = (
     Setting,
     PolicyChange,
 );
-pub const MAX_PACKET: usize = 2048;
+/// Fits a full timeline with a current scan on every sample.
+pub const MAX_PACKET: usize = 3072;
 pub const INTERFACE: u8 = 0;
 pub const GET_INFO: u8 = 1;
 pub const GET_STATUS: u8 = 2;
@@ -208,6 +209,15 @@ pub struct Timeline<S> {
     pub samples: S,
 }
 
+/// One scan of the port current monitors. The channels convert in turn, starting at `ms`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct CurrentSample {
+    /// Hub uptime in milliseconds.
+    pub ms: u64,
+    /// Signed shunt current in µA, positive toward the target connector.
+    pub ua: [Option<i32>; PORT_COUNT],
+}
+
 /// Every port at one moment, in connector order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct PowerSample {
@@ -217,6 +227,8 @@ pub struct PowerSample {
     pub mv: [Option<u16>; PORT_COUNT],
     /// What [`PortStatus::power`] allowed.
     pub power: [Option<PortPower>; PORT_COUNT],
+    /// A current scan that completed since the previous sample.
+    pub current: Option<CurrentSample>,
 }
 
 /// [`VERSION`] doesn't cover this either. The hub sends only its letter.
@@ -303,6 +315,10 @@ pub struct PortStatus {
     pub vbus_mv: Option<u16>,
     /// Connector voltage is within the window for the active supply and contract.
     pub vbus_ok: bool,
+    /// Signed shunt current in µA, positive toward the target connector.
+    pub current_ua: Option<i32>,
+    /// Connector voltage from the current monitor, converted in the same set as the current.
+    pub monitor_mv: Option<u16>,
     /// Fault pins as last read. `power` can pulse without a fault.
     pub faults: Option<PortFaults>,
     pub fusb_device_id: Option<u8>,
@@ -469,7 +485,7 @@ pub struct Light {
 
 pub const IDENTIFY_MS: u32 = 3000;
 
-/// The power available at the connector. Iasis doesn't measure what the device draws.
+/// The power available at the connector.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Schema)]
 pub struct PortPower {
     pub agreement: PowerAgreement,
@@ -1223,6 +1239,21 @@ pub struct Thermistor {
     pub mc: Option<i32>,
 }
 
+/// Readings from the supply monitors. Signed currents are in µA, positive into an inlet or
+/// toward the load on an output.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct PowerMonitors {
+    pub brick_input_ua: Option<i32>,
+    pub brick_input_mv: Option<u32>,
+    pub host_input_ua: Option<i32>,
+    pub host_input_mv: Option<u32>,
+    /// The external supply's feed to the shared 5 V rail.
+    pub brick_logic_ua: Option<i32>,
+    pub side_power_ua: Option<i32>,
+    pub brick_die_mc: Option<i32>,
+    pub host_die_mc: Option<i32>,
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Status {
     pub uptime_ms: u64,
@@ -1249,6 +1280,8 @@ pub struct Status {
     pub thermistors: [Thermistor; 2],
     /// Uncalibrated RP2354 die temperature in millidegrees Celsius.
     pub rp_die_mc: Option<i32>,
+    /// Present when the monitor bus is fitted, including while individual readings fail.
+    pub power_monitors: Option<PowerMonitors>,
     pub upstream_fusb_device_id: Option<u8>,
     pub upstream_cc: Option<[u8; 2]>,
     pub upstream_orientation: Option<Orientation>,
@@ -1286,9 +1319,12 @@ impl Status {
             thermistor.mc = None;
         }
         self.rp_die_mc = None;
+        self.power_monitors = self.power_monitors.map(|_| PowerMonitors::default());
         self.upstream_cc = None;
         for port in &mut self.ports {
             port.vbus_mv = None;
+            port.current_ua = None;
+            port.monitor_mv = None;
         }
         self
     }
@@ -1467,15 +1503,31 @@ mod tests {
 
     #[test]
     fn readings_alone_leave_the_state_unchanged() {
-        let mut status = Status::default();
+        let mut status = Status {
+            power_monitors: Some(PowerMonitors::default()),
+            ..Status::default()
+        };
         let state = status.state();
+        assert_ne!(state, Status::default().state());
         status.uptime_ms = 9;
         status.revision = 4;
         status.bus_mv = Some(1);
         status.thermistors[0].mc = Some(2);
         status.rp_die_mc = Some(-2125);
+        status.power_monitors = Some(PowerMonitors {
+            brick_input_ua: Some(-3),
+            brick_input_mv: Some(20_000),
+            host_input_ua: Some(3),
+            host_input_mv: Some(5000),
+            brick_logic_ua: Some(4),
+            side_power_ua: Some(5),
+            brick_die_mc: Some(42_250),
+            host_die_mc: Some(31_000),
+        });
         status.upstream_cc = Some([1, 0]);
         status.ports[3].vbus_mv = Some(7);
+        status.ports[3].current_ua = Some(8);
+        status.ports[3].monitor_mv = Some(9);
         assert_eq!(status.state(), state);
         status.ports[3].generation = 1;
         assert_ne!(status.state(), state);
@@ -1511,6 +1563,8 @@ mod tests {
             ports: [PortStatus {
                 vbus_mv: Some(u16::MAX),
                 vbus_ok: true,
+                current_ua: Some(i32::MIN),
+                monitor_mv: Some(u16::MAX),
                 faults: Some(PortFaults {
                     power: true,
                     cc: true,
@@ -1583,6 +1637,16 @@ mod tests {
                 mc: Some(i32::MIN),
             }; 2],
             rp_die_mc: Some(i32::MIN),
+            power_monitors: Some(PowerMonitors {
+                brick_input_ua: Some(i32::MIN),
+                brick_input_mv: Some(u32::MAX),
+                host_input_ua: Some(i32::MIN),
+                host_input_mv: Some(u32::MAX),
+                brick_logic_ua: Some(i32::MIN),
+                side_power_ua: Some(i32::MIN),
+                brick_die_mc: Some(i32::MIN),
+                host_die_mc: Some(i32::MIN),
+            }),
             upstream_fusb_device_id: Some(u8::MAX),
             upstream_cc: Some([u8::MAX; 2]),
             upstream_orientation: Some(Orientation::Cc2),

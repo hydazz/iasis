@@ -14,6 +14,8 @@ use iasis_protocol::{
     self as protocol, CableMarker, FaultSample, PortFaults, PortState, Thermistor,
 };
 
+use crate::view;
+
 /// Labelled lines with the values lined up, for one object's details.
 #[derive(Default)]
 pub struct Details {
@@ -158,6 +160,15 @@ pub fn hub(cx: Context, hub: &HubView, diagnostics: Option<&Diagnostics>) -> Sec
     if !hub.ports.is_empty() {
         details.add("Power source", words::supply(hub));
         details.add_some("PD contract", hub.supply_profile.map(words::supply_profile));
+        details.add_some(
+            "Input power",
+            hub.measured_input_mw.map(words::measured_watts),
+        );
+        details.add_some(
+            "Used",
+            hub.measured_output_mw
+                .map(|used| words::used(used, hub.pool)),
+        );
         details.add_some("Reserved", hub.pool.map(words::reserved));
         details.add_some("Upstream", hub.upstream_mbps.map(words::rate));
         details.add("Session", if hub.host { "This computer" } else { "None" });
@@ -205,7 +216,7 @@ fn hub_evidence(details: &mut Details, diagnostics: &Diagnostics) {
     details.add("Started by update", words::yes(status.retained_update));
     details.add("Budget", words::watts(status.power_budget_mw));
     details.add("Reserved", words::watts(status.reserved_mw()));
-    details.reading("Input voltage", measured(status.bus_mv));
+    details.reading("Bus voltage", measured(status.bus_mv.map(u32::from)));
     details.add(
         "Input requested",
         words::volts(status.input_requested_mv.into()),
@@ -217,6 +228,16 @@ fn hub_evidence(details: &mut Details, diagnostics: &Diagnostics) {
             .map(|units| words::amps(u32::from(units) * 50)),
     );
     details.add("Input fault", words::yes(status.input_fault));
+    if let Some(monitors) = status.power_monitors {
+        let input = view::measured_mw(monitors.brick_input_mv, monitors.brick_input_ua);
+        details.reading("Input voltage", measured(monitors.brick_input_mv));
+        details.reading("Input current", current(monitors.brick_input_ua));
+        details.reading("Input power", drawn(input));
+        details.reading("External 5V current", current(monitors.brick_logic_ua));
+        details.reading("Host voltage", measured(monitors.host_input_mv));
+        details.reading("Host current", current(monitors.host_input_ua));
+        details.reading("CM5 current", current(monitors.side_power_ua));
+    }
     details.add(
         "Host Rp",
         match status.host_allowance_ma {
@@ -259,6 +280,10 @@ fn hub_evidence(details: &mut Details, diagnostics: &Diagnostics) {
         details.reading(words::beside(location), temperature(mc));
     }
     details.reading("RP2354 die", temperature(status.rp_die_mc));
+    if let Some(monitors) = status.power_monitors {
+        details.reading("Input monitor die", temperature(monitors.brick_die_mc));
+        details.reading("Host monitor die", temperature(monitors.host_die_mc));
+    }
 }
 
 /// A port's details. With its hub's diagnostics, the port's evidence follows.
@@ -329,6 +354,9 @@ pub fn port(
             PowerAgreement::Supply => "Setpoint",
         };
         details.add(label, words::reading(power));
+    }
+    if hub.has_power_monitors {
+        details.reading("Used", drawn(port.measured_mw));
     }
     if port.feed == iasis_api::Supply::External || port.reserved_mw != 0 {
         details.add("Reserved", words::watts(port.reserved_mw));
@@ -429,7 +457,7 @@ fn port_evidence(
             "Latest output",
             state
                 .power()
-                .map(words::power)
+                .map(|power| words::power(power, false))
                 .unwrap_or_else(|| "None".into()),
         );
     }
@@ -439,7 +467,11 @@ fn port_evidence(
     if state.type_c_ma > 0 {
         details.add("Type-C current", words::amps(state.type_c_ma.into()));
     }
-    details.reading("VBUS", measured(state.vbus_mv));
+    details.reading("VBUS", measured(state.vbus_mv.map(u32::from)));
+    if diagnostics.status.power_monitors.is_some() {
+        details.reading("Monitor voltage", measured(state.monitor_mv.map(u32::from)));
+        details.reading("Current", current(state.current_ua));
+    }
     details.add(
         "Hub link",
         match state.link {
@@ -577,6 +609,7 @@ fn first_fault(sample: FaultSample) -> Vec<String> {
             "VBUS {}",
             sample
                 .vbus_mv
+                .map(u32::from)
                 .map_or("unknown".into(), words::measured_volts)
         ),
         sample
@@ -587,8 +620,16 @@ fn first_fault(sample: FaultSample) -> Vec<String> {
     ]
 }
 
-fn measured(millivolts: Option<u16>) -> String {
+fn measured(millivolts: Option<u32>) -> String {
     millivolts.map_or("Unknown".into(), words::measured_volts)
+}
+
+fn current(microamps: Option<i32>) -> String {
+    microamps.map_or("Unknown".into(), words::measured_amps)
+}
+
+fn drawn(milliwatts: Option<i32>) -> String {
+    milliwatts.map_or("Unknown".into(), words::measured_watts)
 }
 
 fn temperature(millidegrees: Option<i32>) -> String {

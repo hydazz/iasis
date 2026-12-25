@@ -46,10 +46,16 @@ nonisolated struct AgentState: Codable, Equatable {
         var hostAllowanceMa: Int?
         /// Current the ports share on host power.
         var hostLimitMa: Int?
+        /// Power at the external input.
+        var measuredInputMw: Int?
+        /// Power at the 5 connectors together.
+        var measuredOutputMw: Int?
         /// Why attached devices go without power. The hub needs the power, not each port.
         var shortage: Shortage?
         /// Available only with an external power supply.
         var pool: Pool?
+        /// Current monitors are fitted, even when a reading is unavailable.
+        var hasPowerMonitors: Bool
         /// A host has claimed the hub.
         var host: Bool
         /// The host accepts restore requests from the hub button.
@@ -151,8 +157,11 @@ nonisolated struct AgentState: Codable, Equatable {
         /// A port can stay on the host while the hub uses PD IN.
         var feed: Supply
         var power: PortPower?
+        /// Microamps, positive toward the device.
+        var measuredUa: Int?
         /// Includes outstanding offers and conversion losses.
         var reservedMw: Int
+        var measuredMw: Int?
         var switchable: Bool
         var powerCycle: Bool
         var powerPolicy: PowerPolicy
@@ -332,7 +341,7 @@ nonisolated struct AgentState: Codable, Equatable {
         case booted
     }
 
-    /// The power agreement with the attached device. Iasis doesn't measure what the device draws.
+    /// The power agreement with the attached device.
     struct PortPower: Codable, Equatable {
         enum Agreement: String, Codable {
             /// A negotiated USB Power Delivery contract.

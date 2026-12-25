@@ -209,10 +209,21 @@ pub struct Timeline {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CurrentSample {
+    /// When the scan started, in Unix milliseconds.
+    pub ms: u64,
+    /// Signed connector current in µA, positive toward the device. Absent if the reading failed.
+    pub ua: Option<i32>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct TimelineSample {
     /// Unix time in milliseconds.
     pub ms: u64,
     /// Absent where a reading failed or samples are missing.
+    /// Only on hubs with power monitors, when a new scan arrived with this sample.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<CurrentSample>,
     pub mv: Option<u16>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub events: Vec<TimelineEvent>,
@@ -639,9 +650,15 @@ pub struct HubView {
     pub host_allowance_ma: Option<u16>,
     /// Current the ports share on host power.
     pub host_limit_ma: Option<u16>,
+    /// Signed power at the external input, before the protected bus.
+    pub measured_input_mw: Option<i32>,
+    /// Power at the 5 connectors together, from the readings available.
+    pub measured_output_mw: Option<i32>,
     /// Why attached devices go without power. Absent while the hub powers them all.
     pub shortage: Option<Shortage>,
     pub pool: Option<Pool>,
+    /// Current monitors are fitted, even when a reading is unavailable.
+    pub has_power_monitors: bool,
     /// Whether a host holds the firmware session.
     pub host: bool,
     /// Whether the host accepts restore requests from the hub button.
@@ -668,8 +685,11 @@ impl HubView {
             supply_profile: None,
             host_allowance_ma: None,
             host_limit_ma: None,
+            measured_input_mw: None,
+            measured_output_mw: None,
             shortage: None,
             pool: None,
+            has_power_monitors: false,
             host: false,
             restores: false,
             brightness: 0,
@@ -743,6 +763,9 @@ pub struct PortView {
     pub orientation: Option<String>,
     /// Only for a cable with a marker.
     pub cable: Option<Cable>,
+    /// Signed connector current in µA, positive toward the device.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub measured_ua: Option<i32>,
     /// The model identifier, such as `Mac17,3`.
     pub model: Option<String>,
     /// USB serial for a peripheral, hub serial for Iasis, or a decoded Apple hardware serial.
@@ -770,6 +793,9 @@ pub struct PortView {
     #[serde(with = "Policy")]
     pub power_policy: PowerPolicy,
     pub reserved_mw: u32,
+    /// Signed connector power, positive toward the device.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub measured_mw: Option<i32>,
     /// Fault text shared with the hub screen.
     pub fault: Option<String>,
     /// Enter DFU, skip a confirmed DFU attachment, or block the selection.
@@ -812,7 +838,7 @@ pub enum PortStatus {
     Finished {
         kind: JobKind,
     },
-    /// VBUS relative to the live setpoint. There is no current sensor.
+    /// VBUS relative to the live setpoint.
     Supplying {
         voltage: SupplyVoltage,
     },

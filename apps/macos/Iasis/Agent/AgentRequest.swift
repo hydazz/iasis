@@ -299,6 +299,14 @@ nonisolated struct Timeline: Codable, Equatable {
         let ms: Int
         let mv: Int?
         let events: [Event]?
+        /// A scan from a hub with current monitors, with its own start time.
+        var current: Current?
+    }
+
+    struct Current: Codable, Equatable {
+        let ms: Int
+        /// Microamps, positive toward the device.
+        let ua: Int?
     }
 
     struct Event: Codable, Equatable {
