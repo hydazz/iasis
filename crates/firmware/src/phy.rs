@@ -57,8 +57,10 @@ const RECEIVE: u8 = 0x64;
 const RECEIVE_CABLE: u8 = RECEIVE | 0x01;
 /// SOP′ role bits clear, revision 2.0 GoodCRC headers, automatic GoodCRC.
 const CABLE_ROLES: u8 = 0x24;
-/// Data message type.
+/// Data message types.
 const SOURCE_CAPABILITIES: u8 = 1;
+const REQUEST: u16 = 2;
+/// Control message type.
 const PS_RDY: u8 = 6;
 const SOP: [u8; 4] = [0x12, 0x12, 0x12, 0x13];
 /// Sync-1, Sync-1, Sync-3, Sync-3.
@@ -493,7 +495,7 @@ impl<'a> Phy<'a> {
         hard_reset: &mut bool,
         cc: &mut Option<bool>,
     ) -> Result<(), PortError> {
-        let mut io = self.io.lock().await;
+        let mut io = self.io.read().await;
         let bus = io.port(self.channel).await?;
         let mut status = [0; 7];
         bus.read(ADDRESS, STATUS0A, &mut status).await?;
@@ -606,6 +608,9 @@ impl<'a> Phy<'a> {
                     self.log_message("RX", sop, &packet, "");
                 }
                 if head[0] & 0xe0 == 0xe0 && !good_crc {
+                    if header & 0x1f == REQUEST && body != 0 {
+                        self.io.expect_reply(self.channel);
+                    }
                     let mut inbox = self.inbox.borrow_mut();
                     if inbox.is_full() {
                         inbox.pop_front();
@@ -697,7 +702,7 @@ impl<'a> Phy<'a> {
             .map_err(|_| PortError::Protocol)?;
         for attempt in 1..=3 {
             let written = {
-                let mut io = self.io.lock().await;
+                let mut io = self.io.reply(self.channel).await;
                 let bus = io.port(self.channel).await?;
                 if self.hard_reset.get() {
                     return Ok(Tx::NotSent);

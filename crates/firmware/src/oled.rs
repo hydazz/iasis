@@ -14,8 +14,8 @@ use embassy_futures::yield_now;
 
 use crate::bus::SharedIo;
 
-/// Each screen transfer takes under 1 ms at 400 kHz. A PD request on the same bus needs an
-/// answer in about 25 ms.
+/// Each screen transfer takes under 1 ms at 400 kHz. A PD Request on the same bus needs an
+/// answer within 15 ms.
 const CHUNK: usize = 32;
 
 pub struct Oled {

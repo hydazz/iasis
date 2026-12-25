@@ -21,20 +21,23 @@ use core::{
 };
 
 use embassy_executor::Spawner;
-use embassy_futures::join::{join, join_array, join4, join5};
+use embassy_futures::{
+    join::{join, join4},
+    yield_now,
+};
 use embassy_rp::{
     adc::{Adc, Channel},
     bind_interrupts, dma,
     flash::Flash,
     gpio::{self, Input, Pull},
     i2c,
-    mode::Blocking,
+    mode::{Async, Blocking},
     peripherals, pio,
     pio_programs::ws2812::{PioWs2812, PioWs2812Program},
     usb::Driver,
     watchdog::Watchdog,
 };
-use embassy_sync::{blocking_mutex::raw::NoopRawMutex, mutex::Mutex, signal::Signal};
+use embassy_sync::{blocking_mutex::raw::NoopRawMutex, signal::Signal};
 use embassy_time::{Duration, Instant, Timer};
 use embassy_usb::{
     Builder, Config,
@@ -50,6 +53,7 @@ use iasis_protocol::{
 };
 
 use log::log;
+use static_cell::StaticCell;
 
 include!(concat!(env!("OUT_DIR"), "/config.rs"));
 
@@ -109,8 +113,21 @@ bind_interrupts!(struct Irqs {
     DMA_IRQ_0 => dma::InterruptHandler<peripherals::DMA_CH0>;
 });
 
+/// Each port has its own task, which runs ahead of the main task. A PD reply then waits for
+/// at most the poll that is already running, not for a pass over the rest of the hub.
+#[embassy_executor::task(pool_size = protocol::PORT_COUNT)]
+async fn port(
+    ports: &'static ports::Ports,
+    io: &'static bus::SharedIo,
+    measured: &'static Cell<Measured>,
+    index: usize,
+    int: Input<'static, Async>,
+) -> ! {
+    ports.run(io, measured, index, int).await
+}
+
 #[embassy_executor::main]
-async fn main(_spawner: Spawner) {
+async fn main(spawner: Spawner) {
     let handoff = board::Handoff::take();
     let p = embassy_rp::init(Default::default());
     board::use_external_vcore();
@@ -208,7 +225,8 @@ async fn main(_spawner: Spawner) {
     };
     let status = Cell::new(initial);
     let update = Cell::new(false);
-    let ports = ports::Ports::new();
+    static PORTS: StaticCell<ports::Ports> = StaticCell::new();
+    let ports: &ports::Ports = PORTS.init_with(ports::Ports::new);
     let wanted = Cell::new(None);
     let session = usb::Session::default();
     let mut management = usb::Management {
@@ -220,7 +238,7 @@ async fn main(_spawner: Spawner) {
         suspended: false,
         refused: None,
         settings: &settings,
-        ports: &ports,
+        ports,
         wanted: &wanted,
     };
 
@@ -275,19 +293,16 @@ async fn main(_spawner: Spawner) {
         Ok(outputs) => hublink::start(&mut bus, outputs).await,
         Err(_) => false,
     };
-    let io = Mutex::new(bus::Io {
+    static IO: StaticCell<bus::SharedIo> = StaticCell::new();
+    let io: &bus::SharedIo = IO.init(bus::SharedIo::new(bus::Io {
         bus,
         controls,
         outputs,
         inputs: None,
         input: input::Input::default(),
-    });
-    let measured = Cell::new(Measured::default());
-    let mut index = 0;
-    let port_tasks = join_array(pd_interrupts.map(|int| {
-        index += 1;
-        ports.run(&io, &measured, index - 1, int)
     }));
+    static MEASURED: StaticCell<Cell<Measured>> = StaticCell::new();
+    let measured: &Cell<Measured> = MEASURED.init(Cell::new(Measured::default()));
 
     let upstream = Cell::new(upstream::Reading::default());
     let programmed = Cell::new(None::<HostLimit>);
@@ -450,7 +465,7 @@ async fn main(_spawner: Spawner) {
             next.host_limiter_fault = readings.host_limiter_fault;
             next.host_limiter_assertions = readings.host_limiter_assertions;
             if hub_readable && Instant::now().as_millis() >= links_due {
-                ports.links(hublink::links(&io).await);
+                ports.links(hublink::links(io).await);
                 links_due = Instant::now().as_millis() + 500;
             }
             if Instant::now() >= drops_due {
@@ -461,7 +476,7 @@ async fn main(_spawner: Spawner) {
                 && Instant::now() >= state_due
                 && let Some(wanted) = wanted.take()
             {
-                hublink::log_state(&io, wanted).await;
+                hublink::log_state(io, wanted).await;
                 state_due = Instant::now() + hublink::APART;
             }
             next.bus_mv = readings.bus_mv;
@@ -470,12 +485,17 @@ async fn main(_spawner: Spawner) {
             }
             next.rp_die_mc = readings.rp_die_mc;
 
+            // Release the bus between devices so a waiting port can use it.
+            let sampling = Instant::now().as_millis() >= metadata_due;
+            if sampling {
+                io.lock().await.sample_root(&mut next).await;
+            }
             let mut guard = io.lock().await;
-            let board = &mut *guard;
+            let mut board = &mut *guard;
             next.ports = ports.statuses();
             next.side_power_enabled = board.controls.side_power_enabled();
-            if Instant::now().as_millis() >= metadata_due {
-                board.sample(&mut next, input_attempt).await;
+            if sampling {
+                board.sample_input(&mut next, input_attempt).await;
                 metadata_due = Instant::now().as_millis() + 50;
             }
             let inputs = board.inputs;
@@ -526,19 +546,28 @@ async fn main(_spawner: Spawner) {
                 program(None);
             }
             let latched = match &mut board.outputs {
-                Ok(outputs) => outputs
-                    .power_policy(
-                        &mut board.bus,
-                        &mut board.controls,
-                        stages,
-                        sources.isolate_input,
-                        allocation.tier,
-                    )
-                    .await
-                    .is_ok(),
-                Err(_) => false,
+                Ok(outputs) => {
+                    outputs
+                        .power_policy(
+                            &mut board.bus,
+                            &mut board.controls,
+                            stages,
+                            sources.isolate_input,
+                            allocation.tier,
+                        )
+                        .await
+                }
+                Err(error) => Err(*error),
             };
-            if !latched || board.bus.faulted() {
+            if latched == Ok(outputs::Stages::Starting) {
+                // Ports wait for their grants, and PD replies can't wait this long for the
+                // bus.
+                drop(guard);
+                Timer::after_millis(10).await;
+                guard = io.lock().await;
+                board = &mut *guard;
+            }
+            if latched.is_err() || board.bus.faulted() {
                 board.controls.cut_stages();
                 allocation = power::allocate(0, 0, None, None, loads);
             } else if allocation
@@ -569,6 +598,8 @@ async fn main(_spawner: Spawner) {
             let asked = board.input.asked.take();
             let input_isolated = board.controls.shift & outputs::PD_INPUT_OFF != 0;
             drop(guard);
+            // Ports run ahead of this task whenever it yields.
+            yield_now().await;
             // Format entries once the bus is free.
             if inputs != inputs_logged {
                 inputs_logged = inputs;
@@ -644,7 +675,7 @@ async fn main(_spawner: Spawner) {
                 ports.capture_input();
             }
             next.uptime_ms = Instant::now().as_millis();
-            oled.tick(&io, &next, &button, next.uptime_ms).await;
+            oled.tick(io, &next, &button, next.uptime_ms).await;
             next.i2c_root_fault |= io.lock().await.bus.faulted();
             // Host reports can change the targets during the I²C work above.
             let now = Instant::now().as_millis();
@@ -714,6 +745,7 @@ async fn main(_spawner: Spawner) {
             }
             next.revision = revision;
             status.set(next);
+            yield_now().await;
             let frame = lights.show(&next, &button, now);
             if last_led_frame != Some(frame) {
                 let colors = frame.map(|[r, g, b]| smart_leds::RGB8 { r, g, b });
@@ -732,15 +764,14 @@ async fn main(_spawner: Spawner) {
             .expect("core peripherals already taken")
             .SYST,
     );
+    for (index, int) in pd_interrupts.into_iter().enumerate() {
+        let task = port(ports, io, measured, index, int).expect("each port has one task");
+        task.metadata().set_priority(1);
+        spawner.spawn(task);
+    }
     join(
         join4(measure, presses, announce, ports.log_captures()),
-        join5(
-            guard,
-            upstream::run(&io, &upstream),
-            usb.run(),
-            policy,
-            port_tasks,
-        ),
+        join4(guard, upstream::run(io, &upstream), usb.run(), policy),
     )
     .await;
 }

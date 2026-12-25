@@ -13,17 +13,21 @@ const ON: u8 = OFF | 0x80;
 // connector voltage determines whether the port stays on.
 const FAULT_BITS: u8 = 0xa0;
 
-async fn write_checked(bus: &mut Bus, register: u8, value: u8) -> Result<(), PortError> {
-    bus.write(ADDRESS, &[register, value]).await?;
-    let raw = bus.register(ADDRESS, register).await?;
-    if raw != value {
+fn verify(register: u8, raw: u16, expected: u16) -> Result<(), PortError> {
+    if raw != expected {
         return Err(PortError::StageReadback {
             register,
-            raw: u16::from(raw),
-            expected: u16::from(value),
+            raw,
+            expected,
         });
     }
     Ok(())
+}
+
+async fn write_checked(bus: &mut Bus, register: u8, value: u8) -> Result<(), PortError> {
+    bus.write(ADDRESS, &[register, value]).await?;
+    let raw = bus.register(ADDRESS, register).await?;
+    verify(register, raw.into(), value.into())
 }
 
 async fn reference(bus: &mut Bus) -> Result<u16, PortError> {
@@ -48,15 +52,7 @@ async fn set_reference(bus: &mut Bus, code: u16) -> Result<(), PortError> {
 }
 
 async fn check_reference(bus: &mut Bus, code: u16) -> Result<(), PortError> {
-    let raw = reference(bus).await?;
-    if raw != code {
-        return Err(PortError::StageReadback {
-            register: 0,
-            raw,
-            expected: code,
-        });
-    }
-    Ok(())
+    verify(0, reference(bus).await?, code)
 }
 
 pub async fn off(bus: &mut Bus) -> Result<(), PortError> {
@@ -75,13 +71,24 @@ pub async fn five_volts(bus: &mut Bus, milliamps: u16) -> Result<(), PortError> 
             mask: u8::MAX,
         });
     }
-    // FB/INT reports short circuit and overvoltage only.
-    write_checked(bus, 5, FAULT_BITS).await?;
-    write_checked(bus, 2, current_limit(milliamps)?).await?;
-    write_checked(bus, 3, 1).await?; // 2.5 mV/µs, 128 µs OCP response.
-    write_checked(bus, 4, 3).await?;
-    // The connector is still isolated.
-    set_reference(bus, reference_code(5000)?).await?;
+    // The connector is still isolated. Write registers 0-5 in 1 transfer, which keeps the
+    // bus free for other ports' PD replies.
+    let code = reference_code(5000)?;
+    let [low, high] = code.to_le_bytes();
+    let limit = current_limit(milliamps)?;
+    // 2.5 mV/µs with a 128 µs OCP response, then the feedback ratio. FB/INT reports short
+    // circuit and overvoltage only.
+    let settings = [limit, 1, 3, FAULT_BITS];
+    let [limit, slew, feedback, faults] = settings;
+    bus.write(ADDRESS, &[0, low, high, limit, slew, feedback, faults])
+        .await?;
+    let mut written = [0; 6];
+    bus.read(ADDRESS, 0, &mut written).await?;
+    let [low, high, written @ ..] = written;
+    verify(0, u16::from_le_bytes([low, high]), code)?;
+    for (register, (raw, expected)) in (2..).zip(written.into_iter().zip(settings)) {
+        verify(register, raw.into(), expected.into())?;
+    }
     write_checked(bus, MODE, ON).await
 }
 

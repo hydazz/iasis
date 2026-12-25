@@ -1,4 +1,5 @@
 use embassy_time::Timer;
+use heapless::Vec;
 use iasis_protocol::PortError;
 
 use crate::{board::Controls, bus::Bus};
@@ -11,6 +12,14 @@ pub const PORT_STAGES_OFF: u16 = 1 << 6;
 const HOST_TARGET_EN: u16 = 1 << 11;
 const HOST_LIMIT_MASK: u16 = 3 << 9;
 const DISCHARGE: [u16; 5] = [1 << 8, 1 << 12, 1 << 13, 1 << 14, 1 << 15];
+
+/// The port stages after a policy write.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub enum Stages {
+    /// Leaving reset. They need 10 ms before a port configures one.
+    Starting,
+    Unchanged,
+}
 
 pub struct Outputs {
     expander: u8,
@@ -25,7 +34,7 @@ impl Outputs {
         stages: bool,
         isolate_input: bool,
         tier: Option<iasis_firmware::power::HostLimit>,
-    ) -> Result<(), PortError> {
+    ) -> Result<Stages, PortError> {
         // Keep the host eFuse inputs biased on external power. OUT can be at most 21 V above
         // IN. Revoke host power with the individual port enables.
         let bits = tier.map_or(0, |tier| u16::from(tier.bits) << 9);
@@ -51,10 +60,11 @@ impl Outputs {
         let releasing_stages =
             (!self.shift_known || controls.shift & PORT_STAGES_OFF != 0) && inhibit == 0;
         self.latch(bus, controls, value).await?;
-        if releasing_stages {
-            Timer::after_millis(10).await;
-        }
-        Ok(())
+        Ok(if releasing_stages {
+            Stages::Starting
+        } else {
+            Stages::Unchanged
+        })
     }
 
     pub async fn upstream_orientation(
@@ -104,10 +114,6 @@ impl Outputs {
         Ok(outputs)
     }
 
-    async fn expander(&mut self, bus: &mut Bus, bits: u8) -> Result<(), PortError> {
-        bus.write(0x20, &[1, (self.expander & !0x0b) | bits]).await
-    }
-
     async fn latch(
         &mut self,
         bus: &mut Bus,
@@ -120,15 +126,18 @@ impl Outputs {
         // A failed I²C write may have clocked the latch. Rewrite the whole word on
         // recovery.
         self.shift_known = false;
-        // U1181 QH' feeds U1182. Bit 15 must shift out first.
+        // U1181 QH' feeds U1182. Bit 15 must shift out first. The expander moves its pins on
+        // each byte's acknowledge, so 1 transfer clocks the whole word. Repeating it after a
+        // timeout is safe, since the outputs only change on the latch edge at its end.
+        let idle = self.expander & !0x0b;
+        let mut levels = Vec::<u8, 36>::new();
+        let _ = levels.push(1);
         for bit in (0..16).rev() {
-            let data = ((value >> bit) & 1) as u8;
-            self.expander(bus, data).await?;
-            self.expander(bus, data | 2).await?;
+            let data = idle | ((value >> bit) & 1) as u8;
+            let _ = levels.extend_from_slice(&[data, data | 2]);
         }
-        self.expander(bus, 0).await?;
-        self.expander(bus, 8).await?;
-        self.expander(bus, 0).await?;
+        let _ = levels.extend_from_slice(&[idle, idle | 8, idle]);
+        bus.write(0x20, &levels).await?;
         controls.shift = value;
         self.shift_known = true;
         Ok(())

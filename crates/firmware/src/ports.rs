@@ -2061,12 +2061,13 @@ impl Port<'_> {
             Milli(from_mv.into()),
             Milli(target.millivolts.into())
         );
+        if target.millivolts > 5000 {
+            // Raise the switch's overvoltage threshold before increasing VBUS.
+            let mut io = self.io.lock().await;
+            io.high_voltage(self.index, true).await?;
+        }
         {
             let mut io = self.io.lock().await;
-            if target.millivolts > 5000 {
-                // Raise the switch's overvoltage threshold before increasing VBUS.
-                io.high_voltage(self.index, true).await?;
-            }
             let bus = io.port(self.index).await?;
             stage::set_contract(bus, target.millivolts, target.limit_ma).await?;
         }

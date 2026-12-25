@@ -125,7 +125,7 @@ The [linker script](memory.x) uses Embassy's Apache-2.0 [RP235x layout](https://
 
 `iasis hub show -v --watch` shows port faults and temperatures. The firmware samples temperatures once a second. A thermistor reads the board beside the part it's named after, and the part itself runs hotter. [`hardware.rs`](src/hardware.rs) places them for each board. The RP2354 die reading uses the nominal 3.3 V ADC reference and is uncalibrated.
 
-An I²C transaction times out after 20 ms. IasisOS resets the mux and I²C controller and isolates the affected branch until restart. A timeout on channel 7 affects both the screen and the controller for the power input. An unrecoverable root fault cuts target power and leaves USB diagnostics available.
+Sending a PD message takes the I²C bus ahead of reading one, and both go ahead of everything else, because a Request needs an answer within 15 ms. Other work that has waited 20 ms goes first. An I²C transaction times out after 20 ms. IasisOS resets the mux and I²C controller and isolates the affected branch until restart. A timeout on channel 7 affects both the screen and the controller for the power input. An unrecoverable root fault cuts target power and leaves USB diagnostics available.
 
 The hub logs PD traffic, attachment changes, power faults and USB events. Read it with [request 9](../protocol/README.md#read-the-log) or [save a diagnostic report](../iasis/README.md#save-a-diagnostic-report).
 

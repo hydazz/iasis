@@ -27,6 +27,7 @@ display-interface = "0.5"
 embassy-executor = { git = "https://github.com/hydazz/embassy", branch = "rp-i2c-cancel", features = [
   "platform-cortex-m",
   "executor-thread",
+  "scheduler-priority",
 ] }
 embassy-futures = { git = "https://github.com/hydazz/embassy", branch = "rp-i2c-cancel" }
 embassy-rp = { git = "https://github.com/hydazz/embassy", branch = "rp-i2c-cancel", features = [
@@ -43,6 +44,7 @@ embassy-usb = { git = "https://github.com/hydazz/embassy", branch = "rp-i2c-canc
 ] }
 smart-leds = "0.4"
 ssd1306 = { version = "0.10", features = ["async"] }
+static_cell = "2.1.1"
 usbpd.workspace = true
 usbpd-traits.workspace = true
 

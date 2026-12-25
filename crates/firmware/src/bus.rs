@@ -1,3 +1,10 @@
+use core::{
+    cell::{Cell, RefCell},
+    future::poll_fn,
+    ops::{Deref, DerefMut},
+    task::Poll,
+};
+
 use embassy_rp::{
     Peri,
     gpio::{Level, Output},
@@ -6,10 +13,14 @@ use embassy_rp::{
     peripherals::{I2C0, PIN_1, PIN_24, PIN_25},
     time::Hertz,
 };
-use embassy_sync::{blocking_mutex::raw::NoopRawMutex, mutex::Mutex};
-use embassy_time::{Duration, Timer, with_timeout};
+use embassy_sync::{
+    blocking_mutex::raw::NoopRawMutex,
+    mutex::{Mutex, MutexGuard, TryLockError},
+    waitqueue::MultiWakerRegistration,
+};
+use embassy_time::{Duration, Instant, Timer, with_timeout};
 use iasis_firmware::power::{InputAttempt, Inputs};
-use iasis_protocol::{I2cFailure, I2cOperation, PortError, Status};
+use iasis_protocol::{I2cFailure, I2cOperation, PORT_COUNT, PortError, Status};
 
 use crate::{board::Controls, input::Input, log::log, outputs::Outputs};
 
@@ -22,7 +33,147 @@ pub struct Io {
     pub input: Input,
 }
 
-pub type SharedIo = Mutex<NoopRawMutex, Io>;
+/// How long PD messages can keep other work off the bus. Controllers that never stop
+/// interrupting would otherwise starve the policy loop until the watchdog fires.
+const PATIENCE: Duration = Duration::from_millis(20);
+/// Longer than a port takes to decide its reply to a Request.
+const DECISION: Duration = Duration::from_millis(5);
+
+/// Who gets the bus next, first to last.
+#[derive(Clone, Copy)]
+enum Turn {
+    /// Other work that has waited for [`PATIENCE`].
+    Overdue,
+    Reply,
+    Read,
+    Other,
+}
+
+pub struct SharedIo {
+    io: Mutex<NoopRawMutex, Io>,
+    /// Callers waiting in each turn.
+    claims: [Cell<u8>; Turn::Other as usize + 1],
+    /// Counts every lock. A port that has just released the bus lets a waiting port go
+    /// before taking it again, so ports that start together attach together.
+    taken: Cell<u32>,
+    /// Other work leaves the bus free for each port's reply until then.
+    replies_due: [Cell<Instant>; PORT_COUNT],
+    /// The port tasks and the main task.
+    waiting: RefCell<MultiWakerRegistration<{ PORT_COUNT + 1 }>>,
+}
+
+/// Counts 1 waiting caller until dropped.
+struct Claim<'a> {
+    count: &'a Cell<u8>,
+    shared: &'a SharedIo,
+}
+
+pub struct IoGuard<'a> {
+    // Unlocks before the waiting tasks run, since waking only queues them.
+    io: MutexGuard<'a, NoopRawMutex, Io>,
+    shared: &'a SharedIo,
+}
+
+impl SharedIo {
+    pub fn new(io: Io) -> Self {
+        Self {
+            io: Mutex::new(io),
+            claims: Default::default(),
+            taken: Cell::new(0),
+            replies_due: [const { Cell::new(Instant::MIN) }; PORT_COUNT],
+            waiting: RefCell::new(MultiWakerRegistration::new()),
+        }
+    }
+
+    pub async fn lock(&self) -> IoGuard<'_> {
+        match with_timeout(PATIENCE, self.take(Turn::Other)).await {
+            Ok(guard) => guard,
+            Err(_) => self.take(Turn::Overdue).await,
+        }
+    }
+
+    /// Lock ahead of other work to read a PD message.
+    pub async fn read(&self) -> IoGuard<'_> {
+        self.take(Turn::Read).await
+    }
+
+    /// Keep other work off the bus while `port` decides its reply.
+    pub fn expect_reply(&self, port: usize) {
+        self.replies_due[port].set(Instant::now() + DECISION);
+    }
+
+    /// Lock ahead of reads to send a PD message.
+    pub async fn reply(&self, port: usize) -> IoGuard<'_> {
+        let guard = self.take(Turn::Reply).await;
+        self.replies_due[port].set(Instant::MIN);
+        guard
+    }
+
+    pub fn try_lock(&self) -> Result<IoGuard<'_>, TryLockError> {
+        self.io.try_lock().map(|io| IoGuard { io, shared: self })
+    }
+
+    async fn take(&self, turn: Turn) -> IoGuard<'_> {
+        let count = &self.claims[turn as usize];
+        let (behind, taken) = (count.get() > 0, self.taken.get());
+        count.set(count.get() + 1);
+        let _claim = Claim {
+            count,
+            shared: self,
+        };
+        let next = || {
+            let ahead = self.claims[..turn as usize].iter().any(|n| n.get() > 0);
+            let expected = || {
+                let now = Instant::now();
+                self.replies_due.iter().any(|due| now < due.get())
+            };
+            let waiting = || behind && count.get() > 1 && taken == self.taken.get();
+            !ahead && !(matches!(turn, Turn::Other) && (expected() || waiting()))
+        };
+        poll_fn(|cx| {
+            if next()
+                && let Ok(guard) = self.try_lock()
+            {
+                self.taken.set(self.taken.get().wrapping_add(1));
+                return Poll::Ready(guard);
+            }
+            self.waiting.borrow_mut().register(cx.waker());
+            Poll::Pending
+        })
+        .await
+    }
+
+    fn wake(&self) {
+        self.waiting.borrow_mut().wake();
+    }
+}
+
+impl Drop for Claim<'_> {
+    fn drop(&mut self) {
+        self.count.set(self.count.get() - 1);
+        self.shared.wake();
+    }
+}
+
+impl Deref for IoGuard<'_> {
+    type Target = Io;
+
+    fn deref(&self) -> &Io {
+        &self.io
+    }
+}
+
+impl DerefMut for IoGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Io {
+        &mut self.io
+    }
+}
+
+impl Drop for IoGuard<'_> {
+    fn drop(&mut self) {
+        self.shared.wake();
+    }
+}
 
 impl Io {
     pub async fn port(&mut self, index: usize) -> Result<&mut Bus, PortError> {
@@ -38,12 +189,11 @@ impl Io {
             .await
     }
 
-    pub async fn sample(&mut self, status: &mut Status, attempt: InputAttempt) {
+    /// Sample the expander and the host's FUSB302B.
+    pub async fn sample_root(&mut self, status: &mut Status) {
         let bus = &mut self.bus;
         self.inputs = None;
-        self.input.forget(status);
         status.upstream_fusb_device_id = None;
-        let mut contract = None;
         status.i2c_root_fault = bus.select(None).await.is_err();
         if !status.i2c_root_fault {
             self.inputs = bus.register(0x20, 0).await.ok().map(Inputs);
@@ -51,6 +201,16 @@ impl Io {
             if bus.select(Some(5)).await.is_ok() {
                 status.upstream_fusb_device_id = bus.register(0x22, 1).await.ok();
             }
+        }
+    }
+
+    /// Sample the input controller. It can change the input voltage, so `status` needs the
+    /// ports' current supplies.
+    pub async fn sample_input(&mut self, status: &mut Status, attempt: InputAttempt) {
+        let bus = &mut self.bus;
+        self.input.forget(status);
+        let mut contract = None;
+        if !status.i2c_root_fault {
             let isolated = self.controls.shift & crate::outputs::PD_INPUT_OFF != 0;
             contract = self
                 .input
