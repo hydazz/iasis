@@ -55,7 +55,7 @@ Use a model identifier from `catalog` to request its signed `releases`. Match ea
 
 Both `catalog` and a stored image's `models` include the name and identifier. Use `ambiguous` to show identifiers alongside names that more than one model shares.
 
-For a pending image (`ready: false`), `error` means the transfer failed. Otherwise, the entry matching `images.fetch.id` is downloading and the others are queued. Pass the image ID to `cancel_download` or `retry_download`. A restore protects its download while `in_use` is true. Only `remove` deletes a stored file.
+For a pending image (`ready: false`), `error` means the transfer failed. Otherwise, the entry matching `images.fetch.id` is downloading and the others are queued. Pass the image ID to `cancel_download` or `retry_download`. A restore protects its download while `in_use` is true. For a stored file, `remove` refuses while a restore is using it.
 
 If `state.images.error` is set, show it in Images and disable image management, restore and revive. Hub status, diagnostics and port controls remain available. Restart the agent after resolving the error to reopen the store.
 

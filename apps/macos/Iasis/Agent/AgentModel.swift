@@ -132,11 +132,15 @@ final class AgentModel {
     }
 
     func importImage(_ file: URL) {
-        guard importing == nil, let bytes = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize else {
+        guard importing == nil else { return }
+        do {
+            importing = try Importing(file: file)
+        } catch {
+            report(error)
             return
         }
-        importing = Importing(name: file.lastPathComponent, bytes: Int64(bytes), sent: 0)
         Task {
+            defer { importing = nil }
             do {
                 try await agent.importImage(file) { sent in
                     Task { @MainActor in self.importing?.sent = sent }
@@ -144,7 +148,6 @@ final class AgentModel {
             } catch {
                 report(error)
             }
-            importing = nil
         }
     }
 
@@ -196,9 +199,17 @@ final class AgentModel {
     }
 
     struct Importing: Equatable {
-        var name: String
-        var bytes: Int64
-        var sent: Int64
+        let name: String
+        let bytes: Int64
+        var sent: Int64 = 0
+
+        init(file: URL) throws {
+            guard let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize else {
+                throw CocoaError(.fileReadUnknown, userInfo: [NSURLErrorKey: file])
+            }
+            name = file.lastPathComponent
+            bytes = Int64(size)
+        }
 
         var fraction: Double {
             bytes > 0 ? Double(sent) / Double(bytes) : 0

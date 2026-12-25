@@ -21,6 +21,11 @@ struct AgentModelTests {
         #expect(model.registrationProblem == nil)
     }
 
+    @Test func aMissingImageFailsBeforeUpload() {
+        let missing = URL.temporaryDirectory.appending(path: "\(UUID()).ipsw")
+        #expect(throws: CocoaError.self) { try AgentModel.Importing(file: missing) }
+    }
+
     @Test(arguments: [false, true])
     func aFailedSharingUpdateShowsTheSystemApprovalState(approvalRequired: Bool) async throws {
         let agent = try FakeAgent(reports: [Fixtures.state])

@@ -382,8 +382,14 @@ impl App {
         if self.importing.borrow().is_some() {
             return;
         }
-        let Ok(metadata) = std::fs::metadata(&path) else {
-            return;
+        let metadata = match std::fs::metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) => {
+                return self.alert(Failure {
+                    title: "Import Failed",
+                    message: format!("Iasis can't read {}. {error}", path.display()),
+                });
+            }
         };
         *self.importing.borrow_mut() = Some(Importing {
             name: path

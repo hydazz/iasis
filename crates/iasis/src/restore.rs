@@ -247,14 +247,21 @@ impl PreparedIpsw {
     }
 
     pub fn check_unchanged(&self) -> Result<()> {
+        self.check(true)
+    }
+
+    pub(crate) fn check_metadata(&self) -> Result<()> {
+        self.check(false)
+    }
+
+    fn check(&self, full: bool) -> Result<()> {
         let file = File::open(&self.path).context("checking prepared IPSW")?;
         let metadata = file.metadata()?;
-        let stamp = FileStamp::read(&file, &metadata)?;
         ensure!(
             metadata.is_file()
                 && metadata.len() == self.bytes
                 && metadata.modified()? == self.modified
-                && self.integrity.stamp == stamp,
+                && self.integrity.stamp.matches(&file, &metadata, full)?,
             "the IPSW changed after it was checked"
         );
         Ok(())

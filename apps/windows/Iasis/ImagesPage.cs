@@ -40,7 +40,7 @@ public sealed partial class ImagesPage : SettingsPage
         {
             if (await Pickers.OpenImage(owner) is { } file)
             {
-                model.ImportImage(file);
+                await model.ImportImage(file);
             }
         };
         add.Flyout = new MenuFlyout { Items = { download, fromFile }, Placement = FlyoutPlacementMode.BottomEdgeAlignedRight };

@@ -351,6 +351,24 @@ fn digest(path: &Path) -> Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
+fn remove_file(path: &Path) -> Result<()> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error).with_context(|| format!("removing {}", path.display())),
+    }
+}
+
+fn cleanup(path: &Path) {
+    if let Err(error) = remove_file(path) {
+        log::warn!("{error:#}");
+    }
+}
+
+fn partial(cache: &Path, id: &str) -> PathBuf {
+    cache.join(format!("{id}.ipsw.part"))
+}
+
 fn available_path(cache: &Path, name: &str, id: &str) -> PathBuf {
     let path = cache.join(name);
     if !path.exists() {
@@ -389,7 +407,7 @@ impl Inner {
                 && image.ipsw.check_unchanged().is_ok()
             {
                 image.sha256 = sum.clone();
-                state.clear_download(&sum);
+                self.discard_download(&mut state, &sum);
                 self.save(&state);
             }
         }
@@ -469,16 +487,28 @@ impl Image {
     }
 }
 
+#[derive(Serialize, Deserialize)]
 struct Download {
     identifier: String,
     /// Waiters and the worker share this allocation for the lifetime of one request.
+    #[serde(
+        serialize_with = "Firmware::serialize",
+        deserialize_with = "shared_firmware"
+    )]
     firmware: Arc<Firmware>,
     /// Keep the error visible until the next request retries the download.
+    #[serde(skip)]
     error: Option<String>,
     /// Cancel when the last restore stops waiting, unless the user explicitly requested this
     /// download.
+    #[serde(skip)]
     waiting: usize,
+    #[serde(skip)]
     asked: bool,
+}
+
+fn shared_firmware<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Arc<Firmware>, D::Error> {
+    Firmware::deserialize(d).map(Arc::new)
 }
 
 /// Which release a job installs.
@@ -633,12 +663,13 @@ fn mac_summary(names: &[String]) -> Option<String> {
 struct Saved {
     images: Vec<Image>,
     devices: Vec<Device>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    downloads: Vec<Download>,
 }
 
 #[derive(Default)]
 struct State {
     saved: Saved,
-    downloads: Vec<Download>,
     fetch: Option<Fetch>,
     leased: BTreeMap<String, usize>,
     /// Delete after the last reader releases the archive.
@@ -674,17 +705,9 @@ impl State {
 
     /// An import can satisfy an active, queued or failed download.
     fn clear_download(&mut self, id: &str) {
-        self.downloads.retain(|d| d.firmware.id() != id);
+        self.saved.downloads.retain(|d| d.firmware.id() != id);
         if self.fetch.as_ref().is_some_and(|fetch| fetch.id == id) {
             self.fetch = None;
-        }
-    }
-
-    fn index(&mut self, image: Image) {
-        self.clear_download(image.id());
-        self.removing.remove(image.id());
-        if !self.saved.images.iter().any(|held| held.id() == image.id()) {
-            self.saved.images.push(image);
         }
     }
 
@@ -692,44 +715,57 @@ impl State {
         self.saved.images.iter().filter(|image| {
             !image.sha256.is_empty()
                 && !self.removing.contains(image.id())
-                && image.ipsw.path().is_file()
+                && image.ipsw.check_metadata().is_ok()
         })
     }
 
-    fn holds(&self, identifier: &str, firmware: &Firmware) -> bool {
-        self.images().any(|image| image.is(identifier, firmware))
+    fn stored(&self, id: &str) -> Option<&Image> {
+        self.saved.images.iter().find(|image| image.id() == id)
+    }
+
+    fn require_idle(&self, id: &str) -> Result<()> {
+        ensure!(
+            !self.leased.contains_key(id),
+            "A restore is using this image"
+        );
+        Ok(())
     }
 
     /// A new request can reclaim a leased image marked for deletion.
-    fn keep(&mut self, identifier: &str, firmware: &Firmware) {
-        let wanted: Vec<String> = self
-            .saved
-            .images
-            .iter()
-            .filter(|image| self.removing.contains(image.id()) && image.is(identifier, firmware))
-            .map(|image| image.id().to_owned())
-            .collect();
-        for id in wanted {
-            log::info!("Keeping {id} after a new request");
-            self.removing.remove(&id);
+    fn keep(&mut self, identifier: &str, firmware: &Firmware) -> bool {
+        let held = self
+            .stored(firmware.id())
+            .is_some_and(|image| image.covers(identifier) && image.ipsw.check_unchanged().is_ok());
+        if held {
+            self.removing.remove(firmware.id());
         }
+        held
+    }
+
+    fn drop_files(&mut self, id: &str) -> Result<()> {
+        while let Some(index) = self.saved.images.iter().position(|image| image.id() == id) {
+            remove_file(self.saved.images[index].ipsw.path())?;
+            self.saved.images.remove(index);
+        }
+        Ok(())
     }
 
     fn next(&self) -> Option<&Download> {
-        self.downloads
+        self.saved
+            .downloads
             .iter()
             .find(|download| download.error.is_none())
     }
 
     fn queued(&self, id: &str) -> bool {
-        self.downloads.iter().any(|d| d.firmware.id() == id)
+        self.saved.downloads.iter().any(|d| d.firmware.id() == id)
     }
 
     fn active_download(&self, firmware: &Arc<Firmware>) -> Option<usize> {
         if self.stop {
             return None;
         }
-        self.downloads.iter().position(|download| {
+        self.saved.downloads.iter().position(|download| {
             Arc::ptr_eq(&download.firmware, firmware) && download.error.is_none()
         })
     }
@@ -771,7 +807,7 @@ impl Inner {
         self.state.lock().unwrap()
     }
 
-    /// Verify unindexed archives before adopting them. Delete a file if verification fails.
+    /// A failed read says nothing about the integrity of the archive.
     fn adopt(&self) {
         let Ok(entries) = fs::read_dir(&self.cache) else {
             return;
@@ -806,41 +842,36 @@ impl Inner {
             match verify() {
                 Ok(image) => {
                     let mut state = self.lock();
-                    state.index(image);
+                    self.discard_download(&mut state, image.id());
+                    if state.stored(image.id()).is_none() {
+                        state.saved.images.push(image);
+                    }
                     self.save(&state);
+                }
+                Err(error) if error.chain().any(|cause| cause.is::<io::Error>()) => {
+                    log::warn!("Reading {}: {error:#}", path.display());
                 }
                 Err(error) => {
                     log::warn!("Removing invalid image {} ({error:#})", path.display());
-                    fs::remove_file(&path).ok();
+                    cleanup(&path);
                 }
             }
         }
     }
 
+    fn write_index(&self, state: &State) -> Result<()> {
+        fs::create_dir_all(&self.cache)?;
+        let temporary = self.cache.join("index.json.new");
+        fs::write(&temporary, serde_json::to_vec_pretty(&state.saved)?)?;
+        fs::rename(temporary, self.cache.join("index.json"))?;
+        Ok(())
+    }
+
     fn save(&self, state: &State) {
-        let write = || -> Result<()> {
-            fs::create_dir_all(&self.cache)?;
-            let temporary = self.cache.join("index.json.new");
-            fs::write(&temporary, serde_json::to_vec_pretty(&state.saved)?)?;
-            fs::rename(temporary, self.cache.join("index.json"))?;
-            Ok(())
-        };
-        if let Err(error) = write() {
+        if let Err(error) = self.write_index(state) {
             log::error!("Saving the index: {error:#}");
         }
         self.changes.changed();
-    }
-
-    fn drop_files(&self, state: &mut State, paths: &[PathBuf]) {
-        for path in paths {
-            if let Err(error) = fs::remove_file(path) {
-                log::warn!("Removing {}: {error}", path.display());
-            }
-        }
-        state
-            .saved
-            .images
-            .retain(|image| !paths.iter().any(|path| path == image.ipsw.path()));
     }
 
     // Coalesce startup, the picker and lookups for unknown chip IDs. Known
@@ -866,11 +897,14 @@ impl Inner {
     fn forget_cleared(&self, state: &mut State) -> bool {
         let held = state.saved.images.len();
         state.saved.images.retain(|image| {
-            let here = image.ipsw.path().is_file();
-            if !here {
+            // A running worker may open the archive again. Reserve its filename
+            // until the last lease ends, even if the OS evicted the file.
+            let missing = !state.leased.contains_key(image.id())
+                && matches!(image.ipsw.path().try_exists(), Ok(false));
+            if missing {
                 log::info!("Image no longer on disk: {}", image.ipsw.path().display());
             }
-            here
+            !missing
         });
         state.saved.images.len() != held
     }
@@ -906,7 +940,7 @@ impl Inner {
             let mut state = self.lock();
             state.fetch = None;
             if staged.is_err() && !state.queued(firmware.id()) {
-                fs::remove_file(self.partial(firmware.id())).ok();
+                cleanup(&partial(&self.cache, firmware.id()));
             }
             if let Some(index) = state.active_download(&firmware)
                 && let Err(error) = staged.and_then(|staged| self.publish(&mut state, staged))
@@ -916,10 +950,18 @@ impl Inner {
                     firmware.version,
                     firmware.build
                 );
-                state.downloads[index].error = Some(format!("{error:#}"));
+                state.saved.downloads[index].error = Some(format!("{error:#}"));
             }
             self.save(&state);
         }
+    }
+
+    fn discard_download(&self, state: &mut State, id: &str) {
+        // The worker cleans up its own open file when it observes the cancellation.
+        if !state.fetch.as_ref().is_some_and(|fetch| fetch.id == id) {
+            cleanup(&partial(&self.cache, id));
+        }
+        state.clear_download(id);
     }
 
     fn publish(&self, state: &mut State, staged: Staged) -> Result<PreparedIpsw> {
@@ -930,21 +972,46 @@ impl Inner {
             mut ipsw,
         } = staged;
         self.forget_cleared(state);
-        if let Some(existing) = state.saved.images.iter().find(|image| image.id() == id) {
-            let ipsw = existing.ipsw.clone();
-            state.removing.remove(&id);
-            state.clear_download(&id);
-            return Ok(ipsw);
-        }
-        let path = available_path(&self.cache, &name, &id);
-        part.persist_noclobber(&path)
-            .map_err(|error| error.error)
-            .with_context(|| format!("saving {} in the store", path.display()))?;
-        if let Err(error) = ipsw.record_move(&path) {
-            fs::remove_file(&path).ok();
-            return Err(error);
-        }
-        state.index(Image {
+        let path = if let Some(existing) = state.stored(&id) {
+            match existing.ipsw.check_unchanged() {
+                Ok(()) => {
+                    let ipsw = existing.ipsw.clone();
+                    self.discard_download(state, &id);
+                    state.removing.remove(&id);
+                    return Ok(ipsw);
+                }
+                Err(error) => {
+                    state.require_idle(&id)?;
+                    if error.is::<io::Error>() {
+                        return Err(error);
+                    }
+                }
+            }
+            let path = existing.ipsw.path().to_owned();
+            part.persist(&path)
+                .map_err(|error| error.error)
+                .with_context(|| format!("replacing {}", path.display()))?;
+            path
+        } else {
+            let path = available_path(&self.cache, &name, &id);
+            ensure!(
+                !state
+                    .saved
+                    .images
+                    .iter()
+                    .any(|image| image.ipsw.path() == path),
+                "A restore is using this file name"
+            );
+            part.persist_noclobber(&path)
+                .map_err(|error| error.error)
+                .with_context(|| format!("saving {} in the store", path.display()))?;
+            path
+        };
+        ipsw.record_move(&path)?;
+        self.discard_download(state, &id);
+        state.removing.remove(&id);
+        state.saved.images.retain(|image| image.id() != id);
+        state.saved.images.push(Image {
             name: path.file_name().unwrap().to_string_lossy().into_owned(),
             sha256: id,
             ipsw: ipsw.clone(),
@@ -952,24 +1019,11 @@ impl Inner {
         Ok(ipsw)
     }
 
-    fn partial(&self, id: &str) -> PathBuf {
-        self.cache.join(format!("{id}.ipsw.part"))
-    }
-
     fn fetch(&self, firmware: &Arc<Firmware>, model: &str) -> Result<Staged> {
         let name = firmware.download_name()?;
         let id = firmware.id().to_owned();
         fs::create_dir_all(&self.cache)?;
-        let part = self.partial(&id);
-        // A failed download can still be retried while the queue moves on.
-        for entry in fs::read_dir(&self.cache)?.flatten() {
-            let name = entry.file_name();
-            if let Some(sum) = name.to_str().and_then(|s| s.strip_suffix(".ipsw.part"))
-                && !self.lock().queued(sum)
-            {
-                fs::remove_file(entry.path()).ok();
-            }
-        }
+        let part = partial(&self.cache, &id);
         let fetch = Fetch {
             id: id.clone(),
             version: firmware.version.clone(),
@@ -984,6 +1038,9 @@ impl Inner {
                 state.active_download(firmware).is_some(),
                 "The image download was cancelled"
             );
+            state.require_idle(&id)?;
+            self.write_index(&state)
+                .context("saving the image download")?;
             state.fetch = Some(fetch.clone());
         }
         self.changes.changed();
@@ -1107,23 +1164,14 @@ impl Drop for Lease {
             if *count == 0 {
                 state.leased.remove(id);
                 if state.removing.remove(id) {
-                    let paths = paths_of(&state, id);
-                    self.inner.drop_files(&mut state, &paths);
+                    if let Err(error) = state.drop_files(id) {
+                        log::warn!("{error:#}");
+                    }
                     self.inner.save(&state);
                 }
             }
         }
     }
-}
-
-fn paths_of(state: &State, id: &str) -> Vec<PathBuf> {
-    state
-        .saved
-        .images
-        .iter()
-        .filter(|image| image.id() == id)
-        .map(|image| image.ipsw.path().to_owned())
-        .collect()
 }
 
 /// Dropping the last waiter cancels downloads requested only by restores.
@@ -1137,6 +1185,7 @@ impl Drop for Interest {
         let mut state = self.inner.lock();
         let firmware = &self.firmware;
         if let Some(download) = state
+            .saved
             .downloads
             .iter_mut()
             .find(|download| Arc::ptr_eq(&download.firmware, firmware))
@@ -1144,7 +1193,7 @@ impl Drop for Interest {
             download.waiting -= 1;
             // Keep failed downloads visible until explicitly retried.
             if download.waiting == 0 && !download.asked && download.error.is_none() {
-                state.clear_download(firmware.id());
+                self.inner.discard_download(&mut state, firmware.id());
                 self.inner.changed.notify_all();
             }
             drop(state);
@@ -1251,7 +1300,23 @@ impl Store {
                 upgraded = true;
             }
         }
-        let index_changed = upgraded || saved.images.len() != listed;
+        // Keep only identifiable partials. Resuming requires an explicit request.
+        let queued = saved.downloads.len();
+        saved.downloads.retain_mut(|download| {
+            let firmware = &download.firmware;
+            if firmware.download_name().is_err() || system(&download.identifier).is_none() {
+                return false;
+            }
+            let path = partial(&cache, firmware.id());
+            if saved.images.iter().any(|image| image.id() == firmware.id()) {
+                cleanup(&path);
+                return false;
+            }
+            download.error = Some("The download was interrupted.".into());
+            path.is_file()
+        });
+        let index_changed =
+            upgraded || saved.images.len() != listed || saved.downloads.len() != queued;
         let inner = Arc::new(Inner {
             cache,
             catalog: Box::new(catalog),
@@ -1303,28 +1368,32 @@ impl Store {
                 in_use: state.leased.contains_key(image.id()),
             }
         });
-        let coming = state.downloads.iter().map(|download| iasis_api::Image {
-            id: download.firmware.id().into(),
-            os: system(&download.identifier).unwrap_or_default().into(),
-            version: download.firmware.version.clone(),
-            build: download.firmware.build.clone(),
-            bytes: download.firmware.bytes,
-            models: Vec::new(),
-            // The selected model distinguishes same-build downloads. Only the
-            // completed archive tells us which other models it supports.
-            summary: (system(&download.identifier) != Some("macOS")).then(|| {
-                let model = catalog_model(&state.saved.devices, &download.identifier);
-                if model.ambiguous {
-                    format!("{} ({})", model.name, model.identifier)
-                } else {
-                    model.name
-                }
-            }),
-            ready: false,
-            error: download.error.clone(),
-            path: None,
-            in_use: download.waiting > 0,
-        });
+        let coming = state
+            .saved
+            .downloads
+            .iter()
+            .map(|download| iasis_api::Image {
+                id: download.firmware.id().into(),
+                os: system(&download.identifier).unwrap_or_default().into(),
+                version: download.firmware.version.clone(),
+                build: download.firmware.build.clone(),
+                bytes: download.firmware.bytes,
+                models: Vec::new(),
+                // The selected model distinguishes same-build downloads. Only the
+                // completed archive tells us which other models it supports.
+                summary: (system(&download.identifier) != Some("macOS")).then(|| {
+                    let model = catalog_model(&state.saved.devices, &download.identifier);
+                    if model.ambiguous {
+                        format!("{} ({})", model.name, model.identifier)
+                    } else {
+                        model.name
+                    }
+                }),
+                ready: false,
+                error: download.error.clone(),
+                path: None,
+                in_use: download.waiting > 0,
+            });
         Images {
             error: None,
             images: held.chain(coming).collect(),
@@ -1430,14 +1499,14 @@ impl Store {
     /// for them.
     fn want(&self, device: &Device, firmware: Firmware, asked: bool) -> Option<Arc<Firmware>> {
         let mut state = self.0.lock();
-        state.keep(&device.identifier, &firmware);
-        if state.holds(&device.identifier, &firmware) {
+        if state.keep(&device.identifier, &firmware) {
             drop(state);
             self.0.changes.changed();
             return None;
         }
         let waiting = usize::from(!asked);
         let download = match state
+            .saved
             .downloads
             .iter_mut()
             .find(|download| download.firmware.id() == firmware.id())
@@ -1450,7 +1519,7 @@ impl Store {
             }
             None => {
                 let firmware = Arc::new(firmware);
-                state.downloads.push(Download {
+                state.saved.downloads.push(Download {
                     identifier: device.identifier.clone(),
                     firmware: firmware.clone(),
                     error: None,
@@ -1566,9 +1635,8 @@ impl Store {
             for id in lapsed {
                 if state.leased.contains_key(&id) {
                     state.removing.insert(id);
-                } else {
-                    let paths = paths_of(&state, &id);
-                    self.0.drop_files(&mut state, &paths);
+                } else if let Err(error) = state.drop_files(&id) {
+                    log::warn!("{error:#}");
                 }
             }
             self.0.save(&state);
@@ -1636,6 +1704,7 @@ impl Store {
             return Ok(Poll::Ready(self.lease(&mut state, image, *chip, *board)));
         }
         let download = state
+            .saved
             .downloads
             .iter()
             .find(|download| download.firmware.id() == firmware.id())
@@ -1747,23 +1816,24 @@ impl Store {
     pub fn cancel_download(&self, id: &str) -> Result<()> {
         let mut state = self.0.lock();
         let download = state
+            .saved
             .downloads
             .iter()
             .find(|d| d.firmware.id() == id)
             .context("This download is no longer pending")?;
         ensure!(download.waiting == 0, "A restore needs this download");
         if !state.fetch.as_ref().is_some_and(|fetch| fetch.id == id) {
-            fs::remove_file(self.0.partial(id)).ok();
+            remove_file(&partial(&self.0.cache, id))?;
         }
         state.clear_download(id);
-        drop(state);
-        self.0.changes.changed();
+        self.0.save(&state);
         Ok(())
     }
 
     pub fn retry_download(&self, id: &str) -> Result<()> {
         let mut state = self.0.lock();
         let download = state
+            .saved
             .downloads
             .iter_mut()
             .find(|d| d.firmware.id() == id && d.error.is_some())
@@ -1777,17 +1847,11 @@ impl Store {
         Ok(())
     }
 
-    /// Keep an archive open until its last restore finishes.
     pub fn remove(&self, id: &str) -> Result<()> {
         let mut state = self.0.lock();
-        let held = paths_of(&state, id);
-        ensure!(!held.is_empty(), "the store has no image {id}");
-        if state.leased.contains_key(id) {
-            log::info!("Removing {id} after the restores using it finish");
-            state.removing.insert(id.to_owned());
-        } else {
-            self.0.drop_files(&mut state, &held);
-        }
+        ensure!(state.stored(id).is_some(), "the store has no image {id}");
+        state.require_idle(id)?;
+        state.drop_files(id)?;
         self.0.save(&state);
         Ok(())
     }
@@ -2207,6 +2271,103 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn reimport_repairs_a_changed_image_only_after_the_last_lease() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let local = temp.path().join("Mini.ipsw");
+        archive(&local, "26.0", "25A354", &["Macmini9,1"]);
+        let store = open(temp.path(), Shelf::offline())?;
+        let cached = import(&store, &local)?;
+        let obtain = || {
+            store.obtain(0x8103, 34, &Choice::Build("25A354".into()), |_, _| {
+                bail!("waited")
+            })
+        };
+        let first = obtain()?;
+        let last = obtain()?;
+        import(&store, &local)?;
+        first.check_unchanged()?;
+
+        let cut = cached.bytes() / 2;
+        File::options()
+            .write(true)
+            .open(cached.path())?
+            .set_len(cut)?;
+        assert!(store.snapshot().images.is_empty());
+        assert!(store.offer(0x8103, 34).held.is_none());
+        assert!(obtain().is_err());
+        drop(first);
+        assert!(import(&store, &local).is_err());
+        assert_eq!(fs::metadata(last.path())?.len(), cut);
+        drop(last);
+
+        let repaired = import(&store, &local)?;
+        assert_eq!(repaired.path(), cached.path());
+        assert_eq!(fs::read(repaired.path())?, fs::read(&local)?);
+        assert_eq!(builds(&store), ["25A354"]);
+        obtain()?.check_unchanged()
+    }
+
+    #[test]
+    fn a_changed_image_needs_a_fresh_download_even_at_the_same_length() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let shelf = Shelf::new();
+        let store = open(temp.path(), shelf.clone())?;
+        let obtain = || store.obtain(0x8103, 34, &Choice::Newest { latest: false }, |_, _| Ok(()));
+        let lease = obtain()?;
+        let path = lease.path().to_owned();
+        let original = fs::read(&path)?;
+        fs::write(&path, vec![0; original.len()])?;
+        assert!(store.snapshot().images.is_empty());
+        assert!(obtain().is_err());
+        assert_eq!(shelf.fetched(), 1);
+        drop(lease);
+        store.download("Macmini9,1", None)?;
+        until("the replacement to be verified", || {
+            builds(&store) == ["25A354"]
+        });
+        assert_eq!(fs::read(obtain()?.path())?, original);
+        assert_eq!(shelf.fetched(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_remove_keeps_the_image_indexed() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let store = open(temp.path(), Shelf::offline())?;
+        let local = temp.path().join("Mini.ipsw");
+        archive(&local, "26.0", "25A354", &["Macmini9,1"]);
+        let cached = import(&store, &local)?;
+        let id = &store.snapshot().images[0].id;
+        fs::rename(cached.path(), &local)?;
+        fs::create_dir(cached.path())?;
+        assert!(store.remove(id).is_err());
+        fs::remove_dir(cached.path())?;
+        fs::rename(&local, cached.path())?;
+        store.remove(id)?;
+        assert!(!cached.path().exists());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_archive_survives_startup() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir()?;
+        let cache = temp.path().join("cache");
+        fs::create_dir(&cache)?;
+        let local = cache.join("Mini.ipsw");
+        archive(&local, "26.0", "25A354", &["Macmini9,1"]);
+        fs::set_permissions(&local, fs::Permissions::from_mode(0o000))?;
+        let store = open(temp.path(), Shelf::new())?;
+        until("the startup scan", || {
+            !store.0.lock().saved.devices.is_empty()
+        });
+        fs::set_permissions(&local, fs::Permissions::from_mode(0o600))?;
+        PreparedIpsw::open(&local)?;
+        Ok(())
+    }
+
+    #[test]
     fn only_duplicate_model_names_need_an_identifier_even_when_filtered() {
         let devices = [
             ("Mac15,14", "Mac Studio (2025)"),
@@ -2300,6 +2461,61 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_interrupted_download_can_be_retried_dismissed_or_imported() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let shelf = Shelf::new();
+        let (written, resume) = shelf.pause_before_return();
+        let store = open(temp.path(), shelf.clone())?;
+        store.download("Macmini9,1", None)?;
+        written.recv_timeout(Duration::from_secs(5))?;
+        let id = store.snapshot().fetch.unwrap().id;
+        let index = fs::read(store.0.cache.join("index.json"))?;
+        let bytes = fs::read(partial(&store.0.cache, &id))?;
+        resume.send(())?;
+        let prefix = &bytes[..bytes.len() / 2];
+
+        // Reopen the on-disk state from mid-transfer, before a failure could be recorded.
+        for action in ["retry", "dismiss", "import"] {
+            let root = tempfile::tempdir()?;
+            let cache = root.path().join("cache");
+            fs::create_dir(&cache)?;
+            fs::write(cache.join("index.json"), &index)?;
+            let part = partial(&cache, &id);
+            fs::write(&part, prefix)?;
+            let shelf = Shelf::new();
+            let recovered = open(root.path(), shelf.clone())?;
+            let snapshot = recovered.snapshot();
+            assert!(snapshot.fetch.is_none());
+            assert_eq!(snapshot.images.len(), 1);
+            let pending = &snapshot.images[0];
+            assert_eq!(pending.id, id);
+            assert!(!pending.ready && !pending.in_use && pending.error.is_some());
+            recovered.download("iPad13,18", None)?;
+            until("the unrelated transfer", || {
+                builds(&recovered) == ["23A340"]
+            });
+            assert_eq!(fs::read(&part)?, prefix);
+            assert_eq!(shelf.fetched(), 1);
+            match action {
+                "retry" => recovered.retry_download(&id)?,
+                "dismiss" => recovered.cancel_download(&id)?,
+                _ => {
+                    recovered.import("Mini.ipsw", &mut bytes.as_slice(), bytes.len() as u64)?;
+                }
+            }
+            until("the partial to be resolved", || {
+                recovered.snapshot().images.iter().all(|image| image.ready)
+            });
+            assert_eq!(
+                builds(&recovered).contains(&"25A354".to_owned()),
+                action != "dismiss"
+            );
+            assert!(!part.exists());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_partial_download_resumes_and_verifies_the_whole_archive() -> Result<()> {
         use std::{
             io::{BufRead, BufReader},
@@ -2328,7 +2544,9 @@ pub(crate) mod tests {
         let sum = format!("{:x}", Sha256::digest(b"12345678"));
         let part = cache.join(format!("{sum}.ipsw.part"));
         fs::write(&part, b"1234")?;
-        let _store = open(temp.path(), Shelf::new())?;
+        let store = open(temp.path(), Shelf::new())?;
+        store.download("Macmini9,1", None)?;
+        until("the unrelated download", || builds(&store) == ["25A354"]);
         let firmware = Firmware {
             version: "27.3".into(),
             build: "26C62".into(),
@@ -2472,10 +2690,19 @@ pub(crate) mod tests {
             .unwrap();
         let cache = temp.path().join("cache");
         assert!(fetched.path().starts_with(&cache));
+        let name = fetched.path().file_name().unwrap().to_str().unwrap();
+        let contents = fs::read(fetched.path()).unwrap();
         fs::remove_dir_all(&cache).unwrap();
         assert!(open(temp.path(), shelf.clone()).is_err());
         assert!(store.snapshot().images.is_empty());
         assert!(store.offer(0x8103, 34).held.is_none());
+        let reimport = |bytes: &[u8]| store.import(name, &mut &bytes[..], bytes.len() as u64);
+        assert!(reimport(&contents).is_err());
+        let other = temp.path().join("other.ipsw");
+        archive(&other, "26.1", "25B1", &["Macmini9,1"]);
+        assert!(reimport(&fs::read(other).unwrap()).is_err());
+        assert!(!fetched.path().exists());
+        drop(fetched);
         store.download("Macmini9,1", None).unwrap();
         until("the requested image to return", || {
             store.snapshot().images.iter().any(|image| image.ready)
@@ -2680,16 +2907,18 @@ pub(crate) mod tests {
         let ipad_path = ipad.path().to_owned();
         drop(mac);
         store.remove(&mac_id).unwrap();
-        store.remove(&ipad.id).unwrap();
+        let ipad_id = ipad.id.clone();
+        assert!(store.remove(&ipad_id).is_err());
         assert!(!mac_path.exists() && ipad.path().exists());
-        assert!(store.snapshot().images.is_empty());
-        assert!(!matches!(
+        assert_eq!(builds(&store), ["25A354"]);
+        assert!(matches!(
             store
                 .pick(0x8103, 20, &Choice::Newest { latest: false })
                 .unwrap(),
             Pick::Held(_)
         ));
         drop(ipad);
+        store.remove(&ipad_id).unwrap();
         assert!(!ipad_path.exists());
     }
 
@@ -2910,23 +3139,28 @@ pub(crate) mod tests {
             !index.contains(&temp.path().display().to_string()),
             "{index}"
         );
+        // Dropping the last handle signals the worker. Windows won't move
+        // its parent directory until the worker releases images.lock.
+        let lock = File::open(temp.path().join("images.lock")).unwrap();
         drop(store);
+        until("the image worker to exit", || lock.try_lock().is_ok());
+        // A concurrent fork can keep this probe's file description alive until exec.
+        lock.unlock().unwrap();
+        drop(lock);
         let moved = tempfile::tempdir().unwrap();
         let root = moved.path().join("moved");
         fs::rename(temp.path(), &root).unwrap();
-        until("the store to be free", || {
-            open(&root, Shelf::new()).is_ok_and(|store| {
-                let paths: Vec<String> = store
-                    .snapshot()
-                    .images
-                    .into_iter()
-                    .filter_map(|image| image.path)
-                    .collect();
-                assert_eq!(paths.len(), 2);
-                assert!(paths.iter().all(|path| Path::new(path).starts_with(&root) && Path::new(path).is_file()));
-                true
-            })
-        });
+        let store = open(&root, Shelf::new()).unwrap();
+        let paths: Vec<_> = store
+            .snapshot()
+            .images
+            .into_iter()
+            .filter_map(|image| image.path)
+            .collect();
+        assert_eq!(paths.len(), 2);
+        for path in paths {
+            assert!(Path::new(&path).starts_with(&root) && Path::new(&path).is_file());
+        }
     }
 
     #[test]
@@ -3156,9 +3390,17 @@ pub(crate) mod tests {
         assert!(added.path().exists());
         let id = image.id.clone();
 
-        store.remove(&id).unwrap();
+        assert!(
+            store
+                .remove(&id)
+                .unwrap_err()
+                .to_string()
+                .contains("using this image")
+        );
         assert!(added.path().exists());
         drop(image);
+        assert!(added.path().exists());
+        store.remove(&id).unwrap();
         assert!(!added.path().exists());
         assert!(store.remove(&id).is_err());
         assert_eq!(builds(&store), ["25A354"]);
@@ -3172,10 +3414,21 @@ pub(crate) mod tests {
         let image = store
             .obtain(0x8103, 34, &Choice::Newest { latest: false }, |_, _| Ok(()))
             .unwrap();
-        let id = image.id.clone();
         let path = image.path().to_owned();
-        store.remove(&id).unwrap();
-        assert!(store.snapshot().images.is_empty());
+        let lapse = || {
+            shelf.release("Macmini9,1", "26.1", "25B78");
+            relist(&store);
+            assert!(matches!(
+                store
+                    .pick(0x8103, 34, &Choice::Newest { latest: false })
+                    .unwrap(),
+                Pick::Fetch(_)
+            ));
+            assert!(store.snapshot().images.is_empty());
+            shelf.release("Macmini9,1", "26.0", "25A354");
+            relist(&store);
+        };
+        lapse();
         store.download("Macmini9,1", None).unwrap();
         assert_eq!(builds(&store), ["25A354"]);
         drop(image);
@@ -3186,7 +3439,7 @@ pub(crate) mod tests {
                 bail!("waited")
             })
             .unwrap();
-        store.remove(&id).unwrap();
+        lapse();
         let again = store
             .obtain(0x8103, 34, &Choice::Newest { latest: false }, |_, _| {
                 bail!("waited")

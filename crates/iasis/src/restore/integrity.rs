@@ -31,6 +31,24 @@ enum Revision {
 }
 
 impl FileStamp {
+    pub(super) fn matches(
+        &self,
+        file: &File,
+        metadata: &Metadata,
+        _full: bool,
+    ) -> io::Result<bool> {
+        // Polling the store must never hash a multi-GB archive.
+        #[cfg(windows)]
+        if !_full {
+            return Ok(match &self.revision {
+                Some(Revision::Sha256(_)) => true,
+                Some(revision) => journal_revision(file).as_ref() == Some(revision),
+                None => false,
+            });
+        }
+        Ok(*self == Self::read(file, metadata)?)
+    }
+
     #[cfg(unix)]
     pub(super) fn read(_: &File, metadata: &Metadata) -> io::Result<Self> {
         use std::os::unix::fs::MetadataExt;

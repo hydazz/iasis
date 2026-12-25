@@ -77,32 +77,44 @@ public sealed class AgentModel(IAgent agent)
         }
     }
 
-    public async void ImportImage(string file)
+    public async Task ImportImage(string file)
     {
         if (Importing is not null)
         {
             return;
         }
-        Importing = new Importing(Path.GetFileName(file), new FileInfo(file).Length);
-        Changed?.Invoke();
-        var progress = new Progress<long>(sent =>
-        {
-            if (Importing is { } importing)
-            {
-                importing.Sent = sent;
-                Changed?.Invoke();
-            }
-        });
+        Exception? failure = null;
         try
         {
-            await Task.Run(() => agent.Import(file, ((IProgress<long>)progress).Report));
+            var importing = new Importing(Path.GetFileName(file), new FileInfo(file).Length);
+            Importing = importing;
+            Changed?.Invoke();
+            IProgress<long> progress = new Progress<long>(sent =>
+            {
+                if (Importing == importing)
+                {
+                    importing.Sent = sent;
+                    Changed?.Invoke();
+                }
+            });
+            await Task.Run(() => agent.Import(file, progress.Report));
         }
         catch (Exception error)
         {
-            Report(error);
+            failure = error;
         }
-        Importing = null;
-        Changed?.Invoke();
+        finally
+        {
+            if (Importing is not null)
+            {
+                Importing = null;
+                Changed?.Invoke();
+            }
+        }
+        if (failure is not null)
+        {
+            await Alert("Import Failed", failure.Message);
+        }
     }
 
     public IAsyncEnumerable<Timeline> Timeline(string hub, int port, CancellationToken token) => agent.Timeline(hub, port, token);

@@ -36,6 +36,7 @@ struct ImageSettings: View {
                             Menu("Add Image") {
                                 Button("Download…") { choosingRelease = true }
                                 Button("From File…") { choosingFile = true }
+                                    .disabled(model.importing != nil)
                             }
                             .fixedSize()
                         }
@@ -61,8 +62,9 @@ struct ImageSettings: View {
             isPresented: $choosingFile,
             allowedContentTypes: [UTType(filenameExtension: "ipsw") ?? .data]
         ) { chosen in
-            if case let .success(file) = chosen {
-                model.importImage(file)
+            switch chosen {
+            case let .success(file): model.importImage(file)
+            case let .failure(error): NSApp.presentError(error)
             }
         }
     }

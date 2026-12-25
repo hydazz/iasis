@@ -666,7 +666,7 @@ public sealed partial class MainWindow : Window
     {
         if (await Pickers.OpenImage(this) is { } file)
         {
-            model.ImportImage(file);
+            await model.ImportImage(file);
         }
     }
 

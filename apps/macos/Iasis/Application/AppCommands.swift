@@ -31,6 +31,7 @@ struct FileCommands: Commands {
                     model.importImage(file)
                 }
             }
+            .disabled(model.importing != nil)
         }
     }
 }
