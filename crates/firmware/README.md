@@ -81,6 +81,14 @@ If a new port still needs power after the connector check, it shows amber unless
 
 The allocator protects work requiring continuous power and manual supplies before ordinary ports. If the budget shrinks, smaller commitments fit first within each group. A protected USB port can retain its current contract while refusing a new voltage or an unaffordable request. A smaller shared host allowance can free power for protected converter outputs.
 
+### Short Circuits
+
+The switch between a port's converter and its connector can't stay closed below about 3.5 V. Into a short it opens and closes thousands of times a second, heating its MOSFETs, and the converter never reports a fault. A 1 kHz timer interrupt reads VBUS on every port that is on external power. 3 readings below 3.5 V open the switch from the interrupt, without waiting for I²C, the port's own task or the rest of the main loop. A reading at or above 3.5 V cancels 1 low reading. That takes 2 to 3 ms from the collapse. A failed reading counts as low. Readings taken while the power input is below 7 V don't count, and an input that returns gives each port the starting allowance.
+
+A newly closed switch has 10 ms for its output to pass 3.5 V. Each gain of 0.5 V within 10 ms renews the allowance, so a capacitor charging through the current limit can take up to 70 ms.
+
+The port then shows **Short circuit** and stays off until the target is unplugged or the port is switched on again. It isn't retried, and neither is any other fault that ends a port while its output reads low. A held port counts as unplugged once CC has been open for 1 s, because a Mac that loses VBUS opens CC for about 400 ms without being unplugged. If the interrupt is held off for 5 ms or more while a port is charging, the log says for how long.
+
 ### Manual Supplies
 
 A manual supply reserves its setpoint plus estimated losses. The USB starting allowance doesn't apply. Disabling the port releases the reservation and keeps the setting. If input power falls too far, the output stays off until explicitly enabled.
@@ -89,7 +97,7 @@ To fund a new or larger output, the hub can reduce USB offers and renegotiate ex
 
 The agent retries for up to 2 s during redistribution. The request for capacity expires after 500 ms without a retry. It can't turn on the output by itself.
 
-The output switch closes only after a fresh safe-zero check and a final check of the requested setting and funding. The initial rise has up to 275 ms to reach 3.5 V. After that, 20 ms below 3.5 V trips the port, even across edits. A downward voltage step allows the old upper voltage bound for up to 20 ms. The current limit is programmed. Only voltage is measured.
+The output switch closes only after a fresh safe-zero check and a final check of the requested setting and funding. The [short-circuit check](#short-circuits) covers the initial rise and any later fall below 3.5 V, even across edits. A discharged capacitor connected to a live output can hold it below 3.5 V for long enough to open the switch, mostly at low current limits. Switching the output on with the load attached gives it the starting allowance. A downward voltage step allows the old upper voltage bound for up to 20 ms. The current limit is programmed. Only voltage is measured.
 
 ## Board Connections
 

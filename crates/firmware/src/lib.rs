@@ -15,6 +15,7 @@ pub mod rail;
 pub mod request;
 pub mod settings;
 pub mod settle;
+pub mod short;
 pub mod thermal;
 pub mod timeline;
 pub mod vbus;

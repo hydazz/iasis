@@ -112,7 +112,7 @@ impl Port<'_> {
             if !power::safe_zero(reading.mv) {
                 return Err(PortError::DischargeTimeout);
             }
-            io.controls.target(self.index, Supply::External);
+            self.connect(&mut io);
         }
         self.supplying(output);
 

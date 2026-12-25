@@ -273,6 +273,7 @@ impl fmt::Display for PortError {
             ),
             Self::Adc
             | Self::Voltage
+            | Self::Short
             | Self::DischargeTimeout
             | Self::Protocol
             | Self::PdTimeout => Ok(()),

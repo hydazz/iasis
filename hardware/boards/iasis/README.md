@@ -103,7 +103,7 @@ Ports preparing or running a restore or revive on host power keep that feed whil
 
 ### Recovery
 
-A protection trip shuts off the affected port. Unplug the target, or run `iasis port on 1` to retry port 1. A port also shuts off after 3 negotiation or voltage failures in 30 seconds. Changing supply can clear that lockout.
+A protection trip or a short circuit shuts off the affected port. Unplug the target, or run `iasis port on 1` to retry port 1. A port also shuts off after 3 negotiation or voltage failures in 30 seconds. Changing supply can clear that lockout.
 
 ## Fabrication
 

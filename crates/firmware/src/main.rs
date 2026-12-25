@@ -11,6 +11,7 @@ mod outputs;
 mod phy;
 mod ports;
 mod stage;
+mod trip;
 mod upstream;
 mod usb;
 
@@ -70,6 +71,9 @@ static PICOTOOL_ENTRIES: [embassy_rp::binary_info::EntryAddr; 4] = [
 ];
 
 const FLASH_BYTES: usize = 2 * 1024 * 1024;
+/// Saving a setting can hold the trip interrupt off for 3 ms. Anything longer delays the
+/// charging ports' protection and belongs in the log.
+const TRIP_HELD_US: u64 = 5000;
 type SettingsStore = iasis_firmware::settings::Store<Flash<'static, Blocking, FLASH_BYTES>>;
 
 #[derive(Clone, Copy, Default)]
@@ -325,7 +329,22 @@ async fn main(_spawner: Spawner) {
         let mut last_tick = None;
         let mut thermistors_mc = [None; 2];
         let mut rp_die_mc = None;
+        let mut held_us = 0;
+        let mut held_due = Instant::MIN;
+        // The trip interrupt shares the ADC.
+        let mut read = |channel: &mut Channel| trip::quiet(|| adc.blocking_read(channel)).ok();
         loop {
+            let now = Instant::now();
+            held_us = trip::held_us().max(held_us);
+            if held_us >= TRIP_HELD_US && now >= held_due {
+                let longest = Milli(held_us as u32);
+                log!(
+                    Warning,
+                    "short-circuit check held off for up to {longest}ms with a port charging"
+                );
+                held_us = 0;
+                held_due = now + Duration::from_secs(10);
+            }
             for index in 0..protocol::PORT_COUNT {
                 let pins = PortFaults {
                     power: power_faults[index].is_low(),
@@ -333,9 +352,7 @@ async fn main(_spawner: Spawner) {
                 };
                 ports.sample(
                     index,
-                    adc.blocking_read(&mut channels[index])
-                        .ok()
-                        .and_then(power::millivolts),
+                    read(&mut channels[index]).and_then(power::millivolts),
                     pins,
                 );
             }
@@ -352,16 +369,12 @@ async fn main(_spawner: Spawner) {
                 assertions = assertions.saturating_add(1);
             }
             asserted = fault;
-            let bus_mv = adc
-                .blocking_read(&mut channels[5])
-                .ok()
-                .and_then(power::millivolts);
+            let bus_mv = read(&mut channels[5]).and_then(power::millivolts);
             ports.sample_input(Instant::now(), bus_mv);
             if Instant::now() >= thermal_due {
-                rp_die_mc = adc.blocking_read(&mut die).ok().map(thermal::rp_die_mc);
+                rp_die_mc = read(&mut die).map(thermal::rp_die_mc);
                 thermistors_mc = thermistors.each_mut().map(|channel| {
-                    adc.blocking_read(channel)
-                        .ok()
+                    read(channel)
                         .and_then(thermal::adc_ohms)
                         .and_then(thermal::thermistor_mc)
                 });
@@ -713,6 +726,12 @@ async fn main(_spawner: Spawner) {
             Timer::after_millis(2).await;
         }
     };
+    // The ADC and the switches' pins are ready.
+    trip::start(
+        cortex_m::Peripherals::take()
+            .expect("core peripherals already taken")
+            .SYST,
+    );
     join(
         join4(measure, presses, announce, ports.log_captures()),
         join5(

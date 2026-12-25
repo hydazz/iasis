@@ -348,14 +348,21 @@ pub fn target_feeds() -> [Supply; 5] {
     })
 }
 
-/// Open a port's host switch without waiting for the I²C lock. The caller has to stop the
-/// port's task from closing it again.
-pub fn open_host_switch(index: usize) {
-    let pin = TARGET_ENABLES[index * 2 + 1];
+/// Open one of a port's switches without waiting for the I²C lock. The caller has to stop
+/// the port's task from closing it again.
+fn open_switch(pin: usize) {
     pac::SIO
         .gpio_out(pin / 32)
         .value_clr()
         .write_value(1 << (pin % 32));
+}
+
+pub fn open_host_switch(index: usize) {
+    open_switch(TARGET_ENABLES[index * 2 + 1]);
+}
+
+pub fn open_external_switch(index: usize) {
+    open_switch(TARGET_ENABLES[index * 2]);
 }
 
 pub fn panicked(location: Option<&core::panic::Location<'static>>) -> ! {

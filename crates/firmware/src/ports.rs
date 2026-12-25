@@ -19,6 +19,7 @@ use iasis_firmware::{
     rail::{Change, HostRail, Load, OutOfRange},
     request::{self, Tracker},
     settle::{Settle, Settling},
+    short,
     timeline::Timeline,
     vbus::Recorder,
 };
@@ -55,7 +56,7 @@ use crate::{
     bus::{Io, SharedIo},
     log::{self, log},
     phy::{self, PdPhy, Phy},
-    stage,
+    stage, trip,
 };
 
 /// tCCDebounce.
@@ -447,6 +448,26 @@ impl Ports {
         if pins_before.unwrap_or(clear) != pins {
             log!(Info, port index, "{pins}");
         }
+        self.report_short(port);
+    }
+
+    /// The trip interrupt has already opened this port's external switch. Wake its task,
+    /// which holds the port off, and keep the readings around the trip.
+    fn report_short(&self, port: &Shared) {
+        let Some(trip::Report { trip, at_us, mv }) = trip::report(port.index) else {
+            return;
+        };
+        port.wake.signal(());
+        port.recorder.borrow_mut().capture(at_us);
+        log!(
+            Warning,
+            port port.index,
+            "external switch opened: VBUS {}, under {}V for {}ms{}",
+            iasis_protocol::Reading(mv, "mV"),
+            Milli(short::FLOOR_MV.into()),
+            Milli(trip.low_us as u32),
+            if trip.starting { " since it closed" } else { "" }
+        );
     }
 
     /// Judge the rail behind the host-powered ports, after sampling all of them. A port's
@@ -1150,6 +1171,9 @@ impl Port<'_> {
         if self.vbus().is_none() {
             return Err(PortError::Adc);
         }
+        if trip::tripped(self.index) {
+            return Err(PortError::Short);
+        }
         let Some(pins) = self.shared.pins.get() else {
             return Ok(());
         };
@@ -1287,11 +1311,18 @@ impl Port<'_> {
         self.publish();
     }
 
+    /// Close the external switch and give its output the starting allowance.
+    fn connect(&self, io: &mut Io) {
+        trip::closing(self.index);
+        io.controls.external(self.index, true);
+    }
+
     /// Check the grant and close the switch without yielding to the allocator.
     fn close(&self, io: &mut Io) -> bool {
         let grant = self.shared.grant.get();
         let start = self.enforced.get();
         if self.stopping().is_some()
+            || trip::tripped(self.index)
             || !grant.admitted()
             || (grant.supply == Supply::External
                 && !start.permitted(grant.budget_mw(), grant.input_mv))
@@ -1299,11 +1330,13 @@ impl Port<'_> {
             return false;
         }
         self.powered.set(true);
-        io.controls.target(self.index, grant.supply);
         if grant.supply == Supply::External {
+            self.connect(io);
             self.update(|status| status.type_c_ma = start.limit_ma);
             let current = Milli(start.limit_ma.into());
             log!(Info, port self.index, "allowing {current}A at 5V without a contract");
+        } else {
+            io.controls.target(self.index, grant.supply);
         }
         true
     }
@@ -1815,7 +1848,7 @@ impl Port<'_> {
             if !can_switch() {
                 return Ok(());
             }
-            io.controls.external(self.index, true);
+            self.connect(&mut io);
             self.hold(Supply::External, self.contract.get());
             self.update(|status| {
                 status.supply = Supply::External;
@@ -2183,8 +2216,13 @@ impl Port<'_> {
         let now = Instant::now();
         // VBUS can also fail to start on an overloaded rail.
         let outcome = match outcome {
+            // The trip interrupt only opens the switch with the input up, so input loss can't
+            // explain it. It outranks whatever ended the port's task first.
+            _ if trip::tripped(self.index) => Err(PortError::Short),
             Err(PortError::Voltage) if self.rail_low() => Ok(End::Unfunded),
             Err(PortError::Voltage) if self.lost_input() => Ok(End::SupplyChanged),
+            // A fault can beat the trip interrupt to a short by a reading or two.
+            Err(error) if !holds_off(error) && trip::suspect(self.index) => Err(PortError::Short),
             outcome => outcome,
         };
         // The ADC can report a collapse before the allocator sees input loss.
@@ -2197,7 +2235,9 @@ impl Port<'_> {
         {
             self.update(|status| status.enabled = false);
         }
+        // The readings around a short are captured when its trip is logged.
         if matches!(outcome, Err(_) | Ok(End::CcOpen(_)))
+            && !trip::tripped(self.index)
             && !self.shared.recorder.borrow_mut().capture(now.as_micros())
         {
             log!(Info, port self.index, "VBUS not captured, less than 5s after the last");
@@ -2321,7 +2361,12 @@ impl Port<'_> {
             };
             log::write(level, self.index, format_args!("shutdown failed: {error}"));
         }
-        let error = error.or(released.err()).filter(|_| !wanted);
+        // The trip interrupt can also open the switch while the release waits for the bus.
+        let error = if trip::clear(self.index) {
+            Some(PortError::Short)
+        } else {
+            error.or(released.err()).filter(|_| !wanted)
+        };
         self.update(|status| {
             status.supply = Supply::Off;
             status.operation = None;
@@ -2455,14 +2500,13 @@ impl Port<'_> {
         reason: Hold,
         int: &mut Input<'static, Async>,
     ) {
-        let debounce = match reason {
+        match reason {
             Hold::Shutdown => {
                 log!(Info, port self.index, "held off until unplug after Mac shutdown");
                 self.update(|status| {
                     status.enabled = false;
                     status.state = PortState::Disabled;
                 });
-                Duration::from_millis(power::SHUTDOWN_UNPLUG_MS)
             }
             Hold::Protection | Hold::Strikes(_) => {
                 let why = match reason {
@@ -2471,9 +2515,9 @@ impl Port<'_> {
                 };
                 log!(Error, port self.index, "held off after {why}");
                 self.update(|status| status.state = PortState::Fault);
-                CC_DEBOUNCE
             }
-        };
+        }
+        let debounce = Duration::from_millis(power::HELD_UNPLUG_MS);
         self.publish();
         self.shared.rearm.set(false);
         // Rp on the sink's CC line shows the unplug without powering VBUS.

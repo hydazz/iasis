@@ -9,6 +9,8 @@ use iasis_pd::{
 };
 use iasis_protocol::{CommandError, Setpoint, Status, Supply};
 
+use crate::short::FLOOR_MV;
+
 /// Nominal ADC conversion with the 47 kΩ load on the 90.9 kΩ / 10 kΩ divider.
 pub fn millivolts(raw: u16) -> Option<u16> {
     (raw <= 4095).then(|| (u32::from(raw) * 39_679 / 4095) as u16)
@@ -32,9 +34,9 @@ pub fn regulating(millivolts: u16, vbus_mv: Option<u16>) -> bool {
 }
 
 /// Let a supply limit its current down to where the output switch's driver could lose power
-/// and chatter. The LM74502 can reset at 3.1 V.
+/// and chatter.
 pub fn supply_holds(millivolts: u16, vbus_mv: Option<u16>) -> bool {
-    vbus_mv.is_some_and(|mv| (3500..=millivolts + millivolts / 20).contains(&mv))
+    vbus_mv.is_some_and(|mv| (FLOOR_MV..=millivolts + millivolts / 20).contains(&mv))
 }
 
 /// The converter can slew the full range in 6.4 ms at 2.5 mV/µs.
@@ -65,7 +67,7 @@ impl SupplyMonitor {
     }
 
     pub fn tripped(&mut self, now_us: u64, target_mv: u16, reading: Option<u16>) -> bool {
-        if now_us < self.rise_until && reading.is_some_and(|mv| mv < 3500) {
+        if now_us < self.rise_until && reading.is_some_and(|mv| mv < FLOOR_MV) {
             return false;
         }
         self.rise_until = 0;
@@ -521,8 +523,9 @@ pub fn allows(allowance_ma: u16, tier: HostLimit) -> bool {
     host_limit(allowance_ma).is_some_and(|allowed| tier.upper_ma <= allowed.upper_ma)
 }
 
-/// A shutting-down Mac can open CC for over 400 ms while still plugged in.
-pub const SHUTDOWN_UNPLUG_MS: u64 = 1_000;
+/// A Mac that is shutting down, or whose port has just lost VBUS, can open CC for over
+/// 400 ms while still plugged in. A held port waits this long before it counts as unplugged.
+pub const HELD_UNPLUG_MS: u64 = 1_000;
 
 pub fn cc_detached(
     open_since: &mut Option<u64>,
@@ -819,10 +822,7 @@ mod tests {
             (311_999, true, false),
             (312_000, true, true),
         ] {
-            assert_eq!(
-                cc_detached(&mut since, open, now, SHUTDOWN_UNPLUG_MS),
-                detached
-            );
+            assert_eq!(cc_detached(&mut since, open, now, HELD_UNPLUG_MS), detached);
         }
     }
 

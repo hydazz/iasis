@@ -1015,6 +1015,8 @@ pub enum PortError {
         expected: u16,
     },
     Voltage,
+    /// The charging output collapsed, so its switch stays open.
+    Short,
     DischargeTimeout,
     Protocol,
     PdTimeout,
@@ -1032,6 +1034,7 @@ impl PortError {
             Self::ConverterCurrentLimitDisabled { .. } => "Current limit off",
             Self::StageReadback { .. } => "Register mismatch",
             Self::Voltage => "VBUS out of range",
+            Self::Short => "Short circuit",
             Self::DischargeTimeout => "Discharge timeout",
             Self::Protocol => "PD protocol error",
             Self::PdTimeout => "PD failed",
