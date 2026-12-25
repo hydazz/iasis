@@ -56,7 +56,7 @@ struct IasisApp: App {
                 PowerTimeline(port: port, model: model)
             }
         }
-        .defaultSize(width: 660, height: 390)
+        .defaultSize(width: 800, height: 400)
         .defaultLaunchBehavior(.suppressed)
         .commandsRemoved()
 

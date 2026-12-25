@@ -2980,7 +2980,12 @@ mod socket {
                     port: Port::ALL[1],
                 })
                 .unwrap();
-            let Reply::Timeline(timeline) = reply else {
+            let Reply::Timeline(initial) = reply else {
+                panic!("expected initial reading")
+            };
+            assert!(initial.samples.is_empty());
+            assert_eq!(initial.average_mv, None);
+            let Reply::Timeline(timeline) = client.receive().unwrap() else {
                 panic!("expected samples")
             };
             assert_eq!(timeline.samples.len(), 1);

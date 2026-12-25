@@ -126,19 +126,25 @@ The `supplying` status reports `voltage` as `at_setpoint`, `below`, `above` or `
 
 ### Timeline
 
-Send `{"op":"timeline","hub":"0123456789ABCDEF","port":1}` on a dedicated connection. Each subscription starts with new samples. Subscribers on the same hub share USB reads. Closing the last connection stops those reads.
+Send `{"op":"timeline","hub":"0123456789ABCDEF","port":1}` on a dedicated connection. The first reply gives the current average with an empty `samples` array. Recording starts with the next sample. Subscribers on the same hub share USB reads. Closing the last connection stops those reads.
 
 ```json
 {
   "timeline": {
-    "average_mv": 9981,
+    "average_mv": null,
     "samples": [
       { "ms": 1800000012345, "mv": 5078 },
-      { "ms": 1800000012355, "mv": 14884, "event": "USB PD 15 V 3 A" },
+      {
+        "ms": 1800000012355,
+        "mv": 14884,
+        "events": [
+          { "label": "15 V 3 A contract", "contract_mv": 15000, "observed": false, "fault": false }
+        ]
+      },
       { "ms": 1800000012356, "mv": null }
     ]
   }
 }
 ```
 
-`average_mv` covers the last 250 ms. Samples are about 10 ms apart, timed in Unix milliseconds. Break the trace where `mv` is null. `event` labels an observed change. USB power agreements come from the samples. Connection and policy changes come from status observations and can appear later or be missed. The stream ends with an error if the hub disconnects or restarts.
+`average_mv` covers the last 250 ms. Samples are about 10 ms apart, timed in Unix milliseconds. Break the trace where `mv` is null. The optional `events` array lists changes at that sample. USB agreements and active manual settings come from the trace. A status observation (`observed: true`) can arrive later or miss a brief change. Editing a disabled supply produces no output event. The stream ends with an error if the hub disconnects or restarts.

@@ -2,7 +2,7 @@
 
 use anyhow::{Result, ensure};
 use chrono::{DateTime, Utc};
-use iasis_api::{Timeline, TimelineSample};
+use iasis_api::{Timeline, TimelineEvent, TimelineSample};
 use iasis_protocol::{Link, Port, PortPower, PortStatus, PowerAgreement, PowerPolicy, Supply, Usb};
 
 use crate::{host::TimelineBatch, text::words::milli};
@@ -30,23 +30,25 @@ impl Cursor {
         }
     }
 
-    /// What's new since the last batch. The first batch only sets where to start, so a new
-    /// recording can't replay the end of the last one.
+    /// Use the first window for the live reading. Record only samples that follow it.
     pub fn read(&mut self, batch: &TimelineBatch, now: DateTime<Utc>) -> Result<Option<Timeline>> {
         let index = self.port.index();
-        let Some(newest) = batch.trace.samples.last().map(|sample| sample.ms) else {
+        let Some(latest) = batch.trace.samples.last() else {
             return Ok(None);
         };
+        let newest = latest.ms;
         let status = batch.status.as_ref().map(|status| status.ports[index]);
         let supply = batch
             .status
             .as_ref()
             .map(|status| (status.supply, status.power_budget_mw));
-        let Some((boot, started, from)) = self.from else {
-            let started = now - chrono::Duration::milliseconds(newest as i64);
-            self.from = Some((batch.trace.boot, started, newest));
+        let (boot, started, from) = if let Some(cursor) = self.from {
+            cursor
+        } else {
             (self.status, self.supply) = (status, supply);
-            return Ok(None);
+            self.power = latest.power[index];
+            let started = now - chrono::Duration::milliseconds(newest as i64);
+            (batch.trace.boot, started, newest)
         };
         ensure!(boot == batch.trace.boot, "The hub restarted");
 
@@ -63,25 +65,25 @@ impl Cursor {
                 samples.push(TimelineSample {
                     ms: time(last) + 1,
                     mv: None,
-                    event: None,
+                    events: Vec::new(),
                 });
             }
             last = sample.ms;
             let mut events = Vec::new();
             if sample.power[index] != self.power {
+                events.push(agreement(self.power, sample.power[index]));
                 self.power = sample.power[index];
-                events.push(agreement(self.power));
             }
             // The hub coalesces its status, so this marks when the change was seen.
             if sample.ms == newest {
                 if let Some(now) = supply
                     && self.supply.replace(now).is_some_and(|old| old != now)
                 {
-                    events.push(match now.0 {
+                    events.push(observed(match now.0 {
                         Supply::External => format!("Hub budget {} W", milli(now.1)),
                         Supply::HostPresence => "Hub on host power".into(),
                         Supply::Off => "Hub output off".into(),
-                    });
+                    }));
                 }
                 if let Some(now) = status
                     && let Some(old) = self.status.replace(now)
@@ -92,18 +94,23 @@ impl Cursor {
             samples.push(TimelineSample {
                 ms: time(sample.ms),
                 mv: sample.mv[index],
-                event: (!events.is_empty()).then(|| events.join(" / ")),
+                events,
             });
         }
-        self.from = Some((boot, started, last));
-        if samples.is_empty() {
+        if self.from.is_some() && samples.is_empty() {
             return Ok(None);
         }
-        let readings = batch
-            .trace
-            .samples
-            .iter()
-            .filter_map(|sample| sample.mv[index]);
+        self.from = Some((boot, started, last));
+        // Mixing samples on either side of a renegotiation can show a voltage
+        // the port never supplied. Start fresh after a gap or a change of output.
+        let mut until = newest;
+        let readings = batch.trace.samples.iter().rev().map_while(|sample| {
+            if sample.power[index] != self.power || until - sample.ms > GAP_MS {
+                return None;
+            }
+            until = sample.ms;
+            sample.mv[index]
+        });
         let (sum, count) =
             readings.fold((0, 0), |(sum, count), mv| (sum + u32::from(mv), count + 1));
         Ok(Some(Timeline {
@@ -113,68 +120,98 @@ impl Cursor {
     }
 }
 
-fn output(millivolts: u16, milliamps: u16) -> String {
+fn output(millivolts: u16, kind: &str, milliamps: u16) -> String {
     let current = match milliamps {
         1000.. => format!("{} A", milli(milliamps.into())),
         _ => format!("{milliamps} mA"),
     };
-    format!("{} V {current}", milli(millivolts.into()))
+    format!("{} V {current} {kind}", milli(millivolts.into()))
 }
 
-fn agreement(power: Option<PortPower>) -> String {
-    let Some(power) = power else {
-        return "No agreement".into();
+fn agreement(previous: Option<PortPower>, power: Option<PortPower>) -> TimelineEvent {
+    use PowerAgreement::{Pd, Supply, TypeC};
+    let label = if let Some(power) = power {
+        let kind = match power.agreement {
+            Pd => "contract",
+            TypeC => "advertised",
+            Supply => "supply",
+        };
+        output(power.millivolts, kind, power.milliamps)
+    } else {
+        match previous.map(|power| power.agreement) {
+            Some(Pd) => "Contract ended",
+            Some(Supply) => "Supply stopped",
+            _ => "Advertisement ended",
+        }
+        .into()
     };
-    let kind = match power.agreement {
-        PowerAgreement::Pd => "USB PD",
-        PowerAgreement::TypeC => "USB-C",
-        PowerAgreement::Supply => "Supplying",
-    };
-    format!("{kind} {}", output(power.millivolts, power.milliamps))
+    TimelineEvent {
+        label,
+        contract_mv: power
+            .filter(|power| power.agreement == Pd)
+            .map(|power| power.millivolts),
+        fault: false,
+        observed: false,
+    }
 }
 
-fn changes(old: &PortStatus, new: &PortStatus, events: &mut Vec<String>) {
+fn observed(label: impl Into<String>) -> TimelineEvent {
+    TimelineEvent {
+        label: label.into(),
+        contract_mv: None,
+        fault: false,
+        observed: true,
+    }
+}
+
+fn changes(old: &PortStatus, new: &PortStatus, events: &mut Vec<TimelineEvent>) {
     if old.enabled != new.enabled {
-        events.push(if new.enabled { "Port on" } else { "Port off" }.into());
+        events.push(observed(if new.enabled {
+            "Power enabled"
+        } else {
+            "Power disabled"
+        }));
     }
     if old.power_policy != new.power_policy {
-        events.push(match new.power_policy {
-            PowerPolicy::Automatic => "Automatic".into(),
-            PowerPolicy::Limit(watts) => format!("Limit {watts} W"),
-            PowerPolicy::Priority(watts) => format!("Priority {watts} W"),
-            PowerPolicy::Supply(set) => {
-                format!("Power Supply {}", output(set.millivolts, set.milliamps))
-            }
-        });
+        match new.power_policy {
+            PowerPolicy::Automatic => events.push(observed("Automatic")),
+            PowerPolicy::Limit(watts) => events.push(observed(format!("Limit {watts} W"))),
+            PowerPolicy::Priority(watts) => events.push(observed(format!("Priority {watts} W"))),
+            // The trace timestamps the output change. Status can arrive in a later batch.
+            PowerPolicy::Supply(_) => {}
+        }
     }
     if old.orientation != new.orientation
         || old.generation != new.generation && new.orientation.is_some()
     {
-        events.push(match new.orientation {
+        events.push(observed(match new.orientation {
             Some(cc) => format!("{cc} attached"),
             None => "CC detached".into(),
-        });
-    }
-    if old.link != new.link
-        && let Some(link) = new.link
-    {
-        events.push(
-            match link {
-                Link::Usb2 => "USB 2",
-                Link::Usb3 => "USB 3",
-                Link::Down => "USB disconnected",
-            }
-            .into(),
-        );
+        }));
     }
     let enumerated = |status: &PortStatus| status.observed.is_some_and(|o| o.usb != Usb::Absent);
-    if !enumerated(old) && enumerated(new) {
-        events.push("USB enumerated".into());
-    }
-    if old.error != new.error
-        && let Some(error) = new.error
+    let appeared = !enumerated(old) && enumerated(new);
+    let link = match new.link {
+        Some(Link::Usb2) => Some("USB 2"),
+        Some(Link::Usb3) => Some("USB 3"),
+        _ => None,
+    };
+    if appeared {
+        events.push(observed(format!("{} enumerated", link.unwrap_or("USB"))));
+    } else if old.link != new.link
+        && let Some(link) = link
     {
-        events.push(error.text().into());
+        events.push(observed(format!("{link} link")));
+    }
+    if matches!(old.link, Some(Link::Usb2 | Link::Usb3)) && new.link == Some(Link::Down) {
+        events.push(observed("USB link down"));
+    }
+    let fault = crate::view::fault(new);
+    if crate::view::fault(old) != fault {
+        events.push(TimelineEvent {
+            fault: fault.is_some(),
+            ..observed(fault.unwrap_or("Fault cleared"))
+        });
     }
 }
 
@@ -183,6 +220,29 @@ mod tests {
     use super::*;
     use iasis_protocol::{Orientation, PowerSample, Setpoint, Status};
     use std::time::Instant;
+
+    #[test]
+    fn a_fault_without_an_error_code_still_marks_the_trace() {
+        let before = PortStatus::default();
+        let tripped = PortStatus {
+            state: iasis_protocol::PortState::Fault,
+            ..before
+        };
+        let mut events = vec![];
+        changes(&before, &tripped, &mut events);
+        changes(&tripped, &tripped, &mut events);
+        changes(&tripped, &before, &mut events);
+        assert_eq!(
+            events,
+            [
+                TimelineEvent {
+                    fault: true,
+                    ..observed("Port fault")
+                },
+                observed("Fault cleared"),
+            ]
+        );
+    }
 
     #[test]
     fn a_recording_starts_fresh_and_marks_only_changes_on_its_port() {
@@ -202,12 +262,19 @@ mod tests {
             next: Instant::now(),
             trace: iasis_protocol::Timeline {
                 boot: 1,
-                samples: vec![sample(1000, Some(5000), None)],
+                samples: vec![
+                    sample(980, Some(9000), Some(pd(9000, 1000))),
+                    sample(990, Some(4980), None),
+                    sample(1000, Some(5000), None),
+                ],
             },
             status: Some(status),
         };
         let now = DateTime::from_timestamp_millis(1_800_000_001_000).unwrap();
         let mut cursor = Cursor::new(port);
+        let initial = cursor.read(&batch, now).unwrap().unwrap();
+        assert_eq!(initial.average_mv, Some(4990));
+        assert!(initial.samples.is_empty());
         assert_eq!(cursor.read(&batch, now).unwrap(), None);
 
         status.supply = Supply::External;
@@ -222,20 +289,30 @@ mod tests {
         ]);
         let later = now + chrono::Duration::seconds(9);
         let read = cursor.read(&batch, later).unwrap().unwrap();
-        assert_eq!(read.average_mv, Some(5100));
-        let point = |ms: u64, mv, event: Option<&str>| TimelineSample {
+        assert_eq!(read.average_mv, Some(5150));
+        let point = |ms: u64, mv, events| TimelineSample {
             ms: 1_800_000_000_000 + ms,
             mv,
-            event: event.map(Into::into),
+            events,
+        };
+        let contract = |mv, label: &str| TimelineEvent {
+            label: label.into(),
+            contract_mv: Some(mv),
+            fault: false,
+            observed: false,
         };
         assert_eq!(
             read.samples,
             [
-                point(1010, Some(5000), Some("USB PD 5 V 3 A")),
+                point(1010, Some(5000), vec![contract(5000, "5 V 3 A contract")]),
                 point(
                     1020,
                     Some(5300),
-                    Some("Hub budget 86.457 W / CC1 attached / USB 2")
+                    vec![
+                        observed("Hub budget 86.457 W"),
+                        observed("CC1 attached"),
+                        observed("USB 2 link")
+                    ]
                 ),
             ]
         );
@@ -256,11 +333,96 @@ mod tests {
         assert_eq!(
             read.samples,
             [
-                point(1021, None, None),
-                point(1090, None, Some("USB PD 15 V 1 A")),
-                point(1100, None, Some("No agreement / Power Supply 5 V 500 mA")),
+                point(1021, None, vec![]),
+                point(1090, None, vec![contract(15_000, "15 V 1 A contract")]),
+                point(
+                    1100,
+                    None,
+                    vec![TimelineEvent {
+                        label: "Contract ended".into(),
+                        contract_mv: None,
+                        fault: false,
+                        observed: false
+                    }]
+                ),
             ]
         );
+
+        // An edit while off produced no output. The live step belongs to its sample,
+        // even if the matching setting appears later in the status stream.
+        let supply = |millivolts| {
+            Some(PortPower {
+                agreement: PowerAgreement::Supply,
+                millivolts,
+                milliamps: 500,
+            })
+        };
+        batch.trace.samples = vec![
+            sample(1110, Some(5000), supply(5000)),
+            sample(1120, Some(4200), supply(4200)),
+        ];
+        let read = cursor.read(&batch, later).unwrap().unwrap();
+        assert_eq!(read.samples[1].events[0].label, "4.2 V 500 mA supply");
+        status.ports[1].power_policy = PowerPolicy::Supply(Setpoint {
+            millivolts: 4200,
+            milliamps: 500,
+        });
+        batch.status = Some(status);
+        batch.trace.samples = vec![sample(1130, Some(4200), supply(4200))];
+        let read = cursor.read(&batch, later).unwrap().unwrap();
+        assert!(read.samples[0].events.is_empty());
+
+        // A contract present on opening isn't a transition. The first change can be
+        // several observations at the same instant, including a fault.
+        let mut fresh = Cursor::new(port);
+        batch.trace.samples = vec![sample(1200, Some(5000), Some(pd(5000, 3000)))];
+        assert!(fresh.read(&batch, now).unwrap().unwrap().samples.is_empty());
+        status.ports[1].observed = Some(iasis_protocol::Observed {
+            usb: Usb::Other,
+            ecid: None,
+        });
+        status.ports[1].error = Some(iasis_protocol::PortError::Voltage);
+        batch.status = Some(status);
+        batch
+            .trace
+            .samples
+            .push(sample(1210, Some(5000), Some(pd(5000, 3000))));
+        let read = fresh.read(&batch, later).unwrap().unwrap();
+        assert_eq!(
+            read.samples[0].events,
+            [
+                observed("USB 2 enumerated"),
+                TimelineEvent {
+                    fault: true,
+                    ..observed("VBUS out of range")
+                }
+            ]
+        );
+
+        // The readout must follow the new rail, even if most of the ring is still at 5 V.
+        batch
+            .trace
+            .samples
+            .push(sample(1220, Some(14_880), Some(pd(15_000, 1000))));
+        let reading = |cursor: &mut Cursor, batch: &TimelineBatch| {
+            cursor.read(batch, later).unwrap().unwrap().average_mv
+        };
+        assert_eq!(reading(&mut fresh, &batch), Some(14_880));
+        batch
+            .trace
+            .samples
+            .push(sample(1230, None, Some(pd(15_000, 1000))));
+        assert_eq!(reading(&mut fresh, &batch), None);
+        batch
+            .trace
+            .samples
+            .push(sample(1240, Some(14_860), Some(pd(15_000, 1000))));
+        assert_eq!(reading(&mut fresh, &batch), Some(14_860));
+        batch
+            .trace
+            .samples
+            .push(sample(1340, Some(14_850), Some(pd(15_000, 1000))));
+        assert_eq!(reading(&mut fresh, &batch), Some(14_850));
 
         batch.trace.boot = 2;
         assert!(cursor.read(&batch, later).is_err());

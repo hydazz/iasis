@@ -7,6 +7,15 @@ struct DeviceTests {
         failed.continuation.yield(.init(averageMv: 5043, samples: []))
         failed.continuation.finish(throwing: AgentError.unavailable)
         let live = AsyncThrowingStream.makeStream(of: Timeline.self)
+        // Voltage noise can wait a second. Losing the reading and getting it back cannot.
+        for value in [5100, 5103, 5099] {
+            live.continuation.yield(.init(averageMv: value, samples: []))
+        }
+        let contract = Timeline.Event(label: "15 V 3 A contract", contractMv: 15000, fault: false, observed: false)
+        let fault = Timeline.Event(label: "Overcurrent", contractMv: nil, fault: true, observed: true)
+        live.continuation.yield(.init(averageMv: 14880, samples: [.init(ms: 10, mv: 14880, events: [contract])]))
+        live.continuation.yield(.init(averageMv: 501, samples: [.init(ms: 20, mv: 501, events: [fault])]))
+        live.continuation.yield(.init(averageMv: nil, samples: []))
         live.continuation.yield(.init(averageMv: 9014, samples: []))
         var attempts = 0
         var readings: [Int?] = []
@@ -20,22 +29,25 @@ struct DeviceTests {
         reader.cancel()
         await reader.value
         #expect(attempts == 2)
-        #expect(readings == [5043, nil, 9014])
+        #expect(readings == [5043, nil, 5100, 14880, 501, nil, 9014])
     }
 
     @Test func aRecordingExportsMoreThanThePlotShows() {
         var recording = Recording()
-        recording.append(.init(averageMv: 5001, samples: [.init(ms: 1_800_000_000_500, mv: 5001, event: nil)]))
+        recording.append(.init(averageMv: 5001, samples: [.init(ms: 1_800_000_000_500, mv: 5001, events: nil)]))
         recording.append(.init(averageMv: 9014, samples: [
-            .init(ms: 1_800_000_000_501, mv: nil, event: nil),
-            .init(ms: 1_800_000_010_510, mv: 9014, event: "USB PD 9 V 3 A / USB 2"),
+            .init(ms: 1_800_000_000_501, mv: nil, events: nil),
+            .init(ms: 1_800_000_010_510, mv: 9014, events: [
+                .init(label: "9 V 3 A contract", contractMv: 9000, fault: false, observed: false),
+                .init(label: "USB 2 enumerated", contractMv: nil, fault: false, observed: true),
+            ]),
         ]))
         #expect(recording.latest(seconds: 10).count == 1)
         #expect(recording.csv == """
         time,mv,event
         2027-01-15T08:00:00.500Z,5001,
         2027-01-15T08:00:00.501Z,,
-        2027-01-15T08:00:10.510Z,9014,"USB PD 9 V 3 A / USB 2"
+        2027-01-15T08:00:10.510Z,9014,"9 V 3 A contract / USB 2 enumerated"
 
         """)
     }

@@ -985,17 +985,30 @@ fn replies() -> Vec<Reply> {
                 TimelineSample {
                     ms: 1_800_000_012_345,
                     mv: Some(5078),
-                    event: None,
+                    events: vec![],
                 },
                 TimelineSample {
                     ms: 1_800_000_012_355,
                     mv: Some(14_884),
-                    event: Some("USB PD 15 V 3 A".into()),
+                    events: vec![
+                        TimelineEvent {
+                            label: "15 V 3 A contract".into(),
+                            contract_mv: Some(15_000),
+                            fault: false,
+                            observed: false,
+                        },
+                        TimelineEvent {
+                            label: "USB 2 enumerated".into(),
+                            contract_mv: None,
+                            fault: false,
+                            observed: true,
+                        },
+                    ],
                 },
                 TimelineSample {
                     ms: 1_800_000_012_356,
                     mv: None,
-                    event: None,
+                    events: vec![],
                 },
             ],
         }),

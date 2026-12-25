@@ -1,14 +1,23 @@
 //! The Power Timeline window, and the live voltage in Power.
 
+mod events;
+
 use crate::{
     agent,
     model::{Device, volts},
 };
 use adw::prelude::*;
 use chrono::{DateTime, SecondsFormat};
+use events::{Annotation, EventId, EventList, annotations};
 use gtk::{cairo, gio, glib};
 use iasis_api::{Timeline, TimelineSample};
-use std::{cell::RefCell, collections::VecDeque, fmt::Write, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::VecDeque,
+    fmt::Write,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 const SECONDS: [u64; 5] = [1, 5, 10, 30, 60];
 /// About an hour.
@@ -35,7 +44,7 @@ impl Recording {
         let start = self
             .samples
             .back()
-            .map_or(0, |s| s.ms - self.seconds * 1000);
+            .map_or(0, |s| s.ms.saturating_sub(self.seconds * 1000));
         self.samples.iter().rev().take_while(move |s| s.ms >= start)
     }
 
@@ -46,8 +55,16 @@ impl Recording {
                 .unwrap_or_default()
                 .to_rfc3339_opts(SecondsFormat::Millis, true);
             let mv = sample.mv.map(|v| v.to_string()).unwrap_or_default();
-            let event = sample.event.as_ref().map(|e| format!("\"{e}\""));
-            writeln!(csv, "{time},{mv},{}", event.unwrap_or_default()).unwrap();
+            let mut event = sample
+                .events
+                .iter()
+                .map(|e| e.label.as_str())
+                .collect::<Vec<_>>()
+                .join(" / ");
+            if !event.is_empty() {
+                event = format!("\"{}\"", event.replace('"', "\"\""));
+            }
+            writeln!(csv, "{time},{mv},{event}").unwrap();
         }
         csv
     }
@@ -67,8 +84,10 @@ pub fn open(parent: &adw::ApplicationWindow, device: &Device) {
         .application(&app)
         .title(&title)
         .name(&key)
-        .default_width(660)
+        .default_width(850)
         .default_height(420)
+        .width_request(680)
+        .height_request(340)
         .build();
     let header = adw::HeaderBar::new();
     let range = gtk::DropDown::from_strings(
@@ -85,19 +104,37 @@ pub fn open(parent: &adw::ApplicationWindow, device: &Device) {
         .tooltip_text("Export the whole recording")
         .sensitive(false)
         .build();
+    let toggle = gtk::ToggleButton::builder()
+        .icon_name("sidebar-show-right-symbolic")
+        .tooltip_text("Show or hide events")
+        .build();
+    header.pack_end(&toggle);
     header.pack_end(&export);
     let run = gtk::ToggleButton::new();
     header.pack_end(&run);
-    let plot = gtk::DrawingArea::builder()
-        .content_width(420)
-        .content_height(280)
-        .vexpand(true)
-        .build();
+    let plot = gtk::DrawingArea::builder().vexpand(true).build();
     let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
     let error = adw::Banner::new("");
     page.append(&error);
     page.append(&plot);
-    let view = adw::ToolbarView::builder().content(&page).build();
+    let events = EventList::new(&plot);
+    let sidebar = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .child(&events.list)
+        .build();
+    let split = adw::OverlaySplitView::builder()
+        .sidebar(&sidebar)
+        .content(&page)
+        .min_sidebar_width(208.)
+        .max_sidebar_width(260.)
+        .sidebar_position(gtk::PackType::End)
+        .show_sidebar(false)
+        .build();
+    toggle
+        .bind_property("active", &split, "show-sidebar")
+        .bidirectional()
+        .build();
+    let view = adw::ToolbarView::builder().content(&split).build();
     view.add_top_bar(&header);
     window.set_content(Some(&view));
 
@@ -116,24 +153,71 @@ pub fn open(parent: &adw::ApplicationWindow, device: &Device) {
             glib::spawn_future_local(save_csv(window, name.clone(), csv));
         }
     });
+    let hits = Rc::new(RefCell::new(Vec::new()));
+    let areas = hits.clone();
     let data = recording.clone();
+    let list = events.clone();
     plot.set_draw_func(move |area, cr, width, height| {
-        data.borrow()
-            .draw(cr, area.color(), width.into(), height.into());
+        let selected = list.selected.get().filter(|_| list.list.is_mapped());
+        areas.replace(
+            data.borrow()
+                .draw(cr, area.color(), width.into(), height.into(), selected),
+        );
     });
+    let data = recording.clone();
+    let redraw = plot.downgrade();
+    let list = events.clone();
+    toggle.connect_toggled(move |button| {
+        if button.is_active() {
+            list.show(&data.borrow());
+        }
+        if let Some(plot) = redraw.upgrade() {
+            plot.queue_draw();
+        }
+    });
+    let at_label = move |x: f64, y: f64| {
+        if !(30.0..=64.0).contains(&y) {
+            return None;
+        }
+        hits.borrow()
+            .iter()
+            .find(|a| x >= a.left - 5. && x <= a.right + 5.)
+            .map(|a| a.target)
+    };
+    let click = gtk::GestureClick::new();
+    let list = events.clone();
+    let button = toggle.downgrade();
+    let hit = at_label.clone();
+    click.connect_pressed(move |_, _, x, y| {
+        if let Some(id) = hit(x, y)
+            && let Some(toggle) = button.upgrade()
+        {
+            toggle.set_active(true);
+            list.select(id);
+        }
+    });
+    plot.add_controller(click);
     let redraw = plot.downgrade();
     let data = recording.clone();
+    let list = events.clone();
     range.connect_selected_notify(move |range| {
         data.borrow_mut().seconds = SECONDS[range.selected() as usize];
+        if list.list.is_mapped() {
+            list.show(&data.borrow());
+        }
         if let Some(plot) = redraw.upgrade() {
             plot.queue_draw();
         }
     });
     let motion = gtk::EventControllerMotion::new();
     let data = recording.clone();
-    motion.connect_motion(move |motion, x, _| {
-        data.borrow_mut().cursor = Some(x);
-        motion.widget().unwrap().queue_draw();
+    motion.connect_motion(move |motion, x, y| {
+        let plot = motion.widget().unwrap();
+        plot.set_cursor_from_name(at_label(x, y).map(|_| "pointer"));
+        data.borrow_mut().cursor = (TOP..=f64::from(plot.height()) - 32.)
+            .contains(&y)
+            .then_some(x);
+        plot.queue_draw();
     });
     let data = recording.clone();
     motion.connect_leave(move |motion| {
@@ -155,10 +239,14 @@ pub fn open(parent: &adw::ApplicationWindow, device: &Device) {
         button.set_icon_name("media-playback-stop-symbolic");
         button.set_tooltip_text(Some("Stop"));
         recording.borrow_mut().samples.clear();
+        recording.borrow_mut().average_mv = None;
+        events.selected.set(None);
+        events.show(&recording.borrow());
         export.set_sensitive(false);
         error.set_revealed(false);
         plot.queue_draw();
         let button = button.downgrade();
+        let events = events.clone();
         let (recording, hub, plot, export, error) = (
             recording.clone(),
             hub.clone(),
@@ -169,7 +257,10 @@ pub fn open(parent: &adw::ApplicationWindow, device: &Device) {
         task.replace(Some(glib::spawn_future_local(async move {
             let message = agent::timeline(&hub, port, |batch| {
                 recording.borrow_mut().extend(batch);
-                export.set_sensitive(true);
+                if events.list.is_mapped() {
+                    events.show(&recording.borrow());
+                }
+                export.set_sensitive(!recording.borrow().samples.is_empty());
                 plot.queue_draw();
             })
             .await;
@@ -210,18 +301,27 @@ async fn save_csv(window: adw::Window, name: String, csv: String) {
     }
 }
 
+const TOP: f64 = 79.;
+
 impl Recording {
-    fn draw(&self, cr: &cairo::Context, color: gtk::gdk::RGBA, width: f64, height: f64) {
+    fn draw(
+        &self,
+        cr: &cairo::Context,
+        color: gtk::gdk::RGBA,
+        width: f64,
+        height: f64,
+        selected: Option<EventId>,
+    ) -> Vec<Annotation> {
         let Some(now) = self.samples.back().map(|s| s.ms) else {
-            return;
+            return Vec::new();
         };
         let samples = self.latest();
         let (left, right) = (44., width - 24.);
-        let (top, bottom) = (40., height - 52.);
+        let (top, bottom) = (TOP, height - 32.);
         let scale = (right - left) / (1000. * self.seconds as f64);
         let at = |ms: u64| right - (now - ms) as f64 * scale;
         let cursor = self.cursor.filter(|x| (left..=right).contains(x));
-        let time = now - ((right - cursor.unwrap_or(right)) / scale) as u64;
+        let time = now.saturating_sub(((right - cursor.unwrap_or(right)) / scale) as u64);
         let text = |x, y, content: &str| {
             cr.move_to(x, y);
             let _ = cr.show_text(content);
@@ -230,10 +330,10 @@ impl Recording {
             let (red, green, blue) = (color.red(), color.green(), color.blue());
             cr.set_source_rgba(red.into(), green.into(), blue.into(), alpha);
         };
-        cr.set_font_size(13.);
+        cr.set_font_size(14.);
         cr.set_line_width(1.);
         ink(1.);
-        text(16., 21., "Voltage");
+        text(16., 23., "Voltage");
 
         let max = samples.clone().filter_map(|s| s.mv).max().unwrap_or(0);
         let range = (f64::from(max) / 4000.).ceil().max(1.) * 4.;
@@ -253,55 +353,75 @@ impl Recording {
             text(x - 12., bottom + 18., &format!("{} s", 0. - seconds));
         }
 
-        let events = samples.clone().filter(|s| s.event.is_some());
-        cr.set_dash(&[3., 3.], 0.);
-        for s in events.clone() {
-            cr.move_to(at(s.ms), top);
-            cr.line_to(at(s.ms), bottom);
-        }
-        let _ = cr.stroke();
-        cr.set_dash(&[], 0.);
-        if let Some(x) = cursor {
-            cr.move_to(x, top);
-            cr.line_to(x, bottom);
+        let events = self.events();
+        let labels = annotations(&events, left, right, at, |s| {
+            cr.text_extents(s).map_or(0., |e| e.x_advance())
+        });
+        for label in &labels {
+            let members = &events[label.members.clone()];
+            let highlight = members.iter().any(|(id, _)| Some(*id) == selected);
+            ink(if highlight { 1. } else { 0.85 });
+            if label.fault {
+                cr.set_source_rgb(0.85, 0.18, 0.16);
+            }
+            text(label.left, 49., &label.label);
+            ink(if highlight { 0.95 } else { 0.50 });
+            let center = (label.left + label.right) / 2.;
+            let first = at(members[0].0.ms);
+            let last = at(members.last().unwrap().0.ms);
+            cr.move_to(center, 55.);
+            cr.line_to(center, 61.);
+            cr.move_to(first.min(center), 61.);
+            cr.line_to(last.max(center), 61.);
+            for (id, _) in members {
+                let x = at(id.ms);
+                cr.move_to(x, 61.);
+                cr.line_to(x, 73.);
+            }
             let _ = cr.stroke();
         }
-        if let Some(s) = events.min_by_key(|s| s.ms.abs_diff(time)) {
-            let seconds = (s.ms as f64 - now as f64) / 1000.;
-            let event = s.event.as_deref().unwrap_or_default();
-            text(
-                14.,
-                height - 9.,
-                &format!("{seconds:.2} s   Observed · {event}"),
-            );
+        if let Some(id) = selected
+            && events.iter().any(|(key, _)| *key == id)
+        {
+            ink(0.7);
+            cr.set_dash(&[4., 3.], 0.);
+            cr.move_to(at(id.ms), 73.);
+            cr.line_to(at(id.ms), bottom);
+            let _ = cr.stroke();
+            cr.set_dash(&[], 0.);
         }
 
         cr.set_source_rgb(0.18, 0.5, 0.89);
-        let reading = match cursor {
-            Some(_) => samples
-                .clone()
-                .find(|s| s.ms <= time)
-                .and_then(|s| s.mv)
-                .map(u32::from),
-            None => self.average_mv,
+        let point = cursor.and_then(|_| samples.clone().find(|s| s.ms <= time));
+        let label = if cursor.is_some() {
+            let voltage = volts(point.and_then(|s| s.mv.map(u32::from)));
+            let when = point.filter(|s| s.mv.is_some()).map_or(time, |s| s.ms);
+            format!("{:.3} s   {voltage}", 0. - (now - when) as f64 / 1000.)
+        } else {
+            volts(self.average_mv)
         };
-        let label = volts(reading);
         if let Ok(size) = cr.text_extents(&label) {
-            text(right - size.x_advance(), 21., &label);
+            text(right - size.x_advance(), 23., &label);
+        }
+        let y = |mv| bottom - (bottom - top) * f64::from(mv) / (1000. * range);
+        if let Some(point) = point
+            && let Some(mv) = point.mv
+        {
+            cr.new_sub_path();
+            cr.arc(at(point.ms), y(mv), 3.5, 0., std::f64::consts::TAU);
+            let _ = cr.fill();
         }
         cr.set_line_width(1.6);
         cr.new_path();
         // A missing reading breaks the line.
         for sample in samples {
             match sample.mv {
-                Some(mv) => cr.line_to(
-                    at(sample.ms),
-                    bottom - (bottom - top) * f64::from(mv) / (1000. * range),
-                ),
+                Some(mv) => cr.line_to(at(sample.ms), y(mv)),
                 None => cr.new_sub_path(),
             }
         }
         let _ = cr.stroke();
+        labels
     }
 }
 
@@ -362,7 +482,20 @@ impl Voltage {
         self.reader
             .replace(Some(glib::spawn_future_local(async move {
                 loop {
-                    let show = |batch: Timeline| row.set_subtitle(&volts(batch.average_mv));
+                    let mut last = None::<Instant>;
+                    let show = |batch: Timeline| {
+                        if last.is_none_or(|at| at.elapsed() >= Duration::from_secs(1))
+                            || batch.average_mv.is_none()
+                            || batch
+                                .samples
+                                .iter()
+                                .flat_map(|sample| &sample.events)
+                                .any(|event| !event.observed || event.fault)
+                        {
+                            row.set_subtitle(&volts(batch.average_mv));
+                            last = batch.average_mv.map(|_| Instant::now());
+                        }
+                    };
                     agent::timeline(&hub, port, show).await;
                     row.set_subtitle(&volts(None));
                     glib::timeout_future_seconds(1).await;
@@ -390,17 +523,29 @@ mod tests {
             cursor: None,
             seconds: 10,
         };
-        let sample = |ms: u64, mv, event: Option<&str>| TimelineSample {
+        let sample = |ms: u64, mv, labels: &[&str]| TimelineSample {
             ms: 1_800_000_000_000 + ms,
             mv,
-            event: event.map(Into::into),
+            events: labels
+                .iter()
+                .map(|label| iasis_api::TimelineEvent {
+                    label: (*label).into(),
+                    fault: false,
+                    observed: true,
+                    contract_mv: None,
+                })
+                .collect(),
         };
         recording.extend(Timeline {
             average_mv: Some(9014),
             samples: vec![
-                sample(500, Some(5001), None),
-                sample(501, None, None),
-                sample(10_510, Some(9014), Some("USB PD 9 V 3 A / USB 2")),
+                sample(500, Some(5001), &[]),
+                sample(501, None, &[]),
+                sample(
+                    10_510,
+                    Some(9014),
+                    &["9 V 3 A contract", "USB 2, \"ready\""],
+                ),
             ],
         });
         assert_eq!(recording.latest().count(), 1);
@@ -409,7 +554,7 @@ mod tests {
             "time,mv,event\n\
              2027-01-15T08:00:00.500Z,5001,\n\
              2027-01-15T08:00:00.501Z,,\n\
-             2027-01-15T08:00:10.510Z,9014,\"USB PD 9 V 3 A / USB 2\"\n"
+             2027-01-15T08:00:10.510Z,9014,\"9 V 3 A contract / USB 2, \"\"ready\"\"\"\n"
         );
     }
 }

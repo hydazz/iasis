@@ -672,7 +672,9 @@ public sealed record SupervisionReply(string Pkcs12) : Reply;
 
 public sealed record DiagnosticsReply(Diagnostics Diagnostics) : Reply;
 
-public sealed record TimelineSample(long Ms, int? Mv, string? Event = null);
+public sealed record TimelineEvent(string Label, bool Fault, bool Observed, int? ContractMv = null);
+
+public sealed record TimelineSample(long Ms, int? Mv, List<TimelineEvent>? Events = null);
 
 /// A port's voltage and events since the previous batch.
 public sealed record Timeline(int? AverageMv, List<TimelineSample> Samples);

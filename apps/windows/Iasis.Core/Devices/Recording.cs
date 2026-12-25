@@ -35,7 +35,12 @@ public sealed class Recording
         foreach (var sample in samples)
         {
             var time = DateTimeOffset.FromUnixTimeMilliseconds(sample.Ms);
-            var text = sample.Event is { } name ? $"\"{name}\"" : "";
+            var text = "";
+            if (sample.Events is { Count: > 0 } events)
+            {
+                var labels = string.Join(" / ", events.Select(e => e.Label));
+                text = "\"" + labels.Replace("\"", "\"\"") + "\"";
+            }
             csv.Append(CultureInfo.InvariantCulture, $"{time:yyyy-MM-ddTHH:mm:ss.fffZ},{sample.Mv},{text}\n");
         }
         return csv.ToString();

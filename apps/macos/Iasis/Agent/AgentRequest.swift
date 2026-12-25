@@ -298,7 +298,14 @@ nonisolated struct Timeline: Codable, Equatable {
     struct Sample: Codable, Equatable {
         let ms: Int
         let mv: Int?
-        let event: String?
+        let events: [Event]?
+    }
+
+    struct Event: Codable, Equatable {
+        let label: String
+        let contractMv: Int?
+        let fault: Bool
+        let observed: Bool
     }
 
     let averageMv: Int?

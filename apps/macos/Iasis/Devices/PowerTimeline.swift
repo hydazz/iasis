@@ -36,7 +36,9 @@ nonisolated struct Recording: Equatable {
         )
         return samples.reduce(into: "time,mv,event\n") { text, sample in
             let time = Date(timeIntervalSince1970: Double(sample.ms) / 1000).formatted(style)
-            text += "\(time),\(sample.mv.map(String.init) ?? ""),\(sample.event.map { "\"\($0)\"" } ?? "")\n"
+            let labels = sample.events?.map(\.label).joined(separator: " / ") ?? ""
+            let field = labels.isEmpty ? "" : "\"\(labels.replacing("\"", with: "\"\""))\""
+            text += "\(time),\(sample.mv.map(String.init) ?? ""),\(field)\n"
         }
     }
 }
@@ -56,30 +58,25 @@ struct PowerTimeline: View {
     @State private var export: Recording?
     @State private var error: String?
     @State private var cursor: Double?
+    @State private var selection: TimedEvent.ID?
+    @State private var showsEvents = false
 
     var body: some View {
         let hub = model.state?.hubs.first { $0.serial == port.hub }
         let samples = recording.latest(seconds: seconds)
-        let events = samples.filter { $0.event != nil }
-        let now = samples.last?.ms ?? 0
+        let events = TimedEvent.events(in: samples)
         VStack(spacing: 12) {
             if let error { Label(error, systemImage: "exclamationmark.triangle") }
             plot(samples, events: events)
-            if let last = events.last {
-                let ms = now + Int((cursor ?? 0) * 1000)
-                let nearest = events.min { abs($0.ms - ms) < abs($1.ms - ms) } ?? last
-                HStack {
-                    Label("Observed", systemImage: "flag.fill")
-                    Text("\(Double(nearest.ms - now) / 1000, format: .number.precision(.fractionLength(2))) s")
-                    Text(nearest.event ?? "").lineLimit(1).help(nearest.event ?? "")
-                    Spacer()
-                }
-                .foregroundStyle(.secondary)
-            }
         }
         .monospacedDigit()
         .padding()
-        .frame(minWidth: 440, minHeight: 285)
+        .inspector(isPresented: $showsEvents) {
+            TimelineEvents(events: events, selection: $selection)
+                .inspectorColumnWidth(min: 252, ideal: 290, max: 360)
+        }
+        .frame(minWidth: 760, minHeight: 285)
+        .focusedSceneValue(\.detailsVisibility, $showsEvents)
         .navigationTitle("\(hub?.title ?? port.hub) · Port \(port.port)")
         .toolbar {
             Picker("Time Range", selection: $seconds) {
@@ -88,7 +85,10 @@ struct PowerTimeline: View {
             .pickerStyle(.menu)
             .labelsHidden()
             Button(isRecording ? "Stop" : "Start", systemImage: isRecording ? "stop.fill" : "play.fill") {
-                if !isRecording { recording = Recording() }
+                if !isRecording {
+                    recording = Recording()
+                    selection = nil
+                }
                 cursor = nil
                 isRecording.toggle()
             }
@@ -96,6 +96,8 @@ struct PowerTimeline: View {
             Button("Export CSV…", systemImage: "square.and.arrow.up") { export = recording }
                 .disabled(samples.isEmpty)
                 .help("Export the whole recording")
+            Button("Events", systemImage: "sidebar.trailing") { showsEvents.toggle() }
+                .help("Show or hide events")
         }
         .fileExporter(
             isPresented: Binding { export != nil } set: { if !$0 { export = nil } },
@@ -124,31 +126,34 @@ struct PowerTimeline: View {
         let segment: Int
     }
 
-    private func plot(_ samples: [Timeline.Sample], events: [Timeline.Sample]) -> some View {
+    private func plot(_ samples: [Timeline.Sample], events: [TimedEvent]) -> some View {
         let now = samples.last?.ms ?? 0
-        let reading = if let cursor {
-            samples.last { $0.ms <= now + Int(cursor * 1000) }?.mv
-        } else {
-            recording.averageMv
+        let hovered = cursor.flatMap { offset in
+            samples.last { $0.ms <= now + Int(offset * 1000) }
         }
+        let reading = cursor == nil ? recording.averageMv : hovered?.mv
+        let selected = events.first { $0.id == selection }
         let points = points(samples)
         return VStack(spacing: 6) {
             HStack {
                 Text("Voltage").font(.headline)
                 Spacer()
+                if let hovered { Text(offsetTime(ms: hovered.ms - now)).foregroundStyle(.secondary) }
                 Text(volts(reading)).foregroundStyle(Color.accentColor)
             }
             Chart {
                 LinePlot(points, x: .value("Seconds", \.time), y: .value("Voltage", \.volts), series: .value("Segment", \.segment))
                     .foregroundStyle(Color.accentColor)
                     .lineStyle(StrokeStyle(lineWidth: 1.5))
-                ForEach(events, id: \.ms) { event in
-                    RuleMark(x: .value("Observed Change", Double(event.ms - now) / 1000))
-                        .foregroundStyle(.secondary).lineStyle(StrokeStyle(dash: [3, 3]))
-                        .accessibilityLabel(event.event ?? "")
+                if let selected {
+                    RuleMark(x: .value("Event", Double(selected.id.ms - now) / 1000))
+                        .foregroundStyle(Color.secondary)
+                        .lineStyle(StrokeStyle(dash: [3, 3]))
+                        .accessibilityLabel(selected.event.label)
                 }
-                if let cursor {
-                    RuleMark(x: .value("Time", cursor)).foregroundStyle(.secondary)
+                if let hovered, let mv = hovered.mv {
+                    PointMark(x: .value("Seconds", Double(hovered.ms - now) / 1000), y: .value("Voltage", Double(mv) / 1000))
+                        .foregroundStyle(Color.accentColor)
                 }
             }
             .chartXScale(domain: -Double(seconds) ... 0)
@@ -162,21 +167,41 @@ struct PowerTimeline: View {
                 }
             }
             .chartXAxis {
-                AxisMarks(values: .stride(by: Double(seconds) / 5)) { tick in
+                AxisMarks(values: (-5 ... 0).map { Double(seconds * $0) / 5 }) { tick in
                     AxisGridLine()
-                    AxisValueLabel { if let s = tick.as(Double.self) { Text("\(s, format: .number.precision(.fractionLength(0 ... 1))) s") } }
+                    if let s = tick.as(Double.self) {
+                        AxisValueLabel(anchor: s == 0 ? .topTrailing : s == -Double(seconds) ? .topLeading : .top) {
+                            Text("\(s, format: .number.precision(.fractionLength(0 ... 1))) s")
+                        }
+                    }
                 }
             }
             .chartOverlay { proxy in
                 GeometryReader { geo in
-                    Color.clear.contentShape(.rect)
-                        .onContinuousHover { phase in
-                            if case let .active(point) = phase, let frame = proxy.plotFrame, geo[frame].contains(point) {
-                                cursor = proxy.value(atX: point.x - geo[frame].minX)
-                            } else { cursor = nil }
+                    if let anchor = proxy.plotFrame {
+                        let frame = geo[anchor]
+                        Color.clear
+                            .contentShape(.rect)
+                            .frame(width: frame.width, height: frame.height)
+                            .onContinuousHover { phase in
+                                if case let .active(point) = phase {
+                                    cursor = proxy.value(atX: point.x)
+                                } else { cursor = nil }
+                            }
+                            .position(x: frame.midX, y: frame.midY)
+                        if !events.isEmpty {
+                            EventStrip(events: events, selection: selection, width: frame.width) { ms in
+                                proxy.position(forX: Double(ms - now) / 1000) ?? 0
+                            } select: { id in
+                                selection = id
+                                showsEvents = true
+                            }
+                            .position(x: frame.midX, y: frame.minY - EventStrip.height / 2)
                         }
+                    }
                 }
             }
+            .padding(.top, EventStrip.height)
         }
     }
 
@@ -216,9 +241,16 @@ struct VoltageRow: View {
     static func watch(_ stream: () -> AsyncThrowingStream<Timeline, any Error>, update: (Int?) -> Void) async {
         while !Task.isCancelled {
             var batches = stream().makeAsyncIterator()
+            var next = ContinuousClock.now
             while let batch = try? await batches.next() {
                 guard !Task.isCancelled else { return }
+                let now = ContinuousClock.now
+                let changed = batch.samples.contains { sample in
+                    sample.events?.contains { !$0.observed || $0.fault } == true
+                }
+                guard batch.averageMv == nil || changed || now >= next else { continue }
                 update(batch.averageMv)
+                next = batch.averageMv == nil ? now : now + .seconds(1)
             }
             guard !Task.isCancelled else { return }
             update(nil)

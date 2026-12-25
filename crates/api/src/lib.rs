@@ -203,7 +203,7 @@ impl Request {
 /// A port's voltage and events since the previous batch.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Timeline {
-    /// VBUS over the last 250 ms.
+    /// Mean VBUS over the last 250 ms, restarting on a change of output or a gap.
     pub average_mv: Option<u32>,
     pub samples: Vec<TimelineSample>,
 }
@@ -214,8 +214,19 @@ pub struct TimelineSample {
     pub ms: u64,
     /// Absent where a reading failed or samples are missing.
     pub mv: Option<u16>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<TimelineEvent>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct TimelineEvent {
+    pub label: String,
+    /// Only a PD contract has a voltage to compare with neighbouring contracts.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub event: Option<String>,
+    pub contract_mv: Option<u16>,
+    pub fault: bool,
+    /// True when the time marks a status observation instead of a sampled agreement.
+    pub observed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

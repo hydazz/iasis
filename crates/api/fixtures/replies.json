@@ -126,7 +126,19 @@
         {
           "ms": 1800000012355,
           "mv": 14884,
-          "event": "USB PD 15 V 3 A"
+          "events": [
+            {
+              "label": "15 V 3 A contract",
+              "contract_mv": 15000,
+              "fault": false,
+              "observed": false
+            },
+            {
+              "label": "USB 2 enumerated",
+              "fault": false,
+              "observed": true
+            }
+          ]
         },
         {
           "ms": 1800000012356,
