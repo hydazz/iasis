@@ -97,7 +97,7 @@ impl Handler for Management<'_> {
             }
             protocol::GET_INFO => protocol::encode(
                 &Info {
-                    name: self.settings.borrow().settings.name,
+                    name: self.settings.borrow().settings().name,
                     ..self.info
                 },
                 buffer,
@@ -106,8 +106,8 @@ impl Handler for Management<'_> {
             protocol::GET_STATUS => {
                 let mut status = self.status.get();
                 let store = self.settings.borrow();
-                status.settings = store.settings;
-                status.settings_full = store.full();
+                status.settings = store.settings();
+                status.presets = store.presets();
                 let now = embassy_time::Instant::now().as_millis();
                 status.host = self.session.active(now);
                 let session = status.host.map(|host| host.id);
@@ -191,6 +191,15 @@ impl Handler for Management<'_> {
                 }
                 _ => Some(OutResponse::Rejected),
             },
+            protocol::PRESETS => {
+                let saved = protocol::decode(data)
+                    .is_ok_and(|change| self.settings.borrow_mut().change_presets(change));
+                Some(if saved {
+                    OutResponse::Accepted
+                } else {
+                    OutResponse::Rejected
+                })
+            }
             protocol::PORT_COMMAND => Some(
                 if protocol::decode::<PortCommand>(data)
                     .is_ok_and(|command| self.ports.command(command).is_some())

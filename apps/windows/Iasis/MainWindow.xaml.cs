@@ -38,14 +38,7 @@ public sealed partial class MainWindow : Window
         Inspector.PowerOn.Click += PowerOn_Click;
         Inspector.PowerOff.Click += PowerOff_Click;
         Inspector.Policy.Apply = model.SetPowerPolicy;
-        Inspector.Policy.ConfirmSupply = async () => await Dialogs.Show(new ContentDialog
-        {
-            Title = "Switch to Power Supply?",
-            Content = "The wrong voltage can damage connected equipment.",
-            PrimaryButtonText = "Apply",
-            CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Close,
-        }, this) == ContentDialogResult.Primary;
+        Inspector.Policy.ConfirmSupply = () => Dialogs.Confirm(this, model, Hazard.PowerSupply, "Switch to Power Supply?", "Apply");
         Inspector.Timeline.Click += (_, _) => ShowTimeline();
         Mode.SelectionChanged += (_, _) => Render();
         ExtendsContentIntoTitleBar = true;

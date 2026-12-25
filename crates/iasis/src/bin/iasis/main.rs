@@ -7,6 +7,7 @@ mod images;
 mod jobs;
 mod output;
 mod port;
+mod presets;
 mod progress;
 mod report;
 mod settings;
@@ -62,6 +63,7 @@ fn run(cli: Cli) -> Result<bool> {
         Command::Restart(args) => actions::restart(client, args)?,
         Command::Port(command) => return port::run(client, command),
         Command::Hub { command, list } => hub::run(client, command, list)?,
+        Command::Presets { command, hub, json } => presets::run(client, command, hub, json)?,
         Command::Images { command, list } => images::run(client, command, list)?,
         Command::Settings(args) => settings::run(client, args)?,
         Command::Supervision { command } => settings::supervision(client, command)?,

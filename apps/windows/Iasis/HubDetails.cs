@@ -22,6 +22,8 @@ public sealed partial class HubDetails : StackPanel
     private readonly TextBlock title = Make.Text("", "BodyStrongTextBlockStyle", wrap: true);
     private readonly StackPanel configuration;
     private readonly Slider brightness = new() { Minimum = 10, Maximum = 100, StepFrequency = 1 };
+    private readonly TextBlock presetsHeader;
+    private readonly HubPresets presets;
     private readonly TextBlock powerHeader;
     private readonly FactList power = new();
     private readonly FactList about = new();
@@ -49,6 +51,9 @@ public sealed partial class HubDetails : StackPanel
         Children.Add(update);
         configuration = new StackPanel { Spacing = 8, Children = { name, brightness } };
         Children.Add(configuration);
+        presetsHeader = Section("Presets");
+        presets = new HubPresets(owner, model, serial);
+        Children.Add(presets);
         powerHeader = Section("Power");
         Children.Add(power);
         Section("About");
@@ -106,6 +111,9 @@ public sealed partial class HubDetails : StackPanel
         brightness.Value = level.Value(current.Brightness);
         placing = false;
 
+        Make.Collapse(presetsHeader, current.Ports.Count == 0);
+        Make.Collapse(presets, current.Ports.Count == 0);
+        presets.Show(current);
         Make.Collapse(powerHeader, current.Display.Power.Count == 0);
         power.Show(current.Display.Power);
         about.Show(current.Display.About);
@@ -123,7 +131,7 @@ public sealed partial class HubDetails : StackPanel
         var answer = await Dialogs.Show(new ContentDialog
         {
             Title = $"Update {shown.Title} to IasisOS {offer.Version}?",
-            Content = Make.Text("Updating this hub will disconnect all devices and reset each port's power settings.", wrap: true),
+            Content = Make.Text("Updating this hub will disconnect all devices and restart the hub.", wrap: true),
             PrimaryButtonText = "Update",
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Close,

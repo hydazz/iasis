@@ -130,6 +130,8 @@ pub struct HubDisplay {
     /// The link to the host.
     pub link: Option<Mark<UsbLink>>,
     pub budget: Option<Budget>,
+    /// Each port's policy now in port order, as a new preset would store it.
+    pub policies: Vec<String>,
     pub power: Vec<Fact>,
     pub about: Vec<Fact>,
 }
@@ -197,8 +199,7 @@ fn port(hub: &HubView, port: &PortView, shared: Option<&SharingPort>) -> PortDis
         power_status: power_status(port, &status),
         status,
         policy: match port.power_policy {
-            PowerPolicy::Limit(watts) => Some(format!("Limit {watts} W")),
-            PowerPolicy::Priority(watts) => Some(format!("Priority {watts} W")),
+            PowerPolicy::Limit(_) | PowerPolicy::Priority(_) => Some(policy(port.power_policy)),
             PowerPolicy::Automatic | PowerPolicy::Supply(_) => None,
         },
         rating: rating(hub, port),
@@ -676,6 +677,12 @@ fn hub(hub: &HubView) -> HubDisplay {
             }
         }),
         budget,
+        policies: policies(
+            &hub.ports
+                .iter()
+                .map(|port| port.power_policy)
+                .collect::<Vec<_>>(),
+        ),
         power,
         about,
     }
@@ -748,6 +755,23 @@ fn profile_reading(millivolts: u16, milliamps: u16) -> String {
         voltage_and_current(millivolts, milliamps),
         scaled(microwatts, 1_000_000)
     )
+}
+
+fn policy(policy: PowerPolicy) -> String {
+    match policy {
+        PowerPolicy::Automatic => "Automatic".into(),
+        PowerPolicy::Limit(watts) => format!("Limit {watts} W"),
+        PowerPolicy::Priority(watts) => format!("Priority {watts} W"),
+        PowerPolicy::Supply(setpoint) => format!(
+            "Supply {}",
+            voltage_and_current(setpoint.millivolts, setpoint.milliamps)
+        ),
+    }
+}
+
+/// Every port's policy in port order, Automatic included.
+pub(crate) fn policies(policies: &[PowerPolicy]) -> Vec<String> {
+    policies.iter().map(|&set| policy(set)).collect()
 }
 
 fn voltage_and_current(millivolts: u16, milliamps: u16) -> String {
@@ -1107,5 +1131,28 @@ mod tests {
             labels(&state.hubs[1].display.power),
             ["Power Source: Host", "Shared by Ports: 1.89 A"]
         );
+    }
+
+    #[test]
+    fn a_preset_shows_every_port_in_order() {
+        let supply = PowerPolicy::Supply(Setpoint {
+            millivolts: 12_000,
+            milliamps: 500,
+        });
+        let set = [
+            PowerPolicy::Automatic,
+            PowerPolicy::Limit(30),
+            PowerPolicy::Priority(45),
+            supply,
+            PowerPolicy::Automatic,
+        ];
+        let expected = [
+            "Automatic",
+            "Limit 30 W",
+            "Priority 45 W",
+            "Supply 12 V 500 mA",
+            "Automatic",
+        ];
+        assert_eq!(policies(&set), expected);
     }
 }

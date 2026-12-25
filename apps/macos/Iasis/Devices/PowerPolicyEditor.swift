@@ -6,7 +6,7 @@ struct PowerPolicyEditor: View {
     let model: AgentModel
     @State private var edit: PowerPolicyEdit?
     @State private var applying = false
-    @State private var confirming = false
+    @State private var prompt: HazardPrompt?
     @FocusState private var editing: Bool
 
     private var draft: Binding<PowerPolicyEdit> {
@@ -44,18 +44,14 @@ struct PowerPolicyEditor: View {
                 }
                 Button("Apply") {
                     if devices.contains(where: { $0.port.powerPolicy.mode != .supply }) {
-                        confirming = true
+                        let switching = HazardPrompt(hazard: .powerSupply, title: "Switch to Power Supply?", action: "Apply") { apply(policy) }
+                        prompt = model.confirm(switching)
                     } else {
                         apply(policy)
                     }
                 }
                 .disabled(policy == nil || policy == devices.commonPolicy)
-                .alert("Switch to Power Supply?", isPresented: $confirming) {
-                    Button("Cancel", role: .cancel) {}
-                    Button("Apply") { apply(policy) }
-                } message: {
-                    Text("The wrong voltage can damage connected equipment.")
-                }
+                .hazardConfirmation($prompt, model: model)
             case .automatic, nil:
                 EmptyView()
             }

@@ -71,9 +71,9 @@ Select one or more ports in **Power** and change the policy in **Details**, or u
 - **Priority** favours the port up to a target when devices compete. Spare power can take it above the target.
 - **Power Supply** outputs 4.2-20 V with a current limit of 0.05-4 A.
 
-**Power Supply** drives the connector without CC or PD negotiation. The wrong voltage can damage equipment. The arrows adjust voltage by 0.1 V and current by 0.05 A. You can type voltages in 0.02 V increments. Choose **Apply** to change the output, including the setting a disabled port will use when you turn it on. Turning power off releases the reservation and keeps the setting. **Cycle Power** restarts the output at that setting. If the input can no longer support the output, the hub turns it off and waits for you to turn it back on.
+**Power Supply** drives the connector without CC or PD negotiation. Incorrect voltage can damage equipment, so the app asks before a port becomes a supply. Tell it not to ask again and the CLI stops asking too. The arrows adjust voltage by 0.1 V and current by 0.05 A. You can type voltages in 0.02 V increments. Choose **Apply** to change the output, including the setting a disabled port will use when you turn it on. Turning power off releases the reservation and keeps the setting. **Cycle Power** restarts the output at that setting. If the input can no longer support the output, the hub turns it off and waits for you to turn it back on.
 
-Restarting the hub, including a firmware update, returns all ports to **Automatic**.
+Restarting the hub, including a firmware update, returns all ports to **Automatic** or to the [boot preset](#presets).
 
 The light turns cyan while the supply runs. A connected USB device can still appear by name. Device commands are unavailable in this mode.
 
@@ -82,6 +82,12 @@ For outputs up to 9 V, use a 9, 12, 15 or 20 V PD IN profile. Higher outputs req
 If input power falls too far, the affected supply turns off and keeps its setting. Turn it back on when power returns. A sustained drop below 3.5 V after startup trips the port. Check the load before retrying.
 
 **Details** compares measured voltage with the setpoint. A low reading can indicate current limiting. Rev A doesn't measure current.
+
+### Presets
+
+**Presets** in the hub's [**Details**](#hub-details-and-port-labels) stores every port's policy on the hub under a name. A hub holds 4. Select a preset to see what it gives each port. **Add** stores the policies in effect under the name you type, replacing a preset of that name. **Apply** changes every port together, or none if the hub can't make room. A check marks the preset the ports match. Press Return or use the context menu to rename a preset. **Overwrite** in that menu stores the policies in effect in it.
+
+The hub starts with its **Boot Preset** whenever it has power, with or without a host. A supply in it starts once the input can power it. The app asks before you choose a boot preset that has a supply, separately from the question for **Power Supply**.
 
 ### Power Timeline
 
@@ -151,4 +157,4 @@ Select the hub's name to open **Details**. Set its name and LED brightness here.
 
 Choose **Update Available** beside the hub's name to open **Details**. Choose **Update IasisOS…** to review and confirm the update.
 
-An update cuts power and USB to every port, including downstream hubs. It turns off manual supplies and restarts all ports enabled on **Automatic**. Finish transfers and jobs first. Iasis refuses updates that would interrupt known device work on the hub or a connected Iasis below it.
+An update cuts power and USB to every port, including downstream hubs. It turns off manual supplies and restarts all ports enabled on **Automatic**, or on the boot preset. Finish transfers and jobs first. Iasis refuses updates that would interrupt known device work on the hub or a connected Iasis below it.

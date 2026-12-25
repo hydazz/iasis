@@ -1,7 +1,7 @@
 MEMORY
 {
-  /* Reserve the last 2 flash sectors (4 KiB each) for hub settings. */
-  FLASH : ORIGIN = 0x10000000, LENGTH = 2040K
+  /* Reserve the last 32 flash sectors (4 KiB each): 16 for presets, then 16 for hub settings. */
+  FLASH : ORIGIN = 0x10000000, LENGTH = 1920K
   RAM   : ORIGIN = 0x20000000, LENGTH = 512K
 }
 

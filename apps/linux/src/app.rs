@@ -9,7 +9,7 @@ use std::{
 
 use adw::prelude::*;
 use gtk::{gio, glib};
-use iasis_api::{Operation, Reply, Request, Selection, State};
+use iasis_api::{Hazard, Operation, Reply, Request, Selection, State};
 
 use crate::{
     activity::Activity,
@@ -276,6 +276,41 @@ impl App {
         });
     }
 
+    /// Asks before an action that can damage what's connected, unless the user chose not to be
+    /// asked. The CLI shares that choice.
+    pub async fn confirm(
+        &self,
+        parent: &adw::ApplicationWindow,
+        hazard: Hazard,
+        title: &str,
+        action: &str,
+    ) -> bool {
+        let Some(confirmation) = self
+            .state()
+            .as_ref()
+            .map(|state| state.confirmations.of(hazard).clone())
+        else {
+            return false;
+        };
+        if !confirmation.ask {
+            return true;
+        }
+        let dialog = adw::AlertDialog::new(Some(title), Some(&confirmation.message));
+        dialog.add_responses(&[("cancel", "_Cancel"), ("confirm", action)]);
+        dialog.set_response_appearance("confirm", adw::ResponseAppearance::Destructive);
+        let remember = gtk::CheckButton::with_mnemonic("_Remember this choice");
+        remember.set_halign(gtk::Align::Center);
+        dialog.set_extra_child(Some(&remember));
+        if choose(parent, dialog).await != "confirm" {
+            return false;
+        }
+        if remember.is_active() {
+            self.send_in(parent, Request::SetConfirmation { hazard, ask: false })
+                .await;
+        }
+        true
+    }
+
     pub fn edit_label(self: &Rc<Self>, parent: &adw::ApplicationWindow, device: &Device) {
         let dialog = adw::AlertDialog::new(
             Some(&format!("Label for Port {}", device.port.number.number())),
@@ -328,9 +363,7 @@ impl App {
         };
         let dialog = adw::AlertDialog::new(
             Some(&format!("Update{separator}{title}\nto IasisOS {version}?")),
-            Some(
-                "Updating this hub will disconnect all devices and reset each port's power settings.",
-            ),
+            Some("Updating this hub will disconnect all devices and restart the hub."),
         );
         dialog.add_responses(&[("cancel", "Cancel"), ("update", "Update")]);
         dialog.set_close_response("cancel");

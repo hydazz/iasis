@@ -141,7 +141,10 @@ async fn main(spawner: Spawner) {
     watchdog.start(Duration::from_secs(2));
     let mut settings =
         SettingsStore::open(Flash::new_blocking(p.FLASH)).expect("failed to read hub settings");
-    let _ = settings.reclaim();
+    // No port has power yet, so erase every sector the last run left.
+    while settings.reclaim().unwrap_or(false) {
+        watchdog.feed(Duration::from_secs(2));
+    }
     let settings = RefCell::new(settings);
     board::configure_failure_reset();
     Timer::after_micros(10).await;
@@ -212,7 +215,8 @@ async fn main(spawner: Spawner) {
     };
     run.log(true);
     let initial = Status {
-        settings: settings.borrow().settings,
+        settings: settings.borrow().settings(),
+        presets: settings.borrow().presets(),
         reset_reason: handoff.reset_reason,
         watchdog_reason: handoff.watchdog_reason,
         retained_update: handoff.retained,
@@ -225,8 +229,13 @@ async fn main(spawner: Spawner) {
     };
     let status = Cell::new(initial);
     let update = Cell::new(false);
+    let boot = settings.borrow().presets().at_boot();
+    if let Some(preset) = boot {
+        log!(Info, "starting with preset {}", preset.name.as_str());
+    }
     static PORTS: StaticCell<ports::Ports> = StaticCell::new();
-    let ports: &ports::Ports = PORTS.init_with(ports::Ports::new);
+    let ports: &ports::Ports = PORTS
+        .init_with(|| ports::Ports::new(boot.map(|preset| preset.policies).unwrap_or_default()));
     let wanted = Cell::new(None);
     let session = usb::Session::default();
     let mut management = usb::Management {
@@ -737,8 +746,8 @@ async fn main(spawner: Spawner) {
             for (port, feed) in next.ports.iter_mut().zip(board::target_feeds()) {
                 port.supply = feed;
             }
-            next.settings = settings.borrow().settings;
-            next.settings_full = settings.borrow().full();
+            next.settings = settings.borrow().settings();
+            next.presets = settings.borrow().presets();
             if next.state() != published.state() {
                 revision = revision.wrapping_add(1);
                 revised.signal(());

@@ -476,6 +476,14 @@ pub(crate) fn state() -> State {
         supply: Supply::External,
         ..hub("A0000000A5150012", "Bench", "Bench · 0012", d)
     };
+    let current: Vec<_> = bench_a.iter().map(|port| port.power_policy).collect();
+    let mut supplies = [PowerPolicy::Automatic; 5];
+    supplies[2] = PowerPolicy::Supply(Setpoint {
+        millivolts: 12_000,
+        milliamps: 2000,
+    });
+    supplies[3] = supplies[2];
+    supplies[4] = PowerPolicy::Limit(15);
     let mut state = State {
         version: "0.2.0".into(),
         hubs: vec![
@@ -515,6 +523,12 @@ pub(crate) fn state() -> State {
                 host: true,
                 restores: true,
                 brightness: 50,
+                presets: vec![
+                    Preset::new("Charging", &[PowerPolicy::Automatic; 5], false, &current),
+                    Preset::new("Restore", &current, true, &current),
+                    Preset::new("Meters", &supplies, false, &current),
+                ],
+                presets_full: false,
                 ports: bench_a,
                 notice: Some("The hub declined the restore request.".into()),
                 display: HubDisplay::default(),
@@ -598,6 +612,7 @@ pub(crate) fn state() -> State {
             advance_setup: true,
             setup: setup(),
         },
+        confirmations: Confirmations::new(|hazard| hazard == Hazard::BootPreset),
         supervision: Supervision {
             name: Some("Iasis on bench".into()),
             certificate: Some("MIIBszCCAVmgAwIBAgIIb3Vy".into()),
@@ -862,7 +877,36 @@ fn requests() -> Vec<Request> {
             hub: hub(),
             bytes: Some(518_144),
         },
+        Request::SavePreset {
+            hub: hub(),
+            name: "Meters".into(),
+        },
+        Request::RenamePreset {
+            hub: hub(),
+            name: "Meters".into(),
+            to: "Bench".into(),
+        },
+        Request::ApplyPreset {
+            hub: hub(),
+            name: "Meters".into(),
+        },
+        Request::RemovePreset {
+            hub: hub(),
+            name: "Meters".into(),
+        },
+        Request::SetBootPreset {
+            hub: hub(),
+            name: Some("Meters".into()),
+        },
+        Request::SetBootPreset {
+            hub: hub(),
+            name: None,
+        },
         Request::Sharing { enabled: true },
+        Request::SetConfirmation {
+            hazard: Hazard::PowerSupply,
+            ask: false,
+        },
         Request::RestoreSettings(RestoreOptions {
             advance_setup: Some(true),
             setup: SetupChoices {

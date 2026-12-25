@@ -5,7 +5,7 @@ use iasis::{
     agent::Client,
     text::{self, Section, words},
 };
-use iasis_api::{Port, PowerPolicy, Request, Setpoint, State};
+use iasis_api::{Hazard, Port, PowerPolicy, Request, Setpoint, State};
 
 use crate::{
     cli::{self, PortCommand},
@@ -50,6 +50,7 @@ pub fn run(client: &mut Client, command: PortCommand) -> Result<bool> {
             limit,
             priority,
             supply,
+            yes,
             act,
             ..
         } => {
@@ -64,6 +65,27 @@ pub fn run(client: &mut Client, command: PortCommand) -> Result<bool> {
             };
             let state = client.state()?;
             let hub = target::hub(&state, act.hub.hub.as_deref())?;
+            let supplying = |port: &Port| {
+                let port = hub.ports.get(port.index());
+                port.is_some_and(|port| port.power_policy.setpoint().is_some())
+            };
+            if policy.setpoint().is_some() && !act.ports.iter().all(supplying) {
+                let ports: Vec<_> = act
+                    .ports
+                    .iter()
+                    .map(|port| port.number().to_string())
+                    .collect();
+                let ports = match ports.as_slice() {
+                    [port] => format!("port {port}"),
+                    ports => format!("ports {}", ports.join(", ")),
+                };
+                let question = format!("Switch {ports} to {}?", words::policy(policy));
+                if !output::confirm_hazard(client, &state, Hazard::PowerSupply, &question, yes.yes)?
+                {
+                    eprintln!("Nothing changed.");
+                    return Ok(true);
+                }
+            }
             client.request(&Request::SetPowerPolicy {
                 hub: hub.serial.clone(),
                 ports: act.ports.clone(),

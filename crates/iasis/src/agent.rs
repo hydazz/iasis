@@ -22,8 +22,8 @@ use iasis_api::{
     RestoreOptions, Selection, SetupOptions, State, Submission, Target,
 };
 use iasis_protocol::{
-    ButtonEvent, CommandError, CommandResult, PORT_COUNT, PolicyChange, Port, PortAction,
-    RestoreSelection,
+    ButtonEvent, CommandError, CommandResult, PORT_COUNT, PolicyChange, Port, PortAction, Preset,
+    PresetChange, Presets, RestoreSelection, Status,
 };
 use nusb::DeviceInfo;
 use secrecy::SecretString;
@@ -183,6 +183,7 @@ pub struct Agent {
     _lock: fs::File,
     sharing: crate::sharing::Sharing,
     restore_settings: Arc<crate::restore_settings::Settings>,
+    confirmations: crate::confirmations::Store,
     supervision: Arc<crate::supervision::Supervision>,
     store: Result<Store, String>,
     models: Arc<Models>,
@@ -842,6 +843,19 @@ fn check_targets(
     Ok(())
 }
 
+fn preset_slot(presets: &Presets, name: &str) -> Result<usize> {
+    let slot = presets
+        .slot(name.trim())
+        .filter(|_| !name.trim().is_empty());
+    slot.with_context(|| format!("This hub has no preset named {name}"))
+}
+
+fn preset_name(name: &str) -> Result<iasis_protocol::Label> {
+    let label = iasis_protocol::Label::new(name.trim()).map_err(crate::Error::InvalidSetting)?;
+    ensure!(!label.as_str().is_empty(), "A preset needs a name");
+    Ok(label)
+}
+
 /// A refused supply request can ask for time to renegotiate peer contracts.
 /// Only repeat that explicit refusal. A transport error has an unknown outcome.
 fn request_power<T>(mut send: impl FnMut() -> Result<T>) -> Result<T> {
@@ -993,6 +1007,7 @@ impl Agent {
             restore_settings: Arc::new(crate::restore_settings::Settings::open(
                 home.state.join("restore-settings.json"),
             )),
+            confirmations: crate::confirmations::Store::open(home.state.join("confirmations.json")),
             inventory: Inventory::follow(changes.clone())?,
             changes,
             home,
@@ -1086,6 +1101,7 @@ impl Agent {
             images,
             sharing: self.sharing.state(),
             restore_settings,
+            confirmations: self.confirmations.get(),
             supervision: self.supervision.state(),
             missing: crate::native::mux::missing().into_iter().collect(),
             overall,
@@ -1140,27 +1156,69 @@ impl Agent {
     }
 
     fn set_power_policy(&self, serial: &str, ports: &[Port], policy: PowerPolicy) -> Result<()> {
-        let mask = ports.iter().fold(0, |mask, port| mask | 1 << port.index());
-        ensure!(mask != 0, "No ports selected");
+        ensure!(!ports.is_empty(), "No ports selected");
         ensure!(
             policy.valid(),
             "A limit or priority takes 5-80 W. A supply takes 4.2-20 V in 0.02 V steps and \
              0.05-4 A in 0.05 A steps"
         );
+        let mut change = PolicyChange::default();
+        for port in ports {
+            change.0[port.index()] = Some(policy);
+        }
+        self.change_policies(serial, change)
+    }
+
+    /// The hub applies every policy in the change or none.
+    fn change_policies(&self, serial: &str, change: PolicyChange) -> Result<()> {
         let (hub, link) = self.hub(serial)?;
         let mut commands = vec![];
-        if policy.setpoint().is_some() {
+        for port in Port::ALL {
             // Starting a supply cuts the port's power.
-            for &port in ports {
+            if change.0[port.index()].is_some_and(|policy| policy.setpoint().is_some()) {
                 commands.push(self.reserve(&hub, port, CommandKind::SetSupply)?);
             }
         }
-        request_power(|| Ok(link.set_power_policy(PolicyChange { mask, policy })?))?;
+        request_power(|| Ok(link.set_power_policy(change)?))?;
         link.wait_for_setting(|status| {
+            let ports = status.ports.iter().zip(change.0);
             ports
-                .iter()
-                .all(|port| status.ports[port.index()].power_policy == policy)
+                .into_iter()
+                .all(|(port, policy)| policy.is_none_or(|policy| port.power_policy == policy))
         })
+    }
+
+    /// Only the ports that differ change, so a supply already running isn't restarted.
+    fn apply_preset(&self, serial: &str, name: &str) -> Result<()> {
+        let (_, link) = self.hub(serial)?;
+        let status = link
+            .status()
+            .context("The hub hasn't reported its presets")?;
+        let preset = status.presets.slots[preset_slot(&status.presets, name)?].unwrap();
+        let mut change = PolicyChange::default();
+        for (index, policy) in preset.policies.into_iter().enumerate() {
+            change.0[index] = (status.ports[index].power_policy != policy).then_some(policy);
+        }
+        if change == PolicyChange::default() {
+            return Ok(());
+        }
+        self.change_policies(serial, change)
+    }
+
+    fn change_presets(
+        &self,
+        serial: &str,
+        change: impl FnOnce(&Status) -> Result<PresetChange>,
+    ) -> Result<()> {
+        let (_, link) = self.hub(serial)?;
+        let status = link
+            .status()
+            .context("The hub hasn't reported its presets")?;
+        let change = change(&status)?;
+        let expected = status.presets.changed(change);
+        let expected = expected.context("The hub can't store that preset")?;
+        link.hub().preset(change)?;
+        link.wait_for_setting(|status| status.presets == expected)
     }
 
     fn debug_usb(&self, serial: &str, port: Port, on: bool) -> Result<()> {
@@ -1972,6 +2030,48 @@ impl Agent {
                     status.settings.port_labels[port.index()].as_str() == label
                 })
             }),
+            Request::SavePreset { hub, name } => self.change_presets(&hub, |status| {
+                let name = preset_name(&name)?;
+                let presets = &status.presets;
+                let free = || presets.slots.iter().position(Option::is_none);
+                let slot = presets.slot(name.as_str()).or_else(free).with_context(|| {
+                    format!(
+                        "This hub holds {} presets. Remove one first.",
+                        presets.slots.len()
+                    )
+                })?;
+                let policies = status.ports.map(|port| port.power_policy);
+                Ok(PresetChange::Save(slot as u8, Preset { name, policies }))
+            }),
+            Request::RenamePreset { hub, name, to } => self.change_presets(&hub, |status| {
+                let slot = preset_slot(&status.presets, &name)?;
+                let to = preset_name(&to)?;
+                ensure!(
+                    status
+                        .presets
+                        .slot(to.as_str())
+                        .is_none_or(|other| other == slot),
+                    "This hub already has a preset named {}",
+                    to.as_str()
+                );
+                let policies = status.presets.slots[slot].map(|preset| preset.policies);
+                let policies = policies.context("The preset was removed")?;
+                Ok(PresetChange::Save(
+                    slot as u8,
+                    Preset { name: to, policies },
+                ))
+            }),
+            Request::ApplyPreset { hub, name } => self.apply_preset(&hub, &name),
+            Request::RemovePreset { hub, name } => self.change_presets(&hub, |status| {
+                Ok(PresetChange::Remove(
+                    preset_slot(&status.presets, &name)? as u8
+                ))
+            }),
+            Request::SetBootPreset { hub, name } => self.change_presets(&hub, |status| {
+                let presets = &status.presets;
+                let slot = name.map(|name| preset_slot(presets, &name)).transpose()?;
+                Ok(PresetChange::Boot(slot.map(|slot| slot as u8)))
+            }),
             Request::DebugUsb { hub, port, on } => self.debug_usb(&hub, port, on),
             Request::Brightness { hub, percent } => self.hub(&hub).and_then(|(_, link)| {
                 link.hub().brightness(percent)?;
@@ -2015,6 +2115,7 @@ impl Agent {
             Request::Remove { image } => self.store().and_then(|store| store.remove(&image)),
             Request::Sharing { enabled } => self.sharing.configure(enabled),
             Request::RestoreSettings(options) => self.restore_settings.change(&options),
+            Request::SetConfirmation { hazard, ask } => self.confirmations.set(hazard, ask),
             Request::CreateSupervision => self.supervision.create().inspect_err(|error| {
                 log::warn!("Supervision identity creation failed: {error:#}");
             }),

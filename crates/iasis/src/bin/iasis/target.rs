@@ -46,20 +46,16 @@ pub fn hub<'a>(state: &'a State, named: Option<&str>) -> Result<&'a HubView> {
     }
 }
 
-/// A hub in the boot ROM has no live session or name. The agent checks the chip ID and
-/// management port before writing, even when the hub isn't in the current list.
-pub fn update(state: &State, named: Option<&str>) -> Result<(String, Option<u32>)> {
+/// The hub to update, with its view while IasisOS runs on it. A hub in the boot ROM has no
+/// name and isn't listed. The agent checks the chip ID and management port before writing.
+pub fn update<'a>(state: &'a State, named: Option<&str>) -> Result<(String, Option<&'a HubView>)> {
     if let Some(serial) = named.and_then(|name| iasis::parse_serial(name).ok()) {
         let serial = format!("{serial:016X}");
-        let session = state
-            .hubs
-            .iter()
-            .find(|hub| hub.serial == serial)
-            .and_then(|hub| hub.session);
-        return Ok((serial, session));
+        let running = state.hubs.iter().find(|hub| hub.serial == serial);
+        return Ok((serial, running));
     }
     let hub = hub(state, named)?;
-    Ok((hub.serial.clone(), hub.session))
+    Ok((hub.serial.clone(), Some(hub)))
 }
 
 /// Hubs as `hub list` shows them, by title and then serial.
@@ -202,10 +198,11 @@ mod tests {
     fn only_updates_can_target_a_boot_rom_by_serial() {
         let serial = "A0000000A5150010";
         let empty = State::default();
-        assert_eq!(
-            update(&empty, Some("a0000000a5150010")).unwrap(),
-            (serial.into(), None)
-        );
+        let found = |state: &State, named| {
+            let (serial, running) = update(state, Some(named)).unwrap();
+            (serial, running.map(|hub| hub.session))
+        };
+        assert_eq!(found(&empty, "a0000000a5150010"), (serial.into(), None));
         assert!(hub(&empty, Some(serial)).is_err());
         assert!(update(&empty, None).is_err());
         assert!(update(&empty, Some("Bench")).is_err());
@@ -214,14 +211,11 @@ mod tests {
 
         let mut state = state();
         state.hubs[1].session = Some(42);
-        assert_eq!(
-            update(&state, Some(serial)).unwrap(),
-            (serial.into(), Some(42))
-        );
+        assert_eq!(found(&state, serial), (serial.into(), Some(Some(42))));
         assert!(update(&state, Some("Bench")).is_err());
         state.hubs.remove(1);
         state.hubs[0].name = serial.into();
-        assert_eq!(update(&state, Some(serial)).unwrap(), (serial.into(), None));
+        assert_eq!(found(&state, serial), (serial.into(), None));
         assert_eq!(
             update(&state, Some("cart")).unwrap().0,
             state.hubs[1].serial

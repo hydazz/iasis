@@ -35,6 +35,7 @@ impl Port<'_> {
     }
 
     fn supplying(&self, output: Setpoint) {
+        self.shared.awaiting_input.set(false);
         self.shared
             .expected
             .set((Supply::External, output.millivolts));
@@ -56,8 +57,14 @@ impl Port<'_> {
             }
             self.pins()?;
             let funded = self.funded_setpoint();
+            // A boot preset's supply waits for an input that covers it, as a sink would.
+            let waiting = funded.is_none() && self.shared.awaiting_input.get();
             self.update(|status| {
-                status.state = PortState::Starting;
+                status.state = if waiting {
+                    PortState::WaitingPower
+                } else {
+                    PortState::Starting
+                };
                 status.error = None;
                 status.fault_sample = None;
             });

@@ -27,6 +27,8 @@
         "host": true,
         "restores": true,
         "brightness": 50,
+        "presets": [],
+        "presets_full": false,
         "ports": [
           {
             "number": 1,
@@ -684,6 +686,13 @@
             "text": "70 / 70 W",
             "help": "69.7 W of 70.4 W reserved"
           },
+          "policies": [
+            "Automatic",
+            "Automatic",
+            "Automatic",
+            "Automatic",
+            "Automatic"
+          ],
           "power": [
             {
               "label": "Power Source",
@@ -879,6 +888,16 @@
         "language": "en-AU",
         "locale": "en_AU",
         "enroll": false
+      }
+    },
+    "confirmations": {
+      "power_supply": {
+        "ask": true,
+        "message": "Incorrect voltage can damage connected equipment."
+      },
+      "boot_preset": {
+        "ask": true,
+        "message": "These supplies start whenever the hub has power, even without a host. Incorrect voltage can damage connected equipment."
       }
     },
     "supervision": {

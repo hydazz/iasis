@@ -22,20 +22,22 @@ printf '{"op":"state"}\n' | nc -U /run/iasis/agent.sock
 
 Each reply occupies a single line and contains `"ok"`, `"firmware_current"`, an object with an `error` string, or a named result such as `{"state":{…}}`. A `watch` request streams the initial state and each change on the same connection. Open another connection to issue further commands.
 
-| Requests                                                                  | Use                                                                           |
-| ------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `state`, `watch`, `diagnostics`                                           | Read agent state or query one hub's live USB and firmware diagnostics         |
-| `timeline`                                                                | Stream [voltage and events](#timeline) for 1 port                             |
-| `report`                                                                  | Read recent events as a [report](../iasis/README.md#save-a-diagnostic-report) |
-| `plan`, `restore`, `revive`, `advance_setup`, `cancel_job`                | Identify devices, submit work or withdraw a job waiting for an image          |
-| `dfu`, `restart`, `power_cycle`, `power`, `set_power_policy`, `debug_usb` | Control a device or port                                                      |
-| `rename`, `brightness`, `update`                                          | Change hub settings or write firmware                                         |
-| `catalog`, `releases`, `download`, `import`, `remove`                     | Find, fetch, import or remove an IPSW                                         |
-| `cancel_download`, `retry_download`                                       | Cancel a transfer, dismiss its error or retry it                              |
-| `sharing`, `restore_settings`                                             | Turn USB internet sharing on or off, or change the restore settings           |
-| `create_supervision`                                                      | Generate a supervision identity when the agent has none                       |
-| `check_supervision_access`                                                | Check import or export access before asking for the archive password          |
-| `import_supervision`, `export_supervision`                                | Replace or export the supervision identity                                    |
+| Requests                                                                           | Use                                                                           |
+| ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `state`, `watch`, `diagnostics`                                                    | Read agent state or query one hub's live USB and firmware diagnostics         |
+| `timeline`                                                                         | Stream [voltage and events](#timeline) for 1 port                             |
+| `report`                                                                           | Read recent events as a [report](../iasis/README.md#save-a-diagnostic-report) |
+| `plan`, `restore`, `revive`, `advance_setup`, `cancel_job`                         | Identify devices, submit work or withdraw a job waiting for an image          |
+| `dfu`, `restart`, `power_cycle`, `power`, `set_power_policy`, `debug_usb`          | Control a device or port                                                      |
+| `rename`, `brightness`, `update`                                                   | Change hub settings or write firmware                                         |
+| `save_preset`, `rename_preset`, `apply_preset`, `remove_preset`, `set_boot_preset` | Store, apply or remove a hub's [presets](#presets)                            |
+| `set_confirmation`                                                                 | Stop or resume asking before a [hazard](#presets)                             |
+| `catalog`, `releases`, `download`, `import`, `remove`                              | Find, fetch, import or remove an IPSW                                         |
+| `cancel_download`, `retry_download`                                                | Cancel a transfer, dismiss its error or retry it                              |
+| `sharing`, `restore_settings`                                                      | Turn USB internet sharing on or off, or change the restore settings           |
+| `create_supervision`                                                               | Generate a supervision identity when the agent has none                       |
+| `check_supervision_access`                                                         | Check import or export access before asking for the archive password          |
+| `import_supervision`, `export_supervision`                                         | Replace or export the supervision identity                                    |
 
 Wait for `"ok"` from `check_supervision_access` before prompting. Linux may ask for administrator approval at this point. The agent checks access again on each import or export. Both operations require a nonempty backup password.
 
@@ -119,7 +121,7 @@ Each port and hub also carries a `display`: the words the Iasis apps show, in th
 
 A fact has a `label`, a `value`, optional `help` and an `alert` flag. While a fact with `live` set to `voltage` is on screen, show the [timeline](#timeline)'s `average_mv` in place of its value.
 
-A hub's `display` gives the header's `message`, `link` and `budget`, and its `power` and `about` facts. The budget counts measured use on a hub with power monitors and reservations on the others.
+A hub's `display` gives the header's `message`, `link` and `budget`, its `power` and `about` facts, and each port's policy in `policies`. The budget counts measured use on a hub with power monitors and reservations on the others.
 
 ## Port Power
 
@@ -143,6 +145,14 @@ The `supplying` status reports `voltage` as `at_setpoint`, `below`, `above` or `
 `pool.budget_mw` is the available external power budget. `pool.reserved_mw` sums the ports' `reserved_mw`, including outstanding offers and estimated losses. These figures do not measure consumption.
 
 On hubs with `has_power_monitors`, a port's `measured_ua` is the connector current in microamps, positive toward the device, and `measured_mw` is its product with the connector voltage. Either is absent without a reading. `measured_output_mw` sums the ports and `measured_input_mw` is the power at the external input. A `watch` stream carries new readings about once a second.
+
+### Presets
+
+A hub's `presets` each give a `name`, the 5 `policies` in port order and a `display` of each policy as the apps word it. `active` marks the preset the ports match. `boot` marks the one the hub starts with whenever it has power, before any host connects. Without one, every port starts on Automatic.
+
+`save_preset` stores the policies in effect under `name`, replacing a preset of that name. The hub's `display.policies` words them the same way. A hub holds 4, and `presets_full` marks one with no slot free. `rename_preset` gives the preset `name` the name `to`. `apply_preset` changes every port together and fails without changing any if the hub can't make room. `set_boot_preset` takes a `name`, or null for none.
+
+`state.confirmations` gives a `message` and an `ask` flag for `power_supply` and `boot_preset`. While `ask` is set, show the message and wait for agreement before making a port a supply or applying a preset that has one. Do the same with the `boot_preset` message before choosing a boot preset that has a supply, or saving policies that include one over the boot preset. The agent carries out what it's sent without checking. When the user chooses not to be asked again, send `set_confirmation` with the `hazard` and `"ask": false`. The CLI and the apps share the answer.
 
 ### Timeline
 

@@ -18,6 +18,7 @@ public sealed class AgentState
     /// Absent where the host can't share its internet connection over USB, as on Windows.
     public Sharing? Sharing { get; set; }
     public RestoreSettings RestoreSettings { get; set; } = new();
+    public Confirmations Confirmations { get; set; } = new();
     public Supervision Supervision { get; set; } = new();
     public List<Prerequisite> Missing { get; set; } = [];
     public Overall Overall { get; set; }
@@ -76,6 +77,9 @@ public sealed class Hub
     public bool Host { get; set; }
     public bool Restores { get; set; }
     public int Brightness { get; set; }
+    public List<Preset> Presets { get; set; } = [];
+    /// No slot is free for another preset.
+    public bool PresetsFull { get; set; }
     public List<Port> Ports { get; set; } = [];
     public string? Notice { get; set; }
     public HubDisplay Display { get; set; } = new();
@@ -91,6 +95,49 @@ public enum PolicyMode { Automatic, Limit, Priority, Supply }
 public sealed record PowerPolicy(PolicyMode Mode, int? Watts = null, int? Millivolts = null, int? Milliamps = null);
 
 public sealed record SupplyProfile(int Millivolts, int Milliamps);
+
+/// Every port's power policy under a name.
+public sealed class Preset
+{
+    public string Name { get; set; } = "";
+    /// In port order.
+    public List<PowerPolicy> Policies { get; set; } = [];
+    /// The hub starts with these policies, before any host connects.
+    public bool Boot { get; set; }
+    /// The ports have these policies now.
+    public bool Active { get; set; }
+    /// Each port's policy as the apps show it, in port order.
+    public List<string> Display { get; set; } = [];
+
+    /// Applying it, or starting the hub with it, drives a port at a set voltage.
+    public bool Supplies() => Policies.Any(policy => policy.Mode == PolicyMode.Supply);
+}
+
+/// An action that can damage what's connected.
+[JsonConverter(typeof(SnakeCaseEnum<Hazard>))]
+public enum Hazard
+{
+    /// Setting a supply voltage, or applying a preset that has one.
+    PowerSupply,
+    /// Starting the hub with a preset that has a supply.
+    BootPreset,
+}
+
+/// What the CLI and apps say before each hazard, and whether they still ask. The agent never
+/// asks. It carries out what it's sent.
+public sealed class Confirmations
+{
+    public Confirmation PowerSupply { get; set; } = new();
+    public Confirmation BootPreset { get; set; } = new();
+
+    public Confirmation Of(Hazard hazard) => hazard == Hazard.PowerSupply ? PowerSupply : BootPreset;
+}
+
+public sealed class Confirmation
+{
+    public bool Ask { get; set; }
+    public string Message { get; set; } = "";
+}
 
 public sealed record Pool(uint BudgetMw, uint ReservedMw);
 
@@ -228,6 +275,8 @@ public sealed class HubDisplay
     /// The link to the host.
     public Indicator<UsbLink>? Link { get; set; }
     public Budget? Budget { get; set; }
+    /// Each port's policy now in port order, as a new preset would store it.
+    public List<string> Policies { get; set; } = [];
     public List<Fact> Power { get; set; } = [];
     public List<Fact> About { get; set; } = [];
 }
@@ -636,7 +685,13 @@ public sealed class UtcTimestamp : JsonConverter<DateTimeOffset>
 [JsonDerivedType(typeof(RenameRequest), "rename")]
 [JsonDerivedType(typeof(BrightnessRequest), "brightness")]
 [JsonDerivedType(typeof(UpdateRequest), "update")]
+[JsonDerivedType(typeof(SavePresetRequest), "save_preset")]
+[JsonDerivedType(typeof(RenamePresetRequest), "rename_preset")]
+[JsonDerivedType(typeof(ApplyPresetRequest), "apply_preset")]
+[JsonDerivedType(typeof(RemovePresetRequest), "remove_preset")]
+[JsonDerivedType(typeof(SetBootPresetRequest), "set_boot_preset")]
 [JsonDerivedType(typeof(SharingRequest), "sharing")]
+[JsonDerivedType(typeof(SetConfirmationRequest), "set_confirmation")]
 [JsonDerivedType(typeof(RestoreSettingsRequest), "restore_settings")]
 [JsonDerivedType(typeof(CreateSupervisionRequest), "create_supervision")]
 [JsonDerivedType(typeof(CheckSupervisionAccessRequest), "check_supervision_access")]
@@ -696,8 +751,27 @@ public sealed record BrightnessRequest(string Hub, int Percent) : Request;
 /// A null byte count selects the bundled firmware. Otherwise the UF2 follows the request.
 public sealed record UpdateRequest(string Hub, long? Bytes) : Request;
 
+/// Stores the ports' power policies under a name, replacing a preset of that name.
+public sealed record SavePresetRequest(string Hub, string Name) : Request;
+
+/// Keeps the preset's policies and its place as the boot preset.
+public sealed record RenamePresetRequest(string Hub, string Name, string To) : Request;
+
+/// Gives every port its policy from a preset.
+public sealed record ApplyPresetRequest(string Hub, string Name) : Request;
+
+public sealed record RemovePresetRequest(string Hub, string Name) : Request;
+
+/// The preset whose policies the hub starts with, before any host connects. Without one every
+/// port starts on Automatic.
+public sealed record SetBootPresetRequest(
+    string Hub, [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? Name) : Request;
+
 /// The agent refuses sharing on Windows.
 public sealed record SharingRequest(bool Enabled) : Request;
+
+/// Whether the CLI and apps ask before an action that can damage equipment.
+public sealed record SetConfirmationRequest(Hazard Hazard, bool Ask) : Request;
 
 /// Changes the restore settings it names and keeps the rest.
 public sealed record RestoreSettingsRequest(bool? ShutdownMacs = null, bool? AdvanceSetup = null, SetupChange? Setup = null) : Request;

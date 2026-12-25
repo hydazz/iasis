@@ -305,7 +305,7 @@ internal sealed class DownloadControl
     private readonly MarkView progress = new();
     private readonly FontIcon cancel = Make.Icon(Glyphs.Cancel);
     private readonly FontIcon symbol = Make.Icon(Glyphs.Download);
-    private readonly FontIcon check = Make.Icon("\uE73E");
+    private readonly FontIcon check = Make.Icon(Glyphs.Check);
     private Request? action;
     private bool transferring;
 

@@ -28,6 +28,25 @@ enum Policy {
     Supply(Setpoint),
 }
 
+/// A preset's policies in port order, each with its discriminator.
+mod policies {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use super::{Policy, PowerPolicy};
+
+    #[derive(Serialize, Deserialize)]
+    struct Tagged(#[serde(with = "Policy")] PowerPolicy);
+
+    pub fn serialize<S: Serializer>(policies: &[PowerPolicy], s: S) -> Result<S::Ok, S::Error> {
+        s.collect_seq(policies.iter().copied().map(Tagged))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<PowerPolicy>, D::Error> {
+        let tagged = Vec::<Tagged>::deserialize(d)?;
+        Ok(tagged.into_iter().map(|Tagged(policy)| policy).collect())
+    }
+}
+
 /// Name the wattage beside the mode.
 mod watts {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -116,6 +135,32 @@ pub enum Request {
         port: Port,
         label: String,
     },
+    /// Store the ports' power policies under a name, replacing a preset of that name.
+    SavePreset {
+        hub: String,
+        name: String,
+    },
+    /// Keeps the preset's policies and its place as the boot preset.
+    RenamePreset {
+        hub: String,
+        name: String,
+        to: String,
+    },
+    /// Give every port its policy from a preset.
+    ApplyPreset {
+        hub: String,
+        name: String,
+    },
+    RemovePreset {
+        hub: String,
+        name: String,
+    },
+    /// The preset whose policies the hub starts with, before any host connects. Without one
+    /// every port starts on Automatic.
+    SetBootPreset {
+        hub: String,
+        name: Option<String>,
+    },
     /// Map Apple Debug USB to the primary USB 2 pair when enabled.
     DebugUsb {
         hub: String,
@@ -140,6 +185,11 @@ pub enum Request {
     },
     /// Change the restore settings `options` names and keep the rest.
     RestoreSettings(RestoreOptions),
+    /// Whether the CLI and apps ask before an action that can damage equipment.
+    SetConfirmation {
+        hazard: Hazard,
+        ask: bool,
+    },
     /// Generate an identity when the agent has none.
     CreateSupervision,
     /// Check permission to import or export before asking for the archive password.
@@ -495,9 +545,66 @@ pub struct State {
     /// Absent where the host can't share its internet connection over USB.
     pub sharing: Option<Sharing>,
     pub restore_settings: RestoreSettings,
+    pub confirmations: Confirmations,
     pub supervision: Supervision,
     pub missing: Vec<Prerequisite>,
     pub overall: Overall,
+}
+
+/// An action that can damage what's connected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Hazard {
+    /// Setting a supply voltage, or applying a preset that has one.
+    PowerSupply,
+    /// Starting the hub with a preset that has a supply.
+    BootPreset,
+}
+
+impl Hazard {
+    fn message(self) -> &'static str {
+        match self {
+            Self::PowerSupply => "Incorrect voltage can damage connected equipment.",
+            Self::BootPreset => {
+                "These supplies start whenever the hub has power, even without a host. \
+                 Incorrect voltage can damage connected equipment."
+            }
+        }
+    }
+}
+
+/// What the CLI and apps say before each hazard, and whether they still ask. The agent
+/// never asks. It carries out what it's sent.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Confirmations {
+    pub power_supply: Confirmation,
+    pub boot_preset: Confirmation,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Confirmation {
+    pub ask: bool,
+    pub message: String,
+}
+
+impl Confirmations {
+    pub fn new(asks: impl Fn(Hazard) -> bool) -> Self {
+        let of = |hazard: Hazard| Confirmation {
+            ask: asks(hazard),
+            message: hazard.message().into(),
+        };
+        Self {
+            power_supply: of(Hazard::PowerSupply),
+            boot_preset: of(Hazard::BootPreset),
+        }
+    }
+
+    pub fn of(&self, hazard: Hazard) -> &Confirmation {
+        match hazard {
+            Hazard::PowerSupply => &self.power_supply,
+            Hazard::BootPreset => &self.boot_preset,
+        }
+    }
 }
 
 /// The host's state at a glance, as a menu bar or tray icon shows it.
@@ -627,6 +734,40 @@ pub struct Prerequisite {
     pub reason: String,
 }
 
+/// Every port's power policy under a name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Preset {
+    pub name: String,
+    /// In port order.
+    #[serde(with = "policies")]
+    pub policies: Vec<PowerPolicy>,
+    /// The hub starts with these policies, before any host connects.
+    pub boot: bool,
+    /// The ports have these policies now.
+    pub active: bool,
+    /// Each port's policy as the apps show it, in port order.
+    pub display: Vec<String>,
+}
+
+impl Preset {
+    pub fn new(name: &str, policies: &[PowerPolicy], boot: bool, current: &[PowerPolicy]) -> Self {
+        Self {
+            name: name.into(),
+            policies: policies.to_vec(),
+            boot,
+            active: policies == current,
+            display: display::policies(policies),
+        }
+    }
+
+    /// Applying it, or starting the hub with it, drives a port at a set voltage.
+    pub fn supplies(&self) -> bool {
+        self.policies
+            .iter()
+            .any(|policy| policy.setpoint().is_some())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HubView {
     pub serial: String,
@@ -667,6 +808,10 @@ pub struct HubView {
     /// Whether the host accepts restore requests from the hub button.
     pub restores: bool,
     pub brightness: u8,
+    /// Saved presets, up to 4.
+    pub presets: Vec<Preset>,
+    /// No slot is free for another preset.
+    pub presets_full: bool,
     pub ports: Vec<PortView>,
     /// Hub access error or the last button restore error.
     pub notice: Option<String>,
@@ -698,6 +843,8 @@ impl HubView {
             host: false,
             restores: false,
             brightness: 0,
+            presets: Vec::new(),
+            presets_full: false,
             ports: Vec::new(),
             notice: Some(notice),
             display: HubDisplay::default(),

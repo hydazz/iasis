@@ -9,7 +9,9 @@ use std::{
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
-use iasis_api::{HubView, Operation, Port, PowerPolicy, Request, SetupChoices, Sharing, State};
+use iasis_api::{
+    Hazard, HubView, Operation, Port, PowerPolicy, Request, SetupChoices, Sharing, State,
+};
 
 use crate::{
     app::App,
@@ -550,16 +552,17 @@ impl Window {
         let editor = Rc::downgrade(&self.inspector.policy);
         let ids = ids.to_vec();
         glib::spawn_future_local(async move {
-            if confirm {
-                let dialog = adw::AlertDialog::new(
-                    Some("Switch to Power Supply?"),
-                    Some("The wrong voltage can damage connected equipment."),
-                );
-                dialog.add_responses(&[("cancel", "_Cancel"), ("apply", "_Apply")]);
-                dialog.set_response_appearance("apply", adw::ResponseAppearance::Suggested);
-                if crate::app::choose(&parent, dialog).await != "apply" {
-                    return;
-                }
+            if confirm
+                && !app
+                    .confirm(
+                        &parent,
+                        Hazard::PowerSupply,
+                        "Switch to Power Supply?",
+                        "_Apply",
+                    )
+                    .await
+            {
+                return;
             }
             for (hub, ports) in hubs {
                 if !app

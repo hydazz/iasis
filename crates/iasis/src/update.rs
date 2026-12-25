@@ -16,8 +16,8 @@ use picoboot_nusb::UsbDevice;
 
 use crate::{hubs, inventory::Inventory};
 
-/// The final 2 sectors are reserved for settings in the firmware linker script.
-const FLASH: std::ops::Range<u32> = 0x1000_0000..0x1000_0000 + 2040 * 1024;
+/// The final 32 sectors are reserved for presets and settings in the firmware linker script.
+const FLASH: std::ops::Range<u32> = 0x1000_0000..0x1000_0000 + 1920 * 1024;
 const PAGE: usize = 256;
 const SECTOR: u32 = 4096;
 const ENUMERATION: Duration = Duration::from_secs(15);

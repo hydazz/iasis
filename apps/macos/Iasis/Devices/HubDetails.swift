@@ -31,9 +31,10 @@ struct HubDetails: View {
                         }
                         Button("Cancel", role: .cancel) {}
                     } message: { _ in
-                        Text("Updating this hub will disconnect all devices and reset each port's power settings.")
+                        Text("Updating this hub will disconnect all devices and restart the hub.")
                     }
             }
+            if !hub.ports.isEmpty { HubPresets(hub: hub, model: model) }
             if !hub.display.power.isEmpty {
                 Section("Power") { Facts(facts: hub.display.power) }
             }

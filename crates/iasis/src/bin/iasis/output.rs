@@ -8,12 +8,12 @@ use std::{
     time::Duration,
 };
 
-use anyhow::{Result, bail};
+use anyhow::{Result, bail, ensure};
 use chrono::{DateTime, Local, NaiveDateTime, Utc};
 use comfy_table::{ColumnConstraint, ContentArrangement, Row, Table, Width, presets::NOTHING};
 use console::{Term, style};
 use iasis::{agent::Client, text::Context};
-use iasis_api::{Reply, Request, State};
+use iasis_api::{Hazard, Reply, Request, State};
 use serde::Serialize;
 
 /// What a view needs from the world, so tests can fix it.
@@ -224,6 +224,37 @@ pub fn confirm(question: &str) -> Result<bool> {
         answer.trim().to_ascii_lowercase().as_str(),
         "y" | "yes"
     ))
+}
+
+/// Ask before a hazard unless `yes` or an earlier `always` answers it. `always` stops the CLI
+/// and the apps asking again.
+pub fn confirm_hazard(
+    client: &mut Client,
+    state: &State,
+    hazard: Hazard,
+    question: &str,
+    yes: bool,
+) -> Result<bool> {
+    let confirmation = state.confirmations.of(hazard);
+    if yes || !confirmation.ask {
+        return Ok(true);
+    }
+    let message = &confirmation.message;
+    ensure!(
+        io::stdin().is_terminal() && io::stderr().is_terminal(),
+        "{message} Confirm at a terminal, or use --yes."
+    );
+    let term = Term::stderr();
+    term.write_line(message)?;
+    term.write_str(&format!("{question} [y/N/always] "))?;
+    match term.read_line()?.trim().to_ascii_lowercase().as_str() {
+        "y" | "yes" => Ok(true),
+        "a" | "always" => {
+            client.request(&Request::SetConfirmation { hazard, ask: false })?;
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
 }
 
 /// Show a view that keeps changing. A terminal redraws it in place. A pipe gets a timestamped

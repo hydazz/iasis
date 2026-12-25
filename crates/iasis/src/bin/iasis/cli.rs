@@ -56,6 +56,16 @@ pub enum Command {
         #[command(flatten)]
         list: Json,
     },
+    /// Save, apply and remove presets: every port's power policy under a name
+    #[command(args_conflicts_with_subcommands = true)]
+    Presets {
+        #[command(subcommand)]
+        command: Option<PresetsCommand>,
+        #[command(flatten)]
+        hub: HubArg,
+        #[command(flatten)]
+        json: Json,
+    },
     /// List, download and manage restore images
     #[command(args_conflicts_with_subcommands = true)]
     Images {
@@ -103,6 +113,13 @@ pub struct View {
     pub watch: bool,
     #[command(flatten)]
     pub json: Json,
+}
+
+#[derive(Args, Clone, Copy, Default)]
+pub struct Yes {
+    /// Don't ask before driving ports at a set voltage
+    #[arg(long, short)]
+    pub yes: bool,
 }
 
 #[derive(Args, Clone, Copy, Default)]
@@ -301,6 +318,8 @@ pub enum PortCommand {
         #[arg(long, num_args = 2, value_names = ["VOLTS", "AMPS"], value_parser = parse_thousandths)]
         supply: Option<Vec<u16>>,
         #[command(flatten)]
+        yes: Yes,
+        #[command(flatten)]
         act: Act,
     },
     /// Map Debug USB to the port's USB 2 pair, or unmap it
@@ -344,7 +363,7 @@ pub enum HubCommand {
         ))]
         percent: u8,
     },
-    /// Install IasisOS. Restarts all ports and resets power policies
+    /// Install IasisOS. Disconnects all devices and restarts the hub
     ///
     /// Finish work on downstream hubs before updating. Specify a UF2 file to
     /// use it in place of the bundled image.
@@ -354,6 +373,66 @@ pub enum HubCommand {
         /// A UF2 file (default: the IasisOS bundled with this version)
         #[arg(long, value_name = "PATH")]
         file: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum PresetsCommand {
+    /// List each hub's presets (the default)
+    List {
+        #[command(flatten)]
+        hub: HubArg,
+        #[command(flatten)]
+        json: Json,
+    },
+    /// Store the ports' power policies under a name, replacing a preset of that name
+    Save {
+        /// Up to 16 characters, such as "Meters"
+        #[arg(value_parser = parse_preset)]
+        name: String,
+        #[command(flatten)]
+        hub: HubArg,
+        #[command(flatten)]
+        yes: Yes,
+    },
+    /// Rename a preset. It keeps its policies
+    Rename {
+        #[arg(value_parser = parse_preset)]
+        name: String,
+        /// Up to 16 characters
+        #[arg(value_parser = parse_preset)]
+        to: String,
+        #[command(flatten)]
+        hub: HubArg,
+    },
+    /// Give every port its policy from a preset
+    Apply {
+        #[arg(value_parser = parse_preset)]
+        name: String,
+        #[command(flatten)]
+        hub: HubArg,
+        #[command(flatten)]
+        yes: Yes,
+    },
+    /// Choose the preset the hub starts with, before any host connects
+    #[command(group(clap::ArgGroup::new("choice").required(true).args(["name", "none"])))]
+    Boot {
+        #[arg(value_parser = parse_preset)]
+        name: Option<String>,
+        /// Start with every port on Automatic
+        #[arg(long)]
+        none: bool,
+        #[command(flatten)]
+        hub: HubArg,
+        #[command(flatten)]
+        yes: Yes,
+    },
+    /// Delete a preset
+    Remove {
+        #[arg(value_parser = parse_preset)]
+        name: String,
+        #[command(flatten)]
+        hub: HubArg,
     },
 }
 
@@ -410,6 +489,12 @@ pub struct Settings {
     /// Share the host's internet connection with devices on the hubs
     #[arg(long, value_enum, value_name = "ON|OFF")]
     pub sharing: Option<Switch>,
+    /// Ask before setting a supply voltage or applying a preset that has one
+    #[arg(long, value_enum, value_name = "ON|OFF")]
+    pub confirm_supply: Option<Switch>,
+    /// Ask before booting a hub with a preset that has a supply
+    #[arg(long, value_enum, value_name = "ON|OFF")]
+    pub confirm_boot_preset: Option<Switch>,
     #[command(flatten)]
     pub restore: RestoreFlags,
     #[command(flatten)]
@@ -438,6 +523,11 @@ impl Switch {
     pub fn on(self) -> bool {
         matches!(self, Self::On)
     }
+}
+
+/// The agent ignores space around a preset's name. Checks made here have to see the same name.
+fn parse_preset(name: &str) -> Result<String, std::convert::Infallible> {
+    Ok(name.trim().to_owned())
 }
 
 pub fn parse_port(value: &str) -> Result<Port, String> {
@@ -494,6 +584,19 @@ mod tests {
         };
         assert_eq!(ports(&act), [2, 4]);
         assert_eq!(act.hub.hub.as_deref(), Some("80000000A515000F"));
+    }
+
+    #[test]
+    fn a_preset_is_named_as_the_agent_stores_it() {
+        let line = ["iasis", "presets", "save", " Meters "];
+        let Some(Command::Presets {
+            command: Some(PresetsCommand::Save { name, .. }),
+            ..
+        }) = Cli::try_parse_from(line).unwrap().command
+        else {
+            panic!("presets save");
+        };
+        assert_eq!(name, "Meters");
     }
 
     #[test]

@@ -2,6 +2,7 @@
 
 pub mod agent;
 pub mod awake;
+mod confirmations;
 pub mod dfu;
 mod history;
 pub mod home;
@@ -72,8 +73,8 @@ pub enum Error {
     CommandTimeout,
     #[error("{0}")]
     InvalidSetting(&'static str),
-    #[error("The hub's settings storage is full. Unplug the devices briefly, then try again.")]
-    SettingsFull,
+    #[error("The hub couldn't save the change.")]
+    NotSaved,
     /// Firmware version mismatch. Identification and bootloader entry remain available.
     #[error("This hub's IasisOS doesn't work with this version of Iasis.")]
     Firmware(Info),
@@ -251,7 +252,7 @@ impl Hub {
     }
 
     pub fn set_power_policy(&self, change: protocol::PolicyChange) -> Result<(), Error> {
-        if !change.policy.valid() {
+        if !change.0.iter().flatten().all(|policy| policy.valid()) {
             return Err(Error::InvalidSetting("Invalid port power policy"));
         }
         let _turn = self.policy.lock().unwrap();
@@ -278,16 +279,20 @@ impl Hub {
         self.setting(protocol::Setting::Brightness(percent))
     }
 
+    pub fn preset(&self, change: protocol::PresetChange) -> Result<(), Error> {
+        self.store(protocol::PRESETS, &change)
+    }
+
     fn setting(&self, change: protocol::Setting) -> Result<(), Error> {
-        let result = self.write(protocol::SETTINGS, &change);
-        if matches!(
-            result,
-            Err(Error::Transfer(nusb::transfer::TransferError::Stall))
-        ) && self.status().is_ok_and(|status| status.settings_full)
-        {
-            return Err(Error::SettingsFull);
-        }
-        result
+        self.store(protocol::SETTINGS, &change)
+    }
+
+    /// Write a change the hub keeps in flash. The hub refuses one it can't save.
+    fn store<T: serde::Serialize>(&self, request: u8, change: &T) -> Result<(), Error> {
+        self.write(request, change).map_err(|error| match error {
+            Error::Transfer(nusb::transfer::TransferError::Stall) => Error::NotSaved,
+            error => error,
+        })
     }
 
     /// Renew the lease and replace this session's per-port reports.

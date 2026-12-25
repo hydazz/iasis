@@ -58,13 +58,8 @@ pub fn run(client: &mut Client, command: Option<HubCommand>, list: cli::Json) ->
         }
         HubCommand::Update { file, hub } => {
             let state = client.state()?;
-            let (serial, session) = target::update(&state, hub.as_deref())?;
-            let title = state
-                .hubs
-                .iter()
-                .find(|view| view.serial == serial)
-                .map_or_else(|| serial.clone(), |view| view.title.clone());
-            install(client, serial, title, session, file.as_deref())?;
+            let (serial, running) = target::update(&state, hub.as_deref())?;
+            install(client, serial, running, file.as_deref())?;
         }
     }
     Ok(())
@@ -194,17 +189,19 @@ pub fn events(sections: &[Section]) -> Vec<(String, String)> {
 fn install(
     client: &mut Client,
     serial: String,
-    title: String,
-    session: Option<u32>,
+    running: Option<&HubView>,
     file: Option<&Path>,
 ) -> Result<()> {
     let request = |bytes| Request::Update {
         hub: serial.clone(),
         bytes,
     };
-    if session.is_some() {
+    let title = running.map_or(serial.as_str(), |hub| &hub.title);
+    let session = running.and_then(|hub| hub.session);
+    // A hub the agent can't manage until it's updated still powers its ports.
+    if running.is_some() {
         output::warning(&format!(
-            "Updating {title} will disconnect all devices and reset each port's power settings."
+            "Updating {title} will disconnect all devices and restart it."
         ));
     }
     let writing = progress::waiting("Updating IasisOS");

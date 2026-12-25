@@ -9,9 +9,49 @@ nonisolated struct AgentState: Codable, Equatable {
     /// The macOS agent always reports sharing.
     var sharing: Sharing
     var restoreSettings: RestoreSettings
+    var confirmations: Confirmations
     var supervision: Supervision
     var missing: [Prerequisite]
     var overall: Overall
+
+    /// What to say before each hazard, and whether to still ask.
+    struct Confirmations: Codable, Equatable {
+        var powerSupply: Confirmation
+        var bootPreset: Confirmation
+
+        struct Confirmation: Codable, Equatable {
+            var ask: Bool
+            var message: String
+        }
+
+        subscript(hazard: AgentRequest.Hazard) -> Confirmation {
+            switch hazard {
+            case .powerSupply: powerSupply
+            case .bootPreset: bootPreset
+            }
+        }
+    }
+
+    /// Every port's power policy under a name.
+    struct Preset: Codable, Equatable, Identifiable {
+        var name: String
+        /// In port order.
+        var policies: [PowerPolicy]
+        /// The hub starts with these policies, before any host connects.
+        var boot: Bool
+        /// The ports have these policies now.
+        var active: Bool
+        /// Each port's policy as the agent words it.
+        var display: [String]
+
+        var id: String {
+            name
+        }
+
+        var supplies: Bool {
+            policies.contains { $0.mode == .supply }
+        }
+    }
 
     /// The host at a glance, as the menu bar icon shows it.
     enum Overall: String, Codable, CaseIterable {
@@ -61,6 +101,9 @@ nonisolated struct AgentState: Codable, Equatable {
         /// The host accepts restore requests from the hub button.
         var restores: Bool
         var brightness: Int
+        var presets: [Preset]
+        /// No slot is free for another preset.
+        var presetsFull: Bool
         var ports: [Port]
         var notice: String?
         var display: HubDisplay
@@ -76,6 +119,8 @@ nonisolated struct AgentState: Codable, Equatable {
         var message: String?
         var link: Mark<USBLink>?
         var budget: Budget?
+        /// Each port's policy now, as a new preset would store it.
+        var policies: [String]
         var power: [Fact]
         var about: [Fact]
 

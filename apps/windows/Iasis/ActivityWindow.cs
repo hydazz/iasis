@@ -217,7 +217,7 @@ public sealed partial class ActivityWindow : Window
         }
     }
 
-    private static Style ItemStyle()
+    internal static Style ItemStyle()
     {
         var style = new Style(typeof(ListViewItem)) { BasedOn = (Style)Application.Current.Resources["DefaultListViewItemStyle"] };
         style.Setters.Add(new Setter(Control.HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch));

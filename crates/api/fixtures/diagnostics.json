@@ -379,7 +379,15 @@
         ],
         "brightness": 50
       },
-      "settings_full": false
+      "presets": {
+        "slots": [
+          null,
+          null,
+          null,
+          null
+        ],
+        "boot": null
+      }
     },
     "hub": {
       "bus": "1",

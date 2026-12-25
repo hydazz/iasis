@@ -90,6 +90,24 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
         host: status.host.is_some(),
         restores: status.restore_session().is_some(),
         brightness: status.settings.brightness,
+        presets: {
+            let current = status.ports.map(|port| port.power_policy);
+            let boot = status.presets.boot.map(usize::from);
+            let saved = status.presets.slots.iter().enumerate();
+            saved
+                .filter_map(|(slot, preset)| {
+                    let preset = preset.as_ref()?;
+                    let name = preset.name.as_str();
+                    Some(api::Preset::new(
+                        name,
+                        &preset.policies,
+                        boot == Some(slot),
+                        &current,
+                    ))
+                })
+                .collect()
+        },
+        presets_full: status.presets.slots.iter().all(Option::is_some),
         ports: Port::ALL
             .map(|port| {
                 let state = &status.ports[port.index()];

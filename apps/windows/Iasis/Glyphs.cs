@@ -18,6 +18,8 @@ internal static class Glyphs
     public const string More = "\uE712";
     public const string Activity = "\uE81C";
     public const string Add = "\uE710";
+    public const string Remove = "\uE738";
+    public const string Check = "\uE73E";
     public const string Settings = "\uE713";
     public const string Lights = "\uEA80";
     public const string Report = "\uE9F9";

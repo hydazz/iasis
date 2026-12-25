@@ -4,7 +4,7 @@
 use chrono::DateTime;
 use iasis_api::{Reply, State};
 
-use crate::{actions, jobs, output::Screen, status};
+use crate::{actions, jobs, output::Screen, presets, status};
 
 fn fixture<T: serde::de::DeserializeOwned>(name: &str) -> T {
     let path = format!("{}/../api/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
@@ -97,4 +97,21 @@ fn a_narrow_terminal_keeps_the_status_of_a_labelled_port() {
     // Measured power gives way first. The hub's total stays in its header.
     assert!(!view.contains("USED") && view.contains("Used"), "{view}");
     assert!(status::view(&state, &screen(120)).contains("USED"));
+}
+
+#[test]
+fn presets_list_what_each_sets_and_which_is_active_or_boots() {
+    let state = two_hubs();
+    let hubs: Vec<_> = state.hubs.iter().collect();
+    assert_eq!(
+        presets::list(&hubs, &screen(100)),
+        "Bench A\n  \
+           PRESET    PORT 1     PORT 2     PORT 3         PORT 4         PORT 5\n  \
+           Charging  Automatic  Automatic  Automatic      Automatic      Automatic\n  \
+           Restore   Automatic  Limit 10W  Automatic      Priority 30W   Automatic  active, boot\n  \
+           Meters    Automatic  Automatic  Supply 12V 2A  Supply 12V 2A  Limit 15W\n\
+         \n\
+         Bench B\n  \
+           No presets\n"
+    );
 }

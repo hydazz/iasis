@@ -1,4 +1,4 @@
-//! Hub Details: a hub's name, lights, power input and identity.
+//! Hub Details: a hub's name, lights, presets, power input and identity.
 
 use std::{
     cell::{Cell, RefCell},
@@ -10,7 +10,7 @@ use adw::prelude::*;
 use gtk::glib;
 use iasis_api::{HubView, Request};
 
-use crate::{app::App, inspector::Facts, row::limit_to_hub_text};
+use crate::{app::App, inspector::Facts, presets::Presets, row::limit_to_hub_text};
 
 pub struct HubDetails {
     pub widget: gtk::ScrolledWindow,
@@ -24,6 +24,7 @@ pub struct HubDetails {
     brightness: gtk::Scale,
     level: Rc<RefCell<LightLevelEdit>>,
     reading: Rc<Cell<u8>>,
+    presets: Rc<Presets>,
     power: Facts,
     about: Facts,
     version: adw::PreferencesGroup,
@@ -50,6 +51,7 @@ impl HubDetails {
         settings.add(&name);
         settings.add(&light);
 
+        let presets = Presets::new(owner.clone(), &hub.serial);
         let power = adw::PreferencesGroup::builder().title("Power").build();
         let about = adw::PreferencesGroup::builder().title("About").build();
         let update = adw::ButtonRow::builder().title("Update IasisOS…").build();
@@ -75,6 +77,7 @@ impl HubDetails {
         page.append(&title);
         page.append(&settings);
         page.append(&version);
+        page.append(&presets.group);
         page.append(&power);
         page.append(&about);
         let widget = gtk::ScrolledWindow::builder()
@@ -93,6 +96,7 @@ impl HubDetails {
             brightness,
             level: Rc::default(),
             reading: Rc::default(),
+            presets,
             power: Facts::new(&power),
             about: Facts::new(&about),
             version,
@@ -150,6 +154,7 @@ impl HubDetails {
             self.brightness.set_value(level);
         }
 
+        self.presets.show(hub);
         self.power.show(&hub.display.power, None);
         self.about.show(&hub.display.about, None);
         let offered = hub.update.is_some() && !updating;

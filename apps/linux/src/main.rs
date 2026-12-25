@@ -16,6 +16,7 @@ mod login;
 mod model;
 mod policy;
 mod preferences;
+mod presets;
 mod row;
 mod timeline;
 mod tray;

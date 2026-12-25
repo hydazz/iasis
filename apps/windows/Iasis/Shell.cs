@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Iasis.Agent;
 using Iasis.Devices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -119,6 +120,38 @@ internal static class Dialogs
         {
             Gate.Release();
         }
+    }
+
+    /// Asks before an action that can damage what's connected, unless the user chose not to be
+    /// asked. The CLI shares that choice.
+    public static async Task<bool> Confirm(Window owner, AgentModel model, Hazard hazard, string title, string action)
+    {
+        if (model.State?.Confirmations.Of(hazard) is not { } confirmation)
+        {
+            return false;
+        }
+        if (!confirmation.Ask)
+        {
+            return true;
+        }
+        var remember = new CheckBox { Content = "Remember this choice" };
+        var answer = await Show(new ContentDialog
+        {
+            Title = title,
+            Content = new StackPanel { Spacing = 12, Children = { Make.Text(confirmation.Message, wrap: true), remember } },
+            PrimaryButtonText = action,
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close,
+        }, owner);
+        if (answer != ContentDialogResult.Primary)
+        {
+            return false;
+        }
+        if (remember.IsChecked == true)
+        {
+            await model.Send(new SetConfirmationRequest(hazard, false));
+        }
+        return true;
     }
 
     public static Task<ContentDialogResult> Alert(Window owner, string title, string message) => Show(new ContentDialog

@@ -21,6 +21,14 @@ nonisolated enum AgentRequest: Encodable, Equatable {
     case setPortLabel(hub: String, port: Int, label: String)
     case powerCycle(hubs: [RestoreSelection])
     case debugUsb(hub: String, port: Int, on: Bool)
+    /// Stores the ports' power policies, replacing a preset of that name.
+    case savePreset(hub: String, name: String)
+    /// Keeps the preset's policies and its place as the boot preset.
+    case renamePreset(hub: String, name: String, to: String)
+    case applyPreset(hub: String, name: String)
+    case removePreset(hub: String, name: String)
+    /// A nil name starts the hub with every port on Automatic.
+    case setBootPreset(hub: String, name: String?)
     case rename(hub: String, name: String)
     case brightness(hub: String, percent: Int)
     /// A nil length selects the bundled firmware. Otherwise the UF2 follows the request.
@@ -28,6 +36,8 @@ nonisolated enum AgentRequest: Encodable, Equatable {
     case sharing(enabled: Bool)
     /// Changes the restore settings `options` names and keeps the rest.
     case restoreSettings(RestoreOptions)
+    /// Whether the CLI and apps ask before a hazard.
+    case setConfirmation(hazard: Hazard, ask: Bool)
     /// Generates an identity when the agent has none.
     case createSupervision
     case checkSupervisionAccess
@@ -46,6 +56,14 @@ nonisolated enum AgentRequest: Encodable, Equatable {
     case timeline(hub: String, port: Int)
     case report
 
+    /// An action that can damage what's connected.
+    enum Hazard: String, Codable {
+        /// Setting a supply voltage, or applying a preset that has one.
+        case powerSupply = "power_supply"
+        /// Starting the hub with a preset that has a supply.
+        case bootPreset = "boot_preset"
+    }
+
     /// Number of binary payload bytes following the JSON line.
     var payload: Int64 {
         switch self {
@@ -56,7 +74,7 @@ nonisolated enum AgentRequest: Encodable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case op, operation, hub, hubs, devices, port, ports, policy, label, name, on, supply, percent, bytes, model, build, enabled, image, latest, pkcs12, password, options, id
+        case op, operation, hub, hubs, devices, port, ports, policy, label, name, on, supply, percent, bytes, model, build, enabled, image, latest, pkcs12, password, options, id, hazard, ask, to
     }
 
     func line() throws -> Data {
@@ -121,6 +139,27 @@ nonisolated enum AgentRequest: Encodable, Equatable {
             try fields.encode(hub, forKey: .hub)
             try fields.encode(port, forKey: .port)
             try fields.encode(on, forKey: .on)
+        case let .savePreset(hub, name):
+            try fields.encode("save_preset", forKey: .op)
+            try fields.encode(hub, forKey: .hub)
+            try fields.encode(name, forKey: .name)
+        case let .renamePreset(hub, name, to):
+            try fields.encode("rename_preset", forKey: .op)
+            try fields.encode(hub, forKey: .hub)
+            try fields.encode(name, forKey: .name)
+            try fields.encode(to, forKey: .to)
+        case let .applyPreset(hub, name):
+            try fields.encode("apply_preset", forKey: .op)
+            try fields.encode(hub, forKey: .hub)
+            try fields.encode(name, forKey: .name)
+        case let .removePreset(hub, name):
+            try fields.encode("remove_preset", forKey: .op)
+            try fields.encode(hub, forKey: .hub)
+            try fields.encode(name, forKey: .name)
+        case let .setBootPreset(hub, name):
+            try fields.encode("set_boot_preset", forKey: .op)
+            try fields.encode(hub, forKey: .hub)
+            try fields.encode(name, forKey: .name)
         case let .rename(hub, name):
             try fields.encode("rename", forKey: .op)
             try fields.encode(hub, forKey: .hub)
@@ -139,6 +178,10 @@ nonisolated enum AgentRequest: Encodable, Equatable {
         case let .restoreSettings(options):
             try fields.encode("restore_settings", forKey: .op)
             try options.encode(to: encoder)
+        case let .setConfirmation(hazard, ask):
+            try fields.encode("set_confirmation", forKey: .op)
+            try fields.encode(hazard, forKey: .hazard)
+            try fields.encode(ask, forKey: .ask)
         case .createSupervision:
             try fields.encode("create_supervision", forKey: .op)
         case .checkSupervisionAccess:

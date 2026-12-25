@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use console::Term;
 use iasis::{agent::Client, supervision, text::Details};
-use iasis_api::{Reply, Request, RestoreOptions, State, Supervision};
+use iasis_api::{Hazard, Reply, Request, RestoreOptions, State, Supervision};
 use serde::Serialize;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -23,6 +23,7 @@ use crate::{
 struct Shown<'a> {
     sharing: Option<&'a iasis_api::Sharing>,
     restore_settings: &'a iasis_api::RestoreSettings,
+    confirmations: &'a iasis_api::Confirmations,
 }
 
 pub fn run(client: &mut Client, args: cli::Settings) -> Result<()> {
@@ -30,6 +31,18 @@ pub fn run(client: &mut Client, args: cli::Settings) -> Result<()> {
         client.request(&Request::Sharing {
             enabled: sharing.on(),
         })?;
+    }
+    let asks = [
+        (Hazard::PowerSupply, args.confirm_supply),
+        (Hazard::BootPreset, args.confirm_boot_preset),
+    ];
+    for (hazard, ask) in asks {
+        if let Some(ask) = ask {
+            client.request(&Request::SetConfirmation {
+                hazard,
+                ask: ask.on(),
+            })?;
+        }
     }
     let restore = RestoreOptions::from(args.restore);
     if !restore.is_empty() {
@@ -40,6 +53,7 @@ pub fn run(client: &mut Client, args: cli::Settings) -> Result<()> {
         return output::json(&Shown {
             sharing: state.sharing.as_ref(),
             restore_settings: &state.restore_settings,
+            confirmations: &state.confirmations,
         });
     }
     print!("{}", view(&state));
@@ -69,6 +83,9 @@ pub fn view(state: &State) -> String {
     details.add("language", settings.setup.region.language.clone());
     details.add("locale", settings.setup.region.locale.clone());
     details.add("enroll", switch(settings.setup.enroll));
+    for (name, ask) in crate::presets::confirmations(state) {
+        details.add(name, switch(ask));
+    }
     details.render(0)
 }
 

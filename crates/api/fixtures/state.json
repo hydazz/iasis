@@ -49,6 +49,103 @@
       "host": true,
       "restores": true,
       "brightness": 50,
+      "presets": [
+        {
+          "name": "Charging",
+          "policies": [
+            {
+              "mode": "automatic"
+            },
+            {
+              "mode": "automatic"
+            },
+            {
+              "mode": "automatic"
+            },
+            {
+              "mode": "automatic"
+            },
+            {
+              "mode": "automatic"
+            }
+          ],
+          "boot": false,
+          "active": false,
+          "display": [
+            "Automatic",
+            "Automatic",
+            "Automatic",
+            "Automatic",
+            "Automatic"
+          ]
+        },
+        {
+          "name": "Restore",
+          "policies": [
+            {
+              "mode": "automatic"
+            },
+            {
+              "mode": "limit",
+              "watts": 10
+            },
+            {
+              "mode": "automatic"
+            },
+            {
+              "mode": "priority",
+              "watts": 30
+            },
+            {
+              "mode": "automatic"
+            }
+          ],
+          "boot": true,
+          "active": true,
+          "display": [
+            "Automatic",
+            "Limit 10 W",
+            "Automatic",
+            "Priority 30 W",
+            "Automatic"
+          ]
+        },
+        {
+          "name": "Meters",
+          "policies": [
+            {
+              "mode": "automatic"
+            },
+            {
+              "mode": "automatic"
+            },
+            {
+              "mode": "supply",
+              "millivolts": 12000,
+              "milliamps": 2000
+            },
+            {
+              "mode": "supply",
+              "millivolts": 12000,
+              "milliamps": 2000
+            },
+            {
+              "mode": "limit",
+              "watts": 15
+            }
+          ],
+          "boot": false,
+          "active": false,
+          "display": [
+            "Automatic",
+            "Automatic",
+            "Supply 12 V 2 A",
+            "Supply 12 V 2 A",
+            "Limit 15 W"
+          ]
+        }
+      ],
+      "presets_full": false,
       "ports": [
         {
           "number": 1,
@@ -897,6 +994,13 @@
           "text": "43 / 90 W",
           "help": "42.6 W of 90 W used"
         },
+        "policies": [
+          "Automatic",
+          "Limit 10 W",
+          "Automatic",
+          "Priority 30 W",
+          "Automatic"
+        ],
         "power": [
           {
             "label": "PD Contract",
@@ -974,6 +1078,8 @@
       "host": true,
       "restores": false,
       "brightness": 0,
+      "presets": [],
+      "presets_full": false,
       "ports": [
         {
           "number": 1,
@@ -1699,6 +1805,13 @@
         "message": "Power limit reached",
         "link": null,
         "budget": null,
+        "policies": [
+          "Automatic",
+          "Automatic",
+          "Automatic",
+          "Automatic",
+          "Automatic"
+        ],
         "power": [
           {
             "label": "Host Current",
@@ -1762,6 +1875,8 @@
       "host": true,
       "restores": false,
       "brightness": 0,
+      "presets": [],
+      "presets_full": false,
       "ports": [
         {
           "number": 1,
@@ -2342,6 +2457,13 @@
         "message": "Power limit reached",
         "link": null,
         "budget": null,
+        "policies": [
+          "Automatic",
+          "Automatic",
+          "Automatic",
+          "Automatic",
+          "Automatic"
+        ],
         "power": [
           {
             "label": "Host Current",
@@ -2405,6 +2527,8 @@
       "host": true,
       "restores": false,
       "brightness": 0,
+      "presets": [],
+      "presets_full": false,
       "ports": [
         {
           "number": 1,
@@ -3078,6 +3202,13 @@
         "message": null,
         "link": null,
         "budget": null,
+        "policies": [
+          "Automatic",
+          "Supply 12 V 1.5 A",
+          "Automatic",
+          "Automatic",
+          "Automatic"
+        ],
         "power": [
           {
             "label": "Host Current",
@@ -3141,12 +3272,15 @@
       "host": false,
       "restores": false,
       "brightness": 0,
+      "presets": [],
+      "presets_full": false,
       "ports": [],
       "notice": "Waiting for the agent to connect.",
       "display": {
         "message": "Waiting for the agent to connect.",
         "link": null,
         "budget": null,
+        "policies": [],
         "power": [],
         "about": [
           {
@@ -3191,12 +3325,15 @@
       "host": false,
       "restores": false,
       "brightness": 0,
+      "presets": [],
+      "presets_full": false,
       "ports": [],
       "notice": null,
       "display": {
         "message": null,
         "link": null,
         "budget": null,
+        "policies": [],
         "power": [],
         "about": [
           {
@@ -3811,6 +3948,16 @@
       "language": "en-AU",
       "locale": "en_AU",
       "enroll": true
+    }
+  },
+  "confirmations": {
+    "power_supply": {
+      "ask": false,
+      "message": "Incorrect voltage can damage connected equipment."
+    },
+    "boot_preset": {
+      "ask": true,
+      "message": "These supplies start whenever the hub has power, even without a host. Incorrect voltage can damage connected equipment."
     }
   },
   "supervision": {

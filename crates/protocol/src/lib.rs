@@ -30,7 +30,7 @@ type Messages = (
     HostControl,
     PortCommand,
     Setting,
-    PolicyChange,
+    (PolicyChange, PresetChange),
 );
 /// Fits a full timeline with a current scan on every sample.
 pub const MAX_PACKET: usize = 3072;
@@ -45,6 +45,7 @@ pub const SETTINGS: u8 = 8;
 /// OUT applies a change. After a stall, IN reports the rejected change and reason.
 pub const POWER_POLICY: u8 = 10;
 pub const GET_TIMELINE: u8 = 11;
+pub const PRESETS: u8 = 12;
 /// Read the hub log. `wValue` is the low 16 bits of the position to read from, and
 /// [`VERSION`] doesn't cover the reply, so any host can read any hub's log. A hub that
 /// doesn't hold that position replies from its oldest entry.
@@ -57,6 +58,7 @@ pub const EVENT_INTERFACE: u8 = 1;
 pub const EVENT_ENDPOINT: u8 = 0x81;
 pub const EVENT_SIZE: usize = 4;
 pub const LABEL_MAX: usize = 16;
+pub const PRESET_COUNT: usize = 4;
 pub const BRIGHTNESS_DEFAULT: u8 = 50;
 pub const BRIGHTNESS_MIN: u8 = 10;
 pub const BRIGHTNESS_MAX: u8 = 100;
@@ -1111,10 +1113,71 @@ impl Setpoint {
     }
 }
 
+/// The new policy of each port it changes, applied together or refused as a whole.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct PolicyChange(pub [Option<PowerPolicy>; PORT_COUNT]);
+
+/// Every port's policy under a name.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct PolicyChange {
-    pub mask: u8,
-    pub policy: PowerPolicy,
+pub struct Preset {
+    pub name: Label,
+    pub policies: [PowerPolicy; PORT_COUNT],
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Presets {
+    pub slots: [Option<Preset>; PRESET_COUNT],
+    /// The slot whose policies the hub starts with, before any host connects.
+    pub boot: Option<u8>,
+}
+
+impl Presets {
+    pub fn slot(&self, name: &str) -> Option<usize> {
+        let named = |slot: &Option<Preset>| slot.is_some_and(|preset| preset.name.as_str() == name);
+        self.slots.iter().position(named)
+    }
+
+    pub fn at_boot(&self) -> Option<Preset> {
+        *self.slots.get(usize::from(self.boot?))?
+    }
+
+    /// The presets after a change, if they allow it. Names are unique and never empty.
+    pub fn changed(mut self, change: PresetChange) -> Option<Self> {
+        match change {
+            PresetChange::Save(slot, preset) => {
+                let name = preset.name.as_str();
+                let taken = self
+                    .slot(name)
+                    .is_some_and(|other| other != usize::from(slot));
+                if name.is_empty() || taken || !preset.policies.iter().all(|policy| policy.valid())
+                {
+                    return None;
+                }
+                *self.slots.get_mut(usize::from(slot))? = Some(preset);
+            }
+            PresetChange::Remove(slot) => {
+                self.slots.get_mut(usize::from(slot))?.take()?;
+                if self.boot == Some(slot) {
+                    self.boot = None;
+                }
+            }
+            PresetChange::Boot(slot) => {
+                if let Some(slot) = slot {
+                    (*self.slots.get(usize::from(slot))?)?;
+                }
+                self.boot = slot;
+            }
+        }
+        Some(self)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum PresetChange {
+    /// Fill a slot or replace what it holds, which is also how a preset is renamed.
+    Save(u8, Preset),
+    Remove(u8),
+    Boot(Option<u8>),
 }
 
 impl PowerPolicy {
@@ -1305,8 +1368,7 @@ pub struct Status {
     pub confirmed_restore: Option<RestoreSelection>,
     pub host: Option<HostSession>,
     pub settings: Settings,
-    /// No erased slots remain. Collection waits for idle target ports.
-    pub settings_full: bool,
+    pub presets: Presets,
 }
 
 impl Status {
@@ -1686,7 +1748,16 @@ mod tests {
                 port_labels: [Label::new("ABCDEFGHIJKLMNOP").unwrap(); PORT_COUNT],
                 brightness: u8::MAX,
             },
-            settings_full: true,
+            presets: Presets {
+                slots: [Some(Preset {
+                    name: Label::new("ABCDEFGHIJKLMNOP").unwrap(),
+                    policies: [PowerPolicy::Supply(Setpoint {
+                        millivolts: u16::MAX,
+                        milliamps: u16::MAX,
+                    }); PORT_COUNT],
+                }); PRESET_COUNT],
+                boot: Some(u8::MAX),
+            },
         };
         let mut buffer = [0; MAX_PACKET];
         let packet = encode(&status, &mut buffer).unwrap();
@@ -1694,6 +1765,42 @@ mod tests {
         for end in 0..packet.len() {
             assert!(decode::<Status>(&packet[..end]).is_err());
         }
+    }
+
+    #[test]
+    fn preset_names_stay_unique_and_removal_clears_the_boot_choice() {
+        use PresetChange::{Boot, Remove, Save};
+        let mut policies = [PowerPolicy::Automatic; PORT_COUNT];
+        policies[1] = PowerPolicy::Limit(30);
+        let named = |text, policies| Preset {
+            name: Label::new(text).unwrap(),
+            policies,
+        };
+        let bench = named("Bench", policies);
+        let presets = Presets::default().changed(Save(0, bench)).unwrap();
+        assert_eq!(presets.slot("Bench"), Some(0));
+        let mut invalid = policies;
+        invalid[0] = PowerPolicy::Limit(81);
+        for refused in [
+            Save(1, bench),
+            Save(1, named("", policies)),
+            Save(1, named("Desk", invalid)),
+            Save(4, named("Desk", policies)),
+            Remove(1),
+            Boot(Some(1)),
+            Boot(Some(4)),
+        ] {
+            assert_eq!(presets.changed(refused), None, "{refused:?}");
+        }
+        let renamed = presets.changed(Save(0, named("Desk", policies))).unwrap();
+        assert_eq!(
+            (renamed.slot("Bench"), renamed.slot("Desk")),
+            (None, Some(0))
+        );
+        let boot = presets.changed(Boot(Some(0))).unwrap();
+        assert_eq!(boot.at_boot(), Some(bench));
+        assert_eq!(boot.changed(Boot(None)), Some(presets));
+        assert_eq!(boot.changed(Remove(0)), Some(Presets::default()));
     }
 
     #[test]

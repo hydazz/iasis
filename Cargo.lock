@@ -2066,6 +2066,7 @@ dependencies = [
  "iasis-pd",
  "iasis-protocol",
  "postcard",
+ "serde",
  "smart-leds",
  "ssd1306",
  "static_cell",

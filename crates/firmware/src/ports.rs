@@ -273,6 +273,9 @@ struct Shared {
     action: Cell<Option<(PortCommand, Instant)>>,
     rearm: Cell<bool>,
     power_policy: Cell<PowerPolicy>,
+    /// The boot preset made this port a supply and it hasn't run yet. It waits for an input
+    /// that covers it, where any other supply turns off.
+    awaiting_input: Cell<bool>,
     requested: Cell<Option<(u32, Instant)>>,
     power_cycle: Cell<PowerCycle>,
     withdrawn: Cell<bool>,
@@ -353,9 +356,14 @@ impl Shared {
             .filter(|entry| entry.generation == status.generation);
         PortStatus {
             power_policy: self.power_policy.get(),
-            reserved_mw: demand
-                .reserved_mw(matches!(grant.share, Share::External { .. }))
-                .max(demand.priority_mw.min(grant.budget_mw())),
+            // The allocator still counts a waiting supply, to make room for it.
+            reserved_mw: if status.state == PortState::WaitingPower {
+                0
+            } else {
+                demand
+                    .reserved_mw(matches!(grant.share, Share::External { .. }))
+                    .max(demand.priority_mw.min(grant.budget_mw()))
+            },
             vbus_mv: self.vbus.get().mv,
             vbus_ok: {
                 let (supply, millivolts) = self.expected.get();
@@ -392,9 +400,12 @@ pub struct Ports {
 }
 
 impl Ports {
-    pub fn new() -> Self {
+    /// Ports start with these policies. A supply waits for power like any other.
+    pub fn new(policies: [PowerPolicy; PORT_COUNT]) -> Self {
         let ports = core::array::from_fn(|index| Shared {
             index,
+            power_policy: Cell::new(policies[index]),
+            awaiting_input: Cell::new(policies[index].setpoint().is_some()),
             ..Shared::default()
         });
         for port in &ports {
@@ -652,9 +663,10 @@ impl Ports {
                         .demand
                         .active
                         .is_some_and(|live| !live.funded(u32::MAX, input_mv));
-                if !output.funded(allocation.stage_mw, input_mv)
-                    || unsupported
-                    || (allocated && !output.funded(grant.budget_mw(), input_mv))
+                if !port.awaiting_input.get()
+                    && (!output.funded(allocation.stage_mw, input_mv)
+                        || unsupported
+                        || (allocated && !output.funded(grant.budget_mw(), input_mv)))
                 {
                     // Never arm a manual output for the next charger insertion.
                     port.update(|status| status.enabled = false);
@@ -764,8 +776,7 @@ impl Ports {
 
     fn admit_supply(
         &self,
-        mask: u8,
-        setpoint: iasis_protocol::Setpoint,
+        outputs: [Option<iasis_protocol::Setpoint>; PORT_COUNT],
     ) -> Result<(), CommandError> {
         let reserved = self.ports.each_ref().map(|port| {
             let load = port.load();
@@ -776,23 +787,19 @@ impl Ports {
             (held, load.reservation)
         });
         let result = power::admit_supply(
-            mask,
-            setpoint,
+            outputs,
             self.ports[0].grant.get().input_mv,
             self.stage_mw.get(),
             reserved,
         );
         // Ask for smaller offers only while the host is retrying. A lost
         // connection can never leave a setpoint armed for later.
-        let request = (result == Err(CommandError::ReallocatingPower)).then(|| {
-            (
-                power::supplied(setpoint).cost_mw(),
-                Instant::now() + Duration::from_millis(500),
-            )
-        });
-        for port in &self.ports {
-            if mask & (1 << port.index) != 0 {
-                port.requested.set(request);
+        let until = Instant::now() + Duration::from_millis(500);
+        for (port, output) in self.ports.iter().zip(outputs) {
+            if let Some(setpoint) = output {
+                let cost = power::supplied(setpoint).cost_mw();
+                let reallocating = result == Err(CommandError::ReallocatingPower);
+                port.requested.set(reallocating.then_some((cost, until)));
             }
         }
         result
@@ -800,35 +807,36 @@ impl Ports {
 
     pub fn set_power_policy(
         &self,
-        PolicyChange { mask, policy }: PolicyChange,
+        PolicyChange(policies): PolicyChange,
     ) -> Result<(), CommandError> {
-        if mask == 0 || mask >> PORT_COUNT != 0 || !policy.valid() {
+        let selected = || {
+            let changed = |(port, policy): (_, Option<PowerPolicy>)| Some((port, policy?));
+            self.ports.iter().zip(policies).filter_map(changed)
+        };
+        if selected().next().is_none() || selected().any(|(_, policy)| !policy.valid()) {
             return Err(CommandError::Unsupported);
         }
-        let selected = || {
-            self.ports
-                .iter()
-                .filter(|port| mask & (1 << port.index) != 0)
-        };
-        let supply = policy.setpoint().is_some();
-        if selected().any(|port| port.power_cycle.get() != PowerCycle::Idle) {
+        if selected().any(|(port, _)| port.power_cycle.get() != PowerCycle::Idle) {
             return Err(CommandError::Busy);
         }
-        if let Some(setting) = policy.setpoint() {
-            let mut enabled = 0;
-            for port in selected() {
-                let status = port.snapshot();
-                if !status.can_switch(now_ms()) {
-                    return Err(CommandError::Busy);
-                }
-                if status.enabled {
-                    enabled |= 1 << port.index;
-                }
+        let mut outputs = [None; PORT_COUNT];
+        for (port, policy) in selected() {
+            if policy.setpoint().is_none() {
+                continue;
             }
-            self.admit_supply(enabled, setting)?;
+            let status = port.snapshot();
+            if !status.can_switch(now_ms()) {
+                return Err(CommandError::Busy);
+            }
+            if status.enabled {
+                outputs[port.index] = policy.setpoint();
+            }
         }
-        for port in selected() {
+        self.admit_supply(outputs)?;
+        for (port, policy) in selected() {
+            let supply = policy.setpoint().is_some();
             let before = port.power_policy.replace(policy);
+            port.awaiting_input.set(false);
             if supply || before.setpoint().is_some() {
                 // Retry faults and cancel any automatic re-enable after Mac shutdown.
                 if matches!(
@@ -872,13 +880,16 @@ impl Ports {
             return Some(port.snapshot());
         }
         if let PortAction::Enable(Some(setting)) = command.action
-            && let Err(error) = self.admit_supply(1 << port.index, setting)
+            && let Err(error) = self.admit_supply(core::array::from_fn(|index| {
+                (index == port.index).then_some(setting)
+            }))
         {
             status.command_result = CommandResult::Failed(error);
             port.status.set(status);
             return Some(port.snapshot());
         }
         if matches!(command.action, PortAction::Enable(_) | PortAction::Disable) {
+            port.awaiting_input.set(false);
             self.rail.borrow_mut().forget(port.index);
             // Either power command supersedes an automatic shutdown hold.
             port.rearm.set(
@@ -2229,6 +2240,7 @@ impl Port<'_> {
         };
         // The ADC can report a collapse before the allocator sees input loss.
         if self.driving.get()
+            && !self.shared.awaiting_input.get()
             && self.shared.power_policy.get().setpoint().is_some()
             && matches!(
                 outcome,

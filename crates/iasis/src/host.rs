@@ -1465,9 +1465,9 @@ impl Link {
     pub(crate) fn set_power_policy(&self, change: PolicyChange) -> Result<(), Error> {
         // Serialize each write with Off, leaving the switch free while peers
         // renegotiate. Firmware refuses edits until the switch finishes opening.
-        let supply = change.policy.setpoint().is_some();
         let _turns = Port::ALL.map(|port| {
-            (supply && change.mask & (1 << port.index()) != 0)
+            change.0[port.index()]
+                .is_some_and(|policy| policy.setpoint().is_some())
                 .then(|| self.shared.work.commands[port.index()].lock().unwrap())
         });
         self.hub().set_power_policy(change)

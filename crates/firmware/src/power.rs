@@ -348,32 +348,29 @@ pub fn supplied(setpoint: Setpoint) -> Contract {
     Contract::direct(setpoint.millivolts, setpoint.milliamps)
 }
 
-/// The setting is applied immediately or refused as a whole. Count what peers
-/// can draw now, including offers being sent and manual outputs not yet switched on.
-/// A decrease on one selected port cannot fund an increase on another until enforced.
+/// The outputs to start, by port, are applied immediately or refused as a whole. Count
+/// what peers can draw now, including offers being sent and manual outputs not yet switched
+/// on. A decrease on one selected port cannot fund an increase on another until enforced.
 pub fn admit_supply(
-    mask: u8,
-    setpoint: Setpoint,
+    outputs: [Option<Setpoint>; 5],
     input_mv: u16,
     stage_mw: u32,
     reserved: [(u32, Reservation); 5],
 ) -> Result<(), CommandError> {
-    if mask == 0 {
+    if outputs.iter().all(Option::is_none) {
         return Ok(()); // Settings on disabled ports don't arm an output.
     }
     if input_mv == 0 || stage_mw == 0 {
         return Err(CommandError::NeedsExternalPower);
     }
-    let output = supplied(setpoint);
-    if !output.funded(u32::MAX, input_mv) {
-        return Err(CommandError::VoltageUnavailable);
-    }
-    let cost = output.cost_mw();
     let mut total = 0;
     let mut reclaimable = 0;
-    for (index, (held, reservation)) in reserved.into_iter().enumerate() {
-        if mask & (1 << index) != 0 {
-            total += held.max(cost);
+    for (output, (held, reservation)) in outputs.into_iter().zip(reserved) {
+        if let Some(output) = output.map(supplied) {
+            if !output.funded(u32::MAX, input_mv) {
+                return Err(CommandError::VoltageUnavailable);
+            }
+            total += held.max(output.cost_mw());
         } else {
             total += held;
             if reservation == Reservation::Offers {
@@ -607,10 +604,9 @@ mod tests {
             milliamps: 1000,
         };
         let cost = supplied(output).cost_mw();
-        let admit = |mask, mv, mw, held: [u32; 5]| {
+        let admit = |mask: u8, mv, mw, held: [u32; 5]| {
             admit_supply(
-                mask,
-                output,
+                core::array::from_fn(|i| (mask & (1 << i) != 0).then_some(output)),
                 mv,
                 mw,
                 held.map(|mw| (mw, Reservation::Continuous)),
@@ -636,6 +632,23 @@ mod tests {
             admit(3, 19_400, 2 * cost, falling),
             Err(CommandError::InsufficientPower)
         );
+        // Each port is costed at its own setting.
+        let small = Setpoint {
+            millivolts: 5000,
+            milliamps: 500,
+        };
+        let both = [Some(output), Some(small), None, None, None];
+        let total = cost + supplied(small).cost_mw();
+        let held = [(0, Reservation::Continuous); 5];
+        assert_eq!(admit_supply(both, 19_400, total, held), Ok(()));
+        assert_eq!(
+            admit_supply(both, 19_400, total - 1, held),
+            Err(CommandError::InsufficientPower)
+        );
+        assert_eq!(
+            admit_supply(both, 8730, total, held),
+            Err(CommandError::VoltageUnavailable)
+        );
     }
 
     #[test]
@@ -660,8 +673,7 @@ mod tests {
         loads[4].demand.requested_mw = cost;
         let admit = |loads: [PortLoad; 5]| {
             admit_supply(
-                1 << 4,
-                setting,
+                [None, None, None, None, Some(setting)],
                 input,
                 pool,
                 loads.map(|p| (p.demand.held_mw(), p.demand.reservation)),
@@ -721,8 +733,7 @@ mod tests {
         assert_eq!(idle.supply(), Supply::HostPresence);
         assert_eq!(
             admit_supply(
-                1,
-                setting,
+                [Some(setting), None, None, None, None],
                 8730,
                 idle.stage_mw,
                 [(0, Reservation::Offers); 5]

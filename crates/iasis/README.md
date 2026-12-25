@@ -83,9 +83,24 @@ iasis port policy 4 --supply 12 1.5
 iasis port policy 1,2,3,4 --auto
 ```
 
-Limits and priorities take 5-80 W per port and apply on PD IN. Supplies take 4.2-20 V in 0.02 V steps and 0.05-4 A in 0.05 A steps. Policies stay on the port when you unplug the device or turn the port off, and return to Automatic when the hub restarts.
+Limits and priorities take 5-80 W per port and apply on PD IN. Supplies take 4.2-20 V in 0.02 V steps and 0.05-4 A in 0.05 A steps. Policies stay on the port when you unplug the device or turn the port off, until the hub restarts.
 
-`--supply` drives the port without negotiation. `iasis port off 4` stops the output and `iasis port on 4` resumes it at the configured voltage. If other ports can't release enough power, the command fails and the previous setting stays in effect. A supply disabled by loss of input power stays off until you turn it on.
+`--supply` drives the port without negotiation. Incorrect voltage can damage equipment, so the command asks first. Answer `always` to stop the CLI and the apps asking, or use `--yes`. Without a terminal it needs one or the other. `iasis port off 4` stops the output and `iasis port on 4` resumes it at the configured voltage. If other ports can't release enough power, the command fails and the previous setting stays in effect. A supply disabled by loss of input power stays off until you turn it on.
+
+A preset stores every port's policy on the hub under a name. A hub holds 4.
+
+```sh
+iasis presets save Meters
+iasis presets rename Meters Bench
+iasis presets apply Charging
+iasis presets boot Meters
+iasis presets boot --none
+iasis presets remove Meters
+```
+
+`save` stores the policies in effect, replacing a preset of that name. `apply` changes every port together, or none if the hub can't make room. `iasis presets` lists them with each port's policy.
+
+The hub starts with its boot preset whenever it has power, with or without a host. Without one, every port starts on Automatic. A supply in the boot preset starts once the input can power it. `apply` asks as `--supply` does when the preset has a supply. `boot` asks its own question, and so does `save` when it replaces the boot preset with policies that include a supply. `iasis settings --confirm-supply on --confirm-boot-preset on` turns both questions back on.
 
 To restart a device's connection, cycle its power:
 

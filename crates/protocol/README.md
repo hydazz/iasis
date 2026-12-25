@@ -6,18 +6,19 @@ Host tools read hub status and control the target ports through the RP2354's USB
 
 The management device uses the development IDs `1209:0001`. Its USB serial number is the RP2354 chip ID. Send vendor control transfers on endpoint 0 with recipient `Interface`, `wIndex = 0` and `wValue = VERSION`. Requests with a payload use a single postcard message of up to 3072 bytes, except for the log format below.
 
-| Request                                         | Direction | Payload       |
-| ----------------------------------------------- | --------- | ------------- |
-| 1, get info                                     | IN        | `Info`        |
-| 2, get status                                   | IN        | `Status`      |
-| 3, enter bootloader                             | OUT       | Empty         |
-| 4, command a port                               | OUT       | `PortCommand` |
-| 6, report targets                               | OUT       | `HostReport`  |
-| 7, report identified devices or end the session | OUT       | `HostControl` |
-| 8, change a setting                             | OUT       | `Setting`     |
-| 9, [read the log](#read-the-log)                | IN        | Log entries   |
-| 10, [port power policy](#send-a-command)        | OUT / IN  | See below     |
-| 11, [read the timeline](#read-the-timeline)     | IN        | `Timeline`    |
+| Request                                         | Direction | Payload        |
+| ----------------------------------------------- | --------- | -------------- |
+| 1, get info                                     | IN        | `Info`         |
+| 2, get status                                   | IN        | `Status`       |
+| 3, enter bootloader                             | OUT       | Empty          |
+| 4, command a port                               | OUT       | `PortCommand`  |
+| 6, report targets                               | OUT       | `HostReport`   |
+| 7, report identified devices or end the session | OUT       | `HostControl`  |
+| 8, change a setting                             | OUT       | `Setting`      |
+| 9, [read the log](#read-the-log)                | IN        | Log entries    |
+| 10, [port power policy](#send-a-command)        | OUT / IN  | See below      |
+| 11, [read the timeline](#read-the-timeline)     | IN        | `Timeline`     |
+| 12, [change the presets](#store-presets)        | OUT       | `PresetChange` |
 
 Read `Info` first. It gives the firmware version, its 20-byte GNU build ID, the hub name, the protocol version and the hardware ID. The hardware ID is an opaque `u16`. A host can update a hub even when it does not recognise the ID. Requests 1 and 3 accept any protocol version. Request 9 uses `wValue` for the log position. Append new `Info` fields at the end. Use `Info::decode` to read the known prefix. All other messages require an exact version match and consume the entire payload. A wire schema change updates `VERSION` automatically. Bump `REVISION` for a change of meaning, such as a change of units.
 
@@ -69,7 +70,7 @@ Each entry is a newline-terminated ASCII line containing uptime in microseconds,
 
 Use the port's next command ID, incrementing `command_id` and wrapping from `0xffffffff` to 1. USB accepts one command per port at a time. Read `Status` until the ID matches and `command_result` leaves `Pending`. The port retains that result and its `command_generation` until it accepts another command. Other ports can accept commands during the exchange.
 
-Send `PolicyChange` with request 10 OUT. It sets one policy for all ports in a nonempty 5-bit mask. Policies belong to the connector, so they need no attachment generation. They clear on hub restart.
+Send `PolicyChange` with request 10 OUT. It gives a policy for each port it changes and `None` for the rest, and needs at least 1 change. The hub applies them all or none. Policies belong to the connector, so they need no attachment generation. A restart replaces them with the [boot preset](#store-presets), or with Automatic.
 
 A rejected policy stalls the transfer. Read request 10 IN for `Option<(PolicyChange, CommandError)>`. The read consumes the reason and the next write clears it. Serialize the exchange and use the reason only when the returned change matches.
 
@@ -91,7 +92,15 @@ Enable and Disable act on the connector. Send `Enable(Some(setpoint))` for a man
 
 `debug_usb_mapped` records the latest primary-pin mapping reported on this attachment. A late pin report updates this observation. The command keeps the outcome established at its deadline.
 
-`EnterBootloader` acknowledges before the reset. Wait for the matching boot ROM on the hub's management port. `Setting` acknowledges after saving to flash. `Name` sets the hub name and `PortLabel` labels a port. An empty label clears either. Other labels allow up to 16 printable ASCII characters with no surrounding spaces. Brightness ranges from 10 to 100 percent, with a default of 50. If `settings_full` is set, unplug the targets and retry after it clears.
+`EnterBootloader` acknowledges before the reset. Wait for the matching boot ROM on the hub's management port. `Setting` acknowledges after saving to flash. `Name` sets the hub name and `PortLabel` labels a port. An empty label clears either. Other labels allow up to 16 printable ASCII characters with no surrounding spaces. Brightness ranges from 10 to 100 percent, with a default of 50. The hub refuses a change it can't save.
+
+## Store Presets
+
+`Status.presets` holds 4 slots and the boot slot. A preset is a name and a policy for each port. Send `PresetChange` with request 12 OUT. `Save` stores a preset in a slot, which is also how to rename one, `Remove` clears a slot and `Boot` chooses the slot whose policies the ports start with, or none. The transfer acknowledges after saving to flash, as `Setting` does.
+
+A refused change stalls: a slot past the 4th, an empty name, a name another slot has, a policy the hub can't apply, or an empty slot to remove or start with. Removing the boot slot clears that choice. To apply a preset, send its policies as a `PolicyChange`.
+
+The hub applies the boot preset whenever it starts, before any host connects. A supply waits for an input that can power it.
 
 ## Report Targets
 

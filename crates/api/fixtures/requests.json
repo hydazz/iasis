@@ -187,8 +187,44 @@
     "bytes": 518144
   },
   {
+    "op": "save_preset",
+    "hub": "80000000A515000F",
+    "name": "Meters"
+  },
+  {
+    "op": "rename_preset",
+    "hub": "80000000A515000F",
+    "name": "Meters",
+    "to": "Bench"
+  },
+  {
+    "op": "apply_preset",
+    "hub": "80000000A515000F",
+    "name": "Meters"
+  },
+  {
+    "op": "remove_preset",
+    "hub": "80000000A515000F",
+    "name": "Meters"
+  },
+  {
+    "op": "set_boot_preset",
+    "hub": "80000000A515000F",
+    "name": "Meters"
+  },
+  {
+    "op": "set_boot_preset",
+    "hub": "80000000A515000F",
+    "name": null
+  },
+  {
     "op": "sharing",
     "enabled": true
+  },
+  {
+    "op": "set_confirmation",
+    "hazard": "power_supply",
+    "ask": false
   },
   {
     "op": "restore_settings",
