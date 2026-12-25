@@ -162,8 +162,8 @@ struct DeviceMenuLayout {
         if #available(macOS 27, *) {
             item.preferredImageVisibility = .visible
         }
-        item.subtitle = device.rowStatus
-        let status = device.activity ?? device.rowStatus
+        item.subtitle = device.display.status?.text
+        let status = device.display.activity?.help ?? device.display.status?.text
         item.setAccessibilityLabel(["Port \(device.port.number)", device.name.map(Device.shortName), status].compactMap(\.self).joined(separator: ", "))
         item.toolTip = status
         return item
@@ -173,7 +173,7 @@ struct DeviceMenuLayout {
 extension AgentState.Hub {
     /// The Devices window shows the full diagnostic.
     var menuNotice: String? {
-        guard notice != nil else { return shortage?.title }
+        guard notice != nil else { return display.message }
         return ports.isEmpty ? "Hub Unavailable" : "Hub Needs Attention"
     }
 }
@@ -211,7 +211,7 @@ extension Device {
         if case .progress = mark {
             return NSImage(systemSymbolName: "arrow.trianglehead.2.clockwise.rotate.90", accessibilityDescription: nil)
         }
-        guard let note else { return nil }
+        guard let note = display.note else { return nil }
         let warning = note.alert || port.status == .waitingForPower
         return NSImage(systemSymbolName: warning ? "exclamationmark.triangle" : "info.circle", accessibilityDescription: nil)
     }

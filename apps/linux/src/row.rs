@@ -8,9 +8,12 @@ use std::{
 
 use adw::prelude::*;
 use gtk::cairo;
-use iasis_api::{HubView, Hue, PortStatus, PowerAgreement, PowerPolicy, Sharing, Supply, UsbLink};
+use iasis_api::{
+    HubView, Hue, PortStatus, Sharing, UsbLink,
+    display::{self, PowerMark, SharingMark},
+};
 
-use crate::model::{self, Device, Mark};
+use crate::model::{Device, Mark};
 
 /// What a mark place shows.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -366,38 +369,27 @@ impl PortRow {
     }
 
     fn show_status(&self, device: &Device, power: bool) {
+        let display = &device.port.display;
         self.sharing.set_visible(!power);
         self.link.set_visible(!power);
-        let policy = match device.port.power_policy {
-            PowerPolicy::Limit(watts) if power => format!("Limit {watts} W"),
-            PowerPolicy::Priority(watts) if power => format!("Priority {watts} W"),
-            _ => String::new(),
-        };
-        self.policy.set_visible(!policy.is_empty());
-        self.policy.set_label(&policy);
-        let rating = if power {
-            device.power_rating()
-        } else {
-            String::new()
-        };
-        self.rating.set_label(&rating);
-        self.rating.set_tooltip_text(device.power_help().as_deref());
+        let policy = display.policy.as_deref().filter(|_| power);
+        self.policy.set_visible(policy.is_some());
+        self.policy.set_label(policy.unwrap_or_default());
+        let rating = display.rating.as_deref().filter(|_| power);
+        self.rating.set_label(rating.unwrap_or_default());
+        self.rating
+            .set_tooltip_text(display.power.as_ref().map(|mark| mark.help.as_str()));
         let status = if power {
-            device.power_issue().or_else(|| device.row_status())
+            &display.power_status
         } else {
-            device.row_status()
+            &display.status
         };
         self.status.set_visible(status.is_some());
-        self.status.set_label(status.as_deref().unwrap_or_default());
-        let mark = device.mark();
-        let error = (power && device.port.fault.is_some()) || mark == Mark::Failed;
-        let warning = !error
-            && (matches!(mark, Mark::Intervention | Mark::Unconfirmed)
-                || device.output().is_some()
-                || device.port.status == PortStatus::WaitingForPower);
-        set_class(&self.status, "error", error);
-        set_class(&self.status, "warning", warning);
-        set_class(&self.status, "dimmed", !error && !warning);
+        self.status
+            .set_label(status.as_ref().map_or("", |status| &status.text));
+        let alert = status.as_ref().is_some_and(|status| status.alert);
+        set_class(&self.status, "error", alert);
+        set_class(&self.status, "dimmed", !alert);
     }
 
     pub fn update(&self, device: &Device, power: bool) {
@@ -405,19 +397,19 @@ impl PortRow {
             return;
         }
         let port = &device.port;
+        let display = &port.display;
         self.kind.set_icon_name(device.kind());
         let name = device.name();
-        self.name.set_label(name.as_deref().unwrap_or_default());
+        self.name.set_label(name.unwrap_or_default());
         self.name.set_visible(name.is_some());
-        self.name.set_tooltip_text(name.as_deref());
-        let supply = port.power_policy.setpoint().is_some();
+        self.name.set_tooltip_text(name);
         let label = port.label.as_deref();
         self.label.set_label(label.unwrap_or_default());
         self.label.set_tooltip_text(label);
-        if !port.enabled || port.status == iasis_api::PortStatus::Empty {
+        if !port.enabled || port.status == PortStatus::Empty {
             let state = if port.enabled { "not connected" } else { "off" };
             let mut spoken = format!("Port {}", port.number.number());
-            for part in name.as_deref().into_iter().chain(label).chain([state]) {
+            for part in name.into_iter().chain(label).chain([state]) {
                 spoken.push_str(&format!(", {part}"));
             }
             self.row
@@ -425,68 +417,58 @@ impl PortRow {
         } else {
             self.row.reset_property(gtk::AccessibleProperty::Label);
         }
-        set_class(
-            &self.name,
-            "dimmed",
-            !port.enabled || (!supply && port.device.is_none()),
-        );
+        let placeholder = display.name.as_ref().is_some_and(|name| name.placeholder);
+        set_class(&self.name, "dimmed", placeholder);
         self.show_status(device, power);
-        let mark = device.mark();
-        match device.sharing.as_ref().filter(|_| port.enabled) {
-            Some(sharing) if sharing.problem.is_some() => {
-                self.sharing.set_icon_name(Some(WARNING_ICON));
-                self.sharing.set_css_classes(&["warning"]);
-                self.sharing.set_tooltip_text(sharing.problem.as_deref());
-            }
-            Some(sharing) if sharing.active => {
-                self.sharing.set_icon_name(Some(SHARING_ICON));
-                self.sharing.set_css_classes(&["dimmed"]);
-                self.sharing
-                    .set_tooltip_text(Some("Sharing internet over USB"));
-            }
-            _ => {
-                self.sharing.set_icon_name(None);
-                self.sharing.set_tooltip_text(None);
-            }
-        }
-        let reason = device.power_help();
-        let link = port.link.filter(|_| port.enabled);
-        self.link.set_icon_name(link.map(|_| LINK_ICON));
-        self.link.set_tooltip_text(
-            link.map(|link| model::link_title(link, port.link_mbps))
-                .as_deref(),
-        );
-        self.link.set_css_classes(if link == Some(UsbLink::Usb3) {
-            &["accent"]
-        } else {
-            &["dimmed"]
-        });
-        let (icon, class) = match port.power.map(|power| power.agreement) {
-            _ if port.fault.is_some() => (Some(WARNING_ICON), "error"),
-            _ if !port.enabled => (Some(POWER_OFF_ICON), "dimmed"),
-            _ if port.status == PortStatus::WaitingForPower => {
-                (Some("document-open-recent-symbolic"), "warning")
-            }
-            _ if port.feed == Supply::Off => (None, "dimmed"),
-            Some(PowerAgreement::Supply) => (Some("tools.iasis-supply-symbolic"), "supply"),
-            _ => (Some(POWER_ICON), "dimmed"),
+        let sharing = display.sharing.as_ref();
+        let (icon, class) = match sharing.map(|mark| mark.kind) {
+            Some(SharingMark::Problem) => (Some(WARNING_ICON), "warning"),
+            Some(SharingMark::Active) => (Some(SHARING_ICON), "dimmed"),
+            None => (None, "dimmed"),
         };
+        self.sharing.set_icon_name(icon);
+        self.sharing.set_css_classes(&[class]);
+        self.sharing
+            .set_tooltip_text(sharing.map(|mark| mark.help.as_str()));
+        show_link(&self.link, display.link.as_ref());
+        let power = display.power.as_ref();
+        let (icon, class) = match power.map(|mark| mark.kind) {
+            Some(PowerMark::Fault) => (Some(WARNING_ICON), "error"),
+            Some(PowerMark::Off) => (Some(POWER_OFF_ICON), "dimmed"),
+            Some(PowerMark::Waiting) => (Some("document-open-recent-symbolic"), "warning"),
+            Some(PowerMark::Supply) => (Some("tools.iasis-supply-symbolic"), "supply"),
+            Some(PowerMark::On) => (Some(POWER_ICON), "dimmed"),
+            None => (None, "dimmed"),
+        };
+        let help = power.map(|mark| mark.help.as_str());
         self.power.set_icon_name(icon);
         self.power.set_css_classes(&[class]);
-        self.power.set_tooltip_text(reason.as_deref());
+        self.power.set_tooltip_text(help);
         self.row
             .update_property(&[gtk::accessible::Property::Description(
-                reason.as_deref().unwrap_or_default(),
+                help.unwrap_or_default(),
             )]);
-        let summary = device.summary().filter(|_| mark != Mark::None);
-        self.mark.show(mark.into(), summary.as_deref());
+        let activity = display.activity.as_ref();
+        self.mark.show(
+            device.mark().into(),
+            activity.map(|activity| activity.help.as_str()),
+        );
         *self.shown.borrow_mut() = Some(device.clone());
     }
 }
 
+/// A USB link's icon, with the accent colour marking USB 3.
+fn show_link(image: &gtk::Image, link: Option<&display::Mark<UsbLink>>) {
+    image.set_icon_name(link.map(|_| LINK_ICON));
+    image.set_tooltip_text(link.map(|link| link.help.as_str()));
+    let fast = link.is_some_and(|link| link.kind == UsbLink::Usb3);
+    image.set_css_classes(if fast { &["accent"] } else { &["dimmed"] });
+}
+
 pub struct HubHeader {
-    pub widget: gtk::Button,
-    update: gtk::Label,
+    pub widget: adw::WrapBox,
+    details: gtk::Button,
+    update: gtk::Button,
     indicators: gtk::Box,
     pool: gtk::Box,
     reserved: gtk::Label,
@@ -494,10 +476,13 @@ pub struct HubHeader {
 
 impl HubHeader {
     pub fn new(hub: &HubView, sharing: Option<&Sharing>) -> Self {
-        let header = adw::WrapBox::builder()
+        let widget = adw::WrapBox::builder()
             .child_spacing(12)
             .line_spacing(4)
             .wrap_policy(adw::WrapPolicy::Natural)
+            .margin_top(10)
+            .margin_bottom(4)
+            .margin_end(10)
             .build();
         let title = gtk::Label::builder()
             .label(&hub.title)
@@ -506,23 +491,30 @@ impl HubHeader {
             .wrap_mode(gtk::pango::WrapMode::WordChar)
             .css_classes(["heading"])
             .build();
-        let details = gtk::Image::from_icon_name("help-about-symbolic");
-        details.add_css_class("dimmed");
-        let heading = gtk::Box::builder().spacing(8).build();
-        heading.append(&title);
-        heading.append(&details);
-        let update = gtk::Label::builder()
-            .label("Update Available")
-            .css_classes(["accent", "heading"])
+        let info = gtk::Image::from_icon_name("help-about-symbolic");
+        info.add_css_class("dimmed");
+        let name = gtk::Box::builder().spacing(8).build();
+        name.append(&title);
+        name.append(&info);
+        let details = gtk::Button::builder()
+            .child(&name)
+            .css_classes(["flat"])
+            .tooltip_text("Hub Details")
             .build();
+        let update = gtk::Button::builder()
+            .label("Update Available")
+            .css_classes(["flat", "accent"])
+            .build();
+        let heading = gtk::Box::default();
+        heading.append(&details);
         heading.append(&update);
-        header.append(&heading);
+        widget.append(&heading);
         let indicators = gtk::Box::builder()
             .spacing(10)
             .hexpand(true)
             .halign(gtk::Align::End)
             .build();
-        header.append(&indicators);
+        widget.append(&indicators);
         let caption = |icon: &str, tooltip: &str| {
             let item = gtk::Box::builder()
                 .spacing(4)
@@ -545,18 +537,10 @@ impl HubHeader {
                 }
             }
         }
-        if let Some(speed) = hub.upstream_mbps {
-            let link = if speed >= 5000 {
-                UsbLink::Usb3
-            } else {
-                UsbLink::Usb2
-            };
-            let item = caption(
-                LINK_ICON,
-                &format!("Connected at {}", model::link_title(link, Some(speed))),
-            );
+        if let Some(link) = &hub.display.link {
+            let item = caption(LINK_ICON, &link.help);
             indicators.append(&item);
-            if link == UsbLink::Usb3 {
+            if link.kind == UsbLink::Usb3 {
                 item.remove_css_class("dimmed");
                 item.add_css_class("accent");
             }
@@ -565,15 +549,9 @@ impl HubHeader {
         let reserved = gtk::Label::new(None);
         pool.append(&reserved);
         indicators.append(&pool);
-        let widget = gtk::Button::builder()
-            .child(&header)
-            .css_classes(["flat"])
-            .tooltip_text("Hub Details")
-            .margin_top(10)
-            .margin_bottom(4)
-            .build();
         Self {
             widget,
+            details,
             update,
             indicators,
             pool,
@@ -581,26 +559,32 @@ impl HubHeader {
         }
     }
 
+    /// The name and the update notice both open Hub Details.
+    pub fn connect_open(&self, open: impl Fn() + Clone + 'static) {
+        for button in [&self.details, &self.update] {
+            let open = open.clone();
+            button.connect_clicked(move |_| open());
+        }
+    }
+
+    /// Marks the hub whose details are showing.
+    pub fn select(&self, selected: bool) {
+        set_class(&self.details, "selected-hub", selected);
+    }
+
     pub fn update(&self, hub: &HubView, updating: bool) {
         self.update.set_visible(hub.update.is_some() && !updating);
-        self.pool.set_visible(hub.pool.is_some());
+        let budget = hub.display.budget.as_ref();
+        self.pool.set_visible(budget.is_some());
         self.indicators.set_visible(
             self.pool.get_visible()
                 || self.indicators.first_child().as_ref() != Some(self.pool.upcast_ref()),
         );
-        let Some(pool) = hub.pool else {
+        let Some(budget) = budget else {
             return;
         };
-        self.reserved.set_label(&format!(
-            "{} / {} W",
-            model::whole_watts(pool.reserved_mw),
-            model::whole_watts(pool.budget_mw)
-        ));
-        self.pool.set_tooltip_text(Some(&format!(
-            "{} of {} reserved",
-            model::watts(pool.reserved_mw),
-            model::watts(pool.budget_mw)
-        )));
+        self.reserved.set_label(&budget.text);
+        self.pool.set_tooltip_text(Some(&budget.help));
     }
 }
 

@@ -20,36 +20,35 @@ struct DeviceRowView: View {
                 }
             }
             attachment
-            if showsPower, let policy = device.policyLabel {
+            if showsPower, let policy = device.display.policy {
                 Text(policy).foregroundStyle(.secondary)
             }
             HStack(spacing: 8) {
                 label.frame(maxWidth: .infinity, alignment: .leading)
-                ConnectionMarks(device: device, showsPower: showsPower, selected: selected)
+                ConnectionMarks(display: device.display, showsPower: showsPower, selected: selected)
                     .fixedSize()
             }
             .frame(width: 180)
-            ProgressMark(mark: device.mark, activity: device.activity)
+            ProgressMark(mark: device.mark, activity: device.display.activity?.help)
         }
         .accessibilityElement(children: .combine)
     }
 
     private var attachment: some View {
         HStack(spacing: 7) {
-            if let name = device.name {
+            if let name = device.display.name {
                 ViewThatFits(in: .horizontal) {
-                    Text(name).fixedSize()
-                    Text(Device.shortName(name))
+                    Text(name.text).fixedSize()
+                    Text(Device.shortName(name.text))
                 }
-                .foregroundStyle(device.port.device == nil && device.port.power?.agreement != .supply ? .secondary : .primary)
+                .foregroundStyle(name.placeholder ? .secondary : .primary)
                 .lineLimit(1)
-                .help(name)
+                .help(name.text)
             }
-            if let status = showsPower ? device.powerStatus : device.rowStatus {
-                let failed = device.port.fault != nil || device.mark == .failed
-                Text(status)
+            if let status = showsPower ? device.display.powerStatus : device.display.status {
+                Text(status.text)
                     .font(.callout)
-                    .foregroundStyle(failed && !selected ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(status.alert && !selected ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
                     .fixedSize(horizontal: false, vertical: true)
                     .layoutPriority(1)
             }
@@ -66,49 +65,40 @@ struct DeviceRowView: View {
 }
 
 private struct ConnectionMarks: View {
-    let device: Device
+    let display: AgentState.PortDisplay
     let showsPower: Bool
     let selected: Bool
 
     var body: some View {
         HStack(spacing: 4) {
             if showsPower {
-                if let agreement = device.agreement {
-                    Text(agreement)
+                if let rating = display.rating {
+                    Text(rating)
                         .monospacedDigit()
                         .foregroundStyle(.primary)
-                        .help(device.powerHelp)
+                        .help(display.power?.help ?? "")
                 }
             } else {
                 MarkPlace {
-                    if device.port.enabled, let problem = device.sharing?.problem {
-                        Image(systemName: "exclamationmark.triangle")
-                            .foregroundStyle(.orange)
-                            .help(problem)
-                            .accessibilityLabel("USB internet sharing. \(problem)")
-                    } else if device.port.enabled, device.sharesInternet {
-                        Image(systemName: DeviceSymbol.lan)
-                            .help("Sharing internet over USB")
-                            .accessibilityLabel("Sharing internet over USB")
+                    if let sharing = display.sharing {
+                        Image(systemName: sharing.kind == .problem ? "exclamationmark.triangle" : DeviceSymbol.lan)
+                            .foregroundStyle(sharing.kind == .problem ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                            .help(sharing.help)
+                            .accessibilityLabel(sharing.help)
                     }
                 }
                 MarkPlace {
-                    if device.port.enabled, let link = device.port.link {
-                        let title = link.title(mbps: device.port.linkMbps)
-                        Image(systemName: "cable.connector")
-                            .symbolRenderingMode(.palette)
-                            .foregroundStyle(Color.secondary, link == .usb3 ? Color.accentColor : Color.secondary)
-                            .help(title)
-                            .accessibilityLabel(title)
+                    if let link = display.link {
+                        LinkMark(link: link)
                     }
                 }
             }
             MarkPlace {
-                if let mark = device.powerMark {
-                    Image(systemName: mark.symbol)
-                        .foregroundStyle(selected ? Color.primary : mark.color)
-                        .help(device.powerHelp)
-                        .accessibilityLabel(device.powerHelp)
+                if let power = display.power {
+                    Image(systemName: power.kind.symbol)
+                        .foregroundStyle(selected ? Color.primary : power.kind.color)
+                        .help(power.help)
+                        .accessibilityLabel(power.help)
                 }
             }
         }
@@ -116,7 +106,20 @@ private struct ConnectionMarks: View {
     }
 }
 
-private extension PowerMark {
+/// A USB link, with the accent colour marking USB 3.
+struct LinkMark: View {
+    let link: AgentState.Mark<AgentState.USBLink>
+
+    var body: some View {
+        Image(systemName: "cable.connector")
+            .symbolRenderingMode(.palette)
+            .foregroundStyle(Color.secondary, link.kind == .usb3 ? Color.accentColor : Color.secondary)
+            .help(link.help)
+            .accessibilityLabel(link.help)
+    }
+}
+
+private extension AgentState.PortDisplay.PowerMark {
     var symbol: String {
         switch self {
         case .on: "bolt.fill"

@@ -217,6 +217,49 @@ public partial class FactRow : Grid
     }
 }
 
+/// Facts in the agent's order and words. Rows last until the labels change, so a changing
+/// value keeps its selection.
+public sealed partial class FactList : StackPanel
+{
+    private readonly FactRow? live;
+    private List<(string Label, bool Live)> shown = [];
+
+    /// `live` is the row that keeps a reading current, placed where the agent lists it.
+    public FactList(FactRow? live = null)
+    {
+        Spacing = 8;
+        this.live = live;
+    }
+
+    public void Show(IReadOnlyList<Fact> facts)
+    {
+        var next = facts.Select(fact => (fact.Label, fact.Live is not null && live is not null)).ToList();
+        if (!shown.SequenceEqual(next))
+        {
+            shown = next;
+            Children.Clear();
+            foreach (var (label, reading) in next)
+            {
+                if (reading)
+                {
+                    live!.Label.Text = label;
+                }
+                Children.Add(reading ? live : new FactRow(label));
+            }
+        }
+        for (var i = 0; i < facts.Count; i++)
+        {
+            var row = (FactRow)Children[i];
+            if (row != live)
+            {
+                row.Value = facts[i].Value;
+            }
+            row.Alert = facts[i].Alert;
+            ToolTipService.SetToolTip(row, facts[i].Help);
+        }
+    }
+}
+
 /// A single operation in the device inspector.
 public sealed partial class OperationLine : Grid
 {

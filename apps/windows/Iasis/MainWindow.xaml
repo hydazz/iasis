@@ -196,7 +196,8 @@
                                         </Grid>
                                         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" Visibility="{x:Bind NoticeVisibility, Mode=OneWay}">
                                             <FontIcon Glyph="&#xE7BA;" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                            <TextBlock Grid.Column="1" Text="{x:Bind Notice, Mode=OneWay}" Style="{StaticResource Secondary}" TextWrapping="Wrap" />
+                                            <TextBlock Grid.Column="1" Text="{x:Bind Notice, Mode=OneWay}" Style="{StaticResource Secondary}" TextWrapping="Wrap"
+                                                       VerticalAlignment="Center" FontWeight="Normal" FontSize="14" />
                                         </Grid>
                                         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" Visibility="{x:Bind RequiredVisibility, Mode=OneWay}">
                                             <FontIcon Glyph="&#xE896;" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />

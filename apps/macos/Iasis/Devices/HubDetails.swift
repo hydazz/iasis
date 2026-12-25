@@ -34,39 +34,32 @@ struct HubDetails: View {
                         Text("Updating this hub will disconnect all devices and reset each port's power settings.")
                     }
             }
-            if !hub.ports.isEmpty {
-                Section("Power") { power }
+            if !hub.display.power.isEmpty {
+                Section("Power") { Facts(facts: hub.display.power) }
             }
-            Section("About") {
-                LabeledContent("Serial Number", value: hub.serial)
-                LabeledContent("Hardware Version", value: hub.hardware ?? "Unknown")
-                if !hub.firmware.isEmpty {
-                    LabeledContent("IasisOS", value: hub.firmware)
-                }
-            }
+            Section("About") { Facts(facts: hub.display.about) }
         }
         .formStyle(.grouped)
         .textSelection(.enabled)
     }
+}
 
-    @ViewBuilder private var power: some View {
-        let onHost = hub.supply == .host || hub.ports.contains { $0.feed == .host }
-        let allowance = onHost ? hub.hostAllowanceMa : nil
-        // A contract or a host current already says where the power comes from.
-        if hub.supplyProfile == nil, allowance == nil {
-            LabeledContent("Power Source", value: hub.supply.title)
-        }
-        if let profile = hub.supplyProfile {
-            LabeledContent("PD Contract", value: profile.reading)
-        }
-        if let pool = hub.pool {
-            LabeledContent("Reserved", value: "\(watts(pool.reservedMw)) of \(watts(pool.budgetMw))")
-        }
-        if let allowance {
-            LabeledContent("Host Current", value: amps(allowance))
-        }
-        if onHost, let limit = hub.hostLimitMa {
-            LabeledContent("Shared by Ports", value: amps(limit))
+/// Facts in the agent's order and words.
+struct Facts: View {
+    let facts: [AgentState.Fact]
+    /// The port whose readings stay live.
+    var live: (device: Device, model: AgentModel)?
+
+    var body: some View {
+        // Two devices behind a hub can share a name.
+        ForEach(Array(facts.enumerated()), id: \.offset) { _, fact in
+            if fact.live == .voltage, let live {
+                VoltageRow(label: fact.label, device: live.device, model: live.model)
+            } else if fact.alert {
+                LabeledContent(fact.label) { Text(fact.value).foregroundStyle(.red) }
+            } else {
+                LabeledContent(fact.label, value: fact.value).help(fact.help ?? "")
+            }
         }
     }
 }

@@ -10,11 +10,12 @@ use chrono::{DateTime, Utc};
 use gtk::{gio, glib};
 use iasis_api::{
     EraseVerdict, JobKind, OperationState, OperationStep, OperationSummary, PortStatus,
-    PowerAgreement, Prerequisite, StepKind, StepState, UsbIdentity,
+    Prerequisite, StepKind, StepState,
+    display::{Fact, PortDetails, Remark},
 };
 
 use crate::{
-    model::{self, Device, DeviceActions, Mark, Note},
+    model::{self, Device, DeviceActions, Mark},
     policy::PolicyEditor,
     row::{Glyph, INFO_ICON, MarkView, WARNING_ICON, set_class},
     timeline::Voltage,
@@ -242,10 +243,91 @@ pub fn property(title: &str) -> adw::ActionRow {
         .build()
 }
 
+/// Facts in the agent's order and words. A row lasts until a label at or before it changes, so
+/// a changing value keeps its selection and a live reading keeps its stream.
+pub struct Facts {
+    parent: Parent,
+    /// The label leads, as a device's name does. Otherwise the value does.
+    titled: bool,
+    rows: RefCell<Vec<(String, bool, adw::ActionRow)>>,
+    voltage: Rc<Voltage>,
+}
+
+enum Parent {
+    Group(adw::PreferencesGroup),
+    Expander(adw::ExpanderRow),
+}
+
+impl Facts {
+    pub fn new(group: &adw::PreferencesGroup) -> Self {
+        Self::within(Parent::Group(group.clone()), false)
+    }
+
+    fn within(parent: Parent, titled: bool) -> Self {
+        Self {
+            parent,
+            titled,
+            rows: RefCell::default(),
+            voltage: Voltage::new(property("Voltage")),
+        }
+    }
+
+    /// `live` is the port whose readings stay current.
+    pub fn show(&self, facts: &[Fact], live: Option<&Device>) {
+        let mut rows = self.rows.borrow_mut();
+        let kept = rows
+            .iter()
+            .zip(facts)
+            .take_while(|((label, live, _), fact)| {
+                *label == fact.label && *live == fact.live.is_some()
+            })
+            .count();
+        for (_, _, row) in rows.drain(kept..) {
+            match &self.parent {
+                Parent::Group(group) => group.remove(&row),
+                Parent::Expander(expander) => expander.remove(&row),
+            }
+        }
+        for fact in &facts[kept..] {
+            let row = if fact.live.is_some() {
+                self.voltage.row.set_title(&fact.label);
+                self.voltage.row.clone()
+            } else if self.titled {
+                adw::ActionRow::builder()
+                    .title(&fact.label)
+                    .use_markup(false)
+                    .title_selectable(true)
+                    .subtitle_selectable(true)
+                    .build()
+            } else {
+                property(&fact.label)
+            };
+            match &self.parent {
+                Parent::Group(group) => group.add(&row),
+                Parent::Expander(expander) => expander.add_row(&row),
+            }
+            rows.push((fact.label.clone(), fact.live.is_some(), row));
+        }
+        for ((_, _, row), fact) in rows.iter().zip(facts) {
+            if fact.live.is_none() {
+                row.set_subtitle(&fact.value);
+            }
+            row.set_tooltip_text(fact.help.as_deref());
+            set_class(row, "alert", fact.alert);
+        }
+        let live = live.filter(|_| facts.iter().any(|fact| fact.live.is_some()));
+        self.voltage.show(live);
+        match &self.parent {
+            Parent::Group(group) => group.set_visible(!facts.is_empty()),
+            Parent::Expander(expander) => expander.set_visible(!facts.is_empty()),
+        }
+    }
+}
+
 /// What the status group shows, to rebuild it only when that changes.
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 struct Status {
-    attention: Option<Note>,
+    attention: Option<Remark>,
     installed: Option<String>,
     operations: Vec<OperationSummary>,
     finish: Option<DateTime<Utc>>,
@@ -268,34 +350,16 @@ pub struct Inspector {
     status_rows: RefCell<Vec<gtk::Widget>>,
     shown_status: RefCell<Option<Status>>,
     progress: RefCell<Option<ProgressDetail>>,
-    identity: adw::PreferencesGroup,
-    state: adw::ActionRow,
-    system: adw::ActionRow,
-    usb_id: adw::ActionRow,
-    serial: adw::ActionRow,
-    ecid: adw::ActionRow,
-    port: adw::ActionRow,
-    label: adw::ActionRow,
-    usb: adw::ActionRow,
-    partner: adw::ActionRow,
-    orientation: adw::ActionRow,
-    voltage: Rc<Voltage>,
-    source: adw::ActionRow,
-    power: adw::ActionRow,
-    output: adw::ActionRow,
-    reserved: adw::ActionRow,
-    sharing: adw::ActionRow,
-    connection: adw::PreferencesGroup,
-    cable: adw::ExpanderRow,
-    cable_kind: adw::ActionRow,
-    cable_current: adw::ActionRow,
-    cable_usb: adw::ActionRow,
+    identity: Facts,
+    /// The connection, or the port's power while the window shows power.
+    connection: Facts,
+    cable: Facts,
+    cable_group: adw::PreferencesGroup,
     pub policy: Rc<PolicyEditor>,
     controls: adw::PreferencesGroup,
     power_actions: [adw::ButtonRow; 2],
     pub timeline: gtk::Button,
-    connected: adw::PreferencesGroup,
-    connected_rows: RefCell<Vec<(UsbIdentity, adw::ActionRow)>>,
+    connected: Facts,
 }
 
 impl Inspector {
@@ -368,54 +432,9 @@ impl Inspector {
         let connected = adw::PreferencesGroup::builder()
             .title("Connected Devices")
             .build();
-        let (state, system, usb_id, serial, ecid) = (
-            property("State"),
-            property("System"),
-            property("USB ID"),
-            property("Serial Number"),
-            property("ECID"),
-        );
-        for row in [&state, &system, &usb_id, &serial, &ecid] {
-            identity.add(row);
-        }
-        let (port, label, usb, voltage, source, power, output, reserved, sharing) = (
-            property("Port"),
-            property("Label"),
-            property("USB Link"),
-            property("Voltage"),
-            property("Power Source"),
-            property("Power"),
-            property("Output"),
-            property("Reserved"),
-            property("Internet Sharing"),
-        );
-        let (partner, orientation) = (property("PD Partner"), property("CC Orientation"));
-        for row in [
-            &source,
-            &voltage,
-            &power,
-            &output,
-            &reserved,
-            &port,
-            &label,
-            &usb,
-            &sharing,
-            &partner,
-            &orientation,
-        ] {
-            connection.add(row);
-        }
         let cable = adw::ExpanderRow::builder().title("Cable Details").build();
-        let (cable_kind, cable_current, cable_usb) = (
-            property("Cable Type"),
-            property("Rated Current"),
-            property("USB Rating"),
-        );
-        cable_usb.set_tooltip_text(Some("USB signalling rate per lane"));
-        for row in [&cable_kind, &cable_current, &cable_usb] {
-            cable.add_row(row);
-        }
-        connection.add(&cable);
+        let cable_group = adw::PreferencesGroup::new();
+        cable_group.add(&cable);
         let policy = PolicyEditor::new();
         let controls = adw::PreferencesGroup::new();
         let power_actions = ["win.power-on", "win.power-off"].map(|name| {
@@ -430,6 +449,7 @@ impl Inspector {
         page.append(&policy.widget);
         page.append(&timeline);
         page.append(&connection);
+        page.append(&cable_group);
         page.append(&connected);
         let scrolled = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
@@ -453,34 +473,15 @@ impl Inspector {
             status_rows: RefCell::default(),
             shown_status: RefCell::default(),
             progress: RefCell::default(),
-            identity,
-            state,
-            system,
-            usb_id,
-            serial,
-            ecid,
-            port,
-            label,
-            usb,
-            partner,
-            orientation,
-            voltage: Voltage::new(voltage),
-            source,
-            power,
-            output,
-            reserved,
-            sharing,
-            connection,
-            cable,
-            cable_kind,
-            cable_current,
-            cable_usb,
+            identity: Facts::new(&identity),
+            connection: Facts::new(&connection),
+            cable: Facts::within(Parent::Expander(cable), false),
+            cable_group,
             policy,
             controls,
             power_actions,
             timeline,
-            connected,
-            connected_rows: RefCell::default(),
+            connected: Facts::within(Parent::Group(connected), true),
         }
     }
 
@@ -514,7 +515,6 @@ impl Inspector {
                 button.set_title(label);
             }
         }
-        self.voltage.show(single.filter(|d| power || d.is_supply()));
         self.timeline.set_visible(power && single.is_some());
 
         if let Some(device) = single {
@@ -533,9 +533,7 @@ impl Inspector {
             self.widget.set_visible_child_name("device");
             self.header.set_visible(false);
             self.status.set_visible(false);
-            self.connection.set_visible(false);
-            self.identity.set_visible(false);
-            self.connected.set_visible(false);
+            self.show_details(None, &[], None);
             return;
         }
         let off = single.is_some_and(|device| !device.port.enabled);
@@ -557,16 +555,8 @@ impl Inspector {
         self.widget.set_visible_child_name("device");
         // USB discovery doesn't change which port the controls operate.
         self.header.set_visible(false);
-        self.identity.set_visible(false);
-        self.connected.set_visible(false);
-        self.cable.set_visible(false);
-        self.status.set_visible(false);
-        self.shown_status.take();
-        self.progress.take();
-        self.show_port(device, true);
-        for row in [&self.usb, &self.partner, &self.orientation, &self.sharing] {
-            row.set_visible(false);
-        }
+        self.show_status(device, true);
+        self.show_details(None, &device.port.display.details.power, Some(device));
     }
 
     fn show_header(&self, device: &Device) {
@@ -575,164 +565,61 @@ impl Inspector {
             .set_icon_name(Some(device.kind().unwrap_or(model::UNKNOWN_ICON)));
         let name = device.name();
         self.header.set_visible(name.is_some());
-        self.name.set_label(name.as_deref().unwrap_or_default());
-        self.name.set_tooltip_text(name.as_deref());
+        self.name.set_label(name.unwrap_or_default());
+        self.name.set_tooltip_text(name);
         self.model
             .set_label(device.port.model.as_deref().unwrap_or_default());
         self.model.set_visible(device.port.model.is_some());
     }
 
-    fn show_port(&self, device: &Device, power: bool) {
-        self.connection.set_visible(true);
-        let port = &device.port;
-        self.port.set_visible(!power);
-        self.port
-            .set_subtitle(&model::port_location(&device.hub_title, port.number));
-        show_value(&self.label, port.label.as_deref().filter(|_| !power));
-        show_value(&self.source, device.alternate_source());
-        if let Some(reading) = port
-            .power
-            .filter(|r| !power || r.agreement != PowerAgreement::Supply)
-        {
-            self.power
-                .set_title(model::power_title_for(reading.agreement));
-            show_value(&self.power, Some(&model::power_reading(reading)));
-        } else {
-            self.power.set_visible(false);
-        }
-        show_value(
-            &self.output,
-            match port.status {
-                PortStatus::WaitingForPower if power => {
-                    port.hint.as_ref().map(|hint| hint.detail.as_str())
-                }
-                PortStatus::Fault if power => port.fault.as_deref(),
-                _ => device.output(),
-            },
-        );
-        set_class(&self.output, "alert", port.fault.is_some());
-        show_value(
-            &self.reserved,
-            (power && port.reserved_mw > 0)
-                .then(|| model::watts(port.reserved_mw))
-                .as_deref(),
-        );
-    }
-
     fn show_device(&self, device: &Device) {
         self.widget.set_visible_child_name("device");
         self.show_header(device);
-        self.show_status(device);
+        self.show_status(device, false);
+        let details = &device.port.display.details;
+        self.show_details(Some(details), &details.connection, Some(device));
+    }
 
-        let port = &device.port;
-        self.identity.set_visible(device.has_identity());
-        show_value(&self.state, device.state());
-        self.system.set_visible(port.system.is_some());
-        if let Some(system) = &port.system {
-            self.system.set_subtitle(&format!(
-                "{} {} ({})",
-                system.os, system.version, system.build
-            ));
-        }
-        let usb = port.usb_device.as_ref();
-        show_value(&self.usb_id, usb.map(model::usb_id).as_deref());
-        self.usb_id
-            .set_tooltip_text(usb.and_then(|usb| usb.vendor.as_deref()));
-        show_value(&self.serial, port.serial.as_deref());
-        show_value(&self.ecid, device.ecid().as_deref());
+    /// The device's own facts are left out while the port is the subject.
+    fn show_details(
+        &self,
+        device: Option<&PortDetails>,
+        connection: &[Fact],
+        live: Option<&Device>,
+    ) {
+        let facts = |facts: fn(&PortDetails) -> &Vec<Fact>| device.map_or(&[][..], |d| facts(d));
+        self.identity.show(facts(|d| &d.identity), None);
+        self.connection.show(connection, live);
+        let cable = facts(|d| &d.cable);
+        self.cable_group.set_visible(!cable.is_empty());
+        self.cable.show(cable, None);
+        self.connected.show(facts(|d| &d.connected), None);
+    }
 
-        self.show_port(device, false);
-        show_value(&self.usb, model::usb_title(port).as_deref());
-        let partner = port.pd_partner.as_ref().map(|partner| {
-            let id = model::usb_id(partner);
-            match &partner.vendor {
-                Some(vendor) => format!("{vendor} ({id})"),
-                None => id,
+    fn show_status(&self, device: &Device, power: bool) {
+        let display = &device.port.display;
+        let status = if power {
+            Status {
+                attention: display.note.clone(),
+                ..Status::default()
             }
-        });
-        show_value(&self.partner, partner.as_deref());
-        show_value(&self.orientation, port.orientation.as_deref());
-        self.sharing.set_visible(device.sharing.is_some());
-        let problem = device
-            .sharing
-            .as_ref()
-            .and_then(|sharing| sharing.problem.as_deref());
-        set_class(&self.sharing, "alert", problem.is_some());
-        self.sharing
-            .set_subtitle(problem.unwrap_or(if device.shares_internet() {
-                "Active"
-            } else {
-                "Inactive"
-            }));
-        self.cable.set_visible(port.cable.is_some());
-        if let Some(cable) = &port.cable {
-            let kind = if cable.active { "Active" } else { "Passive" };
-            let label = if cable.supported {
-                kind.to_owned()
-            } else {
-                format!("{kind} (unsupported)")
-            };
-            show_value(&self.cable_kind, Some(&label));
-            let current = cable.milliamps.map(|current| match current {
-                0 => "No VBUS".into(),
-                current => model::amps(current.into()),
-            });
-            show_value(&self.cable_current, current.as_deref());
-            show_value(&self.cable_usb, cable.usb.as_deref());
-        }
-        self.show_connected(&port.connected_devices);
-    }
-
-    fn show_connected(&self, devices: &[UsbIdentity]) {
-        self.connected.set_visible(!devices.is_empty());
-        let mut rows = self.connected_rows.borrow_mut();
-        if rows.iter().map(|(device, _)| device).eq(devices) {
-            return;
-        }
-        for (_, row) in rows.drain(..) {
-            self.connected.remove(&row);
-        }
-        for device in devices {
-            let name = device.product.as_deref().unwrap_or("Unknown Device");
-            let row = adw::ActionRow::builder()
-                .use_markup(false)
-                .title(format!("{name} ({})", model::usb_id(device)))
-                .title_selectable(true)
-                .build();
-            row.set_tooltip_text(device.vendor.as_deref());
-            self.connected.add(&row);
-            rows.push((device.clone(), row));
-        }
-    }
-
-    fn show_status(&self, device: &Device) {
-        let status = Status {
-            attention: device.note(),
-            installed: device.installed_system(),
-            operations: device.port.operations.clone(),
-            finish: match device.port.status {
-                PortStatus::Working { finish_at, .. } => finish_at,
-                _ => None,
-            },
-            activity: match device.port.status {
-                // A running operation shows its own restart.
-                PortStatus::Restarting
-                    if device
-                        .port
-                        .operations
-                        .iter()
-                        .any(|op| op.state == OperationState::Running) =>
-                {
-                    None
-                }
-                PortStatus::Restarting | PortStatus::EnteringDfu | PortStatus::DfuUnconfirmed => {
-                    device.activity()
-                }
-                _ if device.port.operations.is_empty() => device.activity(),
-                _ => None,
-            },
-            mark: device.mark(),
-            needs: device.needs.clone(),
+        } else {
+            Status {
+                attention: display.note.clone(),
+                installed: device.installed_system(),
+                operations: device.port.operations.clone(),
+                finish: match device.port.status {
+                    PortStatus::Working { finish_at, .. } => finish_at,
+                    _ => None,
+                },
+                activity: display
+                    .activity
+                    .as_ref()
+                    .filter(|a| a.standalone)
+                    .map(|a| a.help.clone()),
+                mark: device.mark(),
+                needs: device.needs.clone(),
+            }
         };
         if self.shown_status.borrow().as_ref() == Some(&status) {
             return;
@@ -749,7 +636,7 @@ impl Inspector {
             icon.set_valign(gtk::Align::Start);
             set_class(&icon, "error", note.alert);
             row.append(&icon);
-            let label = message(note.detail.as_deref().unwrap_or(&note.text));
+            let label = message(&note.text);
             label.remove_css_class("caption");
             row.append(&label);
             rows.push(preferences_row(&row));
@@ -831,9 +718,4 @@ impl Inspector {
             progress.tick(now);
         }
     }
-}
-
-fn show_value(row: &adw::ActionRow, value: Option<&str>) {
-    row.set_visible(value.is_some());
-    row.set_subtitle(value.unwrap_or_default());
 }

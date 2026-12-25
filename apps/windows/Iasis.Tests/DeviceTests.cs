@@ -12,20 +12,10 @@ public class DeviceTests
     private static DeviceActions Actions(IEnumerable<Device> devices) => new(devices.ToList());
 
     [Fact]
-    public void PrecisePowerReadingsDistinguishAnAllowanceFromAContract()
-    {
-        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-AU");
-        Assert.Equal("5 V 900 mA (4.5 W)", new PortPower(PowerAgreement.TypeC, 5000, 900).Reading());
-        Assert.Equal("20 V 780 mA (15.6 W)", new PortPower(PowerAgreement.Pd, 20000, 780).Reading());
-        Assert.Equal("20 V 2.25 A (45 W)", new PortPower(PowerAgreement.Pd, 20000, 2250).Reading());
-        Assert.Equal("20 V 0 A (0 W)", new PortPower(PowerAgreement.Pd, 20000, 0).Reading());
-    }
-
-    [Fact]
     public void ASupplyTakesOnlyWhatTheHubCanSet()
     {
         CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-AU");
-        Assert.Equal("12.02 V 1.5 A", PowerReadings.Supply("12.02", "1.5")?.Title());
+        Assert.Equal(new PowerPolicy(PolicyMode.Supply, Millivolts: 12020, Milliamps: 1500), PowerReadings.Supply("12.02", "1.5"));
         Assert.Null(PowerReadings.Supply("12.01", "1.5"));
         Assert.Null(PowerReadings.Supply("20.02", "1.5"));
         Assert.Null(PowerReadings.Supply("12", "0.01"));
@@ -43,40 +33,20 @@ public class DeviceTests
         Assert.Equal(TimeSpan.FromMinutes(25), job.Duration(now));
     }
 
-    /// The port's status names the operation whose result the row shows.
     [Fact]
-    public void ARestoredDeviceStillShowsFailedSetup()
+    public void TheMarkAndTrayLabelFollowTheAgentsDisplay()
     {
-        var state = Fixtures.State;
-        var port = state.Hubs[0].Ports[3];
-        port.Status = new PortStatus.Finished(JobKind.AdvanceSetup);
-        port.Operations =
-        [
-            new(JobKind.Restore, OperationState.Complete, "Complete"),
-            new(JobKind.AdvanceSetup, OperationState.Failed, "Failed", "Invalid Profile (MCProfileErrorDomain 1000)"),
-        ];
-        Assert.Equal(Mark.Failed, state.Devices()[3].Mark);
-        Assert.Equal("Setup Failed", state.Devices()[3].RowStatus);
-
-        port.Status = new PortStatus.Finished(JobKind.Restore);
-        port.Operations =
-        [
-            new(JobKind.Restore, OperationState.Unconfirmed, "Unconfirmed", "Installation complete. Erase not confirmed."),
-            new(JobKind.AdvanceSetup, OperationState.Complete, "Complete"),
-        ];
-        Assert.Equal(Mark.Unconfirmed, state.Devices()[3].Mark);
-    }
-
-    [Fact]
-    public void ALivePromptTakesPrecedenceOverProgress()
-    {
-        var state = Fixtures.State;
-        const string instruction = "Unlock the iPad";
-        state.Hubs[0].Ports[2].Operations = [new(JobKind.Restore, OperationState.Intervention, "Unlock", instruction)];
-        var device = state.Devices()[2];
-        Assert.Equal("Unlock", device.RowStatus);
-        Assert.Equal(instruction, device.Activity);
-        Assert.Equal(Mark.Intervention, device.Mark);
+        var device = Fixtures.State.Devices()[2];
+        device.Display.PowerStatus = null;
+        device.Display.Activity = new(ActivityMark.Progress, 42, "Restoring 42%");
+        Assert.Equal(Mark.Progress(0.42), device.Mark);
+        Assert.EndsWith("\t42%", device.TrayLabel);
+        device.Display.Activity = new(ActivityMark.Unconfirmed, null, "Restore unconfirmed");
+        Assert.Equal(Mark.Unconfirmed, device.Mark);
+        device.Display.PowerStatus = new("Overcurrent", true);
+        Assert.EndsWith("\tOvercurrent", device.TrayLabel);
+        device.Display.Activity = null;
+        Assert.Equal(Mark.None, device.Mark);
     }
 
     [Fact]
@@ -203,25 +173,12 @@ public class DeviceTests
     }
 
     [Fact]
-    public void PowerFollowsTheFeedAndTheCommandKeepsItsSetpoint()
+    public void PowerCommandsCountTheirPortsAndKeepEachSetpoint()
     {
         var device = Fixtures.State.Devices()[0];
         var port = device.Port;
-        Assert.Empty(device.PowerRating);
-        Assert.Equal("9 V 3 A", Fixtures.State.Devices()[1].PowerRating);
-        port.Feed = Supply.Host;
-        Assert.Equal("Host", device.PowerRating);
-        var host = device with { HubSupply = Supply.Host };
-        Assert.Null(host.AlternateSource);
-        Assert.Empty(host.PowerRating);
-        Assert.Equal(PowerMark.On, host.Indicator);
-
-        port.Feed = Supply.Off;
         port.Enabled = false;
         port.PowerPolicy = new(PolicyMode.Supply, Millivolts: 20000, Milliamps: 1000);
-        Assert.Equal("20 V 1 A", device.PowerRating);
-        Assert.Equal(PowerMark.Off, device.Indicator);
-        Assert.Equal("Power off", device.PowerHelp);
         Assert.Equal("Turn Power On", Actions([device]).PowerOnTitle);
         var pinned = Assert.Single(new[] { device }.PowerRequests(true));
         var other = Fixtures.State.Devices()[1];
@@ -233,18 +190,6 @@ public class DeviceTests
         Assert.Equal("Turn 2 Ports On", Actions([device, other]).PowerOnTitle);
 
         port.Enabled = true;
-        port.Feed = Supply.External;
-        port.Power = new(PowerAgreement.Supply, 20000, 1000);
-        port.Status = new PortStatus.Supplying(SupplyVoltage.Below);
-        port.Device = null;
-        port.Occupied = true;
-        Assert.Equal("Power Supply", device.Name);
-        port.Device = "USB Serial";
-        Assert.Equal("USB Serial", device.Name);
-        Assert.Equal("20 V 1 A", device.PowerRating);
-        Assert.Equal("Setpoint", device.PowerLabel);
-        Assert.Equal("Below setpoint", device.Output);
-
         port.Fault = "Protection tripped";
         Assert.Equal("Retry Power", Actions([device]).PowerOnTitle);
         port.PowerPolicy = other.Port.PowerPolicy;
@@ -252,60 +197,12 @@ public class DeviceTests
     }
 
     [Fact]
-    public void AttachmentNameFollowsDiscovery()
+    public void AWaitingPortIsEnabledAndCanBeSwitchedOff()
     {
         var device = Fixtures.State.Devices()[0];
-        device.Port.Occupied = true;
-        device.Port.Status = new PortStatus.Identifying();
-        Assert.Equal("Identifying…", device.Name);
-        device.Port.Status = new PortStatus.Idle();
-        Assert.Equal("Unknown Device", device.Name);
-        device.Port.Device = "MacBook Neo";
-        Assert.Equal("MacBook Neo", device.Name);
-    }
-
-    [Fact]
-    public void DevicesKeepPowerIssuesInOnePositionButGiveLiveExceptionsInWords()
-    {
-        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-AU");
-        var device = Fixtures.State.Devices()[0];
-        var port = device.Port;
-        Assert.Equal(PowerMark.None, device.Indicator);
-        port.Feed = Supply.External;
-        Assert.Equal(PowerMark.On, device.Indicator);
-        port.Power = new(PowerAgreement.TypeC, 5000, 3000);
-        Assert.Equal(PowerMark.On, device.Indicator);
-        Assert.Equal("Advertised Power 5 V 3 A (15 W)", device.PowerHelp);
-        port.Power = new(PowerAgreement.Pd, 15000, 2330);
-        Assert.Equal(PowerMark.On, device.Indicator);
-        Assert.Equal("PD Contract 15 V 2.33 A (34.95 W)", device.PowerHelp);
-        port.Power = new(PowerAgreement.Supply, 9000, 1500);
-        port.Status = new PortStatus.Supplying(SupplyVoltage.Below);
-        Assert.Equal(PowerMark.Supply, device.Indicator);
-        Assert.Equal("Below setpoint", device.RowStatus);
-        Assert.Equal("Setpoint 9 V 1.5 A", device.PowerHelp);
-        port.Status = new PortStatus.Supplying(SupplyVoltage.Unavailable);
-        Assert.Equal("Voltage unavailable", device.RowStatus);
-        port.Enabled = false;
-        port.Power = null;
-        port.Status = new PortStatus.Off();
-        Assert.Equal(PowerMark.Off, device.Indicator);
-        port.Enabled = true;
-        port.Status = new PortStatus.WaitingForPower();
-        port.Hint = new("Waiting for power", "Disconnect another device.");
-        Assert.Equal(PowerMark.Waiting, device.Indicator);
-        Assert.Null(device.RowStatus);
-        Assert.Equal("Waiting for power", device.PowerIssue);
-        Assert.Contains("Disconnect another device.", device.PowerHelp);
+        device.Port.Status = new PortStatus.WaitingForPower();
         Assert.Empty(Actions([device]).PowerOn);
         Assert.Single(Actions([device]).PowerOff);
-        port.Fault = "Protection tripped";
-        port.Status = new PortStatus.Fault();
-        Assert.Equal(PowerMark.Fault, device.Indicator);
-        Assert.Null(device.RowStatus);
-        Assert.Equal(port.Fault, device.PowerHelp);
-        Assert.Equal(port.Fault, device.PowerIssue);
-        Assert.Equal(port.Fault, device.Note?.Text);
     }
 
     [Fact]

@@ -63,10 +63,101 @@ nonisolated struct AgentState: Codable, Equatable {
         var brightness: Int
         var ports: [Port]
         var notice: String?
+        var display: HubDisplay
 
         var id: String {
             serial
         }
+    }
+
+    /// The hub as the agent words it.
+    struct HubDisplay: Codable, Equatable {
+        /// An access error, else a power shortage.
+        var message: String?
+        var link: Mark<USBLink>?
+        var budget: Budget?
+        var power: [Fact]
+        var about: [Fact]
+
+        struct Budget: Codable, Equatable {
+            var text: String
+            var help: String
+        }
+    }
+
+    /// The port as the agent words it. The app chooses icons, colours and layout.
+    struct PortDisplay: Codable, Equatable {
+        var name: Name?
+        /// Follows the name in Devices.
+        var status: Remark?
+        /// Follows the name in Power.
+        var powerStatus: Remark?
+        var policy: String?
+        var rating: String?
+        var power: Mark<PowerMark>?
+        var link: Mark<USBLink>?
+        var sharing: Mark<SharingMark>?
+        var activity: Activity?
+        var note: Remark?
+        var details: Details
+
+        struct Name: Codable, Equatable {
+            var text: String
+            /// Stands in for a device nothing has named.
+            var placeholder: Bool
+        }
+
+        struct Remark: Codable, Equatable {
+            var text: String
+            var alert: Bool
+        }
+
+        enum PowerMark: String, Codable {
+            case on, supply, off, waiting, fault
+        }
+
+        enum SharingMark: String, Codable {
+            case active, problem
+        }
+
+        struct Activity: Codable, Equatable {
+            enum Kind: String, Codable {
+                case progress, complete, intervention, failed, unconfirmed
+            }
+
+            var kind: Kind
+            var percent: Int?
+            var help: String
+            var standalone: Bool = true
+        }
+
+        struct Details: Codable, Equatable {
+            var identity: [Fact]
+            var connection: [Fact]
+            var cable: [Fact]
+            var connected: [Fact]
+            var power: [Fact]
+        }
+    }
+
+    /// An icon's meaning and its tooltip.
+    struct Mark<Kind: Codable & Equatable & Sendable>: Codable, Equatable {
+        var kind: Kind
+        var help: String
+    }
+
+    /// One labelled value in a details pane.
+    struct Fact: Codable, Equatable {
+        enum Reading: String, Codable {
+            case voltage
+        }
+
+        var label: String
+        var value: String
+        var help: String?
+        var alert: Bool
+        /// The app keeps this reading current while the fact is on screen.
+        var live: Reading?
     }
 
     struct FirmwareUpdate: Codable, Equatable {
@@ -79,14 +170,6 @@ nonisolated struct AgentState: Codable, Equatable {
         case external
         case host
         case off
-
-        var title: String {
-            switch self {
-            case .external: "External"
-            case .host: "Host"
-            case .off: "Off"
-            }
-        }
     }
 
     struct SupplyProfile: Codable, Equatable {
@@ -99,13 +182,6 @@ nonisolated struct AgentState: Codable, Equatable {
         case noPower = "no_power"
         /// Ports share the host power limit, which is reached.
         case limit
-
-        var title: String {
-            switch self {
-            case .noPower: "Needs Power"
-            case .limit: "Power Limit Reached"
-            }
-        }
     }
 
     struct Cable: Codable, Equatable {
@@ -118,8 +194,6 @@ nonisolated struct AgentState: Codable, Equatable {
     struct USBIdentity: Codable, Equatable {
         let vendorId, productId: Int
         let vendor, product: String?
-
-        var usbID: String { String(format: "%04x:%04x", vendorId, productId) }
     }
 
     struct Port: Codable, Equatable, Identifiable {
@@ -177,6 +251,7 @@ nonisolated struct AgentState: Codable, Equatable {
         var hint: Hint?
         /// ID of the missing host prerequisite for this restore.
         var needs: String?
+        var display: PortDisplay
 
         var id: Int {
             number
@@ -330,6 +405,8 @@ nonisolated struct AgentState: Codable, Equatable {
         case usbHub = "usb_hub"
         /// Another hub, wired to this port by its host port.
         case iasis
+        /// Whatever a manual output drives.
+        case powerSupply = "power_supply"
     }
 
     /// An Apple device's mode. Debug USB isn't one: see `Port.debugUsb`.
@@ -413,20 +490,6 @@ nonisolated struct AgentState: Codable, Equatable {
 
     enum USBLink: String, Codable {
         case usb, usb2, usb3
-
-        var title: String {
-            switch self {
-            case .usb: "USB"
-            case .usb2: "USB 2"
-            case .usb3: "USB 3"
-            }
-        }
-
-        /// Such as "USB 3 (10 Gb/s)".
-        func title(mbps: Int?) -> String {
-            guard let mbps else { return title }
-            return "\(title) (\(mbps >= 1000 ? "\(mbps / 1000) Gb/s" : "\(mbps) Mb/s"))"
-        }
     }
 
     struct Progress: Codable, Equatable {

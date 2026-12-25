@@ -7,79 +7,142 @@
         "name": "Repair Bench",
         "title": "Repair Bench",
         "session": 77,
+        "hardware": null,
         "firmware": "0.1.0",
+        "update": null,
         "upstream_mbps": 10000,
         "supply": "external",
         "supply_profiles": [],
-        "has_power_monitors": false,
+        "supply_profile": null,
+        "host_allowance_ma": null,
+        "host_limit_ma": null,
+        "measured_input_mw": null,
+        "measured_output_mw": null,
+        "shortage": null,
         "pool": {
           "budget_mw": 70443,
           "reserved_mw": 69662
         },
+        "has_power_monitors": false,
         "host": true,
         "restores": true,
         "brightness": 50,
-        "notice": null,
         "ports": [
           {
             "number": 1,
-            "connected_devices": [],
-            "power_cycle": false,
-            "power_policy": {
-              "mode": "automatic"
+            "label": null,
+            "generation": 1,
+            "enabled": true,
+            "occupied": false,
+            "status": {
+              "state": "empty"
             },
-            "switchable": true,
+            "device": null,
+            "kind": null,
+            "downstream_hub": null,
+            "usb_device": null,
+            "connected_devices": [],
+            "pd_partner": null,
+            "orientation": null,
+            "cable": null,
+            "model": null,
+            "serial": null,
+            "system": null,
+            "ecid": null,
+            "usb": null,
+            "mode": null,
             "light": {
               "hue": "off",
               "pulse": false,
               "dim": false
             },
-            "occupied": false,
-            "status": {
-              "state": "empty"
-            },
-            "generation": 1,
-            "usb": null,
-            "debug_usb": false,
             "link": null,
+            "link_mbps": null,
+            "debug_usb": false,
             "feed": "off",
             "power": null,
-            "reserved_mw": 0,
-            "fault": null,
-            "dfu": null,
-            "restart": false,
-            "advance_setup": null,
-            "restore": false,
-            "enabled": true,
-            "job": null,
-            "operations": []
-          },
-          {
-            "number": 2,
-            "connected_devices": [],
-            "power_cycle": true,
+            "switchable": true,
+            "power_cycle": false,
             "power_policy": {
               "mode": "automatic"
             },
-            "switchable": true,
+            "reserved_mw": 0,
+            "fault": null,
+            "dfu": null,
+            "advance_setup": null,
+            "restart": false,
+            "restore": false,
+            "job": null,
+            "awaiting": null,
+            "operations": [],
+            "hint": null,
+            "needs": null,
+            "display": {
+              "name": null,
+              "status": null,
+              "power_status": null,
+              "policy": null,
+              "rating": null,
+              "power": null,
+              "link": null,
+              "sharing": null,
+              "activity": null,
+              "note": null,
+              "details": {
+                "identity": [],
+                "connection": [
+                  {
+                    "label": "Port",
+                    "value": "Repair Bench · 1",
+                    "help": null,
+                    "alert": false,
+                    "live": null
+                  }
+                ],
+                "cable": [],
+                "connected": [],
+                "power": [
+                  {
+                    "label": "Voltage",
+                    "value": "—",
+                    "help": null,
+                    "alert": false,
+                    "live": "voltage"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "number": 2,
+            "label": null,
+            "generation": 2,
+            "enabled": true,
+            "occupied": true,
+            "status": {
+              "state": "dfu"
+            },
+            "device": "MacBook Air (13-inch, M5)",
+            "kind": "macbook",
+            "downstream_hub": null,
+            "usb_device": null,
+            "connected_devices": [],
+            "pd_partner": null,
+            "orientation": null,
+            "cable": null,
+            "model": "Mac17,3",
+            "serial": "TESTDEVICE23",
+            "system": null,
+            "ecid": "00100000a5150007",
+            "usb": "apple",
+            "mode": "dfu",
             "light": {
               "hue": "green",
               "pulse": false,
               "dim": false
             },
-            "occupied": true,
-            "status": {
-              "state": "dfu"
-            },
-            "generation": 2,
-            "device": "MacBook Air (13-inch, M5)",
-            "kind": "macbook",
-            "model": "Mac17,3",
-            "serial": "TESTDEVICE23",
-            "mode": "dfu",
-            "ecid": "00100000a5150007",
-            "usb": "apple",
             "link": "usb2",
+            "link_mbps": null,
             "debug_usb": true,
             "feed": "external",
             "power": {
@@ -87,145 +150,580 @@
               "millivolts": 9000,
               "milliamps": 3000
             },
-            "reserved_mw": 28440,
-            "fault": null,
-            "dfu": "complete",
-            "restart": true,
-            "advance_setup": null,
-            "restore": false,
-            "enabled": true,
-            "job": null,
-            "operations": []
-          },
-          {
-            "number": 3,
-            "connected_devices": [],
-            "power_cycle": false,
+            "switchable": true,
+            "power_cycle": true,
             "power_policy": {
               "mode": "automatic"
             },
-            "switchable": false,
+            "reserved_mw": 28440,
+            "fault": null,
+            "dfu": "complete",
+            "advance_setup": null,
+            "restart": true,
+            "restore": false,
+            "job": null,
+            "awaiting": null,
+            "operations": [],
+            "hint": null,
+            "needs": null,
+            "display": {
+              "name": {
+                "text": "MacBook Air (13-inch, M5)",
+                "placeholder": false
+              },
+              "status": null,
+              "power_status": null,
+              "policy": null,
+              "rating": "9 V 3 A",
+              "power": {
+                "kind": "on",
+                "help": "PD Contract 9 V 3 A (27 W)"
+              },
+              "link": {
+                "kind": "usb2",
+                "help": "USB 2"
+              },
+              "sharing": null,
+              "activity": null,
+              "note": null,
+              "details": {
+                "identity": [
+                  {
+                    "label": "State",
+                    "value": "DFU",
+                    "help": null,
+                    "alert": false,
+                    "live": null
+                  },
+                  {
+                    "label": "Serial Number",
+                    "value": "TESTDEVICE23",
+                    "help": null,
+                    "alert": false,
+                    "live": null
+                  },
+                  {
+                    "label": "ECID",
+                    "value": "0x100000A5150007",
+                    "help": null,
+                    "alert": false,
+                    "live": null
+                  }
+                ],
+                "connection": [
+                  {
+                    "label": "Port",
+                    "value": "Repair Bench · 2",
+                    "help": null,
+                    "alert": false,
+                    "live": null
+                  },
+                  {
+                    "label": "USB Link",
+                    "value": "USB 2, Debug USB",
+                    "help": null,
+                    "alert": false,
+                    "live": null
+                  },
+                  {
+                    "label": "PD Contract",
+                    "value": "9 V 3 A (27 W)",
+                    "help": null,
+                    "alert": false,
+                    "live": null
+                  }
+                ],
+                "cable": [],
+                "connected": [],
+                "power": [
+                  {
+                    "label": "Voltage",
+                    "value": "—",
+                    "help": null,
+                    "alert": false,
+                    "live": "voltage"
+                  },
+                  {
+                    "label": "PD Contract",
+                    "value": "9 V 3 A (27 W)",
+                    "help": null,
+                    "alert": false,
+                    "live": null
+                  },
+                  {
+                    "label": "Reserved",
+                    "value": "28.4 W",
+                    "help": null,
+                    "alert": false,
+                    "live": null
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "number": 3,
+            "label": null,
+            "generation": 3,
+            "enabled": true,
+            "occupied": true,
+            "status": {
+              "state": "working",
+              "kind": "restore",
+              "percent": 43,
+              "finish_at": null
+            },
+            "device": "iPad",
+            "kind": "ipad",
+            "downstream_hub": null,
+            "usb_device": null,
+            "connected_devices": [],
+            "pd_partner": null,
+            "orientation": null,
+            "cable": null,
+            "model": null,
+            "serial": null,
+            "system": null,
+            "ecid": null,
+            "usb": "apple",
+            "mode": "restore",
             "light": {
               "hue": "purple",
               "pulse": true,
               "dim": false
             },
-            "occupied": true,
-            "status": {
-              "state": "working",
-              "kind": "restore",
-              "percent": 43
-            },
-            "generation": 3,
-            "device": "iPad",
-            "kind": "ipad",
-            "mode": "restore",
-            "usb": "apple",
-            "debug_usb": false,
             "link": "usb2",
+            "link_mbps": null,
+            "debug_usb": false,
             "feed": "external",
             "power": {
               "agreement": "pd",
               "millivolts": 5000,
               "milliamps": 3000
             },
+            "switchable": false,
+            "power_cycle": false,
+            "power_policy": {
+              "mode": "automatic"
+            },
             "reserved_mw": 16740,
             "fault": null,
             "dfu": null,
-            "restart": false,
             "advance_setup": null,
+            "restart": false,
             "restore": false,
-            "enabled": true,
             "job": 1,
+            "awaiting": null,
             "operations": [
               {
                 "kind": "restore",
                 "state": "running",
                 "status": "43%"
               }
-            ]
+            ],
+            "hint": null,
+            "needs": null,
+            "display": {
+              "name": {
+                "text": "iPad",
+                "placeholder": false
+              },
+              "status": null,
+              "power_status": null,
+              "policy": null,
+              "rating": "5 V 3 A",
+              "power": {
+                "kind": "on",
+                "help": "PD Contract 5 V 3 A (15 W)"
+              },
+              "link": {
+                "kind": "usb2",
+                "help": "USB 2"
+              },
+              "sharing": {
+                "kind": "active",
+                "help": "Sharing internet over USB"
+              },
+              "activity": {
+                "kind": "progress",
+                "standalone": false,
+                "percent": 43,
+                "help": "Restoring 43%"
+              },
+              "note": null,
+              "details": {
+                "identity": [
+                  {
+                    "label": "State",
+                    "value": "Restore",
+                    "help": null,
+                    "alert": false,
+                    "live": null
+                  }
+                ],
+                "connection": [
+                  {
+                    "label": "Port",
+                    "value": "Repair Bench · 3",
+                    "help": null,
+                    "alert": false,
+                    "live": null
+                  },
+                  {
+                    "label": "USB Link",
+                    "value": "USB 2",
+                    "help": null,
+                    "alert": false,
+                    "live": null
+                  },
+                  {
+                    "label": "PD Contract",
+                    "value": "5 V 3 A (15 W)",
+                    "help": null,
+                    "alert": false,
+                    "live": null
+                  },
+                  {
+                    "label": "Internet Sharing",
+                    "value": "Active",
+                    "help": null,
+                    "alert": false,
+                    "live": null
+                  }
+                ],
+                "cable": [],
+                "connected": [],
+                "power": [
+                  {
+                    "label": "Voltage",
+                    "value": "—",
+                    "help": null,
+                    "alert": false,
+                    "live": "voltage"
+                  },
+                  {
+                    "label": "PD Contract",
+                    "value": "5 V 3 A (15 W)",
+                    "help": null,
+                    "alert": false,
+                    "live": null
+                  },
+                  {
+                    "label": "Reserved",
+                    "value": "16.7 W",
+                    "help": null,
+                    "alert": false,
+                    "live": null
+                  }
+                ]
+              }
+            }
           },
           {
             "number": 4,
-            "connected_devices": [],
-            "power_cycle": true,
-            "power_policy": {
-              "mode": "automatic"
-            },
-            "switchable": true,
-            "light": {
-              "hue": "green",
-              "pulse": false,
-              "dim": false
-            },
+            "label": null,
+            "generation": 4,
+            "enabled": true,
             "occupied": true,
             "status": {
               "state": "finished",
               "kind": "restore"
             },
-            "generation": 4,
             "device": "Mac",
             "kind": "mac",
+            "downstream_hub": null,
+            "usb_device": null,
+            "connected_devices": [],
+            "pd_partner": null,
+            "orientation": null,
+            "cable": null,
+            "model": null,
+            "serial": null,
+            "system": null,
             "ecid": "00020000a5150009",
             "usb": "apple",
-            "debug_usb": false,
+            "mode": null,
+            "light": {
+              "hue": "green",
+              "pulse": false,
+              "dim": false
+            },
             "link": "usb3",
+            "link_mbps": null,
+            "debug_usb": false,
             "feed": "external",
             "power": {
               "agreement": "pd",
               "millivolts": 9000,
               "milliamps": 2600
             },
+            "switchable": true,
+            "power_cycle": true,
+            "power_policy": {
+              "mode": "automatic"
+            },
             "reserved_mw": 24482,
             "fault": null,
             "dfu": "enter",
-            "restart": true,
             "advance_setup": null,
+            "restart": true,
             "restore": true,
-            "enabled": true,
             "job": 2,
+            "awaiting": null,
             "operations": [
               {
                 "kind": "restore",
                 "state": "complete",
                 "status": "Complete"
               }
-            ]
+            ],
+            "hint": null,
+            "needs": null,
+            "display": {
+              "name": {
+                "text": "Mac",
+                "placeholder": false
+              },
+              "status": null,
+              "power_status": null,
+              "policy": null,
+              "rating": "9 V 2.6 A",
+              "power": {
+                "kind": "on",
+                "help": "PD Contract 9 V 2.6 A (23.4 W)"
+              },
+              "link": {
+                "kind": "usb3",
+                "help": "USB 3"
+              },
+              "sharing": {
+                "kind": "problem",
+                "help": "Internet sharing: Cannot open USB interface"
+              },
+              "activity": {
+                "kind": "complete",
+                "standalone": false,
+                "percent": null,
+                "help": "Restore complete"
+              },
+              "note": null,
+              "details": {
+                "identity": [
+                  {
+                    "label": "ECID",
+                    "value": "0x20000A5150009",
+                    "help": null,
+                    "alert": false,
+                    "live": null
+                  }
+                ],
+                "connection": [
+                  {
+                    "label": "Port",
+                    "value": "Repair Bench · 4",
+                    "help": null,
+                    "alert": false,
+                    "live": null
+                  },
+                  {
+                    "label": "USB Link",
+                    "value": "USB 3",
+                    "help": null,
+                    "alert": false,
+                    "live": null
+                  },
+                  {
+                    "label": "PD Contract",
+                    "value": "9 V 2.6 A (23.4 W)",
+                    "help": null,
+                    "alert": false,
+                    "live": null
+                  },
+                  {
+                    "label": "Internet Sharing",
+                    "value": "Cannot open USB interface",
+                    "help": null,
+                    "alert": true,
+                    "live": null
+                  }
+                ],
+                "cable": [],
+                "connected": [],
+                "power": [
+                  {
+                    "label": "Voltage",
+                    "value": "—",
+                    "help": null,
+                    "alert": false,
+                    "live": "voltage"
+                  },
+                  {
+                    "label": "PD Contract",
+                    "value": "9 V 2.6 A (23.4 W)",
+                    "help": null,
+                    "alert": false,
+                    "live": null
+                  },
+                  {
+                    "label": "Reserved",
+                    "value": "24.5 W",
+                    "help": null,
+                    "alert": false,
+                    "live": null
+                  }
+                ]
+              }
+            }
           },
           {
             "number": 5,
-            "connected_devices": [],
-            "power_cycle": false,
-            "power_policy": {
-              "mode": "automatic"
+            "label": null,
+            "generation": 5,
+            "enabled": true,
+            "occupied": true,
+            "status": {
+              "state": "fault"
             },
-            "switchable": true,
+            "device": null,
+            "kind": null,
+            "downstream_hub": null,
+            "usb_device": null,
+            "connected_devices": [],
+            "pd_partner": null,
+            "orientation": null,
+            "cable": null,
+            "model": null,
+            "serial": null,
+            "system": null,
+            "ecid": null,
+            "usb": null,
+            "mode": null,
             "light": {
               "hue": "red",
               "pulse": false,
               "dim": false
             },
-            "occupied": true,
-            "status": {
-              "state": "fault"
-            },
-            "generation": 5,
-            "usb": null,
-            "debug_usb": false,
             "link": null,
+            "link_mbps": null,
+            "debug_usb": false,
             "feed": "off",
             "power": null,
+            "switchable": true,
+            "power_cycle": false,
+            "power_policy": {
+              "mode": "automatic"
+            },
             "reserved_mw": 0,
             "fault": "Protection tripped",
             "dfu": null,
-            "restart": false,
             "advance_setup": null,
+            "restart": false,
             "restore": false,
-            "enabled": true,
             "job": null,
-            "operations": []
+            "awaiting": null,
+            "operations": [],
+            "hint": null,
+            "needs": null,
+            "display": {
+              "name": {
+                "text": "Unknown Device",
+                "placeholder": true
+              },
+              "status": null,
+              "power_status": {
+                "text": "Protection tripped",
+                "alert": true
+              },
+              "policy": null,
+              "rating": null,
+              "power": {
+                "kind": "fault",
+                "help": "Protection tripped"
+              },
+              "link": null,
+              "sharing": null,
+              "activity": null,
+              "note": {
+                "text": "Protection tripped",
+                "alert": true
+              },
+              "details": {
+                "identity": [],
+                "connection": [
+                  {
+                    "label": "Port",
+                    "value": "Repair Bench · 5",
+                    "help": null,
+                    "alert": false,
+                    "live": null
+                  }
+                ],
+                "cable": [],
+                "connected": [],
+                "power": [
+                  {
+                    "label": "Voltage",
+                    "value": "—",
+                    "help": null,
+                    "alert": false,
+                    "live": "voltage"
+                  }
+                ]
+              }
+            }
           }
-        ]
+        ],
+        "notice": null,
+        "display": {
+          "message": null,
+          "link": {
+            "kind": "usb3",
+            "help": "Connected at USB 3 (10 Gb/s)"
+          },
+          "budget": {
+            "text": "70 / 70 W",
+            "help": "69.7 W of 70.4 W reserved"
+          },
+          "power": [
+            {
+              "label": "Power Source",
+              "value": "External",
+              "help": null,
+              "alert": false,
+              "live": null
+            },
+            {
+              "label": "Reserved",
+              "value": "69.7 W of 70.4 W",
+              "help": null,
+              "alert": false,
+              "live": null
+            }
+          ],
+          "about": [
+            {
+              "label": "Serial Number",
+              "value": "A0000000A5150010",
+              "help": null,
+              "alert": false,
+              "live": null
+            },
+            {
+              "label": "Hardware Version",
+              "value": "Unknown",
+              "help": null,
+              "alert": false,
+              "live": null
+            },
+            {
+              "label": "IasisOS",
+              "value": "0.1.0",
+              "help": null,
+              "alert": false,
+              "live": null
+            }
+          ]
+        }
       }
     ],
     "updating_hubs": [],
@@ -238,7 +736,9 @@
         "port": 3,
         "device": "iPad",
         "serial": null,
+        "device_kind": null,
         "started_at": "2027-01-15T05:14:20Z",
+        "finished_at": null,
         "operations": [
           {
             "kind": "restore",
@@ -280,6 +780,7 @@
         "port": 4,
         "device": "Mac",
         "serial": null,
+        "device_kind": null,
         "started_at": "2027-01-15T05:10:20Z",
         "finished_at": "2027-01-15T05:39:20Z",
         "operations": [
@@ -301,6 +802,7 @@
       }
     ],
     "images": {
+      "error": null,
       "images": [
         {
           "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -308,18 +810,19 @@
           "version": "27.2.1",
           "build": "26B131",
           "bytes": 25595954706,
+          "summary": null,
           "models": [
             {
-              "identifier": "MacBookAir10,1",
-              "name": "MacBook Air (M1, Late 2020)",
               "ambiguous": false,
-              "kind": "macbook"
+              "kind": "macbook",
+              "identifier": "MacBookAir10,1",
+              "name": "MacBook Air (M1, Late 2020)"
             },
             {
-              "identifier": "Macmini9,1",
-              "name": "Mac mini (M1, Late 2020)",
               "ambiguous": false,
-              "kind": "mac_mini"
+              "kind": "mac_mini",
+              "identifier": "Macmini9,1",
+              "name": "Mac mini (M1, Late 2020)"
             }
           ],
           "ready": true,
@@ -333,6 +836,7 @@
           "version": "27.2.1",
           "build": "24B156",
           "bytes": 10941876409,
+          "summary": null,
           "models": [],
           "ready": false,
           "error": null,
@@ -345,7 +849,8 @@
         "version": "27.2.1",
         "build": "24B156",
         "bytes": 10941876409,
-        "done": 4704986855
+        "done": 4704986855,
+        "estimated_completion_at": null
       }
     },
     "sharing": {
@@ -356,7 +861,8 @@
         {
           "hub": "A0000000A5150010",
           "port": 3,
-          "active": true
+          "active": true,
+          "problem": null
         },
         {
           "hub": "A0000000A5150010",

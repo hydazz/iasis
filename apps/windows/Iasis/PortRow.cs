@@ -19,37 +19,41 @@ public sealed partial class PortRow(Device device) : INotifyPropertyChanged
 
     public string Number => Device.Port.Number.ToString(System.Globalization.CultureInfo.CurrentCulture);
 
+    private PortDisplay Display => Device.Display;
+
     /// A present device the agent hasn't identified shows a question mark.
-    public string KindGlyph => Device.IsPresent ? Glyphs.Port(Device) : "";
+    public string KindGlyph => Device.IsPresent ? Glyphs.Kind(Device.Port.Kind) : "";
 
     public string Name => Device.Name ?? "";
 
     public string Label => Device.Port.Label ?? "";
 
     /// The name reads secondary until the agent identifies a device.
-    public Style? NameStyle => Device.Port.Device is null && !Device.IsSupply ? Theme.Style("Secondary") : null;
+    public Style? NameStyle => Display.Name?.Placeholder == true ? Theme.Style("Secondary") : null;
 
-    public string StatusText => (power ? Device.PowerIssue : null) ?? Device.RowStatus ?? "";
+    private Remark? Status => power ? Display.PowerStatus : Display.Status;
 
-    public Style StatusStyle => Theme.Style(Device.Port.Fault is not null || Device.Mark.Kind == MarkKind.Failed ? "Critical"
-        : Device.Indicator == PowerMark.Waiting || Device.Port.Status is PortStatus.Supplying { Voltage: not SupplyVoltage.AtSetpoint } ||
-        Device.Mark.Kind is MarkKind.Intervention or MarkKind.Unconfirmed ? "Caution" : "Secondary");
+    public string StatusText => Status?.Text ?? "";
 
-    private UsbLink? Link => !power && Device.Port.Enabled ? Device.Port.Link : null;
+    public Style StatusStyle => Theme.Style(Status?.Alert == true ? "Critical" : "Secondary");
 
-    public Visibility Usb2Visibility => Visible(Link is UsbLink.Usb or UsbLink.Usb2);
+    private Indicator<UsbLink>? Link => power ? null : Display.Link;
 
-    public Visibility Usb3Visibility => Visible(Link == UsbLink.Usb3);
+    public Visibility Usb2Visibility => Visible(Link?.Kind is UsbLink.Usb or UsbLink.Usb2);
 
-    public string PowerGlyph => Device.Indicator switch
+    public Visibility Usb3Visibility => Visible(Link?.Kind == UsbLink.Usb3);
+
+    private PowerMark? Power => Display.Power?.Kind;
+
+    public string PowerGlyph => Power switch
     {
         PowerMark.Waiting => "\uE823",
         PowerMark.Fault => Glyphs.Warning,
-        PowerMark.None => "",
+        null => "",
         _ => Glyphs.Bolt,
     };
 
-    public Style PowerStyle => Theme.Style(Device.Indicator switch
+    public Style PowerStyle => Theme.Style(Power switch
     {
         PowerMark.Supply => "IconSupply",
         PowerMark.Waiting => "IconCaution",
@@ -57,25 +61,24 @@ public sealed partial class PortRow(Device device) : INotifyPropertyChanged
         _ => "IconSecondary",
     });
 
-    public Visibility Circle => Visible(Device.Indicator == PowerMark.Supply);
+    public Visibility Circle => Visible(Power == PowerMark.Supply);
 
-    public Visibility Slash => Visible(Device.Indicator == PowerMark.Off);
+    public Visibility Slash => Visible(Power == PowerMark.Off);
 
-    public double PowerSize => Device.Indicator == PowerMark.Supply ? 11 : 16;
+    public double PowerSize => Power == PowerMark.Supply ? 11 : 16;
 
-    public string ConnectionHelp => string.Join(", ", new[] { Link?.Title(Device.Port.LinkMbps), PowerHelp }
+    public string ConnectionHelp => string.Join(", ", new[] { Link?.Help, PowerHelp }
         .Where(text => !string.IsNullOrEmpty(text)));
 
-    public string PowerHelp => Device.PowerHelp ?? "";
+    public string PowerHelp => Display.Power?.Help ?? "";
 
-    public string Reading => power ? Device.PowerRating : "";
+    public string Reading => power ? Display.Rating ?? "" : "";
 
-    public string Policy => power && Device.Port.PowerPolicy.Mode is PolicyMode.Limit or PolicyMode.Priority
-        ? Device.Port.PowerPolicy.Title() : "";
+    public string Policy => power ? Display.Policy ?? "" : "";
 
     public Mark Mark => Device.Mark;
 
-    public string Activity => Device.Activity ?? "";
+    public string Activity => Display.Activity?.Help ?? "";
 
     private bool power;
 
@@ -95,7 +98,7 @@ public sealed partial class PortRow(Device device) : INotifyPropertyChanged
         {
             var label = Device.Port.Label is { } text ? $", {text}" : "";
             var port = $"Port {Number}{label}, {Device.Name ?? "not connected"}";
-            var status = Device.RowStatus ?? Device.Activity;
+            var status = Display.Status?.Text ?? Display.Activity?.Help;
             return string.Join(", ", new[] { port, status, PowerHelp, Policy }
                 .Where(text => !string.IsNullOrEmpty(text)));
         }
@@ -163,11 +166,12 @@ public sealed partial class HubGroup(string serial) : ObservableCollection<PortR
     public void Update(HubDevices hub, bool updating, bool power)
     {
         Title = hub.Hub.Title;
-        upstream = hub.Hub.Upstream();
-        UpstreamDetail = hub.Hub.UpstreamDetail() ?? "";
-        PoolText = hub.Hub.PoolText() ?? "";
-        PoolDetail = hub.Hub.PoolDetail() ?? "";
-        Notice = hub.Hub.Message() ?? "";
+        var display = hub.Hub.Display;
+        upstream = display.Link?.Kind;
+        UpstreamDetail = display.Link?.Help ?? "";
+        PoolText = display.Budget?.Text ?? "";
+        PoolDetail = display.Budget?.Help ?? "";
+        Notice = display.Message ?? "";
         var update = hub.Hub.Update;
         UpdateVisibility = update is not null && !updating ? Visibility.Visible : Visibility.Collapsed;
         RequiredVisibility = update?.Required == true ? Visibility.Visible : Visibility.Collapsed;

@@ -134,7 +134,7 @@ private struct JobInspector: View {
     var body: some View {
         Form {
             Section {
-                PortField(hub: hub, number: job.port)
+                LabeledContent("Port", value: "\(hub) · \(job.port)")
                 if job.canCancel {
                     Button("Cancel Job") { model.perform([.cancelJob(id: job.id)]) }
                 }

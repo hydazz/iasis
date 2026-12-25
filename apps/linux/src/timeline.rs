@@ -453,10 +453,16 @@ impl Voltage {
             }
         });
         let weak = Rc::downgrade(&this);
+        // A row moved within its list is unmapped for a moment and keeps its stream.
         this.row.connect_unmap(move |_| {
-            if let Some(this) = weak.upgrade() {
-                this.stop();
-            }
+            let weak = weak.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(this) = weak.upgrade()
+                    && !this.row.is_mapped()
+                {
+                    this.stop();
+                }
+            });
         });
         this
     }
@@ -474,7 +480,9 @@ impl Voltage {
     }
 
     fn follow(&self) {
-        self.stop();
+        if self.reader.borrow().is_some() {
+            return;
+        }
         let Some((hub, _, port)) = self.source.borrow().clone() else {
             return;
         };

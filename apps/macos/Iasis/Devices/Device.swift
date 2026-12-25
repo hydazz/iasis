@@ -5,21 +5,19 @@ struct Device: Identifiable, Equatable {
         let hub: String, port: Int
     }
 
-    let hubTitle: String
-    let hubSupply: AgentState.Supply
     let serial: String
     let session: UInt32?
     let port: AgentState.Port
     let job: AgentState.RecordedJob?
-    let sharing: AgentState.Sharing.Port?
     var needs: AgentState.Prerequisite?
 
     var id: ID {
         ID(hub: serial, port: port.number)
     }
 
-    var sharesInternet: Bool {
-        sharing?.active == true
+    /// The agent's wording for the port.
+    var display: AgentState.PortDisplay {
+        port.display
     }
 
     /// During a restart the agent retains the identity while the port is unoccupied.
@@ -28,46 +26,7 @@ struct Device: Identifiable, Equatable {
     }
 
     var name: String? {
-        guard port.enabled else { return nil }
-        if let name = port.device { return name }
-        if isSupply { return "Power Supply" }
-        if port.status == .identifying { return "Identifying…" }
-        return port.occupied ? "Unknown Device" : nil
-    }
-
-    /// A supply drives the port even without a USB device.
-    private var isSupply: Bool {
-        port.occupied && port.powerPolicy.mode == .supply
-    }
-
-    var alternateSource: String? {
-        port.enabled && port.feed != .off && port.feed != hubSupply ? port.feed.title : nil
-    }
-
-    var powerMark: PowerMark? {
-        if let fault = port.fault { return .fault(fault) }
-        if !port.enabled { return .off }
-        if port.status == .waitingForPower { return .waiting }
-        guard port.feed != .off else { return nil }
-        return port.power?.agreement == .supply ? .supply : .on
-    }
-
-    var powerHelp: String {
-        switch powerMark {
-        case let .fault(reason): reason
-        case .waiting: ["Waiting for power", port.hint?.detail].compactMap(\.self).joined(separator: ". ")
-        case .off: "Power off"
-        default: port.power.map { "\($0.quantity) \($0.reading)" } ?? "\(port.feed.title) power"
-        }
-    }
-
-    var output: String? {
-        switch port.status {
-        case .supplying(.below): "Below setpoint"
-        case .supplying(.above): "Above setpoint"
-        case .supplying(.unavailable): "Voltage unavailable"
-        default: nil
-        }
+        display.name?.text
     }
 
     static func shortName(_ name: String) -> String {
@@ -76,139 +35,22 @@ struct Device: Identifiable, Equatable {
 
     /// Anything attached has a symbol. A device the agent hasn't identified gets the unknown one.
     var symbol: String? {
-        if isSupply { return DeviceSymbol.supply }
-        return isPresent ? port.kind.map(DeviceSymbol.kind) ?? DeviceSymbol.unknown : nil
-    }
-
-    var hasIdentity: Bool {
-        port.mode != nil || port.system != nil || port.usbDevice != nil || port.serial != nil || ecid != nil
-    }
-
-    var state: String? {
-        switch port.mode {
-        case .dfu: "DFU"
-        case .portDfu: "Port DFU"
-        case .recovery: "Recovery"
-        case .restore: "Restore"
-        case .booted: "Booted"
-        case nil: nil
-        }
-    }
-
-    /// The USB connection, including routing over the debug pins.
-    var usb: String? {
-        guard let link = port.link?.title(mbps: port.linkMbps) else { return port.debugUsb ? "Debug USB" : nil }
-        return port.debugUsb ? "\(link), Debug USB" : link
-    }
-
-    /// Matches the hexadecimal ECID shown in Apple Configurator.
-    var ecid: String? {
-        port.ecid.flatMap { UInt64($0, radix: 16) }.map { "0x" + String($0, radix: 16, uppercase: true) }
-    }
-
-    var note: Note? {
-        if let fault = port.fault { return Note(fault, alert: true) }
-        return port.hint.map { Note($0.title, detail: $0.detail) }
-    }
-
-    private var operation: AgentState.OperationSummary? {
-        switch port.status {
-        case let .working(kind, _, _), let .finished(kind):
-            port.operations.first { $0.kind == kind }
-        default: nil
-        }
-    }
-
-    /// Keep the operator's next step visible even when the previous step succeeded.
-    var rowStatus: String? {
-        if let operation {
-            switch operation.state {
-            case .intervention: return operation.status
-            case .failed: return operation.kind == .advanceSetup ? "Setup Failed" : "\(operation.kind.title) Failed"
-            case .unconfirmed: return "Unconfirmed"
-            case .complete, .running: break
-            }
-        }
-        if let hint = port.hint, port.status != .waitingForPower { return hint.title }
-        switch port.status {
-        case .waitingForImage: return "Waiting for Image"
-        case .dfuUnconfirmed: return "DFU Unconfirmed"
-        case .supplying: return output
-        default: return nil
-        }
-    }
-
-    var powerStatus: String? {
-        switch powerMark {
-        case let .fault(reason): reason
-        case .waiting: "Waiting for power"
-        case .off: nil
-        default: rowStatus
-        }
-    }
-
-    var policyLabel: String? {
-        switch port.powerPolicy.mode {
-        case .automatic, .supply: nil
-        case .limit, .priority: port.powerPolicy.title
-        }
-    }
-
-    var agreement: String? {
-        if let alternateSource { return alternateSource }
-        if port.powerPolicy.mode == .supply { return port.powerPolicy.title }
-        return port.power.map { voltageAndCurrent($0.millivolts, $0.milliamps) }
+        name == nil ? nil : port.kind.map(DeviceSymbol.kind) ?? DeviceSymbol.unknown
     }
 
     var mark: Mark {
-        switch port.status {
-        case .waitingForImage, .restarting, .enteringDfu: .progress(nil)
-        case .dfuUnconfirmed: .unconfirmed
-        case let .working(_, percent, _):
-            operation?.state == .intervention ? .intervention :
-                .progress(percent.flatMap { $0 > 0 ? Double($0) / 100 : nil })
-        case .finished: operation?.mark ?? .none
-        default: .none
-        }
-    }
-
-    var activity: String? {
-        switch port.status {
-        case .waitingForImage: "Waiting for Image"
-        case .restarting: "Restarting"
-        case .enteringDfu: "Entering DFU"
-        case .dfuUnconfirmed: "DFU Unconfirmed"
-        case let .working(kind, percent, _):
-            if let operation, operation.state == .intervention {
-                operation.detail ?? operation.status
-            } else if kind == .advanceSetup {
-                "Advancing Setup"
-            } else {
-                (kind == .restore ? AgentState.StepKind.restore : .revive).working(percent: percent)
-            }
-        case .finished: operation?.headline
-        default: nil
+        guard let activity = display.activity else { return .none }
+        return switch activity.kind {
+        case .progress: .progress(activity.percent.map { Double($0) / 100 })
+        case .complete: .complete
+        case .intervention: .intervention
+        case .failed: .failed
+        case .unconfirmed: .unconfirmed
         }
     }
 
     var restoreTarget: RestoreTarget {
         RestoreTarget(port: port.number, generation: port.generation, ecid: port.ecid)
-    }
-}
-
-enum PowerMark: Equatable {
-    case on, supply, off, waiting, fault(String)
-}
-
-struct Note: Equatable {
-    let text: String
-    let detail: String?
-    let alert: Bool
-
-    init(_ text: String, detail: String? = nil, alert: Bool = false) {
-        self.text = text
-        self.detail = detail
-        self.alert = alert
     }
 }
 
@@ -308,17 +150,12 @@ extension AgentState {
     var hubDevices: [HubDevices] {
         hubs.map { hub in
             HubDevices(hub: hub, devices: hub.ports.map { port in
-                let portSharing = sharing.ports.first { $0.hub == hub.serial && $0.port == port.number }
-                let needs = missing.first { $0.id == port.needs }
-                return Device(
-                    hubTitle: hub.title,
-                    hubSupply: hub.supply,
+                Device(
                     serial: hub.serial,
                     session: hub.session,
                     port: port,
                     job: port.job.flatMap { id in jobs.last { $0.id == id } },
-                    sharing: portSharing,
-                    needs: needs
+                    needs: missing.first { $0.id == port.needs }
                 )
             })
         }
@@ -389,33 +226,6 @@ extension AgentState.RestorePlan {
     }
 }
 
-extension AgentState.PortPower {
-    var quantity: String {
-        switch agreement {
-        case .pd: "PD Contract"
-        case .typeC: "Advertised Power"
-        case .supply: "Setpoint"
-        }
-    }
-
-    var reading: String {
-        if agreement == .supply { return voltageAndCurrent(millivolts, milliamps) }
-        return profile(millivolts: millivolts, milliamps: milliamps)
-    }
-}
-
-extension AgentState.SupplyProfile {
-    var reading: String {
-        profile(millivolts: millivolts, milliamps: milliamps)
-    }
-}
-
-/// Such as "15 V 3 A (45 W)".
-private func profile(millivolts: Int, milliamps: Int) -> String {
-    let watts = scaled(millivolts * milliamps, by: 1_000_000)
-    return "\(voltageAndCurrent(millivolts, milliamps)) (\(watts) W)"
-}
-
 nonisolated func voltageAndCurrent(_ millivolts: Int, _ milliamps: Int) -> String {
     "\(scaled(millivolts, by: 1000)) V \(amps(milliamps))"
 }
@@ -427,13 +237,4 @@ nonisolated func amps(_ milliamps: Int) -> String {
 nonisolated func scaled(_ value: Int, by divisor: Int) -> String {
     (Decimal(value) / Decimal(divisor))
         .formatted(.number.grouping(.never).precision(.fractionLength(0 ... 6)))
-}
-
-/// Rounded for a list, where `reading` gives the exact agreement.
-func watts(_ milliwatts: Int) -> String {
-    "\(scaled((milliwatts + 50) / 100, by: 10)) W"
-}
-
-func wholeWatts(_ milliwatts: Int) -> Int {
-    (milliwatts + 500) / 1000
 }

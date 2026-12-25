@@ -7,10 +7,9 @@ use std::{
 
 use adw::prelude::*;
 use gtk::glib;
-use iasis_api::TimelineEvent;
+use iasis_api::{TimelineEvent, display::scaled};
 
 use super::Recording;
-use crate::model::scaled;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct EventId {

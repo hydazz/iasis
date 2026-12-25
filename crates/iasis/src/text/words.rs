@@ -1,10 +1,11 @@
 //! The words for values that several views show, so the same fact reads the same everywhere.
 
 use chrono::{DateTime, Utc};
+pub use iasis_api::display::job_kind;
 use iasis_api::{
     DeviceMode, HubView, JobKind, OperationSummary, Pool, PortPower, PortStatus, PortView,
-    PowerAgreement, PowerPolicy, Supply, SupplyProfile, SupplyVoltage, SystemVersion, UsbIdentity,
-    UsbLink,
+    PowerAgreement, PowerPolicy, Supply, SupplyProfile, SystemVersion, UsbIdentity, UsbLink,
+    display,
 };
 use iasis_protocol::ThermistorLocation;
 
@@ -31,13 +32,7 @@ pub fn status(port: &PortView, now: DateTime<Utc>) -> String {
         PortStatus::Finished { kind } => port
             .operation()
             .map_or_else(|| job_kind(kind).into(), headline),
-        PortStatus::Supplying { voltage } => match voltage {
-            SupplyVoltage::AtSetpoint => "",
-            SupplyVoltage::Below => "Below setpoint",
-            SupplyVoltage::Above => "Above setpoint",
-            SupplyVoltage::Unavailable => "Voltage unavailable",
-        }
-        .into(),
+        PortStatus::Supplying { voltage } => display::output(voltage).unwrap_or_default().into(),
         PortStatus::Empty => "No device".into(),
         PortStatus::Idle => port
             .hint
@@ -66,17 +61,7 @@ pub fn working(
     finish_at: Option<DateTime<Utc>>,
     now: DateTime<Utc>,
 ) -> String {
-    let mut text = match (step, percent) {
-        (JobKind::Restore, None) => "Preparing restore",
-        (JobKind::Revive, None) => "Preparing revive",
-        (JobKind::Restore, _) => "Restoring",
-        (JobKind::Revive, _) => "Reviving",
-        (JobKind::AdvanceSetup, _) => "Advancing setup",
-    }
-    .to_owned();
-    if let Some(percent) = percent.filter(|&p| p > 0) {
-        text.push_str(&format!(" {percent}%"));
-    }
+    let mut text = display::working(step, percent);
     if let Some(left) = finish_at.and_then(|at| remaining(at, now)) {
         text.push_str(&format!(" — {left}"));
     }
@@ -95,14 +80,6 @@ pub fn remaining(at: DateTime<Utc>, now: DateTime<Utc>) -> Option<String> {
         1..60 => format!("~{minutes} min"),
         _ => format!("~{} h {} min", minutes / 60, minutes % 60),
     })
-}
-
-pub fn job_kind(kind: JobKind) -> &'static str {
-    match kind {
-        JobKind::Restore => "Restore",
-        JobKind::Revive => "Revive",
-        JobKind::AdvanceSetup => "Advance Setup",
-    }
 }
 
 pub fn headline(op: &OperationSummary) -> String {

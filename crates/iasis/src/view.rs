@@ -153,10 +153,12 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
                     operations: vec![],
                     hint: None,
                     needs: None,
+                    display: Default::default(),
                 }
             })
             .into(),
         notice: None,
+        display: Default::default(),
     };
     hub.measured_output_mw = output_mw(&hub.ports);
     hub

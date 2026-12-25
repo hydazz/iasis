@@ -47,27 +47,16 @@ public sealed partial class DeviceInspector : UserControl
     private readonly HyperlinkButton getPrerequisite = new() { Padding = new Thickness(0) };
 
     private readonly Border identityCard = Card();
-    private readonly FactRow state = new("State");
-    private readonly FactRow system = new("System");
-    private readonly FactRow usbId = new("USB ID");
-    private readonly FactRow serial = new("Serial Number");
-    private readonly FactRow ecid = new("ECID");
+    private readonly FactList identity = new();
 
-    private readonly FactRow port = new("Port");
-    private readonly FactRow label = new("Label");
-    private readonly FactRow usb = new("USB Link");
-    private readonly FactRow partner = new("PD Partner");
-    private readonly FactRow orientation = new("CC Orientation");
     public VoltageRow Voltage { get; } = new();
-    private readonly FactRow feed = new("Power Source");
-    private readonly FactRow power = new("Power");
-    private readonly FactRow output = new("Output");
-    private readonly FactRow reserved = new("Reserved");
+    /// Whether the facts shown include the live voltage.
+    public bool ShowsVoltage { get; private set; }
+    /// The connection, or the port's power while the window shows power.
+    private readonly FactList connection;
     private readonly Border connectionCard = Card();
 
-    private readonly FactRow cableType = new("Cable Type");
-    private readonly FactRow cableCurrent = new("Rated Current");
-    private readonly FactRow cableUsb = new("USB Rating");
+    private readonly FactList cable = new();
     private readonly Expander cableCard = new()
     {
         Header = "Cable Details",
@@ -80,13 +69,14 @@ public sealed partial class DeviceInspector : UserControl
     public Button Timeline { get; } = new() { Content = "Power Timeline" };
 
     private readonly Border connectedCard = Card();
-    private readonly StackPanel connected = new() { Spacing = 8 };
+    private readonly FactList connected = new();
 
     private DeviceId? shown;
     private AppleDevicesNotice? appleDevicesNotice;
 
     public DeviceInspector()
     {
+        connection = new FactList(Voltage);
         empty.Children.Add(emptyTitle);
         empty.Children.Add(TurnOn);
         emptyTitle.HorizontalAlignment = HorizontalAlignment.Center;
@@ -154,7 +144,7 @@ public sealed partial class DeviceInspector : UserControl
         windowsUpdate.Margin = new Thickness(0, 6, 0, 0);
         device.Children.Add(statusCard);
 
-        identityCard.Child = new StackPanel { Spacing = 8, Children = { state, system, usbId, serial, ecid } };
+        identityCard.Child = identity;
         device.Children.Add(identityCard);
 
         device.Children.Add(PowerOn);
@@ -163,11 +153,10 @@ public sealed partial class DeviceInspector : UserControl
         device.Children.Add(policyCard);
         device.Children.Add(Timeline);
 
-        connectionCard.Child = new StackPanel { Spacing = 8, Children = { port, label, usb, partner, feed, Voltage, power, output, reserved, orientation } };
+        connectionCard.Child = connection;
         device.Children.Add(connectionCard);
 
-        cableCard.Content = new StackPanel { Spacing = 8, Children = { cableType, cableCurrent, cableUsb } };
-        ToolTipService.SetToolTip(cableUsb, "USB signalling rate per lane reported by the cable marker.");
+        cableCard.Content = cable;
         device.Children.Add(cableCard);
 
         connectedCard.Child = new StackPanel { Spacing = 8, Children = { Make.Text("Connected Devices", "BodyStrongTextBlockStyle"), connected } };
@@ -181,8 +170,8 @@ public sealed partial class DeviceInspector : UserControl
     public void Show(IReadOnlyList<Device> selected, AppleDevicesNotice? notice, bool showsPower)
     {
         Make.Collapse(policyCard, !showsPower);
-        Make.Collapse(Voltage, !showsPower && selected is not [{ Indicator: PowerMark.Supply }]);
         Make.Collapse(Timeline, !showsPower || selected.Count != 1);
+        ShowsVoltage = false;
         Policy.Show(showsPower ? selected : []);
         Make.Collapse(selectionSummary, selected.Count < 2);
         if (selected.Count > 1)
@@ -210,18 +199,19 @@ public sealed partial class DeviceInspector : UserControl
         appleDevicesNotice = notice;
 
         Make.Collapse(header, showsPower || !device.IsPresent);
-        kind.Glyph = Glyphs.Port(device);
+        kind.Glyph = Glyphs.Kind(device.Port.Kind);
         name.Text = device.Name ?? "";
         ToolTipService.SetToolTip(name, device.Name);
         model.Text = device.Port.Model ?? "";
         Make.Collapse(model, device.Port.Model is null);
 
-        var note = device.Note;
+        var display = device.Display;
+        var note = display.Note;
         Make.Collapse(attentionRow, note is null);
         hint.Glyph = note?.Alert == true ? Glyphs.Warning : Glyphs.Info;
         hint.Style = Theme.Style(note?.Alert == true ? "IconCritical" : "IconSecondary");
-        attention.Text = note?.Detail ?? note?.Text ?? "";
-        Make.Collapse(windowsUpdate, note != Note.WaitingForDriver);
+        attention.Text = note?.Text ?? "";
+        Make.Collapse(windowsUpdate, !device.NeedsDriver);
 
         var results = device.Port.Operations;
         Make.Collapse(operations, showsPower || results.Count == 0);
@@ -237,14 +227,11 @@ public sealed partial class DeviceInspector : UserControl
             }
             ((InspectorOperation)operations.Children[i]).Show(results[i], device);
         }
-        // A running operation shows its own restart.
-        var showsActivity = device.Activity is not null && (results.Count == 0 ||
-            device.Port.Status is PortStatus.EnteringDfu or PortStatus.DfuUnconfirmed ||
-            (device.Port.Status is PortStatus.Restarting && results.All(result => result.State != OperationState.Running)));
-        Make.Collapse(activityRow, showsPower || !showsActivity);
+        var working = display.Activity is { Standalone: true } mark ? mark.Help : null;
+        Make.Collapse(activityRow, showsPower || working is null);
         activityMark.Mark = device.Mark;
-        activityMark.Activity = device.Activity ?? "";
-        activity.Text = device.Activity ?? "";
+        activityMark.Activity = working ?? "";
+        activity.Text = working ?? "";
 
         Make.Collapse(needsRow, showsPower || device.Needs is null);
         needs.Text = device.Needs is { } prerequisite ? AppleDevicesNotice.Reason(prerequisite, notice) : "";
@@ -256,73 +243,21 @@ public sealed partial class DeviceInspector : UserControl
         getPrerequisite.Content = $"Get {device.Needs?.Name}";
         getPrerequisite.Tag = link;
 
-        Make.Collapse(statusCard, showsPower ? device.PowerIssue is null
-            : note is null && results.Count == 0 && device.Activity is null && device.Needs is null);
+        Make.Collapse(statusCard, note is null && (showsPower || (results.Count == 0 && working is null && device.Needs is null)));
 
-        Make.Collapse(identityCard, showsPower || !device.HasIdentity);
-        Make.Collapse(state, device.State is null);
-        state.Value = device.State ?? "";
-        Make.Collapse(system, device.Port.System is null);
-        if (device.Port.System is { } version)
+        // USB discovery doesn't change which port the power controls operate.
+        var details = display.Details;
+        void Show(UIElement card, FactList list, List<Fact> facts)
         {
-            system.Value = $"{version.Os} {version.Version} ({version.Build})";
+            Make.Collapse(card, showsPower || facts.Count == 0);
+            list.Show(showsPower ? [] : facts);
         }
-        Make.Collapse(usbId, device.Port.UsbDevice is null);
-        usbId.Value = device.Port.UsbDevice?.UsbId() ?? "";
-        ToolTipService.SetToolTip(usbId, device.Port.UsbDevice?.Vendor);
-        Make.Collapse(serial, device.Port.Serial is null);
-        serial.Value = device.Port.Serial ?? "";
-        Make.Collapse(ecid, device.Ecid is null);
-        ecid.Value = device.Ecid ?? "";
-
-        Make.Collapse(port, showsPower);
-        port.Value = HubFacts.PortLocation(device.HubTitle, device.Port.Number);
-        var connection = device.Usb;
-        Make.Collapse(label, showsPower || device.Port.Label is null);
-        label.Value = device.Port.Label ?? "";
-        Make.Collapse(usb, showsPower || connection is null);
-        usb.Value = connection ?? "";
-        var identity = device.Port.PdPartner;
-        Make.Collapse(partner, showsPower || identity is null);
-        partner.Value = identity?.Vendor is { } vendor ? $"{vendor} ({identity.UsbId()})" : identity?.UsbId() ?? "";
-        Make.Collapse(orientation, showsPower || device.Port.Orientation is null);
-        orientation.Value = device.Port.Orientation ?? "";
-        Make.Collapse(feed, device.AlternateSource is null);
-        feed.Value = device.AlternateSource ?? "";
-        Make.Collapse(power, device.Port.Power is null || (showsPower && device.Port.Power.Agreement == PowerAgreement.Supply));
-        power.Label.Text = device.PowerLabel;
-        power.Value = device.PowerValue ?? "";
-        Make.Collapse(output, device.Output is null);
-        output.Value = device.Output ?? "";
-        Make.Collapse(reserved, !showsPower || device.Port.ReservedMw == 0);
-        reserved.Value = PowerReadings.Watts(device.Port.ReservedMw);
-
-        var cable = device.Port.Cable;
-        Make.Collapse(cableCard, showsPower || cable is null);
-        var cableKind = cable is { Active: true } ? "Active" : "Passive";
-        cableType.Value = cable is { Supported: false } ? $"{cableKind} (unsupported)" : cableKind;
-        Make.Collapse(cableCurrent, cable?.Milliamps is null);
-        cableCurrent.Value = cable?.Milliamps is int and > 0 and var current ? PowerReadings.Amps(current) : "No VBUS";
-        Make.Collapse(cableUsb, cable?.Usb is null);
-        cableUsb.Value = cable?.Usb ?? "";
-
-        var devices = device.Port.ConnectedDevices;
-        Make.Collapse(connectedCard, showsPower || devices.Count == 0);
-        while (connected.Children.Count > devices.Count)
-        {
-            connected.Children.RemoveAt(connected.Children.Count - 1);
-        }
-        for (var i = 0; i < devices.Count; i++)
-        {
-            if (i == connected.Children.Count)
-            {
-                connected.Children.Add(Make.Text(wrap: true));
-            }
-            var row = (TextBlock)connected.Children[i];
-            row.IsTextSelectionEnabled = true;
-            row.Text = $"{devices[i].Product ?? "Unknown Device"} ({devices[i].UsbId()})";
-            ToolTipService.SetToolTip(row, devices[i].Vendor);
-        }
+        Show(identityCard, identity, details.Identity);
+        var port = showsPower ? details.Power : details.Connection;
+        connection.Show(port);
+        ShowsVoltage = port.Any(fact => fact.Live is not null);
+        Show(cableCard, cable, details.Cable);
+        Show(connectedCard, connected, details.Connected);
     }
 
     private void ShowSelection(int count)

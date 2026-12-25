@@ -405,7 +405,7 @@ impl Window {
             .iter()
             .map(|group| Section {
                 hub: group.hub.serial.clone(),
-                notice: model::hub_message(&group.hub).map(str::to_owned),
+                notice: group.hub.display.message.clone(),
                 update_required: group
                     .hub
                     .update
@@ -445,7 +445,7 @@ impl Window {
                 .map(|group| {
                     let view = row::HubHeader::new(&group.hub, sharing.as_ref());
                     let (weak, serial) = (Rc::downgrade(self), group.hub.serial.clone());
-                    view.widget.connect_clicked(move |_| {
+                    view.connect_open(move || {
                         if let Some(this) = weak.upgrade() {
                             this.open_hub(&serial);
                         }
@@ -490,7 +490,7 @@ impl Window {
         let mut hubs = Vec::new();
         for group in groups {
             let serial = &group.hub.serial;
-            if let Some(notice) = model::hub_message(&group.hub) {
+            if let Some(notice) = &group.hub.display.message {
                 entries.push(Entry::Message(row::message_row(WARNING_ICON, notice)));
                 hubs.push(serial.clone());
             }
@@ -638,7 +638,7 @@ impl Window {
             let selected_hub = details
                 .as_ref()
                 .filter(|details| selected.is_empty() && details.serial == header.hub.serial);
-            row::set_class(&header.view.widget, "selected-hub", selected_hub.is_some());
+            header.view.select(selected_hub.is_some());
             if let Some(details) = selected_hub {
                 details.show(&header.hub, header.updating);
                 self.inspector.widget.set_visible_child(&details.widget);

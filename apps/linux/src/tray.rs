@@ -96,11 +96,12 @@ impl Tray {
     fn device(&self, device: &Device) -> MenuItem<Self> {
         let number = device.port.number.number();
         let mut text = match device.name() {
-            Some(name) => format!("{number}  {}", model::short_name(&name)),
+            Some(name) => format!("{number}  {}", model::short_name(name)),
             None => format!("Port {number}"),
         };
-        if let Some(status) = device.power_issue().or_else(|| device.row_status()) {
-            text.push_str(&format!("  {status}"));
+        let display = &device.port.display;
+        if let Some(status) = &display.power_status {
+            text.push_str(&format!("  {}", status.text));
         }
         let icon = match device.mark() {
             Mark::Progress(fraction) => {
@@ -119,7 +120,7 @@ impl Tray {
             {
                 WARNING_ICON
             }
-            Mark::None if device.note().is_some() => INFO_ICON,
+            Mark::None if display.note.is_some() => INFO_ICON,
             Mark::None => "",
         };
         self.icon_item(&text, icon, Some(Command::OpenDevice(device.id())))
@@ -148,7 +149,7 @@ impl Tray {
                 "Hub Needs Attention"
             })
         } else {
-            model::hub_message(hub)
+            hub.display.message.as_deref()
         };
         if let Some(notice) = message {
             items.push(self.icon_item(notice, "dialog-warning-symbolic", None));

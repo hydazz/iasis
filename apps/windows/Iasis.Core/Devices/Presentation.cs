@@ -82,53 +82,9 @@ public static class HubFacts
 {
     public static string PortLocation(string hub, int port) => $"{hub} · {port}";
 
-    /// The hub's link to this computer.
-    public static UsbLink? Upstream(this Hub hub) => hub.UpstreamMbps is { } speed
-        ? speed >= 5000 ? UsbLink.Usb3 : UsbLink.Usb2
-        : null;
-
-    public static string? UpstreamDetail(this Hub hub) => hub.Upstream() is { } link
-        ? $"Connected at {link.Title(hub.UpstreamMbps)}"
-        : null;
-
-    public static string? PoolText(this Hub hub) => hub.Pool is { } pool
-        ? $"{PowerReadings.WholeWatts(pool.ReservedMw)} / {PowerReadings.WholeWatts(pool.BudgetMw)} W"
-        : null;
-
-    public static string? PoolDetail(this Hub hub) => hub.Pool is { } pool
-        ? $"{PowerReadings.Watts(pool.ReservedMw)} of {PowerReadings.Watts(pool.BudgetMw)} reserved"
-        : null;
-
+    /// A menu has no room for an access error's own words.
     public static string? TrayMessage(this Hub hub) =>
-        hub.Notice is null ? hub.Message() : hub.Ports.Count == 0 ? "Hub Unavailable" : "Hub Needs Attention";
-
-    /// What the hub's header calls out: an access error, else a power shortage.
-    public static string? Message(this Hub hub) => hub.Notice ?? hub.Shortage switch
-    {
-        Shortage.NoPower => "Needs Power",
-        Shortage.Limit => "Power Limit Reached",
-        _ => null,
-    };
-}
-
-public static class UsbLinks
-{
-    /// Such as "USB 3 (10 Gb/s)".
-    public static string Title(this UsbLink link, int? mbps)
-    {
-        var name = link switch
-        {
-            UsbLink.Usb2 => "USB 2",
-            UsbLink.Usb3 => "USB 3",
-            _ => "USB",
-        };
-        return mbps switch
-        {
-            >= 1000 => $"{name} ({mbps / 1000} Gb/s)",
-            { } rate => $"{name} ({rate} Mb/s)",
-            null => name,
-        };
-    }
+        hub.Notice is null ? hub.Display.Message : hub.Ports.Count == 0 ? "Hub Unavailable" : "Hub Needs Attention";
 }
 
 /// Restoring or reviving a running iPhone or iPad on Windows needs Apple's usbmuxd, which comes

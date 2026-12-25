@@ -78,6 +78,7 @@ public sealed class Hub
     public int Brightness { get; set; }
     public List<Port> Ports { get; set; } = [];
     public string? Notice { get; set; }
+    public HubDisplay Display { get; set; } = new();
 }
 
 /// A required update means the agent can't use the ports until the hub installs it.
@@ -149,9 +150,90 @@ public sealed class Port
     public Hint? Hint { get; set; }
     /// ID of the missing host prerequisite blocking this restore.
     public string? Needs { get; set; }
+    public PortDisplay Display { get; set; } = new();
 }
 
 public sealed record Hint(string Title, string Detail);
+
+// The agent settles the words, their order and what takes precedence, as
+// `crates/api/src/display.rs` defines. The app chooses icons, colours and layout.
+
+public sealed class PortDisplay
+{
+    /// What's attached. Absent for an empty port or one that's off.
+    public DisplayName? Name { get; set; }
+    /// Follows the name in a list of devices, for what the marks can't say.
+    public Remark? Status { get; set; }
+    /// Follows the name in a list of power outputs.
+    public Remark? PowerStatus { get; set; }
+    /// A limit or priority.
+    public string? Policy { get; set; }
+    /// What the port supplies.
+    public string? Rating { get; set; }
+    public Indicator<PowerMark>? Power { get; set; }
+    public Indicator<UsbLink>? Link { get; set; }
+    public Indicator<SharingMark>? Sharing { get; set; }
+    public PortActivity? Activity { get; set; }
+    /// The fault, or how to resolve a limitation of the connection.
+    public Remark? Note { get; set; }
+    public PortDetails Details { get; set; } = new();
+}
+
+/// `Placeholder` stands in for a device nothing has named.
+public sealed record DisplayName(string Text, bool Placeholder);
+
+/// `Alert` when something failed.
+public sealed record Remark(string Text, bool Alert);
+
+/// An icon's meaning and its tooltip.
+public sealed record Indicator<TKind>(TKind Kind, string Help) where TKind : struct, Enum;
+
+[JsonConverter(typeof(SnakeCaseEnum<PowerMark>))]
+public enum PowerMark { On, Supply, Off, Waiting, Fault }
+
+[JsonConverter(typeof(SnakeCaseEnum<SharingMark>))]
+public enum SharingMark { Active, Problem }
+
+/// The port's one mark for an operation. `Percent` is absent while it runs without a figure.
+public sealed record PortActivity(ActivityMark Kind, int? Percent, string Help, bool Standalone = true);
+
+[JsonConverter(typeof(SnakeCaseEnum<ActivityMark>))]
+public enum ActivityMark { Progress, Complete, Intervention, Failed, Unconfirmed }
+
+/// One labelled value in a details pane. A live reading replaces `Value` while it's shown.
+public sealed record Fact(string Label, string Value, string? Help, bool Alert, Reading? Live);
+
+[JsonConverter(typeof(SnakeCaseEnum<Reading>))]
+public enum Reading
+{
+    /// The timeline's `AverageMv`.
+    Voltage,
+}
+
+/// The port's facts by group, in order. An empty group isn't shown.
+public sealed class PortDetails
+{
+    public List<Fact> Identity { get; set; } = [];
+    public List<Fact> Connection { get; set; } = [];
+    public List<Fact> Cable { get; set; } = [];
+    /// Devices behind a third-party USB hub, by name and USB ID.
+    public List<Fact> Connected { get; set; } = [];
+    public List<Fact> Power { get; set; } = [];
+}
+
+public sealed class HubDisplay
+{
+    /// What the hub's header calls out: an access error, else a power shortage.
+    public string? Message { get; set; }
+    /// The link to the host.
+    public Indicator<UsbLink>? Link { get; set; }
+    public Budget? Budget { get; set; }
+    public List<Fact> Power { get; set; } = [];
+    public List<Fact> About { get; set; } = [];
+}
+
+/// Power against the budget in whole watts, with the exact figures as the tooltip.
+public sealed record Budget(string Text, string Help);
 
 [JsonConverter(typeof(SnakeCaseEnum<OperationState>))]
 public enum OperationState { Running, Complete, Intervention, Failed, Unconfirmed }
@@ -468,6 +550,8 @@ public enum DeviceKind
     UsbHub,
     /// Another hub, wired to this port by its host port.
     Iasis,
+    /// A port set to supply a fixed voltage, with or without a USB device.
+    PowerSupply,
 }
 
 [JsonConverter(typeof(SnakeCaseEnum<Hue>))]

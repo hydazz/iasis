@@ -191,8 +191,8 @@ struct DevicesView: View {
         return List(selection: $browser.selection) {
             ForEach(hubs) { group in
                 Section {
-                    if let notice = group.hub.notice ?? group.hub.shortage?.title {
-                        Label(notice, systemImage: "exclamationmark.triangle")
+                    if let message = group.hub.display.message {
+                        Label(message, systemImage: "exclamationmark.triangle")
                             .foregroundStyle(.secondary)
                             .selectionDisabled()
                     }
@@ -292,18 +292,12 @@ private struct HubHeader: View {
                             .accessibilityLabel("Sharing internet over USB")
                     }
                 }
-                if let speed = group.hub.upstreamMbps {
-                    let link: AgentState.USBLink = speed >= 5000 ? .usb3 : .usb2
-                    let detail = "Connected at \(link.title(mbps: speed))"
-                    Image(systemName: "cable.connector")
-                        .symbolRenderingMode(.palette)
-                        .foregroundStyle(Color.secondary, link == .usb3 ? Color.accentColor : Color.secondary)
-                        .help(detail)
-                        .accessibilityLabel(detail)
+                if let link = group.hub.display.link {
+                    LinkMark(link: link)
                 }
-                if let pool = group.hub.pool {
-                    Label("\(wholeWatts(pool.reservedMw)) / \(wholeWatts(pool.budgetMw)) W", systemImage: "powerplug.portrait")
-                        .help("\(watts(pool.reservedMw)) of \(watts(pool.budgetMw)) reserved")
+                if let budget = group.hub.display.budget {
+                    Label(budget.text, systemImage: "powerplug.portrait")
+                        .help(budget.help)
                 }
             }
             .labelStyle(.titleAndIcon)

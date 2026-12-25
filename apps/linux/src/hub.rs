@@ -8,9 +8,9 @@ use std::{
 
 use adw::prelude::*;
 use gtk::glib;
-use iasis_api::{HubView, Request, Supply};
+use iasis_api::{HubView, Request};
 
-use crate::{app::App, inspector::property, model, row::limit_to_hub_text};
+use crate::{app::App, inspector::Facts, row::limit_to_hub_text};
 
 pub struct HubDetails {
     pub widget: gtk::ScrolledWindow,
@@ -24,16 +24,11 @@ pub struct HubDetails {
     brightness: gtk::Scale,
     level: Rc<RefCell<LightLevelEdit>>,
     reading: Rc<Cell<u8>>,
-    power: adw::PreferencesGroup,
-    source: adw::ActionRow,
-    input: adw::ActionRow,
-    reserved: adw::ActionRow,
-    host_current: adw::ActionRow,
-    host_limit: adw::ActionRow,
-    hardware: adw::ActionRow,
-    firmware: adw::ActionRow,
+    power: Facts,
+    about: Facts,
+    version: adw::PreferencesGroup,
     update: adw::ButtonRow,
-    updating: adw::Spinner,
+    updating: adw::ActionRow,
 }
 
 impl HubDetails {
@@ -56,33 +51,13 @@ impl HubDetails {
         settings.add(&light);
 
         let power = adw::PreferencesGroup::builder().title("Power").build();
-        let rows = [
-            "Power Source",
-            "PD Contract",
-            "Reserved",
-            "Host Current",
-            "Shared by Ports",
-        ]
-        .map(property);
-        for row in &rows {
-            power.add(row);
-        }
-        let [source, input, reserved, host_current, host_limit] = rows;
-
         let about = adw::PreferencesGroup::builder().title("About").build();
-        let serial = property("Serial Number");
-        serial.set_subtitle(&hub.serial);
-        let hardware = property("Hardware Version");
-        let firmware = property("IasisOS");
         let update = adw::ButtonRow::builder().title("Update IasisOS…").build();
-        let updating = adw::Spinner::new();
-        firmware.add_suffix(&updating);
+        let updating = adw::ActionRow::builder().title("Updating IasisOS…").build();
+        updating.add_suffix(&adw::Spinner::new());
         let version = adw::PreferencesGroup::new();
-        version.add(&firmware);
         version.add(&update);
-        for row in [&serial, &hardware] {
-            about.add(row);
-        }
+        version.add(&updating);
 
         let page = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
@@ -118,14 +93,9 @@ impl HubDetails {
             brightness,
             level: Rc::default(),
             reading: Rc::default(),
-            power,
-            source,
-            input,
-            reserved,
-            host_current,
-            host_limit,
-            hardware,
-            firmware,
+            power: Facts::new(&power),
+            about: Facts::new(&about),
+            version,
             update,
             updating,
         });
@@ -167,9 +137,7 @@ impl HubDetails {
 
     pub fn show(&self, hub: &HubView, updating: bool) {
         self.title.set_label(&hub.title);
-        let usable = !hub.ports.is_empty();
-        self.settings.set_visible(usable);
-        self.power.set_visible(usable);
+        self.settings.set_visible(!hub.ports.is_empty());
 
         let mut shown = self.shown_name.borrow_mut();
         if self.name.text() == *shown && *shown != hub.name {
@@ -182,49 +150,11 @@ impl HubDetails {
             self.brightness.set_value(level);
         }
 
-        let show = |row: &adw::ActionRow, value: Option<String>| {
-            row.set_visible(value.is_some());
-            row.set_subtitle(&value.unwrap_or_default());
-        };
-        let on_host = |milliamps: Option<u16>| {
-            milliamps
-                .filter(|_| {
-                    hub.supply == Supply::Host || hub.ports.iter().any(|p| p.feed == Supply::Host)
-                })
-                .map(|milliamps| model::amps(milliamps.into()))
-        };
-        let host_current = on_host(hub.host_allowance_ma);
-        // A contract or a host current already says where the power comes from.
-        show(
-            &self.source,
-            (hub.supply_profile.is_none() && host_current.is_none())
-                .then(|| model::power_source(hub.supply).unwrap_or("None").to_owned()),
-        );
-        show(
-            &self.input,
-            hub.supply_profile.map(model::supply_profile_reading),
-        );
-        show(
-            &self.reserved,
-            hub.pool.map(|pool| {
-                format!(
-                    "{} of {}",
-                    model::watts(pool.reserved_mw),
-                    model::watts(pool.budget_mw)
-                )
-            }),
-        );
-        show(&self.host_current, host_current);
-        show(&self.host_limit, on_host(hub.host_limit_ma));
-
-        self.hardware
-            .set_subtitle(hub.hardware.as_deref().unwrap_or("Unknown"));
-        self.firmware.set_subtitle(if hub.firmware.is_empty() {
-            "Unknown"
-        } else {
-            &hub.firmware
-        });
-        self.update.set_visible(hub.update.is_some() && !updating);
+        self.power.show(&hub.display.power, None);
+        self.about.show(&hub.display.about, None);
+        let offered = hub.update.is_some() && !updating;
+        self.version.set_visible(offered || updating);
+        self.update.set_visible(offered);
         self.updating.set_visible(updating);
     }
 }

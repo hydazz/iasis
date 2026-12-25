@@ -432,8 +432,7 @@ public sealed partial class MainWindow : Window
     }
 
     private void FollowVoltage() => Inspector.Voltage.Follow(model,
-        IsShown && selectedHub is null && Split.IsPaneOpen && Selected is [var port] &&
-        (ShowsPower || port.Indicator == PowerMark.Supply) ? port : null);
+        IsShown && selectedHub is null && Split.IsPaneOpen && Selected is [var port] && Inspector.ShowsVoltage ? port : null);
 
     private void RenderAppleDevices()
     {

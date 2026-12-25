@@ -93,6 +93,7 @@ fn port(number: u8) -> PortView {
         operations: vec![],
         hint: None,
         needs: None,
+        display: PortDisplay::default(),
     }
 }
 
@@ -129,7 +130,7 @@ fn restoring() -> Vec<OperationStep> {
 }
 
 /// Hub A combines facts that can hold at once. The other hubs show one port per status.
-fn state() -> State {
+pub(crate) fn state() -> State {
     let mut bench_a = vec![
         PortView {
             status: PortStatus::Working {
@@ -475,7 +476,7 @@ fn state() -> State {
         supply: Supply::External,
         ..hub("A0000000A5150012", "Bench", "Bench · 0012", d)
     };
-    State {
+    let mut state = State {
         version: "0.2.0".into(),
         hubs: vec![
             HubView {
@@ -516,6 +517,7 @@ fn state() -> State {
                 brightness: 50,
                 ports: bench_a,
                 notice: Some("The hub declined the restore request.".into()),
+                display: HubDisplay::default(),
             },
             bench_b,
             bench_c,
@@ -612,7 +614,9 @@ fn state() -> State {
             },
         ],
         overall: Overall::Attention,
-    }
+    };
+    display::fill(&mut state);
+    state
 }
 
 /// Jobs with installation, setup and device evidence in different combinations.
@@ -1213,6 +1217,13 @@ fn every_message_matches_its_fixture() {
     let diagnostics = Reply::Diagnostics(Box::new(diagnostics()));
     round_trip(&diagnostics);
     check("diagnostics.json", &diagnostics);
+    // A state recorded on the bench, kept in step with what the agent derives from it.
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/bench.json");
+    let mut bench: Reply = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+    if let Reply::State(state) = &mut bench {
+        display::fill(state);
+    }
+    check("bench.json", &bench);
 }
 
 #[test]

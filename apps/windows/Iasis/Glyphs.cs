@@ -50,8 +50,6 @@ internal static class Glyphs
         "C6.6 14.2 7.6 15.3 9.35 15.3C11 15.3 12.2 13.95 13.28 11.9L14.55 9.48L16.15 10.32L14.88 12.74" +
         "C13.39 15.58 11.84 17.1 9.35 17.1C6.45 17.1 4.8 15.25 4.8 12.15V10.9H4.05Q3.4 10.9 3.4 10.25V4.65Q3.4 4 4.05 4Z";
 
-    public static string Port(Device device) => device.IsSupply ? Plug : Kind(device.Port.Kind);
-
     public static string Kind(DeviceKind? kind) => kind switch
     {
         DeviceKind.IPhone or DeviceKind.IPod => "\uE8EA",
@@ -66,6 +64,7 @@ internal static class Glyphs
         DeviceKind.AppleVision => "\uE656",
         DeviceKind.UsbHub => "\uECF0",
         DeviceKind.Iasis => Iasis,
+        DeviceKind.PowerSupply => Plug,
         _ => Unknown,
     };
 

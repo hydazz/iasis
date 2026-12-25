@@ -86,22 +86,4 @@ extension AgentState.StepKind {
         case .requestEnrollment: "Request Enrollment"
         }
     }
-
-    /// A step under way, such as `Restoring 43%`.
-    func working(percent: Int?) -> String {
-        if percent == 0 { return activeTitle }
-        if let percent { return "\(activeTitle) \(percent)%" }
-        return self == .restore || self == .revive ? "Preparing \(title)" : activeTitle
-    }
-
-    var activeTitle: String {
-        switch self {
-        case .restore: "Restoring"
-        case .revive: "Reviving"
-        case .checkSetup: "Checking Setup"
-        case .setRegion: "Setting Language & Region"
-        case .activate: "Activating"
-        case .requestEnrollment: "Requesting Enrollment"
-        }
-    }
 }

@@ -52,96 +52,33 @@ struct DeviceTests {
         """)
     }
 
-    @Test func precisePowerReadingsDistinguishAnAllowanceFromAContract() {
-        let typeC = AgentState.PortPower(agreement: .typeC, millivolts: 5000, milliamps: 900)
-        #expect(typeC.reading == "5 V 900 mA (4.5 W)")
-        var pd = AgentState.PortPower(agreement: .pd, millivolts: 20000, milliamps: 780)
-        #expect(pd.reading == "20 V 780 mA (15.6 W)")
-        pd.milliamps = 2250
-        #expect(pd.reading == "20 V 2.25 A (45 W)")
-        pd.milliamps = 0
-        #expect(pd.reading == "20 V 0 A (0 W)")
-        let supply = AgentState.PortPower(agreement: .supply, millivolts: 12000, milliamps: 500)
-        #expect(supply.reading == "12 V 500 mA")
-    }
-
-    @Test func powerMarksDistinguishWaitingFromOffAndPrioritiseFaults() throws {
+    @Test func theRowDrawsWhatTheAgentDescribes() throws {
         var state = try Fixtures.state
-        state.hubs[0].ports[0].enabled = true
-        state.hubs[0].ports[0].feed = .external
-        state.hubs[0].ports[0].power = .init(agreement: .typeC, millivolts: 5000, milliamps: 3000)
-        #expect(state.devices[0].powerMark == .on)
-        state.hubs[0].ports[0].power?.agreement = .pd
-        #expect(state.devices[0].powerMark == .on)
-        state.hubs[0].ports[0].power?.agreement = .supply
-        #expect(state.devices[0].powerMark == .supply)
-        state.hubs[0].ports[0].power = nil
-        state.hubs[0].ports[0].status = .waitingForPower
-        #expect(state.devices[0].powerMark == .waiting)
-        #expect(state.devices[0].powerStatus == "Waiting for power")
-        state.hubs[0].ports[0].enabled = false
-        #expect(state.devices[0].powerMark == .off)
-        #expect(state.devices[0].powerStatus == nil)
-        state.hubs[0].ports[0].fault = "Overcurrent"
-        #expect(state.devices[0].powerMark == .fault("Overcurrent"))
+        #expect(state.devices[0].symbol == nil)
+        #expect(state.devices[0].mark == .none)
+        state.hubs[0].ports[0].display.name = .init(text: "Power Supply", placeholder: false)
+        #expect(state.devices[0].symbol == DeviceSymbol.unknown)
+        state.hubs[0].ports[0].kind = .powerSupply
+        #expect(state.devices[0].symbol == DeviceSymbol.supply)
+        state.hubs[0].ports[0].display.activity = .init(kind: .progress, percent: 42, help: "Restoring 42%")
+        #expect(state.devices[0].mark == .progress(0.42))
+        state.hubs[0].ports[0].display.activity = .init(kind: .progress, percent: nil, help: "Restarting")
+        #expect(state.devices[0].mark == .progress(nil))
+        state.hubs[0].ports[0].display.activity = .init(kind: .failed, percent: nil, help: "Restore failed")
+        #expect(state.devices[0].mark == .failed)
     }
 
-    @Test func attachmentNameFollowsDiscovery() throws {
+    @Test func aSupplyTakesNoDeviceActionsAndTurnsOnAtItsSetpoint() throws {
         var state = try Fixtures.state
         state.hubs[0].ports[0].occupied = true
-        state.hubs[0].ports[0].device = nil
-        state.hubs[0].ports[0].status = .identifying
-        #expect(state.devices[0].name == "Identifying…")
-        state.hubs[0].ports[0].status = .idle
-        #expect(state.devices[0].name == "Unknown Device")
         state.hubs[0].ports[0].device = "USB Serial"
-        #expect(state.devices[0].name == "USB Serial")
-    }
-
-    @Test func aSupplyNamesItsPort() throws {
-        var state = try Fixtures.state
-        state.hubs[0].ports[0].occupied = true
-        state.hubs[0].ports[0].device = nil
         state.hubs[0].ports[0].powerPolicy = .init(mode: .supply, millivolts: 12000, milliamps: 1500)
-        #expect(state.devices[0].name == "Power Supply")
-        state.hubs[0].ports[0].power = .init(agreement: .supply, millivolts: 12000, milliamps: 1500)
-        #expect(state.devices[0].name == "Power Supply")
-        state.hubs[0].ports[0].device = "USB Serial"
-        #expect(state.devices[0].name == "USB Serial")
-        #expect(state.devices[0].agreement == "12 V 1.5 A")
-        #expect(state.devices[0].policyLabel == nil)
         #expect(DeviceActions([state.devices[0]]).restore == nil)
-        state.hubs[0].ports[0].power = nil
         #expect(state.devices[0].port.powerPolicy.title == "12 V 1.5 A")
         state.hubs[0].ports[0].enabled = false
         let device = state.devices[0]
         let supply = AgentState.SupplyProfile(millivolts: 12000, milliamps: 1500)
         #expect([device].powerRequests(on: true) == [.power(hub: device.serial, port: 1, on: true, supply: supply)])
-    }
-
-    @Test func thePortCanStayOnHostPowerWhenTheHubUsesPDIn() throws {
-        var state = try Fixtures.state
-        #expect(state.hubs[0].supply.title == "External")
-        state.hubs[0].ports[0].feed = .host
-        state.hubs[0].ports[0].power = nil
-        #expect(state.devices[0].alternateSource == "Host")
-        #expect(state.devices[0].powerMark == .on)
-        #expect(state.devices[1].alternateSource == nil)
-        state.hubs[0].supply = .host
-        #expect(state.devices[0].alternateSource == nil)
-        state.hubs[0].ports[0].feed = .off
-        #expect(state.devices[0].powerMark == nil)
-    }
-
-    @Test func aSupplyDescribesVoltageWithoutInferringCurrent() throws {
-        var state = try Fixtures.state
-        let readings: [(AgentState.SupplyVoltage, String?)] = [
-            (.atSetpoint, nil), (.below, "Below setpoint"), (.above, "Above setpoint"), (.unavailable, "Voltage unavailable"),
-        ]
-        for (voltage, label) in readings {
-            state.hubs[0].ports[0].status = .supplying(voltage: voltage)
-            #expect(state.devices[0].output == label)
-        }
     }
 
     @Test func switchingPowerUsesTheAppliedSettingUntilAnEditIsCommitted() throws {
@@ -150,9 +87,6 @@ struct DeviceTests {
         state.hubs[0].ports[0].enabled = false
         state.hubs[0].ports[0].powerPolicy = applied
         let off = state.devices[0]
-        #expect(off.agreement == "4.2 V 1 A")
-        #expect(off.powerMark == .off)
-        #expect(off.alternateSource == nil)
         #expect([off].powerOnTitle == "Turn Power On")
         #expect([off, state.devices[1]].powerOnTitle == "Turn 1 Port On")
         #expect([state.devices[4]].powerOnTitle == "Retry Power")
@@ -163,38 +97,6 @@ struct DeviceTests {
         #expect(edit.policy == .init(mode: .supply, millivolts: 9020, milliamps: 1000))
         let supply = AgentState.SupplyProfile(millivolts: 4200, milliamps: 1000)
         #expect([off].powerRequests(on: true) == [.power(hub: off.serial, port: 1, on: true, supply: supply)])
-    }
-
-    /// The port's status names the operation whose result the row shows.
-    @Test func restoredDeviceStillShowsFailedSetup() throws {
-        var state = try Fixtures.state
-        let port = 3
-        state.hubs[0].ports[port].status = .finished(.advanceSetup)
-        state.hubs[0].ports[port].operations = [
-            .init(kind: .restore, state: .complete, status: "Complete"),
-            .init(kind: .advanceSetup, state: .failed, status: "Failed", detail: "Invalid Profile (MCProfileErrorDomain 1000)"),
-        ]
-        #expect(state.devices[port].mark == .failed)
-        #expect(state.devices[port].rowStatus == "Setup Failed")
-        #expect(state.devices[port].activity == "Advance Setup failed")
-
-        state.hubs[0].ports[port].status = .finished(.restore)
-        state.hubs[0].ports[port].operations = [
-            .init(kind: .restore, state: .unconfirmed, status: "Unconfirmed", detail: "Installation complete. Erase not confirmed."),
-            .init(kind: .advanceSetup, state: .complete, status: "Complete"),
-        ]
-        #expect(state.devices[port].mark == .unconfirmed)
-        #expect(state.devices[port].rowStatus == "Unconfirmed")
-    }
-
-    @Test func aLivePromptTakesPrecedenceOverProgress() throws {
-        var state = try Fixtures.state
-        let instruction = "Unlock the iPad"
-        state.hubs[0].ports[2].operations = [.init(kind: .restore, state: .intervention, status: "Unlock", detail: instruction)]
-        let device = state.devices[2]
-        #expect(device.activity == instruction)
-        #expect(device.rowStatus == "Unlock")
-        #expect(device.mark == .intervention)
     }
 
     @Test func estimatesExpireIndependently() {
@@ -239,15 +141,12 @@ struct DeviceTests {
         #expect(actions.restore?.targetCount == 6)
         #expect(actions.dfu?.map { $0.targets.map(\.port) } == [[3], [3]])
         #expect(state.devices.powerRequests(on: false).count == 10)
-        #expect(state.devices[0].state == "DFU")
-        #expect(state.devices[0].rowStatus == nil)
         state.hubs[0].ports[0].occupied = false
         #expect(DeviceActions(state.devices).dfu == nil)
         state.hubs[0].ports[0].occupied = true
         state.hubs[0].ports[0].dfu = nil
         let blocked = DeviceActions(state.devices)
         #expect(blocked.dfu == nil)
-        #expect(state.devices[0].agreement == "9 V 3 A")
     }
 
     @Test func aRestorePinsEveryAttachmentAcrossHubs() throws {

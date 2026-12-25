@@ -22,7 +22,7 @@ Mac restores and revives require Apple silicon. Connect the Mac's [DFU port](htt
 
 **Restore** and **Revive** check [host power limits](../hardware/boards/iasis/README.md#power) on each hub before preparing devices. If a selection needs more power, connect external power or try a smaller batch.
 
-If you see **Power Limit Reached**, check for amber ports waiting for power. The warning can stay visible for 30 seconds after power returns while the hub checks that the supply is stable.
+If you see **Power limit reached**, check for amber ports waiting for power. The warning can stay visible for 30 seconds after power returns while the hub checks that the supply is stable.
 
 Iasis prepares the whole selection together. If a device asks for trust, unlock it and tap **Trust** to let Iasis enter recovery automatically. You can also put it into recovery yourself on the same port. Recovery and DFU don't need trust.
 
@@ -56,9 +56,9 @@ Use **Actions** or right-click to switch selected ports, including empty ports a
 
 **Restart** asks a supported Apple device to restart.
 
-On Rev A, the hub header shows how much of the budget is reserved, including outstanding offers and estimated conversion losses. Even at full reservation, the hub can make room for another device by lowering offers or renegotiating existing contracts.
+The hub header shows power against the budget. A hub that measures current shows what its ports use. Rev A shows what's reserved, including outstanding offers and estimated conversion losses. Even at full reservation, the hub can make room for another device by lowering offers or renegotiating existing contracts.
 
-In **Power**, each row shows voltage and current for the PD contract, USB-C advertisement or manual setting. The manual setting stays visible while the port is off. **Details** shows the measured voltage and reservation. Rev A doesn't measure consumption.
+In **Power**, each row shows the port's measured power. On Rev A it shows voltage and current for the PD contract, USB-C advertisement or manual setting. The manual setting stays visible while the port is off. **Details** shows the measured voltage and reservation, with current and power where the hub measures them.
 
 A device's **USB Link** is the current connection. In **Cable Details**, **USB Rating** shows the signalling rate per lane reported by the cable marker, when known. **Rated Current** is the cable's capacity.
 
@@ -81,7 +81,7 @@ For outputs up to 9 V, use a 9, 12, 15 or 20 V PD IN profile. Higher outputs req
 
 If input power falls too far, the affected supply turns off and keeps its setting. Turn it back on when power returns. A sustained drop below 3.5 V after startup trips the port. Check the load before retrying.
 
-**Details** compares measured voltage with the setpoint. A low reading can indicate current limiting. The hub doesn't measure current.
+**Details** compares measured voltage with the setpoint. A low reading can indicate current limiting. Rev A doesn't measure current.
 
 ### Power Timeline
 

@@ -221,13 +221,14 @@ struct PowerTimeline: View {
 
 /// The port's measured voltage, live while it's on screen.
 struct VoltageRow: View {
+    let label: String
     let device: Device
     let model: AgentModel
     @State private var millivolts: Int?
 
     var body: some View {
         let source = Source(port: device.id, session: device.session)
-        LabeledContent("Voltage") { Text(volts(millivolts)).monospacedDigit() }
+        LabeledContent(label) { Text(volts(millivolts)).monospacedDigit() }
             .task(id: source) {
                 millivolts = nil
                 guard source.session != nil else { return }

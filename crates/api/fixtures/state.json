@@ -114,7 +114,127 @@
             }
           ],
           "hint": null,
-          "needs": null
+          "needs": null,
+          "display": {
+            "name": {
+              "text": "iPad (10th generation)",
+              "placeholder": false
+            },
+            "status": null,
+            "power_status": null,
+            "policy": null,
+            "rating": "17.6 W",
+            "power": {
+              "kind": "on",
+              "help": "PD Contract 15 V 3 A (45 W)"
+            },
+            "link": {
+              "kind": "usb2",
+              "help": "USB 2 (480 Mb/s)"
+            },
+            "sharing": null,
+            "activity": {
+              "kind": "progress",
+              "standalone": false,
+              "percent": 42,
+              "help": "Restoring 42%"
+            },
+            "note": null,
+            "details": {
+              "identity": [
+                {
+                  "label": "State",
+                  "value": "Restore",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Serial Number",
+                  "value": "TESTDEVICE23",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "ECID",
+                  "value": "0x100000A5150007",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ],
+              "connection": [
+                {
+                  "label": "Port",
+                  "value": "Bench A · 1",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Label",
+                  "value": "Meters",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "USB Link",
+                  "value": "USB 2 (480 Mb/s)",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "PD Contract",
+                  "value": "15 V 3 A (45 W)",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ],
+              "cable": [],
+              "connected": [],
+              "power": [
+                {
+                  "label": "Voltage",
+                  "value": "—",
+                  "help": null,
+                  "alert": false,
+                  "live": "voltage"
+                },
+                {
+                  "label": "Current",
+                  "value": "1.18 A",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Power",
+                  "value": "17.64 W",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "PD Contract",
+                  "value": "15 V 3 A (45 W)",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Reserved",
+                  "value": "46.4 W",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ]
+            }
+          }
         },
         {
           "number": 2,
@@ -199,7 +319,159 @@
           "awaiting": null,
           "operations": [],
           "hint": null,
-          "needs": null
+          "needs": null,
+          "display": {
+            "name": {
+              "text": "USB Hub",
+              "placeholder": false
+            },
+            "status": null,
+            "power_status": null,
+            "policy": "Limit 10 W",
+            "rating": "0.1 W",
+            "power": {
+              "kind": "on",
+              "help": "Advertised Power 5 V 1.5 A (7.5 W)"
+            },
+            "link": {
+              "kind": "usb3",
+              "help": "USB 3 (5 Gb/s)"
+            },
+            "sharing": null,
+            "activity": null,
+            "note": null,
+            "details": {
+              "identity": [
+                {
+                  "label": "USB ID",
+                  "value": "0bda:0411",
+                  "help": "Realtek Semiconductor Corp.",
+                  "alert": false,
+                  "live": null
+                }
+              ],
+              "connection": [
+                {
+                  "label": "Port",
+                  "value": "Bench A · 2",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Label",
+                  "value": "Meters",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "USB Link",
+                  "value": "USB 3 (5 Gb/s)",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "PD Partner",
+                  "value": "Lenovo (17ef:a513)",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Advertised Power",
+                  "value": "5 V 1.5 A (7.5 W)",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "CC Orientation",
+                  "value": "CC2",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ],
+              "cable": [
+                {
+                  "label": "Cable Type",
+                  "value": "Passive",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Rated Current",
+                  "value": "5 A",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "USB Rating",
+                  "value": "10 Gb/s (Gen 2)",
+                  "help": "USB signalling per lane reported by the cable marker.",
+                  "alert": false,
+                  "live": null
+                }
+              ],
+              "connected": [
+                {
+                  "label": "USB Keyboard",
+                  "value": "1234:0411",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "USB Mouse",
+                  "value": "1234:0411",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ],
+              "power": [
+                {
+                  "label": "Voltage",
+                  "value": "—",
+                  "help": null,
+                  "alert": false,
+                  "live": "voltage"
+                },
+                {
+                  "label": "Current",
+                  "value": "24 mA",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Power",
+                  "value": "0.12 W",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Advertised Power",
+                  "value": "5 V 1.5 A (7.5 W)",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Reserved",
+                  "value": "8 W",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ]
+            }
+          }
         },
         {
           "number": 3,
@@ -249,7 +521,100 @@
           "awaiting": null,
           "operations": [],
           "hint": null,
-          "needs": null
+          "needs": null,
+          "display": {
+            "name": {
+              "text": "MacBook Air (M1, 2020)",
+              "placeholder": false
+            },
+            "status": null,
+            "power_status": {
+              "text": "Overcurrent",
+              "alert": true
+            },
+            "policy": null,
+            "rating": null,
+            "power": {
+              "kind": "fault",
+              "help": "Overcurrent"
+            },
+            "link": {
+              "kind": "usb",
+              "help": "USB"
+            },
+            "sharing": null,
+            "activity": null,
+            "note": {
+              "text": "Overcurrent",
+              "alert": true
+            },
+            "details": {
+              "identity": [
+                {
+                  "label": "Serial Number",
+                  "value": "TESTDEVICE03",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "ECID",
+                  "value": "0x100000A5150003",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ],
+              "connection": [
+                {
+                  "label": "Port",
+                  "value": "Bench A · 3",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Label",
+                  "value": "Meters",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "USB Link",
+                  "value": "USB",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ],
+              "cable": [],
+              "connected": [],
+              "power": [
+                {
+                  "label": "Voltage",
+                  "value": "—",
+                  "help": null,
+                  "alert": false,
+                  "live": "voltage"
+                },
+                {
+                  "label": "Current",
+                  "value": "—",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Power",
+                  "value": "—",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ]
+            }
+          }
         },
         {
           "number": 4,
@@ -309,7 +674,99 @@
             "title": "Waiting for USB",
             "detail": "Turn on or unlock the device and check the USB connection."
           },
-          "needs": "apple-devices"
+          "needs": "apple-devices",
+          "display": {
+            "name": {
+              "text": "Apple Device",
+              "placeholder": false
+            },
+            "status": {
+              "text": "Waiting for USB",
+              "alert": false
+            },
+            "power_status": {
+              "text": "Waiting for USB",
+              "alert": false
+            },
+            "policy": "Priority 30 W",
+            "rating": "24.8 W",
+            "power": {
+              "kind": "on",
+              "help": "PD Contract 9 V 3 A (27 W)"
+            },
+            "link": null,
+            "sharing": null,
+            "activity": null,
+            "note": {
+              "text": "Turn on or unlock the device and check the USB connection.",
+              "alert": false
+            },
+            "details": {
+              "identity": [],
+              "connection": [
+                {
+                  "label": "Port",
+                  "value": "Bench A · 4",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Label",
+                  "value": "Meters",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "PD Contract",
+                  "value": "9 V 3 A (27 W)",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ],
+              "cable": [],
+              "connected": [],
+              "power": [
+                {
+                  "label": "Voltage",
+                  "value": "—",
+                  "help": null,
+                  "alert": false,
+                  "live": "voltage"
+                },
+                {
+                  "label": "Current",
+                  "value": "2.74 A",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Power",
+                  "value": "24.81 W",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "PD Contract",
+                  "value": "9 V 3 A (27 W)",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Reserved",
+                  "value": "28.4 W",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ]
+            }
+          }
         },
         {
           "number": 5,
@@ -361,10 +818,139 @@
           "awaiting": null,
           "operations": [],
           "hint": null,
-          "needs": null
+          "needs": null,
+          "display": {
+            "name": null,
+            "status": null,
+            "power_status": {
+              "text": "Overcurrent",
+              "alert": true
+            },
+            "policy": null,
+            "rating": null,
+            "power": {
+              "kind": "fault",
+              "help": "Overcurrent"
+            },
+            "link": null,
+            "sharing": null,
+            "activity": null,
+            "note": {
+              "text": "Overcurrent",
+              "alert": true
+            },
+            "details": {
+              "identity": [],
+              "connection": [
+                {
+                  "label": "Port",
+                  "value": "Bench A · 5",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Label",
+                  "value": "Meters",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ],
+              "cable": [],
+              "connected": [],
+              "power": [
+                {
+                  "label": "Voltage",
+                  "value": "—",
+                  "help": null,
+                  "alert": false,
+                  "live": "voltage"
+                },
+                {
+                  "label": "Current",
+                  "value": "0 mA",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Power",
+                  "value": "0.00 W",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ]
+            }
+          }
         }
       ],
-      "notice": "The hub declined the restore request."
+      "notice": "The hub declined the restore request.",
+      "display": {
+        "message": "The hub declined the restore request.",
+        "link": {
+          "kind": "usb3",
+          "help": "Connected at USB 3 (10 Gb/s)"
+        },
+        "budget": {
+          "text": "43 / 90 W",
+          "help": "42.6 W of 90 W used"
+        },
+        "power": [
+          {
+            "label": "PD Contract",
+            "value": "20 V 5 A (100 W)",
+            "help": null,
+            "alert": false,
+            "live": null
+          },
+          {
+            "label": "Input Power",
+            "value": "56.8 W",
+            "help": null,
+            "alert": false,
+            "live": null
+          },
+          {
+            "label": "Used",
+            "value": "42.6 W of 90 W",
+            "help": null,
+            "alert": false,
+            "live": null
+          },
+          {
+            "label": "Reserved",
+            "value": "82.9 W of 90 W",
+            "help": null,
+            "alert": false,
+            "live": null
+          }
+        ],
+        "about": [
+          {
+            "label": "Serial Number",
+            "value": "80000000A515000F",
+            "help": null,
+            "alert": false,
+            "live": null
+          },
+          {
+            "label": "Hardware Version",
+            "value": "1.1.0",
+            "help": null,
+            "alert": false,
+            "live": null
+          },
+          {
+            "label": "IasisOS",
+            "value": "0.1.0",
+            "help": null,
+            "alert": false,
+            "live": null
+          }
+        ]
+      }
     },
     {
       "serial": "A0000000A5150010",
@@ -439,7 +1025,98 @@
           "awaiting": "UniversalMac_27.2.1_26B131_Restore.ipsw",
           "operations": [],
           "hint": null,
-          "needs": null
+          "needs": null,
+          "display": {
+            "name": {
+              "text": "Mac mini (2024)",
+              "placeholder": false
+            },
+            "status": {
+              "text": "Waiting for image",
+              "alert": false
+            },
+            "power_status": {
+              "text": "Waiting for image",
+              "alert": false
+            },
+            "policy": null,
+            "rating": "0.7 W",
+            "power": {
+              "kind": "on",
+              "help": "Host power"
+            },
+            "link": {
+              "kind": "usb2",
+              "help": "USB 2 (480 Mb/s)"
+            },
+            "sharing": null,
+            "activity": {
+              "kind": "progress",
+              "standalone": true,
+              "percent": null,
+              "help": "Waiting for image"
+            },
+            "note": null,
+            "details": {
+              "identity": [
+                {
+                  "label": "State",
+                  "value": "Port DFU",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ],
+              "connection": [
+                {
+                  "label": "Port",
+                  "value": "Bench B · 1",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Label",
+                  "value": "Meters",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "USB Link",
+                  "value": "USB 2 (480 Mb/s)",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ],
+              "cable": [],
+              "connected": [],
+              "power": [
+                {
+                  "label": "Voltage",
+                  "value": "—",
+                  "help": null,
+                  "alert": false,
+                  "live": "voltage"
+                },
+                {
+                  "label": "Current",
+                  "value": "130 mA",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Power",
+                  "value": "0.65 W",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ]
+            }
+          }
         },
         {
           "number": 2,
@@ -489,7 +1166,92 @@
           "awaiting": null,
           "operations": [],
           "hint": null,
-          "needs": null
+          "needs": null,
+          "display": {
+            "name": {
+              "text": "Mac Studio (2025)",
+              "placeholder": false
+            },
+            "status": null,
+            "power_status": null,
+            "policy": null,
+            "rating": null,
+            "power": {
+              "kind": "on",
+              "help": "Host power"
+            },
+            "link": {
+              "kind": "usb2",
+              "help": "USB 2 (480 Mb/s)"
+            },
+            "sharing": null,
+            "activity": {
+              "kind": "progress",
+              "standalone": true,
+              "percent": null,
+              "help": "Restarting"
+            },
+            "note": null,
+            "details": {
+              "identity": [
+                {
+                  "label": "State",
+                  "value": "Restore",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ],
+              "connection": [
+                {
+                  "label": "Port",
+                  "value": "Bench B · 2",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Label",
+                  "value": "Meters",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "USB Link",
+                  "value": "USB 2 (480 Mb/s)",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ],
+              "cable": [],
+              "connected": [],
+              "power": [
+                {
+                  "label": "Voltage",
+                  "value": "—",
+                  "help": null,
+                  "alert": false,
+                  "live": "voltage"
+                },
+                {
+                  "label": "Current",
+                  "value": "—",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Power",
+                  "value": "—",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ]
+            }
+          }
         },
         {
           "number": 3,
@@ -539,7 +1301,92 @@
           "awaiting": null,
           "operations": [],
           "hint": null,
-          "needs": null
+          "needs": null,
+          "display": {
+            "name": {
+              "text": "Mac Pro (2023)",
+              "placeholder": false
+            },
+            "status": null,
+            "power_status": null,
+            "policy": null,
+            "rating": null,
+            "power": {
+              "kind": "on",
+              "help": "Host power"
+            },
+            "link": {
+              "kind": "usb2",
+              "help": "USB 2 (480 Mb/s)"
+            },
+            "sharing": null,
+            "activity": {
+              "kind": "progress",
+              "standalone": true,
+              "percent": null,
+              "help": "Entering DFU"
+            },
+            "note": null,
+            "details": {
+              "identity": [
+                {
+                  "label": "State",
+                  "value": "Port DFU",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ],
+              "connection": [
+                {
+                  "label": "Port",
+                  "value": "Bench B · 3",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Label",
+                  "value": "Meters",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "USB Link",
+                  "value": "USB 2 (480 Mb/s)",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ],
+              "cable": [],
+              "connected": [],
+              "power": [
+                {
+                  "label": "Voltage",
+                  "value": "—",
+                  "help": null,
+                  "alert": false,
+                  "live": "voltage"
+                },
+                {
+                  "label": "Current",
+                  "value": "—",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Power",
+                  "value": "—",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ]
+            }
+          }
         },
         {
           "number": 4,
@@ -589,7 +1436,98 @@
           "awaiting": null,
           "operations": [],
           "hint": null,
-          "needs": null
+          "needs": null,
+          "display": {
+            "name": {
+              "text": "iMac (24-inch, 2024)",
+              "placeholder": false
+            },
+            "status": {
+              "text": "DFU unconfirmed",
+              "alert": false
+            },
+            "power_status": {
+              "text": "DFU unconfirmed",
+              "alert": false
+            },
+            "policy": null,
+            "rating": null,
+            "power": {
+              "kind": "on",
+              "help": "Host power"
+            },
+            "link": {
+              "kind": "usb2",
+              "help": "USB 2 (480 Mb/s)"
+            },
+            "sharing": null,
+            "activity": {
+              "kind": "unconfirmed",
+              "standalone": true,
+              "percent": null,
+              "help": "DFU unconfirmed"
+            },
+            "note": null,
+            "details": {
+              "identity": [
+                {
+                  "label": "State",
+                  "value": "Port DFU",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ],
+              "connection": [
+                {
+                  "label": "Port",
+                  "value": "Bench B · 4",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Label",
+                  "value": "Meters",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "USB Link",
+                  "value": "USB 2 (480 Mb/s)",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ],
+              "cable": [],
+              "connected": [],
+              "power": [
+                {
+                  "label": "Voltage",
+                  "value": "—",
+                  "help": null,
+                  "alert": false,
+                  "live": "voltage"
+                },
+                {
+                  "label": "Current",
+                  "value": "—",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Power",
+                  "value": "—",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ]
+            }
+          }
         },
         {
           "number": 5,
@@ -652,10 +1590,155 @@
             }
           ],
           "hint": null,
-          "needs": null
+          "needs": null,
+          "display": {
+            "name": {
+              "text": "iPod touch (7th generation)",
+              "placeholder": false
+            },
+            "status": {
+              "text": "Setup failed",
+              "alert": true
+            },
+            "power_status": {
+              "text": "Setup failed",
+              "alert": true
+            },
+            "policy": null,
+            "rating": null,
+            "power": {
+              "kind": "on",
+              "help": "Host power"
+            },
+            "link": {
+              "kind": "usb2",
+              "help": "USB 2 (480 Mb/s)"
+            },
+            "sharing": {
+              "kind": "problem",
+              "help": "Internet sharing: DHCP failed"
+            },
+            "activity": {
+              "kind": "failed",
+              "standalone": false,
+              "percent": null,
+              "help": "Advance Setup failed"
+            },
+            "note": null,
+            "details": {
+              "identity": [
+                {
+                  "label": "State",
+                  "value": "Booted",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ],
+              "connection": [
+                {
+                  "label": "Port",
+                  "value": "Bench B · 5",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Label",
+                  "value": "Meters",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "USB Link",
+                  "value": "USB 2 (480 Mb/s)",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Internet Sharing",
+                  "value": "DHCP failed",
+                  "help": null,
+                  "alert": true,
+                  "live": null
+                }
+              ],
+              "cable": [],
+              "connected": [],
+              "power": [
+                {
+                  "label": "Voltage",
+                  "value": "—",
+                  "help": null,
+                  "alert": false,
+                  "live": "voltage"
+                },
+                {
+                  "label": "Current",
+                  "value": "—",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Power",
+                  "value": "—",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ]
+            }
+          }
         }
       ],
-      "notice": null
+      "notice": null,
+      "display": {
+        "message": "Power limit reached",
+        "link": null,
+        "budget": null,
+        "power": [
+          {
+            "label": "Host Current",
+            "value": "3 A",
+            "help": null,
+            "alert": false,
+            "live": null
+          },
+          {
+            "label": "Shared by Ports",
+            "value": "1.89 A",
+            "help": null,
+            "alert": false,
+            "live": null
+          }
+        ],
+        "about": [
+          {
+            "label": "Serial Number",
+            "value": "A0000000A5150010",
+            "help": null,
+            "alert": false,
+            "live": null
+          },
+          {
+            "label": "Hardware Version",
+            "value": "1.1.0",
+            "help": null,
+            "alert": false,
+            "live": null
+          },
+          {
+            "label": "IasisOS",
+            "value": "0.1.0",
+            "help": null,
+            "alert": false,
+            "live": null
+          }
+        ]
+      }
     },
     {
       "serial": "A0000000A5150011",
@@ -728,7 +1811,49 @@
           "awaiting": null,
           "operations": [],
           "hint": null,
-          "needs": null
+          "needs": null,
+          "display": {
+            "name": null,
+            "status": null,
+            "power_status": null,
+            "policy": null,
+            "rating": null,
+            "power": null,
+            "link": null,
+            "sharing": null,
+            "activity": null,
+            "note": null,
+            "details": {
+              "identity": [],
+              "connection": [
+                {
+                  "label": "Port",
+                  "value": "Bench · 0011 · 1",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Label",
+                  "value": "Meters",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ],
+              "cable": [],
+              "connected": [],
+              "power": [
+                {
+                  "label": "Voltage",
+                  "value": "—",
+                  "help": null,
+                  "alert": false,
+                  "live": "voltage"
+                }
+              ]
+            }
+          }
         },
         {
           "number": 2,
@@ -781,7 +1906,79 @@
             "title": "Waiting for power",
             "detail": "Connect external power or disconnect another device."
           },
-          "needs": null
+          "needs": null,
+          "display": {
+            "name": {
+              "text": "HomePod mini",
+              "placeholder": false
+            },
+            "status": null,
+            "power_status": {
+              "text": "Waiting for power",
+              "alert": false
+            },
+            "policy": null,
+            "rating": null,
+            "power": {
+              "kind": "waiting",
+              "help": "Waiting for power. Connect external power or disconnect another device."
+            },
+            "link": {
+              "kind": "usb2",
+              "help": "USB 2 (480 Mb/s)"
+            },
+            "sharing": null,
+            "activity": null,
+            "note": {
+              "text": "Connect external power or disconnect another device.",
+              "alert": false
+            },
+            "details": {
+              "identity": [
+                {
+                  "label": "State",
+                  "value": "Port DFU",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ],
+              "connection": [
+                {
+                  "label": "Port",
+                  "value": "Bench · 0011 · 2",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Label",
+                  "value": "Meters",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "USB Link",
+                  "value": "USB 2 (480 Mb/s)",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ],
+              "cable": [],
+              "connected": [],
+              "power": [
+                {
+                  "label": "Voltage",
+                  "value": "—",
+                  "help": null,
+                  "alert": false,
+                  "live": "voltage"
+                }
+              ]
+            }
+          }
         },
         {
           "number": 3,
@@ -834,7 +2031,74 @@
             "title": "Not the DFU port",
             "detail": "Move the cable to the device's DFU port to restore or revive it."
           },
-          "needs": null
+          "needs": null,
+          "display": {
+            "name": {
+              "text": "Mac",
+              "placeholder": false
+            },
+            "status": {
+              "text": "Not the DFU port",
+              "alert": false
+            },
+            "power_status": {
+              "text": "Not the DFU port",
+              "alert": false
+            },
+            "policy": null,
+            "rating": null,
+            "power": {
+              "kind": "on",
+              "help": "Host power"
+            },
+            "link": {
+              "kind": "usb2",
+              "help": "USB 2 (480 Mb/s)"
+            },
+            "sharing": null,
+            "activity": null,
+            "note": {
+              "text": "Move the cable to the device's DFU port to restore or revive it.",
+              "alert": false
+            },
+            "details": {
+              "identity": [],
+              "connection": [
+                {
+                  "label": "Port",
+                  "value": "Bench · 0011 · 3",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Label",
+                  "value": "Meters",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "USB Link",
+                  "value": "USB 2 (480 Mb/s), Debug USB",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ],
+              "cable": [],
+              "connected": [],
+              "power": [
+                {
+                  "label": "Voltage",
+                  "value": "—",
+                  "help": null,
+                  "alert": false,
+                  "live": "voltage"
+                }
+              ]
+            }
+          }
         },
         {
           "number": 4,
@@ -887,7 +2151,74 @@
             "title": "Waiting for device",
             "detail": "Turn on or unlock the device so it can be identified."
           },
-          "needs": null
+          "needs": null,
+          "display": {
+            "name": {
+              "text": "Apple Device",
+              "placeholder": false
+            },
+            "status": {
+              "text": "Waiting for device",
+              "alert": false
+            },
+            "power_status": {
+              "text": "Waiting for device",
+              "alert": false
+            },
+            "policy": null,
+            "rating": null,
+            "power": {
+              "kind": "on",
+              "help": "Host power"
+            },
+            "link": {
+              "kind": "usb2",
+              "help": "USB 2 (480 Mb/s)"
+            },
+            "sharing": null,
+            "activity": null,
+            "note": {
+              "text": "Turn on or unlock the device so it can be identified.",
+              "alert": false
+            },
+            "details": {
+              "identity": [],
+              "connection": [
+                {
+                  "label": "Port",
+                  "value": "Bench · 0011 · 4",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Label",
+                  "value": "Meters",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "USB Link",
+                  "value": "USB 2 (480 Mb/s), Debug USB",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ],
+              "cable": [],
+              "connected": [],
+              "power": [
+                {
+                  "label": "Voltage",
+                  "value": "—",
+                  "help": null,
+                  "alert": false,
+                  "live": "voltage"
+                }
+              ]
+            }
+          }
         },
         {
           "number": 5,
@@ -937,10 +2268,120 @@
           "awaiting": null,
           "operations": [],
           "hint": null,
-          "needs": null
+          "needs": null,
+          "display": {
+            "name": {
+              "text": "Apple Watch Series 11",
+              "placeholder": false
+            },
+            "status": null,
+            "power_status": null,
+            "policy": null,
+            "rating": null,
+            "power": {
+              "kind": "on",
+              "help": "Host power"
+            },
+            "link": {
+              "kind": "usb2",
+              "help": "USB 2 (480 Mb/s)"
+            },
+            "sharing": null,
+            "activity": null,
+            "note": null,
+            "details": {
+              "identity": [
+                {
+                  "label": "State",
+                  "value": "Recovery",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ],
+              "connection": [
+                {
+                  "label": "Port",
+                  "value": "Bench · 0011 · 5",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Label",
+                  "value": "Meters",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "USB Link",
+                  "value": "USB 2 (480 Mb/s)",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ],
+              "cable": [],
+              "connected": [],
+              "power": [
+                {
+                  "label": "Voltage",
+                  "value": "—",
+                  "help": null,
+                  "alert": false,
+                  "live": "voltage"
+                }
+              ]
+            }
+          }
         }
       ],
-      "notice": null
+      "notice": null,
+      "display": {
+        "message": "Power limit reached",
+        "link": null,
+        "budget": null,
+        "power": [
+          {
+            "label": "Host Current",
+            "value": "3 A",
+            "help": null,
+            "alert": false,
+            "live": null
+          },
+          {
+            "label": "Shared by Ports",
+            "value": "1.89 A",
+            "help": null,
+            "alert": false,
+            "live": null
+          }
+        ],
+        "about": [
+          {
+            "label": "Serial Number",
+            "value": "A0000000A5150011",
+            "help": null,
+            "alert": false,
+            "live": null
+          },
+          {
+            "label": "Hardware Version",
+            "value": "1.0.0",
+            "help": null,
+            "alert": false,
+            "live": null
+          },
+          {
+            "label": "IasisOS",
+            "value": "0.1.0",
+            "help": null,
+            "alert": false,
+            "live": null
+          }
+        ]
+      }
     },
     {
       "serial": "A0000000A5150012",
@@ -1013,7 +2454,87 @@
           "awaiting": null,
           "operations": [],
           "hint": null,
-          "needs": null
+          "needs": null,
+          "display": {
+            "name": {
+              "text": "Apple Vision Pro",
+              "placeholder": false
+            },
+            "status": null,
+            "power_status": null,
+            "policy": null,
+            "rating": "Host",
+            "power": {
+              "kind": "on",
+              "help": "Host power"
+            },
+            "link": {
+              "kind": "usb2",
+              "help": "USB 2 (480 Mb/s)"
+            },
+            "sharing": null,
+            "activity": null,
+            "note": null,
+            "details": {
+              "identity": [
+                {
+                  "label": "State",
+                  "value": "Booted",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ],
+              "connection": [
+                {
+                  "label": "Port",
+                  "value": "Bench · 0012 · 1",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Label",
+                  "value": "Meters",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "USB Link",
+                  "value": "USB 2 (480 Mb/s)",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Power Source",
+                  "value": "Host",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ],
+              "cable": [],
+              "connected": [],
+              "power": [
+                {
+                  "label": "Power Source",
+                  "value": "Host",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Voltage",
+                  "value": "—",
+                  "help": null,
+                  "alert": false,
+                  "live": "voltage"
+                }
+              ]
+            }
+          }
         },
         {
           "number": 2,
@@ -1026,7 +2547,7 @@
             "voltage": "below"
           },
           "device": null,
-          "kind": null,
+          "kind": "power_supply",
           "downstream_hub": null,
           "usb_device": null,
           "connected_devices": [],
@@ -1070,7 +2591,96 @@
           "awaiting": null,
           "operations": [],
           "hint": null,
-          "needs": null
+          "needs": null,
+          "display": {
+            "name": {
+              "text": "Power Supply",
+              "placeholder": false
+            },
+            "status": {
+              "text": "Below setpoint",
+              "alert": false
+            },
+            "power_status": {
+              "text": "Below setpoint",
+              "alert": false
+            },
+            "policy": null,
+            "rating": "12 V 1.5 A",
+            "power": {
+              "kind": "supply",
+              "help": "Setpoint 12 V 1.5 A"
+            },
+            "link": null,
+            "sharing": null,
+            "activity": null,
+            "note": null,
+            "details": {
+              "identity": [],
+              "connection": [
+                {
+                  "label": "Port",
+                  "value": "Bench · 0012 · 2",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Label",
+                  "value": "Meters",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Voltage",
+                  "value": "—",
+                  "help": null,
+                  "alert": false,
+                  "live": "voltage"
+                },
+                {
+                  "label": "Setpoint",
+                  "value": "12 V 1.5 A",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Output",
+                  "value": "Below setpoint",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ],
+              "cable": [],
+              "connected": [],
+              "power": [
+                {
+                  "label": "Voltage",
+                  "value": "—",
+                  "help": null,
+                  "alert": false,
+                  "live": "voltage"
+                },
+                {
+                  "label": "Output",
+                  "value": "Below setpoint",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Reserved",
+                  "value": "18.4 W",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ]
+            }
+          }
         },
         {
           "number": 3,
@@ -1120,7 +2730,87 @@
           "awaiting": null,
           "operations": [],
           "hint": null,
-          "needs": null
+          "needs": null,
+          "display": {
+            "name": {
+              "text": "HomePod (2nd generation)",
+              "placeholder": false
+            },
+            "status": null,
+            "power_status": null,
+            "policy": null,
+            "rating": "Host",
+            "power": {
+              "kind": "on",
+              "help": "Host power"
+            },
+            "link": {
+              "kind": "usb2",
+              "help": "USB 2 (480 Mb/s)"
+            },
+            "sharing": null,
+            "activity": null,
+            "note": null,
+            "details": {
+              "identity": [
+                {
+                  "label": "State",
+                  "value": "Booted",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ],
+              "connection": [
+                {
+                  "label": "Port",
+                  "value": "Bench · 0012 · 3",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Label",
+                  "value": "Meters",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "USB Link",
+                  "value": "USB 2 (480 Mb/s)",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Power Source",
+                  "value": "Host",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ],
+              "cable": [],
+              "connected": [],
+              "power": [
+                {
+                  "label": "Power Source",
+                  "value": "Host",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Voltage",
+                  "value": "—",
+                  "help": null,
+                  "alert": false,
+                  "live": "voltage"
+                }
+              ]
+            }
+          }
         },
         {
           "number": 4,
@@ -1170,7 +2860,87 @@
           "awaiting": null,
           "operations": [],
           "hint": null,
-          "needs": null
+          "needs": null,
+          "display": {
+            "name": {
+              "text": "Apple TV 4K (3rd generation)",
+              "placeholder": false
+            },
+            "status": null,
+            "power_status": null,
+            "policy": null,
+            "rating": "Host",
+            "power": {
+              "kind": "on",
+              "help": "Host power"
+            },
+            "link": {
+              "kind": "usb2",
+              "help": "USB 2 (480 Mb/s)"
+            },
+            "sharing": null,
+            "activity": null,
+            "note": null,
+            "details": {
+              "identity": [
+                {
+                  "label": "State",
+                  "value": "Booted",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ],
+              "connection": [
+                {
+                  "label": "Port",
+                  "value": "Bench · 0012 · 4",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Label",
+                  "value": "Meters",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "USB Link",
+                  "value": "USB 2 (480 Mb/s)",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Power Source",
+                  "value": "Host",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ],
+              "cable": [],
+              "connected": [],
+              "power": [
+                {
+                  "label": "Power Source",
+                  "value": "Host",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Voltage",
+                  "value": "—",
+                  "help": null,
+                  "alert": false,
+                  "live": "voltage"
+                }
+              ]
+            }
+          }
         },
         {
           "number": 5,
@@ -1220,10 +2990,134 @@
           "awaiting": null,
           "operations": [],
           "hint": null,
-          "needs": null
+          "needs": null,
+          "display": {
+            "name": {
+              "text": "Bench B",
+              "placeholder": false
+            },
+            "status": null,
+            "power_status": null,
+            "policy": null,
+            "rating": "Host",
+            "power": {
+              "kind": "on",
+              "help": "Host power"
+            },
+            "link": {
+              "kind": "usb3",
+              "help": "USB 3 (10 Gb/s)"
+            },
+            "sharing": null,
+            "activity": null,
+            "note": null,
+            "details": {
+              "identity": [
+                {
+                  "label": "Serial Number",
+                  "value": "A0000000A5150010",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ],
+              "connection": [
+                {
+                  "label": "Port",
+                  "value": "Bench · 0012 · 5",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Label",
+                  "value": "Meters",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "USB Link",
+                  "value": "USB 3 (10 Gb/s)",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Power Source",
+                  "value": "Host",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                }
+              ],
+              "cable": [],
+              "connected": [],
+              "power": [
+                {
+                  "label": "Power Source",
+                  "value": "Host",
+                  "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Voltage",
+                  "value": "—",
+                  "help": null,
+                  "alert": false,
+                  "live": "voltage"
+                }
+              ]
+            }
+          }
         }
       ],
-      "notice": null
+      "notice": null,
+      "display": {
+        "message": null,
+        "link": null,
+        "budget": null,
+        "power": [
+          {
+            "label": "Host Current",
+            "value": "3 A",
+            "help": null,
+            "alert": false,
+            "live": null
+          },
+          {
+            "label": "Shared by Ports",
+            "value": "1.89 A",
+            "help": null,
+            "alert": false,
+            "live": null
+          }
+        ],
+        "about": [
+          {
+            "label": "Serial Number",
+            "value": "A0000000A5150012",
+            "help": null,
+            "alert": false,
+            "live": null
+          },
+          {
+            "label": "Hardware Version",
+            "value": "1.0.0",
+            "help": null,
+            "alert": false,
+            "live": null
+          },
+          {
+            "label": "IasisOS",
+            "value": "0.1.0",
+            "help": null,
+            "alert": false,
+            "live": null
+          }
+        ]
+      }
     },
     {
       "serial": "E0000000A5150014",
@@ -1248,7 +3142,29 @@
       "restores": false,
       "brightness": 0,
       "ports": [],
-      "notice": "Waiting for the agent to connect."
+      "notice": "Waiting for the agent to connect.",
+      "display": {
+        "message": "Waiting for the agent to connect.",
+        "link": null,
+        "budget": null,
+        "power": [],
+        "about": [
+          {
+            "label": "Serial Number",
+            "value": "E0000000A5150014",
+            "help": null,
+            "alert": false,
+            "live": null
+          },
+          {
+            "label": "Hardware Version",
+            "value": "Unknown",
+            "help": null,
+            "alert": false,
+            "live": null
+          }
+        ]
+      }
     },
     {
       "serial": "50000000A515000C",
@@ -1276,7 +3192,36 @@
       "restores": false,
       "brightness": 0,
       "ports": [],
-      "notice": null
+      "notice": null,
+      "display": {
+        "message": null,
+        "link": null,
+        "budget": null,
+        "power": [],
+        "about": [
+          {
+            "label": "Serial Number",
+            "value": "50000000A515000C",
+            "help": null,
+            "alert": false,
+            "live": null
+          },
+          {
+            "label": "Hardware Version",
+            "value": "1.0.0",
+            "help": null,
+            "alert": false,
+            "live": null
+          },
+          {
+            "label": "IasisOS",
+            "value": "0.1.0",
+            "help": null,
+            "alert": false,
+            "live": null
+          }
+        ]
+      }
     }
   ],
   "updating_hubs": [

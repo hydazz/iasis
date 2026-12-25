@@ -96,21 +96,14 @@ fn actions_use_their_own_window() {
     let contract: State =
         serde_json::from_str(include_str!("../../../../crates/api/fixtures/state.json")).unwrap();
     state.hubs[0].update.clone_from(&contract.hubs[0].update);
-    let bench = model::devices(&contract);
-    assert_eq!(bench[1].power_rating(), "5 V 1.5 A");
-    assert!(bench[2].row_status().is_none());
-    assert_eq!(bench[2].power_issue().as_deref(), Some("Overcurrent"));
     let hub = contract
         .hubs
         .into_iter()
         .find(|hub| hub.serial == "A0000000A5150012")
         .unwrap();
     state.hubs.push(hub);
-    let mut list = model::devices(&state);
-    assert_eq!(list[6].name().as_deref(), Some("Power Supply"));
-    list[6].port.device = Some("USB Serial".into());
-    assert_eq!(list[6].name().as_deref(), Some("USB Serial"));
-    assert_eq!(list[6].row_status().as_deref(), Some("Below setpoint"));
+    let list = model::devices(&state);
+    assert_eq!(list[6].name(), Some("Power Supply"));
     reply(&watch, json!({"state":state}));
     wait(|| app.state().as_ref().map(|_| ()));
     app.window.present();

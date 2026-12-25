@@ -1071,7 +1071,7 @@ impl Agent {
             },
         };
         let overall = view::overall(&hubs, &updating_hubs, &images);
-        State {
+        let mut state = State {
             version: env!("CARGO_PKG_VERSION").into(),
             updating_hubs,
             jobs: job_records(jobs, &hubs, |id| {
@@ -1089,7 +1089,9 @@ impl Agent {
             supervision: self.supervision.state(),
             missing: crate::native::mux::missing().into_iter().collect(),
             overall,
-        }
+        };
+        iasis_api::display::fill(&mut state);
+        state
     }
 
     pub fn release(&self) {

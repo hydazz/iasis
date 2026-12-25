@@ -5,6 +5,7 @@ struct DeviceInspector: View {
     let model: AgentModel
     let showsPower: Bool
     @Environment(\.openWindow) private var openWindow
+    @State private var showsCable = false
 
     var body: some View {
         Form {
@@ -20,55 +21,53 @@ struct DeviceInspector: View {
                 }
             }
             // A section with no rows still takes its spacing.
-            if device.note != nil || hasActivity {
+            if device.display.note != nil || hasActivity {
                 Section {
-                    if let note = device.note {
-                        Label(note.detail ?? note.text, systemImage: note.alert ? "exclamationmark.triangle" : "info.circle")
+                    if let note = device.display.note {
+                        Label(note.text, systemImage: note.alert ? "exclamationmark.triangle" : "info.circle")
                     }
                     if hasActivity { activity }
                 }
             }
             if showsPower {
-                Section { power }
+                Section { Facts(facts: details.power, live: (device, model)) }
             } else {
                 if device.port.fault != nil || !device.port.enabled {
                     PowerButtons(devices: [device], model: model)
                 }
-                details
+                facts
             }
         }
         .formStyle(.grouped)
         .textSelection(.enabled)
     }
 
-    @ViewBuilder private var details: some View {
-        if device.hasIdentity {
-            Section { identity }
+    private var details: AgentState.PortDisplay.Details {
+        device.display.details
+    }
+
+    @ViewBuilder private var facts: some View {
+        if !details.identity.isEmpty {
+            Section { Facts(facts: details.identity) }
         }
-        Section { connection }
-        if let cable = device.port.cable {
+        Section { Facts(facts: details.connection, live: (device, model)) }
+        if !details.cable.isEmpty {
             Section {
-                DisclosureGroup("Cable Details") {
-                    let kind = cable.active ? "Active" : "Passive"
-                    LabeledContent("Cable Type", value: cable.supported ? kind : "\(kind) (unsupported)")
-                    if let current = cable.milliamps {
-                        LabeledContent("Rated Current", value: current == 0 ? "No VBUS" : amps(current))
-                    }
-                    if let usb = cable.usb {
-                        LabeledContent("USB Rating", value: usb)
-                            .help("USB signalling per lane reported by the cable marker.")
-                    }
+                DisclosureGroup(isExpanded: $showsCable) {
+                    Facts(facts: details.cable)
+                } label: {
+                    Text("Cable Details")
+                        .textSelection(.disabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(.rect)
+                        .onTapGesture { showsCable.toggle() }
                 }
+                // The binding alone can leave the group stale after switching back from Power.
+                .animation(.default, value: showsCable)
             }
         }
-        if !device.port.connectedDevices.isEmpty {
-            Section("Connected Devices") {
-                ForEach(device.port.connectedDevices.indices, id: \.self) { index in
-                    let usb = device.port.connectedDevices[index]
-                    Text("\(usb.product ?? "Unknown Device") (\(usb.usbID))")
-                        .help(usb.vendor ?? "")
-                }
-            }
+        if !details.connected.isEmpty {
+            Section("Connected Devices") { Facts(facts: details.connected) }
         }
     }
 
@@ -95,89 +94,8 @@ struct DeviceInspector: View {
     }
 
     private var separateActivity: String? {
-        switch device.port.status {
-        // A running operation shows its own restart.
-        case .restarting where device.port.operations.contains { $0.state == .running }: nil
-        case .restarting, .enteringDfu, .dfuUnconfirmed: device.activity
-        default: device.port.operations.isEmpty ? device.activity : nil
-        }
-    }
-
-    @ViewBuilder private var identity: some View {
-        if let state = device.state {
-            LabeledContent("State", value: state)
-        }
-        if let system = device.port.system {
-            LabeledContent("System", value: "\(system.os) \(system.version) (\(system.build))")
-        }
-        if let usb = device.port.usbDevice {
-            LabeledContent("USB ID", value: usb.usbID)
-                .help(usb.vendor ?? "")
-        }
-        if let serial = device.port.serial {
-            LabeledContent("Serial Number", value: serial)
-        }
-        if let ecid = device.ecid {
-            LabeledContent("ECID", value: ecid)
-        }
-    }
-
-    @ViewBuilder private var power: some View {
-        electrical
-        if device.port.reservedMw > 0 {
-            LabeledContent("Reserved", value: watts(device.port.reservedMw))
-        }
-    }
-
-    @ViewBuilder private var electrical: some View {
-        if let source = device.alternateSource {
-            LabeledContent("Power Source", value: source)
-        }
-        if showsPower || device.port.power?.agreement == .supply {
-            VoltageRow(device: device, model: model)
-        }
-        if let power = device.port.power, !showsPower || power.agreement != .supply {
-            LabeledContent(power.quantity, value: power.reading)
-        }
-        if let output = device.output {
-            LabeledContent("Output", value: output)
-        }
-    }
-
-    @ViewBuilder private var connection: some View {
-        PortField(hub: device.hubTitle, number: device.port.number)
-        if let label = device.port.label {
-            LabeledContent("Label", value: label)
-        }
-        if let usb = device.usb {
-            LabeledContent("USB Link", value: usb)
-        }
-        if let partner = device.port.pdPartner {
-            LabeledContent("PD Partner", value: partner.vendor.map { "\($0) (\(partner.usbID))" } ?? partner.usbID)
-        }
-        electrical
-        // The agent shares only with a booted Apple device on USB, so other devices have no row.
-        if let sharing = device.sharing {
-            if let problem = sharing.problem {
-                LabeledContent("Internet Sharing") {
-                    Text(problem).foregroundStyle(.red)
-                }
-            } else {
-                LabeledContent("Internet Sharing", value: sharing.active ? "Active" : "Inactive")
-            }
-        }
-        if let orientation = device.port.orientation {
-            LabeledContent("CC Orientation", value: orientation)
-        }
-    }
-}
-
-struct PortField: View {
-    let hub: String
-    let number: Int
-
-    var body: some View {
-        LabeledContent("Port", value: "\(hub) · \(number)")
+        guard let activity = device.display.activity, activity.standalone else { return nil }
+        return activity.help
     }
 }
 

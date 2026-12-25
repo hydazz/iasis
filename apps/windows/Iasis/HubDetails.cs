@@ -23,14 +23,8 @@ public sealed partial class HubDetails : StackPanel
     private readonly StackPanel configuration;
     private readonly Slider brightness = new() { Minimum = 10, Maximum = 100, StepFrequency = 1 };
     private readonly TextBlock powerHeader;
-    private readonly FactRow link = new("USB Link");
-    private readonly FactRow source = new("Power Source");
-    private readonly FactRow input = new("PD Contract");
-    private readonly FactRow reserved = new("Reserved");
-    private readonly FactRow hostCurrent = new("Host Current");
-    private readonly FactRow hostLimit = new("Shared by Ports");
-    private readonly FactRow hardware = new("Hardware Version");
-    private readonly FactRow firmware = new("IasisOS");
+    private readonly FactList power = new();
+    private readonly FactList about = new();
     private readonly Button update = new() { Content = "Update IasisOS…", HorizontalAlignment = HorizontalAlignment.Right };
     private readonly ProgressRing updating = new() { IsActive = true, Width = 16, Height = 16, MinWidth = 16, MinHeight = 16, HorizontalAlignment = HorizontalAlignment.Right };
     private readonly LightLevelEdit level = new();
@@ -51,15 +45,14 @@ public sealed partial class HubDetails : StackPanel
         AutomationProperties.SetName(name, "Hub Name");
         AutomationProperties.SetName(brightness, "LED Brightness");
         Children.Add(title);
-        Children.Add(firmware);
         Children.Add(updating);
         Children.Add(update);
         configuration = new StackPanel { Spacing = 8, Children = { name, brightness } };
         Children.Add(configuration);
         powerHeader = Section("Power");
-        Facts(source, input, reserved, hostCurrent, hostLimit);
+        Children.Add(power);
         Section("About");
-        Facts(new FactRow("Serial Number") { Value = serial }, hardware, link);
+        Children.Add(about);
 
         name.TextChanged += (_, _) =>
         {
@@ -102,12 +95,8 @@ public sealed partial class HubDetails : StackPanel
         {
             return;
         }
-        var usable = current.Ports.Count > 0;
         title.Text = current.Title;
-        foreach (var part in new UIElement[] { configuration, powerHeader })
-        {
-            Make.Collapse(part, !usable);
-        }
+        Make.Collapse(configuration, current.Ports.Count == 0);
         placing = true;
         if (editingName is null && name.FocusState == FocusState.Unfocused)
         {
@@ -117,23 +106,9 @@ public sealed partial class HubDetails : StackPanel
         brightness.Value = level.Value(current.Brightness);
         placing = false;
 
-        var onHost = usable && (current.Supply == Supply.Host || current.Ports.Any(port => port.Feed == Supply.Host));
-        var hostAllowance = onHost && current.HostAllowanceMa is { } allowance ? PowerReadings.Amps(allowance) : null;
-        // A contract or a host current already says where the power comes from.
-        Show(source, !usable || current.SupplyProfile is not null || hostAllowance is not null ? null : current.Supply switch
-        {
-            Supply.External => "External",
-            Supply.Host => "Host",
-            _ => "None",
-        });
-        Show(input, current.SupplyProfile?.Reading());
-        Show(reserved, current.Pool is { } pool ? $"{PowerReadings.Watts(pool.ReservedMw)} of {PowerReadings.Watts(pool.BudgetMw)}" : null);
-        Show(hostCurrent, hostAllowance);
-        Show(hostLimit, onHost && current.HostLimitMa is { } limit ? PowerReadings.Amps(limit) : null);
-
-        hardware.Value = current.Hardware ?? "Unknown";
-        Show(link, current.Upstream()?.Title(current.UpstreamMbps));
-        Show(firmware, current.Firmware.Length > 0 ? current.Firmware : null);
+        Make.Collapse(powerHeader, current.Display.Power.Count == 0);
+        power.Show(current.Display.Power);
+        about.Show(current.Display.About);
         var installing = model.Updating.Contains(serial);
         Make.Collapse(update, current.Update is null || installing);
         Make.Collapse(updating, !installing);
@@ -174,22 +149,6 @@ public sealed partial class HubDetails : StackPanel
         header.Margin = new Thickness(0, 8, 0, 0);
         Children.Add(header);
         return header;
-    }
-
-    private static void Show(FactRow row, string? value)
-    {
-        Make.Collapse(row, value is null);
-        row.Value = value ?? "";
-    }
-
-    private void Facts(params UIElement[] rows)
-    {
-        var facts = new StackPanel { Spacing = 8 };
-        foreach (var row in rows)
-        {
-            facts.Children.Add(row);
-        }
-        Children.Add(facts);
     }
 
     private void SaveName()

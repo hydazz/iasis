@@ -10,6 +10,9 @@ pub use iasis_protocol::{
 };
 use serde::{Deserialize, Serialize};
 
+pub mod display;
+pub use display::{HubDisplay, PortDisplay};
+
 // Give native clients a stable discriminator without changing the compact USB encoding.
 #[derive(Serialize, Deserialize)]
 #[serde(
@@ -667,6 +670,8 @@ pub struct HubView {
     pub ports: Vec<PortView>,
     /// Hub access error or the last button restore error.
     pub notice: Option<String>,
+    /// The hub as the apps show it.
+    pub display: HubDisplay,
 }
 
 impl HubView {
@@ -695,6 +700,7 @@ impl HubView {
             brightness: 0,
             ports: Vec::new(),
             notice: Some(notice),
+            display: HubDisplay::default(),
         }
     }
 }
@@ -814,6 +820,8 @@ pub struct PortView {
     pub hint: Option<Hint>,
     /// ID of the host prerequisite blocking this restore.
     pub needs: Option<String>,
+    /// The port as the apps show it.
+    pub display: PortDisplay,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -989,6 +997,8 @@ pub enum DeviceKind {
     /// Another hub, wired to this port by its host port. The port takes that hub's title and
     /// serial, and the hub's own view lists what's attached to it.
     Iasis,
+    /// Whatever a manual output drives.
+    PowerSupply,
 }
 
 impl DeviceKind {
