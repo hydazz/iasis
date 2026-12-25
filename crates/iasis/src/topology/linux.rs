@@ -3,6 +3,10 @@ use std::{fs, io, path::Path};
 use super::HostPort;
 use crate::Topology;
 
+#[path = "container_id.rs"]
+mod bos;
+use bos::container_id;
+
 #[cfg(target_os = "linux")]
 pub(super) fn host(management: &Topology, devices: &[nusb::DeviceInfo]) -> io::Result<super::Host> {
     let device = devices
@@ -37,23 +41,6 @@ pub(super) fn host(management: &Topology, devices: &[nusb::DeviceInfo]) -> io::R
         ports: upstream_ports(hub)?,
         containers,
     })
-}
-
-/// The Container ID in a BOS descriptor set (USB 3.2 §9.6.2.3).
-fn container_id(bos: &[u8]) -> Option<[u8; 16]> {
-    let [5, 0x0f, low, high, ..] = *bos else {
-        return None;
-    };
-    let mut capabilities = bos.get(5..usize::from(u16::from_le_bytes([low, high])))?;
-    while let [length, 0x10, kind, ..] = *capabilities {
-        let (capability, rest) = capabilities.split_at_checked(usize::from(length).max(3))?;
-        if kind == 0x04 {
-            let id: [u8; 16] = capability.get(4..)?.try_into().ok()?;
-            return (id != [0; 16]).then_some(id);
-        }
-        capabilities = rest;
-    }
-    None
 }
 
 fn upstream_ports(hub: &Path) -> io::Result<Vec<HostPort>> {
@@ -125,20 +112,25 @@ pub fn linux_usb_id(bus: u8, address: u8, ports: &[u8]) -> Option<u64> {
     Some(u64::from_be_bytes(bytes))
 }
 
-/// Whether an Iasis hub function is among the device's ancestors, as the udev rule that grants
-/// the agent its devices checks.
+/// Read the ownership decision made before libusb receives this attachment's udev add event.
 #[cfg(target_os = "linux")]
 pub fn behind_hub(device: &nusb::DeviceInfo) -> bool {
-    let id = |dir: &Path, name| {
-        u16::from_str_radix(fs::read_to_string(dir.join(name)).ok()?.trim(), 16).ok()
-    };
-    let Ok(path) = fs::canonicalize(device.sysfs_path()) else {
-        return false;
-    };
-    path.ancestors()
-        .skip(1)
-        .map_while(|dir| Some((id(dir, "idVendor")?, id(dir, "idProduct")?)))
-        .any(|hub| hub == super::USB2_HUB || hub == super::SUPERSPEED_HUB)
+    std::process::Command::new("udevadm")
+        .args([
+            "info",
+            // Server startup can scan a device whose add event is still running.
+            "--wait-for-initialization=3",
+            "--query=property",
+            "--property=IASIS_USB_OWNER",
+            "--value",
+        ])
+        .arg(device.sysfs_path())
+        .output()
+        .is_ok_and(|output| output.status.success() && output.stdout == b"1\n")
+        && fs::read_to_string(device.sysfs_path().join("devnum"))
+            .ok()
+            .and_then(|address| address.trim().parse().ok())
+            == Some(device.device_address())
 }
 
 type NcmControl = fn(u16, u16, &nusb::descriptors::ConfigurationDescriptor<'_>) -> Option<u8>;

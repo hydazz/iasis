@@ -108,6 +108,7 @@ assets = [
   { source = "target/release/iasis", dest = "usr/bin/", mode = "755" },
   { source = "target/release/iasisd", dest = "usr/libexec/iasis/", mode = "755" },
   { source = "target/release/iasis-gateway", dest = "usr/libexec/iasis/", mode = "755" },
+  { source = "target/release/iasis-usb-owner", dest = "usr/libexec/iasis/", mode = "755" },
   { source = "debian/71-iasis.rules", dest = "usr/lib/udev/rules.d/", mode = "644" },
   { source = "debian/tools.iasis.policy", dest = "usr/share/polkit-1/actions/", mode = "644" },
   { source = "debian/tools.iasis.rules", dest = "usr/share/polkit-1/rules.d/", mode = "644" },

@@ -1,5 +1,5 @@
-//! The agent serves usbmuxd for the Apple devices on Iasis hubs while it runs and opens no
-//! other device. Restore workers inherit it.
+//! The agent serves usbmuxd for the Apple devices reserved by the Iasis udev rule.
+//! Restore workers inherit it.
 
 use std::{io, process::Command};
 

@@ -4,22 +4,30 @@
 ACTION=="remove", GOTO="iasis_end"
 SUBSYSTEM=="net", GOTO="iasis_net"
 SUBSYSTEM!="usb", GOTO="iasis_end"
+
+# A net device's immediate parent is the USB interface. Carry the USB device's
+# decision through that interface before the driver creates the net device.
+ENV{DEVTYPE}=="usb_interface", ATTRS{idVendor}=="05ac", IMPORT{parent}="IASIS_USB_OWNER", GOTO="iasis_end"
 ENV{DEVTYPE}!="usb_device", GOTO="iasis_end"
 
 # The RP2354 runs IasisOS or the update ROM on internal USB 2 port 6.
 KERNEL=="*.6", ATTR{idVendor}=="1209", ATTR{idProduct}=="0001", ATTR{product}=="Iasis", ATTRS{idVendor}=="0424", ATTRS{idProduct}=="4206", GROUP="iasis-usb", MODE="0660", GOTO="iasis_end"
 KERNEL=="*.6", ATTR{idVendor}=="2e8a", ATTR{idProduct}=="000f", ATTRS{idVendor}=="0424", ATTRS{idProduct}=="4206", GROUP="iasis-usb", MODE="0660", GOTO="iasis_end"
 
-# Apple targets in DFU, Recovery, Apple Debug USB, restore mode or running. The
-# agent serves usbmuxd for them, so nothing else may open them: not a host
-# usbmuxd, which runs as its own user, nor the session's photo import.
-ATTR{idVendor}=="05ac", ATTR{idProduct}=="1227|128[0-3]|1881|12[9a][0-9a-f]|190[1-5]", ATTRS{idVendor}=="0424", ATTRS{idProduct}=="4206|7206", OWNER="root", GROUP="iasis-usb", MODE="0660", TAG-="uaccess", ENV{ID_GPHOTO2}=""
+# Decide once for the USB attachment. The embedded mux reads this property,
+# and changing ownership later could race an existing host connection.
+ATTR{idVendor}!="05ac", GOTO="iasis_end"
+ATTR{idProduct}!="1227|128[0-3]|1881|12[9a][0-9a-f]|190[1-5]", GOTO="iasis_end"
+ACTION=="add", ENV{IASIS_USB_OWNER}=""
+ACTION=="add", ATTRS{idVendor}=="0424", ATTRS{idProduct}=="4206|7206", PROGRAM="/usr/libexec/iasis/iasis-usb-owner %S%p $env{DEVNUM}", ENV{IASIS_USB_OWNER}="1"
+ACTION!="add", IMPORT{db}="IASIS_USB_OWNER"
+# The seat rule also sees historical tags, so replace the tag set for owned targets.
+ENV{IASIS_USB_OWNER}=="1", OWNER="root", GROUP="iasis-usb", MODE="0660", TAG="iasis", ENV{ID_GPHOTO2}=""
 GOTO="iasis_end"
 
-# Reserve the target interface for the Iasis gateway. udev parent keys must
-# match a single ancestor, so use usb_id for the target and its driver.
+# Reserve the network interface of an owned Apple target for the gateway.
 LABEL="iasis_net"
-ATTRS{idVendor}=="0424", ATTRS{idProduct}=="4206|7206", IMPORT{builtin}="usb_id"
-ATTRS{idVendor}=="0424", ATTRS{idProduct}=="4206|7206", ENV{ID_USB_VENDOR_ID}=="05ac", ENV{ID_USB_DRIVER}=="cdc_ncm", ENV{NM_UNMANAGED}="1"
+DRIVERS=="cdc_ncm", IMPORT{parent}="IASIS_USB_OWNER"
+ENV{IASIS_USB_OWNER}=="1", ENV{NM_UNMANAGED}="1"
 
 LABEL="iasis_end"

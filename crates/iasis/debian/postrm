@@ -3,6 +3,10 @@ set -e
 
 #DEBHELPER#
 
+if [ "$1" = remove ] && [ -z "${DPKG_ROOT:-}" ] && [ -d /run/udev ]; then
+    udevadm control --reload-rules || true
+fi
+
 if [ "$1" = purge ]; then
     rm -rf /var/lib/iasis /var/cache/iasis
 fi

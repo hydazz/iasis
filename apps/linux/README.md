@@ -12,7 +12,9 @@ sudo apt install ./iasis_*.deb
 
 `iasisd` starts at boot. To start the desktop app at login, enable **Preferences > General > Open at Login**.
 
-Apple devices on an Iasis hub are reserved for `iasisd`, so photo import and libimobiledevice tools on this computer can't open them.
+After installing, upgrading or removing the package, reconnect the Iasis hub to apply the current USB and network rules. If a previous version reserved an Apple device on another hub, reconnect that device too.
+
+The package reserves Apple targets on Iasis's 5 external ports for `iasisd`, including targets connected through a downstream hub. If an Apple device enumerates before Iasis can identify the hub, reconnect that device after the hub appears in Iasis. Linux decides ownership when the USB device is attached. The package's udev rules are also required when running a development agent.
 
 With a system tray, closing the window leaves Iasis in the tray. GNOME needs an AppIndicator extension for the tray, which Ubuntu includes. Without a tray, closing the window quits the app.
 
