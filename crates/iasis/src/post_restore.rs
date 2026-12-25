@@ -113,7 +113,7 @@ fn check(code: c_int) -> Result<()> {
     ensure!(
         code == sys::LOCKDOWN_E_SUCCESS,
         "{} (lockdown error {code})",
-        unsafe { CStr::from_ptr(sys::lockdownd_strerror(code)) }.to_string_lossy()
+        unsafe { CStr::from_ptr(sys::lockdownd_strerror(code)) }.display()
     );
     Ok(())
 }
@@ -128,7 +128,7 @@ impl Session<'_> {
         check(unsafe {
             lockdownd_start_service(self.0.lockdown_ptr().cast(), name.as_ptr(), &mut descriptor)
         })
-        .inspect_err(|error| log::warn!("Opening {}: {error:#}", name.to_string_lossy()))?;
+        .inspect_err(|error| log::warn!("Opening {}: {error:#}", name.display()))?;
         let mut client = ptr::null_mut();
         let code = unsafe {
             let code = connect(self.0.idevice_ptr().cast(), descriptor, &mut client);
@@ -138,7 +138,7 @@ impl Session<'_> {
         ensure!(
             code == 0,
             "could not connect to {} ({code})",
-            name.to_string_lossy()
+            name.display()
         );
         Ok(client)
     }
@@ -156,9 +156,7 @@ impl Session<'_> {
         ensure!(
             !node.0.is_null(),
             "the device did not return {}",
-            key.or(domain)
-                .unwrap_or(c"lockdown values")
-                .to_string_lossy()
+            key.or(domain).unwrap_or(c"lockdown values").display()
         );
         Ok(node)
     }
@@ -188,7 +186,7 @@ impl Session<'_> {
                 node,
             )
         })
-        .inspect_err(|error| log::warn!("Setting {}: {error:#}", key.to_string_lossy()))
+        .inspect_err(|error| log::warn!("Setting {}: {error:#}", key.display()))
     }
 }
 
@@ -305,7 +303,7 @@ impl Session<'_> {
         let read = |key: &CStr| -> Result<String> {
             self.international(key)?
                 .string()
-                .with_context(|| format!("missing {}", key.to_string_lossy()))
+                .with_context(|| format!("missing {}", key.display()))
         };
         Ok(SetupLanguage {
             language: read(c"Language")?,

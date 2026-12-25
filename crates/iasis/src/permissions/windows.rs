@@ -46,13 +46,14 @@ fn restrict(path: &Path, inherit: &str) -> Result<()> {
         }
         let mut size = 0;
         GetTokenInformation(token, TokenUser, ptr::null_mut(), 0, &mut size);
-        let mut user = vec![0u8; size as usize];
+        // Keep the buffer aligned for TOKEN_USER.
+        let mut user = vec![0u64; (size as usize).div_ceil(size_of::<u64>())];
         let read = GetTokenInformation(token, TokenUser, user.as_mut_ptr().cast(), size, &mut size);
         CloseHandle(token);
         if read == 0 {
             return Err(failed());
         }
-        let user = &*(user.as_ptr() as *const TOKEN_USER);
+        let user = &*user.as_ptr().cast::<TOKEN_USER>();
         let mut text = ptr::null_mut();
         if ConvertSidToStringSidW(user.User.Sid, &mut text) == 0 {
             return Err(failed());
