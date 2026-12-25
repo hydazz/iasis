@@ -11,8 +11,8 @@ use super::{PD_SILENT, Policy, Port, now_ms};
 use crate::log::log;
 
 /// Apple sinks can request again about 100 ms after PS_RDY. Leave a quiet interval before
-/// Apple debug traffic.
-const DEBUG_QUIET: Duration = Duration::from_millis(300);
+/// Apple debug traffic or a question.
+pub(super) const DEBUG_QUIET: Duration = Duration::from_millis(300);
 const ACTION_ASK_SPACING: Duration = Duration::from_millis(250);
 
 pub(super) enum Exchange {

@@ -628,6 +628,12 @@ pub struct PortView {
     pub usb_device: Option<UsbIdentity>,
     /// Devices behind a third-party USB hub, in topology order.
     pub connected_devices: Vec<UsbIdentity>,
+    /// What a USB PD device calls itself, which can be its charging controller.
+    pub pd_partner: Option<UsbIdentity>,
+    /// The connected CC pin, `CC1` or `CC2`.
+    pub orientation: Option<String>,
+    /// Only for a cable with a marker.
+    pub cable: Option<Cable>,
     /// The model identifier, such as `Mac17,3`.
     pub model: Option<String>,
     /// USB serial for a peripheral, hub serial for Iasis, or a decoded Apple hardware serial.
@@ -1344,6 +1350,16 @@ pub struct UsbIdentity {
     pub vendor_id: u16,
     pub product_id: u16,
     pub product: Option<String>,
+}
+
+/// What a cable's marker says it carries.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cable {
+    pub active: bool,
+    /// 0 for an active cable that doesn't carry power.
+    pub milliamps: Option<u16>,
+    /// Such as `USB 3 Gen 2`.
+    pub usb: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

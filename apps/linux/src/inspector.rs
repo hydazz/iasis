@@ -279,12 +279,18 @@ pub struct Inspector {
     port: adw::ActionRow,
     label: adw::ActionRow,
     usb: adw::ActionRow,
+    partner: adw::ActionRow,
+    orientation: adw::ActionRow,
     voltage: Rc<Voltage>,
     power: adw::ActionRow,
     output: adw::ActionRow,
     reserved: adw::ActionRow,
     sharing: adw::ActionRow,
     connection: adw::PreferencesGroup,
+    cable: adw::PreferencesGroup,
+    cable_kind: adw::ActionRow,
+    cable_current: adw::ActionRow,
+    cable_usb: adw::ActionRow,
     policy: Rc<PolicyEditor>,
     pub timeline: gtk::Button,
     connected: adw::PreferencesGroup,
@@ -384,16 +390,35 @@ impl Inspector {
             property("Reserved"),
             property("Internet Sharing"),
         );
+        let (partner, orientation) = (property("PD Partner"), property("Orientation"));
         for row in [
-            &port, &label, &usb, &voltage, &power, &output, &reserved, &sharing,
+            &port,
+            &label,
+            &usb,
+            &partner,
+            &orientation,
+            &voltage,
+            &power,
+            &output,
+            &reserved,
+            &sharing,
         ] {
             connection.add(row);
+        }
+        let cable = adw::PreferencesGroup::builder()
+            .title("Cable Details")
+            .build();
+        let (cable_kind, cable_current, cable_usb) =
+            (property("Type"), property("Current"), property("USB"));
+        for row in [&cable_kind, &cable_current, &cable_usb] {
+            cable.add(row);
         }
         let policy = PolicyEditor::new(set_policy);
         let timeline = gtk::Button::with_label("Power Timeline");
         page.append(&status);
         page.append(&identity);
         page.append(&connection);
+        page.append(&cable);
         page.append(&policy.widget);
         page.append(&timeline);
         page.append(&connected);
@@ -429,12 +454,18 @@ impl Inspector {
             port,
             label,
             usb,
+            partner,
+            orientation,
             voltage: Voltage::new(voltage),
             power,
             output,
             reserved,
             sharing,
             connection,
+            cable,
+            cable_kind,
+            cable_current,
+            cable_usb,
             policy,
             timeline,
             connected,
@@ -486,6 +517,7 @@ impl Inspector {
         self.widget.set_visible_child_name("device");
         self.identity.set_visible(false);
         self.connected.set_visible(false);
+        self.cable.set_visible(false);
         let [device] = selected else {
             self.header.set_visible(true);
             self.icon.set_visible(false);
@@ -503,7 +535,9 @@ impl Inspector {
         self.connection.set_visible(true);
         self.show_port(device);
         let port = &device.port;
-        self.usb.set_visible(false);
+        for row in [&self.usb, &self.partner, &self.orientation] {
+            row.set_visible(false);
+        }
         self.sharing.set_visible(false);
         let power = port.power.as_ref().map(model::power_reading);
         let power = power.as_deref().unwrap_or("None");
@@ -557,6 +591,15 @@ impl Inspector {
 
         self.show_port(device);
         show_value(&self.usb, model::usb_title(port).as_deref());
+        let partner = port.pd_partner.as_ref().map(|partner| {
+            let id = model::usb_id(partner);
+            match &partner.vendor {
+                Some(vendor) => format!("{vendor} ({id})"),
+                None => id,
+            }
+        });
+        show_value(&self.partner, partner.as_deref());
+        show_value(&self.orientation, port.orientation.as_deref());
         self.power.set_visible(port.power.is_some());
         if let Some(power) = &port.power {
             self.power.set_subtitle(&model::power_reading(power));
@@ -573,6 +616,17 @@ impl Inspector {
             } else {
                 "Inactive"
             }));
+        self.cable.set_visible(port.cable.is_some());
+        if let Some(cable) = &port.cable {
+            let kind = if cable.active { "Active" } else { "Passive" };
+            show_value(&self.cable_kind, Some(kind));
+            let current = cable.milliamps.map(|current| match current {
+                0 => "None".into(),
+                current => model::amps(current.into()),
+            });
+            show_value(&self.cable_current, current.as_deref());
+            show_value(&self.cable_usb, cable.usb.as_deref());
+        }
         self.show_connected(&port.connected_devices);
     }
 

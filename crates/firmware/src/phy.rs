@@ -13,11 +13,8 @@ use embassy_sync::{blocking_mutex::raw::NoopRawMutex, mutex::Mutex, signal::Sign
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use heapless::{Deque, Vec};
 use iasis_firmware::{message::Message, request::Tx};
-use iasis_pd::{
-    Offers, apple,
-    cable::{self, Cable},
-};
-use iasis_protocol::{CommandResult, I2cFailure, Orientation, PortAction, PortError};
+use iasis_pd::{Offers, apple, cable};
+use iasis_protocol::{CableMarker, CommandResult, I2cFailure, Orientation, PortAction, PortError};
 use usbpd_traits::{Driver, DriverRxError, DriverTxError};
 
 use crate::{
@@ -141,15 +138,6 @@ impl Sop {
     }
 }
 
-/// What the unused CC line showed about the cable.
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub enum Marker {
-    /// No Ra, so nothing to power or ask.
-    Absent,
-    Silent,
-    Answered(Cable),
-}
-
 type Packet = Vec<u8, 30>;
 pub type Objects = Vec<u32, 7>;
 /// tVDMSenderResponse, with margin for the service pass.
@@ -211,7 +199,7 @@ pub struct Phy<'a> {
     replies: RefCell<apple::Replies>,
     debug_sent: Cell<bool>,
     debug_reply: Cell<Option<Objects>>,
-    cable: Cell<Option<Cable>>,
+    cable: Cell<Option<CableMarker>>,
     rx_pending: Cell<bool>,
     read_due: Cell<Instant>,
     reasserted_due: Cell<Instant>,
@@ -357,7 +345,7 @@ impl<'a> Phy<'a> {
     /// Ask the cable for its current rating before PD starts on an attachment. A marker
     /// loads the unused CC line with Ra and runs from VCONN, which stays on only for this
     /// exchange. The caller keeps [`Self::run`] going.
-    pub async fn identify_cable(&self, orientation: Orientation) -> Result<Marker, PortError> {
+    pub async fn identify_cable(&self, orientation: Orientation) -> Result<CableMarker, PortError> {
         let (line, other) = match orientation {
             Orientation::Cc1 => (1, 2),
             Orientation::Cc2 => (2, 1),
@@ -375,7 +363,7 @@ impl<'a> Phy<'a> {
             write(bus, MEASURE, rp.open).await?;
             Timer::after_micros(300).await;
             if !ra {
-                return Ok(Marker::Absent);
+                return Ok(CableMarker::Absent);
             }
             // VCONN replaces the pull-up on the marker's line.
             let powering = (0x40 << (line - 1)) | (0x10 << (other - 1)) | (line << 2);
@@ -400,7 +388,7 @@ impl<'a> Phy<'a> {
         write(bus, SWITCHES0, holding).await?;
         write(bus, SWITCHES1, PD_ROLES | line).await?;
         write(bus, CONTROL1, RECEIVE).await?;
-        Ok(self.cable.take().map_or(Marker::Silent, Marker::Answered))
+        Ok(self.cable.take().unwrap_or(CableMarker::Silent))
     }
 
     /// Reset PD but keep Rp, as a Hard Reset has to.
@@ -574,13 +562,16 @@ impl<'a> Phy<'a> {
                 if sop == Sop::Cable && vendor && crc == Some(cable::crc32(&packet)) {
                     let (words, _) = rest[..body].as_chunks::<4>();
                     let objects: Objects = words.iter().copied().map(u32::from_le_bytes).collect();
-                    self.cable.set(Some(Cable::identified(header, &objects)));
+                    let identity = cable::identity(header, &objects);
+                    self.cable.set(Some(
+                        identity.map_or(CableMarker::Unidentified, CableMarker::Identity),
+                    ));
                     self.identified.signal(());
                 }
                 if !good_crc && let Err((sop, packet)) = frames.push((sop, packet.clone())) {
                     self.log_message("RX", sop, &packet, "");
                 }
-                if head[0] & 0xe0 == 0xe0 && !good_crc && !vendor {
+                if head[0] & 0xe0 == 0xe0 && !good_crc {
                     let mut inbox = self.inbox.borrow_mut();
                     if inbox.is_full() {
                         inbox.pop_front();

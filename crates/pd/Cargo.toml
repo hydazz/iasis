@@ -7,7 +7,7 @@ publish.workspace = true
 [dependencies]
 crc = "3.4.0"
 heapless = "0.9.4"
-usbpd = "3"
+usbpd.workspace = true
 
 [dev-dependencies]
-usbpd-traits = "2"
+usbpd-traits.workspace = true

@@ -54,17 +54,17 @@ impl Screen {
     }
 }
 
-/// An indented, borderless table. When the terminal is too narrow, the
-/// flexible column gives way first, then the last. Cells that don't fit end in an ellipsis.
+/// An indented, borderless table. When the terminal is too narrow, the flexible columns give
+/// way in turn, then the last. Cells that don't fit end in an ellipsis.
 pub struct Grid {
     header: Vec<&'static str>,
     rows: Vec<Vec<String>>,
-    flexible: Option<usize>,
+    flexible: Vec<usize>,
     wrap_last: bool,
 }
 
 /// The narrowest a flexible column gets before the last column gives way too.
-const NARROWEST: usize = 12;
+const NARROWEST: usize = 8;
 /// The room the last column keeps, by shrinking the flexible column, before it's cut short.
 const LAST: usize = 24;
 const GAP: usize = 2;
@@ -74,14 +74,14 @@ impl Grid {
         Self {
             header: header.into_iter().collect(),
             rows: Vec::new(),
-            flexible: None,
+            flexible: Vec::new(),
             wrap_last: false,
         }
     }
 
-    /// Let this column, such as a device name, shrink before the others.
-    pub fn flexible(mut self, column: usize) -> Self {
-        self.flexible = Some(column);
+    /// Let these columns, such as a device name, shrink before the others.
+    pub fn flexible(mut self, columns: impl IntoIterator<Item = usize>) -> Self {
+        self.flexible = columns.into_iter().collect();
         self
     }
 
@@ -116,13 +116,11 @@ impl Grid {
         let mut widths = widths.to_vec();
         let (last, before) = widths.split_last().expect("a column");
         let total = before.iter().sum::<usize>() + GAP * before.len() + LAST.min(*last);
-        if let Some(flexible) = self.flexible
-            && total > available
-        {
-            let narrowest = NARROWEST.max(self.header[flexible].len());
-            widths[flexible] = widths[flexible]
-                .saturating_sub(total - available)
-                .max(narrowest.min(widths[flexible]));
+        let mut over = total.saturating_sub(available);
+        for &column in &self.flexible {
+            let width = widths[column];
+            widths[column] = width.saturating_sub(over).max(NARROWEST.min(width));
+            over -= width - widths[column];
         }
         let mut table = Table::new();
         table

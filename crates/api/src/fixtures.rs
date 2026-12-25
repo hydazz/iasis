@@ -61,6 +61,9 @@ fn port(number: u8) -> PortView {
         downstream_hub: None,
         usb_device: None,
         connected_devices: vec![],
+        pd_partner: None,
+        orientation: None,
+        cable: None,
         model: Some("MacBookAir10,1".into()),
         serial: Some("TESTDEVICE23".into()),
         system: None,
@@ -153,6 +156,18 @@ fn state() -> State {
             usb: Some(Usb::Other),
             mode: None,
             device: Some("USB Hub".into()),
+            pd_partner: Some(UsbIdentity {
+                vendor: Some("Lenovo".into()),
+                vendor_id: 0x17ef,
+                product_id: 0xa513,
+                product: None,
+            }),
+            orientation: Some("CC2".into()),
+            cable: Some(Cable {
+                active: false,
+                milliamps: Some(5000),
+                usb: Some("USB 3 Gen 2".into()),
+            }),
             kind: Some(DeviceKind::UsbHub),
             usb_device: Some(usb(Some("Realtek Semiconductor Corp."), 0x0bda, "USB Hub")),
             connected_devices: vec![

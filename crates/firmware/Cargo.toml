@@ -43,8 +43,8 @@ embassy-usb = { git = "https://github.com/hydazz/embassy", branch = "rp-i2c-canc
 ] }
 smart-leds = "0.4"
 ssd1306 = { version = "0.10", features = ["async"] }
-usbpd = "3"
-usbpd-traits = "2"
+usbpd.workspace = true
+usbpd-traits.workspace = true
 
 [dev-dependencies]
 display-interface = "0.5"

@@ -36,6 +36,17 @@ struct DeviceInspector: View {
             Section { identity }
         }
         Section { connection }
+        if let cable = device.port.cable {
+            Section("Cable Details") {
+                LabeledContent("Type", value: cable.active ? "Active" : "Passive")
+                if let current = cable.milliamps {
+                    LabeledContent("Current", value: current == 0 ? "None" : amps(current))
+                }
+                if let usb = cable.usb {
+                    LabeledContent("USB", value: usb)
+                }
+            }
+        }
         if !device.port.connectedDevices.isEmpty {
             Section("Connected Devices") {
                 ForEach(device.port.connectedDevices.indices, id: \.self) { index in
@@ -121,6 +132,12 @@ struct DeviceInspector: View {
         port
         if let usb = device.usb {
             LabeledContent("USB", value: usb)
+        }
+        if let partner = device.port.pdPartner {
+            LabeledContent("PD Partner", value: partner.vendor.map { "\($0) (\(partner.usbID))" } ?? partner.usbID)
+        }
+        if let orientation = device.port.orientation {
+            LabeledContent("Orientation", value: orientation)
         }
         if let power = device.port.power {
             LabeledContent("Power", value: power.reading)

@@ -1,6 +1,8 @@
 # Iasis
 
-Iasis is an open-source 5-port USB-C hub with 10 Gbps connectivity, USB Power Delivery (PD) and per-port power control. This was built to prepare batches of Apple devices for (re)deployment. The hub handles DFU entry and the host runs the revives and restores.
+Iasis is an open-source, programmable USB-C hub. Its 5 ports share a 10 Gbps upstream link and negotiate USB Power Delivery independently. Manage power from the [desktop apps](apps/README.md), [CLI](crates/iasis/README.md) or [local API](crates/api/README.md).
+
+For Apple deployment, Iasis can put devices into DFU mode and restore up to 5 at a time.
 
 <img src="hardware/renders/hub.webp" alt="Iasis hub" width="560">
 
@@ -11,7 +13,7 @@ Iasis is an open-source 5-port USB-C hub with 10 Gbps connectivity, USB Power De
 | [Hub](hardware/boards/iasis/README.md)       | Using the hub, connecting power and getting a board made              |
 | [CM5 Carrier](hardware/boards/cm5/README.md) | An optional onboard host with Ethernet and NVMe                       |
 | [Case](hardware/case/README.md)              | Printed enclosures for either board combination, with a choice of lid |
-| [Apps](apps/README.md)                       | Restoring devices, managing images and advancing setup                |
+| [Apps](apps/README.md)                       | Managing ports and preparing Apple devices                            |
 | [Host Tools](crates/iasis/README.md)         | The `iasis` command line and `iasisd` background service              |
 | [IasisOS](crates/firmware/README.md)         | Building, flashing and recovering the hub firmware                    |
 | [Agent API](crates/api/README.md)            | Writing a client for the host service                                 |
@@ -20,12 +22,12 @@ Iasis is an open-source 5-port USB-C hub with 10 Gbps connectivity, USB Power De
 
 ## Restore Times
 
-Elapsed time with the image already downloaded. Macs restoring together share the upstream link (480 Mbps for USB 2, 10 Gbps for USB 3).
+Approximate times with the image already downloaded.
 
-| Image        | Image Transfer | Measured On |     1 Mac |       5 Macs |
-| ------------ | -------------- | ----------- | --------: | -----------: |
-| macOS 27.0   | USB 2          | M1 Air      | 13–15 min |    48–58 min |
-| macOS 27.2.1 | USB 3          | M5 Air      |   4–5 min | 7 min 29 sec |
+| Device | Image        | Transfer |  1 Mac | 5 Macs |
+| ------ | ------------ | -------- | -----: | -----: |
+| M1 Air | macOS 27.0   | USB 2    | 14 min | 53 min |
+| M5 Air | macOS 27.2.1 | USB 3    |  4 min |  7 min |
 
 ## Credits
 

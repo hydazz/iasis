@@ -12,6 +12,72 @@ pub enum Cable {
     FiveAmp,
 }
 
+/// What a cable's marker says it carries.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Rating {
+    pub active: bool,
+    /// 0 for an active cable that doesn't carry VBUS, or none for a reserved code.
+    pub milliamps: Option<u16>,
+    pub usb: Option<&'static str>,
+}
+
+/// Read a Discover Identity reply's ID Header, Cert Stat, Product and Cable VDOs.
+pub fn identity(header: u16, objects: &[u32]) -> Option<[u32; 4]> {
+    const VENDOR_DEFINED: u16 = 15;
+    const FROM_CABLE: u16 = 1 << 8;
+    let [IDENTITY_ACK, id, cert, product, cable, ..] = *objects else {
+        return None;
+    };
+    let data = header & 0x801f == VENDOR_DEFINED
+        && header & FROM_CABLE != 0
+        && usize::from((header >> 12) & 7) == objects.len();
+    data.then_some([id, cert, product, cable])
+}
+
+impl Rating {
+    /// Passive and active cable VDOs share the current and speed fields, and only an active
+    /// cable can leave VBUS out.
+    pub fn read([id, _, _, cable]: [u32; 4]) -> Option<Self> {
+        const PASSIVE_CABLE: u32 = 0b011;
+        const ACTIVE_CABLE: u32 = 0b100;
+        const VBUS_THROUGH: u32 = 1 << 4;
+        let active = match (id >> 27) & 7 {
+            PASSIVE_CABLE => false,
+            ACTIVE_CABLE => true,
+            _ => return None,
+        };
+        let milliamps = match (cable >> 5) & 3 {
+            _ if active && cable & VBUS_THROUGH == 0 => Some(0),
+            0b01 => Some(3000),
+            0b10 => Some(5000),
+            _ => None,
+        };
+        let usb = match cable & 7 {
+            0 => Some("USB 2"),
+            1 => Some("USB 3 Gen 1"),
+            2 => Some("USB 3 Gen 2"),
+            _ => None,
+        };
+        Some(Self {
+            active,
+            milliamps,
+            usb,
+        })
+    }
+}
+
+impl From<[u32; 4]> for Cable {
+    fn from(identity: [u32; 4]) -> Self {
+        match Rating::read(identity) {
+            Some(Rating {
+                milliamps: Some(5000),
+                ..
+            }) => Self::FiveAmp,
+            _ => Self::Standard,
+        }
+    }
+}
+
 impl Cable {
     /// The port stage's limit through a 5 A cable.
     pub const MAX_MA: u16 = 4000;
@@ -21,34 +87,6 @@ impl Cable {
         match (self, mv) {
             (Self::FiveAmp, 20_000) => Self::MAX_MA,
             _ => 3000,
-        }
-    }
-
-    /// Read a Discover Identity reply. Anything but a 5 A marker on a cable that carries
-    /// VBUS leaves the cable at 3 A. Passive and active cable VDOs share the current field,
-    /// and only an active cable can leave VBUS out.
-    pub fn identified(header: u16, objects: &[u32]) -> Self {
-        const VENDOR_DEFINED: u16 = 15;
-        const FROM_CABLE: u16 = 1 << 8;
-        const PASSIVE_CABLE: u32 = 0b011;
-        const ACTIVE_CABLE: u32 = 0b100;
-        const VBUS_THROUGH: u32 = 1 << 4;
-        const FIVE_AMPS: u32 = 0b10;
-        let [vdm, id, _, _, cable, ..] = *objects else {
-            return Self::Standard;
-        };
-        let data = header & 0x801f == VENDOR_DEFINED
-            && header & FROM_CABLE != 0
-            && usize::from((header >> 12) & 7) == objects.len();
-        let carries = match (id >> 27) & 7 {
-            PASSIVE_CABLE => true,
-            ACTIVE_CABLE => cable & VBUS_THROUGH != 0,
-            _ => false,
-        };
-        if data && vdm == IDENTITY_ACK && carries && (cable >> 5) & 3 == FIVE_AMPS {
-            Self::FiveAmp
-        } else {
-            Self::Standard
         }
     }
 }
@@ -99,6 +137,10 @@ mod tests {
         0x1108_47b1,
     ];
 
+    fn limit(header: u16, objects: &[u32]) -> Cable {
+        identity(header, objects).map_or(Cable::Standard, Cable::from)
+    }
+
     fn bytes(header: u16, objects: &[u32]) -> heapless::Vec<u8, 30> {
         let words = objects.iter().flat_map(|object| object.to_le_bytes());
         header.to_le_bytes().into_iter().chain(words).collect()
@@ -120,20 +162,20 @@ mod tests {
 
     #[test]
     fn only_a_five_amp_marker_raises_the_limit() {
-        assert_eq!(Cable::identified(HEADER, &THREE_AMP), Cable::Standard);
+        assert_eq!(limit(HEADER, &THREE_AMP), Cable::Standard);
         for cable in [USB4, UGREEN, APPLE] {
-            assert_eq!(Cable::identified(HEADER, &cable), Cable::FiveAmp);
+            assert_eq!(limit(HEADER, &cable), Cable::FiveAmp);
             // Every other current code, including the reserved ones.
             for current in [0b00, 0b01, 0b11] {
                 let mut other = cable;
                 other[4] = other[4] & !(3 << 5) | current << 5;
-                assert_eq!(Cable::identified(HEADER, &other), Cable::Standard);
+                assert_eq!(limit(HEADER, &other), Cable::Standard);
             }
             // A port partner's product types and reserved ones.
             for product in [0b000, 0b001, 0b010, 0b101, 0b110, 0b111] {
                 let mut other = cable;
                 other[1] = other[1] & !(7 << 27) | product << 27;
-                assert_eq!(Cable::identified(HEADER, &other), Cable::Standard);
+                assert_eq!(limit(HEADER, &other), Cable::Standard);
             }
             // NAK, BUSY, a request, another command and another SVID.
             for vdm in [
@@ -146,21 +188,39 @@ mod tests {
             ] {
                 let mut other = cable;
                 other[0] = vdm;
-                assert_eq!(Cable::identified(HEADER, &other), Cable::Standard);
+                assert_eq!(limit(HEADER, &other), Cable::Standard);
             }
             // A truncated reply, one sent by a port, another message type and an extended
             // message.
-            assert_eq!(Cable::identified(0x414f, &cable[..4]), Cable::Standard);
-            assert_eq!(Cable::identified(HEADER, &cable[..4]), Cable::Standard);
+            assert_eq!(limit(0x414f, &cable[..4]), Cable::Standard);
+            assert_eq!(limit(HEADER, &cable[..4]), Cable::Standard);
             for header in [HEADER & !(1 << 8), HEADER & !0x1f | 1, HEADER | 0x8000] {
-                assert_eq!(Cable::identified(header, &cable), Cable::Standard);
+                assert_eq!(limit(header, &cable), Cable::Standard);
             }
         }
-        assert_eq!(Cable::identified(0x0141, &[]), Cable::Standard);
+        assert_eq!(limit(0x0141, &[]), Cable::Standard);
         // A longer reply keeps the cable VDO in the same place.
         let mut longer = heapless::Vec::<u32, 6>::from_slice(&USB4).unwrap();
         longer.push(0).unwrap();
-        assert_eq!(Cable::identified(0x614f, &longer), Cable::FiveAmp);
+        assert_eq!(limit(0x614f, &longer), Cable::FiveAmp);
+    }
+
+    #[test]
+    fn a_rating_reads_what_each_cable_declares() {
+        for (cable, milliamps, usb) in [
+            (USB4, 5000, "USB 3 Gen 2"),
+            (APPLE, 5000, "USB 2"),
+            (THREE_AMP, 3000, "USB 3 Gen 1"),
+        ] {
+            assert_eq!(
+                identity(HEADER, &cable).and_then(Rating::read),
+                Some(Rating {
+                    active: false,
+                    milliamps: Some(milliamps),
+                    usb: Some(usb),
+                })
+            );
+        }
     }
 
     #[test]
@@ -168,11 +228,13 @@ mod tests {
         const ACTIVE: u32 = 0b100 << 27;
         // Active Cable VDO 1: one end active, 5 A, VBUS through the cable, SOP″ present, USB4.
         let mut active = [0xff00_8041, ACTIVE | 0x05ac, 0, 0, 0x1188_505b];
-        assert_eq!(Cable::identified(HEADER, &active), Cable::FiveAmp);
+        assert_eq!(limit(HEADER, &active), Cable::FiveAmp);
         active[4] &= !(1 << 4);
-        assert_eq!(Cable::identified(HEADER, &active), Cable::Standard);
+        assert_eq!(limit(HEADER, &active), Cable::Standard);
+        let rating = identity(HEADER, &active).and_then(Rating::read).unwrap();
+        assert_eq!((rating.active, rating.milliamps), (true, Some(0)));
         active[4] |= 1 << 4;
         active[4] = active[4] & !(3 << 5) | 0b01 << 5;
-        assert_eq!(Cable::identified(HEADER, &active), Cable::Standard);
+        assert_eq!(limit(HEADER, &active), Cable::Standard);
     }
 }

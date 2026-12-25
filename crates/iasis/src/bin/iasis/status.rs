@@ -115,10 +115,24 @@ fn header(state: &State, hub: &HubView) -> String {
 }
 
 fn grid(state: &State, hub: &HubView, screen: &Screen) -> Grid {
-    let mut grid = Grid::new([
+    // Labels and policies take a column only once a port has one.
+    let any = |has: fn(&PortView) -> bool| state.hubs.iter().flat_map(|hub| &hub.ports).any(has);
+    let labels = any(|port| port.label.is_some());
+    let policies = any(|port| port.power_policy != PowerPolicy::Automatic);
+    let columns = [true, labels, true, true, true, policies, true];
+    let shown = |cells: [String; 7]| {
+        cells
+            .into_iter()
+            .zip(columns)
+            .filter_map(|(cell, shown)| shown.then_some(cell))
+    };
+    let header = [
         "PORT", "LABEL", "DEVICE", "LINK", "POWER", "POLICY", "STATUS",
-    ])
-    .flexible(2);
+    ];
+    let header = header.into_iter().zip(columns);
+    let device = 1 + usize::from(labels);
+    let mut grid = Grid::new(header.filter_map(|(name, shown)| shown.then_some(name)))
+        .flexible((1..=device).rev());
     for port in &hub.ports {
         let measurement = |value: Option<String>| {
             if port.enabled && port.occupied {
@@ -127,7 +141,7 @@ fn grid(state: &State, hub: &HubView, screen: &Screen) -> Grid {
                 String::new()
             }
         };
-        grid.row([
+        grid.row(shown([
             port.number.number().to_string(),
             port.label.clone().unwrap_or_default(),
             words::device(port).unwrap_or_default(),
@@ -135,10 +149,12 @@ fn grid(state: &State, hub: &HubView, screen: &Screen) -> Grid {
             measurement(port.power.map(words::power)),
             match port.power_policy {
                 PowerPolicy::Automatic => String::new(),
+                // The power column shows its output.
+                PowerPolicy::Supply(_) => "Supply".into(),
                 policy => words::policy(policy),
             },
             overview_status(state, hub, port, screen),
-        ]);
+        ]));
     }
     grid
 }

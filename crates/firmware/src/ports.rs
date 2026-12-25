@@ -29,19 +29,21 @@ use iasis_pd::{
     strikes::Strikes,
 };
 use iasis_protocol::{
-    CommandError, CommandResult, DebugActions, FaultContract, FaultSample, HostReport, Link,
-    LogLevel, Malformed, Milli, Orientation, PORT_COUNT, PolicyChange, PortAction, PortCommand, PortError,
-    PortFaults, PortReport, PortState, PortStatus, PowerPolicy, PowerSample, Supply,
+    CableMarker, CommandError, CommandResult, DebugActions, FaultContract, FaultSample, HostReport,
+    Link, LogLevel, Malformed, Milli, Orientation, PORT_COUNT, PolicyChange, PortAction,
+    PortCommand, PortError, PortFaults, PortReport, PortState, PortStatus, PowerPolicy,
+    PowerSample, Supply,
 };
 use usbpd::{
     protocol_layer::message::data::{
         request::{FixedVariableSupply, PowerSource},
         source_capabilities::SourceCapabilities,
+        vendor_defined::{VdmCommand, VdmCommandType, VdmHeaderStructured},
     },
     source::{
         device_policy_manager::{
             CapabilityResponse, DevicePolicyManager, DrpDevicePolicyManager,
-            EprDevicePolicyManager, Event, SourceDpm,
+            EprDevicePolicyManager, Event, Info, SourceDpm,
         },
         policy_engine::Source,
     },
@@ -51,7 +53,7 @@ use crate::{
     Measured, board,
     bus::{Io, SharedIo},
     log::{self, log},
-    phy::{self, Marker, PdPhy, Phy},
+    phy::{self, PdPhy, Phy},
     stage,
 };
 
@@ -1539,14 +1541,18 @@ impl Port<'_> {
 
     async fn run_pd(&self, orientation: Orientation) -> Result<End, PortError> {
         let marker = self.phy.identify_cable(orientation).await?;
-        if let Marker::Answered(cable) = marker {
-            self.cable.set(cable);
-        }
+        self.update(|status| status.cable = Some(marker));
         let found = match marker {
-            Marker::Absent => None,
-            Marker::Silent => Some("didn't answer, keeping 3 A"),
-            Marker::Answered(Cable::Standard) => Some("gave no 5 A rating, keeping 3 A"),
-            Marker::Answered(Cable::FiveAmp) => Some("identified a 5 A cable"),
+            CableMarker::Absent => None,
+            CableMarker::Silent => Some("didn't answer, keeping 3 A"),
+            CableMarker::Unidentified => Some("gave no identity, keeping 3 A"),
+            CableMarker::Identity(identity) => {
+                self.cable.set(identity.into());
+                Some(match self.cable.get() {
+                    Cable::Standard => "gave no 5 A rating, keeping 3 A",
+                    Cable::FiveAmp => "identified a 5 A cable",
+                })
+            }
         };
         if let Some(found) = found {
             log!(Info, port self.index, "cable marker {found}");
@@ -1587,6 +1593,7 @@ impl Port<'_> {
             accepted: false,
             candidate: None,
             ask_due: Instant::MIN,
+            question: Some(Question::Capabilities),
             offering_again: false,
         };
         let driver = PdPhy {
@@ -2147,6 +2154,9 @@ impl Port<'_> {
             status.type_c_ma = 0;
             status.pd_transition = false;
             status.pd_source_pdos = [0; 4];
+            status.cable = None;
+            status.pd_sink_pdos = [0; 7];
+            status.pd_identity = None;
             status.pd_request = None;
             status.debug_actions = DebugActions::Pending;
             status.debug_usb_mapped = None;
@@ -2370,12 +2380,41 @@ impl Port<'_> {
     }
 }
 
+/// What a hub asks a device once its contract settles. Nothing depends on the answers.
+#[derive(Clone, Copy)]
+enum Question {
+    Capabilities,
+    Identity,
+}
+
+impl Question {
+    fn event(self) -> Event {
+        match self {
+            Self::Capabilities => Event::RequestSinkCapabilities,
+            Self::Identity => Event::Discover(
+                VdmHeaderStructured::default()
+                    .with_standard_or_vid(0xff00)
+                    .with_command(VdmCommand::DiscoverIdentity),
+            ),
+        }
+    }
+
+    fn next(self) -> Option<Self> {
+        match self {
+            Self::Capabilities => Some(Self::Identity),
+            Self::Identity => None,
+        }
+    }
+}
+
 struct Policy<'a, 'p> {
     port: &'a Port<'p>,
     accepted: bool,
     /// Offers that differ from the advertised ones, and since when.
     candidate: Option<(Offers, Instant)>,
     ask_due: Instant,
+    /// The next question, until each has been asked.
+    question: Option<Question>,
     /// Retry an unanswered offer without interrupting VBUS.
     offering_again: bool,
 }
@@ -2437,6 +2476,24 @@ impl DevicePolicyManager for Policy<'_, '_> {
         cycled.map_err(|error| port.fail(error))
     }
 
+    async fn inform(&mut self, info: Info) {
+        let port = self.port;
+        port.quiet.set(Instant::now());
+        match info {
+            Info::SprSinkCapabilities(Some(sink)) => port.update(|status| {
+                for (slot, pdo) in status.pd_sink_pdos.iter_mut().zip(sink.pdos()) {
+                    *slot = pdo.to_raw();
+                }
+            }),
+            Info::Discovery(Some((header, objects)))
+                if matches!(header.command_type(), VdmCommandType::ResponderACK) =>
+            {
+                port.update(|status| status.pd_identity = objects.first_chunk().copied());
+            }
+            _ => {}
+        }
+    }
+
     /// The PD engine runs this future in Ready and cancels it on an incoming message. PD
     /// 2.0 has no collision avoidance. Sending new offers across a sink's request can
     /// trigger a hard reset.
@@ -2490,6 +2547,19 @@ impl DevicePolicyManager for Policy<'_, '_> {
                     return Event::UpdatedSourceCapabilities;
                 }
                 sooner(&mut next, ready);
+            }
+            if next.is_none()
+                && port.contract.get().is_some()
+                && port.shared.snapshot().can_switch(now_ms())
+                && let Some(question) = self.question
+            {
+                let due = port.quiet.get() + apple::DEBUG_QUIET;
+                if Instant::now() >= due {
+                    // Ask once, whether or not the device answers.
+                    self.question = question.next();
+                    return question.event();
+                }
+                sooner(&mut next, due);
             }
             select(port.shared.reoffer.wait(), until(next)).await;
         }

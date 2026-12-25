@@ -84,3 +84,15 @@ fn a_pipe_reports_an_empty_port() {
         .unwrap();
     assert_eq!(event, "Bench · 0011 port 1  No device");
 }
+
+#[test]
+fn a_narrow_terminal_keeps_the_status_of_a_labelled_port() {
+    let mut state = two_hubs();
+    let port = &mut state.hubs[0].ports[0];
+    port.label = Some("Loading dock, left cradle".into());
+    port.power_policy = iasis_api::PowerPolicy::Priority(100);
+    let view = status::view(&state, &screen(80));
+    let row = view.lines().find(|line| line.contains("Priority 100W"));
+    let (_, status) = row.unwrap().split_once("Priority 100W").unwrap();
+    assert!(status.trim().chars().count() >= 8, "{view}");
+}

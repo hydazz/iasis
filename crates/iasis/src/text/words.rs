@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, Utc};
 use iasis_api::{
-    DeviceMode, HubView, JobKind, OperationSummary, Pool, PortPower, PortStatus, PortView,
+    Cable, DeviceMode, HubView, JobKind, OperationSummary, Pool, PortPower, PortStatus, PortView,
     PowerAgreement, PowerPolicy, Supply, SupplyProfile, SystemVersion, UsbIdentity, UsbLink,
 };
 use iasis_protocol::ThermistorLocation;
@@ -224,6 +224,20 @@ pub fn usb_id(device: &UsbIdentity) -> String {
         Some(vendor) => format!("{vendor} ({id})"),
         None => id,
     }
+}
+
+/// What a cable carries, such as `Passive, 5A, USB 3 Gen 2`.
+pub fn cable(cable: &Cable) -> String {
+    let kind = if cable.active { "Active" } else { "Passive" };
+    let current = cable.milliamps.map(|current| match current {
+        0 => "no power".into(),
+        current => amps(current.into()),
+    });
+    [Some(kind.into()), current, cable.usb.clone()]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<String>>()
+        .join(", ")
 }
 
 /// The device's USB link with its rate, such as `USB 3 (10Gb/s)`.

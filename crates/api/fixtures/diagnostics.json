@@ -29,6 +29,7 @@
           "command_result": "Acknowledged",
           "supply": "Off",
           "operation": null,
+          "cable": null,
           "pd_source_pdos": [
             0,
             0,
@@ -36,6 +37,16 @@
             0
           ],
           "pd_request": null,
+          "pd_sink_pdos": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "pd_identity": null,
           "reserved_mw": 68250,
           "power_policy": "automatic",
           "type_c_ma": 0,
@@ -88,6 +99,7 @@
           "command_result": "Idle",
           "supply": "Off",
           "operation": null,
+          "cable": null,
           "pd_source_pdos": [
             0,
             0,
@@ -95,6 +107,16 @@
             0
           ],
           "pd_request": null,
+          "pd_sink_pdos": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "pd_identity": null,
           "reserved_mw": 0,
           "power_policy": "automatic",
           "type_c_ma": 0,
@@ -132,6 +154,7 @@
           "command_result": "Idle",
           "supply": "Off",
           "operation": null,
+          "cable": null,
           "pd_source_pdos": [
             0,
             0,
@@ -139,6 +162,16 @@
             0
           ],
           "pd_request": null,
+          "pd_sink_pdos": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "pd_identity": null,
           "reserved_mw": 0,
           "power_policy": "automatic",
           "type_c_ma": 0,
@@ -176,6 +209,7 @@
           "command_result": "Idle",
           "supply": "Off",
           "operation": null,
+          "cable": null,
           "pd_source_pdos": [
             0,
             0,
@@ -183,6 +217,16 @@
             0
           ],
           "pd_request": null,
+          "pd_sink_pdos": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "pd_identity": null,
           "reserved_mw": 0,
           "power_policy": "automatic",
           "type_c_ma": 0,
@@ -220,6 +264,7 @@
           "command_result": "Idle",
           "supply": "Off",
           "operation": null,
+          "cable": null,
           "pd_source_pdos": [
             0,
             0,
@@ -227,6 +272,16 @@
             0
           ],
           "pd_request": null,
+          "pd_sink_pdos": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "pd_identity": null,
           "reserved_mw": 0,
           "power_policy": "automatic",
           "type_c_ma": 0,

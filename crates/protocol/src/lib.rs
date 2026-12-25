@@ -283,6 +283,19 @@ pub struct FaultContract {
     pub limit_ma: u16,
 }
 
+/// What asking the cable's marker for its identity found.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+#[serde(rename_all = "snake_case")]
+pub enum CableMarker {
+    /// No Ra, so nothing to power or ask.
+    Absent,
+    Silent,
+    /// It answered without an identity.
+    Unidentified,
+    /// ID Header, Cert Stat, Product and Cable VDOs.
+    Identity([u32; 4]),
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct PortStatus {
     /// VBUS estimated from the connector's uncalibrated divider.
@@ -306,8 +319,14 @@ pub struct PortStatus {
     pub command_result: CommandResult,
     pub supply: Supply,
     pub operation: Option<OperationStatus>,
+    /// The cable, once the port has asked about it.
+    pub cable: Option<CableMarker>,
     pub pd_source_pdos: [u32; 4],
     pub pd_request: Option<u32>,
+    /// What the device says it can take, once asked.
+    pub pd_sink_pdos: [u32; 7],
+    /// The device's ID Header, Cert Stat and Product VDOs, once asked.
+    pub pd_identity: Option<[u32; 3]>,
     /// Reservation for the allocator, including outstanding offers and funded starts.
     pub reserved_mw: u32,
     pub power_policy: PowerPolicy,
@@ -1455,8 +1474,11 @@ mod tests {
                 command_generation: u32::MAX,
                 command_result: CommandResult::Failed(CommandError::Transmission),
                 supply: Supply::External,
+                cable: Some(CableMarker::Identity([u32::MAX; 4])),
                 pd_source_pdos: [u32::MAX; 4],
                 pd_request: Some(u32::MAX),
+                pd_sink_pdos: [u32::MAX; 7],
+                pd_identity: Some([u32::MAX; 3]),
                 reserved_mw: u32::MAX,
                 power_policy: PowerPolicy::Supply(Setpoint {
                     millivolts: u16::MAX,

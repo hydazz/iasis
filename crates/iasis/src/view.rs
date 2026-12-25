@@ -6,8 +6,8 @@ use iasis_api::{
     UsbIdentity, UsbLink,
 };
 use iasis_protocol::{
-    DebugActions, Info, Link, Observed, PORT_COUNT, Port, PortAction, PortState, PortStatus,
-    Setpoint, Status,
+    CableMarker, DebugActions, Info, Link, Observed, PORT_COUNT, Port, PortAction, PortState,
+    PortStatus, Setpoint, Status,
 };
 
 use crate::{
@@ -98,6 +98,17 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
                     downstream_hub: None,
                     usb_device: None,
                     connected_devices: vec![],
+                    pd_partner: state.pd_identity.map(|[id, _, product]| {
+                        let vendor_id = id as u16;
+                        UsbIdentity {
+                            vendor: usb_vendor(vendor_id),
+                            vendor_id,
+                            product_id: (product >> 16) as u16,
+                            product: None,
+                        }
+                    }),
+                    orientation: state.orientation.map(|cc| cc.to_string()),
+                    cable: state.cable.and_then(cable),
                     model: None,
                     serial: None,
                     system: None,
@@ -143,6 +154,18 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
 /// The firmware reports an absent current as 0.
 fn some(milliamps: u16) -> Option<u16> {
     (milliamps != 0).then_some(milliamps)
+}
+
+fn cable(marker: CableMarker) -> Option<api::Cable> {
+    let CableMarker::Identity(identity) = marker else {
+        return None;
+    };
+    let rating = iasis_pd::Rating::read(identity)?;
+    Some(api::Cable {
+        active: rating.active,
+        milliamps: rating.milliamps,
+        usb: rating.usb.map(Into::into),
+    })
 }
 
 /// Why attached devices go without power. A port still on host power keeps the limit after
@@ -724,10 +747,14 @@ fn dfu_refusal(serial: u64, port: Port, status: &Status, snapshot: &Snapshot) ->
         .err()
 }
 
-fn usb_identity(device: &Device) -> UsbIdentity {
+fn usb_vendor(vid: u16) -> Option<String> {
     use usb_ids::FromId;
+    usb_ids::Vendor::from_id(vid).map(|vendor| vendor.name().to_owned())
+}
+
+fn usb_identity(device: &Device) -> UsbIdentity {
     UsbIdentity {
-        vendor: usb_ids::Vendor::from_id(device.vendor_id).map(|vendor| vendor.name().to_owned()),
+        vendor: usb_vendor(device.vendor_id),
         vendor_id: device.vendor_id,
         product_id: device.product_id,
         product: device.product_name().map(str::to_owned),
@@ -1212,6 +1239,20 @@ pub(crate) mod tests {
                 finish_at: None
             }
         );
+    }
+
+    #[test]
+    fn a_pd_partner_and_its_cable_come_from_their_own_replies() {
+        let mut status = crate::dfu::tests::status();
+        status.ports[0].pd_identity = Some([0x17ef, 0, 0xa513_0912]);
+        status.ports[0].cable = Some(CableMarker::Identity([3 << 27, 0, 0, 0x42]));
+        status.ports[1].cable = Some(CableMarker::Silent);
+        let ports = hub(1, &info(), &status).ports;
+        let partner = ports[0].pd_partner.as_ref().unwrap();
+        assert_eq!(partner.vendor.as_deref(), Some("Lenovo"));
+        assert_eq!((partner.vendor_id, partner.product_id), (0x17ef, 0xa513));
+        assert_eq!(ports[0].cable.as_ref().unwrap().milliamps, Some(5000));
+        assert_eq!(ports[1].cable, None);
     }
 
     #[test]

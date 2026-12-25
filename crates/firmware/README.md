@@ -21,7 +21,7 @@ Start the matching [host agent](../iasis/README.md) and run `target/release/iasi
 target/release/iasis hub update <hub-serial>
 ```
 
-If the hub already runs this image or a newer compatible release, the agent leaves it running. Otherwise it restarts the RP2354 in its boot ROM, checks its chip ID, hardware ID and internal USB port, writes the bundled image and reads it back before restarting the hub. The hub keeps its name and brightness.
+If the hub already runs this image or a newer compatible release, the agent leaves it running. Otherwise it restarts the RP2354 in its boot ROM, checks its chip ID, hardware ID and internal USB port, writes the bundled image and reads it back before restarting the hub.
 
 To build just the firmware, run `mise run firmware:build`. It produces `target/thumbv8m.main-none-eabihf/release/IasisOS.uf2`. To install a particular image, use `iasis hub update <hub-serial> --file path/to/IasisOS.uf2`. This allows reinstalls, downgrades and other protocol versions. If the image lists supported boards, the hub must be among them.
 
@@ -57,7 +57,7 @@ If the shared host rail stays below 4.4 V for 20 ms under current limiting, the 
 
 After 1 second on a stable rail, the hub retries 1 waiting port. It pauses retries during a host-powered restore. If the rail overloads within 30 seconds of a retry, the interval increases to 30 seconds for the rest of that shortage. Unplugging a device or cycling its port clears its wait. Changing supplies clears the wait on all ports.
 
-When a charger is connected, an idle port on the 5 V presence feed starts its isolated converter at 5 V, switches feeds, then advertises its charging profiles. A target that loses USB during the switch can reconnect. A port preparing or running a restore keeps its presence feed until the operation ends, provided the host allowance holds.
+When external power is connected, an idle port on the 5 V presence feed starts its isolated converter at 5 V, switches feeds, then advertises its PD profiles. A target that loses USB during the switch can reconnect. A port preparing or running a restore keeps its presence feed until the operation ends, provided the host allowance holds.
 
 On external power, each port reserves the greater of its largest outstanding offer and the contract still in force. Some targets take time to reduce their draw. For a current reduction at the same voltage, the hub keeps the old limit for 500 ms and releases the difference only after verifying the new limit.
 
@@ -101,7 +101,7 @@ The [linker script](memory.x) uses Embassy's Apache-2.0 [RP235x layout](https://
 
 `iasis hub show -v --watch` shows port faults and temperatures. The firmware samples temperatures once a second. A thermistor reads the board beside the part it's named after, and the part itself runs hotter. [`hardware.rs`](src/hardware.rs) places them for each board. The RP2354 die reading uses the nominal 3.3 V ADC reference and is uncalibrated.
 
-An I²C transaction times out after 20 ms. IasisOS resets the mux and I²C controller and isolates the affected branch until reboot. A timeout on channel 7 affects both the screen and charging-input controller. An unrecoverable root fault cuts target power and leaves USB diagnostics available.
+An I²C transaction times out after 20 ms. IasisOS resets the mux and I²C controller and isolates the affected branch until reboot. A timeout on channel 7 affects both the screen and the controller for the power input. An unrecoverable root fault cuts target power and leaves USB diagnostics available.
 
 The hub logs PD traffic, attachment changes, power faults and USB events. Read it with [request 9](../protocol/README.md#read-the-log) or [save a diagnostic report](../iasis/README.md#save-a-diagnostic-report).
 

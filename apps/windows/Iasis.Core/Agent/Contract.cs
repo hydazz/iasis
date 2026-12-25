@@ -104,6 +104,9 @@ public sealed class Port
     public UsbIdentity? UsbDevice { get; set; }
     /// Behind a third-party USB hub.
     public List<UsbIdentity> ConnectedDevices { get; set; } = [];
+    public UsbIdentity? PdPartner { get; set; }
+    public string? Orientation { get; set; }
+    public Cable? Cable { get; set; }
     public string? Model { get; set; }
     public string? Serial { get; set; }
     public SystemVersion? System { get; set; }
@@ -354,6 +357,8 @@ public sealed class Diagnostics
     public string? Unmapped { get; set; }
     public List<PortUsb> Ports { get; set; } = [];
 }
+
+public sealed record Cable(bool Active, int? Milliamps, string? Usb);
 
 public sealed record Topology(string Bus, List<int> PortChain);
 

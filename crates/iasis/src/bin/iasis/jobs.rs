@@ -200,7 +200,7 @@ pub fn list(state: &State, screen: &Screen) -> String {
         return "No recent jobs.\n".into();
     }
     let mut grid = Grid::new(["JOB", "STARTED", "PORT", "DEVICE", "OPERATION", "STATUS"])
-        .flexible(3)
+        .flexible([3])
         .wrap_last();
     for job in &state.jobs {
         // The column names the port, so the cell needs only the hub and number.

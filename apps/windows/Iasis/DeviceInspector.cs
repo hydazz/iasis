@@ -54,11 +54,18 @@ public sealed partial class DeviceInspector : UserControl
     private readonly FactRow port = new("Port");
     private readonly FactRow label = new("Label");
     private readonly FactRow usb = new("USB");
+    private readonly FactRow partner = new("PD Partner");
+    private readonly FactRow orientation = new("Orientation");
     public VoltageRow Voltage { get; } = new();
     private readonly FactRow power = new("Power");
     private readonly FactRow output = new("Output");
     private readonly FactRow reserved = new("Reserved");
     private readonly Border connectionCard = Card();
+
+    private readonly FactRow cableType = new("Type");
+    private readonly FactRow cableCurrent = new("Current");
+    private readonly FactRow cableUsb = new("USB");
+    private readonly Border cableCard = Card();
 
     private readonly Border policyCard = Card();
     public PolicyEditor Policy { get; } = new();
@@ -142,8 +149,11 @@ public sealed partial class DeviceInspector : UserControl
         identityCard.Child = new StackPanel { Spacing = 8, Children = { state, system, usbId, serial, ecid } };
         device.Children.Add(identityCard);
 
-        connectionCard.Child = new StackPanel { Spacing = 8, Children = { port, label, usb, Voltage, power, output, reserved } };
+        connectionCard.Child = new StackPanel { Spacing = 8, Children = { port, label, usb, partner, orientation, Voltage, power, output, reserved } };
         device.Children.Add(connectionCard);
+
+        cableCard.Child = new StackPanel { Spacing = 8, Children = { Make.Text("Cable Details", "BodyStrongTextBlockStyle"), cableType, cableCurrent, cableUsb } };
+        device.Children.Add(cableCard);
 
         policyCard.Child = Policy;
         device.Children.Add(policyCard);
@@ -276,11 +286,24 @@ public sealed partial class DeviceInspector : UserControl
         label.Value = device.Port.Label ?? "";
         Make.Collapse(usb, showsPower || connection is null);
         usb.Value = connection ?? "";
+        var identity = device.Port.PdPartner;
+        Make.Collapse(partner, showsPower || identity is null);
+        partner.Value = identity?.Vendor is { } vendor ? $"{vendor} ({identity.UsbId()})" : identity?.UsbId() ?? "";
+        Make.Collapse(orientation, showsPower || device.Port.Orientation is null);
+        orientation.Value = device.Port.Orientation ?? "";
         Make.Collapse(power, !showsPower && device.Port.Power is null);
         power.Value = showsPower && !device.Port.Enabled ? "Off" : device.Port.Power?.Reading() ?? "None";
         Make.Collapse(output, !showsPower || device.Output is null);
         output.Value = device.Output ?? "";
         reserved.Value = PowerReadings.Watts(device.Port.ReservedMw);
+
+        var cable = device.Port.Cable;
+        Make.Collapse(cableCard, showsPower || cable is null);
+        cableType.Value = cable is { Active: true } ? "Active" : "Passive";
+        Make.Collapse(cableCurrent, cable?.Milliamps is null);
+        cableCurrent.Value = cable?.Milliamps is int and > 0 and var current ? PowerReadings.Amps(current) : "None";
+        Make.Collapse(cableUsb, cable?.Usb is null);
+        cableUsb.Value = cable?.Usb ?? "";
 
         var devices = device.Port.ConnectedDevices;
         Make.Collapse(connectedCard, showsPower || devices.Count == 0);
@@ -312,7 +335,7 @@ public sealed partial class DeviceInspector : UserControl
         Make.Collapse(kind, true);
         name.Text = $"{count} Ports Selected";
         ToolTipService.SetToolTip(name, null);
-        foreach (var card in new UIElement[] { model, statusCard, identityCard, connectionCard, connectedCard })
+        foreach (var card in new UIElement[] { model, statusCard, identityCard, connectionCard, cableCard, connectedCard })
         {
             Make.Collapse(card, true);
         }

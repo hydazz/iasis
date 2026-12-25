@@ -102,6 +102,12 @@ nonisolated struct AgentState: Codable, Equatable {
         }
     }
 
+    struct Cable: Codable, Equatable {
+        let active: Bool
+        let milliamps: Int?
+        let usb: String?
+    }
+
     struct USBIdentity: Codable, Equatable {
         let vendorId, productId: Int
         let vendor, product: String?
@@ -126,6 +132,9 @@ nonisolated struct AgentState: Codable, Equatable {
         var usbDevice: USBIdentity?
         /// Behind a third-party USB hub.
         var connectedDevices: [USBIdentity]
+        var pdPartner: USBIdentity?
+        var orientation: String?
+        var cable: Cable?
         var model: String?
         var serial: String?
         var system: SystemVersion?

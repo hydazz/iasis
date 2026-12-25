@@ -10,7 +10,9 @@ use iasis_api::{
     AppleMode, Companion, Diagnostics, HubView, OperationState, PortStatus, PortUsb, PortView,
     SetupAction, SharingPort, Shortage, State, Topology, Usb, UsbDevice,
 };
-use iasis_protocol::{self as protocol, FaultSample, PortFaults, PortState, Thermistor};
+use iasis_protocol::{
+    self as protocol, CableMarker, FaultSample, PortFaults, PortState, Thermistor,
+};
 
 /// Labelled lines with the values lined up, for one object's details.
 #[derive(Default)]
@@ -110,11 +112,12 @@ impl Section {
     /// Each row as a pipe shows it, keyed by what it describes. Measurements are left out, or a
     /// pipe would print one every second.
     pub fn events(&self) -> Vec<(String, String)> {
-        let mut label = "";
+        let (mut label, mut index) = ("", 0);
         let mut events = Vec::new();
-        for (index, (row, value, reading)) in self.details.rows().enumerate() {
+        for (row, value, reading) in self.details.rows() {
+            index += 1;
             if !row.is_empty() {
-                label = row;
+                (label, index) = (row, 0);
             }
             if !reading {
                 events.push((
@@ -207,6 +210,12 @@ fn hub_evidence(details: &mut Details, diagnostics: &Diagnostics) {
         "Input requested",
         words::volts(status.input_requested_mv.into()),
     );
+    details.add_some(
+        "Input limit",
+        status
+            .ch224_current_50ma
+            .map(|units| words::amps(u32::from(units) * 50)),
+    );
     details.add("Input fault", words::yes(status.input_fault));
     details.add(
         "Host Rp",
@@ -215,7 +224,19 @@ fn hub_evidence(details: &mut Details, diagnostics: &Diagnostics) {
             milliamps => words::amps(milliamps.into()),
         },
     );
-    details.add("Host limit", words::amps(status.host_limit_ma.into()));
+    if status.host_limit_ma > 0 {
+        details.add("Host limit", words::amps(status.host_limit_ma.into()));
+    }
+    details.add_some(
+        "Host orientation",
+        status.upstream_orientation.map(|side| side.to_string()),
+    );
+    details.add_some(
+        "Host error",
+        status
+            .upstream_error
+            .map(|error| words::capitalised(&error.to_string())),
+    );
     details.add("Host limiter", pin(status.host_limiter_fault));
     details.add(
         "Limiter assertions",
@@ -266,6 +287,8 @@ pub fn port(
                 None => words::usb_id(device),
             }),
     );
+    details.add_some("PD partner", port.pd_partner.as_ref().map(words::usb_id));
+    details.add_some("Cable", port.cable.as_ref().map(words::cable));
     if port.debug_usb && port.enabled && port.occupied {
         details.add("Debug USB", "Yes");
     }
@@ -361,6 +384,15 @@ fn port_evidence(
         "Orientation",
         state.orientation.map(|side| side.to_string()),
     );
+    details.add_some(
+        "Cable marker",
+        state.cable.map(|marker| match marker {
+            CableMarker::Absent => "None",
+            CableMarker::Silent => "No reply",
+            CableMarker::Unidentified => "No identity",
+            CableMarker::Identity(_) => "Identified",
+        }),
+    );
     details.add("Attachment", state.generation.to_string());
     details.add(
         "Source",
@@ -374,6 +406,9 @@ fn port_evidence(
         "Contract",
         contract(state.contract_mv, state.contract_ma).unwrap_or_else(|| "None".into()),
     );
+    details.add_all("Source PDOs", pdos(&state.pd_source_pdos));
+    details.add_all("Sink PDOs", pdos(&state.pd_sink_pdos));
+    details.add_some("Request", request(state));
     if state.type_c_ma > 0 {
         details.add("Type-C current", words::amps(state.type_c_ma.into()));
     }
@@ -453,6 +488,34 @@ fn connection(state: PortState) -> &'static str {
         PortState::Discharging => "Releasing",
         PortState::Fault => "Held off after a fault",
     }
+}
+
+fn pdos(objects: &[u32]) -> impl Iterator<Item = String> {
+    objects.iter().filter(|pdo| **pdo != 0).map(|pdo| {
+        let [high, low] = [pdo >> 20, pdo >> 10].map(|field| words::volts((field & 1023) * 50));
+        let current = words::amps((pdo & 1023) * 10);
+        match pdo >> 30 {
+            0 => format!("{low} {current}"),
+            1 => format!("{low}-{high} {}", words::watts((pdo & 1023) * 250)),
+            2 => format!("{low}-{high} {current}"),
+            _ => format!("{pdo:#010x}"),
+        }
+    })
+}
+
+/// The offer a sink took, and whether it wanted more.
+fn request(state: &protocol::PortStatus) -> Option<String> {
+    let request = state.pd_request?;
+    let position = (request >> 28) & 7;
+    let [operating, most] = [request >> 10, request].map(|field| (field & 1023) * 10);
+    let mut text = format!("PDO {position}, {}", words::amps(operating));
+    if most != operating {
+        write!(text, " of {}", words::amps(most)).unwrap();
+    }
+    if request & (1 << 26) != 0 {
+        text.push_str(", needs more power");
+    }
+    Some(text)
 }
 
 fn contract(millivolts: u16, milliamps: u16) -> Option<String> {

@@ -74,7 +74,7 @@ pub fn list(state: &State, screen: &Screen) -> String {
     if state.hubs.is_empty() && state.updating_hubs.is_empty() {
         return "No Iasis hubs are connected.\n".into();
     }
-    let mut grid = Grid::new(["HUB", "SERIAL", "IASISOS", "POWER", "RESERVED"]).flexible(0);
+    let mut grid = Grid::new(["HUB", "SERIAL", "IASISOS", "POWER", "RESERVED"]).flexible([0]);
     let mut notices = String::new();
     for hub in &state.hubs {
         let readable = !hub.ports.is_empty();
