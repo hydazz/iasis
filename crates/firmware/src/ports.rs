@@ -40,6 +40,7 @@ use usbpd::{
         source_capabilities::SourceCapabilities,
         vendor_defined::{VdmCommand, VdmCommandType, VdmHeaderStructured},
     },
+    protocol_layer::message::header::SpecificationRevision,
     source::{
         device_policy_manager::{
             CapabilityResponse, DevicePolicyManager, DrpDevicePolicyManager,
@@ -72,8 +73,9 @@ const SETTLE: Duration = Duration::from_millis(250);
 const STABLE: Duration = Duration::from_millis(10);
 /// tSrcRecover.
 const RECOVER: Duration = Duration::from_millis(700);
-/// Some iPads still draw above the new converter limit for over 200 ms after
-/// PS_RDY. Keep the old limit and its reservation while the load settles.
+/// Reducing the converter limit after 150 ms tripped charging iPads. At
+/// 500 ms the matched runs completed. Hold the old reservation as well.
+/// This does not extend the PD transition or delay PS_RDY.
 const SINK_SETTLE: Duration = Duration::from_millis(500);
 /// The TPS55288 output discharges before it restarts.
 const STAGE_REST: Duration = Duration::from_millis(250);
@@ -84,6 +86,9 @@ const PD_SILENT: Duration = Duration::from_secs(1);
 const OFFER_SETTLE: Duration = Duration::from_secs(1);
 /// Allow a sink to follow its first contract with another Request.
 const REQUEST_QUIET: Duration = Duration::from_millis(200);
+/// Space voluntary reoffers across the hub. Simultaneous voltage falls
+/// can return charge to the shared input, independent of sink timing.
+const REOFFER_SPACING: Duration = Duration::from_millis(200);
 /// How long the first offer waits for the allocator to fund a 5 A cable. The power loop
 /// allocates every few milliseconds.
 const CABLE_GRANT: Duration = Duration::from_millis(50);
@@ -810,7 +815,7 @@ impl Ports {
             contract: Cell::new(None),
             enforced: Cell::new(Contract::USB_DEFAULT),
             pending: Cell::new(None),
-            offered: Cell::new(false),
+            offering: Cell::new(None),
             sent_mw: Cell::new(None),
             contract_hold: Cell::default(),
             leave_debug_dfu: Cell::new(false),
@@ -913,8 +918,8 @@ struct Port<'a> {
     enforced: Cell<Contract>,
     /// Reserve the accepted request through PS_RDY.
     pending: Cell<Option<(Contract, FixedVariableSupply)>>,
-    /// An advertised list commits the port to any offer on it.
-    offered: Cell<bool>,
+    /// Proposed capabilities, held through transmission and cleared on retry exhaustion.
+    offering: Cell<Option<Offers>>,
     /// The previous offer stays reserved until the sink acknowledges its replacement.
     sent_mw: Cell<Option<u32>>,
     contract_hold: Cell<ContractHold>,
@@ -922,6 +927,7 @@ struct Port<'a> {
     send_action: Signal<NoopRawMutex, PortCommand>,
     transmitting: Cell<Option<PortCommand>>,
     lowering: Cell<Option<(Instant, Contract)>>,
+    /// The last list actually transmitted. An unsent proposal cannot change a Request.
     offers: Cell<Offers>,
     /// What this attachment's cable said of itself. Every new attachment asks again.
     cable: Cell<Cable>,
@@ -1071,11 +1077,7 @@ impl Port<'_> {
     }
 
     fn offering_mw(&self) -> u32 {
-        if self.offered.get() {
-            self.offers.get().cost_mw()
-        } else {
-            0
-        }
+        self.offering.get().map_or(0, |offers| offers.cost_mw())
     }
 
     fn current_offers(&self) -> Offers {
@@ -1105,19 +1107,14 @@ impl Port<'_> {
     // Even a larger offer can make sinks drop to 5 V and return charge to the
     // shared input. Keep peer updates out of the follow-up negotiation too.
     fn defer_reoffers(&self) {
-        self.next_reoffer.set(Instant::now() + REQUEST_QUIET);
-    }
-
-    fn advertise(&self, offers: Offers) {
-        self.offers.set(offers);
-        self.update(|status| status.pd_source_pdos = offers.raw());
+        self.next_reoffer.set(Instant::now() + REOFFER_SPACING);
     }
 
     fn publish(&self) {
         let mut hold = self.contract_hold.get();
         // A sink that stops acknowledging offers can't claim more than its contract, because
         // every Request is checked against the grant. Its old offer mustn't hold back a peer.
-        let unanswered = self.contract.get().is_some() && !self.offered.get();
+        let unanswered = self.contract.get().is_some() && self.offering.get().is_none();
         hold.update(
             unanswered || power_requirements(&self.status()).protect_contract,
             self.sent_mw.get().unwrap_or(0),
@@ -1539,7 +1536,31 @@ impl Port<'_> {
         }
     }
 
+    fn ready(&self) {
+        self.quiet.set(Instant::now());
+        self.update(|status| {
+            status.state = PortState::Ready;
+            if matches!(self.shared.power_cycle.get(), PowerCycle::Starting { .. }) {
+                self.shared.power_cycle.set(PowerCycle::Idle);
+                status.command_result = CommandResult::Complete;
+            }
+            status.error = None;
+            status.fault_sample = None;
+        });
+        self.shared.wake.signal(());
+    }
+
     async fn run_pd(&self, orientation: Orientation) -> Result<End, PortError> {
+        // Type-C 4.5.2.2.9.1. A host-powered USB connection can be usable
+        // below vSafe5V. Allow it to run and to move to PD IN, but do not
+        // initiate even SOP' discovery until the connector reaches vSafe5V.
+        if !power::safe_five(self.vbus()) {
+            self.ready();
+            while self.phy.cc_open() || !power::safe_five(self.vbus()) || !self.voltage_valid() {
+                self.shared.converted.wait().await;
+            }
+            self.update(|status| status.state = PortState::Starting);
+        }
         let marker = self.phy.identify_cable(orientation).await?;
         self.update(|status| status.cable = Some(marker));
         let found = match marker {
@@ -1549,7 +1570,7 @@ impl Port<'_> {
             CableMarker::Identity(identity) => {
                 self.cable.set(identity.into());
                 Some(match self.cable.get() {
-                    Cable::Standard => "gave no 5 A rating, keeping 3 A",
+                    Cable::Standard => "doesn't qualify for 5 A, keeping 3 A",
                     Cable::FiveAmp => "identified a 5 A cable",
                 })
             }
@@ -1574,46 +1595,29 @@ impl Port<'_> {
             return Ok(end);
         }
         self.pins()?;
-        self.advertise(self.current_offers());
+        self.offering.set(Some(self.current_offers()));
         self.reset_debug_discovery();
-        self.update(|status| {
-            status.state = PortState::Ready;
-            if matches!(self.shared.power_cycle.get(), PowerCycle::Starting { .. }) {
-                self.shared.power_cycle.set(PowerCycle::Idle);
-                status.command_result = CommandResult::Complete;
-            }
-            status.error = None;
-            status.fault_sample = None;
-        });
-
-        self.shared.wake.signal(());
-        self.quiet.set(Instant::now());
+        self.ready();
         let policy = Policy {
             port: self,
-            accepted: false,
             candidate: None,
             ask_due: Instant::MIN,
             question: Some(Question::Capabilities),
-            offering_again: false,
         };
         let driver = PdPhy {
             phy: &self.phy,
-            offered: &self.offered,
+            offering: &self.offering,
             offers: &self.offers,
             sent_mw: &self.sent_mw,
             repeating: false,
+            blocked: 0,
         };
-        let mut source = Source::<_, Clock, _>::new(driver, policy, false);
+        let mut source = Source::<_, Clock, _>::new(driver, policy, false)
+            .with_revision(SpecificationRevision::R2_0);
         match source.run().await {
             Ok(_) => log!(Info, port self.index, "PD engine finished"),
-            // The engine returns this if one of `Policy`'s power changes fails,
-            // which sets `fault`, or if it runs out of Hard Resets.
             Err(usbpd::source::policy_engine::Error::PortPartnerUnresponsive) => {
-                let why = match self.fault.get() {
-                    Some(_) => "power change failed",
-                    None => "Hard Reset limit reached",
-                };
-                log!(Info, port self.index, "PD engine stopped: {why}");
+                log!(Info, port self.index, "PD engine stopped: power change failed");
             }
             Err(usbpd::source::policy_engine::Error::ReconnectionRequired) => {
                 log!(Info, port self.index, "PD engine stopped: error recovery");
@@ -1765,6 +1769,7 @@ impl Port<'_> {
             let pd_silent_at = self.debug_silence_deadline();
             self.update(|status| {
                 status.debug_usb_mapped = self.phy.reported_mapping();
+                status.pd_source_pdos = self.offers.get().raw();
                 status.pd_write_retries = self.phy.retries();
                 (status.hard_resets_sent, status.hard_resets_received) = self.phy.hard_resets();
                 status.requests_rejected = self.rejected.get();
@@ -1977,7 +1982,7 @@ impl Port<'_> {
     async fn power_cycle(&self) -> Result<(), PortError> {
         self.hold(self.supply.get(), None);
         // Discard the old offers and any silence along with the contract.
-        self.offered.set(false);
+        self.offering.set(None);
         self.sent_mw.set(None);
         self.quiet.set(Instant::now());
         self.offers.set(Offers::default());
@@ -1987,6 +1992,7 @@ impl Port<'_> {
         self.update(|status| {
             status.state = PortState::Ready;
             status.pd_request = None;
+            status.pd_source_pdos = [0; 4];
             status.contract_mv = 0;
             status.contract_ma = 0;
         });
@@ -2041,7 +2047,10 @@ impl Port<'_> {
         if !self.close(&mut *self.io.lock().await) {
             return Err(PortError::Protocol);
         }
-        if !self.vbus_within(VBUS_ON, |_| self.voltage_valid()).await {
+        if !self
+            .vbus_within(VBUS_ON, |mv| power::safe_five(mv) && self.voltage_valid())
+            .await
+        {
             return Err(PortError::Voltage);
         }
         Ok(())
@@ -2134,7 +2143,7 @@ impl Port<'_> {
 
         self.hold(self.supply.get(), None);
         self.pending.set(None);
-        self.offered.set(false);
+        self.offering.set(None);
         self.sent_mw.set(None);
         self.contract_hold.set(ContractHold::default());
         self.offers.set(Offers::default());
@@ -2264,6 +2273,9 @@ impl Port<'_> {
                 result = result.and(Err(PortError::DischargeTimeout));
             }
         } else {
+            // An attachment can be cancelled while bleeding a backfed
+            // connector, before we ever close its output switch.
+            result = result.and(io.discharge(self.index, false).await);
             drop(io);
         }
         if keep_rp {
@@ -2409,29 +2421,29 @@ impl Question {
 
 struct Policy<'a, 'p> {
     port: &'a Port<'p>,
-    accepted: bool,
     /// Offers that differ from the advertised ones, and since when.
     candidate: Option<(Offers, Instant)>,
     ask_due: Instant,
     /// The next question, until each has been asked.
     question: Option<Question>,
-    /// Retry an unanswered offer without interrupting VBUS.
-    offering_again: bool,
 }
 
 impl DevicePolicyManager for Policy<'_, '_> {
+    // A sleeping sink can start listening long after it starts drawing power.
+    const CONTINUE_DISCOVERY: bool = true;
+
     fn source_capabilities(&mut self) -> SourceCapabilities {
-        // After GoodCRC the engine reads the offers again to decode Request. Keep the
-        // advertised list stable across both calls.
-        if self.port.contract.get().is_none() && !self.port.offered.get() {
-            let offers = self.port.current_offers();
-            if !offers.is_empty() {
-                self.port.advertise(offers);
+        let offers = self.port.offering.get().unwrap_or_else(|| {
+            let current = self.port.current_offers();
+            if current.is_empty() {
+                self.port.offers.get()
+            } else {
+                current
             }
-        }
-        self.port.offered.set(true);
+        });
+        self.port.offering.set(Some(offers));
         self.port.publish();
-        self.port.offers.get().capabilities()
+        offers.capabilities()
     }
 
     async fn evaluate_request(&mut self, request: &PowerSource) -> CapabilityResponse {
@@ -2440,8 +2452,7 @@ impl DevicePolicyManager for Policy<'_, '_> {
         let PowerSource::FixedVariableSupply(request) = request else {
             return CapabilityResponse::Reject;
         };
-        self.accepted = self.port.accept(*request);
-        if self.accepted {
+        if self.port.accept(*request) {
             CapabilityResponse::Accept
         } else {
             let port = self.port;
@@ -2452,23 +2463,12 @@ impl DevicePolicyManager for Policy<'_, '_> {
     }
 
     async fn transition_power(&mut self, _request: &PowerSource) -> Result<(), ()> {
-        // After 50 unanswered offers the engine waits for a Hard Reset. Returning an
-        // error here restarts offers without cycling power on a slow sink.
-        if !core::mem::take(&mut self.accepted) {
-            self.port.offered.set(false);
-            self.port.publish();
-            self.offering_again = true;
-            return Err(());
-        }
         let moved = self.port.transition().await;
         self.port.quiet.set(Instant::now());
         moved.map_err(|error| self.port.fail(error))
     }
 
     async fn hard_reset(&mut self) -> Result<(), ()> {
-        if core::mem::take(&mut self.offering_again) {
-            return Ok(());
-        }
         let port = self.port;
         log!(Info, port port.index, "cycling VBUS for Hard Reset");
         let cycled = port.power_cycle().await;
@@ -2498,8 +2498,17 @@ impl DevicePolicyManager for Policy<'_, '_> {
     /// 2.0 has no collision avoidance. Sending new offers across a sink's request can
     /// trigger a hard reset.
     async fn get_event(&mut self) -> Event {
+        let port = self.port;
+        // Ready can follow an incoming message that displaced our proposal.
+        if port
+            .offering
+            .get()
+            .is_some_and(|pending| pending != port.offers.get())
+        {
+            port.offering.set(Some(port.offers.get()));
+            port.publish();
+        }
         loop {
-            let port = self.port;
             let offers = port.current_offers();
             if offers == port.offers.get() || offers.is_empty() {
                 self.candidate = None;
@@ -2507,7 +2516,7 @@ impl DevicePolicyManager for Policy<'_, '_> {
                 // A rejected first request leaves the engine waiting for replacement
                 // offers.
                 self.candidate = None;
-                port.advertise(offers);
+                port.offering.set(Some(offers));
                 return Event::UpdatedSourceCapabilities;
             } else if self.candidate.is_none_or(|(held, _)| held != offers) {
                 self.candidate = Some((offers, Instant::now()));
@@ -2543,7 +2552,7 @@ impl DevicePolicyManager for Policy<'_, '_> {
                 if Instant::now() >= ready {
                     self.candidate = None;
                     port.defer_reoffers();
-                    port.advertise(offers);
+                    port.offering.set(Some(offers));
                     return Event::UpdatedSourceCapabilities;
                 }
                 sooner(&mut next, ready);

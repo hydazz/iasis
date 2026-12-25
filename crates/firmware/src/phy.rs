@@ -59,9 +59,7 @@ const RECEIVE_CABLE: u8 = RECEIVE | 0x01;
 const CABLE_ROLES: u8 = 0x24;
 /// Data message type.
 const SOURCE_CAPABILITIES: u8 = 1;
-const REJECT: u8 = 4;
 const PS_RDY: u8 = 6;
-const NOT_SUPPORTED: u8 = 16;
 const SOP: [u8; 4] = [0x12, 0x12, 0x12, 0x13];
 /// Sync-1, Sync-1, Sync-3, Sync-3.
 const SOP_PRIME: [u8; 4] = [0x12, 0x12, 0x1b, 0x1b];
@@ -146,8 +144,8 @@ const DEBUG_REPLY: Duration = Duration::from_millis(60);
 const MARKER_START: Duration = Duration::from_millis(50);
 /// Second attempt for a marker that started late.
 const MARKER_RETRY: Duration = Duration::from_millis(25);
-/// tVDMSenderResponse, with margin for the service pass.
-const CABLE_REPLY: Duration = Duration::from_millis(40);
+/// PD 2.0 Table 6-32. No explicit contract yet (24-30 ms).
+const CABLE_REPLY: Duration = Duration::from_millis(30);
 /// Poll before tVBUSOFF expires even if INT_N fails to signal a detach.
 const HEALTH: Duration = Duration::from_millis(250);
 /// Give the comparator time to settle on its new input.
@@ -191,8 +189,6 @@ pub struct Phy<'a> {
     inbox: RefCell<Deque<Packet, 4>>,
     failure: Cell<Option<PortError>>,
     retries: Cell<u16>,
-    /// The next hard reset answers one the sink sent.
-    answering: Cell<bool>,
     resets_sent: Cell<u16>,
     resets_received: Cell<u16>,
     debug_id: Cell<u8>,
@@ -227,7 +223,6 @@ impl<'a> Phy<'a> {
             inbox: RefCell::new(Deque::new()),
             failure: Cell::new(None),
             retries: Cell::new(0),
-            answering: Cell::new(false),
             resets_sent: Cell::new(0),
             resets_received: Cell::new(0),
             debug_id: Cell::new(0),
@@ -323,7 +318,7 @@ impl<'a> Phy<'a> {
         write(bus, MEASURE, Rp::DEFAULT.open).await?;
         write(bus, CONTROL0, TX_FLUSH | Rp::DEFAULT.control).await?;
         write(bus, CONTROL1, RECEIVE).await?;
-        write(bus, SWITCHES1, PD_ROLES | line).await?;
+        write(bus, SWITCHES1, IDLE_ROLES).await?;
         self.set_up();
         Ok(())
     }
@@ -363,6 +358,7 @@ impl<'a> Phy<'a> {
             write(bus, MEASURE, rp.open).await?;
             Timer::after_micros(300).await;
             if !ra {
+                write(bus, SWITCHES1, PD_ROLES | line).await?;
                 return Ok(CableMarker::Absent);
             }
             // VCONN replaces the pull-up on the marker's line.
@@ -373,22 +369,37 @@ impl<'a> Phy<'a> {
         }
         self.cable.set(None);
         self.identified.reset();
-        Timer::after(MARKER_START).await;
-        let request = cable::discover_identity(0);
-        let mut sent = self.send(SOP_PRIME, &request, false).await?;
-        if sent == Tx::Unanswered {
-            Timer::after(MARKER_RETRY).await;
-            sent = self.send(SOP_PRIME, &request, false).await?;
+        let _ = with_timeout(MARKER_START, self.reset_pending()).await;
+        let mut sent = self
+            .send(SOP_PRIME, &cable::discover_identity(0), false)
+            .await?;
+        if sent == Tx::Unanswered && !self.hard_reset.get() {
+            // The controller has exhausted its automatic retries. This is a
+            // new Discover Identity message on SOP', so advance MessageID.
+            let _ = with_timeout(MARKER_RETRY, self.reset_pending()).await;
+            sent = self
+                .send(SOP_PRIME, &cable::discover_identity(1), false)
+                .await?;
         }
-        if sent == Tx::Sent {
+        if sent == Tx::Sent && !self.hard_reset.get() {
             let _ = with_timeout(CABLE_REPLY, self.identified.wait()).await;
         }
         let mut io = self.io.lock().await;
         let bus = io.port(self.channel).await?;
+        // Rev A powers VCONN for discovery only. Continued VCONN needs
+        // a qualified shared rail and overload path. Mark dependent
+        // cables unsupported and never take a higher rating from them.
+        let marker = self.cable.take().unwrap_or(CableMarker::Silent);
+        if let CableMarker::Identity(id) = marker
+            && let Some(rating) = cable::Rating::read(id)
+            && !rating.supported
+        {
+            log!(Warning, port self.channel, "unsupported cable termination, VCONN will turn off");
+        }
         write(bus, SWITCHES0, holding).await?;
         write(bus, SWITCHES1, PD_ROLES | line).await?;
         write(bus, CONTROL1, RECEIVE).await?;
-        Ok(self.cable.take().unwrap_or(CableMarker::Silent))
+        Ok(marker)
     }
 
     /// Reset PD but keep Rp, as a Hard Reset has to.
@@ -399,12 +410,19 @@ impl<'a> Phy<'a> {
         write(bus, CONTROL0, TX_FLUSH | self.rp.get().control).await?;
         write(bus, CONTROL1, RECEIVE).await?;
         drop(io);
-        self.hard_reset.set(false);
+        // A second reset is a new event. Only the PD driver consumes the latch.
+        self.in_flight.set(false);
         self.hard_sent.set(false);
         self.sent.set(None);
         self.rx_pending.set(false);
         self.inbox.borrow_mut().clear();
         Ok(())
+    }
+
+    async fn reset_pending(&self) {
+        while !self.hard_reset.get() {
+            self.received.wait().await;
+        }
     }
 
     pub fn cc_open(&self) -> bool {
@@ -425,6 +443,13 @@ impl<'a> Phy<'a> {
 
     pub fn failure(&self) -> Option<PortError> {
         self.failure.take()
+    }
+
+    /// Local transport faults end the attachment via the supervisor. They
+    /// say nothing about whether the partner acknowledged a packet.
+    async fn stop_pd(&self, error: PortError) -> Result<(), DriverTxError> {
+        self.fail(error);
+        core::future::pending().await
     }
 
     fn fail(&self, error: PortError) {
@@ -483,24 +508,33 @@ impl<'a> Phy<'a> {
                 _ => {}
             }
         }
+        // INTERRUPTA clears on read. Publish a reset before another bus
+        // transaction can fail or yield, even when TXSENT is set too.
+        *hard_reset = a & 0x01 != 0;
+        if *hard_reset {
+            self.hard_reset.set(true);
+            self.inbox.borrow_mut().clear();
+            self.rx_pending.set(false);
+            self.resets_received
+                .set(self.resets_received.get().saturating_add(1));
+            self.received.signal(());
+            self.completed.signal(());
+            self.identified.signal(());
+            line = true;
+        }
         // A comparator change during the burst can make the STATUS0 byte stale.
         let comparator = if interrupt & 0x20 != 0 {
             bus.register(ADDRESS, STATUS0).await?
         } else {
             status0
         };
-        *hard_reset = a & 0x01 != 0;
-        if *hard_reset {
-            self.hard_reset.set(true);
-            self.resets_received
-                .set(self.resets_received.get().saturating_add(1));
-            (line, received, completed) = (true, true, true);
-        }
         if a & 0x08 != 0 {
             self.hard_sent.set(true);
             completed = true;
         }
-        let sent = if a & 0x04 != 0 {
+        let sent = if *hard_reset {
+            None
+        } else if a & 0x04 != 0 {
             Some(Tx::Sent)
         } else if a & 0x10 != 0 {
             Some(Tx::Unanswered)
@@ -523,7 +557,7 @@ impl<'a> Phy<'a> {
         // TXSENT queues the partner's GoodCRC. GCRCSENT queues the packet we acknowledged.
         // RX_EMPTY can clear after just the SOP token. Read ACTIVITY and RX_EMPTY together
         // before taking each frame, including frames behind the one that raised the IRQ.
-        if a & 0x04 != 0 || b & 0x01 != 0 || self.rx_pending.get() {
+        if !*hard_reset && (a & 0x04 != 0 || b & 0x01 != 0 || self.rx_pending.get()) {
             while rx[1] & RX_EMPTY == 0 && rx[0] & ACTIVITY == 0 {
                 let mut head = [0; 3];
                 bus.read(ADDRESS, FIFO, &mut head).await?;
@@ -662,28 +696,46 @@ impl<'a> Phy<'a> {
             .extend_from_slice(&TRAILER)
             .map_err(|_| PortError::Protocol)?;
         for attempt in 1..=3 {
-            self.sent.set(None);
-            self.in_flight.set(true);
             let written = {
                 let mut io = self.io.lock().await;
-                io.port(self.channel).await?.write(ADDRESS, &frame).await
+                let bus = io.port(self.channel).await?;
+                if self.hard_reset.get() {
+                    return Ok(Tx::NotSent);
+                }
+                // Another port can occupy the bus while the partner starts
+                // an exchange. Let the protocol layer inspect that SOP first.
+                if sop == SOP && !self.inbox.borrow().is_empty() {
+                    return Ok(Tx::Collision);
+                }
+                self.sent.set(None);
+                self.in_flight.set(true);
+                bus.write(ADDRESS, &frame).await
             };
             let (result, text) = match written {
                 Ok(()) => {
                     let completion = async {
-                        loop {
-                            if let Some(result) = self.sent.take() {
-                                return (result, result.text());
-                            }
-                            if self.hard_reset.get() {
-                                return (Tx::Unanswered, "result unknown, Hard Reset received");
-                            }
+                        while !self.hard_reset.get() && self.sent.get().is_none() {
                             self.completed.wait().await;
                         }
                     };
-                    with_timeout(Duration::from_millis(20), completion)
+                    if with_timeout(Duration::from_millis(20), completion)
                         .await
-                        .unwrap_or((Tx::Unanswered, "no result within 20ms"))
+                        .is_err()
+                        && sop == SOP
+                    {
+                        // The shared bus can delay interrupt service past the watchdog.
+                        // Read the latched outcome once. Only I_RETRYFAIL proves exhaustion.
+                        log!(Warning, port self.channel, "checking delayed TX result");
+                        self.service().await?;
+                    }
+                    if self.hard_reset.get() {
+                        return Ok(Tx::NotSent);
+                    }
+                    match self.sent.take() {
+                        Some(sent) => (sent, sent.text()),
+                        None if sop == SOP => return Err(PortError::PdTimeout),
+                        None => (Tx::Unanswered, "no result within 20ms"),
+                    }
                 }
                 Err(PortError::I2c {
                     failure: failure @ (I2cFailure::NoAcknowledge | I2cFailure::OtherAbort(_)),
@@ -732,7 +784,7 @@ impl<'a> Phy<'a> {
             1500.. => Rp::MEDIUM,
             _ => Rp::DEFAULT,
         };
-        let old = self.rp.replace(rp);
+        let old = self.rp.get();
         if old == rp {
             return Ok(());
         }
@@ -742,6 +794,7 @@ impl<'a> Phy<'a> {
         write(bus, MEASURE, old.open.max(rp.open)).await?;
         write(bus, CONTROL0, rp.control).await?;
         write(bus, MEASURE, rp.open).await?;
+        self.rp.set(rp);
         drop(io);
         log!(Info, port self.channel, "Rp set to {}", rp.name);
         Ok(())
@@ -796,11 +849,12 @@ impl<'a> Phy<'a> {
 
 pub struct PdPhy<'a, 'p> {
     pub phy: &'a Phy<'p>,
-    pub offered: &'a Cell<bool>,
+    pub offering: &'a Cell<Option<Offers>>,
     pub offers: &'a Cell<Offers>,
     pub sent_mw: &'a Cell<Option<u32>>,
     /// The last message was an offer that got no GoodCRC. Repeats of it aren't logged.
     pub repeating: bool,
+    pub blocked: u8,
 }
 
 impl Driver for PdPhy<'_, '_> {
@@ -810,12 +864,18 @@ impl Driver for PdPhy<'_, '_> {
     // The engine starts once the port has VBUS at vSafe5V.
     async fn wait_for_vbus(&mut self) {}
 
+    async fn wait_for_hard_reset(&mut self) {
+        self.phy.reset_pending().await;
+        self.phy.hard_reset.set(false);
+    }
+
     async fn receive(&mut self, buffer: &mut [u8]) -> Result<usize, DriverRxError> {
         loop {
             if self.phy.hard_reset.take() {
                 return Err(DriverRxError::HardReset);
             }
             if let Some(packet) = self.phy.inbox.borrow_mut().pop_front() {
+                self.blocked = 0;
                 buffer[..packet.len()].copy_from_slice(&packet);
                 return Ok(packet.len());
             }
@@ -825,97 +885,94 @@ impl Driver for PdPhy<'_, '_> {
 
     async fn transmit(&mut self, data: &[u8]) -> Result<(), DriverTxError> {
         if self.phy.hard_reset.take() {
-            self.phy.answering.set(true);
             return Err(DriverTxError::HardReset);
         }
-        // The engine emits PD 3 headers and Not_Supported. On PD 2.0, use Reject.
-        let mut message = Packet::new();
-        if message.extend_from_slice(data).is_err() {
+        let control = data[1] & 0xf0 == 0;
+        let ps_rdy = control && data[0] & 0x1f == PS_RDY;
+        let offer = !control && data[0] & 0x1f == SOURCE_CAPABILITIES;
+        let repeating = offer && self.repeating;
+        let proposed = self.offering.get().filter(|_| offer);
+        let sent = self.phy.send(SOP, data, repeating).await;
+        if self.phy.hard_reset.take() {
+            return Err(DriverTxError::HardReset);
+        }
+        let sent = match sent {
+            Ok(result) => result,
+            Err(error) => return self.phy.stop_pd(error).await,
+        };
+        if let Some(proposed) = proposed {
+            if matches!(sent, Tx::Sent | Tx::Unanswered) {
+                self.offers.set(proposed);
+            }
+            self.sent_mw
+                .set(sent.offer_reservation(self.sent_mw.get(), proposed.cost_mw()));
+            self.phy.line.signal(());
+        }
+        if matches!(sent, Tx::Collision | Tx::NotSent) {
+            // The engine retries unsent messages with the same ID. Bound
+            // repeated local failures separately from missing GoodCRC.
+            self.blocked += 1;
+            if self.blocked == 3 {
+                return self.phy.stop_pd(PortError::PdTimeout).await;
+            }
+            return Err(DriverTxError::NotSent);
+        }
+        self.blocked = 0;
+        self.repeating = offer && sent == Tx::Unanswered;
+        if self.repeating {
+            self.offering.set(None);
+            self.phy.line.signal(());
+        }
+        if sent == Tx::Unanswered {
             return Err(DriverTxError::Discarded);
         }
-        message[0] = (message[0] & 0x3f) | 0x40;
-        let control = message[1] & 0xf0 == 0;
-        if control && message[0] & 0x1f == NOT_SUPPORTED {
-            message[0] = (message[0] & !0x1f) | REJECT;
+        // USB Type-C §4.6.2.4 permits 3 A Rp after the first acknowledged PS_RDY.
+        if ps_rdy && let Err(error) = self.phy.set_current(3000).await {
+            return self.phy.stop_pd(error).await;
         }
-        let ps_rdy = control && message[0] & 0x1f == PS_RDY;
-        let offer = !control && message[0] & 0x1f == SOURCE_CAPABILITIES;
-        let repeating = offer && self.repeating;
-        let proposed = offer.then(|| self.offers.get().cost_mw());
-        let sent = self.phy.send(SOP, &message, repeating).await;
-        if let Some(proposed) = proposed {
-            if let Ok(sent) = sent {
-                self.sent_mw
-                    .set(sent.offer_reservation(self.sent_mw.get(), proposed));
-            }
-            self.phy.line.signal(());
+        if self.phy.hard_reset.take() {
+            return Err(DriverTxError::HardReset);
         }
-        let result = match sent {
-            Ok(Tx::Sent) => {
-                // USB Type-C §4.6.2.4 allows 3 A Rp after the first acknowledged PS_RDY. The
-                // explicit PD 2.0 contract still sets the current limit.
-                if ps_rdy && let Err(error) = self.phy.set_current(3000).await {
-                    self.phy.fail(error);
-                }
-                Ok(())
-            }
-            Ok(_) if self.phy.hard_reset.take() => {
-                self.phy.answering.set(true);
-                Err(DriverTxError::HardReset)
-            }
-            Ok(_) => Err(DriverTxError::Discarded),
-            Err(error) => {
-                self.phy.fail(error);
-                Timer::after_millis(1).await;
-                Err(DriverTxError::Discarded)
-            }
-        };
-        self.repeating = offer && matches!(result, Err(DriverTxError::Discarded));
-        if self.repeating && !repeating {
-            log!(Info, port self.phy.channel, "repeating the offer until it's answered");
-        }
-        if offer && result.is_err() {
-            self.offered.set(false);
-            self.phy.line.signal(());
-        }
-        result
+        Ok(())
     }
 
     async fn transmit_hard_reset(&mut self) -> Result<(), DriverTxError> {
         let _transmitter = self.phy.transmitter.lock().await;
         self.phy.hard_sent.set(false);
-        // Count only resets initiated here. The engine also sends one in reply to the sink.
-        let answering = self.phy.answering.take();
-        if !answering {
-            self.phy
-                .resets_sent
-                .set(self.phy.resets_sent.get().saturating_add(1));
-            self.phy.line.signal(());
-        }
         let written = async {
             let mut io = self.phy.io.lock().await;
             let bus = io.port(self.phy.channel).await?;
+            if self.phy.hard_reset.get() {
+                return Ok(());
+            }
             write(bus, CONTROL3, RETRIES | SEND_HARD_RESET).await
-        };
-        if let Err(error) = written.await {
-            self.phy.fail(error);
-            Timer::after_millis(1).await;
-            return Err(DriverTxError::Discarded);
+        }
+        .await;
+        if self.phy.hard_reset.take() {
+            return Err(DriverTxError::HardReset);
+        }
+        if let Err(error) = written {
+            return self.phy.stop_pd(error).await;
         }
         let sent = async {
-            while !self.phy.hard_sent.take() {
+            while !self.phy.hard_reset.get() && !self.phy.hard_sent.get() {
                 self.phy.completed.wait().await;
             }
         };
         // tHardResetComplete bounds the wait for an idle line.
-        let sent = with_timeout(Duration::from_millis(5), sent).await;
-        log!(
-            Warning,
-            port self.phy.channel,
-            "TX Hard Reset{}, {}",
-            if answering { " in reply" } else { "" },
-            if sent.is_ok() { "sent" } else { "not confirmed within 5ms" }
-        );
+        let _ = with_timeout(Duration::from_millis(5), sent).await;
+        if self.phy.hard_sent.take() {
+            self.phy
+                .resets_sent
+                .set(self.phy.resets_sent.get().saturating_add(1));
+            self.phy.line.signal(());
+            log!(Warning, port self.phy.channel, "TX Hard Reset sent");
+        } else {
+            log!(Warning, port self.phy.channel, "TX Hard Reset not confirmed");
+        }
+        if self.phy.hard_reset.take() {
+            return Err(DriverTxError::HardReset);
+        }
         Ok(())
     }
 }

@@ -4469,7 +4469,7 @@ dependencies = [
 [[package]]
 name = "usbpd"
 version = "3.1.0"
-source = "git+https://github.com/hydazz/usbpd?branch=dev#726abc32ca8db88b6409ed0659c7fe42d8a10476"
+source = "git+https://github.com/hydazz/usbpd?branch=dev#638af388ea3079648bc60e13c3280898959215f2"
 dependencies = [
  "byteorder",
  "embassy-futures 0.1.2 (registry+https://github.com/rust-lang/crates.io-index)",
@@ -4483,7 +4483,7 @@ dependencies = [
 [[package]]
 name = "usbpd-traits"
 version = "2.1.0"
-source = "git+https://github.com/hydazz/usbpd?branch=dev#726abc32ca8db88b6409ed0659c7fe42d8a10476"
+source = "git+https://github.com/hydazz/usbpd?branch=dev#638af388ea3079648bc60e13c3280898959215f2"
 dependencies = [
  "thiserror",
 ]

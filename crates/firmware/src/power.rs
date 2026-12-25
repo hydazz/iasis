@@ -54,6 +54,11 @@ pub fn safe_zero(mv: Option<u16>) -> bool {
     mv.is_some_and(|mv| mv < 800)
 }
 
+/// PD 2.0 Table 7-24. Also check the active feed's own operating window.
+pub fn safe_five(mv: Option<u16>) -> bool {
+    mv.is_some_and(|mv| (4750..=5500).contains(&mv))
+}
+
 /// Allow voltage drop through a bus-powered hub on the host path.
 pub const PRESENCE_MV: RangeInclusive<u16> = 4400..=5350;
 
@@ -505,6 +510,12 @@ mod tests {
         assert!(holds(Supply::HostPresence, 0, Some(4500)));
         assert!(!holds(Supply::Off, 5000, Some(5000)));
         assert!(safe_presence(Some(4500)));
+        assert!(!safe_five(Some(4500)));
+        assert!(!safe_five(Some(4749)));
+        assert!(safe_five(Some(4750)));
+        assert!(safe_five(Some(5500)));
+        assert!(!safe_five(Some(5501)));
+        assert!(!safe_five(None));
         assert!(!safe_presence(Some(4300)));
         assert!(!safe_presence(None));
     }

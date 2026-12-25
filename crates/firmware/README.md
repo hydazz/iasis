@@ -51,7 +51,7 @@ On an ordinary disconnect the port keeps default Rp on both CC pins while VBUS d
 
 After a confirmed Mac erase with **Shut Down**, the hub waits for the Mac to open CC. It discharges VBUS and monitors the same CC line with Rp. A full second of open CC with VBUS low and fault inputs clear returns the port to normal attachment detection. This lets the Mac reset its USB-C controller without reconnecting power. An explicit port power command overrides the hold. Restarting the hub clears it.
 
-On host power, IasisOS reserves 650 mA for the board before programming the shared target current limit. A valid host CC reading lasts 50 ms. A separate timer cuts the port switches if the allowance expires while I²C is busy. The 5 V / 0 mA PD offer lets the hub exchange Apple commands with a charged target.
+On host power, IasisOS reserves 650 mA for the board before programming the shared target current limit. A valid host CC reading lasts 50 ms. A separate timer cuts the port switches if the allowance expires while I²C is busy. A host-fed connection can stay powered down to 4.4 V. PD startup requires vSafe5V (4.75-5.5 V). The 5 V / 0 mA offer allows Apple commands with a charged target without promising charging current.
 
 If the shared host rail stays below 4.4 V for 20 ms under current limiting, the hub switches off the newest port first. Ports running a restore go last. A port below 3.67 V, or low while the rail is healthy, can still fault.
 
@@ -61,7 +61,7 @@ When external power is connected, an idle port on the 5 V presence feed starts i
 
 On external power, each port reserves the greater of its largest outstanding offer and the contract still in force. Some targets take time to reduce their draw. For a current reduction at the same voltage, the hub keeps the old limit for 500 ms and releases the difference only after verifying the new limit.
 
-When a target attaches through a cable whose unused CC line shows Ra, the port powers the cable's marker from VCONN and sends Discover Identity over SOP′ before its first offer. A cable that answers with a 5 A rating and carries VBUS raises that attachment's 20 V offer from 3 A to 4 A. An unmarked, silent or 3 A cable keeps 3 A on every rail. VCONN is off again before PD starts, and the next attachment asks again.
+On Ra, the port supplies VCONN and sends Discover Identity over SOP' before its first offer. Rev A removes VCONN after discovery. Cables requiring continued VCONN are unsupported, including active cables. Only a passive 5 A marker reporting that it can lose VCONN can raise the 20 V ceiling to 4 A. Otherwise the ceiling stays at 3 A.
 
 An empty port reserves no power. A new target starts as soon as the pool can fund at least 900 mA at 5 V. Before turning on VBUS, the port advertises the highest funded current through Rp (900 mA, 1.5 A or 3 A) and sets the converter limit to match.
 

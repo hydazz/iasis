@@ -8,7 +8,7 @@ use std::{
 };
 
 use usbpd::{
-    protocol_layer::message::data::request::PowerSource,
+    protocol_layer::message::{data::request::PowerSource, header::SpecificationRevision},
     source::{
         device_policy_manager::{
             DevicePolicyManager, DrpDevicePolicyManager, EprDevicePolicyManager, SourceDpm,
@@ -40,7 +40,10 @@ impl Driver for Line<'_> {
         pending().await
     }
 
-    async fn transmit(&mut self, _: &[u8]) -> Result<(), DriverTxError> {
+    async fn transmit(&mut self, packet: &[u8]) -> Result<(), DriverTxError> {
+        // Source_Capabilities, DFP, Revision 2.0, Source.
+        assert_eq!(packet[0], 0x61);
+        assert_eq!(packet[1] & 1, 1);
         if self.offers.get() == 200 {
             pending::<()>().await;
         }
@@ -53,43 +56,31 @@ impl Driver for Line<'_> {
     }
 }
 
-struct Policy<'a> {
-    /// What `transition_power` returns once the engine gives up.
-    result: Result<(), ()>,
-    resets: &'a Cell<u32>,
-}
+struct Policy;
 
-impl DevicePolicyManager for Policy<'_> {
+impl DevicePolicyManager for Policy {
+    const CONTINUE_DISCOVERY: bool = true;
+
     async fn transition_power(&mut self, _: &PowerSource) -> Result<(), ()> {
-        self.result
+        panic!("changed power without a Request");
     }
 
     async fn hard_reset(&mut self) -> Result<(), ()> {
-        self.resets.set(self.resets.get() + 1);
-        Ok(())
+        panic!("cycled power");
     }
 }
 
-impl EprDevicePolicyManager for Policy<'_> {}
-impl DrpDevicePolicyManager for Policy<'_> {}
-impl SourceDpm for Policy<'_> {}
-
-/// Offers sent and `hard_reset` calls before the engine blocks.
-fn run(result: Result<(), ()>) -> (u32, u32) {
-    let (offers, resets) = (Cell::new(0), Cell::new(0));
-    let line = Line { offers: &offers };
-    let policy = Policy {
-        result,
-        resets: &resets,
-    };
-    let mut source = Source::<_, NoDelay, _>::new(line, policy, false);
-    let polled = pin!(source.run()).poll(&mut Context::from_waker(Waker::noop()));
-    assert!(matches!(polled, Poll::Pending));
-    (offers.get(), resets.get())
-}
+impl EprDevicePolicyManager for Policy {}
+impl DrpDevicePolicyManager for Policy {}
+impl SourceDpm for Policy {}
 
 #[test]
-fn an_error_after_unanswered_offers_starts_them_again_without_a_hard_reset() {
-    assert_eq!(run(Ok(())), (51, 0));
-    assert_eq!(run(Err(())), (200, 3));
+fn a_slow_sink_can_wake_up_after_200_unanswered_offers() {
+    let offers = Cell::new(0);
+    let line = Line { offers: &offers };
+    let mut source = Source::<_, NoDelay, _>::new(line, Policy, false)
+        .with_revision(SpecificationRevision::R2_0);
+    let polled = pin!(source.run()).poll(&mut Context::from_waker(Waker::noop()));
+    assert!(matches!(polled, Poll::Pending));
+    assert_eq!(offers.get(), 200);
 }

@@ -16,6 +16,9 @@ pub enum Cable {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Rating {
     pub active: bool,
+    /// Iasis supplies VCONN only for discovery. Only a passive cable
+    /// with termination type 00b permits that (PD 2.0, Cable VDO).
+    pub supported: bool,
     /// 0 for an active cable that doesn't carry VBUS, or none for a reserved code.
     pub milliamps: Option<u16>,
     pub usb: Option<&'static str>,
@@ -60,6 +63,7 @@ impl Rating {
         };
         Some(Self {
             active,
+            supported: !active && (cable >> 11) & 3 == 0,
             milliamps,
             usb,
         })
@@ -70,6 +74,7 @@ impl From<[u32; 4]> for Cable {
     fn from(identity: [u32; 4]) -> Self {
         match Rating::read(identity) {
             Some(Rating {
+                supported: true,
                 milliamps: Some(5000),
                 ..
             }) => Self::FiveAmp,
@@ -216,6 +221,7 @@ mod tests {
                 identity(HEADER, &cable).and_then(Rating::read),
                 Some(Rating {
                     active: false,
+                    supported: true,
                     milliamps: Some(milliamps),
                     usb: Some(usb),
                 })
@@ -224,11 +230,27 @@ mod tests {
     }
 
     #[test]
-    fn an_active_cable_needs_5_a_and_vbus_through_it() {
+    fn only_passive_cables_that_can_lose_vconn_qualify_for_higher_current() {
+        let mut passive = UGREEN;
+        assert_eq!(limit(HEADER, &passive), Cable::FiveAmp);
+        for code in 1..=3 {
+            passive[4] = UGREEN[4] | (code << 11);
+            assert_eq!(limit(HEADER, &passive), Cable::Standard);
+            let rating = identity(HEADER, &passive).and_then(Rating::read).unwrap();
+            assert!(!rating.supported);
+            assert_eq!(rating.milliamps, Some(5000));
+        }
+    }
+
+    #[test]
+    fn an_active_cable_still_reports_its_rating_but_never_raises_the_limit() {
         const ACTIVE: u32 = 0b100 << 27;
         // Active Cable VDO 1: one end active, 5 A, VBUS through the cable, SOP″ present, USB4.
         let mut active = [0xff00_8041, ACTIVE | 0x05ac, 0, 0, 0x1188_505b];
-        assert_eq!(limit(HEADER, &active), Cable::FiveAmp);
+        let rating = identity(HEADER, &active).and_then(Rating::read).unwrap();
+        assert!(!rating.supported);
+        assert_eq!(rating.milliamps, Some(5000));
+        assert_eq!(limit(HEADER, &active), Cable::Standard);
         active[4] &= !(1 << 4);
         assert_eq!(limit(HEADER, &active), Cable::Standard);
         let rating = identity(HEADER, &active).and_then(Rating::read).unwrap();
