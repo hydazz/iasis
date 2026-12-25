@@ -8,8 +8,8 @@ use iasis_protocol::{
 use serde::Serialize;
 
 use crate::{
-    identity::{AppleMode, Observation, TargetTracker},
-    topology::{Companion, Snapshot, UsbDevice},
+    identity::AppleMode,
+    topology::{Snapshot, UsbDevice},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -26,6 +26,7 @@ pub enum Signal {
     Disabled,
     NoAttachment,
     NoTargetPower,
+    PowerSupply,
     /// The hub's host power limit has no room for this device.
     HostPowerShort,
     WaitingPower,
@@ -54,6 +55,7 @@ impl Signal {
             Self::Disabled => "switched off",
             Self::NoAttachment => "no device",
             Self::NoTargetPower => "the hub needs power",
+            Self::PowerSupply => "power supply active",
             Self::HostPowerShort => "host power limit reached",
             Self::WaitingPower => "waiting for power",
             Self::Fault => "port fault",
@@ -70,32 +72,9 @@ impl Signal {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Outcome {
-    Dfu,
-    DfuAfterReattach,
-    DebugUsb,
-    PortDfu,
-    Recovery,
-    StillBooted,
-    StillEnumerated,
-    UsbDisappeared,
-    CheckMacSocket,
-    CheckMacAfterReattach,
-    NoDfuObserved,
-    AttachmentChanged,
-    HubRestarted,
-    IdentityChanged,
-    TargetUnclear,
-    IdentityUnverified,
-}
-
 #[derive(Debug, Serialize)]
 pub struct Assessment {
     pub generation: u32,
-    #[serde(skip)]
-    uptime_ms: u64,
     pub usb_mode: Option<AppleMode>,
     pub ecid: Option<u64>,
     pub signal: Signal,
@@ -105,9 +84,6 @@ pub struct Assessment {
     ready: bool,
     pub port_state: PortState,
     pub port_error: Option<PortError>,
-    pub transport_result: Option<CommandResult>,
-    pub prior_ecid: Option<u64>,
-    pub outcome: Option<Outcome>,
 }
 
 impl Assessment {
@@ -139,6 +115,7 @@ impl Assessment {
             | Signal::Disabled
             | Signal::NoAttachment
             | Signal::NoTargetPower
+            | Signal::PowerSupply
             | Signal::HostPowerShort
             | Signal::WaitingPower
             | Signal::Busy
@@ -208,11 +185,6 @@ impl Assessment {
             _ => signal.description().into(),
         }
     }
-
-    /// A device behind Debug USB may disappear briefly on its way into DFU.
-    pub fn unclear(&self) -> bool {
-        self.outcome == Some(Outcome::TargetUnclear) && self.signal != Signal::DifferentDevice
-    }
 }
 
 /// Available actions and refusal reasons shared by the UI and command handlers.
@@ -222,39 +194,6 @@ pub struct Actions {
     pub restart: Result<(), String>,
     pub restore: Result<RestoreAccess, String>,
     pub needs: Option<Prerequisite>,
-}
-
-pub struct Attempt {
-    generation: u32,
-    uptime_ms: u64,
-    before: Option<AppleMode>,
-    was_mac: bool,
-    tracker: Option<TargetTracker>,
-    result: CommandResult,
-}
-
-impl Attempt {
-    pub fn new(
-        serial: u64,
-        port: Port,
-        before: &Assessment,
-        snapshot: &Snapshot,
-        result: CommandResult,
-    ) -> Self {
-        let was_mac = snapshot.target(port).is_some_and(is_mac);
-        Self {
-            generation: before.generation,
-            uptime_ms: before.uptime_ms,
-            before: before.usb_mode,
-            was_mac,
-            result,
-            tracker: before.ecid.map(|ecid| TargetTracker {
-                hub_serial: serial,
-                port,
-                ecid,
-            }),
-        }
-    }
 }
 
 /// Recovery and DFU identify the model by chip and board.
@@ -292,13 +231,7 @@ fn dfu_signal(p: &PortStatus) -> Signal {
     }
 }
 
-pub fn assess(
-    serial: u64,
-    port: Port,
-    status: &Status,
-    snapshot: &Snapshot,
-    attempt: Option<&Attempt>,
-) -> Assessment {
+pub fn assess(port: Port, status: &Status, snapshot: &Snapshot) -> Assessment {
     let p = &status.ports[port.index()];
     let slot = &snapshot.ports[port.index()];
     let devices = slot.devices.as_slice();
@@ -307,7 +240,9 @@ pub fn assess(
     let usb_mode = apple.map(|a| a.mode);
     let ecid = apple.and_then(|a| a.ecid());
     let duplicates = ecid.is_some_and(|id| snapshot.ecid_elsewhere(port, id));
-    let signal = if (!devices.is_empty() && single.is_none()) || duplicates {
+    let signal = if p.state == PortState::Supplying {
+        Signal::PowerSupply
+    } else if (!devices.is_empty() && single.is_none()) || duplicates {
         Signal::Ambiguous
     } else if p.restoring() {
         // An interrupted job can leave an idle restore OS on USB indefinitely.
@@ -359,77 +294,8 @@ pub fn assess(
     } else {
         dfu_signal(p)
     };
-    let outcome = attempt.map(|attempt| {
-        if status.uptime_ms < attempt.uptime_ms {
-            return Outcome::HubRestarted;
-        }
-        let powered_but_missing = attempt.before.is_some()
-            && usb_mode.is_none()
-            && attempt.result == CommandResult::Acknowledged
-            && signal == Signal::Available
-            && p.faults.is_some()
-            && matches!(slot.superspeed, Companion::Mapped { .. });
-        let identity = attempt
-            .tracker
-            .as_ref()
-            .map(|target| target.observe(serial, snapshot));
-        if identity == Some(Observation::Ambiguous)
-            || matches!(signal, Signal::Ambiguous | Signal::DifferentDevice)
-        {
-            return Outcome::TargetUnclear;
-        }
-        if matches!(
-            identity,
-            Some(
-                Observation::Moved { .. } | Observation::Replaced { .. } | Observation::HubChanged
-            )
-        ) {
-            return Outcome::IdentityChanged;
-        }
-        if p.generation != attempt.generation {
-            if signal == Signal::AlreadyDfu && ecid.is_some() {
-                return if matches!(identity, Some(Observation::Present { .. })) {
-                    Outcome::Dfu
-                } else {
-                    Outcome::DfuAfterReattach
-                };
-            }
-            return if powered_but_missing && attempt.was_mac {
-                Outcome::CheckMacAfterReattach
-            } else {
-                Outcome::AttachmentChanged
-            };
-        }
-        if matches!(identity, Some(Observation::IdentityMissing { .. }))
-            && matches!(
-                usb_mode,
-                Some(AppleMode::Dfu | AppleMode::Kis | AppleMode::KisDfu)
-            )
-        {
-            return Outcome::IdentityUnverified;
-        }
-        match usb_mode {
-            Some(AppleMode::Dfu | AppleMode::KisDfu) => Outcome::Dfu,
-            Some(AppleMode::Kis) => Outcome::DebugUsb,
-            Some(AppleMode::PortDfu) => Outcome::PortDfu,
-            Some(AppleMode::Recovery) => Outcome::Recovery,
-            Some(AppleMode::Booted) if attempt.before == Some(AppleMode::Booted) => {
-                Outcome::StillBooted
-            }
-            Some(mode) if attempt.before == Some(mode) => Outcome::StillEnumerated,
-            None if powered_but_missing => {
-                if attempt.was_mac {
-                    Outcome::CheckMacSocket
-                } else {
-                    Outcome::UsbDisappeared
-                }
-            }
-            _ => Outcome::NoDfuObserved,
-        }
-    });
     Assessment {
         generation: p.generation,
-        uptime_ms: status.uptime_ms,
         usb_mode,
         ecid,
         signal,
@@ -437,9 +303,6 @@ pub fn assess(
         ready: status.ready_mask() & (1 << port.index()) != 0,
         port_state: p.state,
         port_error: p.error,
-        transport_result: attempt.map(|a| a.result),
-        prior_ecid: attempt.and_then(|a| a.tracker.as_ref().map(|t| t.ecid)),
-        outcome,
     }
 }
 
@@ -449,7 +312,7 @@ pub(crate) mod tests {
     use crate::{
         Topology,
         identity::{AppleDevice, Identity, IdentitySource},
-        topology::{PortDevices, Speed},
+        topology::{Companion, PortDevices, Speed},
     };
     use iasis_protocol::{Orientation, PortFaults};
 
@@ -523,12 +386,6 @@ pub(crate) mod tests {
             }),
         }
     }
-    fn report(st: &Status, s: &Snapshot, attempt: Option<&Attempt>) -> Assessment {
-        assess(8, P, st, s, attempt)
-    }
-    fn sent(st: &Status, s: &Snapshot, result: CommandResult) -> Attempt {
-        Attempt::new(8, P, &report(st, s, None), s, result)
-    }
     fn lacking() -> Prerequisite {
         Prerequisite {
             id: "usbmuxd".into(),
@@ -567,7 +424,7 @@ pub(crate) mod tests {
     fn debug_usb_carries_a_restore_os_left_on_the_port() {
         let s = dual_path_restore();
         let st = status();
-        let seen = report(&st, &s, None);
+        let seen = assess(P, &st, &s);
         assert_eq!(seen.signal, Signal::Available);
         assert_eq!(
             (seen.usb_mode, seen.ecid),
@@ -591,11 +448,7 @@ pub(crate) mod tests {
                     other.ports[1].devices.push(copy);
                 }
             }
-            assert_eq!(
-                report(&st, &other, None).signal,
-                Signal::Ambiguous,
-                "{change}"
-            );
+            assert_eq!(assess(P, &st, &other).signal, Signal::Ambiguous, "{change}");
         }
     }
 
@@ -613,147 +466,71 @@ pub(crate) mod tests {
             (AppleMode::Restore, Signal::Available),
         ] {
             s.ports[0].devices = vec![apple(mode, 0x1227, Some(42))];
-            let observation = report(&st, &s, None);
+            let observation = assess(P, &st, &s);
             assert_eq!(observation.signal, signal);
             assert_eq!(observation.usb_mode, Some(mode));
-            assert!(observation.outcome.is_none());
         }
         // A Mac in recovery, by its chip and board, restores from DFU.
         let mut mac = apple(AppleMode::Recovery, 0x1281, Some(42));
         mac.apple.as_mut().unwrap().hardware = Some((0x8103, 0x26));
         s.ports[0].devices = vec![mac];
-        assert_eq!(report(&st, &s, None).signal, Signal::Available);
+        assert_eq!(assess(P, &st, &s).signal, Signal::Available);
         // A Debug USB connection alone does not establish that the device has entered DFU.
         s.ports[0].devices = vec![apple(AppleMode::Kis, 0x1881, None)];
         assert_eq!(
-            access(&report(&st, &s, None), &st.ports[0], |_| true),
+            access(&assess(P, &st, &s), &st.ports[0], |_| true),
             RestoreAccess::EnterDfu
         );
     }
 
     #[test]
-    fn socket_hint_requires_a_seen_mac_ack_mapped_path_and_healthy_power() {
-        let mut st = status();
-        let mut s = snapshot();
-        s.ports[0]
-            .devices
-            .push(apple(AppleMode::Booted, 0x1905, Some(42)));
-        s.ports[0].devices[0].apple.as_mut().unwrap().model = Some("Mac16,1".into());
-        let attempt = sent(&st, &s, CommandResult::Acknowledged);
-        let unconfirmed = sent(&st, &s, CommandResult::Unconfirmed);
-        s.ports[0].devices.clear();
-        assert_eq!(
-            report(&st, &s, Some(&attempt)).outcome,
-            Some(Outcome::CheckMacSocket)
-        );
-        assert_eq!(
-            report(&st, &s, Some(&unconfirmed)).outcome,
-            Some(Outcome::NoDfuObserved)
-        );
-        st.ports[0].generation += 1;
-        assert_eq!(
-            report(&st, &s, Some(&attempt)).outcome,
-            Some(Outcome::CheckMacAfterReattach)
-        );
-        st.ports[0].vbus_ok = false;
-        assert_eq!(
-            report(&st, &s, Some(&attempt)).outcome,
-            Some(Outcome::AttachmentChanged)
-        );
-        st = status();
-        s.ports[0].superspeed = Companion::Unavailable;
-        assert_eq!(
-            report(&st, &s, Some(&attempt)).outcome,
-            Some(Outcome::NoDfuObserved)
-        );
-        st.input_fault = true;
-        assert_eq!(report(&st, &s, Some(&attempt)).signal, Signal::Fault);
-    }
-
-    #[test]
-    fn dfu_on_a_new_attachment_distinguishes_matched_and_missing_prior_identity() {
-        for (prior, expected) in [
-            (Some(42), Outcome::Dfu),
-            (None, Outcome::DfuAfterReattach),
-            (Some(43), Outcome::IdentityChanged),
-        ] {
-            let mut st = status();
-            let mut s = snapshot();
-            s.ports[0].devices = vec![apple(AppleMode::Booted, 0x1905, prior)];
-            let attempt = sent(&st, &s, CommandResult::Acknowledged);
-            st.ports[0].generation += 2;
-            s.ports[0].devices = vec![apple(AppleMode::KisDfu, 0x1881, Some(42))];
-            assert_eq!(report(&st, &s, Some(&attempt)).outcome, Some(expected));
-        }
-    }
-
-    #[test]
-    fn normal_ipad_stays_normal_and_swaps_cannot_confirm_a_dfu_command() {
+    fn indirect_devices_duplicate_ecids_and_multiple_devices_are_ambiguous() {
         let st = status();
         let mut s = snapshot();
         s.ports[0]
             .devices
-            .push(apple(AppleMode::Booted, 0x12ab, Some(42)));
-        let attempt = sent(&st, &s, CommandResult::Unconfirmed);
-        assert_eq!(
-            report(&st, &s, Some(&attempt)).outcome,
-            Some(Outcome::StillBooted)
-        );
-        for (mode, ecid, outcome) in [
-            (AppleMode::Dfu, Some(42), Outcome::Dfu),
-            (AppleMode::Kis, None, Outcome::IdentityUnverified),
-            (AppleMode::KisDfu, Some(43), Outcome::IdentityChanged),
-            (AppleMode::Recovery, Some(42), Outcome::Recovery),
-        ] {
-            s.ports[0].devices = vec![apple(mode, 0x1227, ecid)];
-            assert_eq!(report(&st, &s, Some(&attempt)).outcome, Some(outcome));
-        }
+            .push(apple(AppleMode::Recovery, 0x1281, Some(42)));
         s.ports[0].devices[0].topology.port_chain.push(3);
-        assert_eq!(report(&st, &s, None).signal, Signal::Ambiguous);
-        s.ports[0].devices.clear();
+        assert_eq!(assess(P, &st, &s).signal, Signal::Ambiguous);
+        s.ports[0].devices[0] = apple(AppleMode::Dfu, 0x1227, Some(42));
         s.ports[2]
             .devices
             .push(apple(AppleMode::Dfu, 0x1227, Some(42)));
-        assert_eq!(
-            report(&st, &s, Some(&attempt)).outcome,
-            Some(Outcome::IdentityChanged)
-        );
-        s.ports[0]
-            .devices
-            .push(apple(AppleMode::Dfu, 0x1227, Some(42)));
-        assert_eq!(report(&st, &s, None).signal, Signal::Ambiguous);
+        assert_eq!(assess(P, &st, &s).signal, Signal::Ambiguous);
         s.ports[2].devices.clear();
         s.ports[0]
             .devices
             .push(apple(AppleMode::Dfu, 0x1227, Some(72)));
-        assert_eq!(report(&st, &s, None).signal, Signal::Ambiguous);
+        assert_eq!(assess(P, &st, &s).signal, Signal::Ambiguous);
     }
 
     #[test]
-    fn missing_usb_never_establishes_detach_or_a_previous_signal() {
+    fn without_usb_the_hub_reports_attachment_and_power() {
         let mut st = status();
         let s = snapshot();
-        assert_eq!(report(&st, &s, None).signal, Signal::Available);
+        assert_eq!(assess(P, &st, &s).signal, Signal::Available);
         st.ports[0].state = PortState::Unattached;
-        assert_eq!(report(&st, &s, None).signal, Signal::NoAttachment);
+        assert_eq!(assess(P, &st, &s).signal, Signal::NoAttachment);
         st.ports[0].state = PortState::Debouncing;
         st.ports[0].supply = Supply::Off;
         st.supply = Supply::External;
-        assert_eq!(report(&st, &s, None).signal, Signal::Settling);
+        assert_eq!(assess(P, &st, &s).signal, Signal::Settling);
         st.ports[0].state = PortState::WaitingPower;
         st.supply = Supply::Off;
         st.host_allowance_ma = 500;
-        assert_eq!(report(&st, &s, None).signal, Signal::NoTargetPower);
+        assert_eq!(assess(P, &st, &s).signal, Signal::NoTargetPower);
         st.supply = Supply::HostPresence;
         st.host_allowance_ma = 1500;
         st.host_power_short = true;
-        assert_eq!(report(&st, &s, None).signal, Signal::HostPowerShort);
+        assert_eq!(assess(P, &st, &s).signal, Signal::HostPowerShort);
         st.supply = Supply::External;
         st.power_budget_mw = 60_000;
-        assert_eq!(report(&st, &s, None).signal, Signal::WaitingPower);
+        assert_eq!(assess(P, &st, &s).signal, Signal::WaitingPower);
         st.ports[0].error = Some(PortError::DischargeTimeout);
-        assert_eq!(report(&st, &s, None).signal, Signal::Fault);
-        assert!(report(&st, &s, None).transport_result.is_none());
+        assert_eq!(assess(P, &st, &s).signal, Signal::Fault);
+        st = status();
+        st.input_fault = true;
+        assert_eq!(assess(P, &st, &s).signal, Signal::Fault);
     }
 
     #[test]
@@ -764,17 +541,17 @@ pub(crate) mod tests {
         let s = snapshot();
         let pins = |power, cc| Some(PortFaults { power, cc });
         st.ports[0].faults = pins(true, false);
-        assert_eq!(report(&st, &s, None).signal, Signal::Available);
+        assert_eq!(assess(P, &st, &s).signal, Signal::Available);
         st.ports[0].error = Some(PortError::Voltage);
-        assert_eq!(report(&st, &s, None).signal, Signal::Fault);
+        assert_eq!(assess(P, &st, &s).signal, Signal::Fault);
         st.ports[0].error = None;
         st.ports[0].state = PortState::Fault;
-        assert_eq!(report(&st, &s, None).signal, Signal::Fault);
+        assert_eq!(assess(P, &st, &s).signal, Signal::Fault);
 
         // Tripped CC protection can hide a device before the port has an error.
         st.ports[0].state = PortState::Unattached;
         st.ports[0].faults = pins(false, true);
-        assert_eq!(report(&st, &s, None).signal, Signal::Fault);
+        assert_eq!(assess(P, &st, &s).signal, Signal::Fault);
     }
 
     #[test]
@@ -783,13 +560,13 @@ pub(crate) mod tests {
         st.ports[0].state = PortState::Ready;
         st.ports[0].debug_actions = DebugActions::Pending;
         let mut s = snapshot();
-        assert_eq!(report(&st, &s, None).signal, Signal::NoPdContract);
+        assert_eq!(assess(P, &st, &s).signal, Signal::NoPdContract);
 
         let mut device = apple(AppleMode::Booted, 0x1001, None);
         device.vendor_id = 0x303a;
         device.apple = None;
         s.ports[0].devices.push(device);
-        assert_eq!(report(&st, &s, None).signal, Signal::DifferentDevice);
+        assert_eq!(assess(P, &st, &s).signal, Signal::DifferentDevice);
     }
 
     #[test]
@@ -835,7 +612,7 @@ pub(crate) mod tests {
         ] {
             usb.ports[0].devices = vec![apple(mode, 0x1227, ecid)];
             assert_eq!(
-                access(&report(&st, &usb, None), &st.ports[0], |_| supports),
+                access(&assess(P, &st, &usb), &st.ports[0], |_| supports),
                 expected
             );
         }
@@ -848,17 +625,17 @@ pub(crate) mod tests {
         st.ports[0].debug_actions =
             DebugActions::Listed([0x0106, 0x0105, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         // A locked Mac withholds its USB.
-        assert_eq!(report(&st, &usb, None).signal, Signal::NotDfuPort);
+        assert_eq!(assess(P, &st, &usb).signal, Signal::NotDfuPort);
         usb.ports[0]
             .devices
             .push(apple(AppleMode::Booted, 0x1905, Some(42)));
         usb.ports[0].devices[0].apple.as_mut().unwrap().model = Some("Mac15,8".to_owned());
-        assert_eq!(report(&st, &usb, None).signal, Signal::NotDfuPort);
+        assert_eq!(assess(P, &st, &usb).signal, Signal::NotDfuPort);
         st.ports[0].debug_actions = DebugActions::Silent;
-        assert_eq!(report(&st, &usb, None).signal, Signal::NoDebug);
+        assert_eq!(assess(P, &st, &usb).signal, Signal::NoDebug);
         st.ports[0].debug_actions =
             DebugActions::Listed([0x0606, 0x0105, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        assert_eq!(report(&st, &usb, None).signal, Signal::NotOffered);
+        assert_eq!(assess(P, &st, &usb).signal, Signal::NotOffered);
     }
 
     #[test]
@@ -873,7 +650,7 @@ pub(crate) mod tests {
             ],
         ] {
             st.ports[0].debug_actions = DebugActions::Listed(list);
-            assert_eq!(report(&st, &snapshot(), None).signal, Signal::NotDfuPort);
+            assert_eq!(assess(P, &st, &snapshot()).signal, Signal::NotDfuPort);
         }
     }
 
@@ -887,7 +664,7 @@ pub(crate) mod tests {
             .devices
             .push(apple(AppleMode::Booted, 0x12ab, Some(42)));
         usb.ports[0].devices[0].apple.as_mut().unwrap().model = Some("iPad12,1".to_owned());
-        let running = report(&st, &usb, None);
+        let running = assess(P, &st, &usb);
         assert_eq!(running.signal, Signal::Recoverable);
         assert_eq!(
             access(&running, &st.ports[0], |_| true),
@@ -900,7 +677,7 @@ pub(crate) mod tests {
         st.ports[0].state = PortState::Ready;
         usb.ports[0].devices = vec![apple(AppleMode::Recovery, 0x1281, Some(42))];
         usb.ports[0].devices[0].apple.as_mut().unwrap().hardware = Some((0x8030, 0x18));
-        let recovery = report(&st, &usb, None);
+        let recovery = assess(P, &st, &usb);
         assert_eq!(recovery.signal, Signal::AlreadyRecovery);
         assert_eq!(
             access(&recovery, &st.ports[0], |_| true),
@@ -911,7 +688,7 @@ pub(crate) mod tests {
         signallable.ports[0].debug_actions = status().ports[0].debug_actions;
         assert_eq!(
             access(
-                &report(&signallable, &usb, None),
+                &assess(P, &signallable, &usb),
                 &signallable.ports[0],
                 |_| true
             ),
@@ -919,7 +696,7 @@ pub(crate) mod tests {
         );
         usb.ports[0].devices = vec![apple(AppleMode::Booted, 0x1905, Some(42))];
         usb.ports[0].devices[0].apple.as_mut().unwrap().model = Some("Mac15,8".to_owned());
-        assert_ne!(report(&st, &usb, None).signal, Signal::Recoverable);
+        assert_ne!(assess(P, &st, &usb).signal, Signal::Recoverable);
     }
 
     #[test]
@@ -929,7 +706,7 @@ pub(crate) mod tests {
         let mut usb = snapshot();
         let none = |_| None;
         usb.ports[0].devices = vec![apple(AppleMode::Restore, 0x12ac, Some(42))];
-        let left = report(&st, &usb, None).actions(&st.ports[0], none);
+        let left = assess(P, &st, &usb).actions(&st.ports[0], none);
         assert_eq!(left.dfu, Ok(()));
         assert_eq!(left.restore, Ok(RestoreAccess::EnterDfu));
         st.ports[0].operation = Some(iasis_protocol::OperationStatus {
@@ -938,7 +715,7 @@ pub(crate) mod tests {
             phase: iasis_protocol::OperationPhase::Running,
             progress: 10,
         });
-        let running = report(&st, &usb, None);
+        let running = assess(P, &st, &usb);
         assert_eq!(running.signal, Signal::Restoring);
         let running = running.actions(&st.ports[0], none);
         assert!(running.dfu.is_err() && running.restart.is_err() && running.restore.is_err());
@@ -947,19 +724,19 @@ pub(crate) mod tests {
         // Lightning uses host-initiated recovery and needs a working usbmux service.
         st.ports[0].debug_actions = DebugActions::Silent;
         usb.ports[0].devices = vec![apple(AppleMode::Booted, 0x12a8, Some(42))];
-        let iphone = report(&st, &usb, None).actions(&st.ports[0], none);
+        let iphone = assess(P, &st, &usb).actions(&st.ports[0], none);
         assert_eq!(iphone.dfu, Err(Signal::NoDebug.description().into()));
         assert!(iphone.restart.is_err());
         assert_eq!(iphone.restore, Ok(RestoreAccess::EnterRecovery));
         assert_eq!(iphone.needs, None);
         let lacks = |mode| (mode == AppleMode::Booted).then(lacking);
-        let without = report(&st, &usb, None).actions(&st.ports[0], lacks);
+        let without = assess(P, &st, &usb).actions(&st.ports[0], lacks);
         assert_eq!(without.restore, Err("Restart usbmuxd.".into()));
         assert_eq!(without.needs, Some(lacking()));
 
         st.ports[0].debug_actions = status().ports[0].debug_actions;
         usb.ports[0].devices = vec![apple(AppleMode::Dfu, 0x1227, Some(42))];
-        let dfu = report(&st, &usb, None).actions(&st.ports[0], |_| Some(lacking()));
+        let dfu = assess(P, &st, &usb).actions(&st.ports[0], |_| Some(lacking()));
         assert_eq!(dfu.dfu, Err(Signal::AlreadyDfu.description().into()));
         assert_eq!(dfu.restart, Ok(()));
         assert_eq!(dfu.needs, Some(lacking()));
@@ -968,7 +745,7 @@ pub(crate) mod tests {
         // PD renegotiation delays signalling until the contract settles.
         usb.ports[0].devices.clear();
         st.ports[0].pd_transition = true;
-        let renegotiating = report(&st, &usb, None).actions(&st.ports[0], none);
+        let renegotiating = assess(P, &st, &usb).actions(&st.ports[0], none);
         assert_eq!(
             renegotiating.dfu,
             Err(Signal::Settling.description().into())

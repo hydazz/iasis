@@ -1177,18 +1177,18 @@ printf '%s\n' '{FINISHED}'
 
     #[test]
     fn a_stalled_worker_leaves_its_erase_evidence_in_the_job_before_exit() {
-        use crate::job::Run;
-        use iasis_api::{StepState, Target};
+        use crate::{identity::TargetTracker, job::Run};
+        use iasis_api::StepState;
         use iasis_protocol::Port;
 
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("1.json");
-        let target = Target {
+        let tracker = TargetTracker {
+            hub_serial: 1,
             port: Port::ALL[0],
-            generation: 1,
-            ecid: Some(1),
+            ecid: 1,
         };
-        let run = Run::restore(1, target, Operation::Restore, None, Default::default());
+        let run = Run::restore(&tracker, 1, Operation::Restore, None, Default::default());
         run.assign(1, path.clone(), Arc::default()).unwrap();
         run.start();
 

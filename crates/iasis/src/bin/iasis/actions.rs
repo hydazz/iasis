@@ -8,8 +8,8 @@ use std::{
 use anyhow::{Result, bail, ensure};
 use iasis::{agent::Client, text::words};
 use iasis_api::{
-    DeviceKind, DeviceMode, HubView, Offer, Operation, Planned, PortStatus, PortView, Reply,
-    Request, RestoreOptions, RestorePlan, Selection, Shortage, State, Target,
+    DeviceKind, DeviceMode, DfuAction, HubView, Offer, Operation, Planned, PortStatus, PortView,
+    Reply, Request, RestoreOptions, RestorePlan, Selection, Shortage, State, Target,
 };
 
 use crate::{
@@ -292,7 +292,7 @@ pub fn restart(client: &mut Client, args: cli::Act) -> Result<()> {
 }
 
 fn in_dfu(row: &PortView) -> bool {
-    row.mode == Some(DeviceMode::Dfu)
+    row.dfu == Some(DfuAction::Complete)
 }
 
 /// Signal DFU, then wait until the host sees each device in DFU. A device can reappear on
@@ -452,6 +452,7 @@ mod tests {
         let row = &mut state.hubs[0].ports[0];
         row.status = PortStatus::WaitingForUsb;
         row.mode = None;
+        row.dfu = Some(DfuAction::Enter);
         row.ecid = ecid.map(|id| format!("{id:016x}"));
         let port = row.number;
         let selection = target::selection(&state.hubs[0], &[port]).unwrap();
@@ -474,6 +475,7 @@ mod tests {
 
         let row = &mut state.hubs[0].ports[0];
         row.mode = Some(DeviceMode::Dfu);
+        row.dfu = Some(DfuAction::Complete);
         row.ecid = Some("000000000000002a".into());
         let error = result(&state).unwrap_err().to_string();
         assert!(error.contains("appeared in DFU (ECID 0x2A)"));
@@ -485,6 +487,10 @@ mod tests {
         let (mut state, selection) = select_for_dfu(None);
         let result = |state: &State| dfu_result(state, &selection, &selection.targets[0]);
         state.hubs[0].ports[0].mode = Some(DeviceMode::Dfu);
+        // The previous USB report can still say DFU while the live port is unavailable.
+        state.hubs[0].ports[0].dfu = None;
+        assert_eq!(result(&state).unwrap(), None);
+        state.hubs[0].ports[0].dfu = Some(DfuAction::Complete);
         assert_eq!(
             result(&state).unwrap().as_deref(),
             Some("Bench A port 1: in DFU")
@@ -507,11 +513,13 @@ mod tests {
         let row = &mut state.hubs[0].ports[0];
         row.generation += 2;
         row.mode = Some(DeviceMode::Dfu);
+        row.dfu = Some(DfuAction::Complete);
         row.ecid = Some("000000000000002b".into());
         assert_eq!(result(&state).unwrap(), None);
 
         let moved = &mut state.hubs[1].ports[1];
         moved.mode = Some(DeviceMode::Dfu);
+        moved.dfu = Some(DfuAction::Complete);
         moved.ecid = Some("000000000000002a".into());
         assert_eq!(
             result(&state).unwrap().as_deref(),

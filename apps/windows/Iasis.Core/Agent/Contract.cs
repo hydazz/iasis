@@ -128,7 +128,7 @@ public sealed class Port
     public bool PowerCycle { get; set; }
     public required PowerPolicy PowerPolicy { get; set; }
     public string? Fault { get; set; }
-    public bool Dfu { get; set; }
+    public DfuAction? Dfu { get; set; }
     public SetupAction? AdvanceSetup { get; set; }
     public bool Restart { get; set; }
     /// Enables both restore and revive.
@@ -474,6 +474,9 @@ public enum PowerAgreement { Pd, TypeC, Supply }
 
 [JsonConverter(typeof(SnakeCaseEnum<Operation>))]
 public enum Operation { Restore, Revive }
+
+[JsonConverter(typeof(SnakeCaseEnum<DfuAction>))]
+public enum DfuAction { Enter, Complete }
 
 [JsonConverter(typeof(SnakeCaseEnum<SetupAction>))]
 public enum SetupAction { Check, Advance, Complete }

@@ -761,7 +761,8 @@ pub struct PortView {
     pub reserved_mw: u32,
     /// Fault text shared with the hub screen.
     pub fault: Option<String>,
-    pub dfu: bool,
+    /// Enter DFU, skip a confirmed DFU attachment, or block the selection.
+    pub dfu: Option<DfuAction>,
     /// Standalone setup with the current defaults. Absent while checking or unavailable.
     pub advance_setup: Option<SetupAction>,
     pub restart: bool,
@@ -806,7 +807,7 @@ pub enum PortStatus {
     },
     /// Nothing is attached.
     Empty,
-    /// The hub has power, but none left for this device. See [`HubView::shortage`].
+    /// The port is enabled and waiting for power. See [`HubView::shortage`].
     WaitingForPower,
     /// The Mac reports that this connector can't take it into DFU.
     NotDfuPort,
@@ -877,11 +878,14 @@ impl PortView {
     pub fn connection_hint(&self, supply: Supply) -> Option<Hint> {
         let (title, detail) = match self.status {
             PortStatus::WaitingForPower if supply == Supply::External => (
-                "Not enough power",
+                "Waiting for power",
                 "Disconnect another device or use a higher-wattage power supply.",
             ),
+            PortStatus::WaitingForPower if supply == Supply::Off => {
+                ("Waiting for power", "Connect external power.")
+            }
             PortStatus::WaitingForPower => (
-                "Not enough power",
+                "Waiting for power",
                 "Connect external power or disconnect another device.",
             ),
             PortStatus::NotDfuPort => (
@@ -1011,6 +1015,14 @@ pub fn restore_remaining_secs(
         latest = latest.max(Some(estimate.filter(|at| *at > now)?));
     }
     (latest? - now).num_seconds().try_into().ok()
+}
+
+/// A reported mode may outlive the USB attachment or be busy with a job.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DfuAction {
+    Enter,
+    Complete,
 }
 
 /// How a supported device participates in an Advance Setup selection.

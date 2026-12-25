@@ -82,7 +82,7 @@ fn port(number: u8) -> PortView {
         }),
         reserved_mw: 66_690,
         fault: None,
-        dfu: false,
+        dfu: None,
         advance_setup: None,
         restart: true,
         restore: true,

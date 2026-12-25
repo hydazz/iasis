@@ -183,13 +183,14 @@ public class DeviceTests
         var state = Fixtures.State;
         List<Device> Chosen() => [state.Devices()[0], state.Devices()[1], state.Devices()[3]];
         Assert.Equal(Fixtures.Wire(new DfuRequest(new[] { state.Devices()[3] }.Selections()!)), Fixtures.Wire(Actions(Chosen()).Dfu));
-        state.Hubs[0].Ports[3].Dfu = false;
+        state.Hubs[0].Ports[3].Dfu = null;
         foreach (var mode in new DeviceMode?[] { DeviceMode.Dfu, DeviceMode.PortDfu, null })
         {
             state.Hubs[0].Ports[3].Mode = mode;
             Assert.Null(Actions(Chosen()).Dfu);
         }
-        state.Hubs[0].Ports[3].Dfu = true;
+        state.Hubs[0].Ports[3].Dfu = DfuAction.Enter;
+        state.Hubs[0].Ports[1].Dfu = null;
         state.Hubs[0].Ports[1].Mode = DeviceMode.PortDfu;
         Assert.Null(Actions(Chosen()).Dfu);
     }

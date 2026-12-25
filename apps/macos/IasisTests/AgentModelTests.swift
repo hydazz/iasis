@@ -79,9 +79,8 @@ struct AgentModelTests {
     func activeWorkSurvivesHubRemoval(flashingHub: Bool) async throws {
         var state = try Fixtures.state
         state.hubs = []
-        // The fixture's second job is under way.
         if flashingHub {
-            state.jobs.removeLast()
+            state.jobs.removeAll { $0.finishedAt == nil }
             state.updatingHubs = ["A0000000A5150010"]
         }
         let agent = FakeAgent(reports: [state])
@@ -91,8 +90,10 @@ struct AgentModelTests {
         if flashingHub {
             state.updatingHubs.removeAll()
         } else {
-            state.jobs[1].finishedAt = .now
-            state.jobs[1].operations = [.init(kind: .restore, state: .complete, status: "Complete")]
+            for index in state.jobs.indices where state.jobs[index].finishedAt == nil {
+                state.jobs[index].finishedAt = .now
+                state.jobs[index].operations = [.init(kind: .restore, state: .complete, status: "Complete")]
+            }
         }
         await agent.publish(state)
         try await waitUntil { model.hasActiveWork == false }

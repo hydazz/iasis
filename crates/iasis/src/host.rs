@@ -338,6 +338,30 @@ impl Observer {
     }
 }
 
+/// Debug USB can reappear before the restarting Mac identifies itself. Keep the
+/// target's name with the spinner, without granting the new attachment its ECID.
+fn restarting_target(
+    row: &mut iasis_api::PortView,
+    state: &PortStatus,
+    seen: Observed,
+    target: Option<u64>,
+    host: &crate::view::Host,
+) -> bool {
+    let Some(target) = target else { return false };
+    if state.ecid.is_some_and(|id| id != target)
+        || seen.identity(None).is_some_and(|id| id != target)
+        || row.occupied && !matches!(seen.usb, Usb::Apple(AppleMode::Kis | AppleMode::Booted))
+        || row.downstream_hub.is_some()
+    {
+        return false;
+    }
+    if row.device.is_none() {
+        row.device = crate::view::known_name(Some(target), None, host);
+        row.kind = crate::view::apple_kind(row.device.as_deref(), None);
+    }
+    true
+}
+
 /// Cache identities by enumeration so a reconnected target is probed again.
 type Identified = [Option<(Attachment, AppleDevice)>; PORT_COUNT];
 
@@ -355,7 +379,6 @@ fn presentable(
     state: &PortStatus,
     seen: Option<(u32, Observed)>,
     looked_ms: u64,
-    busy: bool,
     presented: Option<u32>,
 ) -> bool {
     let silent = seen.is_some_and(|(generation, seen)| {
@@ -374,7 +397,6 @@ fn presentable(
     silent
         && looked_ms >= u64::from(IDENTIFY_MS)
         && presented != Some(state.generation)
-        && !busy
         && state.request.is_none()
         && !state.operating()
         && state.offers(PortAction::MapDebugUsb)
@@ -405,7 +427,7 @@ struct View {
 }
 
 impl View {
-    fn presentation_candidate(&self, port: Port, busy: bool) -> Option<u32> {
+    fn presentation_candidate(&self, port: Port) -> Option<u32> {
         let (status, snapshot) = self.sample.as_ref()?;
         let index = port.index();
         let state = &status.ports[index];
@@ -418,7 +440,6 @@ impl View {
                 state,
                 self.observer.stable[index],
                 looked_ms,
-                busy,
                 self.presented[index],
             ))
         .then_some(state.generation)
@@ -642,7 +663,7 @@ impl Shared {
             if seen[port.index()] != Some((slot.generation, observe(&snapshot, port))) {
                 return RestoreAccess::Unavailable;
             }
-            dfu::assess(self.hub.serial(), port, &status, &snapshot, None)
+            dfu::assess(port, &status, &snapshot)
                 .actions(slot, crate::native::mux::missing_for)
                 .restore
                 .unwrap_or_default()
@@ -1306,7 +1327,6 @@ impl Link {
             crate::view::describe_devices(&mut hub, self.hub().serial(), status, snapshot, &host);
         let slots = self.shared.work.ports.lock().unwrap();
         let trusted = self.shared.trusted.lock().unwrap();
-        let unpowered = hub.shortage == Some(iasis_api::Shortage::NoPower);
         for (index, row) in hub.ports.iter_mut().enumerate() {
             let port = Port::ALL[index];
             let read = trusted[index]
@@ -1351,9 +1371,9 @@ impl Link {
                     .uptime_ms
                     .saturating_sub(view.observer.identify_from_ms[index]),
                 uptime_ms: status.uptime_ms,
-                restarting: slot.restarting() && held.is_some(),
+                restarting: slot.restarting()
+                    && (held.is_some() || restarting_target(row, state, seen, slot.held(), &host)),
                 job: hub_job,
-                unpowered,
                 supply: hub.supply,
             };
             crate::view::present(row, state, &context, unnamed[index]);
@@ -1363,22 +1383,21 @@ impl Link {
 
     pub(crate) fn unpresented(&self) -> Vec<(Port, u32)> {
         let view = self.shared.view.lock().unwrap();
-        let slots = self.shared.work.ports.lock().unwrap();
         Port::ALL
             .into_iter()
             .filter_map(|port| {
-                let slot = &slots[port.index()];
-                view.presentation_candidate(port, slot.busy() || slot.restarting())
+                view.presentation_candidate(port)
                     .map(|generation| (port, generation))
             })
             .collect()
     }
 
-    /// The caller has reserved the command slot since collecting candidates.
-    pub(crate) fn begin_presentation(&self, port: Port, generation: u32) -> bool {
+    /// Recheck USB after reserving the port. A standalone restart keeps the identity
+    /// while Debug USB reconnects. Only a job needs exclusive use of the port.
+    pub(crate) fn begin_presentation(&self, command: &CommandPort, generation: u32) -> bool {
+        let port = command.port;
         let mut view = self.shared.view.lock().unwrap();
-        let restarting = self.shared.work.ports.lock().unwrap()[port.index()].restarting();
-        if view.presentation_candidate(port, restarting) != Some(generation) {
+        if view.presentation_candidate(port) != Some(generation) {
             return false;
         }
         view.record_presentation(port, generation);
@@ -1530,7 +1549,7 @@ mod tests {
     use super::*;
     use crate::Topology;
     use crate::{
-        identity::{Identity, IdentitySource},
+        identity::{Identity, IdentitySource, TargetTracker},
         topology::{Companion, PortDevices, Speed},
     };
     use iasis_protocol::Orientation;
@@ -1653,12 +1672,12 @@ mod tests {
 
     fn reported(after: restorekit::PostRestoreAction, now: Instant) -> PortSlot {
         let run = crate::job::Run::restore(
-            1,
-            iasis_api::Target {
+            &TargetTracker {
+                hub_serial: 1,
                 port: Port::ALL[0],
-                generation: 29,
-                ecid: Some(42),
+                ecid: 42,
             },
+            29,
             iasis_api::Operation::Restore,
             None,
             Default::default(),
@@ -1675,12 +1694,12 @@ mod tests {
         let work = Work::new(1, Default::default());
         let start = |hub: &Work, port: Port| {
             let run = crate::job::Run::restore(
-                hub.hub,
-                iasis_api::Target {
+                &TargetTracker {
+                    hub_serial: hub.hub,
                     port,
-                    generation: 1,
-                    ecid: None,
+                    ecid: hub.hub * 5 + u64::from(port.number()),
                 },
+                1,
                 iasis_api::Operation::Restore,
                 None,
                 Default::default(),
@@ -1721,7 +1740,6 @@ mod tests {
             uptime_ms: 0,
             restarting: slot.restarting(),
             job: None,
-            unpowered: false,
             supply: iasis_api::Supply::Host,
         };
         crate::view::status(row, port, &context) == iasis_api::PortStatus::Restarting
@@ -1774,12 +1792,12 @@ mod tests {
             row.ecid = slot
                 .held_on(row.generation, row.occupied, observe(&usb, port))
                 .map(|ecid| format!("{ecid:016x}"));
-            row.dfu = true;
+            row.dfu = Some(iasis_api::DfuAction::Enter);
             row.switchable = true;
             row.power_cycle = true;
             slot.describe(&mut row);
             assert!(row.operations.last().unwrap().state == iasis_api::OperationState::Complete);
-            assert!(!row.dfu && !row.restore && !row.restart);
+            assert!(row.dfu.is_none() && !row.restore && !row.restart);
             assert!(!row.switchable && !row.power_cycle);
             assert!(restarting(&slot, &row, &status.ports[0]));
         }
@@ -1897,8 +1915,12 @@ mod tests {
         observations[0] = Some((7, seen));
         let mut slots = Port::ALL.map(|_| PortSlot::default());
         let run = crate::job::Run::restore(
-            1,
-            target,
+            &TargetTracker {
+                hub_serial: 1,
+                port: target.port,
+                ecid: target.ecid.unwrap(),
+            },
+            target.generation,
             iasis_api::Operation::Restore,
             Some(&setup),
             Default::default(),
@@ -1982,7 +2004,7 @@ mod tests {
             .remove(0);
         slots[0].describe(&mut row);
         assert!(restarting(&slots[0], &row, &port));
-        assert!(!row.restore && row.advance_setup.is_none() && !row.restart && !row.dfu);
+        assert!(!row.restore && row.advance_setup.is_none() && !row.restart && row.dfu.is_none());
         run.complete();
         slots[0].describe(&mut row);
         assert!(!restarting(&slots[0], &row, &port));
@@ -2089,6 +2111,34 @@ mod tests {
             known.unwrap().1.action(true),
             Some(iasis_api::SetupAction::Complete)
         );
+    }
+
+    #[test]
+    fn a_restart_does_not_finish_on_the_old_usb_listing() {
+        let now = Instant::now();
+        let port = Port::ALL[0];
+        let mut slot = PortSlot::default();
+        slot.signalled(42, 29, now);
+        let mut state = attached([Some(29), None, None, None, None]).ports[0];
+        state.enabled = true;
+        state.ecid = Some(42);
+        let mut usb = snapshot();
+        let mut mac = device(port, 0x05ac, 0x1905, Some(42));
+        mac.apple.as_mut().unwrap().mode = AppleMode::Booted;
+        usb.ports[0].devices.push(mac);
+        state.observed = Some(observe(&usb, port));
+        state.request = Some(iasis_protocol::Request {
+            action: PortAction::Restart,
+            at_ms: 0,
+        });
+        assert!(!slot.observe(port, &state, &usb, now));
+        assert_eq!(slot.held(), Some(42));
+
+        state.generation += 2;
+        state.request = None;
+        let back = now + Duration::from_secs(25);
+        assert!(slot.observe(port, &state, &usb, back));
+        assert!(slot.held().is_none());
     }
 
     #[test]
@@ -2260,7 +2310,6 @@ mod tests {
                 uptime_ms: 0,
                 restarting: false,
                 job: None,
-                unpowered: false,
                 supply: hub.supply,
             };
             crate::view::present(&mut row, &status.ports[0], &settled, unnamed[0]);
@@ -2308,6 +2357,17 @@ mod tests {
         let mut ipad = apple(42, "iPad13,18");
         ipad.apple.as_mut().unwrap().serial = Some("TESTSERIAL".into());
         usb.ports[0].devices.push(ipad);
+        // The identifier arrives after the descriptor but before the hub echoes it.
+        status.ports[0].observed = Some(Observed {
+            usb: Usb::Apple(AppleMode::Booted),
+            ecid: None,
+        });
+        let naming = render(&status, &usb, &models);
+        assert_eq!(naming.device.as_deref(), Some("iPad (10th generation)"));
+        assert!(
+            naming.ecid.is_none() && !naming.restart && !naming.restore && naming.dfu.is_none()
+        );
+
         let row = sample(&mut status, &usb, &models);
         assert_eq!(row.device.as_deref(), Some("iPad (10th generation)"));
         assert_eq!(row.ecid.as_deref(), Some("000000000000002a"));
@@ -2325,18 +2385,24 @@ mod tests {
         );
         status.ports[0].link = None;
 
+        usb.ports[0].devices[0].topology.port_chain.push(1);
+        let leaving = render(&status, &usb, &models);
+        assert_eq!((&leaving.device, leaving.kind), (&row.device, row.kind));
+        assert!(leaving.ecid.is_none() && leaving.serial.is_none() && leaving.mode.is_none());
+        assert!(!leaving.restore && !leaving.restart && leaving.dfu.is_none());
+
         usb.ports[0].devices.clear();
         let gap = render(&status, &usb, &models);
         assert_eq!(gap.device, row.device);
         assert_eq!(gap.mode, row.mode);
         assert_eq!(gap.usb, row.usb);
-        assert!(!gap.restore && !gap.dfu && !gap.restart && gap.advance_setup.is_none());
+        assert!(!gap.restore && gap.dfu.is_none() && !gap.restart && gap.advance_setup.is_none());
         usb.ports[0].devices.push(apple(77, "iPad13,18"));
         let replacement = render(&status, &usb, &models);
         assert!(
             replacement.ecid.is_none() && replacement.mode.is_none() && replacement.usb.is_none()
         );
-        assert!(!replacement.restore && !replacement.dfu && !replacement.restart);
+        assert!(!replacement.restore && replacement.dfu.is_none() && !replacement.restart);
         usb.ports[0].devices.clear();
         let silent = sample(&mut status, &usb, &models);
         assert_eq!(silent.device, row.device);
@@ -2363,6 +2429,34 @@ mod tests {
         usb.ports[0].devices.clear();
         let reattached = sample(&mut status, &usb, &models);
         assert!(reattached.device.is_none() && reattached.ecid.is_none());
+        let host = crate::view::Host {
+            store: Some(&store),
+            models: &models,
+        };
+        for (usb, ecid, expected) in [
+            (Usb::Apple(AppleMode::Kis), None, true),
+            (Usb::Apple(AppleMode::Booted), None, true),
+            (Usb::Apple(AppleMode::Booted), Some(77), false),
+            (Usb::Apple(AppleMode::Dfu), None, false),
+            (Usb::Other, None, false),
+            (Usb::Ambiguous, None, false),
+        ] {
+            let mut shown = reattached.clone();
+            let restarting = restarting_target(
+                &mut shown,
+                &status.ports[0],
+                Observed { usb, ecid },
+                Some(42),
+                &host,
+            );
+            assert_eq!(restarting, expected);
+            assert_eq!(
+                shown.device.as_ref(),
+                expected.then_some(row.device.as_ref().unwrap())
+            );
+            assert_eq!(shown.ecid, None);
+            assert_eq!(shown.serial, None);
+        }
         usb.ports[0].devices.push(recovery(0x1281));
         let later = sample(&mut status, &usb, &Models::open(path));
         assert_eq!(later.device, row.device);
@@ -2562,12 +2656,12 @@ mod tests {
         let port = Port::ALL[0];
         let start = || {
             let run = crate::job::Run::restore(
-                1,
-                iasis_api::Target {
+                &TargetTracker {
+                    hub_serial: 1,
                     port,
-                    generation: 7,
-                    ecid: Some(42),
+                    ecid: 42,
                 },
+                7,
                 iasis_api::Operation::Restore,
                 None,
                 Default::default(),
@@ -2633,12 +2727,12 @@ mod tests {
         usb.ports[0].devices = vec![debug, anonymous, direct.clone()];
         let mut status = attached([Some(7), None, None, None, None]);
         let run = crate::job::Run::restore(
-            1,
-            iasis_api::Target {
+            &TargetTracker {
+                hub_serial: 1,
                 port: one,
-                generation: 7,
-                ecid: Some(ecid),
+                ecid,
             },
+            7,
             iasis_api::Operation::Restore,
             None,
             Default::default(),
@@ -2848,7 +2942,7 @@ mod tests {
         let seen = |generation, usb| Some((generation, Observed { usb, ecid: None }));
         let silent = seen(3, Usb::Absent);
         let looked = u64::from(IDENTIFY_MS);
-        assert!(presentable(&neo, silent, looked, false, None));
+        assert!(presentable(&neo, silent, looked, None));
 
         let port = Port::ALL[0];
         let mut status = Status {
@@ -2861,37 +2955,32 @@ mod tests {
             ..View::default()
         };
         view.observer.stable[0] = silent;
-        assert_eq!(view.presentation_candidate(port, false), Some(3));
+        assert_eq!(view.presentation_candidate(port), Some(3));
         view.sample.as_mut().unwrap().1.ports[0]
             .devices
             .push(device(port, 0x05ac, 0x1227, Some(42)));
-        assert_eq!(view.presentation_candidate(port, false), None);
+        assert_eq!(view.presentation_candidate(port), None);
         view.sample.as_mut().unwrap().1.ports[0].devices.clear();
         view.record_presentation(port, 3);
-        assert_eq!(view.presentation_candidate(port, false), None);
+        assert_eq!(view.presentation_candidate(port), None);
 
         // The Neo's other connector advertises the same actions as the M5's.
         let other = listed(&[0x4606, 0x0106, 0x0105, 0x0303, 0x0803, 0x0809, 0x0103]);
-        assert!(!presentable(&other, silent, looked, false, None));
-        assert!(!presentable(&neo, silent, looked, false, Some(3)));
-        assert!(presentable(&neo, silent, looked, false, Some(2)));
-        assert!(!presentable(&neo, silent, looked - 1, false, None));
+        assert!(!presentable(&other, silent, looked, None));
+        assert!(!presentable(&neo, silent, looked, Some(3)));
+        assert!(presentable(&neo, silent, looked, Some(2)));
+        assert!(!presentable(&neo, silent, looked - 1, None));
         let booted = seen(3, Usb::Apple(AppleMode::Booted));
-        assert!(!presentable(&neo, booted, looked, false, None));
-        assert!(!presentable(
-            &neo,
-            seen(2, Usb::Absent),
-            looked,
-            false,
-            None
-        ));
-        assert!(!presentable(&neo, silent, looked, true, None));
+        assert!(!presentable(&neo, booted, looked, None));
+        assert!(!presentable(&neo, seen(2, Usb::Absent), looked, None));
         let mut requested = neo;
         requested.request = Some(iasis_protocol::Request {
             action: PortAction::Dfu,
             at_ms: 0,
         });
-        assert!(!presentable(&requested, silent, looked, false, None));
+        assert!(!presentable(&requested, silent, looked, None));
+        requested.request.as_mut().unwrap().action = PortAction::Restart;
+        assert!(!presentable(&requested, silent, looked, None));
         let mut restored = neo;
         restored.operation = Some(OperationStatus {
             kind: iasis_protocol::JobKind::Restore,
@@ -2899,10 +2988,10 @@ mod tests {
             phase: OperationPhase::Complete,
             progress: 100,
         });
-        assert!(presentable(&restored, silent, looked, false, None));
+        assert!(presentable(&restored, silent, looked, None));
         let mut waiting = neo;
         waiting.state = PortState::Ready;
-        assert!(!presentable(&waiting, silent, looked, false, None));
+        assert!(!presentable(&waiting, silent, looked, None));
         // Direct USB is available on the M1 and M5. Mapping Debug USB hides an iPad's normal
         // USB interface.
         for ids in [
@@ -2927,14 +3016,14 @@ mod tests {
             ],
         ] {
             assert!(
-                !presentable(&listed(ids), silent, looked, false, None),
+                !presentable(&listed(ids), silent, looked, None),
                 "{ids:04x?}"
             );
         }
         for actions in [DebugActions::Pending, DebugActions::Silent] {
             let mut quiet = neo;
             quiet.debug_actions = actions;
-            assert!(!presentable(&quiet, silent, looked, false, None));
+            assert!(!presentable(&quiet, silent, looked, None));
         }
     }
 

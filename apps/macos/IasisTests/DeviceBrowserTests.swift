@@ -14,7 +14,7 @@ struct DeviceBrowserTests {
             port.mode = .booted
             port.status = .idle
             port.restore = true
-            port.dfu = false
+            port.dfu = nil
             return port
         }
         let (model, agent) = try await started(state)

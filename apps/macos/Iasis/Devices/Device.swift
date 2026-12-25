@@ -298,8 +298,8 @@ struct DeviceActions: Equatable {
                 restart = [.restart(hubs: hubs)]
             }
         }
-        let enteringDfu = devices.filter { $0.port.mode != .dfu }
-        if !enteringDfu.isEmpty, enteringDfu.allSatisfy(\.port.dfu), let hubs = enteringDfu.selections {
+        let enteringDfu = devices.filter { $0.port.dfu != .complete }
+        if !enteringDfu.isEmpty, enteringDfu.allSatisfy({ $0.port.dfu == .enter }), let hubs = enteringDfu.selections {
             dfu = [.dfu(hubs: hubs)]
         }
         // Leave out devices that already have everything the restore settings ask for.

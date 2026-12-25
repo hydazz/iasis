@@ -367,7 +367,7 @@ pub fn commands(port: &PortView) -> Vec<&'static str> {
     if port.restore {
         commands.extend(["restore", "revive"]);
     }
-    if port.dfu {
+    if port.dfu == Some(iasis_api::DfuAction::Enter) {
         commands.push("dfu");
     }
     if port.restart {

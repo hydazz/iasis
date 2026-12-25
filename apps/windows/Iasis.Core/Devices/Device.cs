@@ -312,8 +312,8 @@ public sealed class DeviceActions
                 Restart = new RestartRequest(hubs);
             }
         }
-        var entering = devices.Where(device => device.Port.Mode != DeviceMode.Dfu).ToList();
-        if (entering.Count > 0 && entering.All(device => device.Port.Dfu) && entering.Selections() is { } dfu)
+        var entering = devices.Where(device => device.Port.Dfu != DfuAction.Complete).ToList();
+        if (entering.Count > 0 && entering.All(device => device.Port.Dfu == DfuAction.Enter) && entering.Selections() is { } dfu)
         {
             Dfu = new DfuRequest(dfu);
         }

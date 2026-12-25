@@ -136,11 +136,8 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
                     power_cycle: false,
                     power_policy: state.power_policy,
                     reserved_mw: state.reserved_mw,
-                    fault: state
-                        .error
-                        .map(|error| error.text().to_owned())
-                        .or_else(|| (state.state == PortState::Fault).then(|| "Port fault".into())),
-                    dfu: false,
+                    fault: fault(state).map(str::to_owned),
+                    dfu: None,
                     advance_setup: None,
                     restart: false,
                     restore: restore & (1 << port.index()) != 0,
@@ -154,6 +151,12 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
             .into(),
         notice: None,
     }
+}
+
+pub(crate) fn fault(port: &PortStatus) -> Option<&'static str> {
+    port.error
+        .map(|error| error.text())
+        .or_else(|| (port.state == PortState::Fault).then_some("Port fault"))
 }
 
 /// The firmware reports an absent current as 0.
@@ -218,10 +221,10 @@ pub(crate) fn describe_devices(
     let ready = status.ready_mask();
     for (port, row) in Port::ALL.into_iter().zip(&mut view.ports) {
         let slot = &status.ports[port.index()];
-        let actions = dfu::assess(serial, port, status, snapshot, None)
-            .actions(slot, crate::native::mux::missing_for);
+        let assessment = dfu::assess(port, status, snapshot);
+        let actions = assessment.actions(slot, crate::native::mux::missing_for);
+        row.dfu = None;
         row.restore &= host.store.is_some() && actions.restore.is_ok();
-        row.dfu = actions.dfu.is_ok();
         row.restart = actions.restart.is_ok();
         row.switchable = status.host.is_some()
             && slot.can_switch(status.uptime_ms)
@@ -230,8 +233,22 @@ pub(crate) fn describe_devices(
         if !row.occupied {
             continue;
         }
-        row.debug_usb = snapshot.ports[port.index()].debug_usb();
-        if let Some(pid) = snapshot.ports[port.index()].unbound {
+        let connector = &snapshot.ports[port.index()];
+        if slot.state == PortState::Supplying {
+            // A supply has no CC attachment or settled target. The data path can
+            // still enumerate. Describe the live USB link without adopting a target.
+            if let [device] = connector.devices.as_slice()
+                && connector.direct(device)
+                && row.link == Some(usb_link(device))
+            {
+                row.device = device.product_name().map(str::to_owned);
+                row.usb_device = Some(usb_identity(device));
+                row.link_mbps = topology::mbps(device.speed);
+            }
+            continue;
+        }
+        row.debug_usb = connector.debug_usb();
+        if let Some(pid) = connector.unbound {
             row.usb = Some(Usb::InterfaceUnavailable);
             row.link = Some(UsbLink::Usb2);
             row.mode = None;
@@ -244,11 +261,19 @@ pub(crate) fn describe_devices(
         let seen = observe(snapshot, port);
         let agreed = slot.observed == Some(seen);
         if !agreed {
-            row.dfu = false;
             row.restart = false;
             row.restore = false;
             let known = slot.ecid.or_else(|| slot.observed?.identity(None));
             if crate::host::contradicts_target(seen, known) {
+                // Debug USB can disappear before its child. The child's own
+                // model still names the row, but it isn't a command target.
+                if let [child] = connector.devices.as_slice()
+                    && !connector.direct(child)
+                    && let Some(name) = DeviceModel::read(child).name(host.store)
+                {
+                    row.kind = apple_kind(Some(&name), None);
+                    row.device = Some(name);
+                }
                 row.usb = None;
                 row.mode = None;
                 row.ecid = None;
@@ -262,10 +287,23 @@ pub(crate) fn describe_devices(
             row.restore = false;
         }
         if agreed {
+            row.dfu = if assessment.signal == dfu::Signal::AlreadyDfu
+                && ready & (1 << port.index()) != 0
+            {
+                Some(api::DfuAction::Complete)
+            } else {
+                actions.dfu.is_ok().then_some(api::DfuAction::Enter)
+            };
             row.needs = actions.needs.map(|prerequisite| prerequisite.id);
         }
-        let connector = &snapshot.ports[port.index()];
-        let live = connector.target().filter(|_| agreed);
+        // A booted device can report its ECID after the OS already named it. Its
+        // descriptor is still live while the hub echoes the ID. Commands wait for agreement.
+        let identifying = matches!(seen.usb, iasis_protocol::Usb::Apple(AppleMode::Booted))
+            && slot
+                .observed
+                .is_some_and(|old| old.usb == seen.usb && old.ecid.is_none())
+            && seen.ecid.is_some();
+        let live = connector.target().filter(|_| agreed || identifying);
         let hub = if agreed && !row.debug_usb {
             connector.direct_hub()
         } else {
@@ -274,16 +312,11 @@ pub(crate) fn describe_devices(
         let attached = live.or(hub);
         row.usb_device = attached.map(usb_identity);
         if row.link.is_none() && agreed && seen.usb != iasis_protocol::Usb::Absent {
-            use crate::topology::Speed;
-            row.link = Some(match attached.map(|device| device.speed) {
-                Some(Speed::Low | Speed::Full | Speed::High) => UsbLink::Usb2,
-                Some(Speed::Super | Speed::SuperPlus) => UsbLink::Usb3,
-                _ => UsbLink::Usb,
-            });
+            row.link = Some(attached.map_or(UsbLink::Usb, usb_link));
         }
         // The hub reports only the USB generation. The host knows the rate.
-        if let (Some(link), Some(device)) = (row.link, attached)
-            && (link == UsbLink::Usb3) == crate::topology::is_superspeed(device.speed)
+        if let Some(device) = attached
+            && row.link == Some(usb_link(device))
         {
             row.link_mbps = crate::topology::mbps(device.speed);
         }
@@ -382,8 +415,6 @@ pub(crate) struct Context {
     pub uptime_ms: u64,
     pub restarting: bool,
     pub job: Option<JobKind>,
-    /// The hub reports [`api::Shortage::NoPower`], so the hub, not the port, waits for power.
-    pub unpowered: bool,
     pub supply: Supply,
 }
 
@@ -408,13 +439,10 @@ pub(crate) fn status(row: &PortView, port: &PortStatus, context: &Context) -> ap
             _ => S::DfuUnconfirmed,
         };
     }
-    if context.restarting {
-        return S::Restarting;
-    }
-    if !row.occupied && !working {
+    if !row.occupied && !working && !context.restarting {
         return S::Empty;
     }
-    if port.state == PortState::WaitingPower && !context.unpowered {
+    if port.state == PortState::WaitingPower && row.occupied {
         return S::WaitingForPower;
     }
     if port.state == PortState::Supplying {
@@ -426,6 +454,9 @@ pub(crate) fn status(row: &PortView, port: &PortStatus, context: &Context) -> ap
             Some(_) => Above,
         };
         return S::Supplying { voltage };
+    }
+    if context.restarting {
+        return S::Restarting;
     }
     if working && !matches!(row.status, S::Finished { .. }) {
         return match row.status {
@@ -610,7 +641,7 @@ pub(crate) fn describe_job(row: &mut PortView, job: &PortJob) -> Option<JobKind>
         return None;
     }
     row.awaiting = job.download.as_ref().map(|download| download.image.clone());
-    row.dfu = false;
+    row.dfu = None;
     row.advance_setup = None;
     row.restart = false;
     row.restore = false;
@@ -722,7 +753,7 @@ fn unbound_name(pid: u16) -> &'static str {
     }
 }
 
-pub(crate) fn diagnostics(serial: u64, status: Status, snapshot: &Snapshot) -> Diagnostics {
+pub(crate) fn diagnostics(status: Status, snapshot: &Snapshot) -> Diagnostics {
     let ports = snapshot
         .ports
         .iter()
@@ -744,7 +775,7 @@ pub(crate) fn diagnostics(serial: u64, status: Status, snapshot: &Snapshot) -> D
                     apple: None,
                 }))
                 .collect(),
-            dfu_refusal: dfu_refusal(serial, slot.port, &status, snapshot),
+            dfu_refusal: dfu_refusal(slot.port, &status, snapshot),
         })
         .collect();
     Diagnostics {
@@ -756,8 +787,8 @@ pub(crate) fn diagnostics(serial: u64, status: Status, snapshot: &Snapshot) -> D
     }
 }
 
-fn dfu_refusal(serial: u64, port: Port, status: &Status, snapshot: &Snapshot) -> Option<String> {
-    dfu::assess(serial, port, status, snapshot, None)
+fn dfu_refusal(port: Port, status: &Status, snapshot: &Snapshot) -> Option<String> {
+    dfu::assess(port, status, snapshot)
         .actions(&status.ports[port.index()], crate::native::mux::missing_for)
         .dfu
         .err()
@@ -766,6 +797,15 @@ fn dfu_refusal(serial: u64, port: Port, status: &Status, snapshot: &Snapshot) ->
 fn usb_vendor(vid: u16) -> Option<String> {
     use usb_ids::FromId;
     usb_ids::Vendor::from_id(vid).map(|vendor| vendor.name().to_owned())
+}
+
+fn usb_link(device: &Device) -> UsbLink {
+    use topology::Speed;
+    match device.speed {
+        Speed::Low | Speed::Full | Speed::High => UsbLink::Usb2,
+        Speed::Super | Speed::SuperPlus => UsbLink::Usb3,
+        Speed::Unknown => UsbLink::Usb,
+    }
 }
 
 fn usb_identity(device: &Device) -> UsbIdentity {
@@ -835,9 +875,44 @@ pub(crate) mod tests {
         describe_devices(&mut overview, 1, &status, &usb, &host);
         let row = &overview.ports[0];
         assert_eq!(row.ecid.as_deref(), Some("000000000000002a"));
-        assert!(row.dfu && row.restart);
+        assert!(row.dfu == Some(api::DfuAction::Enter) && row.restart);
         assert!(row.switchable && row.power_cycle);
         assert!(!row.restore && !overview.restores);
+    }
+
+    #[test]
+    fn only_the_current_idle_dfu_attachment_can_be_skipped_in_a_batch() {
+        use crate::dfu::tests::{apple, snapshot, status};
+        let mut usb = snapshot();
+        usb.ports[0]
+            .devices
+            .push(apple(AppleMode::Dfu, 0x1227, Some(42)));
+        let mut status = status();
+        let action = |status: &Status, usb: &Snapshot| {
+            let mut overview = hub(1, &info(), status);
+            describe_devices(
+                &mut overview,
+                1,
+                status,
+                usb,
+                &Host {
+                    store: None,
+                    models: &Models::default(),
+                },
+            );
+            overview.ports[0].dfu
+        };
+        status.ports[0].observed = Some(observe(&usb, Port::ALL[0]));
+        assert_eq!(action(&status, &usb), Some(api::DfuAction::Complete));
+        status.ports[0].pd_transition = true;
+        assert_eq!(action(&status, &usb), None);
+        status.ports[0].pd_transition = false;
+        usb.ports[1]
+            .devices
+            .push(apple(AppleMode::Dfu, 0x1227, Some(42)));
+        assert_eq!(action(&status, &usb), None);
+        usb.ports[0].devices.clear();
+        assert_eq!(action(&status, &usb), None);
     }
 
     #[test]
@@ -880,12 +955,12 @@ pub(crate) mod tests {
                 row.ecid.is_none()
                     && row.mode.is_none()
                     && !row.restore
-                    && !row.dfu
+                    && row.dfu.is_none()
                     && !row.restart
             );
             let port = Port::ALL[i];
             assert_eq!(observe(&usb, port).identity(Some(42)), None);
-            let assessment = dfu::assess(1, port, &status, &usb, None);
+            let assessment = dfu::assess(port, &status, &usb);
             let actions = assessment.actions(&status.ports[i], |_| None);
             assert!(actions.dfu.is_err() && actions.restore.is_err() && actions.restart.is_err());
         }
@@ -895,7 +970,7 @@ pub(crate) mod tests {
         usb.ports[3].devices.push(dfu);
         let usb = usb.with_pnp_ports(unbound);
         assert!(usb.ports[3].unbound.is_none());
-        let ready = dfu::assess(1, Port::ALL[3], &status, &usb, None);
+        let ready = dfu::assess(Port::ALL[3], &status, &usb);
         assert_eq!(ready.ecid, Some(77));
         assert!(ready.actions(&status.ports[3], |_| None).restore.is_ok());
         assert_eq!(usb.ports[2].unbound, Some(0x1881));
@@ -989,7 +1064,6 @@ pub(crate) mod tests {
                 uptime_ms: 0,
                 restarting: false,
                 job: None,
-                unpowered: false,
                 supply: api::Supply::External,
             };
             let power = row.power.map(crate::text::words::power);
@@ -1071,7 +1145,6 @@ pub(crate) mod tests {
             uptime_ms: 0,
             restarting: false,
             job: None,
-            unpowered: false,
             supply: Supply::Host,
         }
     }
@@ -1132,28 +1205,34 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn an_unidentified_run_stays_with_its_attachment_until_it_learns_the_ecid() {
-        use crate::job::Run;
+    fn an_unidentified_setup_result_stays_with_its_attachment_and_a_restore_follows_its_ecid() {
+        use crate::{identity::TargetTracker, job::Run};
         use iasis_api::Target;
         let mut status = Status::default();
         status.ports[0].state = PortState::Ready;
         status.ports[0].generation = 3;
-        let run = Run::restore(
+        let run = Run::setup(
             1,
             Target {
                 port: Port::ALL[0],
                 generation: 3,
                 ecid: None,
             },
-            Operation::Restore,
-            None,
+            &api::SetupOptions::default(),
             Default::default(),
         );
+        run.fail(&anyhow::anyhow!("Missing device identity"));
         let mut row = hub(1, &info(), &status).ports.remove(0);
         assert!(run.visible(&row, false).is_some());
         row.generation += 1;
         assert!(run.visible(&row, false).is_none());
-        run.identify(42);
+        let tracker = TargetTracker {
+            hub_serial: 1,
+            port: Port::ALL[0],
+            ecid: 42,
+        };
+        let run = Run::restore(&tracker, 3, Operation::Restore, None, Default::default());
+        assert!(run.visible(&row, true).is_none());
         row.ecid = Some(format!("{:016x}", 42));
         assert!(run.visible(&row, false).is_some());
         row.occupied = false;
@@ -1296,6 +1375,58 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_manual_supply_can_carry_usb_data_without_a_restore_target() {
+        use crate::dfu::tests::{apple, snapshot, status};
+        let mut usb = snapshot();
+        let mut serial = apple(AppleMode::Booted, 0x7523, None);
+        serial.vendor_id = 0x1a86;
+        serial.apple = None;
+        serial.product = Some("USB Serial".into());
+        serial.speed = topology::Speed::Full;
+        usb.ports[0].devices.push(serial);
+        let mut status = status();
+        status.ports[0] = PortStatus {
+            state: PortState::Supplying,
+            enabled: true,
+            link: Some(Link::Usb2),
+            power_policy: iasis_protocol::PowerPolicy::Supply(iasis_protocol::Setpoint {
+                millivolts: 4900,
+                milliamps: 1000,
+            }),
+            ..PortStatus::default()
+        };
+        let host = Host {
+            store: None,
+            models: &Models::default(),
+        };
+        let show = |status: &Status, usb: &Snapshot| {
+            let mut view = hub(1, &info(), status);
+            describe_devices(&mut view, 1, status, usb, &host);
+            view.ports.remove(0)
+        };
+        let row = show(&status, &usb);
+        assert_eq!(row.link_mbps, Some(12));
+        assert_eq!(row.device.as_deref(), Some("USB Serial"));
+        assert_eq!(
+            row.usb_device.unwrap().product.as_deref(),
+            Some("USB Serial")
+        );
+        assert!(row.ecid.is_none() && row.dfu.is_none() && !row.restore && !row.restart);
+
+        status.ports[0].link = Some(Link::Down);
+        assert!(show(&status, &usb).usb_device.is_none());
+        status.ports[0].link = Some(Link::Usb2);
+        usb.ports[0].devices[0].topology.port_chain.push(2);
+        assert!(show(&status, &usb).usb_device.is_none());
+
+        usb.ports[0].devices = vec![apple(AppleMode::Dfu, 0x1227, Some(42))];
+        let actions = dfu::assess(Port::ALL[0], &status, &usb).actions(&status.ports[0], |_| None);
+        assert_eq!(actions.restore.unwrap_err(), "power supply active");
+        assert!(actions.dfu.is_err() && actions.restart.is_err());
+        assert!(show(&status, &usb).ecid.is_none());
+    }
+
+    #[test]
     fn usb_product_strings_do_not_establish_apple_identity() {
         use crate::dfu::tests::{apple, snapshot, status};
         let mut usb = snapshot();
@@ -1325,9 +1456,9 @@ pub(crate) mod tests {
                 (row.kind, row.mode, row.downstream_hub.as_ref()),
                 (None, None, None)
             );
-            assert!(!row.restore && !row.dfu);
+            assert!(!row.restore && row.dfu.is_none());
         }
-        assert!(diagnostics(1, status, &usb).ports[0].dfu_refusal.is_some());
+        assert!(diagnostics(status, &usb).ports[0].dfu_refusal.is_some());
     }
 
     #[test]
@@ -1364,7 +1495,7 @@ pub(crate) mod tests {
             (row.kind, row.ecid.as_ref()),
             (Some(DeviceKind::UsbHub), None)
         );
-        assert!(!row.restore && !row.dfu && !row.restart && row.advance_setup.is_none());
+        assert!(!row.restore && row.dfu.is_none() && !row.restart && row.advance_setup.is_none());
         let names = |devices: &[UsbIdentity]| -> Vec<_> {
             devices
                 .iter()
@@ -1373,7 +1504,7 @@ pub(crate) mod tests {
         };
         assert_eq!(names(row.usb_device.as_slice()), ["Desk Hub"]);
         assert_eq!(names(&row.connected_devices), ["USB Keyboard", "iPad"]);
-        assert_eq!(diagnostics(1, status, &usb).ports[0].devices.len(), 3);
+        assert_eq!(diagnostics(status, &usb).ports[0].devices.len(), 3);
     }
 
     #[test]
@@ -1448,7 +1579,7 @@ pub(crate) mod tests {
         let row = &upstream.ports[4];
         assert_eq!(row.kind, Some(DeviceKind::Iasis));
         assert_eq!(row.downstream_hub.as_deref(), Some("A0E012192CDFDB67"));
-        assert!(row.ecid.is_none() && !row.restore && !row.dfu && !row.restart);
+        assert!(row.ecid.is_none() && !row.restore && row.dfu.is_none() && !row.restart);
     }
 
     #[test]

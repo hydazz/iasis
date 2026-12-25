@@ -16,7 +16,11 @@ use iasis_api::{
 use log::Level;
 use serde::{Deserialize, Serialize};
 
-use crate::{identity::models::Models, logging::hub_port, watch::Watch};
+use crate::{
+    identity::{TargetTracker, models::Models},
+    logging::hub_port,
+    watch::Watch,
+};
 
 pub(crate) type PortWork = Arc<Run>;
 
@@ -147,8 +151,8 @@ impl Run {
     }
 
     pub fn restore(
-        hub: u64,
-        target: Target,
+        tracker: &TargetTracker,
+        generation: u32,
         operation: Operation,
         setup: Option<&SetupOptions>,
         changes: Arc<Watch>,
@@ -161,7 +165,12 @@ impl Run {
         if let Some(setup) = setup {
             steps.extend(setup_steps(setup));
         }
-        Self::new(hub, target, kind, steps, changes)
+        let target = Target {
+            port: tracker.port,
+            generation,
+            ecid: Some(tracker.ecid),
+        };
+        Self::new(tracker.hub_serial, target, kind, steps, changes)
     }
 
     pub fn setup(
@@ -380,7 +389,6 @@ impl Run {
             return Ok(());
         }
         let mut save = retry
-            || state.ecid != before.ecid
             || state.steps[0].system != before.steps[0].system
             || state.steps[0].erase != before.steps[0].erase;
         for (index, step) in state.steps.iter().enumerate() {
@@ -423,21 +431,11 @@ impl Run {
         result
     }
 
-    pub fn identify(&self, ecid: u64) {
-        if self.ecid() != Some(ecid) {
-            log::info!(
-                "{}: device identified as {ecid:#X}",
-                hub_port(self.hub, self.port)
-            );
-        }
-        self.update(|run| run.ecid = Some(format!("{ecid:016x}")));
-    }
-
     /// The last mandatory save before a worker can start installation.
     pub fn image(&self, system: SystemVersion, setup: Option<&SetupOptions>) -> Result<()> {
         self.change(Level::Error, |run| {
             run.steps[0].system = Some(system);
-            // A device first identified in recovery gets its setup plan with its image.
+            // Recovery may be the first time we learn the device family.
             run.steps.truncate(1);
             if let Some(setup) = setup {
                 run.steps.extend(setup_steps(setup));
@@ -654,18 +652,14 @@ mod tests {
     use crate::history::tests::{ECID, HUB};
     use iasis_protocol::Port;
 
+    const DEVICE: TargetTracker = TargetTracker {
+        hub_serial: HUB,
+        port: Port::ALL[0],
+        ecid: ECID,
+    };
+
     fn waiting() -> PortWork {
-        Run::restore(
-            HUB,
-            Target {
-                port: Port::ALL[0],
-                generation: 1,
-                ecid: Some(ECID),
-            },
-            Operation::Restore,
-            None,
-            Default::default(),
-        )
+        Run::restore(&DEVICE, 1, Operation::Restore, None, Default::default())
     }
 
     #[test]
@@ -763,12 +757,7 @@ mod tests {
 
     #[test]
     fn a_trust_prompt_keeps_the_job_active_until_it_continues_or_stops() {
-        let target = Target {
-            port: Port::ALL[0],
-            generation: 1,
-            ecid: Some(ECID),
-        };
-        let run = Run::restore(HUB, target, Operation::Restore, None, Default::default());
+        let run = waiting();
         for prompt in [PairingPrompt::Unlock, PairingPrompt::Trust] {
             run.prompt(Some(prompt));
             let snapshot = run.snapshot();
@@ -854,13 +843,8 @@ mod tests {
 
     #[test]
     fn first_boot_is_part_of_restore_even_without_automatic_setup() {
-        let target = Target {
-            port: Port::ALL[0],
-            generation: 1,
-            ecid: Some(42),
-        };
         let make = |operation, os: &str| {
-            let run = Run::restore(1, target, operation, None, Default::default());
+            let run = Run::restore(&DEVICE, 1, operation, None, Default::default());
             run.image(
                 SystemVersion {
                     os: os.into(),
@@ -917,12 +901,8 @@ mod tests {
             enroll: false,
         };
         let run = Run::restore(
+            &DEVICE,
             1,
-            Target {
-                port: Port::ALL[0],
-                generation: 1,
-                ecid: Some(42),
-            },
             Operation::Restore,
             Some(&setup),
             Default::default(),
@@ -979,12 +959,8 @@ mod tests {
             },
         ] {
             let run = Run::restore(
+                &DEVICE,
                 1,
-                Target {
-                    port: Port::ALL[0],
-                    generation: 1,
-                    ecid: Some(42),
-                },
                 Operation::Restore,
                 Some(&settings),
                 Default::default(),
@@ -1027,12 +1003,8 @@ mod tests {
             enroll: true,
         };
         let work = Run::restore(
+            &DEVICE,
             1,
-            Target {
-                port: Port::ALL[0],
-                generation: 1,
-                ecid: Some(42),
-            },
             Operation::Restore,
             Some(&settings),
             Default::default(),

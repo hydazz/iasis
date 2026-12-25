@@ -22,20 +22,20 @@ printf '{"op":"state"}\n' | nc -U /run/iasis/agent.sock
 
 Each reply occupies a single line and contains `"ok"`, `"firmware_current"`, an object with an `error` string, or a named result such as `{"state":{…}}`. A `watch` request streams the initial state and each change on the same connection. Open another connection to issue further commands.
 
-| Requests                                                                 | Use                                                                           |
-| ------------------------------------------------------------------------ | ----------------------------------------------------------------------------- |
-| `state`, `watch`, `diagnostics`                                          | Read agent state or query one hub's live USB and firmware diagnostics         |
-| `timeline`                                                               | Stream [voltage and events](#timeline) for 1 port                             |
-| `report`                                                                 | Read recent events as a [report](../iasis/README.md#save-a-diagnostic-report) |
-| `plan`, `restore`, `revive`, `advance_setup`, `cancel_job`               | Identify devices, submit work or withdraw a job waiting for an image          |
+| Requests                                                                  | Use                                                                           |
+| ------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `state`, `watch`, `diagnostics`                                           | Read agent state or query one hub's live USB and firmware diagnostics         |
+| `timeline`                                                                | Stream [voltage and events](#timeline) for 1 port                             |
+| `report`                                                                  | Read recent events as a [report](../iasis/README.md#save-a-diagnostic-report) |
+| `plan`, `restore`, `revive`, `advance_setup`, `cancel_job`                | Identify devices, submit work or withdraw a job waiting for an image          |
 | `dfu`, `restart`, `power_cycle`, `power`, `set_power_policy`, `debug_usb` | Control a device or port                                                      |
-| `rename`, `brightness`, `update`                                         | Change hub settings or write firmware                                         |
-| `catalog`, `releases`, `download`, `import`, `remove`                    | Find, fetch, import or remove an IPSW                                         |
-| `cancel_download`, `retry_download`                                      | Cancel a transfer, dismiss its error or retry it                              |
-| `sharing`, `restore_settings`                                            | Turn USB internet sharing on or off, or change the restore settings           |
-| `create_supervision`                                                     | Generate a supervision identity when the agent has none                       |
-| `check_supervision_access`                                               | Check import or export access before asking for the archive password          |
-| `import_supervision`, `export_supervision`                               | Replace or export the supervision identity                                    |
+| `rename`, `brightness`, `update`                                          | Change hub settings or write firmware                                         |
+| `catalog`, `releases`, `download`, `import`, `remove`                     | Find, fetch, import or remove an IPSW                                         |
+| `cancel_download`, `retry_download`                                       | Cancel a transfer, dismiss its error or retry it                              |
+| `sharing`, `restore_settings`                                             | Turn USB internet sharing on or off, or change the restore settings           |
+| `create_supervision`                                                      | Generate a supervision identity when the agent has none                       |
+| `check_supervision_access`                                                | Check import or export access before asking for the archive password          |
+| `import_supervision`, `export_supervision`                                | Replace or export the supervision identity                                    |
 
 Wait for `"ok"` from `check_supervision_access` before prompting. Linux may ask for administrator approval at this point. The agent checks access again on each import or export. Both operations require a nonempty backup password.
 
@@ -84,6 +84,7 @@ The port's `status` describes current activity. For `working` and `finished`, us
 | `serial`                          | The USB serial of a peripheral, the serial of a downstream hub or the hardware serial of an Apple device, when known.                                                              |
 | `usb`, `mode`, `link`             | What the host sees, the Apple device's mode and the link speed. A powered device can be absent from USB.                                                                           |
 | `debug_usb`                       | The host sees Apple Debug USB on the port. It's connection information, not a mode, and can sit beside a direct link, so it doesn't say how `link` is carried.                     |
+| `dfu`                             | Send `enter` targets and skip `complete`. Null blocks the selection. A reported DFU mode alone says nothing about a busy or ambiguous attachment.                                  |
 | `advance_setup`                   | With the host defaults, include `check` (pair and assess) and `advance` (work confirmed). Skip `complete`. Null disables the action for the whole selection.                       |
 | `job`, `operations`               | Latest job ID and operation results for this attachment. A result survives an expected restart and clears when the device leaves or another job starts.                            |
 | `hint`                            | Connection or capability limitation. Show its `title` alongside the device and `detail` in the inspector.                                                                          |

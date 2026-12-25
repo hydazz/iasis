@@ -128,6 +128,7 @@ mod tests {
     use crate::{
         agent::submit_confirmed,
         dfu::tests::{apple, snapshot, status},
+        identity::TargetTracker,
         job::{PortSlot, Run},
     };
 
@@ -240,9 +241,16 @@ mod tests {
         status.host_limit_ma = 550;
         let models = Models::default();
         models.remember(1, &usb.ports[0].devices[0]);
+        let tracker = TargetTracker::pin(hub.work.hub, &usb, targets[0].port).unwrap();
         usb.ports[0].devices.clear();
         status.ports[0].supply = Supply::Off;
-        let run = Run::restore(1, targets[0], Restore, None, Arc::default());
+        let run = Run::restore(
+            &tracker,
+            targets[0].generation,
+            Restore,
+            None,
+            Arc::default(),
+        );
         hub.work.ports.lock().unwrap()[0] = PortSlot::new(run.clone());
         run.start();
         assert!(check(&hub, &status, &usb, &models, Restore, &targets[1..2]).is_ok());
@@ -296,12 +304,19 @@ mod tests {
         {
             slot.devices[0].apple.as_mut().unwrap().mode = mode;
         }
+        let tracker = TargetTracker::pin(hub.work.hub, &usb, targets[3].port).unwrap();
         let fourth = &mut usb.ports[3].devices;
         models.remember(4, &fourth[0]);
         fourth.clear();
         status.ports[3].supply = Supply::Off;
         for operation in [Restore, Revive] {
-            let run = Run::restore(1, targets[3], operation, None, Arc::default());
+            let run = Run::restore(
+                &tracker,
+                targets[3].generation,
+                operation,
+                None,
+                Arc::default(),
+            );
             hub.work.ports.lock().unwrap()[3] = PortSlot::new(run.clone());
             assert!(check(&hub, &status, &usb, &models, operation, &targets[..1]).is_ok());
             let fifth = || check(&hub, &status, &usb, &models, operation, &targets[4..]);

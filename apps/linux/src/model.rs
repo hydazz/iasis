@@ -3,9 +3,9 @@
 
 use chrono::{DateTime, TimeDelta, Utc};
 use iasis_api::{
-    DeviceKind, DeviceMode, EraseVerdict, HubView, Image, JobKind, JobRecord, OperationState,
-    OperationStep, OperationSummary, Planned, Port, PortPower, PortStatus, PortView,
-    PowerAgreement, PowerPolicy, Prerequisite, Progress, Request, Selection, SetupAction,
+    DeviceKind, DeviceMode, DfuAction, EraseVerdict, HubView, Image, JobKind, JobRecord,
+    OperationState, OperationStep, OperationSummary, Planned, Port, PortPower, PortStatus,
+    PortView, PowerAgreement, PowerPolicy, Prerequisite, Progress, Request, Selection, SetupAction,
     SetupChoices, SharingPort, Shortage, State, StepKind, StepState, Supply, SupplyProfile,
     SupplyVoltage, Target, UsbIdentity, UsbLink,
 };
@@ -525,10 +525,12 @@ impl DeviceActions {
         let entering: Vec<&Device> = devices
             .iter()
             .copied()
-            .filter(|device| device.port.mode != Some(DeviceMode::Dfu))
+            .filter(|device| device.port.dfu != Some(DfuAction::Complete))
             .collect();
         if !entering.is_empty()
-            && entering.iter().all(|device| device.port.dfu)
+            && entering
+                .iter()
+                .all(|device| device.port.dfu == Some(DfuAction::Enter))
             && let Some(hubs) = selections(&entering)
         {
             actions.dfu = Some(Request::Dfu { hubs });
@@ -1277,12 +1279,13 @@ mod tests {
                 hubs: selections(&[&devices(&state)[3]]).unwrap()
             })
         );
-        state.hubs[0].ports[3].dfu = false;
+        state.hubs[0].ports[3].dfu = None;
         for mode in [DeviceMode::Dfu, DeviceMode::PortDfu] {
             state.hubs[0].ports[3].mode = Some(mode);
             assert!(actions(&chosen(&state)).dfu.is_none());
         }
-        state.hubs[0].ports[3].dfu = true;
+        state.hubs[0].ports[3].dfu = Some(DfuAction::Enter);
+        state.hubs[0].ports[1].dfu = None;
         state.hubs[0].ports[1].mode = Some(DeviceMode::PortDfu);
         assert!(actions(&chosen(&state)).dfu.is_none());
     }

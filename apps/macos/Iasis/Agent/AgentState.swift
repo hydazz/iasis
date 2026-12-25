@@ -157,7 +157,7 @@ nonisolated struct AgentState: Codable, Equatable {
         var powerCycle: Bool
         var powerPolicy: PowerPolicy
         var fault: String?
-        var dfu: Bool
+        var dfu: DfuAction?
         var restart: Bool
         var restore: Bool
         var advanceSetup: SetupAction?
@@ -494,6 +494,10 @@ nonisolated struct AgentState: Codable, Equatable {
         enum Status: String, Codable { case confirmed, failed, unconfirmed }
         var status: Status
         var evidence: String?
+    }
+
+    enum DfuAction: String, Codable {
+        case enter, complete
     }
 
     enum SetupAction: String, Codable {

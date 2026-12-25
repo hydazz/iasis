@@ -173,8 +173,10 @@ impl PortSlot {
             let replaced = status.ecid.is_some_and(|id| id != ecid)
                 || live_ecid.is_some_and(|id| id != ecid)
                 || snapshot.ecid_elsewhere(port, ecid);
-            // The restore OS can stay on USB after it reports success.
+            // The pre-restart listing can outlive the acknowledgement. A restore OS
+            // can also stay on USB after it reports success.
             let returned = live_ecid == Some(ecid)
+                && status.mode_request().is_none()
                 && !matches!(seen.usb, protocol::Usb::Apple(AppleMode::Restore))
                 && status.occupied()
                 && status.ecid == Some(ecid)
@@ -311,7 +313,7 @@ impl PortSlot {
             row.restore = false;
             row.advance_setup = None;
             row.restart = false;
-            row.dfu = false;
+            row.dfu = None;
             row.switchable = false;
             row.power_cycle = false;
         }
@@ -372,24 +374,20 @@ pub(crate) struct Ask {
 pub(crate) fn prepare_recovery(
     host: &Host,
     link: &crate::host::Link,
-    target: Target,
+    tracker: &TargetTracker,
+    generation: u32,
     check: impl Fn() -> Result<()>,
     prompt: impl Fn(Option<PairingPrompt>),
 ) -> Result<u32> {
     check()?;
-    let Target {
-        port,
-        generation,
-        ecid,
-    } = target;
-    let ecid = ecid.context("Missing device identity")?;
+    let port = tracker.port;
     let serial = link.hub().serial();
     let (status, snapshot) = link.observe()?;
     ensure!(
         status.ports[port.index()].generation == generation,
         "The connection changed"
     );
-    let assessment = dfu::assess(serial, port, &status, &snapshot, None);
+    let assessment = dfu::assess(port, &status, &snapshot);
     if !matches!(
         assessment
             .actions(&status.ports[port.index()], crate::native::mux::missing_for)
@@ -398,11 +396,6 @@ pub(crate) fn prepare_recovery(
     ) {
         return Ok(generation);
     }
-    let tracker = TargetTracker {
-        hub_serial: serial,
-        port,
-        ecid,
-    };
     let pairing = crate::post_restore::with_session(
         || {
             check()?;
@@ -418,7 +411,7 @@ pub(crate) fn prepare_recovery(
                     ),
                 "The selected device or port changed"
             );
-            Ok(Some(ecid))
+            Ok(Some(tracker.ecid))
         },
         &host.supervision,
         false,
@@ -462,7 +455,7 @@ pub(crate) fn prepare_recovery(
             }
         } else {
             left = true;
-            if recovery_return(&tracker, &observation, &status, &snapshot)? {
+            if recovery_return(tracker, &observation, &status, &snapshot)? {
                 return Ok(state.generation);
             }
         }
@@ -479,7 +472,7 @@ pub(crate) fn identify(
     hub: &Attendance,
     target: Target,
     check: impl Fn() -> Result<()>,
-) -> Result<Target> {
+) -> Result<(TargetTracker, u32)> {
     let seen = enter(
         host,
         hub,
@@ -489,27 +482,27 @@ pub(crate) fn identify(
         Purpose::Identify,
         check,
     )?;
-    Ok(Target {
-        port: target.port,
-        generation: seen.generation,
-        ecid: Some(seen.tracker.ecid),
-    })
+    Ok((seen.tracker, seen.generation))
 }
 
 /// Start one independent restore or revive.
-pub(crate) fn spawn(host: Host, hub: Arc<Attendance>, target: Target, ask: Ask, work: PortWork) {
-    let port = target.port;
+pub(crate) fn spawn(
+    host: Host,
+    hub: Arc<Attendance>,
+    tracker: TargetTracker,
+    ask: Ask,
+    work: PortWork,
+) {
     let mut job = Job {
         host,
-        hub: hub.clone(),
-        port,
-        generation: target.generation,
-        ecid: target.ecid,
+        hub,
+        tracker,
+        generation: work.generation,
         ask,
         run: work.clone(),
     };
     let spawned = thread::Builder::new()
-        .name(format!("job-{}", port.number()))
+        .name(format!("job-{}", work.port.number()))
         .spawn(move || {
             if let Err(error) = job.run() {
                 job.run.fail(&error);
@@ -534,42 +527,32 @@ struct Job {
     run: PortWork,
     host: Host,
     hub: Arc<Attendance>,
-    port: Port,
+    tracker: TargetTracker,
     /// Current address for the hub's physical port reports.
     generation: u32,
-    ecid: Option<u64>,
     ask: Ask,
 }
 
 impl Job {
     fn run(&mut self) -> Result<()> {
-        ensure!(
-            self.ask.operation != Operation::Restore || self.ecid.is_some(),
-            "Restore requires a confirmed device ECID"
-        );
-        let taken = self.hub.work.take(self.port)?;
-        if let Some(ecid) = self.ecid {
-            // The hardware button has its own confirmation protocol.
-            if self.ask.from_button {
-                let link = self.hub.link().context("The hub disconnected")?;
-                self.generation = prepare_recovery(
-                    &self.host,
-                    &link,
-                    Target {
-                        port: self.port,
-                        generation: self.generation,
-                        ecid: Some(ecid),
-                    },
-                    || Ok(()),
-                    |prompt| self.run.prompt(prompt),
-                )?;
-            }
-            self.preparing(ecid, None);
+        let taken = self.hub.work.take(self.tracker.port)?;
+        // The hardware button has its own confirmation protocol.
+        if self.ask.from_button {
+            let link = self.hub.link().context("The hub disconnected")?;
+            self.generation = prepare_recovery(
+                &self.host,
+                &link,
+                &self.tracker,
+                self.generation,
+                || Ok(()),
+                |prompt| self.run.prompt(prompt),
+            )?;
         }
+        self.preparing(None);
         let awake = crate::awake::hold("Preparing a restore");
-        let (worker, tracker, image) = self.prepare()?;
+        let (worker, image) = self.prepare()?;
         drop(awake);
-        let job = self.follow(worker, &tracker, &image);
+        let job = self.follow(worker, &image);
         drop(taken);
         if let Some(erase) = &job.erase {
             self.run.erase(erase);
@@ -595,8 +578,8 @@ impl Job {
         }
         self.hub.work.restore_reported(
             self.hub.link().as_deref(),
-            self.port,
-            tracker.ecid,
+            self.tracker.port,
+            self.tracker.ecid,
             self.generation,
             image.after,
         );
@@ -604,12 +587,13 @@ impl Job {
         self.hub.work.job(&self.run, None);
         drop(image);
         if self.run.busy() {
-            self.first_boot(&tracker)?;
+            self.first_boot()?;
         }
         Ok(())
     }
 
-    fn first_boot(&self, tracker: &TargetTracker) -> Result<()> {
+    fn first_boot(&self) -> Result<()> {
+        let tracker = &self.tracker;
         let booted = || {
             let Some(link) = self.hub.link() else {
                 return Ok(None);
@@ -620,7 +604,7 @@ impl Job {
             match tracker.observe(link.hub().serial(), &snapshot) {
                 Observation::Present {
                     mode: AppleMode::Booted,
-                } => Ok(snapshot.target(self.port).cloned()),
+                } => Ok(snapshot.target(tracker.port).cloned()),
                 Observation::Replaced { .. }
                 | Observation::Moved { .. }
                 | Observation::HubChanged
@@ -641,54 +625,38 @@ impl Job {
             &self.run,
             |step| {
                 if let Some(link) = self.hub.link() {
-                    link.setup_step_done(self.port, tracker.ecid, step);
+                    link.setup_step_done(tracker.port, tracker.ecid, step);
                 }
             },
         )
     }
 
-    /// Fetch the image before interrupting a known device. An unidentified device must enter
-    /// recovery or DFU first.
-    fn prepare(&mut self) -> Result<(Worker, TargetTracker, TargetImage)> {
+    /// Fetch the image before interrupting the device if we already know its chip and board.
+    fn prepare(&mut self) -> Result<(Worker, TargetImage)> {
         let model = match self
-            .ecid
-            .and_then(|ecid| self.host.models.model(ecid))
+            .host
+            .models
+            .model(self.tracker.ecid)
             .filter(|model| model.hardware().is_some())
         {
             Some(model) => model,
             None => {
-                let seen = enter(
-                    &self.host,
-                    &self.hub,
-                    self.port,
-                    self.generation,
-                    self.ecid,
-                    Purpose::Install,
-                    || Ok(()),
-                )?;
-                self.ecid = Some(seen.tracker.ecid);
-                self.generation = seen.generation;
-                self.run.identify(seen.tracker.ecid);
-                self.preparing(seen.tracker.ecid, None);
+                let seen = self.enter(Purpose::Install, || Ok(()))?;
+                self.preparing(None);
                 seen.model
             }
         };
-        let tracker = TargetTracker {
-            hub_serial: self.hub.work.hub,
-            port: self.port,
-            ecid: self.ecid.context("The device has no ECID")?,
-        };
-        let image = self.run.clone().acquire(|| self.obtain(&model, &tracker))?;
-        let worker = self.launch(&tracker, &image, Purpose::Install)?;
-        Ok((worker, tracker, image))
+        let image = self.run.clone().acquire(|| self.obtain(&model))?;
+        let worker = self.launch(&image, Purpose::Install)?;
+        Ok((worker, image))
     }
 
     fn hub_port(&self) -> String {
-        hub_port(self.hub.work.hub, self.port)
+        hub_port(self.tracker.hub_serial, self.tracker.port)
     }
 
     /// Lease the image for the duration of the job. Stop waiting if the device leaves.
-    fn obtain(&mut self, model: &DeviceModel, tracker: &TargetTracker) -> Result<TargetImage> {
+    fn obtain(&mut self, model: &DeviceModel) -> Result<TargetImage> {
         let store = self.host.store.clone();
         let (chip, board) = model
             .hardware()
@@ -700,14 +668,14 @@ impl Job {
                 && let Some((status, mut snapshot)) = link.sample()
             {
                 if matches!(
-                    tracker.observe(tracker.hub_serial, &snapshot),
+                    self.tracker.observe(link.hub().serial(), &snapshot),
                     Observation::IdentityMissing { .. }
                 ) {
-                    snapshot.query_port_identity(self.port);
+                    snapshot.query_port_identity(self.tracker.port);
                 }
-                match tracker.observe(tracker.hub_serial, &snapshot) {
+                match self.tracker.observe(link.hub().serial(), &snapshot) {
                     Observation::Present { .. } => {
-                        self.generation = status.ports[self.port.index()].generation;
+                        self.generation = status.ports[self.tracker.port.index()].generation;
                         true
                     }
                     Observation::Replaced { .. } => bail!(replaced()),
@@ -724,21 +692,18 @@ impl Job {
                 ensure!(
                     absent.get_or_insert_with(Instant::now).elapsed() < ABSENCE,
                     "The selected device is no longer on port {}",
-                    self.port.number()
+                    self.tracker.port.number()
                 );
             }
             let percent = fetch.map_or(0, |fetch| fetch.done * 100 / fetch.bytes.max(1));
-            self.preparing(
-                tracker.ecid,
-                Some(Download {
-                    image: image.into(),
-                    percent: percent.min(100) as u8,
-                }),
-            );
+            self.preparing(Some(Download {
+                image: image.into(),
+                percent: percent.min(100) as u8,
+            }));
             Ok(())
         });
         let image = image?;
-        self.preparing(tracker.ecid, None);
+        self.preparing(None);
         let os = image.os;
         let setup = self
             .ask
@@ -770,23 +735,23 @@ impl Job {
         })
     }
 
-    fn launch(
-        &mut self,
-        tracker: &TargetTracker,
-        image: &TargetImage,
-        purpose: Purpose,
-    ) -> Result<Worker> {
-        image.ipsw.check_unchanged()?;
+    fn enter(&mut self, purpose: Purpose, check: impl Fn() -> Result<()>) -> Result<Located> {
         let seen = enter(
             &self.host,
             &self.hub,
-            self.port,
+            self.tracker.port,
             self.generation,
-            Some(tracker.ecid),
+            Some(self.tracker.ecid),
             purpose,
-            || image.ipsw.check_metadata(),
+            check,
         )?;
         self.generation = seen.generation;
+        Ok(seen)
+    }
+
+    fn launch(&mut self, image: &TargetImage, purpose: Purpose) -> Result<Worker> {
+        image.ipsw.check_unchanged()?;
+        let seen = self.enter(purpose, || image.ipsw.check_metadata())?;
         // A Mac can still be running the iBoot that lost a command reply.
         // Even if USB identification was incomplete, never retry in that session.
         if purpose == Purpose::Retry && image.ipsw.os == "macOS" {
@@ -806,16 +771,20 @@ impl Job {
             image.chip,
             sample.as_ref().map(|(_, snapshot)| snapshot),
         );
-        self.host
-            .engine
-            .start(&image.ipsw, timing, tracker.ecid, seen.mode, image.after)
+        self.host.engine.start(
+            &image.ipsw,
+            timing,
+            self.tracker.ecid,
+            seen.mode,
+            image.after,
+        )
     }
 
-    fn preparing(&self, ecid: u64, download: Option<Download>) {
+    fn preparing(&self, download: Option<Download>) {
         self.report(
             OperationStatus {
                 kind: self.run.kind,
-                ecid,
+                ecid: self.tracker.ecid,
                 phase: OperationPhase::Preparing,
                 progress: 0,
             },
@@ -835,12 +804,7 @@ impl Job {
     }
 
     /// Follow a live worker across disconnects. Only a failed handoff can start another.
-    fn follow(
-        &mut self,
-        mut worker: Worker,
-        tracker: &TargetTracker,
-        image: &TargetImage,
-    ) -> crate::restore::RestoreStatus {
+    fn follow(&mut self, mut worker: Worker, image: &TargetImage) -> crate::restore::RestoreStatus {
         let mut retries = 0;
         let mut disconnects = self.hub.disconnects();
         let mut previous_failure: Option<crate::restore::RestoreStatus> = None;
@@ -862,8 +826,8 @@ impl Job {
                 .as_ref()
                 .zip(link.as_ref())
                 .map(|((status, snapshot), link)| {
-                    let state = &status.ports[self.port.index()];
-                    let observed = tracker.observe(link.hub().serial(), snapshot);
+                    let state = &status.ports[self.tracker.port.index()];
+                    let observed = self.tracker.observe(link.hub().serial(), snapshot);
                     if matches!(observed, Observation::Present { .. }) {
                         self.generation = state.generation;
                     }
@@ -876,18 +840,18 @@ impl Job {
                 let attached = link
                     .as_ref()
                     .and_then(|link| link.hub().status().ok())
-                    .is_none_or(|status| status.ports[self.port.index()].occupied());
+                    .is_none_or(|status| status.ports[self.tracker.port.index()].occupied());
                 let retry = restart(observed.as_ref(), attached, retries)
                     .map_err(anyhow::Error::msg)
                     .and_then(|()| {
                         retries += 1;
                         log::warn!(
                             "{}: waiting for {:#X} in DFU or recovery to retry the handoff ({retries} of {HANDOFF_RETRIES})",
-                            self.hub_port(), tracker.ecid
+                            self.hub_port(), self.tracker.ecid
                         );
                         self.run.preparing();
-                        self.preparing(tracker.ecid, None);
-                        self.launch(tracker, image, Purpose::Retry)
+                        self.preparing(None);
+                        self.launch(image, Purpose::Retry)
                     });
                 // USB removal can reach the inventory after the worker exits. Check
                 // again after waiting for the retry, even if the hub is already back.
@@ -1088,10 +1052,7 @@ impl ModeEntry {
         if !same && self.expected.is_some() && tracker.is_none() {
             return Ok(Next::Wait);
         }
-        if let Some(tracker) = &tracker {
-            self.expected = Some(tracker.ecid);
-        }
-        let assessment = dfu::assess(serial, port, status, snapshot, None);
+        let assessment = dfu::assess(port, status, snapshot);
         if let Some(reason) = assessment.restore_issue {
             bail!(reason);
         }
@@ -1105,6 +1066,9 @@ impl ModeEntry {
             })
         };
         if self.purpose == Purpose::Identify {
+            if let Some(tracker) = &tracker {
+                self.expected = Some(tracker.ecid);
+            }
             if crate::identity::confirmation_ecid(snapshot, port).is_some()
                 && let Some(tracker) = tracker
             {
@@ -1113,9 +1077,7 @@ impl ModeEntry {
                     .map_err(|reason| anyhow::anyhow!(capitalised(&reason)))?;
                 return Ok(if ready { located(tracker) } else { Next::Wait });
             }
-        } else if self.expected.is_some()
-            && (tracker.is_none() || state.ecid.is_some_and(|id| Some(id) != self.expected))
-        {
+        } else if tracker.is_none() || state.ecid.is_some_and(|id| Some(id) != self.expected) {
             return Ok(Next::Wait);
         }
         if status.ready_mask() & (1 << port.index()) == 0 {
@@ -1319,8 +1281,8 @@ fn recovery_return(
             if status.ready_mask() & (1 << port.index()) == 0 {
                 return Ok(false);
             }
-            let actions = dfu::assess(tracker.hub_serial, port, status, snapshot, None)
-                .actions(state, crate::native::mux::missing_for);
+            let actions =
+                dfu::assess(port, status, snapshot).actions(state, crate::native::mux::missing_for);
             Ok(matches!(
                 actions.restore,
                 Ok(RestoreAccess::InRecovery | RestoreAccess::InDfu)
@@ -1639,21 +1601,18 @@ mod tests {
         use crate::dfu::tests::{apple, snapshot, status};
         let mut status = status();
         let mut usb = snapshot();
-        let port = Port::ALL[0];
-        for purpose in [Purpose::Identify, Purpose::Install] {
-            let mut entry = ModeEntry {
-                port,
-                generation: 2,
-                expected: None,
-                purpose,
-                requested: None,
-            };
-            status.ports[0].generation = 3;
-            for (mode, ecid) in [(AppleMode::Kis, None), (AppleMode::Dfu, Some(43))] {
-                usb.ports[0].devices = vec![apple(mode, 0x1881, ecid)];
-                assert!(entry.observe(8, &status, &usb, |_| None).is_err());
-                assert_eq!(entry.expected, None);
-            }
+        let mut entry = ModeEntry {
+            port: Port::ALL[0],
+            generation: 2,
+            expected: None,
+            purpose: Purpose::Identify,
+            requested: None,
+        };
+        status.ports[0].generation = 3;
+        for (mode, ecid) in [(AppleMode::Kis, None), (AppleMode::Dfu, Some(43))] {
+            usb.ports[0].devices = vec![apple(mode, 0x1881, ecid)];
+            assert!(entry.observe(8, &status, &usb, |_| None).is_err());
+            assert_eq!(entry.expected, None);
         }
     }
 
@@ -1688,20 +1647,32 @@ mod tests {
         ));
         usb.ports[0].devices = vec![apple(AppleMode::Dfu, 0x1227, Some(42))];
         status.ports[0].pd_transition = true;
-        assert!(
-            matches!(observed(&mut entry, &status, &usb), Ok(Next::Ready(seen)) if seen.tracker.ecid == 42)
-        );
-        entry.purpose = Purpose::Install;
-        entry.requested = None;
+        let Next::Ready(confirmed) = observed(&mut entry, &status, &usb).unwrap() else {
+            panic!("the ECID is available before the chip and board");
+        };
+        assert_eq!(confirmed.tracker.ecid, 42);
+        assert_eq!(confirmed.model.hardware(), None);
+        let mut entry = ModeEntry {
+            port: confirmed.tracker.port,
+            generation: confirmed.generation,
+            expected: Some(confirmed.tracker.ecid),
+            purpose: Purpose::Install,
+            requested: None,
+        };
+        status.ports[0].generation += 1;
         status.ports[0].ecid = Some(42);
         assert!(matches!(
             observed(&mut entry, &status, &usb),
             Ok(Next::Wait)
         ));
         status.ports[0].pd_transition = false;
-        assert!(
-            matches!(observed(&mut entry, &status, &usb), Ok(Next::Ready(seen)) if seen.tracker.ecid == 42)
-        );
+        usb.ports[0].devices[0].apple.as_mut().unwrap().hardware = Some((0x8103, 0x26));
+        let Next::Ready(seen) = observed(&mut entry, &status, &usb).unwrap() else {
+            panic!("the confirmed device returned in DFU");
+        };
+        assert_eq!(seen.generation, status.ports[0].generation);
+        assert_eq!(seen.tracker.ecid, 42);
+        assert_eq!(seen.model.hardware(), Some((0x8103, 0x26)));
         status.ports[0].ecid = None;
         assert!(
             matches!(observed(&mut entry, &status, &usb), Ok(Next::Ready(seen)) if seen.tracker.ecid == 42)

@@ -33,7 +33,7 @@ use crate::{
     history::{self, report::HubNow},
     home::Home,
     host::{CommandPort, Link, Work},
-    identity::models::Models,
+    identity::{TargetTracker, models::Models},
     images::{Choice, Network, Store},
     inventory::Inventory,
     job::{self, PortWork, Run},
@@ -669,7 +669,7 @@ fn submit_confirmed(
                 continue;
             }
             let state = &status.ports[port.index()];
-            if let Err(reason) = crate::dfu::assess(hub.work.hub, port, &status, &snapshot, None)
+            if let Err(reason) = crate::dfu::assess(port, &status, &snapshot)
                 .can_confirm(state, crate::native::mux::missing_for)
             {
                 skipped.insert(key, reason);
@@ -745,7 +745,7 @@ fn missing_identities(
 
 /// A fresh USB route can precede the hub's echo of the host's restore access.
 fn check_prepared(
-    hub: &Attendance,
+    _hub: &Attendance,
     status: &iasis_protocol::Status,
     snapshot: &Snapshot,
     selection: &Selection,
@@ -768,12 +768,12 @@ fn check_prepared(
             "The device on port {} changed.",
             port.number()
         );
-        crate::dfu::assess(hub.work.hub, port, status, snapshot, None)
+        crate::dfu::assess(port, status, snapshot)
             .actions(&status.ports[port.index()], crate::native::mux::missing_for)
             .restore
             .map_err(anyhow::Error::msg)?;
         #[cfg(target_os = "linux")]
-        hub.verify_idle_kis(status, snapshot, port, ecid)?;
+        _hub.verify_idle_kis(status, snapshot, port, ecid)?;
     }
     Ok(())
 }
@@ -875,8 +875,8 @@ fn check_power_cycle(
 fn reserve(
     jobs: &Mutex<Jobs>,
     hubs: &[(Arc<Attendance>, Vec<Target>)],
-    make_run: impl Fn(&Attendance, Target) -> PortWork,
-) -> Result<Vec<(Arc<Attendance>, Target, PortWork)>> {
+    make_run: impl Fn(&Attendance, &TargetTracker, u32) -> Result<PortWork>,
+) -> Result<Vec<(Arc<Attendance>, TargetTracker, PortWork)>> {
     for (hub, targets) in hubs {
         let slots = hub.work.ports.lock().unwrap();
         for target in targets {
@@ -886,7 +886,13 @@ fn reserve(
     let mut reserved = Vec::new();
     for (hub, targets) in hubs {
         for target in targets {
-            reserved.push((hub.clone(), *target, make_run(hub, *target)));
+            let tracker = TargetTracker {
+                hub_serial: hub.work.hub,
+                port: target.port,
+                ecid: target.ecid.context("Missing device identity")?,
+            };
+            let run = make_run(hub, &tracker, target.generation)?;
+            reserved.push((hub.clone(), tracker, run));
         }
     }
     {
@@ -894,8 +900,8 @@ fn reserve(
         let ids = jobs.allocate(reserved.len())?;
         jobs.register(ids.zip(reserved.iter().map(|(_, _, run)| run.clone())))?;
     }
-    for (hub, target, work) in &reserved {
-        hub.work.ports.lock().unwrap()[target.port.index()] = job::PortSlot::new(work.clone());
+    for (hub, tracker, work) in &reserved {
+        hub.work.ports.lock().unwrap()[tracker.port.index()] = job::PortSlot::new(work.clone());
     }
     Ok(reserved)
 }
@@ -1330,7 +1336,7 @@ impl Agent {
             .filter_map(|target| {
                 let port = target.port;
                 let state = &status.ports[port.index()];
-                let actions = crate::dfu::assess(serial, port, &status, &snapshot, None)
+                let actions = crate::dfu::assess(port, &status, &snapshot)
                     .actions(state, crate::native::mux::missing_for);
                 takes(actions).err().map(|reason| (port, reason))
             })
@@ -1356,7 +1362,7 @@ impl Agent {
     fn diagnostics(&self, serial: &str) -> Result<Diagnostics> {
         let (_, link) = self.hub(serial)?;
         let (status, snapshot) = link.observe()?;
-        Ok(view::diagnostics(link.hub().serial(), status, &snapshot))
+        Ok(view::diagnostics(status, &snapshot))
     }
 
     /// Read each hub's newest log entries first, so the report has them.
@@ -1385,10 +1391,7 @@ impl Agent {
                             )?
                         },
                     };
-                    Some((
-                        view,
-                        view::diagnostics(link.hub().serial(), status, &snapshot),
-                    ))
+                    Some((view, view::diagnostics(status, &snapshot)))
                 });
                 HubNow {
                     serial: hub.work.hub,
@@ -1455,7 +1458,7 @@ impl Agent {
                 if let Some(ecid) = target.ecid {
                     ensure!(!self.jobs.lock().unwrap().owns(ecid), "The device is busy");
                     if crate::identity::confirmation_ecid(&snapshot, port) == Some(ecid)
-                        && crate::dfu::assess(hub.work.hub, port, &status, &snapshot, None)
+                        && crate::dfu::assess(port, &status, &snapshot)
                             .can_confirm(
                                 &status.ports[port.index()],
                                 crate::native::mux::missing_for,
@@ -1470,11 +1473,11 @@ impl Agent {
                 hub.work.reserve_command(port)?
             };
             let _taken = hub.work.take(port)?;
-            let target = job::identify(&host, hub, target, || {
+            let (tracker, _) = job::identify(&host, hub, target, || {
                 ensure!(link.alive(), "The hub disconnected");
                 Ok(())
             })?;
-            target.ecid.context("Missing device identity")
+            Ok(tracker.ecid)
         };
         let results = thread::scope(|scope| {
             let tasks: Vec<_> = selected
@@ -1563,16 +1566,21 @@ impl Agent {
                     let result = (|| -> Result<()> {
                         check()?;
                         let _taken = hub.work.take(target.port)?;
-                        *target = job::identify(host, &hub, *target, check)?;
-                        let ecid = target.ecid.unwrap();
+                        let (tracker, generation) = job::identify(host, &hub, *target, check)?;
+                        let ecid = tracker.ecid;
                         ensure!(!self.jobs.lock().unwrap().owns(ecid), "The device is busy");
                         if let Some(reason) = self.models.restore_issue(ecid) {
                             bail!(reason);
                         }
-                        target.generation =
-                            job::prepare_recovery(host, &link, *target, check, |message| {
-                                prep.prompt(index, message)
-                            })?;
+                        target.ecid = Some(ecid);
+                        target.generation = job::prepare_recovery(
+                            host,
+                            &link,
+                            &tracker,
+                            generation,
+                            check,
+                            |message| prep.prompt(index, message),
+                        )?;
                         Ok(())
                     })();
                     if let Err(error) = result {
@@ -1741,38 +1749,36 @@ impl Agent {
         hubs: &[(Arc<Attendance>, Vec<Target>)],
         ask: &job::Ask,
     ) -> Result<Vec<u64>> {
-        for (hub, targets) in hubs {
+        for (hub, _) in hubs {
             available(updating, hub.work.hub)?;
-            for ecid in targets.iter().filter_map(|t| t.ecid) {
-                if let Some(reason) = self.models.restore_issue(ecid) {
-                    bail!(reason);
-                }
-                ensure!(
-                    !self.jobs.lock().unwrap().owns(ecid),
-                    "A selected device is busy"
-                );
-            }
         }
-        let reserved = reserve(&self.jobs, hubs, |hub, target| {
+        let reserved = reserve(&self.jobs, hubs, |hub, tracker, generation| {
+            if let Some(reason) = self.models.restore_issue(tracker.ecid) {
+                bail!(reason);
+            }
+            ensure!(
+                !self.jobs.lock().unwrap().owns(tracker.ecid),
+                "A selected device is busy"
+            );
             let link = hub.link();
             let sample = link.as_ref().and_then(|l| l.sample());
             let mobile = self.models.supports_setup(
-                target.ecid,
-                sample.as_ref().and_then(|(_, s)| s.target(target.port)),
+                Some(tracker.ecid),
+                sample.as_ref().and_then(|(_, s)| s.target(tracker.port)),
             );
-            Run::restore(
-                hub.work.hub,
-                target,
+            Ok(Run::restore(
+                tracker,
+                generation,
                 ask.operation,
                 ask.after.setup.as_ref().filter(|_| mobile),
                 self.changes.clone(),
-            )
+            ))
         })?;
         let mut ids = Vec::with_capacity(reserved.len());
-        for (hub, target, run) in reserved {
+        for (hub, tracker, run) in reserved {
             ids.push(run.id().expect("registered before reservation"));
             *hub.notice.lock().unwrap() = None;
-            job::spawn(self.job_host(store), hub, target, ask.clone(), run);
+            job::spawn(self.job_host(store), hub, tracker, ask.clone(), run);
         }
         self.changes.changed();
         Ok(ids)
@@ -2158,10 +2164,10 @@ impl Agent {
                     continue;
                 }
                 for (port, generation) in link.unpresented() {
-                    let Ok(_command) = self.reserve_command(&hub, port) else {
+                    let Ok(command) = self.reserve_command(&hub, port) else {
                         continue;
                     };
-                    if !link.begin_presentation(port, generation) {
+                    if !link.begin_presentation(&command, generation) {
                         continue;
                     }
                     log::info!(
@@ -3079,12 +3085,12 @@ mod socket {
         let jobs = Mutex::new(Jobs::open(dir.path().join("last-job"), models.clone()));
         jobs.lock().unwrap().allocate(1).unwrap();
         let run = Run::restore(
-            4,
-            Target {
+            &TargetTracker {
+                hub_serial: 4,
                 port: Port::ALL[2],
-                generation: 3,
-                ecid: None,
+                ecid: 42,
             },
+            3,
             Operation::Restore,
             None,
             changes.clone(),
@@ -3121,7 +3127,6 @@ mod socket {
             models.remember_serial(42, "ORIGINAL");
             models.remember_serial(43, "REPLACEMENT");
             run.start();
-            run.identify(42);
             run.complete();
             let (server, socket) = UnixStream::pair().unwrap();
             scope.spawn(|| {
@@ -3304,7 +3309,7 @@ mod tests {
         }
         for port in &Port::ALL[..2] {
             let ecid = crate::identity::confirmation_ecid(&usb, *port).unwrap();
-            let ready = crate::dfu::assess(8, *port, &status, &usb, None).can_confirm(
+            let ready = crate::dfu::assess(*port, &status, &usb).can_confirm(
                 &status.ports[port.index()],
                 |mode| {
                     (mode == AppleMode::Booted).then(|| iasis_api::Prerequisite {
@@ -3587,12 +3592,12 @@ mod tests {
             .collect::<Vec<_>>();
         let chain = chain.as_slice();
         let run = Run::restore(
-            2,
-            Target {
+            &TargetTracker {
+                hub_serial: 2,
                 port: Port::ALL[0],
-                generation: 2,
-                ecid: Some(42),
+                ecid: 42,
             },
+            2,
             Operation::Restore,
             None,
             Arc::default(),
@@ -3632,12 +3637,12 @@ mod tests {
         let hub = Attendance::new(3, Arc::default());
         let mut updating = FirmwareUpdates::default();
         let run = Run::restore(
-            3,
-            Target {
+            &TargetTracker {
+                hub_serial: 3,
                 port: Port::ALL[0],
-                generation: 2,
-                ecid: None,
+                ecid: 42,
             },
+            2,
             Operation::Restore,
             None,
             Arc::default(),
@@ -3699,23 +3704,23 @@ mod tests {
         let id = jobs.allocate(1).unwrap().next().unwrap();
         fs::create_dir(jobs.path(id)).unwrap();
         let run = Run::restore(
-            1,
-            Target {
+            &TargetTracker {
+                hub_serial: 1,
                 port: Port::ALL[0],
-                generation: 1,
-                ecid: Some(42),
+                ecid: 42,
             },
+            1,
             Operation::Restore,
             None,
             Arc::default(),
         );
         let peer = Run::restore(
-            1,
-            Target {
+            &TargetTracker {
+                hub_serial: 1,
                 port: Port::ALL[1],
-                generation: 1,
-                ecid: Some(43),
+                ecid: 43,
             },
+            1,
             Operation::Restore,
             None,
             Arc::default(),
@@ -3761,14 +3766,14 @@ mod tests {
         };
         thread::scope(|threads| {
             for id in jobs.allocate(4).unwrap() {
-                let target = Target {
+                let tracker = TargetTracker {
+                    hub_serial: 1,
                     port: Port::ALL[id as usize - 1],
-                    generation: 12,
-                    ecid: Some(40 + id),
+                    ecid: 40 + id,
                 };
                 let run = Run::restore(
-                    1,
-                    target,
+                    &tracker,
+                    12,
                     Operation::Restore,
                     (id != 4).then_some(&setup),
                     Arc::default(),
@@ -3857,12 +3862,12 @@ mod tests {
         let models = Arc::new(Models::default());
         let mut jobs = Jobs::open(path.clone(), models.clone());
         for id in jobs.allocate(2).unwrap() {
-            let target = Target {
+            let tracker = TargetTracker {
+                hub_serial: 1,
                 port: Port::ALL[0],
-                generation: 1,
-                ecid: Some(40 + id),
+                ecid: 40 + id,
             };
-            let run = Run::restore(1, target, Operation::Restore, None, Arc::default());
+            let run = Run::restore(&tracker, 1, Operation::Restore, None, Arc::default());
             jobs.register([(id, run.clone())]).unwrap();
             run.start();
             if id == 1 {
@@ -3891,12 +3896,12 @@ mod tests {
         jobs.allocate(RECENT_JOBS + 6).unwrap();
         let run = || {
             Run::restore(
-                1,
-                Target {
+                &TargetTracker {
+                    hub_serial: 1,
                     port: Port::ALL[0],
-                    generation: 2,
-                    ecid: Some(11),
+                    ecid: 11,
                 },
+                2,
                 Operation::Restore,
                 None,
                 Arc::default(),
@@ -3965,6 +3970,70 @@ mod tests {
     }
 
     #[test]
+    fn admission_requires_and_saves_every_install_identity_before_launch() {
+        let hub = Arc::new(Attendance::new(8, Arc::default()));
+        let dir = tempfile::tempdir().unwrap();
+        let jobs = Mutex::new(Jobs::open(dir.path().join("last-job"), Arc::default()));
+        let admit = |second| {
+            let targets = vec![
+                Target {
+                    port: Port::ALL[0],
+                    generation: 9,
+                    ecid: Some(41),
+                },
+                Target {
+                    port: Port::ALL[1],
+                    generation: 7,
+                    ecid: second,
+                },
+            ];
+            reserve(
+                &jobs,
+                &[(hub.clone(), targets)],
+                |_, tracker, generation| {
+                    Ok(Run::restore(
+                        tracker,
+                        generation,
+                        Operation::Revive,
+                        None,
+                        Arc::default(),
+                    ))
+                },
+            )
+        };
+        assert!(admit(None).is_err());
+        assert!(jobs.lock().unwrap().entries.is_empty());
+        assert!(
+            hub.work
+                .ports
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|slot| !slot.busy())
+        );
+
+        let reserved = admit(Some(42)).unwrap();
+        assert_eq!(reserved.len(), 2);
+        for ((_, tracker, run), (port, generation, ecid)) in reserved
+            .iter()
+            .zip([(Port::ALL[0], 9, 41), (Port::ALL[1], 7, 42)])
+        {
+            assert_eq!(
+                (tracker.hub_serial, tracker.port, tracker.ecid),
+                (8, port, ecid)
+            );
+            let id = run.id().unwrap();
+            let path = jobs.lock().unwrap().path(id);
+            let saved = Run::reopen(id, &path, Arc::default()).unwrap();
+            assert_eq!(
+                (saved.hub, saved.port, saved.generation),
+                (8, port, generation)
+            );
+            assert_eq!(saved.restoring_ecid(), Some(ecid));
+        }
+    }
+
+    #[test]
     fn a_busy_port_refuses_the_group_and_preserves_earlier_results() {
         let first = Arc::new(Attendance::new(1, Arc::default()));
         let second = Arc::new(Attendance::new(2, Arc::default()));
@@ -3979,9 +4048,14 @@ mod tests {
             ecid: Some(18),
         };
         let group = [(first.clone(), vec![a]), (second.clone(), vec![b])];
-        let new = |hub: &Attendance, target| {
-            let hub = hub.work.hub;
-            Run::restore(hub, target, Operation::Restore, None, Arc::default())
+        let new = |_: &Attendance, tracker: &TargetTracker, generation| {
+            Ok(Run::restore(
+                tracker,
+                generation,
+                Operation::Restore,
+                None,
+                Arc::default(),
+            ))
         };
         let dir = tempfile::tempdir().unwrap();
         let jobs = Mutex::new(Jobs::open(dir.path().join("last-job"), Arc::default()));

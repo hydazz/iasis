@@ -547,7 +547,9 @@ pub(crate) fn with_session(
                 })
                 .into());
             }
-            anyhow::bail!("Timed out waiting for the device to connect over USB");
+            anyhow::bail!(
+                "Timed out opening a session with the device. Reconnect it and try again."
+            );
         }
         thread::sleep(Duration::from_secs(1));
     }
