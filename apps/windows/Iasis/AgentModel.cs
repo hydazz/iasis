@@ -8,17 +8,22 @@ public sealed class AgentModel(IAgent agent)
 {
     public AgentState? State { get; private set; }
 
+    public IReadOnlyList<HubDevices> Hubs { get; private set; } = [];
+
     public string? ConnectionProblem { get; private set; }
 
     public Importing? Importing { get; private set; }
 
-    public event Action? Changed;
+    public event Action? DevicesChanged;
+    public event Action? SettingsChanged;
+    public event Action? ActivityChanged;
+    public event Action? ImagesChanged;
 
     /// Shows an action's error to the user.
     public Func<string, string, Task> Alert { get; set; } = (_, _) => Task.CompletedTask;
 
     /// The agent lists a hub once it accepts its update.
-    public IReadOnlySet<string> Updating => (State?.UpdatingHubs ?? []).ToHashSet();
+    public IReadOnlyList<string> Updating => State?.UpdatingHubs ?? [];
 
     /// Follows the agent's state, looking for the agent again each second while it is away.
     public async void Start()
@@ -56,9 +61,23 @@ public sealed class AgentModel(IAgent agent)
         {
             return;
         }
+        var previous = State;
         State = state;
+        Hubs = state?.HubDevices() ?? [];
         ConnectionProblem = problem;
-        Changed?.Invoke();
+        DevicesChanged?.Invoke();
+        if (previous?.RestoreSettings != state?.RestoreSettings || previous?.Supervision != state?.Supervision)
+        {
+            SettingsChanged?.Invoke();
+        }
+        if (ActivityChanged is not null && (previous is null || state is null || !state.SameActivity(previous)))
+        {
+            ActivityChanged();
+        }
+        if (previous is null || state is null || !state.Images.SameImages(previous.Images))
+        {
+            ImagesChanged?.Invoke();
+        }
     }
 
     public async void Perform(Request? request)
@@ -88,13 +107,13 @@ public sealed class AgentModel(IAgent agent)
         {
             var importing = new Importing(Path.GetFileName(file), new FileInfo(file).Length);
             Importing = importing;
-            Changed?.Invoke();
+            ImagesChanged?.Invoke();
             IProgress<long> progress = new Progress<long>(sent =>
             {
                 if (Importing == importing)
                 {
                     importing.Sent = sent;
-                    Changed?.Invoke();
+                    ImagesChanged?.Invoke();
                 }
             });
             await Task.Run(() => agent.Import(file, progress.Report));
@@ -108,7 +127,7 @@ public sealed class AgentModel(IAgent agent)
             if (Importing is not null)
             {
                 Importing = null;
-                Changed?.Invoke();
+                ImagesChanged?.Invoke();
             }
         }
         if (failure is not null)

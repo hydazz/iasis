@@ -68,12 +68,14 @@ public sealed partial class MainWindow : Window
         clock.Interval = TimeSpan.FromSeconds(1);
         clock.Tick += (_, _) => Inspector.Tick(DateTimeOffset.Now);
         clock.Start();
-        model.Changed += Render;
+        model.DevicesChanged += Render;
+        model.ImagesChanged += RenderStatus;
         Closed += (_, _) =>
         {
             prompting?.Cancel();
             clock.Stop();
-            model.Changed -= Render;
+            model.DevicesChanged -= Render;
+            model.ImagesChanged -= RenderStatus;
             Inspector.Voltage.Follow(model, null);
             if (app.Front == this)
             {
@@ -81,6 +83,7 @@ public sealed partial class MainWindow : Window
             }
         };
         Render();
+        RenderStatus();
     }
 
     public nint Handle => WinRT.Interop.WindowNative.GetWindowHandle(this);
@@ -355,8 +358,7 @@ public sealed partial class MainWindow : Window
     private void Render()
     {
         var state = model.State;
-        var hubs = state?.HubDevices() ?? [];
-        var updating = model.Updating;
+        var hubs = model.Hubs;
         for (var index = 0; index < hubs.Count; index++)
         {
             var hub = hubs[index];
@@ -370,7 +372,7 @@ public sealed partial class MainWindow : Window
             {
                 groups.Move(at, index);
             }
-            group.Update(hub, updating.Contains(hub.Hub.Serial), ShowsPower);
+            group.Update(hub, ShowsPower);
         }
         while (groups.Count > hubs.Count)
         {
@@ -396,13 +398,12 @@ public sealed partial class MainWindow : Window
             EmptyMessage.Text = "";
         }
 
-        RenderStatus(state);
         RenderSelection();
     }
 
-    private void RenderStatus(AgentState? state)
+    private void RenderStatus()
     {
-        var store = state?.Images;
+        var store = model.State?.Images;
         Make.Collapse(DownloadsButton, store?.Images.Any(image => !image.Ready) != true && model.Importing is null);
         var fraction = store?.Fetch?.Fraction() ?? model.Importing?.Fraction ?? 0;
         DownloadIcon.Data = ProgressGeometry(fraction);

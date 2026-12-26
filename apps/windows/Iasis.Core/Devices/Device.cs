@@ -106,7 +106,7 @@ public sealed record Mark(MarkKind Kind, double? Fraction = null)
 
 public enum MarkKind { None, Progress, Complete, Intervention, Failed, Unconfirmed }
 
-public sealed record HubDevices(Hub Hub, List<Device> Devices);
+public sealed record HubDevices(Hub Hub, List<Device> Devices, bool UpdateAvailable);
 
 public static class StateDevices
 {
@@ -117,9 +117,50 @@ public static class StateDevices
             hub.Serial,
             hub.Session,
             port,
-            port.Job is { } id ? state.Jobs.FindLast(job => job.Id == id) : null)).ToList())).ToList();
+            port.Job is { } id ? state.Jobs.FindLast(job => job.Id == id) : null)).ToList(),
+        hub.Update is not null && !state.UpdatingHubs.Contains(hub.Serial))).ToList();
+
+    // The menu captures a specific attachment for Cycle Power, even if the
+    // replacement would have the same name and status.
+    public static bool SameTray(this IReadOnlyList<HubDevices> groups, IReadOnlyList<HubDevices> other)
+    {
+        static (DeviceId, string, uint?, Target, bool, ulong?) Item(Device device) =>
+            (device.Id, device.TrayLabel, device.Session, device.Target, device.Port.PowerCycle, device.Job?.Id);
+
+        return groups.Count == other.Count && groups.Zip(other).All(pair =>
+        {
+            var (a, b) = pair;
+            return a.Hub.Serial == b.Hub.Serial && a.Hub.Title == b.Hub.Title && a.UpdateAvailable == b.UpdateAvailable
+                && a.Hub.TrayMessage() == b.Hub.TrayMessage()
+                && a.Devices.Where(d => d.AppearsInTrayMenu).Select(Item)
+                    .SequenceEqual(b.Devices.Where(d => d.AppearsInTrayMenu).Select(Item));
+        });
+    }
 
     public static List<Device> Devices(this AgentState state) => state.HubDevices().SelectMany(hub => hub.Devices).ToList();
+
+    // Each snapshot is decoded afresh. Compare the contents of the collections,
+    // including the fields that can change without a new job or image ID.
+    public static bool SameActivity(this AgentState state, AgentState other) =>
+        state.Hubs.Select(h => (h.Serial, h.Title)).SequenceEqual(other.Hubs.Select(h => (h.Serial, h.Title)))
+        && state.Jobs.Count == other.Jobs.Count && state.Jobs.Zip(other.Jobs).All(pair =>
+        {
+            var (a, b) = pair;
+            return a.Id == b.Id && a.CanCancel == b.CanCancel && a.Kind == b.Kind && a.Hub == b.Hub && a.Port == b.Port
+                && a.Device == b.Device && a.Serial == b.Serial && a.DeviceKind == b.DeviceKind
+                && a.StartedAt == b.StartedAt && a.FinishedAt == b.FinishedAt && a.Operations.SequenceEqual(b.Operations)
+                && a.Run.Ecid == b.Run.Ecid && a.Run.Steps.SequenceEqual(b.Run.Steps);
+        });
+
+    public static bool SameImages(this ImageStore store, ImageStore other) =>
+        store.Fetch == other.Fetch && store.Error == other.Error && store.Images.Count == other.Images.Count
+        && store.Images.Zip(other.Images).All(pair =>
+        {
+            var (a, b) = pair;
+            return a.Id == b.Id && a.Os == b.Os && a.Version == b.Version && a.Build == b.Build && a.Bytes == b.Bytes
+                && a.Summary == b.Summary && a.Ready == b.Ready && a.Error == b.Error && a.Path == b.Path
+                && a.InUse == b.InUse && a.Models.SequenceEqual(b.Models);
+        });
 
     public static Image? Fetching(this ImageStore store) => store.Images.FirstOrDefault(image => image.Id == store.Fetch?.Id);
 

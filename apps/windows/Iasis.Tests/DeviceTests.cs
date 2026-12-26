@@ -24,6 +24,31 @@ public class DeviceTests
     }
 
     [Fact]
+    public void AReadingDoesNotInvalidateOtherWindows()
+    {
+        var before = Fixtures.State;
+        var next = Fixtures.State;
+        next.Hubs[0].Ports[0].MeasuredMw = 7321;
+        Assert.True(before.SameActivity(next));
+        Assert.True(before.HubDevices().SameTray(next.HubDevices()));
+        next.Hubs[0].Ports[1].Generation++;
+        Assert.False(before.HubDevices().SameTray(next.HubDevices()));
+        Assert.True(before.Images.SameImages(next.Images));
+        Assert.Equal(before.RestoreSettings, next.RestoreSettings);
+
+        next.Jobs[0].CanCancel = !next.Jobs[0].CanCancel;
+        Assert.False(before.SameActivity(next));
+        next = Fixtures.State;
+        next.Jobs[0].Run.Steps[0].Error = "Interrupted";
+        Assert.False(before.SameActivity(next));
+        next = Fixtures.State;
+        next.Hubs[0].Title = "Lab";
+        Assert.False(before.SameActivity(next));
+        next.Images.Error = "Storage unavailable";
+        Assert.False(before.Images.SameImages(next.Images));
+    }
+
+    [Fact]
     public void JobDurationStopsAtTheRecordedFinish()
     {
         var job = Fixtures.State.Jobs[0];

@@ -84,9 +84,22 @@ public sealed partial class PortRow(Device device) : INotifyPropertyChanged
 
     public void Update(Device device, bool showsPower)
     {
+        var old = Device;
+        var reading = Reading;
         Device = device;
+        var changed = power != showsPower || old.Port.Label != device.Port.Label || old.Port.Kind != device.Port.Kind
+            || old.IsPresent != device.IsPresent || old.Display.Name != Display.Name || old.Display.Status != Display.Status
+            || old.Display.PowerStatus != Display.PowerStatus || old.Display.Power != Display.Power
+            || old.Display.Link != Display.Link || old.Display.Activity != Display.Activity || old.Display.Policy != Display.Policy;
         power = showsPower;
-        PropertyChanged?.Invoke(this, All);
+        if (changed)
+        {
+            PropertyChanged?.Invoke(this, All);
+        }
+        else if (reading != Reading)
+        {
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Reading)));
+        }
     }
 
     /// Names the list item for screen readers.
@@ -163,7 +176,7 @@ public sealed partial class HubGroup(string serial) : ObservableCollection<PortR
 
     public override string ToString() => Title;
 
-    public void Update(HubDevices hub, bool updating, bool power)
+    public void Update(HubDevices hub, bool power)
     {
         Title = hub.Hub.Title;
         var display = hub.Hub.Display;
@@ -173,7 +186,7 @@ public sealed partial class HubGroup(string serial) : ObservableCollection<PortR
         PoolDetail = display.Budget?.Help ?? "";
         Notice = display.Message ?? "";
         var update = hub.Hub.Update;
-        UpdateVisibility = update is not null && !updating ? Visibility.Visible : Visibility.Collapsed;
+        UpdateVisibility = hub.UpdateAvailable ? Visibility.Visible : Visibility.Collapsed;
         RequiredVisibility = update?.Required == true ? Visibility.Visible : Visibility.Collapsed;
         UpdateHelp = update is null ? "" : $"Installed: IasisOS {hub.Hub.Firmware}\nAvailable: IasisOS {update.Version}";
         OnPropertyChanged(All);

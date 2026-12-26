@@ -84,10 +84,10 @@ public sealed partial class HubDetails : StackPanel
         brightness.AddHandler(PointerCaptureLostEvent, new PointerEventHandler((_, _) => ReleaseLevel()), true);
         brightness.AddHandler(KeyUpEvent, new KeyEventHandler((_, _) => ReleaseLevel()), true);
         update.Click += (_, _) => ConfirmUpdate();
-        Loaded += (_, _) => model.Changed += Render;
+        Loaded += (_, _) => model.DevicesChanged += Render;
         Unloaded += (_, _) =>
         {
-            model.Changed -= Render;
+            model.DevicesChanged -= Render;
             SaveName();
         };
         Render();

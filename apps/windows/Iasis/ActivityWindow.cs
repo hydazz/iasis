@@ -101,11 +101,11 @@ public sealed partial class ActivityWindow : Window
             }
         };
         clock.Start();
-        model.Changed += Render;
+        model.ActivityChanged += Render;
         Closed += (_, _) =>
         {
             app.ActivityDetails = split.IsPaneOpen;
-            model.Changed -= Render;
+            model.ActivityChanged -= Render;
             clock.Stop();
         };
         Render();

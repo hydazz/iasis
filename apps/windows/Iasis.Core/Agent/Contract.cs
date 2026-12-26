@@ -371,7 +371,7 @@ public enum SupplyVoltage { AtSetpoint, Below, Above, Unavailable }
 /// The power agreement with the attached device.
 public sealed record PortPower(PowerAgreement Agreement, int Millivolts, int Milliamps);
 
-public sealed class Progress
+public sealed record Progress
 {
     public string Name { get; set; } = "";
     public int Percent { get; set; }
@@ -383,7 +383,7 @@ public sealed class OperationRun
     public List<OperationStep> Steps { get; set; } = [];
 }
 
-public sealed class OperationStep
+public sealed record OperationStep
 {
     public StepKind Kind { get; set; }
     public StepState State { get; set; }
@@ -427,7 +427,7 @@ public sealed class Image
     public bool InUse { get; set; }
 }
 
-public sealed class Fetch
+public sealed record Fetch
 {
     public string Id { get; set; } = "";
     public string Version { get; set; } = "";
@@ -461,7 +461,7 @@ public sealed record Selection(string Hub, uint Session, List<Target> Targets);
 public sealed record Target(int Port, uint Generation, string? Ecid = null);
 
 /// What the agent does after each erase, for every client and the hubs' Restore actions.
-public sealed class RestoreSettings
+public sealed record RestoreSettings
 {
     public bool ShutdownMacs { get; set; }
     public bool AdvanceSetup { get; set; }

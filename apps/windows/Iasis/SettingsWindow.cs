@@ -30,7 +30,7 @@ public sealed partial class SettingsWindow : Window
         navigation.SelectionChanged += (_, args) => Open((args.SelectedItem as NavigationViewItem)?.Tag as string ?? "General");
         Chrome.Frame(this, "Settings", navigation);
         WindowLayout.Place(this, 820, 640, 560, 400);
-        model.Changed += Render;
+        model.SettingsChanged += Render;
         Activated += (_, args) =>
         {
             if (args.WindowActivationState != WindowActivationState.Deactivated)
@@ -38,7 +38,7 @@ public sealed partial class SettingsWindow : Window
                 page?.Activated();
             }
         };
-        Closed += (_, _) => model.Changed -= Render;
+        Closed += (_, _) => model.SettingsChanged -= Render;
         navigation.SelectedItem = navigation.MenuItems[0];
     }
 

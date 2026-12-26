@@ -20,14 +20,14 @@ public sealed partial class ImagesWindow : Window
         var page = new ImagesPage(this, model);
         Chrome.Frame(this, "Restore Images", page);
         WindowLayout.Place(this, 700, 570, 480, 360);
-        model.Changed += page.Render;
+        model.ImagesChanged += page.Render;
         var tick = DispatcherQueue.CreateTimer();
         tick.Interval = TimeSpan.FromSeconds(1);
         tick.Tick += (_, _) => page.Tick();
         tick.Start();
         Closed += (_, _) =>
         {
-            model.Changed -= page.Render;
+            model.ImagesChanged -= page.Render;
             tick.Stop();
         };
         page.Render();
@@ -615,14 +615,14 @@ internal static class ReleasePicker
                 modelsState.Show(("Catalog Unavailable", error.Message));
             }
         };
-        model.Changed += UpdateDownloads;
+        model.ImagesChanged += UpdateDownloads;
         try
         {
             await Dialogs.Show(dialog, owner);
         }
         finally
         {
-            model.Changed -= UpdateDownloads;
+            model.ImagesChanged -= UpdateDownloads;
             asking++;
         }
     }

@@ -17,6 +17,9 @@ internal sealed class Tray : IDisposable
     private readonly TaskbarIcon icon;
     private readonly UISettings settings = new();
     private (Overall, bool)? shown;
+    private IReadOnlyList<HubDevices> groups = [];
+    private string? download;
+    private bool connected;
 
     public Tray(App app, AgentModel model, MainWindow main)
     {
@@ -37,13 +40,13 @@ internal sealed class Tray : IDisposable
         var dispatcher = DispatcherQueue.GetForCurrentThread();
         // The taskbar's theme can change independently of the app's.
         settings.ColorValuesChanged += (_, _) => dispatcher.TryEnqueue(Render);
-        model.Changed += Render;
+        model.DevicesChanged += Render;
         Render();
     }
 
     public void Dispose()
     {
-        model.Changed -= Render;
+        model.DevicesChanged -= Render;
         icon.Dispose();
     }
 
@@ -58,20 +61,27 @@ internal sealed class Tray : IDisposable
             icon.Icon = TrayIcons.For(overall, key.Item2);
             icon.ToolTipText = overall.Description();
         }
-        icon.ContextFlyout = Menu(state);
+        var transfer = state?.Images.Fetch is { } fetch
+            ? $"Downloading {state.Images.Fetching()?.Title() ?? fetch.Version}\t{fetch.Percent()}%" : null;
+        if (icon.ContextFlyout is null || connected != (state is not null) || download != transfer
+            || !groups.SameTray(model.Hubs))
+        {
+            connected = state is not null;
+            download = transfer;
+            groups = model.Hubs;
+            icon.ContextFlyout = Menu();
+        }
     }
 
-    private MenuFlyout Menu(AgentState? state)
+    private MenuFlyout Menu()
     {
         var menu = new MenuFlyout();
-        var hubs = state?.HubDevices() ?? [];
-        if (hubs.Count == 0)
+        if (groups.Count == 0)
         {
-            menu.Items.Add(Disabled(state is null ? "Agent Not Running" : "No Hubs Connected"));
+            menu.Items.Add(Disabled(connected ? "No Hubs Connected" : "Agent Not Running"));
             menu.Items.Add(new MenuFlyoutSeparator());
         }
-        var updating = model.Updating;
-        foreach (var hub in hubs)
+        foreach (var hub in groups)
         {
             var serial = hub.Hub.Serial;
             menu.Items.Add(new MenuFlyoutItem { Text = hub.Hub.Title, Command = new Command(() => main.OpenHub(serial)) });
@@ -80,7 +90,7 @@ internal sealed class Tray : IDisposable
             {
                 menu.Items.Add(Disabled(notice));
             }
-            if (hub.Hub.Update is not null && !updating.Contains(serial))
+            if (hub.UpdateAvailable)
             {
                 menu.Items.Add(new MenuFlyoutItem { Text = "Update Available", Command = new Command(() => main.OpenHub(serial)) });
             }
@@ -94,13 +104,9 @@ internal sealed class Tray : IDisposable
             }
             menu.Items.Add(new MenuFlyoutSeparator());
         }
-        if (state?.Images.Fetch is { } fetch)
+        if (download is not null)
         {
-            menu.Items.Add(new MenuFlyoutItem
-            {
-                Text = $"Downloading {state.Images.Fetching()?.Title() ?? fetch.Version}\t{fetch.Percent()}%",
-                Command = new Command(app.ShowImages),
-            });
+            menu.Items.Add(new MenuFlyoutItem { Text = download, Command = new Command(app.ShowImages) });
             menu.Items.Add(new MenuFlyoutSeparator());
         }
         menu.Items.Add(new MenuFlyoutItem { Text = "Open Iasis", Command = new Command(main.ShowWindow) });
@@ -127,7 +133,7 @@ internal sealed class Tray : IDisposable
                 Text = "Cycle Power",
                 Command = new Command(() =>
                 {
-                    var current = model.State?.Devices().FirstOrDefault(port => port.Id == device.Id);
+                    var current = model.Hubs.SelectMany(hub => hub.Devices).FirstOrDefault(port => port.Id == device.Id);
                     if (device.Follow(current)?.Port.PowerCycle == true)
                     {
                         model.Perform(cycle);
