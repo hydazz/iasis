@@ -91,7 +91,7 @@ struct ReleasePicker: View {
                             .monospacedDigit()
                     }
                     Spacer()
-                    if let image = model.state?.images.images.first(where: { $0.id == release.image }) {
+                    if let image = model.images?.images.first(where: { $0.id == release.image }) {
                         DownloadControl(model: model, image: image)
                     } else if let device {
                         Button("Download", systemImage: "arrow.down.circle") {
@@ -103,7 +103,7 @@ struct ReleasePicker: View {
                         .frame(width: 24, height: 24)
                         .help("Download \(release.title)")
                         .accessibilityLabel("Download \(release.title), \(release.build)")
-                        .disabled(model.state?.images.error != nil || model.state == nil)
+                        .disabled(model.images?.error != nil || model.images == nil)
                     }
                 }
             }

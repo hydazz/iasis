@@ -5,7 +5,7 @@ struct RestoreSettings: View {
 
     var body: some View {
         Form {
-            if let settings = model.state?.restoreSettings {
+            if let settings = model.restoreSettings {
                 Section("After Erasing a Mac") {
                     Toggle("Shut Down", isOn: change(settings.shutdownMacs) { RestoreOptions(shutdownMacs: $0) })
                 }

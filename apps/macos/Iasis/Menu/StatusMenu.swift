@@ -25,7 +25,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     private func observeIcon() {
         withObservationTracking {
-            let overall = browser.model.state?.overall ?? .offline
+            let overall = browser.model.overall
             if item.button?.image !== overall.image {
                 item.button?.image = overall.image
                 item.button?.setAccessibilityLabel(overall.label)

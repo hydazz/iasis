@@ -7,7 +7,28 @@ import ServiceManagement
 final class AgentModel {
     var jobToReveal: UInt64?
 
-    private(set) var state: AgentState?
+    /// Keep the full snapshot for device actions. Other windows observe just their
+    /// inputs so a new meter reading doesn't invalidate them.
+    private(set) var state: AgentState? {
+        didSet {
+            images = state?.images
+            jobs = state?.jobs
+            hubTitles = Dictionary(uniqueKeysWithValues: (state?.hubs ?? []).map { ($0.serial, $0.title) })
+            restoreSettings = state?.restoreSettings
+            supervision = state?.supervision
+            sharing = state?.sharing
+            overall = state?.overall ?? .offline
+        }
+    }
+
+    private(set) var images: AgentState.ImageStore?
+    private(set) var jobs: [AgentState.RecordedJob]?
+    private(set) var hubTitles: [String: String] = [:]
+    private(set) var restoreSettings: AgentState.RestoreSettings?
+    private(set) var supervision: AgentState.Supervision?
+    private(set) var sharing: AgentState.Sharing?
+    private(set) var overall: AgentState.Overall = .offline
+
     private(set) var connectionProblem: String?
     private(set) var registrationProblem: String?
     private(set) var importing: Importing?
@@ -17,7 +38,7 @@ final class AgentModel {
     private let sharingService: (any HelperService)?
     private var registeringAgent = false
     private var updatingSharingService = false
-    private var watching: Task<Void, Never>?
+    @ObservationIgnored private var watching: Task<Void, Never>?
 
     init(agent: any AgentService, agentService: (any HelperService)? = nil, sharingService: (any HelperService)? = nil) {
         self.agent = agent
@@ -25,40 +46,39 @@ final class AgentModel {
         self.sharingService = sharingService
     }
 
+    deinit {
+        watching?.cancel()
+    }
+
     func start() {
-        guard watching == nil else {
-            return
-        }
+        guard watching == nil else { return }
         registerAgent()
-        watching = Task {
+        watching = Task { [weak self, agent] in
             while !Task.isCancelled {
                 do {
                     for try await state in agent.states() {
-                        if connectionProblem != nil {
-                            connectionProblem = nil
-                        }
-                        let sharingChanged = self.state?.sharing.enabled != state.sharing.enabled
-                        self.state = state
-                        if sharingChanged {
-                            refreshSharingApproval()
-                        }
+                        self?.receive(state)
                     }
                 } catch {
                     let problem = error is DecodingError ? String(describing: error) : error.localizedDescription
-                    if connectionProblem != problem {
+                    if let self, connectionProblem != problem {
                         connectionProblem = problem
                         Log.agent.debug("Couldn't read agent status. \(problem)")
                     }
                 }
-                // Assigning observed properties redraws, even when the value is the same.
-                if state != nil {
-                    state = nil
-                }
-                if sharingApproval != nil {
-                    sharingApproval = nil
-                }
+                self?.state = nil
+                self?.sharingApproval = nil
                 try? await Task.sleep(for: .seconds(2))
             }
+        }
+    }
+
+    private func receive(_ state: AgentState) {
+        connectionProblem = nil
+        let sharingChanged = self.state?.sharing.enabled != state.sharing.enabled
+        self.state = state
+        if sharingChanged {
+            refreshSharingApproval()
         }
     }
 
@@ -82,7 +102,7 @@ final class AgentModel {
     }
 
     func refreshSharingApproval() {
-        guard state?.sharing.enabled == true, let sharingService else {
+        guard sharing?.enabled == true, let sharingService else {
             sharingApproval = nil
             return
         }
@@ -90,7 +110,7 @@ final class AgentModel {
         updatingSharingService = true
         Task {
             defer { updatingSharingService = false }
-            guard state?.sharing.enabled == true else { return }
+            guard sharing?.enabled == true else { return }
             let failure: String?
             do {
                 try await sharingService.reconcileRegistration()
@@ -98,7 +118,7 @@ final class AgentModel {
             } catch {
                 failure = error.localizedDescription
             }
-            guard state?.sharing.enabled == true else { return }
+            guard sharing?.enabled == true else { return }
             let approval = SharingApproval(status: sharingService.status, failure: failure)
             if sharingApproval != approval {
                 sharingApproval = approval
@@ -122,7 +142,7 @@ final class AgentModel {
         if !updating.isEmpty {
             return true
         }
-        return state?.jobs.contains { $0.finishedAt == nil }
+        return jobs?.contains { $0.finishedAt == nil }
     }
 
     func updateFirmware(of hub: String, to offer: AgentState.FirmwareUpdate) {

@@ -10,10 +10,10 @@ struct RestoreImagesView: View {
     @State private var inspecting: AgentState.Image?
 
     var body: some View {
-        let available = model.state != nil && model.state?.images.error == nil
+        let available = model.images != nil && model.images?.error == nil
         let canImport = available && model.importing == nil
         Group {
-            if let store = model.state?.images {
+            if let store = model.images {
                 if let error = store.error {
                     ContentUnavailableView("Images Unavailable", systemImage: "exclamationmark.triangle", description: Text(error))
                         .textSelection(.enabled)
@@ -139,7 +139,7 @@ private struct ImageRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(image.title) \(Text("(\(image.build))").foregroundStyle(.secondary))")
                 Group {
-                    let fetch = model.state?.images.fetch
+                    let fetch = model.images?.fetch
                     if let fetch, fetch.id == image.id, let date = fetch.estimatedCompletionAt {
                         TimelineView(.periodic(from: .now, by: 1)) { context in
                             Text([image.subtitle(fetch: fetch), TimeEstimate(finish: date).about(at: context.date)].compactMap(\.self).joined(separator: " — "))
@@ -194,7 +194,7 @@ struct DownloadControl: View {
                 .accessibilityHint(error)
                 .disabled(image.inUse)
             } else {
-                let fetch = model.state?.images.fetch.flatMap { $0.id == image.id ? $0 : nil }
+                let fetch = model.images?.fetch.flatMap { $0.id == image.id ? $0 : nil }
                 let status = fetch.map { "Downloading \($0.percent)%" } ?? "Queued"
                 Button {
                     model.perform([.cancelDownload(image: image.id)])

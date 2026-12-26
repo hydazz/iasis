@@ -8,9 +8,8 @@ struct ActivityView: View {
     @AppStorage("activity.showsDetails") private var showsDetails = true
 
     var body: some View {
-        let state = model.state
-        let jobs = (state?.jobs ?? []).reversed()
-        let titles = Dictionary(uniqueKeysWithValues: (state?.hubs ?? []).map { ($0.serial, $0.title) })
+        let jobs = (model.jobs ?? []).reversed()
+        let titles = model.hubTitles
         let selected = jobs.first { $0.id == selection }
 
         ScrollViewReader { proxy in
@@ -62,7 +61,7 @@ struct ActivityView: View {
                 showsDetails = true
             }
             .overlay {
-                if state == nil {
+                if model.jobs == nil {
                     AgentUnavailable(model: model)
                 } else if jobs.isEmpty {
                     ContentUnavailableView("No Recent Activity", systemImage: "clock")

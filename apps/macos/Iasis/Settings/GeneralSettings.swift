@@ -26,14 +26,14 @@ struct GeneralSettings: View {
             }
             Section {
                 Toggle("Share Internet over USB", isOn: Binding {
-                    model.state?.sharing.enabled == true
+                    model.sharing?.enabled == true
                 } set: { enabled in
                     model.perform([.sharing(enabled: enabled)])
                 })
-                .disabled(model.state == nil)
+                .disabled(model.sharing == nil)
                 if let approval = model.sharingApproval {
                     SharingApprovalNotice(approval: approval, refresh: model.refreshSharingApproval)
-                } else if let problem = model.state?.sharing.problem {
+                } else if let problem = model.sharing?.problem {
                     Label(problem, systemImage: "exclamationmark.triangle")
                         .textSelection(.enabled)
                 }

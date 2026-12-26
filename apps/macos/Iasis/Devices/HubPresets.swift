@@ -2,8 +2,12 @@ import SwiftUI
 
 /// Every port's power policy, saved under a name to apply later or to start the hub with.
 struct HubPresets: View {
-    let hub: AgentState.Hub
     let model: AgentModel
+    private let serial: String
+    private let presets: [AgentState.Preset]
+    private let full: Bool
+    private let policies: [String]
+    private let supplying: Bool
     /// The preset on show, or `draft` while a new one is named.
     @State private var selection: String?
     /// The row whose name is being typed.
@@ -12,11 +16,20 @@ struct HubPresets: View {
     @FocusState private var typing: Bool
     @State private var prompt: HazardPrompt?
 
+    init(hub: AgentState.Hub, model: AgentModel) {
+        self.model = model
+        serial = hub.serial
+        presets = hub.presets
+        full = hub.presetsFull
+        policies = hub.display.policies
+        supplying = hub.ports.contains { $0.powerPolicy.mode == .supply }
+    }
+
     /// Stands for the preset being added. A saved preset's name is never empty.
     private static let draft = ""
 
     private var selected: AgentState.Preset? {
-        hub.presets.first { $0.name == selection }
+        presets.first { $0.name == selection }
     }
 
     var body: some View {
@@ -32,15 +45,15 @@ struct HubPresets: View {
                             .overlay { names }
                         Divider()
                         // A new preset stores the policies in effect.
-                        Preview(policies: selection == Self.draft ? hub.display.policies : selected?.display ?? [])
+                        Preview(policies: selection == Self.draft ? policies : selected?.display ?? [])
                     }
                     .frame(height: 140)
                     Divider()
                     HStack(spacing: 0) {
-                        Button("Add", systemImage: "plus", action: add).frame(width: 28).disabled(hub.presetsFull)
+                        Button("Add", systemImage: "plus", action: add).frame(width: 28).disabled(full)
                         Divider().frame(height: 14)
                         Button("Remove", systemImage: "minus") {
-                            if let selected { model.perform([.removePreset(hub: hub.serial, name: selected.name)]) }
+                            if let selected { model.perform([.removePreset(hub: serial, name: selected.name)]) }
                         }
                         .frame(width: 28)
                         .disabled(selected == nil)
@@ -57,19 +70,19 @@ struct HubPresets: View {
                 // by 10 points and ignores listRowInsets.
                 .padding(-10)
             }
-            if !hub.presets.isEmpty {
+            if !presets.isEmpty {
                 Section {
-                    Picker("Boot Preset", selection: Binding(get: { hub.presets.first(where: \.boot)?.name }, set: boot)) {
+                    Picker("Boot Preset", selection: Binding(get: { presets.first(where: \.boot)?.name }, set: boot)) {
                         Text("None").tag(String?.none)
-                        ForEach(hub.presets) { Text($0.name).tag(Optional($0.name)) }
+                        ForEach(presets) { Text($0.name).tag(Optional($0.name)) }
                     }
                 }
             }
         }
-        .onChange(of: hub.presets.map(\.name), initial: true) { before, names in
+        .onChange(of: presets.map(\.name), initial: true) { before, names in
             // Follow the list when the preset on show leaves it.
             if selection == nil || (before.contains(selection ?? "") && !names.contains(selection ?? "")) {
-                selection = hub.presets.first(where: \.active)?.name ?? names.first
+                selection = presets.first(where: \.active)?.name ?? names.first
             }
         }
         .hazardConfirmation($prompt, model: model)
@@ -77,7 +90,7 @@ struct HubPresets: View {
 
     private var names: some View {
         List(selection: $selection) {
-            ForEach(hub.presets) { preset in
+            ForEach(presets) { preset in
                 HStack {
                     if naming == preset.name {
                         field
@@ -103,8 +116,8 @@ struct HubPresets: View {
             if let name = names.first, name != Self.draft {
                 Button("Rename") { rename(name) }
                 Button("Overwrite") { save(name) }
-                    .disabled(hub.presets.first { $0.name == name }?.active != false)
-                Button("Remove") { model.perform([.removePreset(hub: hub.serial, name: name)]) }
+                    .disabled(presets.first { $0.name == name }?.active != false)
+                Button("Remove") { model.perform([.removePreset(hub: serial, name: name)]) }
             }
         } primaryAction: { names in
             if let name = names.first { rename(name) }
@@ -145,7 +158,7 @@ struct HubPresets: View {
 
     /// Leaves the name as it was.
     private func end() {
-        if selection == Self.draft { selection = hub.presets.first(where: \.active)?.name ?? hub.presets.first?.name }
+        if selection == Self.draft { selection = presets.first(where: \.active)?.name ?? presets.first?.name }
         naming = nil
     }
 
@@ -157,7 +170,7 @@ struct HubPresets: View {
         if row == Self.draft {
             save(typed)
         } else {
-            send(.renamePreset(hub: hub.serial, name: row, to: typed), thenShow: typed)
+            send(.renamePreset(hub: serial, name: row, to: typed), thenShow: typed)
         }
     }
 
@@ -167,22 +180,22 @@ struct HubPresets: View {
 
     /// Saving over the boot preset changes what the hub starts with.
     private func save(_ preset: String) {
-        let store = { send(.savePreset(hub: hub.serial, name: preset), thenShow: preset) }
-        let boots = hub.presets.contains { $0.boot && $0.name == preset }
-        guard boots, hub.ports.contains(where: { $0.powerPolicy.mode == .supply }) else { return store() }
+        let store = { send(.savePreset(hub: serial, name: preset), thenShow: preset) }
+        let boots = presets.contains { $0.boot && $0.name == preset }
+        guard boots, supplying else { return store() }
         prompt = model.confirm(HazardPrompt(hazard: .bootPreset, title: "Boot With These Settings?", action: "Save", run: store))
     }
 
     private func apply(_ preset: AgentState.Preset) {
-        let request = AgentRequest.applyPreset(hub: hub.serial, name: preset.name)
+        let request = AgentRequest.applyPreset(hub: serial, name: preset.name)
         guard preset.supplies else { return model.perform([request]) }
         let applying = HazardPrompt(hazard: .powerSupply, title: "Apply \(preset.name)?", action: "Apply") { model.perform([request]) }
         prompt = model.confirm(applying)
     }
 
     private func boot(_ name: String?) {
-        let request = AgentRequest.setBootPreset(hub: hub.serial, name: name)
-        guard let name, hub.presets.first(where: { $0.name == name })?.supplies == true else { return model.perform([request]) }
+        let request = AgentRequest.setBootPreset(hub: serial, name: name)
+        guard let name, presets.first(where: { $0.name == name })?.supplies == true else { return model.perform([request]) }
         let booting = HazardPrompt(hazard: .bootPreset, title: "Boot With \(name)?", action: "Boot With Preset") { model.perform([request]) }
         prompt = model.confirm(booting)
     }

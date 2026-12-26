@@ -8,7 +8,7 @@ struct SupervisionSection: View {
     @State private var sheet: IdentitySheet?
 
     var body: some View {
-        let supervision = model.state?.supervision
+        let supervision = model.supervision
         let name = supervision?.name ?? "Unnamed"
         Section {
             LabeledContent("Identity") {
@@ -33,7 +33,7 @@ struct SupervisionSection: View {
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .disabled(model.state == nil)
+                .disabled(supervision == nil)
             }
             if let problem = supervision?.problem {
                 Text(problem)

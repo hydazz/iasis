@@ -1,8 +1,59 @@
 import Foundation
+import Observation
 import ServiceManagement
 import Testing
 
 struct AgentModelTests {
+    @Test func releasingTheModelEndsItsWatch() async throws {
+        weak var watching: FakeAgent?
+        do {
+            let agent = try FakeAgent(reports: [Fixtures.state])
+            watching = agent
+            let model = AgentModel(agent: agent)
+            model.start()
+            try await waitUntil { model.state != nil }
+        }
+        try await waitUntil { watching == nil }
+    }
+
+    @Test func meterReadingsLeaveOtherWindowsAlone() async throws {
+        var state = try Fixtures.state
+        let agent = FakeAgent(reports: [state])
+        let model = AgentModel(agent: agent)
+        model.start()
+        try await waitUntil { model.jobs != nil }
+
+        withObservationTracking {
+            _ = (
+                model.images,
+                model.jobs,
+                model.hubTitles,
+                model.overall,
+                model.restoreSettings,
+                model.sharing,
+                model.supervision
+            )
+        } onChange: {
+            Issue.record("A meter reading invalidated unrelated views")
+        }
+        state.hubs[0].ports[0].measuredMw = 7321
+        await agent.publish(state)
+        try await waitUntil { model.state?.hubs[0].ports[0].measuredMw == 7321 }
+    }
+
+    @Test func activityFollowsJobsAndHubRenames() async throws {
+        var state = try Fixtures.state
+        let agent = FakeAgent(reports: [state])
+        let model = AgentModel(agent: agent)
+        model.start()
+        try await waitUntil { model.jobs == state.jobs }
+        state.hubs[0].title = "Lab"
+        state.jobs.removeAll()
+        await agent.publish(state)
+        try await waitUntil { model.jobs == [] }
+        #expect(model.hubTitles[state.hubs[0].serial] == "Lab")
+    }
+
     @Test func aFailedAgentReplacementCanBeRetriedWithoutAConnection() async throws {
         let service = FakeHelperService()
         let failure = NSError(domain: NSPOSIXErrorDomain, code: Int(EPERM))
