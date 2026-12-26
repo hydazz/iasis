@@ -133,6 +133,31 @@ public class DeviceTests
     }
 
     [Fact]
+    public void ARestoreWaitingOnAppleDevicesStaysOffered()
+    {
+        var state = Fixtures.State;
+        var port = state.Hubs[0].Ports[3];
+        port.Restore = false;
+        port.Needs = AppleDevicesPrompt.PrerequisiteId;
+        var waiting = Actions([state.Devices()[3]]).Restore;
+        Assert.NotNull(waiting);
+        Assert.True(AppleDevicesPrompt.Blocks(state, waiting));
+
+        port.Needs = null;
+        Assert.False(AppleDevicesPrompt.Blocks(state, waiting));
+        Assert.Null(Actions([state.Devices()[3]]).Restore);
+    }
+
+    [Fact]
+    public void SetupAsksForAppleDevicesWhileTheHostLacksIt()
+    {
+        var state = Fixtures.State;
+        Assert.False(AppleDevicesPrompt.Missing(state));
+        state.Missing.Add(new Prerequisite(AppleDevicesPrompt.PrerequisiteId, "Apple Devices", null, "Install Apple Devices."));
+        Assert.True(AppleDevicesPrompt.Missing(state));
+    }
+
+    [Fact]
     public void EnterDfuGoesOnlyToDevicesThatNeedIt()
     {
         var state = Fixtures.State;

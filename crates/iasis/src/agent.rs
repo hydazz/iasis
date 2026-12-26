@@ -628,6 +628,7 @@ fn submit_confirmed(
     >,
     models: &Models,
     updating: &FirmwareUpdates,
+    missing: impl Fn(iasis_protocol::AppleMode) -> Option<iasis_api::Prerequisite>,
     mut start: impl FnMut(Arc<Attendance>, Target) -> Result<u64>,
 ) -> Result<Submission> {
     ensure!(!ecids.is_empty(), "No devices selected");
@@ -671,8 +672,8 @@ fn submit_confirmed(
                 continue;
             }
             let state = &status.ports[port.index()];
-            if let Err(reason) = crate::dfu::assess(port, &status, &snapshot)
-                .can_confirm(state, crate::native::mux::missing_for)
+            if let Err(reason) =
+                crate::dfu::assess(port, &status, &snapshot).can_confirm(state, &missing)
             {
                 skipped.insert(key, reason);
                 continue;
@@ -1313,6 +1314,9 @@ impl Agent {
             }
         }
         crate::post_restore::validate(setup)?;
+        if let Some(needs) = crate::native::mux::missing() {
+            bail!(needs.reason);
+        }
         let updating = self.updating.lock().unwrap();
         for (serial, _, _) in &asked {
             available(&updating, *serial)?;
@@ -1794,7 +1798,7 @@ impl Agent {
             Some((hub, status, snapshot))
         });
         let ecids: Vec<u64> = confirmed.iter().map(|(ecid, _)| *ecid).collect();
-        submit_confirmed(&ecids, samples, &self.models, &updating, |hub, target| {
+        let start = |hub, target: Target| {
             let (_, release) = confirmed
                 .iter()
                 .find(|(ecid, _)| Some(*ecid) == target.ecid)
@@ -1809,7 +1813,15 @@ impl Agent {
                 .into_iter()
                 .next()
                 .context("No job was admitted")
-        })
+        };
+        submit_confirmed(
+            &ecids,
+            samples,
+            &self.models,
+            &updating,
+            crate::native::mux::missing_for,
+            start,
+        )
     }
 
     fn start_jobs(
@@ -3449,19 +3461,18 @@ mod tests {
             device.topology = slot.usb2.clone();
             slot.devices.push(device);
         }
+        let missing = |mode| {
+            (mode == AppleMode::Booted).then(|| iasis_api::Prerequisite {
+                id: "apple-devices".into(),
+                name: "Apple Devices".into(),
+                reason: "Open Apple Devices.".into(),
+                url: None,
+            })
+        };
         for port in &Port::ALL[..2] {
             let ecid = crate::identity::confirmation_ecid(&usb, *port).unwrap();
-            let ready = crate::dfu::assess(*port, &status, &usb).can_confirm(
-                &status.ports[port.index()],
-                |mode| {
-                    (mode == AppleMode::Booted).then(|| iasis_api::Prerequisite {
-                        id: "apple_devices".into(),
-                        name: "Apple Devices".into(),
-                        reason: "Install Apple Devices.".into(),
-                        url: None,
-                    })
-                },
-            );
+            let ready = crate::dfu::assess(*port, &status, &usb)
+                .can_confirm(&status.ports[port.index()], missing);
             results.push((
                 *port,
                 ready
@@ -3474,7 +3485,20 @@ mod tests {
         }
         let plan = button_results(results, &Models::default()).unwrap();
         assert_eq!(plan.ecids, [1, 0, 0, 0, 0]);
-        assert_eq!(plan.skipped, ["Skipped port 2. Install Apple Devices."]);
+        assert_eq!(plan.skipped, ["Skipped port 2. Open Apple Devices."]);
+
+        let hub = Arc::new(Attendance::new(1, Arc::default()));
+        let result = submit_confirmed(
+            &[1, 2],
+            std::iter::once((hub, status, usb)),
+            &Models::default(),
+            &FirmwareUpdates::default(),
+            missing,
+            |_, target| Ok(target.ecid.unwrap()),
+        )
+        .unwrap();
+        assert_eq!(result.jobs, [("0000000000000001".into(), 1)].into());
+        assert_eq!(result.skipped["0000000000000002"], "Open Apple Devices.");
     }
 
     #[test]
@@ -3538,6 +3562,7 @@ mod tests {
             std::iter::once((hub, status, usb)),
             &Models::default(),
             &FirmwareUpdates::default(),
+            |_| None,
             |_, target| {
                 assert_eq!(target.ecid, Some(43));
                 Ok(7)
@@ -3569,6 +3594,7 @@ mod tests {
                 sample(),
                 &Models::default(),
                 &FirmwareUpdates::default(),
+                |_| None,
                 |_, target| {
                     assert_eq!(target.port, Port::ALL[1]);
                     Ok(target.ecid.unwrap())
@@ -3596,6 +3622,7 @@ mod tests {
             std::iter::once(sample),
             &Models::default(),
             &FirmwareUpdates::default(),
+            |_| None,
             |_, target| {
                 started.push(target.port);
                 Ok(7)
@@ -3642,6 +3669,7 @@ mod tests {
                 samples,
                 &Models::default(),
                 &FirmwareUpdates::default(),
+                |_| None,
                 |hub, target| {
                     let ecid = target.ecid.unwrap();
                     ensure!(Some(ecid) != busy, "device busy");

@@ -82,6 +82,9 @@ pub struct Assessment {
     pub(crate) restore_issue: Option<&'static str>,
     #[serde(skip)]
     ready: bool,
+    /// An iPhone or iPad, whose restore ends once it has started up.
+    #[serde(skip)]
+    mobile: bool,
     pub port_state: PortState,
     pub port_error: Option<PortError>,
 }
@@ -148,7 +151,10 @@ impl Assessment {
             }
             signal => Err(self.reason(signal)),
         };
-        let needs = path.as_ref().ok().and_then(|&(_, mode)| missing(mode));
+        // Confirming that an iPhone or iPad started takes the same access as a running one.
+        let needs = path.as_ref().ok().and_then(|&(_, mode)| {
+            missing(mode).or_else(|| self.mobile.then(|| missing(AppleMode::Booted)).flatten())
+        });
         let restore = match (path, &needs) {
             (Ok(_), Some(needs)) => Err(needs.reason.clone()),
             (path, _) => path.map(|(access, _)| access),
@@ -197,19 +203,24 @@ pub struct Actions {
 }
 
 /// Recovery and DFU identify the model by chip and board.
-fn is_mac(device: &UsbDevice) -> bool {
+fn model_is(device: &UsbDevice, family: fn(&str) -> bool) -> bool {
     let Some(apple) = &device.apple else {
         return false;
     };
-    let mac_name = |name: &str| name.starts_with("Mac") || name.starts_with("iMac");
     if let Some(model) = apple.model.as_deref() {
-        return mac_name(model);
+        return family(model);
     }
     if let Some((chip, board)) = apple.hardware {
         return restorekit::device::lookup(chip, board)
-            .is_some_and(|model| mac_name(model.identifier));
+            .is_some_and(|model| family(model.identifier));
     }
-    device.product.as_deref().is_some_and(mac_name)
+    device.product.as_deref().is_some_and(family)
+}
+
+fn is_mac(device: &UsbDevice) -> bool {
+    model_is(device, |name| {
+        name.starts_with("Mac") || name.starts_with("iMac")
+    })
 }
 
 /// Require an attachment that advertises both the DFU action and the USB path for it.
@@ -301,6 +312,7 @@ pub fn assess(port: Port, status: &Status, snapshot: &Snapshot) -> Assessment {
         signal,
         restore_issue: snapshot.restore_issue(port),
         ready: status.ready_mask() & (1 << port.index()) != 0,
+        mobile: single.is_some_and(|device| model_is(device, crate::post_restore::supports)),
         port_state: p.state,
         port_error: p.error,
     }
@@ -683,6 +695,25 @@ pub(crate) mod tests {
             access(&recovery, &st.ports[0], |_| true),
             RestoreAccess::InRecovery
         );
+        // The restore ends in the running system, wherever it starts. A Mac's ends at install.
+        let private = |mode| mode != AppleMode::Booted;
+        assert_eq!(
+            access(&recovery, &st.ports[0], private),
+            RestoreAccess::Unavailable
+        );
+        usb.ports[0].devices = vec![apple(AppleMode::Dfu, 0x1227, Some(42))];
+        usb.ports[0].devices[0].apple.as_mut().unwrap().hardware = Some((0x8030, 0x18));
+        assert_eq!(
+            access(&assess(P, &st, &usb), &st.ports[0], private),
+            RestoreAccess::Unavailable
+        );
+        usb.ports[0].devices[0].apple.as_mut().unwrap().model = Some("Mac15,8".to_owned());
+        assert_eq!(
+            access(&assess(P, &st, &usb), &st.ports[0], private),
+            RestoreAccess::InDfu
+        );
+        usb.ports[0].devices = vec![apple(AppleMode::Recovery, 0x1281, Some(42))];
+        usb.ports[0].devices[0].apple.as_mut().unwrap().hardware = Some((0x8030, 0x18));
         let mut signallable = st;
         signallable.ports[0].state = PortState::Contract;
         signallable.ports[0].debug_actions = status().ports[0].debug_actions;

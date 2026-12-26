@@ -624,7 +624,7 @@ pub(crate) fn state() -> State {
                 id: "apple-devices".into(),
                 name: "Apple Devices".into(),
                 url: Some("https://apps.microsoft.com/detail/9NP83LWLPZ9K".into()),
-                reason: "Install Apple Devices and sign in to Windows to restore or revive a running iPhone or iPad."
+                reason: "Open Apple Devices to restore or set up an iPhone or iPad."
                     .into(),
             },
         ],

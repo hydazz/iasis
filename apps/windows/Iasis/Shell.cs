@@ -14,7 +14,7 @@ internal static class AppleDevices
     {
         try
         {
-            return new PackageManager().FindPackagesForUser(string.Empty, AppleDevicesNotice.PackageFamily).Any();
+            return new PackageManager().FindPackagesForUser(string.Empty, AppleDevicesPrompt.PackageFamily).Any();
         }
         catch (Exception)
         {
@@ -23,8 +23,8 @@ internal static class AppleDevices
     }
 
     /// Explorer reports an app or link it can't open.
-    public static void Open(AppleDevicesNotice notice) =>
-        Process.Start("explorer.exe", notice.Installed ? AppleDevicesNotice.App : AppleDevicesNotice.Store);
+    public static void Open(AppleDevicesPrompt prompt) =>
+        Process.Start("explorer.exe", prompt.Installed ? AppleDevicesPrompt.App : AppleDevicesPrompt.Store);
 }
 
 internal static class Elevated

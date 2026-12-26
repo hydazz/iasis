@@ -1,4 +1,4 @@
-//! Prefer Apple's usbmuxd. The private Windows instance uses WinUSB for Macs in restore mode
+//! Prefer Apple's usbmuxd. The private Windows instance uses WinUSB for devices in restore mode
 //! only. Booted devices need Apple's service, which Apple Devices runs in the login session.
 
 use std::{io, process::Command, sync::Mutex};
@@ -13,14 +13,14 @@ pub(crate) fn lease(command: &mut Command) -> io::Result<Lease> {
     Ok(Lease { server })
 }
 
-/// A booted iPhone or iPad needs Apple's service to enter recovery.
+/// A booted iPhone or iPad needs Apple's service: to enter recovery, to confirm it started
+/// after a restore and for setup.
 pub(crate) fn missing() -> Option<iasis_api::Prerequisite> {
     (mux_port() != MuxPort::Apple).then(|| iasis_api::Prerequisite {
         id: "apple-devices".into(),
         name: "Apple Devices".into(),
         url: Some("https://apps.microsoft.com/detail/9NP83LWLPZ9K".into()),
-        reason: "Install Apple Devices and sign in to Windows to restore or revive a running iPhone or iPad."
-            .into(),
+        reason: "Open Apple Devices to restore or set up an iPhone or iPad.".into(),
     })
 }
 

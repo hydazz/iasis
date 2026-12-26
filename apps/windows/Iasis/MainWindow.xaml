@@ -5,7 +5,7 @@
     xmlns:local="using:Iasis"
     xmlns:toolkit="using:CommunityToolkit.WinUI.Controls"
     Title="Iasis">
-    <Grid x:Name="Root" RowDefinitions="Auto,Auto,Auto,*">
+    <Grid x:Name="Root" RowDefinitions="Auto,Auto,*">
         <Grid.KeyboardAccelerators>
             <KeyboardAccelerator Modifiers="Control" Key="N" Invoked="NewWindowAccelerator" />
             <KeyboardAccelerator Modifiers="Control" Key="R" Invoked="RestoreAccelerator" />
@@ -88,13 +88,7 @@
             </CommandBar>
         </Grid>
 
-        <InfoBar x:Name="AppleDevicesBar" Grid.Row="2" IsClosable="False" Margin="12,0,12,8">
-            <InfoBar.ActionButton>
-                <Button x:Name="AppleDevicesButton" Click="AppleDevices_Click" />
-            </InfoBar.ActionButton>
-        </InfoBar>
-
-        <SplitView x:Name="Split" Grid.Row="3" PanePlacement="Right" DisplayMode="Inline"
+        <SplitView x:Name="Split" Grid.Row="2" PanePlacement="Right" DisplayMode="Inline"
                    IsPaneOpen="True" OpenPaneLength="300" PaneBackground="Transparent">
             <SplitView.Pane>
                 <Border Style="{StaticResource Pane}">

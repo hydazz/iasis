@@ -551,6 +551,17 @@ fn remember_models(snapshot: &Snapshot, models: &Models) {
     }
 }
 
+/// The next step known for a device. While the host's mux keeps setup from being read,
+/// offer the check, which says so.
+fn setup_action(
+    read: Option<&SetupRead>,
+    enroll: bool,
+    unreadable: impl FnOnce() -> bool,
+) -> Option<iasis_api::SetupAction> {
+    read.and_then(|read| read.action(enroll))
+        .or_else(|| unreadable().then_some(iasis_api::SetupAction::Check))
+}
+
 /// A job can confirm a step before discovery has read the device.
 fn finish_step(
     known: &mut Option<(Attachment, SetupRead)>,
@@ -1376,7 +1387,8 @@ impl Link {
             let state = &status.ports[index];
             let seen = observe(snapshot, port);
             if crate::view::setup_ready(state, seen, snapshot.target(port), host.models) {
-                row.advance_setup = read.and_then(|read| read.action(enroll));
+                row.advance_setup =
+                    setup_action(read, enroll, || crate::native::mux::missing().is_some());
             }
             let ecid = seen.identity(state.ecid);
             let slot = &slots[index];
@@ -2184,6 +2196,21 @@ mod tests {
         assert!(!failed.observe(port, &back.ports[0], &usb, now + Duration::from_secs(3602)));
         assert!(failed.run.is_none());
         assert!(run.finished_at().is_some());
+    }
+
+    #[test]
+    fn a_host_that_cannot_read_setup_offers_the_check() {
+        use iasis_api::SetupAction::{Check, Complete};
+        // Discovery records an empty read when it fails.
+        let empty = SetupRead::default();
+        assert_eq!(setup_action(None, false, || true), Some(Check));
+        assert_eq!(setup_action(Some(&empty), false, || true), Some(Check));
+        assert_eq!(setup_action(Some(&empty), false, || false), None);
+        let mut done = SetupRead::default();
+        for step in StepKind::SETUP {
+            done.finished(step);
+        }
+        assert_eq!(setup_action(Some(&done), true, || true), Some(Complete));
     }
 
     #[test]

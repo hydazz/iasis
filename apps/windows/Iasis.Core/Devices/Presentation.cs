@@ -87,30 +87,26 @@ public static class HubFacts
         hub.Notice is null ? hub.Display.Message : hub.Ports.Count == 0 ? "Hub Unavailable" : "Hub Needs Attention";
 }
 
-/// Restoring or reviving a running iPhone or iPad on Windows needs Apple's usbmuxd, which comes
-/// with Apple Devices.
-public sealed record AppleDevicesNotice(string Title, string Message, string Action, bool Installed, bool Warning)
+/// On Windows, reaching a running iPhone or iPad needs Apple's usbmuxd, which comes with Apple
+/// Devices. Asked for when a restore or setup starts there.
+public sealed record AppleDevicesPrompt(string Title, string Message, string Action, bool Installed)
 {
     public const string PrerequisiteId = "apple-devices";
     public const string PackageFamily = "AppleInc.AppleDevices_nzyj5cx40ttqa";
     public const string App = $@"shell:AppsFolder\{PackageFamily}!App";
     public const string Store = "ms-windows-store://pdp/?ProductId=9NP83LWLPZ9K";
 
-    public static AppleDevicesNotice? For(AgentState? state, bool installed)
-    {
-        if (state is null || !state.Missing.Any(missing => missing.Id == PrerequisiteId))
-        {
-            return null;
-        }
-        var warning = state.Hubs.SelectMany(hub => hub.Ports).Any(port => port.Needs == PrerequisiteId);
-        return installed
-            ? new("Apple Devices Isn't Running", "Open Apple Devices to restore or revive a running iPhone or iPad.", "Open Apple Devices", true, warning)
-            : new("Apple Devices Required", "Install Apple Devices to restore or revive a running iPhone or iPad.", "Get Apple Devices", false, warning);
-    }
+    public static AppleDevicesPrompt For(bool installed) => installed
+        ? new("Apple Devices Isn't Running", "Open Apple Devices to restore or set up an iPhone or iPad.", "Open Apple Devices", true)
+        : new("Apple Devices Required", "Install Apple Devices to restore or set up an iPhone or iPad.", "Get Apple Devices", false);
 
-    /// What a port waiting on the prerequisite should say: the notice knows whether Apple Devices is installed.
-    public static string Reason(Prerequisite needs, AppleDevicesNotice? notice) =>
-        needs.Id == PrerequisiteId && notice is not null ? notice.Message : needs.Reason;
+    /// Whether a selected port could restore but for Apple Devices.
+    public static bool Blocks(AgentState state, IEnumerable<Selection> hubs) => hubs.Any(selection =>
+        state.Hubs.FirstOrDefault(hub => hub.Serial == selection.Hub) is { } hub &&
+        selection.Targets.Any(target => hub.Ports.Any(port => port.Number == target.Port && port.Needs == PrerequisiteId)));
+
+    /// Setup only takes running iPhones and iPads.
+    public static bool Missing(AgentState state) => state.Missing.Any(missing => missing.Id == PrerequisiteId);
 }
 
 /// Shows a submitted brightness until the agent has written it.

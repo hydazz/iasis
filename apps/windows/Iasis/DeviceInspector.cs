@@ -41,10 +41,6 @@ public sealed partial class DeviceInspector : UserControl
     private readonly MarkView activityMark = new();
     private readonly TextBlock activity = Make.Text();
     private readonly StackPanel activityRow;
-    private readonly TextBlock needs = new() { TextWrapping = TextWrapping.Wrap };
-    private readonly StackPanel needsRow;
-    private readonly Button appleDevices = new();
-    private readonly HyperlinkButton getPrerequisite = new() { Padding = new Thickness(0) };
 
     private readonly Border identityCard = Card();
     private readonly FactList identity = new();
@@ -72,7 +68,6 @@ public sealed partial class DeviceInspector : UserControl
     private readonly FactList connected = new();
 
     private DeviceId? shown;
-    private AppleDevicesNotice? appleDevicesNotice;
 
     public DeviceInspector()
     {
@@ -92,36 +87,7 @@ public sealed partial class DeviceInspector : UserControl
         device.Children.Add(header);
 
         activityRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { activityMark, activity } };
-        needsRow = new StackPanel
-        {
-            Spacing = 6,
-            Children =
-            {
-                new Grid
-                {
-                    ColumnSpacing = 8,
-                    ColumnDefinitions = { new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition() },
-                    Children = { Make.Icon(Glyphs.Warning, 14, "IconCaution"), Column(needs, 1) },
-                },
-                appleDevices,
-                getPrerequisite,
-            },
-        };
         windowsUpdate.Click += async (_, _) => await Windows.System.Launcher.LaunchUriAsync(new Uri("ms-settings:windowsupdate"));
-        appleDevices.Click += (_, _) =>
-        {
-            if (appleDevicesNotice is { } notice)
-            {
-                AppleDevices.Open(notice);
-            }
-        };
-        getPrerequisite.Click += async (_, _) =>
-        {
-            if (getPrerequisite.Tag is Uri link)
-            {
-                await Windows.System.Launcher.LaunchUriAsync(link);
-            }
-        };
         hint.VerticalAlignment = VerticalAlignment.Top;
         hint.Margin = new Thickness(0, 2, 0, 0);
         attentionRow = new Grid
@@ -138,7 +104,6 @@ public sealed partial class DeviceInspector : UserControl
                 attentionRow,
                 operations,
                 activityRow,
-                needsRow,
             },
         };
         windowsUpdate.Margin = new Thickness(0, 6, 0, 0);
@@ -164,10 +129,10 @@ public sealed partial class DeviceInspector : UserControl
 
         scroller.Content = device;
         Content = new Grid { Children = { scroller, empty } };
-        Show([], null, false);
+        Show([], false);
     }
 
-    public void Show(IReadOnlyList<Device> selected, AppleDevicesNotice? notice, bool showsPower)
+    public void Show(IReadOnlyList<Device> selected, bool showsPower)
     {
         Make.Collapse(policyCard, !showsPower);
         Make.Collapse(Timeline, !showsPower || selected.Count != 1);
@@ -196,7 +161,6 @@ public sealed partial class DeviceInspector : UserControl
             shown = device.Id;
             scroller.ChangeView(null, 0, null, true);
         }
-        appleDevicesNotice = notice;
 
         Make.Collapse(header, showsPower || !device.IsPresent);
         kind.Glyph = Glyphs.Kind(device.Port.Kind);
@@ -233,17 +197,7 @@ public sealed partial class DeviceInspector : UserControl
         activityMark.Activity = working ?? "";
         activity.Text = working ?? "";
 
-        Make.Collapse(needsRow, showsPower || device.Needs is null);
-        needs.Text = device.Needs is { } prerequisite ? AppleDevicesNotice.Reason(prerequisite, notice) : "";
-        var apple = device.Needs?.Id == AppleDevicesNotice.PrerequisiteId && notice is not null;
-        Make.Collapse(appleDevices, !apple);
-        appleDevices.Content = notice?.Action ?? "";
-        var link = device.Needs?.Url is { } url && Uri.TryCreate(url, UriKind.Absolute, out var parsed) ? parsed : null;
-        Make.Collapse(getPrerequisite, apple || link is null);
-        getPrerequisite.Content = $"Get {device.Needs?.Name}";
-        getPrerequisite.Tag = link;
-
-        Make.Collapse(statusCard, note is null && (showsPower || (results.Count == 0 && working is null && device.Needs is null)));
+        Make.Collapse(statusCard, note is null && (showsPower || (results.Count == 0 && working is null)));
 
         // USB discovery doesn't change which port the power controls operate.
         var details = display.Details;

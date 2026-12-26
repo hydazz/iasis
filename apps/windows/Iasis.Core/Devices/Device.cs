@@ -11,7 +11,6 @@ public sealed record Device(
     string Serial,
     uint? Session,
     Port Port,
-    Prerequisite? Needs,
     JobRecord? Job)
 {
     public DeviceId Id => new(Serial, Port.Number);
@@ -118,7 +117,6 @@ public static class StateDevices
             hub.Serial,
             hub.Session,
             port,
-            state.Missing.FirstOrDefault(missing => missing.Id == port.Needs),
             port.Job is { } id ? state.Jobs.FindLast(job => job.Id == id) : null)).ToList())).ToList();
 
     public static List<Device> Devices(this AgentState state) => state.HubDevices().SelectMany(hub => hub.Devices).ToList();
@@ -210,7 +208,8 @@ public sealed class DeviceActions
             return targets.Count > 0 && targets.All(device => accepts(device.Port)) ? targets.Selections() : null;
         }
 
-        Restore = Revive = Targets(p => p.Restore);
+        // A missing prerequisite is asked for when the restore starts.
+        Restore = Revive = Targets(p => p.Restore || p.Needs is not null);
         if (Targets(p => p.Restart) is { } restart)
         {
             Restart = new RestartRequest(restart);

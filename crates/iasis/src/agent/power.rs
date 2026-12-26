@@ -351,6 +351,7 @@ mod tests {
                 .into_iter(),
                 &Models::default(),
                 &Default::default(),
+                |_| None,
                 |_, target| Ok(target.ecid.unwrap()),
             )
             .unwrap();
@@ -383,6 +384,7 @@ mod tests {
             samples.into_iter(),
             &Models::default(),
             &Default::default(),
+            |_| None,
             |hub, target| {
                 assert_eq!(hub.work.hub, 2);
                 Ok(target.ecid.unwrap())

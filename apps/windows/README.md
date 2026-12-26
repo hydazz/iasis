@@ -12,7 +12,7 @@ Service logs and app errors appear in the Application event log under **Iasis**.
 
 ## Apple Devices
 
-For an iPhone or iPad in normal mode, restore and revive require a signed-in Windows session with [Apple Devices](https://apps.microsoft.com/detail/9NP83LWLPZ9K) open.
+Restoring, reviving or setting up an iPhone or iPad requires a signed-in Windows session with [Apple Devices](https://apps.microsoft.com/detail/9NP83LWLPZ9K) open. Macs don't need it.
 
 If **Waiting for USB Driver** persists, choose **Check Windows Update** in **Details** and install the Apple USB drivers.
 

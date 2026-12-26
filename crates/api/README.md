@@ -71,7 +71,7 @@ If `state.images.error` is set, show it in Images and disable image management, 
 
 ## Read a Port
 
-Hubs are identified by a 16-digit hexadecimal USB serial. Show a hub by its `title`, which tells apart connected hubs that share a name. Ports are numbered 1–5. Use the action flags on each port to enable controls. Offer Restore and Revive when every selected device allows `restore`. `needs` identifies an entry in the agent's `missing` list with instructions for fixing it. `state.overall` summarises every hub for a menu bar or tray icon.
+Hubs are identified by a 16-digit hexadecimal USB serial. Show a hub by its `title`, which tells apart connected hubs that share a name. Ports are numbered 1–5. Use the action flags on each port to enable controls. Offer Restore and Revive when every selected device allows `restore`. `needs` identifies the entry in the agent's `missing` list that alone prevents the restore, with instructions for fixing it. `state.overall` summarises every hub for a menu bar or tray icon.
 
 The port's `status` describes current activity. For `working` and `finished`, use `kind` to select the operation in `operations` for the row indicator. An unsuccessful or unconfirmed erase takes precedence over setup. A `working` status also carries progress. Display any retained `fault` even when the port is off.
 

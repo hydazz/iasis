@@ -25,9 +25,6 @@ public sealed partial class MainWindow : Window
     private DeviceActions actions = new([]);
     private string? selectedHub;
     private CancellationTokenSource? prompting;
-    private bool? appleDevicesInstalled;
-    private string missing = "";
-    private AppleDevicesNotice? appleDevicesNotice;
 
     public MainWindow(App app, AgentModel model, bool primary = true)
     {
@@ -65,8 +62,6 @@ public sealed partial class MainWindow : Window
             if (args.WindowActivationState != WindowActivationState.Deactivated)
             {
                 app.Front = this;
-                appleDevicesInstalled = null;
-                RenderAppleDevices();
             }
         };
         clock = DispatcherQueue.CreateTimer();
@@ -125,6 +120,46 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private async Task OfferAppleDevices(CancellationToken cancelled)
+    {
+        var prompt = AppleDevicesPrompt.For(AppleDevices.Installed());
+        var answer = await Dialogs.Show(new ContentDialog
+        {
+            Title = prompt.Title,
+            Content = Make.Text(prompt.Message, wrap: true),
+            PrimaryButtonText = prompt.Action,
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+        }, this, cancelled);
+        if (answer == ContentDialogResult.Primary)
+        {
+            AppleDevices.Open(prompt);
+        }
+    }
+
+    private async void AdvanceSetup(AdvanceSetupRequest setup)
+    {
+        if (model.State is null || prompting is not null)
+        {
+            return;
+        }
+        if (!AppleDevicesPrompt.Missing(model.State))
+        {
+            model.Perform(setup);
+            return;
+        }
+        using var owner = prompting = new CancellationTokenSource();
+        try
+        {
+            await OfferAppleDevices(owner.Token);
+        }
+        catch (OperationCanceledException) when (owner.IsCancellationRequested) { }
+        finally
+        {
+            prompting = null;
+        }
+    }
+
     /// Prepares the selection and asks for confirmation before erasing.
     public async void Begin(Operation operation, List<Selection>? hubs)
     {
@@ -136,6 +171,11 @@ public sealed partial class MainWindow : Window
         using var owner = prompting = new CancellationTokenSource();
         try
         {
+            if (AppleDevicesPrompt.Blocks(model.State, hubs))
+            {
+                await OfferAppleDevices(owner.Token);
+                return;
+            }
             var prepared = await Prepare(hubs, operation, owner.Token);
             owner.Token.ThrowIfCancellationRequested();
             if (prepared is PreparedReply ready && operation == Operation.Revive)
@@ -356,7 +396,6 @@ public sealed partial class MainWindow : Window
             EmptyMessage.Text = "";
         }
 
-        RenderAppleDevices();
         RenderStatus(state);
         RenderSelection();
     }
@@ -420,37 +459,12 @@ public sealed partial class MainWindow : Window
         Make.Collapse(Inspector.PowerOff, !ShowsPower || selected.All(d => !d.Port.Enabled));
         Make.Collapse(Inspector, selectedHub is not null);
         Make.Collapse(HubInspector, selectedHub is null);
-        Inspector.Show(selected, appleDevicesNotice, ShowsPower);
+        Inspector.Show(selected, ShowsPower);
         FollowVoltage();
     }
 
     private void FollowVoltage() => Inspector.Voltage.Follow(model,
         IsShown && selectedHub is null && Split.IsPaneOpen && Selected is [var port] && Inspector.ShowsVoltage ? port : null);
-
-    private void RenderAppleDevices()
-    {
-        var state = model.State;
-        var key = string.Join(",", state?.Missing.Select(prerequisite => prerequisite.Id) ?? []);
-        if (key != missing)
-        {
-            missing = key;
-            appleDevicesInstalled = null;
-        }
-        var needed = state?.Missing.Any(prerequisite => prerequisite.Id == AppleDevicesNotice.PrerequisiteId) == true;
-        if (needed && appleDevicesInstalled is null)
-        {
-            appleDevicesInstalled = AppleDevices.Installed();
-        }
-        appleDevicesNotice = AppleDevicesNotice.For(state, appleDevicesInstalled == true);
-        AppleDevicesBar.IsOpen = appleDevicesNotice is not null;
-        if (appleDevicesNotice is { } notice)
-        {
-            AppleDevicesBar.Title = notice.Title;
-            AppleDevicesBar.Message = notice.Message;
-            AppleDevicesBar.Severity = notice.Warning ? InfoBarSeverity.Warning : InfoBarSeverity.Informational;
-            AppleDevicesButton.Content = notice.Action;
-        }
-    }
 
     private void Ports_SelectionChanged(object sender, SelectionChangedEventArgs args)
     {
@@ -529,7 +543,7 @@ public sealed partial class MainWindow : Window
         var setups = new List<MenuFlyoutItemBase>();
         if (scope.AdvanceSetup is { } setup)
         {
-            setups.Add(Item(Counted(setup.Hubs, "Advance Setup", connector: " on"), Glyphs.AdvanceSetup, () => model.Perform(setup)));
+            setups.Add(Item(Counted(setup.Hubs, "Advance Setup", connector: " on"), Glyphs.AdvanceSetup, () => AdvanceSetup(setup)));
         }
         var power = new List<MenuFlyoutItemBase>();
         if (scope.PowerOn is { Count: > 0 } on)
@@ -666,14 +680,6 @@ public sealed partial class MainWindow : Window
     private void Settings_Click(object sender, RoutedEventArgs args) => app.ShowSettings();
 
     private void Lights_Click(object sender, RoutedEventArgs args) => app.ShowLights();
-
-    private void AppleDevices_Click(object sender, RoutedEventArgs args)
-    {
-        if (appleDevicesNotice is { } notice)
-        {
-            AppleDevices.Open(notice);
-        }
-    }
 
     private void Images_Click(object sender, RoutedEventArgs args) => app.ShowImages();
 
