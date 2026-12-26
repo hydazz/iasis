@@ -95,6 +95,7 @@ fn actions_use_their_own_window() {
     }
     let contract: State =
         serde_json::from_str(include_str!("../../../../crates/api/fixtures/state.json")).unwrap();
+    state.hubs[0].presets.clone_from(&contract.hubs[0].presets);
     state.hubs[0].update.clone_from(&contract.hubs[0].update);
     let hub = contract
         .hubs
@@ -361,6 +362,20 @@ fn actions_use_their_own_window() {
     );
     reply(&stream, json!("ok"));
 
+    // A new reading and a change to the applied preset don't end a rename.
+    let name = find(window, &|name: &gtk::EditableLabel| {
+        name.text() == "Restore"
+    })
+    .unwrap();
+    name.start_editing();
+    name.set_text("Workshop");
+    state.hubs[0].ports[0].measured_mw = Some(2800);
+    state.hubs[0].presets[1].active = false;
+    app.receive(Event::State(Box::new(state.clone())));
+    assert!(name.is_editing() && name.root().is_some());
+    assert_eq!(name.text(), "Workshop");
+    name.stop_editing(false);
+
     // The agent can withdraw permission before anything else in the run changes.
     state.jobs[0].can_cancel = true;
     state.jobs[0].operations[0].status = "Waiting for Image".into();
@@ -381,4 +396,35 @@ fn actions_use_their_own_window() {
     state.jobs[0].can_cancel = false;
     app.receive(Event::State(Box::new(state)));
     assert!(!cancel.get_visible());
+
+    app.open_images();
+    let images = app.images.borrow().upgrade().unwrap();
+    let add = find(&images.dialog, &|_: &gtk::MenuButton| true).unwrap();
+    gtk::prelude::WidgetExt::activate_action(&add, "images.download", None).unwrap();
+    let (request, stream) = next();
+    assert_eq!(request, json!({"op":"catalog"}));
+    reply(
+        &stream,
+        json!({"catalog":[
+            {"ambiguous":false,"name":"iPad","identifier":"iPad14,3"},
+            {"ambiguous":false,"name":"MacBook Air","identifier":"Mac14,2"}
+        ]}),
+    );
+    let picker = images
+        .dialog
+        .root()
+        .unwrap()
+        .property::<adw::Dialog>("visible-dialog");
+    let first = wait(|| find(&picker, &|row: &adw::ActionRow| row.title() == "iPad"));
+    let mac = find(&picker, &|row: &adw::ActionRow| {
+        row.title() == "MacBook Air"
+    })
+    .unwrap();
+    let search = find(&picker, &|_: &gtk::SearchEntry| true).unwrap();
+    search.set_text("mac14");
+    wait(|| (!first.is_child_visible()).then_some(()));
+    assert!(first.root().is_some() && mac.is_child_visible());
+    gtk::prelude::WidgetExt::activate(&mac);
+    let (request, _) = next();
+    assert_eq!(request, json!({"op":"releases", "model":"Mac14,2"}));
 }

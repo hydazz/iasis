@@ -341,7 +341,6 @@ pub struct Inspector {
     scrolled: gtk::ScrolledWindow,
     summary: gtk::Label,
     turn_on: gtk::Button,
-    off_icon: gtk::Image,
     header: gtk::Box,
     icon: gtk::Image,
     name: gtk::Label,
@@ -364,124 +363,40 @@ pub struct Inspector {
 
 impl Inspector {
     pub fn new() -> Self {
-        let empty = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(4)
-            .valign(gtk::Align::Center)
-            .margin_start(12)
-            .margin_end(12)
-            .build();
-        let summary = gtk::Label::builder()
-            .css_classes(["title-4", "dimmed"])
-            .wrap(true)
-            .justify(gtk::Justification::Center)
-            .build();
-        let turn_on = gtk::Button::builder()
-            .action_name("win.power-on")
-            .halign(gtk::Align::Center)
-            .margin_top(6)
-            .build();
-        let off_icon = gtk::Image::builder()
-            .icon_name(crate::row::POWER_OFF_ICON)
-            .pixel_size(28)
-            .css_classes(["dimmed"])
-            .build();
-        empty.append(&off_icon);
-        empty.append(&summary);
-        empty.append(&turn_on);
-
-        let page = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(18)
-            .margin_top(12)
-            .margin_bottom(18)
-            .margin_start(12)
-            .margin_end(12)
-            .build();
-        let header = gtk::Box::builder().spacing(10).build();
-        let icon = gtk::Image::builder()
-            .pixel_size(32)
-            .css_classes(["dimmed"])
-            .build();
-        let names = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .valign(gtk::Align::Center)
-            .build();
-        let name = gtk::Label::builder()
-            .xalign(0.0)
-            .wrap(true)
-            .wrap_mode(gtk::pango::WrapMode::WordChar)
-            .selectable(true)
-            .css_classes(["heading"])
-            .build();
-        let model = gtk::Label::builder()
-            .xalign(0.0)
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .selectable(true)
-            .css_classes(["dimmed"])
-            .build();
-        names.append(&name);
-        names.append(&model);
-        header.append(&icon);
-        header.append(&names);
-        page.append(&header);
-
-        let status = adw::PreferencesGroup::new();
-        let identity = adw::PreferencesGroup::new();
-        let connection = adw::PreferencesGroup::new();
-        let connected = adw::PreferencesGroup::builder()
-            .title("Connected Devices")
-            .build();
-        let cable = adw::ExpanderRow::builder().title("Cable Details").build();
-        let cable_group = adw::PreferencesGroup::new();
-        cable_group.add(&cable);
-        let policy = PolicyEditor::new();
-        let controls = adw::PreferencesGroup::new();
-        let power_actions = ["win.power-on", "win.power-off"].map(|name| {
-            let action = adw::ButtonRow::builder().action_name(name).build();
-            controls.add(&action);
-            action
-        });
-        let timeline = gtk::Button::with_label("Power Timeline");
-        page.append(&status);
-        page.append(&controls);
-        page.append(&identity);
-        page.append(&policy.widget);
-        page.append(&timeline);
-        page.append(&connection);
-        page.append(&cable_group);
-        page.append(&connected);
-        let scrolled = gtk::ScrolledWindow::builder()
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .child(&page)
-            .build();
-
+        let ui = gtk::Builder::from_string(include_str!("inspector.ui"));
         let widget = gtk::Stack::new();
-        widget.add_named(&empty, Some("empty"));
+        let summary: gtk::Label = ui.object("summary").unwrap();
+        let scrolled: gtk::ScrolledWindow = ui.object("device").unwrap();
+        ui.object::<gtk::Image>("off-icon")
+            .unwrap()
+            .set_icon_name(Some(crate::row::POWER_OFF_ICON));
+        widget.add_named(&summary, Some("empty"));
+        widget.add_named(&ui.object::<gtk::Box>("off").unwrap(), Some("off"));
         widget.add_named(&scrolled, Some("device"));
+
+        let group = |name| ui.object::<adw::PreferencesGroup>(name).unwrap();
         Self {
             widget,
             scrolled,
             summary,
-            turn_on,
-            off_icon,
-            header,
-            icon,
-            name,
-            model,
-            status,
+            turn_on: ui.object("turn-on").unwrap(),
+            header: ui.object("header").unwrap(),
+            icon: ui.object("icon").unwrap(),
+            name: ui.object("name").unwrap(),
+            model: ui.object("model").unwrap(),
+            status: group("status"),
             status_rows: RefCell::default(),
             shown_status: RefCell::default(),
             progress: RefCell::default(),
-            identity: Facts::new(&identity),
-            connection: Facts::new(&connection),
-            cable: Facts::within(Parent::Expander(cable), false),
-            cable_group,
-            policy,
-            controls,
-            power_actions,
-            timeline,
-            connected: Facts::within(Parent::Group(connected), true),
+            identity: Facts::new(&group("identity")),
+            connection: Facts::new(&group("connection")),
+            cable: Facts::within(Parent::Expander(ui.object("cable").unwrap()), false),
+            cable_group: group("cable-group"),
+            policy: PolicyEditor::new(group("policy")),
+            controls: group("controls"),
+            power_actions: ["power-on", "power-off"].map(|id| ui.object(id).unwrap()),
+            timeline: ui.object("timeline").unwrap(),
+            connected: Facts::within(Parent::Group(group("connected")), true),
         }
     }
 
@@ -536,13 +451,13 @@ impl Inspector {
             self.show_details(None, &[], None);
             return;
         }
-        let off = single.is_some_and(|device| !device.port.enabled);
-        self.turn_on.set_visible(off);
-        self.off_icon.set_visible(off);
-        self.summary.set_visible(!off);
         match selected {
             [] => self.summary.set_label("No Selection"),
-            [_] if off => self.turn_on.set_label(on.unwrap_or("Turn Power On")),
+            [device] if !device.port.enabled => {
+                self.turn_on.set_label(on.unwrap_or("Turn Power On"));
+                self.widget.set_visible_child_name("off");
+                return;
+            }
             [_] => self.summary.set_label("No Device Connected"),
             ports => self
                 .summary
@@ -560,7 +475,6 @@ impl Inspector {
     }
 
     fn show_header(&self, device: &Device) {
-        self.icon.set_visible(true);
         self.icon
             .set_icon_name(Some(device.kind().unwrap_or(model::UNKNOWN_ICON)));
         let name = device.name();

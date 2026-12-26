@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <object class="GtkLabel" id="summary">
+    <property name="margin-start">12</property>
+    <property name="margin-end">12</property>
+    <property name="wrap">true</property>
+    <property name="justify">center</property>
+    <style><class name="title-4"/><class name="dimmed"/></style>
+  </object>
+  <object class="GtkBox" id="off">
+    <property name="orientation">vertical</property>
+    <property name="spacing">4</property>
+    <property name="valign">center</property>
+    <child>
+      <object class="GtkImage" id="off-icon">
+        <property name="pixel-size">28</property>
+        <style><class name="dimmed"/></style>
+      </object>
+    </child>
+    <child>
+      <object class="GtkButton" id="turn-on">
+        <property name="action-name">win.power-on</property>
+        <property name="halign">center</property>
+        <property name="margin-top">6</property>
+      </object>
+    </child>
+  </object>
+  <object class="GtkScrolledWindow" id="device">
+    <property name="hscrollbar-policy">never</property>
+    <child>
+      <object class="GtkBox">
+        <property name="orientation">vertical</property>
+        <property name="spacing">18</property>
+        <property name="margin-top">12</property>
+        <property name="margin-bottom">18</property>
+        <property name="margin-start">12</property>
+        <property name="margin-end">12</property>
+        <child>
+          <object class="GtkBox" id="header">
+            <property name="spacing">10</property>
+            <child>
+              <object class="GtkImage" id="icon">
+                <property name="pixel-size">32</property>
+                <style><class name="dimmed"/></style>
+              </object>
+            </child>
+            <child>
+              <object class="GtkBox">
+                <property name="orientation">vertical</property>
+                <property name="valign">center</property>
+                <child>
+                  <object class="GtkLabel" id="name">
+                    <property name="xalign">0</property>
+                    <property name="wrap">true</property>
+                    <property name="wrap-mode">word-char</property>
+                    <property name="selectable">true</property>
+                    <style><class name="heading"/></style>
+                  </object>
+                </child>
+                <child>
+                  <object class="GtkLabel" id="model">
+                    <property name="xalign">0</property>
+                    <property name="ellipsize">end</property>
+                    <property name="selectable">true</property>
+                    <style><class name="dimmed"/></style>
+                  </object>
+                </child>
+              </object>
+            </child>
+          </object>
+        </child>
+        <child><object class="AdwPreferencesGroup" id="status"/></child>
+        <child>
+          <object class="AdwPreferencesGroup" id="controls">
+            <child>
+              <object class="AdwButtonRow" id="power-on">
+                <property name="action-name">win.power-on</property>
+              </object>
+            </child>
+            <child>
+              <object class="AdwButtonRow" id="power-off">
+                <property name="action-name">win.power-off</property>
+              </object>
+            </child>
+          </object>
+        </child>
+        <child><object class="AdwPreferencesGroup" id="identity"/></child>
+        <child><object class="AdwPreferencesGroup" id="policy"/></child>
+        <child>
+          <object class="GtkButton" id="timeline">
+            <property name="label">Power Timeline</property>
+          </object>
+        </child>
+        <child><object class="AdwPreferencesGroup" id="connection"/></child>
+        <child>
+          <object class="AdwPreferencesGroup" id="cable-group">
+            <child>
+              <object class="AdwExpanderRow" id="cable">
+                <property name="title">Cable Details</property>
+              </object>
+            </child>
+          </object>
+        </child>
+        <child>
+          <object class="AdwPreferencesGroup" id="connected">
+            <property name="title">Connected Devices</property>
+          </object>
+        </child>
+      </object>
+    </child>
+  </object>
+</interface>

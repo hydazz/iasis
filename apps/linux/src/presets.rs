@@ -21,7 +21,7 @@ pub struct Presets {
     serial: String,
     /// A row for each preset in `shown`, then one for a preset being added.
     names: gtk::ListBox,
-    labels: RefCell<Vec<gtk::EditableLabel>>,
+    rows: RefCell<Vec<PresetRow>>,
     /// What each preset gives the ports, a page apiece, so the selection never resizes the
     /// pane.
     preview: gtk::Stack,
@@ -40,6 +40,11 @@ pub struct Presets {
     supplying: Cell<bool>,
     /// The list and picker are following the agent rather than the user.
     following: Cell<bool>,
+}
+
+struct PresetRow {
+    name: gtk::EditableLabel,
+    applied: gtk::Image,
 }
 
 const ADDING: &str = "adding";
@@ -77,72 +82,18 @@ fn page(policies: &[String]) -> gtk::Box {
 
 impl Presets {
     pub fn new(owner: Weak<App>, serial: &str) -> Rc<Self> {
-        let names = gtk::ListBox::builder()
-            .selection_mode(gtk::SelectionMode::Browse)
-            .activate_on_single_click(false)
-            .width_request(132)
-            .css_classes(["navigation-sidebar"])
-            .build();
-        names.update_property(&[gtk::accessible::Property::Label("Presets")]);
-        let preview = gtk::Stack::builder().hexpand(true).build();
-        let panes = gtk::Box::builder().height_request(184).build();
-        panes.append(&names);
-        panes.append(&gtk::Separator::new(gtk::Orientation::Vertical));
-        panes.append(&preview);
-
-        let add = gtk::Button::builder()
-            .icon_name("list-add-symbolic")
-            .tooltip_text("Add")
-            .build();
-        let remove = gtk::Button::builder()
-            .icon_name("list-remove-symbolic")
-            .tooltip_text("Remove")
-            .build();
-        let apply = gtk::Button::builder()
-            .label("Apply")
-            .hexpand(true)
-            .halign(gtk::Align::End)
-            .css_classes(["raised"])
-            .build();
-        let bar = gtk::Box::builder().css_classes(["toolbar"]).build();
-        bar.append(&add);
-        bar.append(&remove);
-        bar.append(&apply);
-
-        let card = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .overflow(gtk::Overflow::Hidden)
-            .css_classes(["card"])
-            .build();
-        card.append(&panes);
-        card.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        card.append(&bar);
-
-        let boot = adw::ComboRow::builder().title("Boot Preset").build();
-        let picker = gtk::ListBox::builder()
-            .selection_mode(gtk::SelectionMode::None)
-            .margin_top(12)
-            .css_classes(["boxed-list"])
-            .build();
-        picker.append(&boot);
-        boot.bind_property("visible", &picker, "visible")
-            .sync_create()
-            .build();
-        let group = adw::PreferencesGroup::builder().title("Presets").build();
-        group.add(&card);
-        group.add(&picker);
-
+        let ui = gtk::Builder::from_string(include_str!("presets.ui"));
         let this = Rc::new(Self {
-            group,
+            group: ui.object("group").unwrap(),
             owner,
             serial: serial.to_owned(),
-            names,
-            labels: RefCell::default(),
-            preview,
-            add,
-            remove,
-            apply,
-            boot,
+            names: ui.object("names").unwrap(),
+            rows: RefCell::default(),
+            preview: ui.object("preview").unwrap(),
+            add: ui.object("add").unwrap(),
+            remove: ui.object("remove").unwrap(),
+            apply: ui.object("apply").unwrap(),
+            boot: ui.object("boot").unwrap(),
             shown: RefCell::default(),
             current: RefCell::default(),
             selection: RefCell::default(),
@@ -268,8 +219,22 @@ impl Presets {
             self.current.replace(hub.display.policies.clone());
         }
         if *self.shown.borrow() != hub.presets {
-            self.shown.replace(hub.presets.clone());
-            self.list();
+            let before = self.shown.replace(hub.presets.clone());
+            // Status, policy and boot changes leave the name editor in place.
+            if before
+                .iter()
+                .map(|p| &p.name)
+                .ne(hub.presets.iter().map(|p| &p.name))
+            {
+                self.list();
+                return;
+            }
+            for (row, preset) in self.rows.borrow().iter().zip(&hub.presets) {
+                row.applied.set_visible(preset.active);
+            }
+            self.follow_boot();
+            self.pages();
+            self.preview();
         } else if current {
             self.pages();
             self.preview();
@@ -285,8 +250,8 @@ impl Presets {
             self.names.remove(&row);
         }
         let shown = self.shown.borrow();
-        let labels = shown.iter().map(|preset| self.row(Some(preset))).collect();
-        self.labels.replace(labels);
+        let rows = shown.iter().map(|preset| self.row(Some(preset))).collect();
+        self.rows.replace(rows);
         self.pages();
 
         let index = |name: &Option<String>| {
@@ -312,8 +277,8 @@ impl Presets {
         self.follow_boot();
     }
 
-    /// Adds a row for a preset, or for the one being added, and returns its name.
-    fn row(self: &Rc<Self>, preset: Option<&Preset>) -> gtk::EditableLabel {
+    /// Adds a row for a preset, or for the one being added.
+    fn row(self: &Rc<Self>, preset: Option<&Preset>) -> PresetRow {
         let was = preset.map(|preset| preset.name.clone()).unwrap_or_default();
         // A click selects the row. The name takes clicks only while it's being typed.
         let label = gtk::EditableLabel::builder()
@@ -340,13 +305,15 @@ impl Presets {
         });
         let content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         content.append(&label);
-        if preset.is_some_and(|preset| preset.active) {
-            let applied = gtk::Image::from_icon_name("object-select-symbolic");
-            applied.update_property(&[gtk::accessible::Property::Label("Applied")]);
-            content.append(&applied);
-        }
+        let applied = gtk::Image::from_icon_name("object-select-symbolic");
+        applied.update_property(&[gtk::accessible::Property::Label("Applied")]);
+        applied.set_visible(preset.is_some_and(|preset| preset.active));
+        content.append(&applied);
         self.names.append(&content);
-        label
+        PresetRow {
+            name: label,
+            applied,
+        }
     }
 
     /// A page for each preset by its place in the list, one for a preset being added and one
@@ -387,11 +354,12 @@ impl Presets {
     }
 
     fn add(self: &Rc<Self>) {
-        if self.labels.borrow().len() > self.shown.borrow().len() {
+        if self.rows.borrow().len() > self.shown.borrow().len() {
             return;
         }
-        let label = self.row(None);
-        self.labels.borrow_mut().push(label.clone());
+        let row = self.row(None);
+        let label = row.name.clone();
+        self.rows.borrow_mut().push(row);
         self.names.select_row(
             self.names
                 .row_at_index(self.shown.borrow().len() as i32)
@@ -401,7 +369,7 @@ impl Presets {
     }
 
     fn rename(&self, index: usize) {
-        let label = self.labels.borrow().get(index).cloned();
+        let label = self.rows.borrow().get(index).map(|row| row.name.clone());
         if let Some(label) = label {
             label.start_editing();
         }

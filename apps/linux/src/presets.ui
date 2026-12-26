@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <object class="AdwPreferencesGroup" id="group">
+    <property name="title">Presets</property>
+    <child>
+      <object class="GtkBox">
+        <property name="orientation">vertical</property>
+        <property name="overflow">hidden</property>
+        <style><class name="card"/></style>
+        <child>
+          <object class="GtkBox">
+            <property name="height-request">184</property>
+            <child>
+              <object class="GtkListBox" id="names">
+                <property name="selection-mode">browse</property>
+                <property name="activate-on-single-click">false</property>
+                <property name="width-request">132</property>
+                <style><class name="navigation-sidebar"/></style>
+                <accessibility><property name="label">Presets</property></accessibility>
+              </object>
+            </child>
+            <child>
+              <object class="GtkSeparator">
+                <property name="orientation">vertical</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkStack" id="preview">
+                <property name="hexpand">true</property>
+              </object>
+            </child>
+          </object>
+        </child>
+        <child><object class="GtkSeparator"/></child>
+        <child>
+          <object class="GtkBox">
+            <style><class name="toolbar"/></style>
+            <child>
+              <object class="GtkButton" id="add">
+                <property name="icon-name">list-add-symbolic</property>
+                <property name="tooltip-text">Add</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkButton" id="remove">
+                <property name="icon-name">list-remove-symbolic</property>
+                <property name="tooltip-text">Remove</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkButton" id="apply">
+                <property name="label">Apply</property>
+                <property name="hexpand">true</property>
+                <property name="halign">end</property>
+                <style><class name="raised"/></style>
+              </object>
+            </child>
+          </object>
+        </child>
+      </object>
+    </child>
+    <child>
+      <object class="GtkListBox">
+        <property name="selection-mode">none</property>
+        <property name="margin-top">12</property>
+        <property name="visible" bind-source="boot" bind-property="visible" bind-flags="sync-create"/>
+        <style><class name="boxed-list"/></style>
+        <child>
+          <object class="AdwComboRow" id="boot">
+            <property name="title">Boot Preset</property>
+          </object>
+        </child>
+      </object>
+    </child>
+  </object>
+</interface>

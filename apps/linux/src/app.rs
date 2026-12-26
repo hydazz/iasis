@@ -16,7 +16,7 @@ use crate::{
     agent::{self, Event, Failure},
     images::Images,
     lights,
-    model::{Device, RestoreConfirmation},
+    model::{Device, RestoreConfirmation, hub_devices},
     preferences::Preferences,
     row::limit_to_hub_text,
     tray::{self, Command},
@@ -46,7 +46,7 @@ pub struct App {
     importing: RefCell<Option<Importing>>,
     /// A restore prompt is open, or its plan is on the way.
     prompting: Cell<bool>,
-    tray: Option<ksni::blocking::Handle<tray::Tray>>,
+    tray: Option<tray::Indicator>,
     preferences: RefCell<Weak<Preferences>>,
     images: RefCell<Weak<Images>>,
     activity: RefCell<Weak<Activity>>,
@@ -91,7 +91,7 @@ impl App {
             }
             glib::Propagation::Stop
         });
-        this.refresh();
+        this.refresh(None);
 
         let events = agent::follow();
         let weak = Rc::downgrade(&this);
@@ -151,19 +151,19 @@ impl App {
             self.application.quit();
             return;
         }
-        match event {
+        let previous = match event {
             Event::State(state) => {
-                *self.state.borrow_mut() = Some(*state);
                 self.problem.take();
+                self.state.replace(Some(*state))
             }
             // The agent thread retries each second while the agent is away.
             Event::Problem(problem) if self.problem.borrow().as_ref() == Some(&problem) => return,
             Event::Problem(problem) => {
-                self.state.take();
                 *self.problem.borrow_mut() = Some(problem);
+                self.state.take()
             }
-        }
-        self.refresh();
+        };
+        self.refresh(previous.as_ref());
     }
 
     pub fn new_window(self: &Rc<Self>) {
@@ -181,28 +181,51 @@ impl App {
             }
             glib::Propagation::Proceed
         });
+        window.show(&self.state().as_ref().map(hub_devices).unwrap_or_default());
         window.present();
         self.additional.borrow_mut().push(window);
     }
 
-    /// Shows the current state everywhere it appears.
-    pub fn refresh(&self) {
-        self.window.show();
+    // Reconnects and rejected edits force the controls back to the agent's values.
+    fn refresh(&self, previous: Option<&State>) {
+        let state = self.state();
+        let groups = state.as_ref().map(hub_devices).unwrap_or_default();
+        self.window.show(&groups);
         for window in self.additional.borrow().iter() {
-            window.show();
+            window.show(&groups);
         }
-        if let Some(preferences) = self.preferences.borrow().upgrade() {
+        let before = previous.zip(state.as_ref());
+        if let Some(preferences) = self.preferences.borrow().upgrade()
+            && before.is_none_or(|(a, b)| {
+                a.restore_settings != b.restore_settings
+                    || a.sharing != b.sharing
+                    || a.supervision != b.supervision
+            })
+        {
             preferences.show();
         }
-        if let Some(images) = self.images.borrow().upgrade() {
-            images.show();
+        if before.is_none_or(|(a, b)| a.images != b.images) {
+            self.refresh_images();
         }
-        if let Some(activity) = self.activity.borrow().upgrade() {
+        if let Some(activity) = self.activity.borrow().upgrade()
+            && before.is_none_or(|(a, b)| {
+                a.jobs != b.jobs
+                    || a.hubs
+                        .iter()
+                        .map(|h| (&h.serial, &h.title))
+                        .ne(b.hubs.iter().map(|h| (&h.serial, &h.title)))
+            })
+        {
             activity.show();
         }
         if let Some(tray) = &self.tray {
-            let state = self.state().clone();
-            tray.update(move |tray| tray.state = state);
+            tray.show(state.as_ref(), &groups);
+        }
+    }
+
+    fn refresh_images(&self) {
+        if let Some(images) = self.images.borrow().upgrade() {
+            images.show();
         }
     }
 
@@ -232,7 +255,7 @@ impl App {
         let this = self.clone();
         glib::spawn_future_local(async move {
             if !this.send(request).await {
-                this.refresh();
+                this.refresh(None);
             }
         });
     }
@@ -418,7 +441,7 @@ impl App {
                 bytes: metadata.len(),
                 sent: 0,
             });
-            self.refresh();
+            self.refresh_images();
             let (progress, sent) = async_channel::unbounded();
             let weak = Rc::downgrade(self);
             let updates = glib::spawn_future_local(async move {
@@ -427,15 +450,13 @@ impl App {
                     if let Some(importing) = this.importing.borrow_mut().as_mut() {
                         importing.sent = done;
                     }
-                    if let Some(images) = this.images.borrow().upgrade() {
-                        images.show();
-                    }
+                    this.refresh_images();
                 }
             });
             let result = agent::import(path, progress).await;
             updates.abort();
             self.importing.take();
-            self.refresh();
+            self.refresh_images();
             if let Err(message) = result {
                 return self.alert(Failure::new(message));
             }

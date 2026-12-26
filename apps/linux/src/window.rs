@@ -17,7 +17,7 @@ use crate::{
     app::App,
     hub::HubDetails,
     inspector::Inspector,
-    model::{self, Device, DeviceActions, DeviceId, Download, HubDevices},
+    model::{Device, DeviceActions, DeviceId, Download, HubDevices},
     row::{self, PortRow, WARNING_ICON},
 };
 
@@ -67,7 +67,6 @@ pub struct Window {
     headers: Rc<RefCell<Vec<Header>>>,
     /// The hub of each row, by index.
     row_hubs: Rc<RefCell<Vec<String>>>,
-    devices: RefCell<Vec<Device>>,
     rebuilding: Cell<bool>,
     split: adw::OverlaySplitView,
     inspector: Inspector,
@@ -229,7 +228,6 @@ impl Window {
             sections: RefCell::default(),
             headers: Rc::default(),
             row_hubs: Rc::default(),
-            devices: RefCell::default(),
             rebuilding: Cell::new(false),
             split,
             inspector,
@@ -243,7 +241,6 @@ impl Window {
             download_icon,
         });
         this.connect();
-        this.show();
         this
     }
 
@@ -373,10 +370,9 @@ impl Window {
     }
 
     /// Shows the agent's state, or why there is none.
-    pub fn show(self: &Rc<Self>) {
+    pub fn show(self: &Rc<Self>, groups: &[HubDevices]) {
         let Some(app) = self.app() else { return };
         let state = app.state();
-        let groups = state.as_ref().map(model::hub_devices).unwrap_or_default();
         match state.as_ref() {
             None => {
                 self.status.set_icon_name(Some(OFFLINE_ICON));
@@ -396,7 +392,7 @@ impl Window {
             }
             Some(_) => self.content.set_visible_child_name("list"),
         }
-        self.show_list(&groups, state.as_ref());
+        self.show_list(groups, state.as_ref());
         self.show_progress(state.as_ref());
         drop(state);
         self.show_selection();
@@ -467,18 +463,15 @@ impl Window {
             header.updating = group.updating;
             header.view.update(&group.hub, group.updating);
         }
-        let devices: Vec<Device> = groups
-            .iter()
-            .flat_map(|group| group.devices.iter().cloned())
-            .collect();
-        for entry in self.entries.borrow().iter() {
-            if let Entry::Port(row, id) = entry
-                && let Some(device) = devices.iter().find(|device| &device.id() == id)
-            {
-                row.update(device, self.shows_power());
-            }
+        let entries = self.entries.borrow();
+        let rows = entries.iter().filter_map(|entry| match entry {
+            Entry::Port(row, _) => Some(row),
+            Entry::Message(_) => None,
+        });
+        // The section keys include port order.
+        for (row, device) in rows.zip(groups.iter().flat_map(|group| &group.devices)) {
+            row.update(device, self.shows_power());
         }
-        *self.devices.borrow_mut() = devices;
     }
 
     /// Replaces the rows, keeping the selection of ports that remain.
@@ -510,7 +503,6 @@ impl Window {
             }
             for device in &group.devices {
                 let row = Box::new(PortRow::new(device.port.number.number()));
-                row.update(device, self.shows_power());
                 entries.push(Entry::Port(row, device.id()));
                 hubs.push(serial.clone());
             }
@@ -579,24 +571,24 @@ impl Window {
     }
 
     fn selected_ids(&self) -> Vec<DeviceId> {
-        let selected = self.list.selected_rows();
         self.entries
             .borrow()
             .iter()
             .filter_map(|entry| match entry {
-                Entry::Port(row, id) if selected.contains(&row.row) => Some(id.clone()),
+                Entry::Port(row, id) if row.row.is_selected() => Some(id.clone()),
                 _ => None,
             })
             .collect()
     }
 
     pub fn selected(&self) -> Vec<Device> {
-        let ids = self.selected_ids();
-        self.devices
+        self.entries
             .borrow()
             .iter()
-            .filter(|device| ids.contains(&device.id()))
-            .cloned()
+            .filter_map(|entry| match entry {
+                Entry::Port(row, _) if row.row.is_selected() => row.device(),
+                _ => None,
+            })
             .collect()
     }
 
@@ -633,7 +625,6 @@ impl Window {
     fn show_selection(&self) {
         let selected = self.selected();
         let actions = DeviceActions::new(&selected);
-        let labels = actions.power_labels();
         let headers = self.headers.borrow();
         let mut showing_hub = false;
         for header in headers.iter() {
@@ -652,6 +643,10 @@ impl Window {
             self.clear_hub();
             self.inspector.show(&selected, self.shows_power(), &actions);
         }
+        if *self.actions.borrow() == actions {
+            return;
+        }
+        let labels = actions.power_labels();
         for (name, enabled) in [
             ("restore", actions.restore.is_some()),
             ("revive", actions.restore.is_some()),
@@ -672,21 +667,19 @@ impl Window {
                 action.set_enabled(enabled);
             }
         }
-        if *self.actions.borrow() != actions {
-            // Targets or setpoints can change even when the labels stay the same.
-            if let Some(menu) = self.context.upgrade() {
-                if menu.get_visible() {
-                    menu.popdown();
-                } else {
-                    // The menu may still be waiting for GTK to lay out its sections.
-                    menu.unparent();
-                }
+        // Targets or setpoints can change even when the labels stay the same.
+        if let Some(menu) = self.context.upgrade() {
+            if menu.get_visible() {
+                menu.popdown();
+            } else {
+                // The menu may still be waiting for GTK to lay out its sections.
+                menu.unparent();
             }
-            self.actions_button.popdown();
-            self.actions_button
-                .set_menu_model(Some(&action_menu(&actions, false)));
-            self.actions.replace(actions);
         }
+        self.actions_button.popdown();
+        self.actions_button
+            .set_menu_model(Some(&action_menu(&actions, false)));
+        self.actions.replace(actions);
     }
 
     fn act(&self, name: &str) {

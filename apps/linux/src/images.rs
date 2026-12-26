@@ -583,7 +583,6 @@ struct ReleasePicker {
     search: gtk::SearchEntry,
     models: gtk::ListBox,
     stack: gtk::Stack,
-    catalog: RefCell<Option<Vec<CatalogModel>>>,
     releases: RefCell<Vec<(Release, DownloadControl, Request)>>,
     owner: Weak<App>,
 }
@@ -637,15 +636,8 @@ impl ReleasePicker {
             search,
             models,
             stack,
-            catalog: RefCell::default(),
             releases: RefCell::default(),
             owner: images.owner.clone(),
-        });
-        let weak = Rc::downgrade(&this);
-        this.search.connect_search_changed(move |_| {
-            if let Some(this) = weak.upgrade() {
-                this.show_models();
-            }
         });
         *images.picker.borrow_mut() = Rc::downgrade(&this);
         this.dialog.present(Some(&images.dialog));
@@ -671,8 +663,7 @@ impl ReleasePicker {
                             m.name.to_lowercase(),
                         )
                     });
-                    *this.catalog.borrow_mut() = Some(models);
-                    this.show_models();
+                    this.show_models(models);
                 }
                 Ok(_) => this.show_problem("The agent sent an unexpected command reply."),
                 Err(message) => this.show_problem(&message),
@@ -697,15 +688,14 @@ impl ReleasePicker {
         self.stack.set_visible_child_name("problem");
     }
 
-    fn show_models(self: &Rc<Self>) {
-        let catalog = self.catalog.borrow();
-        let Some(catalog) = catalog.as_ref() else {
-            return;
-        };
-        self.models.remove_all();
-        let search = self.search.text().to_lowercase();
-        let mut shown = 0;
-        for entry in catalog.iter().filter(|entry| matches_model(entry, &search)) {
+    fn show_models(self: &Rc<Self>, catalog: Vec<CatalogModel>) {
+        self.models.set_placeholder(Some(
+            &adw::StatusPage::builder()
+                .icon_name("edit-find-symbolic")
+                .title("No Results")
+                .build(),
+        ));
+        for entry in &catalog {
             let row = model_row(entry);
             row.set_activatable(true);
             row.add_prefix(
@@ -715,29 +705,31 @@ impl ReleasePicker {
                     .build(),
             );
             row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
-            let (weak, entry) = (Rc::downgrade(self), entry.clone());
-            row.connect_activated(move |_| {
-                if let Some(this) = weak.upgrade() {
-                    this.show_releases(entry.clone());
-                }
-            });
             self.models.append(&row);
-            shown += 1;
         }
-        if shown == 0 {
-            if self.stack.child_by_name("empty").is_none() {
-                self.stack.add_named(
-                    &adw::StatusPage::builder()
-                        .icon_name("edit-find-symbolic")
-                        .title("No Results")
-                        .build(),
-                    Some("empty"),
-                );
+        // Filtering hides rows without changing their indices in the catalog.
+        let catalog = Rc::new(catalog);
+        let weak = Rc::downgrade(self);
+        let entries = catalog.clone();
+        self.models.connect_row_activated(move |_, row| {
+            if let Some(this) = weak.upgrade() {
+                this.show_releases(entries[row.index() as usize].clone());
             }
-            self.stack.set_visible_child_name("empty");
-        } else {
-            self.stack.set_visible_child_name("models");
-        }
+        });
+        let search = self.search.clone();
+        self.models.set_filter_func(move |row| {
+            matches_model(
+                &catalog[row.index() as usize],
+                &search.text().to_lowercase(),
+            )
+        });
+        let models = self.models.downgrade();
+        self.search.connect_search_changed(move |_| {
+            if let Some(models) = models.upgrade() {
+                models.invalidate_filter();
+            }
+        });
+        self.stack.set_visible_child_name("models");
     }
 
     fn show_downloads(&self, store: Option<&iasis_api::Images>) {

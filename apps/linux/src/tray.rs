@@ -1,5 +1,7 @@
 //! The tray icon shows each hub's devices and the download under way.
 
+use std::{cell::RefCell, sync::Arc};
+
 use gtk::{gio, glib::prelude::*};
 use iasis_api::{Overall, PortStatus, State};
 use ksni::{
@@ -24,8 +26,37 @@ pub enum Command {
     Quit,
 }
 
-pub struct Tray {
-    pub state: Option<State>,
+/// Only changes visible in the icon or menu need a D-Bus update.
+pub struct Indicator {
+    handle: Handle<Tray>,
+    shown: RefCell<Arc<Menu>>,
+}
+
+impl Indicator {
+    pub fn show(&self, state: Option<&State>, groups: &[HubDevices]) {
+        let menu = Menu::new(state, groups);
+        if **self.shown.borrow() != menu {
+            let menu = Arc::new(menu);
+            self.shown.replace(menu.clone());
+            self.handle.update(move |tray| tray.menu = menu);
+        }
+    }
+}
+
+#[derive(PartialEq)]
+struct Menu {
+    overall: Overall,
+    rows: Vec<Row>,
+}
+
+#[derive(PartialEq)]
+enum Row {
+    Item(String, &'static str, Option<Command>),
+    Separator,
+}
+
+struct Tray {
+    menu: Arc<Menu>,
     commands: async_channel::Sender<Command>,
 }
 
@@ -34,15 +65,20 @@ const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 
 /// Shows the tray icon whenever the desktop runs a tray, including one that starts later, as
 /// GNOME's AppIndicator extension can at login.
-pub fn spawn(commands: async_channel::Sender<Command>) -> Option<Handle<Tray>> {
-    Tray {
-        state: None,
+pub fn spawn(commands: async_channel::Sender<Command>) -> Option<Indicator> {
+    let menu = Arc::new(Menu::new(None, &[]));
+    let handle = Tray {
+        menu: menu.clone(),
         commands,
     }
     .assume_sni_available(true)
     .spawn()
     .inspect_err(|error| eprintln!("No tray icon: {error}"))
-    .ok()
+    .ok()?;
+    Some(Indicator {
+        handle,
+        shown: RefCell::new(menu),
+    })
 }
 
 /// Whether the desktop's tray is running now.
@@ -63,37 +99,12 @@ pub fn watcher_running(bus: &gio::DBusConnection) -> bool {
     .is_some_and(|(running,)| running)
 }
 
-/// Menu labels mark access keys with underscores.
-fn label(text: &str) -> String {
-    text.replace('_', "__")
-}
-
-impl Tray {
-    fn item(&self, text: &str, command: Option<Command>) -> MenuItem<Self> {
-        StandardItem {
-            label: label(text),
-            enabled: command.is_some(),
-            activate: Box::new(move |tray: &mut Self| {
-                if let Some(command) = &command {
-                    let _ = tray.commands.send_blocking(command.clone());
-                }
-            }),
-            ..Default::default()
-        }
-        .into()
+impl Row {
+    fn item(text: &str, command: Option<Command>) -> Self {
+        Self::Item(text.into(), "", command)
     }
 
-    fn icon_item(&self, text: &str, icon: &str, command: Option<Command>) -> MenuItem<Self> {
-        match self.item(text, command) {
-            MenuItem::Standard(mut item) => {
-                item.icon_name = icon.into();
-                item.into()
-            }
-            item => item,
-        }
-    }
-
-    fn device(&self, device: &Device) -> MenuItem<Self> {
+    fn device(device: &Device) -> Self {
         let number = device.port.number.number();
         let mut text = match device.name() {
             Some(name) => format!("{number}  {}", model::short_name(name)),
@@ -123,19 +134,12 @@ impl Tray {
             Mark::None if display.note.is_some() => INFO_ICON,
             Mark::None => "",
         };
-        self.icon_item(&text, icon, Some(Command::OpenDevice(device.id())))
+        Self::Item(text, icon, Some(Command::OpenDevice(device.id())))
     }
 
-    /// Without the agent, nothing is connected.
-    fn overall(&self) -> Overall {
-        self.state
-            .as_ref()
-            .map_or(Overall::Offline, |state| state.overall)
-    }
-
-    fn hub(&self, group: &HubDevices) -> Vec<MenuItem<Self>> {
+    fn hub(group: &HubDevices) -> Vec<Self> {
         let details = Command::HubDetails(group.hub.serial.clone());
-        let mut items = vec![self.item(&group.hub.title, Some(details.clone()))];
+        let mut items = vec![Row::item(&group.hub.title, Some(details.clone()))];
         let devices: Vec<&Device> = group
             .devices
             .iter()
@@ -152,20 +156,20 @@ impl Tray {
             hub.display.message.as_deref()
         };
         if let Some(notice) = message {
-            items.push(self.icon_item(notice, "dialog-warning-symbolic", None));
+            items.push(Row::Item(notice.into(), "dialog-warning-symbolic", None));
         }
         if group.updating {
-            items.push(self.item("Updating IasisOS…", None));
+            items.push(Row::item("Updating IasisOS…", None));
         } else if hub.update.is_some() {
-            items.push(self.icon_item(
-                "Update Available",
+            items.push(Row::Item(
+                "Update Available".into(),
                 crate::window::DOWNLOAD_ICON,
                 Some(details),
             ));
         } else if devices.is_empty() && message.is_none() {
-            items.push(self.item("No Devices", None));
+            items.push(Row::item("No Devices", None));
         }
-        items.extend(devices.into_iter().map(|device| self.device(device)));
+        items.extend(devices.into_iter().map(Row::device));
         items
     }
 }
@@ -180,7 +184,7 @@ impl ksni::Tray for Tray {
     }
 
     fn icon_name(&self) -> String {
-        match self.overall() {
+        match self.menu.overall {
             Overall::Offline => "tools.iasis-offline-symbolic",
             Overall::Ready => "tools.iasis-symbolic",
             Overall::Busy => "tools.iasis-busy-symbolic",
@@ -190,7 +194,7 @@ impl ksni::Tray for Tray {
     }
 
     fn tool_tip(&self) -> ToolTip {
-        let title = match self.overall() {
+        let title = match self.menu.overall {
             Overall::Offline => "Iasis, no hub connected",
             Overall::Ready => "Iasis, ready",
             Overall::Busy => "Iasis, busy",
@@ -207,15 +211,38 @@ impl ksni::Tray for Tray {
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
+        self.menu
+            .rows
+            .iter()
+            .map(|row| {
+                let Row::Item(text, icon, command) = row else {
+                    return MenuItem::Separator;
+                };
+                let command = command.clone();
+                StandardItem {
+                    // Menu labels mark access keys with underscores.
+                    label: text.replace('_', "__"),
+                    icon_name: (*icon).into(),
+                    enabled: command.is_some(),
+                    activate: Box::new(move |tray: &mut Self| {
+                        if let Some(command) = &command {
+                            let _ = tray.commands.send_blocking(command.clone());
+                        }
+                    }),
+                    ..Default::default()
+                }
+                .into()
+            })
+            .collect()
+    }
+}
+
+impl Menu {
+    fn new(state: Option<&State>, groups: &[HubDevices]) -> Self {
         let mut items = Vec::new();
-        let groups = self
-            .state
-            .as_ref()
-            .map(model::hub_devices)
-            .unwrap_or_default();
         if groups.is_empty() {
-            items.push(self.item(
-                if self.state.is_none() {
+            items.push(Row::item(
+                if state.is_none() {
                     "Agent Not Running"
                 } else {
                     "No Hubs Connected"
@@ -223,24 +250,27 @@ impl ksni::Tray for Tray {
                 None,
             ));
         }
-        for group in &groups {
-            items.extend(self.hub(group));
+        for group in groups {
+            items.extend(Row::hub(group));
         }
-        if let Some(download) = self.state.as_ref().and_then(Download::new) {
-            items.push(MenuItem::Separator);
-            items.push(self.icon_item(
-                &format!("Downloading {} — {}%", download.title, download.percent),
+        if let Some(download) = state.and_then(Download::new) {
+            items.push(Row::Separator);
+            items.push(Row::Item(
+                format!("Downloading {} — {}%", download.title, download.percent),
                 crate::window::DOWNLOAD_ICON,
                 Some(Command::Images),
             ));
         }
-        items.push(MenuItem::Separator);
-        items.push(self.item("Open Iasis", Some(Command::Open)));
-        items.push(self.item("Activity", Some(Command::Activity)));
-        items.push(self.item("Preferences", Some(Command::Preferences)));
-        items.push(MenuItem::Separator);
-        items.push(self.item("Quit", Some(Command::Quit)));
-        items
+        items.push(Row::Separator);
+        items.push(Row::item("Open Iasis", Some(Command::Open)));
+        items.push(Row::item("Activity", Some(Command::Activity)));
+        items.push(Row::item("Preferences", Some(Command::Preferences)));
+        items.push(Row::Separator);
+        items.push(Row::item("Quit", Some(Command::Quit)));
+        Self {
+            overall: state.map_or(Overall::Offline, |s| s.overall),
+            rows: items,
+        }
     }
 }
 
@@ -329,8 +359,11 @@ mod tests {
         };
         let mut state = fixtures::state();
         let id = model::devices(&state)[1].id();
-        tray.update(|tray| tray.state = Some(state.clone()))
-            .unwrap();
+        tray.show(Some(&state), &model::hub_devices(&state));
+        let shown = tray.shown.borrow().clone();
+        state.hubs[0].ports[1].measured_mw = Some(8000);
+        tray.show(Some(&state), &model::hub_devices(&state));
+        assert!(Arc::ptr_eq(&shown, &tray.shown.borrow()));
         let layout = menu("GetLayout", (0, -1, vec!["label"]).to_variant());
         let item = layout
             .child_value(1)
@@ -348,7 +381,7 @@ mod tests {
         port.generation += 1;
         port.ecid = Some("0000000000001234".into());
         port.serial = Some("REPLACEMENT".into());
-        tray.update(|tray| tray.state = Some(state)).unwrap();
+        tray.show(Some(&state), &model::hub_devices(&state));
         menu(
             "Event",
             (old_id, "clicked", 0.to_variant(), 0u32).to_variant(),

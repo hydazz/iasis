@@ -45,7 +45,8 @@ impl Failure {
 /// Follow the agent's state on a thread of its own, looking for the agent again each second
 /// while it is absent.
 pub fn follow() -> async_channel::Receiver<Event> {
-    let (sender, receiver) = async_channel::unbounded();
+    // Let the watch socket apply backpressure while the UI is busy.
+    let (sender, receiver) = async_channel::bounded(1);
     thread::Builder::new()
         .name("agent".into())
         .spawn(move || {

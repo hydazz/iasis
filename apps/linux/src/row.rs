@@ -362,6 +362,10 @@ impl PortRow {
         }
     }
 
+    pub fn device(&self) -> Option<Device> {
+        self.shown.borrow().clone()
+    }
+
     pub fn show_power(&self, power: bool) {
         if let Some(device) = self.shown.borrow().as_ref() {
             self.show_status(device, power);

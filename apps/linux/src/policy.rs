@@ -37,8 +37,7 @@ struct Selection {
 }
 
 impl PolicyEditor {
-    pub fn new() -> Rc<Self> {
-        let widget = adw::PreferencesGroup::new();
+    pub fn new(widget: adw::PreferencesGroup) -> Rc<Self> {
         let mixed = gtk::StringList::new(&[]);
         let sections = gio::ListStore::new::<gtk::StringList>();
         sections.append(&gtk::StringList::new(&["Automatic", "Limit", "Priority"]));
