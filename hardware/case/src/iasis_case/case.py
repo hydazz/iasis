@@ -517,10 +517,14 @@ def _shell(lay: Layout) -> Part:
     return cast(Part, shell)
 
 
+def _post_envelope(lay: Layout, gap: float = 0) -> Cone:
+    return Cone(POST_TIP_D / 2 + gap, POST_D / 2 + gap, lay.post_height, align=BASE)
+
+
 def _posts(lay: Layout) -> Part:
     top_in = lay.top_inside
     outside = extrude(Pos(0, 0, lay.seat) * _outline(lay), amount=top_in - lay.seat + 1)
-    post = Cone(POST_TIP_D / 2, POST_D / 2, lay.post_height, align=BASE)
+    post = _post_envelope(lay)
     post -= Cylinder(INSERT_HOLE_D / 2, INSERT_HOLE_DEPTH, align=BASE)
     return cast(Part, Compound([Pos(f.x, f.y, lay.seat) * post for f in lay.fasteners]) & outside)
 
@@ -580,13 +584,15 @@ def led_bracket(lay: Layout) -> Part:
     # Y from the inside front wall, Z from the populated face of the board.
     wall = lay.cavity.bounding_box().min.Y
     front = BRACKET_GAP
-    top = lay.top_inside - lay.seat - BRACKET_GAP
+    roof = lay.top_inside - lay.seat
+    top = roof - BRACKET_GAP
     xs = {ref: lay.board.box(ref).center().X for ref in LIGHTS}
 
     def block(x0: float, x1: float, y0: float, y1: float, z0: float, z1: float) -> Part:
         return Pos((x0 + x1) / 2, (y0 + y1) / 2, z0) * Box(x1 - x0, y1 - y0, z1 - z0, align=BASE)
 
-    rail = block(min(xs.values()), max(xs.values()), front, 2.85, 3.65, 5.65)
+    rail_back, rail_top = 2.85, 5.65
+    rail = block(min(xs.values()), max(xs.values()), front, rail_back, 3.65, rail_top)
     # Bridge above the capacitor, then close the relief at 45 degrees.
     relief = extrude(
         Polygon(
@@ -603,22 +609,30 @@ def led_bracket(lay: Layout) -> Part:
     for ref, x in xs.items():
         # The five port LEDs have a socket on the right. The status LED sits beside R1171.
         right = 4.1 if ref == "D1170" else 4.05
-        cup = block(-4.1, right, front, 3.85, front, 5.65)
+        cup = block(-4.1, right, front, 3.85, front, rail_top)
         cup -= block(-2.7, 2.7, 0, 2.65, 0, 2.8)
         cup -= relief
         if ref == "D1170":
             cup -= block(-5, -2.4, 2.85, 4, 0, 0.85)
         rail += Pos(x) * cup
 
-    # Size the shoulders and tabs at the widest point of the tapered posts they reach.
-    radius = (POST_TIP_D + (POST_D - POST_TIP_D) * top / lay.post_height) / 2
+    # The tapered posts are widest when the bracket seats against the roof.
+    radius = (POST_TIP_D + (POST_D - POST_TIP_D) * roof / lay.post_height) / 2
     tab = radius + TAB_GAP
     posts = [f for f in lay.fasteners if f.y < 0 and (lay.divider_x is None or f.x > lay.divider_x)]
-    for post, side in zip(sorted(posts, key=lambda f: f.x), (-1, 1), strict=True):
+    left_post, right_post = sorted(posts, key=lambda f: f.x)
+    # Relieve the backs of the end cups before adding the locating shoulders.
+    post_clearance = _post_envelope(lay, TAB_GAP)
+    for post, side in ((left_post, -1), (right_post, 1)):
         y = post.y - wall
+        rail -= Pos(post.x, y) * post_clearance
         end = block(-tab - 2.75, 0.6, front, y - radius - BRACKET_GAP, 4, top)
         end += block(-tab - 2.75, -tab, front, y + 1.05, 4, top)
         rail += Pos(post.x) * (end if side == 1 else end.mirror(Plane.YZ))
+
+    # Support the span against the lid while the case is upside down.
+    centre = (left_post.x + right_post.x) / 2
+    rail += block(centre - 1.5, centre + 1.5, front, rail_back, rail_top, top)
 
     # Trim the end cups to the corner radii throughout the bracket's lateral travel.
     rail = Pos(0, wall, lay.seat) * rail

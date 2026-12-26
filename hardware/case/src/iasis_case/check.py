@@ -3,6 +3,7 @@
 from itertools import combinations
 
 from build123d import (
+    Axis,
     BoundBox,
     Box,
     Compound,
@@ -112,6 +113,15 @@ def _lights(r: Report, a: case.Assembly, parts: list[tuple[str, Shape]]) -> None
     lay, bracket = a.lay, a.bracket
     hits = nearby(bracket, parts, case.MIN_GAP)
     r.check(not hits, "LED bracket clears the populated board" + _names(hits))
+    seated = Pos(0, 0, case.BRACKET_GAP) * bracket
+    pads = seated.faces().filter_by(Axis.Z).group_by(Axis.Z)[-1]
+    for name, lid in a.lids.items():
+        r.check(
+            len(pads) == 3
+            and lid.part.distance_to(bracket) >= case.BRACKET_GAP - 1e-6
+            and all(lid.part.distance_to(pad) < 1e-6 for pad in pads),
+            f"{name}: both ends and the centre of the LED bracket seat against the lid",
+        )
     w, d, h = case.LIGHT_PACKAGE
     blocked = []
     shaded = []
