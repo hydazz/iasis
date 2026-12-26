@@ -177,7 +177,7 @@ impl Port<'_> {
         log!(
             Info,
             port self.index,
-            "supplying {}V, limited to {}A",
+            "setpoint {}V, current limit {}A",
             Milli(setpoint.millivolts.into()),
             Milli(setpoint.milliamps.into())
         );
