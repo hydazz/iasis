@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using Iasis.Agent;
 using Iasis.Devices;
 using Xunit;
@@ -113,23 +114,32 @@ public class DeviceTests
         Assert.Equal([new Confirmed("00100000a5150007"), new Confirmed("00020000a5150009", "26B131")], confirmation.Request(false).Devices);
     }
 
+    private sealed record Bench(Dictionary<int, SetupAction> Setup, Case[] Cases);
+    private sealed record Case(int[] Ports, List<Selection>? Dfu, List<Selection>? Restart, List<Selection>? Restore,
+        List<Selection>? Advance, List<Selection>? Cycle, int[] On, int[] Off);
+
     [Fact]
-    public void ActionsRequireEverySelectedDevice()
+    public void BenchSelections()
     {
         var state = Fixtures.State;
-        const string hub = "A0000000A5150010";
-        var all = Actions(state.Devices());
-        Target mac = new(2, 2, "00100000a5150007");
-        Target other = new(4, 4, "00020000a5150009");
-        Assert.Null(all.Dfu);
-        Assert.Null(all.Restart);
-        Assert.Null(all.Revive);
-        var pair = Actions([state.Devices()[1], state.Devices()[3]]);
-        Assert.Equal(Fixtures.Wire(new DfuRequest([new(hub, 77, [other])])), Fixtures.Wire(pair.Dfu));
-        Assert.Equal(Fixtures.Wire(new RestartRequest([new(hub, 77, [mac, other])])), Fixtures.Wire(pair.Restart));
-
-        state.Hubs[0].Ports[1].Restore = true;
-        Assert.Equal(Fixtures.Wire(new ReviveRequest([new(hub, 77, [mac])], false)), Fixtures.Wire(new ReviveRequest(Actions([state.Devices()[1]]).Restore!, false)));
+        var json = File.ReadAllText(Fixtures.Path("selections.json"));
+        var bench = JsonSerializer.Deserialize<Bench>(json, JsonSerializerOptions.Web)!;
+        foreach (var (port, setup) in bench.Setup)
+        {
+            state.Hubs[0].Ports[port - 1].AdvanceSetup = setup;
+        }
+        foreach (var example in bench.Cases)
+        {
+            var actions = Actions(state.Devices().Where(device => example.Ports.Contains(device.Port.Number)));
+            Assert.Equal(Fixtures.Wire(example.Dfu is null ? null : new DfuRequest(example.Dfu)), Fixtures.Wire(actions.Dfu));
+            Assert.Equal(Fixtures.Wire(example.Restart is null ? null : new RestartRequest(example.Restart)), Fixtures.Wire(actions.Restart));
+            Assert.Equal(Fixtures.Wire(example.Restore is null ? null : new PlanRequest(example.Restore, Operation.Restore)),
+                Fixtures.Wire(actions.Restore is null ? null : new PlanRequest(actions.Restore, Operation.Restore)));
+            Assert.Equal(Fixtures.Wire(example.Advance is null ? null : new AdvanceSetupRequest(example.Advance)), Fixtures.Wire(actions.AdvanceSetup));
+            Assert.Equal(Fixtures.Wire(example.Cycle is null ? null : new PowerCycleRequest(example.Cycle)), Fixtures.Wire(actions.PowerCycle));
+            Assert.Equal(example.On.Select(port => new PowerRequest(state.Hubs[0].Serial, port, true)), actions.PowerOn);
+            Assert.Equal(example.Off.Select(port => new PowerRequest(state.Hubs[0].Serial, port, false)), actions.PowerOff);
+        }
     }
 
     [Fact]
@@ -192,9 +202,6 @@ public class DeviceTests
         Assert.Equal([new PowerRequest(hub.Serial, 1, true)], new[] { rows[0], rows[1], rows[4] }.PowerRequests(true));
         hub.Ports[0].Switchable = false;
         Assert.Empty(state.Devices()[..2].PowerRequests(true));
-
-        Assert.Equal(2, Assert.Single(Assert.Single(Actions(rows[1..2]).PowerCycle!.Hubs).Targets).Port);
-        Assert.Null(Actions(new[] { rows[1], rows[3] }).PowerCycle);
     }
 
     [Fact]
@@ -228,26 +235,6 @@ public class DeviceTests
         device.Port.Status = new PortStatus.WaitingForPower();
         Assert.Empty(Actions([device]).PowerOn);
         Assert.Single(Actions([device]).PowerOff);
-    }
-
-    [Fact]
-    public void AdvanceSetupLeavesOutDevicesWithNothingLeftToSetUp()
-    {
-        var state = Fixtures.State;
-        IEnumerable<int> Offered(int[] ports) =>
-            Actions(state.Devices().Where(device => ports.Contains(device.Port.Number))).AdvanceSetup?.Hubs
-                .SelectMany(hub => hub.Targets).Select(target => target.Port) ?? [];
-        state.Hubs[0].Ports[1].AdvanceSetup = SetupAction.Advance;
-        state.Hubs[0].Ports[3].AdvanceSetup = SetupAction.Complete;
-        Assert.Equal([2], Offered([2, 4]));
-        Assert.Empty(Offered([4]));
-
-        state.Hubs[0].Ports[2].AdvanceSetup = SetupAction.Check;
-        Assert.Equal([2, 3], Offered([2, 3, 4]));
-
-        // A device that can't take Advance Setup withholds it.
-        state.Hubs[0].Ports[3].AdvanceSetup = null;
-        Assert.Empty(Offered([2, 4]));
     }
 
     [Fact]

@@ -731,13 +731,6 @@ mod tests {
         assert_eq!(actions(&group).power_on, [command(0, true)]);
         state.hubs[0].ports[0].switchable = false;
         assert!(actions(&devices(&state)[..2]).power_on.is_empty());
-
-        assert_eq!(actions(&list[1..2]).power_cycle, selections(&[&list[1]]));
-        assert!(
-            actions(&[list[1].clone(), list[3].clone()])
-                .power_cycle
-                .is_none()
-        );
     }
 
     #[test]
@@ -855,35 +848,54 @@ mod tests {
     }
 
     #[test]
-    fn actions_require_every_selected_device() {
+    fn bench_selections() {
+        #[derive(serde::Deserialize)]
+        struct Bench {
+            setup: std::collections::BTreeMap<u8, SetupAction>,
+            cases: Vec<Case>,
+        }
+
+        #[derive(serde::Deserialize)]
+        struct Case {
+            ports: Vec<u8>,
+            dfu: Option<Vec<Selection>>,
+            restart: Option<Vec<Selection>>,
+            restore: Option<Vec<Selection>>,
+            advance: Option<Vec<Selection>>,
+            cycle: Option<Vec<Selection>>,
+            on: Vec<u8>,
+            off: Vec<u8>,
+        }
+
         let mut state = fixtures::state();
-        let hub = "A0000000A5150010";
-        let all = actions(&devices(&state));
-        let (mac, other) = (
-            target(2, 2, 0x0010_0000_a515_0007),
-            target(4, 4, 0x0002_0000_a515_0009),
-        );
-        assert!(all.dfu.is_none() && all.restart.is_none());
-        let selection = |targets: Vec<Target>| {
-            vec![Selection {
-                hub: hub.into(),
-                session: 77,
-                targets,
-            }]
-        };
-        let list = devices(&state);
-        let pair = actions(&[list[1].clone(), list[3].clone()]);
-        assert_eq!(pair.dfu, Some(selection(vec![other])));
-        assert_eq!(pair.restart, Some(selection(vec![mac, other])));
-        assert_eq!(
-            actions(&[list[3].clone()]).dfu,
-            Some(selection(vec![other]))
-        );
-        state.hubs[0].ports[1].restore = true;
-        assert_eq!(
-            actions(&[devices(&state)[1].clone()]).restore,
-            Some(selection(vec![mac]))
-        );
+        let json = include_str!("../../../crates/api/fixtures/selections.json");
+        let bench: Bench = serde_json::from_str(json).unwrap();
+        for (port, setup) in bench.setup {
+            state.hubs[0].ports[usize::from(port - 1)].advance_setup = Some(setup);
+        }
+        for case in bench.cases {
+            let offered = actions(&on(&state, &case.ports));
+            assert_eq!(offered.dfu, case.dfu);
+            assert_eq!(offered.restart, case.restart);
+            assert_eq!(offered.restore, case.restore);
+            assert_eq!(offered.advance_setup, case.advance);
+            assert_eq!(offered.power_cycle, case.cycle);
+            for (requests, expected, on) in [
+                (offered.power_on, case.on, true),
+                (offered.power_off, case.off, false),
+            ] {
+                let expected: Vec<_> = expected
+                    .into_iter()
+                    .map(|number| Request::Power {
+                        hub: state.hubs[0].serial.clone(),
+                        port: port(number),
+                        on,
+                        supply: None,
+                    })
+                    .collect();
+                assert_eq!(requests, expected);
+            }
+        }
     }
 
     #[test]
@@ -910,32 +922,13 @@ mod tests {
     }
 
     #[test]
-    fn advance_setup_leaves_out_devices_with_nothing_left_to_set_up() {
+    fn setup_label_counts_only_remaining_devices() {
         let mut state = fixtures::state();
-        let offered = |state: &State, ports: &[u8]| -> Vec<u8> {
-            match actions(&on(state, ports)).advance_setup {
-                None => Vec::new(),
-                Some(hubs) => hubs
-                    .iter()
-                    .flat_map(|hub| &hub.targets)
-                    .map(|target| target.port.number())
-                    .collect(),
-            }
-        };
         state.hubs[0].ports[1].advance_setup = Some(SetupAction::Advance);
         state.hubs[0].ports[3].advance_setup = Some(SetupAction::Complete);
-        assert_eq!(offered(&state, &[2, 4]), [2]);
         assert_eq!(
             actions(&on(&state, &[2, 4])).device_labels()[4],
             "Advance Setup on 1 Device"
         );
-        assert!(offered(&state, &[4]).is_empty());
-
-        state.hubs[0].ports[2].advance_setup = Some(SetupAction::Check);
-        assert_eq!(offered(&state, &[2, 3, 4]), [2, 3]);
-
-        // A device that can't take Advance Setup withholds it.
-        state.hubs[0].ports[3].advance_setup = None;
-        assert!(offered(&state, &[2, 4]).is_empty());
     }
 }

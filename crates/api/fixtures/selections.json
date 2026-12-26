@@ -1,0 +1,157 @@
+{
+  "setup": { "2": "advance", "3": "check", "4": "complete" },
+  "cases": [
+    {
+      "ports": [1, 2, 3, 4, 5],
+      "dfu": null,
+      "restart": null,
+      "restore": null,
+      "advance": null,
+      "cycle": null,
+      "on": [],
+      "off": []
+    },
+    {
+      "ports": [2],
+      "dfu": null,
+      "restart": [
+        {
+          "hub": "A0000000A5150010",
+          "session": 77,
+          "targets": [
+            { "port": 2, "generation": 2, "ecid": "00100000a5150007" }
+          ]
+        }
+      ],
+      "restore": null,
+      "advance": [
+        {
+          "hub": "A0000000A5150010",
+          "session": 77,
+          "targets": [
+            { "port": 2, "generation": 2, "ecid": "00100000a5150007" }
+          ]
+        }
+      ],
+      "cycle": [
+        {
+          "hub": "A0000000A5150010",
+          "session": 77,
+          "targets": [
+            { "port": 2, "generation": 2, "ecid": "00100000a5150007" }
+          ]
+        }
+      ],
+      "on": [],
+      "off": [2]
+    },
+    {
+      "ports": [2, 4],
+      "dfu": [
+        {
+          "hub": "A0000000A5150010",
+          "session": 77,
+          "targets": [
+            { "port": 4, "generation": 4, "ecid": "00020000a5150009" }
+          ]
+        }
+      ],
+      "restart": [
+        {
+          "hub": "A0000000A5150010",
+          "session": 77,
+          "targets": [
+            { "port": 2, "generation": 2, "ecid": "00100000a5150007" },
+            { "port": 4, "generation": 4, "ecid": "00020000a5150009" }
+          ]
+        }
+      ],
+      "restore": null,
+      "advance": [
+        {
+          "hub": "A0000000A5150010",
+          "session": 77,
+          "targets": [
+            { "port": 2, "generation": 2, "ecid": "00100000a5150007" }
+          ]
+        }
+      ],
+      "cycle": null,
+      "on": [],
+      "off": [2, 4]
+    },
+    {
+      "ports": [2, 3, 4],
+      "dfu": null,
+      "restart": null,
+      "restore": null,
+      "advance": [
+        {
+          "hub": "A0000000A5150010",
+          "session": 77,
+          "targets": [
+            { "port": 2, "generation": 2, "ecid": "00100000a5150007" },
+            { "port": 3, "generation": 3, "ecid": null }
+          ]
+        }
+      ],
+      "cycle": null,
+      "on": [],
+      "off": []
+    },
+    {
+      "ports": [1, 4],
+      "dfu": [
+        {
+          "hub": "A0000000A5150010",
+          "session": 77,
+          "targets": [
+            { "port": 4, "generation": 4, "ecid": "00020000a5150009" }
+          ]
+        }
+      ],
+      "restart": [
+        {
+          "hub": "A0000000A5150010",
+          "session": 77,
+          "targets": [
+            { "port": 4, "generation": 4, "ecid": "00020000a5150009" }
+          ]
+        }
+      ],
+      "restore": [
+        {
+          "hub": "A0000000A5150010",
+          "session": 77,
+          "targets": [
+            { "port": 4, "generation": 4, "ecid": "00020000a5150009" }
+          ]
+        }
+      ],
+      "advance": null,
+      "cycle": null,
+      "on": [],
+      "off": [1, 4]
+    },
+    {
+      "ports": [5],
+      "dfu": null,
+      "restart": null,
+      "restore": null,
+      "advance": null,
+      "cycle": null,
+      "on": [5],
+      "off": [5]
+    },
+    {
+      "ports": [1, 5],
+      "dfu": null,
+      "restart": null,
+      "restore": null,
+      "advance": null,
+      "cycle": null,
+      "on": [],
+      "off": [1, 5]
+    }
+  ]
+}

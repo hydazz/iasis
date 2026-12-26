@@ -208,23 +208,36 @@ struct DeviceTests {
         #expect(confirmation.request(latest: false) == .restore(devices: [unresolved, other], latest: false, options: options))
     }
 
-    @Test func actionsRequireEverySelectedDevice() throws {
-        var state = try Fixtures.state
-        let hub = "A0000000A5150010"
-        let all = DeviceActions(state.devices)
-        let mac = RestoreTarget(port: 2, generation: 2, ecid: "00100000a5150007")
-        let other = RestoreTarget(port: 4, generation: 4, ecid: "00020000a5150009")
-        #expect(all.dfu == nil)
-        #expect(all.restart == nil)
-        #expect(all.restore == nil)
-        let pair = DeviceActions([state.devices[1], state.devices[3]])
-        #expect(pair.dfu == [RestoreSelection(hub: hub, session: 77, targets: [other])])
-        #expect(pair.restart == [RestoreSelection(hub: hub, session: 77, targets: [mac, other])])
-        #expect(DeviceActions([state.devices[3]]).dfu == [RestoreSelection(hub: hub, session: 77, targets: [other])])
+    @Test func benchSelections() throws {
+        struct Case: Decodable {
+            let ports: [Int]
+            let dfu, restart, restore, advance, cycle: [RestoreSelection]?
+            let on, off: [Int]
+        }
 
-        state.hubs[0].ports[1].restore = true
-        let one = DeviceActions([state.devices[1]])
-        #expect(one.restore == [RestoreSelection(hub: hub, session: 77, targets: [mac])])
+        struct Bench: Decodable {
+            let setup: [Int: AgentState.SetupAction]
+            let cases: [Case]
+        }
+
+        var state = try Fixtures.state
+        let bench = try JSONDecoder().decode(Bench.self, from: Fixtures.contract("selections.json"))
+        for (port, setup) in bench.setup {
+            state.hubs[0].ports[port - 1].advanceSetup = setup
+        }
+        for example in bench.cases {
+            let devices = state.devices.filter { example.ports.contains($0.port.number) }
+            let actions = DeviceActions(devices)
+            #expect(actions.dfu == example.dfu)
+            #expect(actions.restart == example.restart)
+            #expect(actions.restore == example.restore)
+            #expect(actions.advanceSetup == example.advance)
+            #expect(devices.powerCycle == example.cycle.map { .powerCycle(hubs: $0) })
+            for (ports, on) in [(example.on, true), (example.off, false)] {
+                let requests = ports.map { AgentRequest.power(hub: state.hubs[0].serial, port: $0, on: on, supply: nil) }
+                #expect(devices.powerRequests(on: on) == requests)
+            }
+        }
     }
 
     /// One port the hub can't switch blocks the group. Only a fault on its own retries.
@@ -241,28 +254,5 @@ struct DeviceTests {
         #expect(selected([1, 2, 5]).powerRequests(on: true) == [.power(hub: hub, port: 1, on: true)])
         state.hubs[0].ports[0].switchable = false
         #expect(selected([1, 2]).powerRequests(on: true).isEmpty)
-
-        let mac = RestoreTarget(port: 2, generation: 2, ecid: "00100000a5150007")
-        #expect(selected([2]).powerCycle == .powerCycle(hubs: [RestoreSelection(hub: hub, session: 77, targets: [mac])]))
-        #expect(selected([2, 4]).powerCycle == nil)
-    }
-
-    @Test func advanceSetupLeavesOutDevicesWithNothingLeftToSetUp() throws {
-        var state = try Fixtures.state
-        let offered = { (ports: [Int]) in
-            let devices = state.devices.filter { ports.contains($0.port.number) }
-            return DeviceActions(devices).advanceSetup?.flatMap(\.targets).map(\.port) ?? []
-        }
-        state.hubs[0].ports[1].advanceSetup = .advance
-        state.hubs[0].ports[3].advanceSetup = .complete
-        #expect(offered([2, 4]) == [2])
-        #expect(offered([4]).isEmpty)
-
-        state.hubs[0].ports[2].advanceSetup = .check
-        #expect(offered([2, 3, 4]) == [2, 3])
-
-        // A device that can't take Advance Setup withholds it.
-        state.hubs[0].ports[3].advanceSetup = nil
-        #expect(offered([2, 4]).isEmpty)
     }
 }
