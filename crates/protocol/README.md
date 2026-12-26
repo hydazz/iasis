@@ -42,7 +42,7 @@ On a trip, `fault_sample` keeps the first fault's uptime, connector voltage, pro
 
 ## Read the Timeline
 
-The hub records every port's VBUS and power agreement about 100 times a second and keeps the last 25 samples, about 250 ms. Request 11 returns them oldest first and leaves them in place. Ask often enough for replies to overlap, then skip samples you already have. Use the recorded times. The interval varies with the ADC loop, and a busy hub can miss a sample.
+The hub samples every port's VBUS and power agreement at about 100 Hz. Request 11 returns the last 25 samples (about 250 ms), oldest first, without consuming them. Overlap reads and discard duplicates by timestamp. The interval varies with the ADC loop, and a busy hub can miss a sample.
 
 `ms` is the hub's uptime for all 5 ports in the sample. Start again when `boot` changes. It's the same ID the log uses. `mv` holds single ADC conversions, with `None` for a failed one. `power` is what each port agreed to supply and how, or `None` without an agreement. `current` holds a scan of the port current monitors that finished since the previous sample, with the uptime it started at.
 
@@ -96,9 +96,11 @@ Enable and Disable act on the connector. Send `Enable(Some(setpoint))` for a man
 
 ## Store Presets
 
-`Status.presets` holds 4 slots and the boot slot. A preset is a name and a policy for each port. Send `PresetChange` with request 12 OUT. `Save` stores a preset in a slot, which is also how to rename one, `Remove` clears a slot and `Boot` chooses the slot whose policies the ports start with, or none. The transfer acknowledges after saving to flash, as `Setting` does.
+`Status.presets` holds 4 slots. `boot` selects a slot or is `None`. Each preset contains a name and a policy per port.
 
-A refused change stalls: a slot past the 4th, an empty name, a name another slot has, a policy the hub can't apply, or an empty slot to remove or start with. Removing the boot slot clears that choice. To apply a preset, send its policies as a `PolicyChange`.
+Send `PresetChange` with request 12 OUT. `Save` writes or replaces a slot, including renames. `Remove` clears a slot. `Boot` selects or clears the boot preset. The hub acknowledges after writing to flash.
+
+The hub stalls the transfer for an invalid slot, an empty or duplicate name, an unsupported policy or an empty slot selected for removal or boot. Removing the boot preset clears the selection. To apply a preset now, send its policies as a `PolicyChange`.
 
 The hub applies the boot preset whenever it starts, before any host connects. A supply waits for an input that can power it.
 

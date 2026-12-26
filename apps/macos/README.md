@@ -8,9 +8,9 @@ The [Mac app](../README.md) bundles the agent and CLI.
 
 Iasis runs on Apple silicon with macOS 26 or later. [Build the app](#build) in Xcode, or unzip a packaged `Iasis-<version>.zip` into Applications.
 
-Choose **Iasis > Check for Updates…**, or turn on **Automatically Check for Updates** in **Settings > General**. Automatic checks wait while device operations are active. If you choose to install an update while a job is running, Iasis asks before interrupting it.
+Automatic update checks wait until device operations finish. A manual update during a job asks before interrupting it.
 
-For a manual update, finish any device operations, quit Iasis, replace it in Applications and open the new copy. The app starts its matching agent.
+When replacing the app from a ZIP, finish any jobs and quit Iasis first. Opening the new copy starts its matching agent.
 
 Link the bundled command to make `iasis` available in Terminal.
 
@@ -21,17 +21,15 @@ sudo ln -sf /Applications/Iasis.app/Contents/Helpers/iasis /usr/local/bin/iasis
 
 ## Login Items
 
-Opening Iasis shows the Devices window. Iasis appears in the Dock while any app window is open, including when minimised or hidden. After you close the last window, choose **Open Iasis** from the menu bar to reopen it.
+Closing the last window leaves Iasis in the menu bar. **Open at Login** in **Settings > General** starts it there when you sign in.
 
-Choose **Quit** from the menu bar to exit the app. The `iasisd` agent starts the first time you open Iasis and continues running while you're logged in, including after you quit the app.
+The agent (`iasisd`) starts the first time you open Iasis and keeps running after you quit, until you log out.
 
-To start Iasis in the menu bar when you log in, turn on **Open at Login** in **Settings > General**.
-
-To stop or re-enable the agent, open **System Settings > General > Login Items & Extensions** and change the Iasis switch under **Background App Activity**.
+To stop or re-enable the agent, change the Iasis switch under **System Settings > General > Login Items & Extensions > Background App Activity**.
 
 ## Permissions
 
-USB internet sharing needs administrator approval on first use. Choose **Options > Allow** in the **Background Items Added** notification. If you dismissed it, choose **Open Login Items…** in Iasis and enable Iasis under **Background App Activity**.
+USB internet sharing requires administrator approval on first use. If you dismissed the approval prompt, **Open Login Items…** takes you to **Background App Activity**.
 
 Internet access and the Mac's DNS server work with **Local Network** permission off. For other LAN services, enable Iasis in **System Settings > Privacy & Security > Local Network**.
 

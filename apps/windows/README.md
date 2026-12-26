@@ -4,15 +4,15 @@ The x64 MSI includes the [desktop app](../README.md), CLI and Windows service.
 
 ## Install
 
-Run `Iasis-<version>-x64.msi`, then open **Iasis** from Start. The installer puts `iasis` on your PATH and starts the `iasisd` service at boot. Administrators and the user signed in at the computer can control the hubs.
+Install or update with `Iasis-<version>-x64.msi`. The installer adds `iasis` to PATH. The `iasisd` service starts at boot. Administrators and the user signed in at the computer can control the hubs.
 
-Closing the window leaves Iasis in the notification area. To start it there when you sign in, turn on **Open at Sign-In** in **Settings > General**. Run the new MSI to update.
+Closing the window leaves Iasis in the notification area. **Open at Sign-In** in **Settings > General** starts it there when you sign in.
 
 Service logs and app errors appear in the Application event log under **Iasis**.
 
 ## Apple Devices
 
-Restoring, reviving or setting up an iPhone or iPad requires a signed-in Windows session with [Apple Devices](https://apps.microsoft.com/detail/9NP83LWLPZ9K) open. Macs don't need it.
+For iPhone or iPad restores, revives and setup, keep [Apple Devices](https://apps.microsoft.com/detail/9NP83LWLPZ9K) running in the signed-in session. Iasis needs its service to confirm startup even when the device starts in DFU or recovery. Macs don't need it.
 
 If **Waiting for USB Driver** persists, choose **Check Windows Update** in **Details** and install the Apple USB drivers.
 

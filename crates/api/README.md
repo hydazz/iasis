@@ -53,7 +53,9 @@ A job appears only after its initial record is saved. If `can_cancel` is true, s
 
 Job IDs and saved results survive agent restarts. Reconnect and watch the same IDs. A live result can be newer than the saved record if storage fails. The agent reports the failure in the operation. After a restart, an interrupted step is `unconfirmed` and later steps are skipped. A recorded installation or erase result survives that interruption. The agent never resumes an interrupted install automatically.
 
-Revive, DFU, restart and standalone setup use physical port selections. A known ECID must still match. A firmware update excludes device work on the same hub and known downstream Iasis hubs. Updating stops power on every port and resets the policies to enabled Automatic. A bundled update returns `"firmware_current"` without restarting if the hub already runs that image or a newer compatible release. An explicit upload bypasses version and protocol checks. The agent rejects an image that excludes the hub's hardware ID.
+Revive, DFU, restart and standalone setup use physical port selections. A known ECID must still match.
+
+A firmware update excludes device work on the same hub and known downstream Iasis hubs. It interrupts power on every port. All ports restart enabled with the [boot preset](#presets) or Automatic. A bundled update returns `"firmware_current"` without restarting if the hub already runs that image or a newer compatible release. An explicit upload bypasses version and protocol checks. The agent rejects an image that excludes the hub's hardware ID.
 
 Use a model identifier from `catalog` to request its signed `releases`. Match each release's `image` to `state.images.images[].id` by SHA-256. Several models can use the same file, and a build number alone can identify several files.
 
@@ -71,7 +73,9 @@ If `state.images.error` is set, show it in Images and disable image management, 
 
 ## Read a Port
 
-Hubs are identified by a 16-digit hexadecimal USB serial. Show a hub by its `title`, which tells apart connected hubs that share a name. Ports are numbered 1–5. Use the action flags on each port to enable controls. Offer Restore and Revive when every selected device allows `restore`. `needs` identifies the entry in the agent's `missing` list that alone prevents the restore, with instructions for fixing it. `state.overall` summarises every hub for a menu bar or tray icon.
+Use the 16-digit hexadecimal USB serial to identify a hub. Its `title` distinguishes connected hubs that share a name. Ports are numbered 1-5. `state.overall` summarises all hubs.
+
+For device commands, exclude empty ports and manual supplies. Check each remaining device's action flags. Restore and Revive require `restore` on every target. If only a prerequisite is missing, `needs` identifies the entry in `state.missing` that explains how to resolve it. See the [selection examples](fixtures/selections.json) for the [bench fixture](fixtures/bench.json).
 
 The port's `status` describes current activity. For `working` and `finished`, use `kind` to select the operation in `operations` for the row indicator. An unsuccessful or unconfirmed erase takes precedence over setup. A `working` status also carries progress. Display any retained `fault` even when the port is off.
 
@@ -103,11 +107,11 @@ Use the ordered `operations` on jobs and ports for presentation. Each operation 
 
 An enrollment acknowledgement means the device accepted the request. `advance_setup` can offer enrollment before the agent knows whether a configuration is assigned. A refusal includes the error description, domain and code supplied by the device.
 
-A restore estimate is an optional UTC timestamp, also in a `working` status as `finish_at`. For a batch, show the latest estimate only while every active restore or revive has a future estimate.
+Restore estimates are optional UTC timestamps. A `working` status carries the estimate in `finish_at`.
 
 ## Show a Port
 
-Each port and hub also carries a `display`: the words the Iasis apps show, in the agent's order and precedence. Render it as it stands and choose your own icons, colours and layout. Scripts should read the fields above, which keep their meaning when the wording changes.
+The agent supplies the apps' labels, ordering and precedence in `display`. Use the underlying fields for scripts, since the wording can change.
 
 | Field                      | Contract                                                                                                      |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------- |
@@ -144,13 +148,13 @@ The `supplying` status reports `voltage` as `at_setpoint`, `below`, `above` or `
 
 `pool.budget_mw` is the available external power budget. `pool.reserved_mw` sums the ports' `reserved_mw`, including outstanding offers and estimated losses. These figures do not measure consumption.
 
-On hubs with `has_power_monitors`, a port's `measured_ua` is the connector current in microamps, positive toward the device, and `measured_mw` is its product with the connector voltage. Either is absent without a reading. `measured_output_mw` sums the ports and `measured_input_mw` is the power at the external input. A `watch` stream carries new readings about once a second.
+On hubs with `has_power_monitors`, a port's `measured_ua` is the connector current in microamps, positive toward the device, and `measured_mw` is its product with the connector voltage. Either is absent without a reading. `measured_output_mw` sums the ports and `measured_input_mw` is the power at the external input. A `watch` stream reports readings at about 1 Hz.
 
 ### Presets
 
-A hub's `presets` each give a `name`, the 5 `policies` in port order and a `display` of each policy as the apps word it. `active` marks the preset the ports match. `boot` marks the one the hub starts with whenever it has power, before any host connects. Without one, every port starts on Automatic.
+A hub stores up to 4 presets. Each entry in `presets` gives its `name`, 5 `policies` in port order and their formatted values in `display`. `active` means the policies match the current settings. `boot` marks the preset applied on every restart, even without a host. Without a boot preset, all ports start on Automatic.
 
-`save_preset` stores the policies in effect under `name`, replacing a preset of that name. The hub's `display.policies` words them the same way. A hub holds 4, and `presets_full` marks one with no slot free. `rename_preset` gives the preset `name` the name `to`. `apply_preset` changes every port together and fails without changing any if the hub can't make room. `set_boot_preset` takes a `name`, or null for none.
+`save_preset` captures the current policies under `name`, replacing any preset with that name. `presets_full` means no slot is free. `rename_preset` takes `name` and `to`. `apply_preset` changes only the policies that differ and leaves all ports unchanged if power is insufficient. `set_boot_preset` takes a `name` or null to clear the choice.
 
 `state.confirmations` gives a `message` and an `ask` flag for `power_supply` and `boot_preset`. While `ask` is set, show the message and wait for agreement before making a port a supply or applying a preset that has one. Do the same with the `boot_preset` message before choosing a boot preset that has a supply, or saving policies that include one over the boot preset. The agent carries out what it's sent without checking. When the user chooses not to be asked again, send `set_confirmation` with the `hazard` and `"ask": false`. The CLI and the apps share the answer.
 

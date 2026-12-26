@@ -15,7 +15,7 @@ mise install
 mise run host:build
 ```
 
-Start the matching [agent](../iasis/README.md) and run `target/release/iasis hub list` to find the hub serial. An update interrupts USB and cuts power to all 5 target ports. This includes any hubs below them. Finish transfers and jobs first. All ports restart enabled on Automatic, including previously disabled ports. Manual supplies stop.
+Start the matching [agent](../iasis/README.md) and use `target/release/iasis hub list` to find the hub serial. Finish transfers and jobs on this hub and any downstream hubs before updating. The restart interrupts USB and power on all 5 ports, then applies the [startup policies](#power-allocation).
 
 ```sh
 target/release/iasis hub update <hub-serial>
@@ -45,7 +45,7 @@ RESET restarts the USB hub and cuts CM5 power. The CM5 service port cannot power
 
 ## Power Allocation
 
-For supply requirements, limits and recovery after a trip, see [hub power](../../hardware/boards/iasis/README.md#power). IasisOS enables the ports at startup. A port reserves power when a target attaches.
+At startup, IasisOS enables all ports with the [boot preset](../protocol/README.md#store-presets) or, by default, Automatic. This also applies after firmware updates. A manual supply in the boot preset starts as soon as the input can power it, even without a host. USB ports reserve power when a device attaches. See [hub power](../../hardware/boards/iasis/README.md#power) for supply requirements, limits and fault recovery.
 
 On an ordinary disconnect the port keeps default Rp on both CC pins while VBUS discharges. A dual-role device can see the source again before the converter is ready. The port still waits for vSafe0V, debounces Rd and checks it again before applying power. Disabling the port, recovering from a fault or interrupting cable discovery removes Rp and VCONN.
 
@@ -91,7 +91,7 @@ The port then shows **Short circuit** and stays off until the target is unplugge
 
 ### Manual Supplies
 
-A manual supply reserves its setpoint plus estimated losses. The USB starting allowance doesn't apply. Disabling the port releases the reservation and keeps the setting. If input power falls too far, the output stays off until explicitly enabled.
+A manual supply reserves its setpoint plus estimated losses. The USB starting allowance doesn't apply. Disabling the port releases the reservation and keeps the setting. If input power falls too far while a supply is running, the output stays off until explicitly enabled.
 
 To fund a new or larger output, the hub can reduce USB offers and renegotiate existing contracts. Each old commitment stays funded until the change takes effect. For a group change the hub counts the higher of each port's old and new costs. It applies the setting to the whole group only when it can cover the total.
 
@@ -123,7 +123,7 @@ The [linker script](memory.x) uses Embassy's Apache-2.0 [RP235x layout](https://
 
 ## Diagnostics
 
-`iasis hub show -v --watch` shows port faults and temperatures. The firmware samples temperatures once a second. A thermistor reads the board beside the part it's named after, and the part itself runs hotter. [`hardware.rs`](src/hardware.rs) places them for each board. The RP2354 die reading uses the nominal 3.3 V ADC reference and is uncalibrated.
+`iasis hub show -v --watch` shows port faults and temperatures. The firmware samples temperatures at 1 Hz. A thermistor reads the board beside the part it's named after, and the part itself runs hotter. [`hardware.rs`](src/hardware.rs) places them for each board. The RP2354 die reading uses the nominal 3.3 V ADC reference and is uncalibrated.
 
 Sending a PD message takes the I²C bus ahead of reading one, and both go ahead of everything else, because a Request needs an answer within 15 ms. Other work that has waited 20 ms goes first. An I²C transaction times out after 20 ms. IasisOS resets the mux and I²C controller and isolates the affected branch until restart. A timeout on channel 7 affects both the screen and the controller for the power input. An unrecoverable root fault cuts target power and leaves USB diagnostics available.
 
