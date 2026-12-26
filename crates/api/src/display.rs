@@ -5,14 +5,13 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    DeviceKind, DeviceMode, HubView, JobKind, OperationState, PortPower, PortStatus, PortView,
-    PowerAgreement, PowerPolicy, SharingPort, Shortage, State, Supply, SupplyVoltage, Usb,
-    UsbIdentity, UsbLink,
+    DeviceMode, HubView, JobKind, OperationState, PortPower, PortStatus, PortView, PowerAgreement,
+    PowerPolicy, SharingPort, Shortage, State, Supply, SupplyVoltage, Usb, UsbIdentity, UsbLink,
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PortDisplay {
-    /// What's attached. Absent for an empty port or one that's off.
+    /// What's attached, including a USB device still visible with power off.
     pub name: Option<Name>,
     /// Follows the name in a list of devices, for what the marks can't say.
     pub status: Option<Remark>,
@@ -179,18 +178,10 @@ pub fn fill(state: &mut State) {
             let shared = sharing
                 .iter()
                 .find(|shared| shared.hub == hub.serial && shared.port == number);
-            if supplies(&hub.ports[index]) {
-                hub.ports[index].kind = Some(DeviceKind::PowerSupply);
-            }
             hub.ports[index].display = port(hub, &hub.ports[index], shared);
         }
         hub.display = self::hub(hub);
     }
-}
-
-/// A supply drives the port even without a USB device.
-fn supplies(port: &PortView) -> bool {
-    port.occupied && matches!(port.power_policy, PowerPolicy::Supply(_))
 }
 
 const WAITING_FOR_DRIVER: &str = "Waiting for USB driver";
@@ -213,7 +204,7 @@ fn port(hub: &HubView, port: &PortView, shared: Option<&SharingPort>) -> PortDis
         },
         rating: rating(hub, port),
         power: power_mark(port),
-        link: port.link.filter(|_| port.enabled).map(|link| Mark {
+        link: port.link.map(|link| Mark {
             kind: link,
             help: link_title(link, port.link_mbps),
         }),
@@ -251,7 +242,7 @@ fn port(hub: &HubView, port: &PortView, shared: Option<&SharingPort>) -> PortDis
 }
 
 fn name(port: &PortView) -> Option<Name> {
-    if !port.enabled {
+    if !port.enabled && !port.has_usb() {
         return None;
     }
     let placeholder = |text: &str| Name {
@@ -264,16 +255,12 @@ fn name(port: &PortView) -> Option<Name> {
             placeholder: false,
         });
     }
-    if supplies(port) {
-        return Some(Name {
-            text: "Power Supply".into(),
-            placeholder: false,
-        });
-    }
     if port.status == PortStatus::Identifying {
         return Some(placeholder("Identifying…"));
     }
-    port.occupied.then(|| placeholder("Unknown Device"))
+    // A manual supply counts as occupied even with nothing plugged in.
+    (port.has_usb() || (port.occupied && port.power_policy.setpoint().is_none()))
+        .then(|| placeholder("Unknown Device"))
 }
 
 fn activity(port: &PortView) -> Option<Activity> {
@@ -499,6 +486,9 @@ fn connection(hub: &HubView, port: &PortView, shared: Option<&SharingPort>) -> V
             None => id,
         };
         facts.push(Fact::new("PD Partner", partner));
+    }
+    if port.has_usb() && port.enabled && !port.occupied {
+        facts.push(Fact::new("CC", "Unattached"));
     }
     facts.extend(port_source(hub, port));
     if let Some(power) = port.power {
@@ -903,11 +893,15 @@ mod tests {
             millivolts: 12_000,
             milliamps: 1500,
         });
-        assert_eq!(name(&mut state), Some(("Power Supply".into(), false)));
-        assert_eq!(row(&mut state, 2).kind, Some(DeviceKind::PowerSupply));
+        let usb = row(&mut state, 2).usb_device.take();
+        assert_eq!(name(&mut state), None);
+        row(&mut state, 2).usb_device = usb;
+        assert_eq!(name(&mut state), Some(("Unknown Device".into(), true)));
         row(&mut state, 2).device = Some("USB Serial".into());
         assert_eq!(name(&mut state), Some(("USB Serial".into(), false)));
         row(&mut state, 2).enabled = false;
+        assert_eq!(name(&mut state), Some(("USB Serial".into(), false)));
+        row(&mut state, 2).usb_device = None;
         assert_eq!(name(&mut state), None);
     }
 

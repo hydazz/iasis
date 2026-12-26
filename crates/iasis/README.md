@@ -31,7 +31,9 @@ iasis port policy 3 --priority 30
 iasis port policy 1,2,3 --auto
 ```
 
-`iasis port cycle 1` interrupts USB and holds the port's reservation for restart while power allows. Success means power returned. USB enumeration can take longer or fail.
+`iasis port cycle 1` interrupts power and holds the port's reservation for restart while power allows. Success means power returned. USB enumeration can take longer or fail.
+
+A self-powered device can stay on USB with port power off. Use `iasis port show 1 -v` to compare USB, CC and VBUS.
 
 #### Power Supply
 

@@ -448,7 +448,7 @@ impl Inspector {
             [device] => Some(device),
             _ => None,
         };
-        let fault = single.is_some_and(|d| d.port.fault.is_some());
+        let controls = single.is_some_and(|d| d.port.fault.is_some() || !d.port.enabled);
         // The switch can briefly be busy during negotiation. Keep its place
         // and let the same window action control its sensitivity.
         if power && let Some(device) = single {
@@ -459,7 +459,7 @@ impl Inspector {
             }
         }
         self.controls
-            .set_visible((power || fault) && (on.is_some() || off.is_some()));
+            .set_visible((power || controls) && (on.is_some() || off.is_some()));
         for (button, label) in self.power_actions.iter().zip([on, off]) {
             button.set_visible(label.is_some());
             if let Some(label) = label {
@@ -473,7 +473,10 @@ impl Inspector {
                 self.show_power(device);
                 return;
             }
-            if fault || (device.port.enabled && device.port.status != PortStatus::Empty) {
+            if device.port.fault.is_some()
+                || device.is_present()
+                || (device.port.enabled && device.port.status != PortStatus::Empty)
+            {
                 self.show_device(device);
                 return;
             }

@@ -451,8 +451,6 @@ nonisolated struct AgentState: Codable, Equatable {
         case usbHub = "usb_hub"
         /// Another hub, wired to this port by its host port.
         case iasis
-        /// Whatever a manual output drives.
-        case powerSupply = "power_supply"
     }
 
     /// An Apple device's mode. Debug USB isn't one: see `Port.debugUsb`.

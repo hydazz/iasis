@@ -35,9 +35,10 @@ impl Device {
         }
     }
 
-    /// During a restart the agent retains the identity while the port is unoccupied.
+    /// USB can stay connected with power off. A restart can retain a name without USB.
     pub fn is_present(&self) -> bool {
-        self.port.enabled && (self.port.occupied || self.port.device.is_some())
+        self.port.has_usb()
+            || (self.port.enabled && (self.port.occupied || self.port.device.is_some()))
     }
 
     pub fn name(&self) -> Option<&str> {
@@ -344,7 +345,7 @@ impl DeviceActions {
         }
         let devices: Vec<&Device> = rows
             .iter()
-            .filter(|d| d.is_present() && d.port.kind != Some(DeviceKind::PowerSupply))
+            .filter(|d| d.is_present() && d.port.power_policy.setpoint().is_none())
             .collect();
         if let [device] = rows
             && device.port.occupied
@@ -616,7 +617,6 @@ pub fn kind_icon(kind: Option<DeviceKind>) -> &'static str {
         Some(DeviceKind::AppleVision) => GOGGLES_ICON,
         Some(DeviceKind::UsbHub) => crate::row::LINK_ICON,
         Some(DeviceKind::Iasis) => "tools.iasis-symbolic",
-        Some(DeviceKind::PowerSupply) => crate::row::PLUG_ICON,
         _ => UNKNOWN_ICON,
     }
 }
@@ -760,6 +760,28 @@ mod tests {
         rows[1].port.power_policy = supply(20_000);
         assert_eq!(menu.power_labels(), actions(&rows).power_labels());
         assert_ne!(menu, actions(&rows));
+    }
+
+    #[test]
+    fn usb_with_power_off_stays_visible_without_device_actions() {
+        let mut rows = on(&fixtures::state(), &[1, 4]);
+        let device = &mut rows[0];
+        device.port.enabled = false;
+        device.port.status = PortStatus::Off;
+        device.port.usb_device = Some(iasis_api::UsbIdentity {
+            vendor: None,
+            vendor_id: 0x0483,
+            product_id: 0x5750,
+            product: Some("USB Meter".into()),
+        });
+        assert!(device.appears_in_status_menu());
+        assert!(actions(&rows).restore.is_none());
+
+        rows[0].port.power_policy = PowerPolicy::Supply(iasis_api::Setpoint {
+            millivolts: 4200,
+            milliamps: 1000,
+        });
+        assert_eq!(actions(&rows).restore, selections(&[&rows[1]]));
     }
 
     #[test]

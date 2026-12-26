@@ -59,16 +59,29 @@ struct DeviceTests {
         var state = try Fixtures.state
         #expect(state.devices[0].symbol == nil)
         #expect(state.devices[0].mark == .none)
-        state.hubs[0].ports[0].display.name = .init(text: "Power Supply", placeholder: false)
+        state.hubs[0].ports[0].display.name = .init(text: "USB Serial", placeholder: false)
         #expect(state.devices[0].symbol == DeviceSymbol.unknown)
-        state.hubs[0].ports[0].kind = .powerSupply
-        #expect(state.devices[0].symbol == DeviceSymbol.supply)
+        state.hubs[0].ports[0].kind = .iasis
+        #expect(state.devices[0].symbol == DeviceSymbol.iasis)
         state.hubs[0].ports[0].display.activity = .init(kind: .progress, percent: 42, help: "Restoring 42%")
         #expect(state.devices[0].mark == .progress(0.42))
         state.hubs[0].ports[0].display.activity = .init(kind: .progress, percent: nil, help: "Restarting")
         #expect(state.devices[0].mark == .progress(nil))
         state.hubs[0].ports[0].display.activity = .init(kind: .failed, percent: nil, help: "Restore failed")
         #expect(state.devices[0].mark == .failed)
+    }
+
+    @Test func usbWithPowerOffStaysVisibleWithoutDeviceActions() throws {
+        var state = try Fixtures.state
+        state.hubs[0].ports[0].enabled = false
+        state.hubs[0].ports[0].status = .off
+        state.hubs[0].ports[0].usbDevice = .init(vendorId: 0x0483, productId: 0x5750, vendor: nil, product: "USB Meter")
+        let mac = state.devices[3]
+        #expect(state.devices[0].appearsInStatusMenu)
+        #expect(DeviceActions([state.devices[0], mac]).restore == nil)
+
+        state.hubs[0].ports[0].powerPolicy = .init(mode: .supply, millivolts: 4200, milliamps: 1000)
+        #expect(DeviceActions([state.devices[0], mac]).restore == [mac].selections)
     }
 
     @Test func aSupplyTakesNoDeviceActionsAndTurnsOnAtItsSetpoint() throws {

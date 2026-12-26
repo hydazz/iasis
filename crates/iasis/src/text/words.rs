@@ -215,11 +215,12 @@ pub fn rate(mbps: u16) -> String {
 
 /// The port's device by name, as the apps show it.
 pub fn device(port: &PortView) -> Option<String> {
-    port.device.clone().or_else(|| match port.power_policy {
-        _ if !port.occupied || port.status == PortStatus::Identifying => None,
-        PowerPolicy::Supply(_) => Some("Power supply".into()),
-        _ => Some("Unknown device".into()),
-    })
+    let name = port.display.name.as_ref()?;
+    if name.placeholder {
+        // Identifying already appears in the status column.
+        return (port.status != PortStatus::Identifying).then(|| "Unknown device".into());
+    }
+    Some(name.text.clone())
 }
 
 /// A USB device by its vendor and IDs, such as `Lenovo (17ef:a513)`.
@@ -233,9 +234,6 @@ pub fn usb_id(device: &UsbIdentity) -> String {
 
 /// The device's USB link with its rate, such as `USB 3 (10Gb/s)`.
 pub fn usb(port: &PortView) -> Option<String> {
-    if !port.enabled || !port.occupied {
-        return None;
-    }
     match (port.link, port.link_mbps) {
         (None, None) => None,
         (Some(link), None) => Some(generation(link).to_owned()),

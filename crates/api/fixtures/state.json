@@ -2690,7 +2690,7 @@
             "voltage": "below"
           },
           "device": null,
-          "kind": "power_supply",
+          "kind": null,
           "downstream_hub": null,
           "usb_device": null,
           "connected_devices": [],
@@ -2736,10 +2736,7 @@
           "hint": null,
           "needs": null,
           "display": {
-            "name": {
-              "text": "Power Supply",
-              "placeholder": false
-            },
+            "name": null,
             "status": {
               "text": "Below setpoint",
               "alert": false

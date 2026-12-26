@@ -26,7 +26,6 @@ internal static class Glyphs
     /// A cable end, for a USB connection.
     public const string Usb = "\uECF0";
     public const string Unplugged = "\uE45D";
-    public const string Plug = "\uE37F";
     public const string Bolt = "\uE945";
     public const string PowerOff = "\uE1B5";
     public const string Label = "\uE8EC";
@@ -63,7 +62,6 @@ internal static class Glyphs
         DeviceKind.AppleVision => "\uE656",
         DeviceKind.UsbHub => "\uECF0",
         DeviceKind.Iasis => Iasis,
-        DeviceKind.PowerSupply => Plug,
         _ => Unknown,
     };
 

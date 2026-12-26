@@ -85,6 +85,26 @@ fn a_pipe_reports_an_empty_port() {
 }
 
 #[test]
+fn a_usb_device_with_no_power_feed_keeps_its_rate_in_status() {
+    let mut state = two_hubs();
+    let port = &mut state.hubs[0].ports[1];
+    port.occupied = false;
+    port.orientation = None;
+    port.feed = iasis_api::Supply::Off;
+    port.power = None;
+    port.link = Some(iasis_api::UsbLink::Usb2);
+    port.link_mbps = Some(12);
+    port.measured_mw = None;
+    for enabled in [true, false] {
+        state.hubs[0].ports[1].enabled = enabled;
+        let view = status::view(&state, &screen(120));
+        let row = view.lines().find(|s| s.contains("USB Hub")).unwrap();
+        let (_, power) = row.split_once("12Mb/s").unwrap();
+        assert!(power.trim_start().starts_with('—'), "{view}");
+    }
+}
+
+#[test]
 fn a_narrow_terminal_keeps_the_status_of_a_labelled_port() {
     let mut state = two_hubs();
     let port = &mut state.hubs[0].ports[0];

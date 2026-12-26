@@ -897,6 +897,7 @@ pub struct PortView {
     pub label: Option<String>,
     pub generation: u32,
     pub enabled: bool,
+    /// Firmware occupancy includes a supply or latched fault. USB can also be present without it.
     pub occupied: bool,
     /// One summary of the port for lists and icons. The fields below stay the record of their
     /// own facts, since several can hold at once.
@@ -1052,6 +1053,11 @@ pub struct OperationSummary {
 }
 
 impl PortView {
+    /// A function mapped by the host, including one still waiting for a Windows driver.
+    pub fn has_usb(&self) -> bool {
+        self.usb_device.is_some() || self.usb == Some(Usb::InterfaceUnavailable)
+    }
+
     pub fn operation(&self) -> Option<&OperationSummary> {
         match self.status {
             PortStatus::Working { kind, .. } | PortStatus::Finished { kind } => {
@@ -1144,8 +1150,6 @@ pub enum DeviceKind {
     /// Another hub, wired to this port by its host port. The port takes that hub's title and
     /// serial, and the hub's own view lists what's attached to it.
     Iasis,
-    /// Whatever a manual output drives.
-    PowerSupply,
 }
 
 impl DeviceKind {

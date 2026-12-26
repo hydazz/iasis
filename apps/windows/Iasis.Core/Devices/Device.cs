@@ -17,13 +17,14 @@ public sealed record Device(
 
     public PortDisplay Display => Port.Display;
 
-    /// During a restart the agent retains the identity while the port is unoccupied.
-    public bool IsPresent => Port.Enabled && (Port.Occupied || Port.Device is not null);
+    /// USB can stay connected with power off. A restart can retain a name without USB.
+    public bool IsPresent => Port.UsbDevice is not null || Port.Usb == Usb.InterfaceUnavailable
+        || (Port.Enabled && (Port.Occupied || Port.Device is not null));
 
     public string? Name => Display.Name?.Text;
 
     /// A supply drives the port even without a USB device, and takes no device actions.
-    public bool HasDevice => IsPresent && Port.Kind != DeviceKind.PowerSupply;
+    public bool HasDevice => IsPresent && Port.PowerPolicy.Mode != PolicyMode.Supply;
 
     public static string ShortName(string name) => name.Split(" (")[0];
 

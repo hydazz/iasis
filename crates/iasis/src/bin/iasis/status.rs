@@ -141,7 +141,7 @@ fn grid(state: &State, hub: &HubView, screen: &Screen) -> Grid {
         .optional(measured.then_some(device + 3));
     for port in &hub.ports {
         let measurement = |value: Option<String>| {
-            if port.enabled && port.occupied {
+            if port.enabled && port.occupied || port.has_usb() {
                 value.unwrap_or_else(|| "—".into())
             } else {
                 String::new()

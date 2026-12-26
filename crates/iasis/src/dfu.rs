@@ -43,7 +43,7 @@ pub enum Signal {
 }
 
 impl Signal {
-    /// A phrase that follows the port it describes, as in `Bench port 1: no device`.
+    /// A phrase that follows the port it describes, as in `Bench port 1: power settling`.
     pub fn description(self) -> &'static str {
         match self {
             Self::Available => "DFU available",
@@ -53,7 +53,7 @@ impl Signal {
             Self::PortDfu => "switching from Port DFU to DFU",
             Self::Restoring => "restore running or unconfirmed",
             Self::Disabled => "switched off",
-            Self::NoAttachment => "no device",
+            Self::NoAttachment => "no USB-C attachment",
             Self::NoTargetPower => "the hub needs power",
             Self::PowerSupply => "power supply active",
             Self::HostPowerShort => "host power limit reached",

@@ -22,7 +22,7 @@ public sealed partial class PortRow(Device device) : INotifyPropertyChanged
     private PortDisplay Display => Device.Display;
 
     /// A present device the agent hasn't identified shows a question mark.
-    public string KindGlyph => Device.IsPresent ? Glyphs.Kind(Device.Port.Kind) : "";
+    public string KindGlyph => Device.Name is null ? "" : Glyphs.Kind(Device.Port.Kind);
 
     public string Name => Device.Name ?? "";
 
@@ -110,9 +110,11 @@ public sealed partial class PortRow(Device device) : INotifyPropertyChanged
         get
         {
             var label = Device.Port.Label is { } text ? $", {text}" : "";
-            var port = $"Port {Number}{label}, {Device.Name ?? "not connected"}";
+            var port = $"Port {Number}{label}";
+            // A supply drives its port without knowing what's there.
+            var name = Device.Name ?? (Device.IsPresent ? null : "not connected");
             var status = Display.Status?.Text ?? Display.Activity?.Help;
-            return string.Join(", ", new[] { port, status, PowerHelp, Policy }
+            return string.Join(", ", new[] { port, name, status, PowerHelp, Policy }
                 .Where(text => !string.IsNullOrEmpty(text)));
         }
     }

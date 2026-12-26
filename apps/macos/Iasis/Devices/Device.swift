@@ -20,9 +20,9 @@ struct Device: Identifiable, Equatable {
         port.display
     }
 
-    /// During a restart the agent retains the identity while the port is unoccupied.
+    /// USB can stay connected with power off. A restart can retain a name without USB.
     var isPresent: Bool {
-        port.enabled && (port.occupied || port.device != nil)
+        port.usbDevice != nil || (port.enabled && (port.occupied || port.device != nil))
     }
 
     var name: String? {

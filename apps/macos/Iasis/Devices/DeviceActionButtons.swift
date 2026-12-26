@@ -126,7 +126,6 @@ enum DeviceSymbol {
     static let lan = "rectangle.connected.to.line.below"
     static let download = "arrow.down.circle"
     static let unknown = "questionmark.square.dashed"
-    static let supply = "powerplug"
     /// Not an SF Symbol: `DeviceImage` draws the app's own mark for another hub.
     static let iasis = "iasis"
 
@@ -160,7 +159,6 @@ enum DeviceSymbol {
         case .appleVision: "vision.pro"
         case .usbHub: "cable.connector.horizontal"
         case .iasis: iasis
-        case .powerSupply: supply
         }
     }
 }

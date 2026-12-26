@@ -383,7 +383,8 @@ fn restarting_target(
     let Some(target) = target else { return false };
     if state.ecid.is_some_and(|id| id != target)
         || seen.identity(None).is_some_and(|id| id != target)
-        || row.occupied && !matches!(seen.usb, Usb::Apple(AppleMode::Kis | AppleMode::Booted))
+        || (row.occupied || seen.usb != Usb::Absent)
+            && !matches!(seen.usb, Usb::Apple(AppleMode::Kis | AppleMode::Booted))
         || row.downstream_hub.is_some()
     {
         return false;
@@ -1765,6 +1766,7 @@ mod tests {
         let mut status = Status::default();
         for (port, generation) in status.ports.iter_mut().zip(generations) {
             if let Some(generation) = generation {
+                port.enabled = true;
                 port.state = PortState::Contract;
                 port.orientation = Some(Orientation::Cc1);
                 port.generation = generation;
@@ -2494,12 +2496,12 @@ mod tests {
             (row.link, row.link_mbps),
             (Some(iasis_api::UsbLink::Usb2), Some(480))
         );
-        // The host's speed must agree with the generation the hub reports.
+        // An older link sample cannot override the direct device's enumerated rate.
         status.ports[0].link = Some(iasis_protocol::Link::Usb3);
         let superspeed = sample(&mut status, &usb, &models);
         assert_eq!(
             (superspeed.link, superspeed.link_mbps),
-            (Some(iasis_api::UsbLink::Usb3), None)
+            (Some(iasis_api::UsbLink::Usb2), Some(480))
         );
         status.ports[0].link = None;
 
@@ -2517,9 +2519,9 @@ mod tests {
         assert!(!gap.restore && gap.dfu.is_none() && !gap.restart && gap.advance_setup.is_none());
         usb.ports[0].devices.push(apple(77, "iPad13,18"));
         let replacement = render(&status, &usb, &models);
-        assert!(
-            replacement.ecid.is_none() && replacement.mode.is_none() && replacement.usb.is_none()
-        );
+        assert!(replacement.ecid.is_none() && replacement.mode.is_none());
+        assert_eq!(replacement.usb, Some(iasis_api::Usb::Apple));
+        assert!(replacement.usb_device.is_some() && replacement.serial.is_none());
         assert!(!replacement.restore && replacement.dfu.is_none() && !replacement.restart);
         usb.ports[0].devices.clear();
         let silent = sample(&mut status, &usb, &models);
@@ -2575,6 +2577,20 @@ mod tests {
             assert_eq!(shown.ecid, None);
             assert_eq!(shown.serial, None);
         }
+        let mut detached = reattached.clone();
+        detached.occupied = false;
+        let other = Observed {
+            usb: Usb::Other,
+            ecid: None,
+        };
+        assert!(!restarting_target(
+            &mut detached,
+            &PortStatus::default(),
+            other,
+            Some(42),
+            &host
+        ));
+        assert!(detached.device.is_none());
         usb.ports[0].devices.push(recovery(0x1281));
         let later = sample(&mut status, &usb, &Models::open(path));
         assert_eq!(later.device, row.device);

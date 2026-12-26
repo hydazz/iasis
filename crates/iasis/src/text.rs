@@ -174,7 +174,11 @@ pub fn hub(cx: Context, hub: &HubView, diagnostics: Option<&Diagnostics>) -> Sec
         details.add("Session", if hub.host { "This computer" } else { "None" });
         details.add("Button restores", words::switch(hub.restores));
         details.add("Brightness", format!("{}%", hub.brightness));
-        let used = hub.ports.iter().filter(|port| port.occupied).count();
+        let used = hub
+            .ports
+            .iter()
+            .filter(|port| port.occupied || port.has_usb())
+            .count();
         details.add("Ports", format!("{used} of {} in use", hub.ports.len()));
     }
     details.add_all("Notice", notices(cx.state, hub));
@@ -332,7 +336,7 @@ pub fn port(
         );
         details.add_some("USB rating", cable.usb.clone());
     }
-    if port.debug_usb && port.enabled && port.occupied {
+    if port.debug_usb {
         details.add("Debug USB", "Yes");
     }
     match port.usb {
@@ -342,9 +346,13 @@ pub fn port(
         }
         _ => {}
     }
+    if port.has_usb() && port.enabled && !port.occupied {
+        details.add("CC", "Unattached");
+    }
     match port.feed {
         iasis_api::Supply::External => details.add("Power source", "External"),
         iasis_api::Supply::Host => details.add("Power source", "Host"),
+        iasis_api::Supply::Off if diagnostics.is_some() => details.add("Power feed", "Off"),
         iasis_api::Supply::Off => {}
     }
     if let Some(power) = port.power {

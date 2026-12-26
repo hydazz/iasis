@@ -24,6 +24,23 @@ public class DeviceTests
     }
 
     [Fact]
+    public void UsbWithPowerOffStaysVisibleWithoutDeviceActions()
+    {
+        var devices = Fixtures.State.Devices();
+        var device = devices[0];
+        var mac = devices[3];
+        device.Port.Enabled = false;
+        device.Port.Status = new PortStatus.Off();
+        device.Port.UsbDevice = new UsbIdentity(null, 0x0483, 0x5750, "USB Meter");
+        Assert.True(device.AppearsInTrayMenu);
+        Assert.Null(Actions([device, mac]).Restore);
+
+        device.Port.PowerPolicy = new(PolicyMode.Supply, Millivolts: 4200, Milliamps: 1000);
+        var hub = Assert.Single(Actions([device, mac]).Restore!);
+        Assert.Equal(mac.Target, Assert.Single(hub.Targets));
+    }
+
+    [Fact]
     public void AReadingDoesNotInvalidateOtherWindows()
     {
         var before = Fixtures.State;

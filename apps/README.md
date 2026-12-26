@@ -24,7 +24,9 @@ The hub's **Details** show its power budget, [presets](#presets) and firmware up
 
 A bolt means power is on. A circled bolt marks a manual supply and a slashed bolt means power is off. A clock means the port is enabled and waiting for power. A triangle marks a fault. Check **Details** before using **Retry Power**.
 
-**Cycle Power** interrupts power and USB, which can wake a Mac. **Restart** asks a supported Apple device to reboot. Switching off a port that feeds another hub disconnects everything behind it.
+**Cycle Power** interrupts port power, which can disconnect USB devices or wake a Mac. **Restart** asks a supported Apple device to reboot. Switching off a bus-powered hub disconnects everything behind it.
+
+A self-powered device can stay on USB with port power off. **Residual VBUS** means the hub is waiting for the connector voltage to fall below 0.8 V before switching power on.
 
 ### Reading the Budget
 

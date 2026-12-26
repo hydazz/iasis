@@ -32,7 +32,7 @@ public sealed partial class DeviceInspector : UserControl
             return;
         }
         Make.Collapse(connectionCard, false);
-        var off = !showsPower && selected is [{ Port: { Enabled: false, Fault: null } }];
+        var off = !showsPower && selected is [{ IsPresent: false, Port: { Enabled: false, Fault: null } }];
         var device = !off && selected is [var single] && (showsPower || single.Port.Status is not PortStatus.Empty) ? single : null;
         Make.Collapse(TurnOn, !off);
         Make.Collapse(scroller, device is null);
@@ -49,7 +49,7 @@ public sealed partial class DeviceInspector : UserControl
             scroller.ChangeView(null, 0, null, true);
         }
 
-        Make.Collapse(header, showsPower || !device.IsPresent);
+        Make.Collapse(header, showsPower || device.Name is null);
         kind.Glyph = Glyphs.Kind(device.Port.Kind);
         name.Text = device.Name ?? "";
         ToolTipService.SetToolTip(name, device.Name);

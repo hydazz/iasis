@@ -207,7 +207,7 @@ public sealed record Hint(string Title, string Detail);
 
 public sealed class PortDisplay
 {
-    /// What's attached. Absent for an empty port or one that's off.
+    /// What's attached, including a USB device still visible with power off.
     public DisplayName? Name { get; set; }
     /// Follows the name in a list of devices, for what the marks can't say.
     public Remark? Status { get; set; }
@@ -602,8 +602,6 @@ public enum DeviceKind
     UsbHub,
     /// Another hub, wired to this port by its host port.
     Iasis,
-    /// A port set to supply a fixed voltage, with or without a USB device.
-    PowerSupply,
 }
 
 [JsonConverter(typeof(SnakeCaseEnum<Hue>))]

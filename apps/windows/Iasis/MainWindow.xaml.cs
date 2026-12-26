@@ -455,8 +455,8 @@ public sealed partial class MainWindow : Window
         Inspector.PowerOff.Content = actions.PowerOffTitle;
         Inspector.PowerOn.IsEnabled = on;
         Inspector.PowerOff.IsEnabled = off;
-        var fault = selected is [{ Port.Fault: not null }];
-        Make.Collapse(Inspector.PowerOn, !fault && (!ShowsPower || selected.All(d => d.Port.Enabled)));
+        var showOn = selected is [{ Port.Fault: not null } or { Port.Enabled: false, IsPresent: true }];
+        Make.Collapse(Inspector.PowerOn, !showOn && (!ShowsPower || selected.All(d => d.Port.Enabled)));
         Make.Collapse(Inspector.PowerOff, !ShowsPower || selected.All(d => !d.Port.Enabled));
         Make.Collapse(Inspector, selectedHub is not null);
         Make.Collapse(HubInspector, selectedHub is null);
