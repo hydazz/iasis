@@ -29,10 +29,18 @@ pub struct PolicyEditor {
     placing: Cell<bool>,
 }
 
+/// A policy belongs to the port for this hub session, across USB changes.
+#[derive(Clone, PartialEq)]
+pub struct PolicyTarget {
+    pub id: DeviceId,
+    session: Option<u32>,
+    pub policy: PowerPolicy,
+}
+
 /// A change to these values replaces an unfinished edit.
-#[derive(Default, PartialEq)]
+#[derive(Default)]
 struct Selection {
-    ids: Vec<DeviceId>,
+    targets: Vec<PolicyTarget>,
     policy: Option<PowerPolicy>,
 }
 
@@ -98,7 +106,7 @@ impl PolicyEditor {
         })
     }
 
-    pub fn connect(self: &Rc<Self>, apply: impl Fn(&[DeviceId], PowerPolicy) + 'static) {
+    pub fn connect(self: &Rc<Self>, apply: impl Fn(&[PolicyTarget], PowerPolicy) + 'static) {
         let commit = {
             let weak = Rc::downgrade(self);
             Rc::new(move || {
@@ -107,7 +115,7 @@ impl PolicyEditor {
                     && let Some(policy) = this.edited()
                     && this.shown.borrow().policy != Some(policy)
                 {
-                    apply(&this.shown.borrow().ids, policy);
+                    apply(&this.shown.borrow().targets, policy);
                 }
             })
         };
@@ -144,27 +152,34 @@ impl PolicyEditor {
         self.apply.connect_activated(move |_| commit());
     }
 
-    /// A late refusal must not replace a newer edit or a different selection.
-    pub fn rejected(&self, ids: &[DeviceId], policy: PowerPolicy) {
-        if self.shown.borrow().ids == ids && self.edited() == Some(policy) {
+    /// A confirmation or refusal can arrive after the hub reconnects or the edit changes.
+    pub fn is_current(&self, targets: &[PolicyTarget], policy: PowerPolicy) -> bool {
+        self.shown.borrow().targets == targets && self.edited() == Some(policy)
+    }
+
+    pub fn rejected(&self, targets: &[PolicyTarget], policy: PowerPolicy) {
+        if self.is_current(targets, policy) {
             self.reset();
         }
     }
 
     pub fn show(&self, devices: &[Device]) {
-        let first = devices.first().map(|device| device.port.power_policy);
-        let policy = first.filter(|policy| {
-            devices
-                .iter()
-                .all(|device| device.port.power_policy == *policy)
-        });
-        let next = Selection {
-            ids: devices.iter().map(Device::id).collect(),
-            policy,
-        };
-        if *self.shown.borrow() == next {
+        let targets: Vec<_> = devices
+            .iter()
+            .map(|d| PolicyTarget {
+                id: d.id(),
+                session: d.session,
+                policy: d.port.power_policy,
+            })
+            .collect();
+        if self.shown.borrow().targets == targets {
             return;
         }
+        let policy = targets
+            .first()
+            .map(|d| d.policy)
+            .filter(|p| targets.iter().all(|d| d.policy == *p));
+        let next = Selection { targets, policy };
         *self.shown.borrow_mut() = next;
         self.reset();
     }
@@ -187,6 +202,9 @@ impl PolicyEditor {
         self.mode.set_selected(selected);
         self.watts
             .set_text(&watts.map(|watts| watts.to_string()).unwrap_or_default());
+        // Flush pending text first. SpinRow leaves it untouched when the value is unchanged.
+        self.volts.update();
+        self.amps.update();
         self.volts
             .set_value(supply.map_or(5.0, |s| f64::from(s.millivolts) / 1000.0));
         self.amps

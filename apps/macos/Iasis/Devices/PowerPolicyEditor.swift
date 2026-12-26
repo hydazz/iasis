@@ -1,16 +1,44 @@
 import SwiftUI
 
+/// A draft belongs to these port settings, even if the attached USB device changes.
+struct PolicyTarget: Equatable {
+    let id: Device.ID
+    let session: UInt32?
+    let policy: PowerPolicy
+
+    init(_ device: Device) {
+        id = device.id
+        session = device.session
+        policy = device.port.powerPolicy
+    }
+
+    func isCurrent(in state: AgentState?) -> Bool {
+        guard let hub = state?.hubs.first(where: { $0.serial == id.hub }), hub.session == session else { return false }
+        return hub.ports.contains { $0.number == id.port && $0.powerPolicy == policy }
+    }
+}
+
 /// Commit wattage on Return or loss of focus. Apply both supply settings together.
 struct PowerPolicyEditor: View {
-    let devices: [Device]
+    private let targets: [PolicyTarget]
     let model: AgentModel
     @State private var edit: PowerPolicyEdit?
     @State private var applying = false
     @State private var prompt: HazardPrompt?
     @FocusState private var editing: Bool
 
+    init(devices: [Device], model: AgentModel) {
+        targets = devices.map(PolicyTarget.init)
+        self.model = model
+    }
+
+    private var commonPolicy: PowerPolicy? {
+        guard let policy = targets.first?.policy, targets.allSatisfy({ $0.policy == policy }) else { return nil }
+        return policy
+    }
+
     private var draft: Binding<PowerPolicyEdit> {
-        Binding { edit ?? PowerPolicyEdit(devices.commonPolicy) } set: { edit = $0 }
+        Binding { edit ?? PowerPolicyEdit(commonPolicy) } set: { edit = $0 }
     }
 
     var body: some View {
@@ -43,21 +71,24 @@ struct PowerPolicyEditor: View {
                         .foregroundStyle(.secondary)
                 }
                 Button("Apply") {
-                    if devices.contains(where: { $0.port.powerPolicy.mode != .supply }) {
+                    if targets.contains(where: { $0.policy.mode != .supply }) {
                         let switching = HazardPrompt(hazard: .powerSupply, title: "Switch to Power Supply?", action: "Apply") { apply(policy) }
                         prompt = model.confirm(switching)
                     } else {
                         apply(policy)
                     }
                 }
-                .disabled(policy == nil || policy == devices.commonPolicy)
+                .disabled(policy == nil || policy == commonPolicy)
                 .hazardConfirmation($prompt, model: model)
             case .automatic, nil:
                 EmptyView()
             }
         }
         .disabled(applying)
-        .onChange(of: devices.map(\.port.powerPolicy)) { edit = nil }
+        .onChange(of: targets) {
+            edit = nil
+            prompt = nil
+        }
     }
 
     private func select(_ mode: PowerPolicy.Mode?) {
@@ -78,12 +109,13 @@ struct PowerPolicyEditor: View {
     }
 
     private func apply(_ policy: PowerPolicy?) {
-        guard !applying, let policy, policy != devices.commonPolicy else { return }
+        guard !applying, let policy, policy != commonPolicy else { return }
         applying = true
         Task {
             defer { applying = false }
-            for (hub, ports) in Dictionary(grouping: devices, by: \.serial) {
-                guard await model.send(.setPowerPolicy(hub: hub, ports: ports.map(\.port.number), policy: policy)) else {
+            for (hub, ports) in Dictionary(grouping: targets, by: \.id.hub) {
+                guard ports.allSatisfy({ $0.isCurrent(in: model.state) }) else { return }
+                guard await model.send(.setPowerPolicy(hub: hub, ports: ports.map(\.id.port), policy: policy)) else {
                     edit = nil
                     return
                 }
@@ -144,11 +176,4 @@ private func thousandths(_ text: String) -> Int? {
     guard let number = text.wholeMatch(of: Decimal.FormatStyle.number.grouping(.never))?.output else { return nil }
     let thousandths = NSDecimalNumber(decimal: number * 1000).intValue
     return Decimal(thousandths) == number * 1000 ? thousandths : nil
-}
-
-private extension [Device] {
-    var commonPolicy: PowerPolicy? {
-        guard let policy = first?.port.powerPolicy, allSatisfy({ $0.port.powerPolicy == policy }) else { return nil }
-        return policy
-    }
 }

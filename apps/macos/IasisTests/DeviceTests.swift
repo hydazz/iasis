@@ -102,6 +102,20 @@ struct DeviceTests {
         #expect([off].powerRequests(on: true) == [.power(hub: off.serial, port: 1, on: true, supply: supply)])
     }
 
+    @Test func policyDraftFollowsThePortUntilItsSessionOrPolicyChanges() throws {
+        var state = try Fixtures.state
+        let target = PolicyTarget(state.devices[1])
+        state.hubs[0].ports[1].measuredMw = 7321
+        state.hubs[0].ports[1].generation += 1
+        #expect(target == PolicyTarget(state.devices[1]))
+        #expect(target.isCurrent(in: state))
+        state.hubs[0].session = 78
+        #expect(!target.isCurrent(in: state))
+        state.hubs[0].session = target.session
+        state.hubs[0].ports[1].powerPolicy = PowerPolicy(mode: .limit, watts: 7)
+        #expect(!target.isCurrent(in: state))
+    }
+
     @Test func estimatesExpireIndependently() {
         let now = Date()
         let estimate = TimeEstimate(finish: now.addingTimeInterval(45))

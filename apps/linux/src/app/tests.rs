@@ -134,6 +134,10 @@ fn actions_use_their_own_window() {
     assert_eq!(voltage.value(), 12.0);
     assert_eq!(voltage.adjustment().step_increment(), 0.1);
     voltage.set_value(20.0);
+    let mut reading = state.clone();
+    reading.hubs[1].ports[1].measured_mw = Some(8100);
+    app.receive(Event::State(Box::new(reading)));
+    assert_eq!(voltage.value(), 20.0);
     button("Apply").emit_activate();
     let (edit, stream) = next();
     assert_eq!(
@@ -203,8 +207,20 @@ fn actions_use_their_own_window() {
     voltage.set_text("5.02");
     assert!(button("Apply").is_sensitive());
     button("Apply").emit_activate();
-    wait(alert).force_close();
+    let confirm = wait(alert);
+    let mut reconnected = state.clone();
+    reconnected.hubs[0].session = Some(78);
+    app.receive(Event::State(Box::new(reconnected)));
+    assert_ne!(policy.selected(), 3);
+    assert_eq!(voltage.text().replace(',', "."), "5.00");
+    // Even accepting the old dialog must leave the next request to the next command.
+    find(&confirm, &|button: &gtk::Button| {
+        button.label().as_deref() == Some("_Apply")
+    })
+    .unwrap()
+    .emit_clicked();
     wait(|| alert().is_none().then_some(()));
+    app.receive(Event::State(Box::new(state.clone())));
     mode.set_active(0);
     window.lookup_action("edit-label").unwrap().activate(None);
     let label = wait(alert);

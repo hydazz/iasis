@@ -22,9 +22,8 @@ public sealed partial class PolicyEditor : StackPanel
     private readonly StackPanel supply;
     private readonly TextBlock error = Make.Text(style: "Critical", wrap: true);
     /// The selection and the policy its ports share. A change replaces an unfinished edit.
-    private List<(DeviceId Id, uint? Session)> ports = [];
+    private List<(DeviceId Id, uint? Session, PowerPolicy Policy)> ports = [];
     private PowerPolicy? policy;
-    private bool alreadySupply;
     private bool placing;
     private bool applying;
 
@@ -71,26 +70,22 @@ public sealed partial class PolicyEditor : StackPanel
 
     public void Show(IReadOnlyList<Device> devices)
     {
-        var ids = devices.Select(device => (device.Id, device.Session)).ToList();
-        var policies = devices.Select(device => device.Port.PowerPolicy).Distinct().ToList();
-        var shared = policies is [var single] ? single : null;
-        alreadySupply = policies.All(p => p.Mode == PolicyMode.Supply);
-        var sameSelection = ids.SequenceEqual(ports);
-        if (!sameSelection)
+        var targets = devices.Select(d => (d.Id, d.Session, d.Port.PowerPolicy)).ToList();
+        if (ports.SequenceEqual(targets))
         {
-            ports = ids;
+            return;
         }
-        if (!sameSelection || shared != policy)
-        {
-            policy = shared;
-            Reset();
-        }
+        ports = targets;
+        policy = ports.Select(port => port.Policy).Distinct().ToList() is [var single] ? single : null;
+        Reset();
     }
 
     private void Reset()
     {
         placing = true;
         mode.SelectedItem = mode.Items.Cast<ComboBoxItem>().FirstOrDefault(item => item.Tag is PolicyMode choice && choice == policy?.Mode);
+        // Reassigning the same Value leaves uncommitted text in a focused NumberBox.
+        watts.Value = volts.Value = amps.Value = double.NaN;
         watts.Value = policy?.Watts ?? double.NaN;
         volts.Value = (policy?.Millivolts ?? 5000) / 1000.0;
         amps.Value = (policy?.Milliamps ?? 1000) / 1000.0;
@@ -131,7 +126,7 @@ public sealed partial class PolicyEditor : StackPanel
         SetApplying(true);
         try
         {
-            if (next.Mode == PolicyMode.Supply && !alreadySupply &&
+            if (next.Mode == PolicyMode.Supply && targets.Any(t => t.Policy.Mode != PolicyMode.Supply) &&
                 (ConfirmSupply is not { } confirm || !await confirm() || ports != targets))
             {
                 return;

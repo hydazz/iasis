@@ -18,6 +18,7 @@ use crate::{
     hub::HubDetails,
     inspector::Inspector,
     model::{Device, DeviceActions, DeviceId, Download, HubDevices},
+    policy::PolicyTarget,
     row::{self, PortRow, WARNING_ICON},
 };
 
@@ -258,9 +259,9 @@ impl Window {
             }
         });
         let weak = Rc::downgrade(self);
-        self.inspector.policy.connect(move |ids, policy| {
+        self.inspector.policy.connect(move |targets, policy| {
             if let Some(this) = weak.upgrade() {
-                this.set_policy(ids, policy);
+                this.set_policy(targets, policy);
             }
         });
         let weak = Rc::downgrade(self);
@@ -526,23 +527,28 @@ impl Window {
         self.mode.active() == 1
     }
 
-    fn set_policy(&self, ids: &[DeviceId], policy: PowerPolicy) {
+    fn set_policy(&self, targets: &[PolicyTarget], policy: PowerPolicy) {
         let Some(app) = self.app() else { return };
-        if ids != self.selected_ids() {
+        if targets
+            .iter()
+            .map(|target| &target.id)
+            .ne(&self.selected_ids())
+        {
             return;
         }
         let mut hubs = BTreeMap::<String, Vec<Port>>::new();
-        for id in ids {
-            hubs.entry(id.hub.clone()).or_default().push(id.port);
+        for target in targets {
+            hubs.entry(target.id.hub.clone())
+                .or_default()
+                .push(target.id.port);
         }
         let confirm = matches!(policy, PowerPolicy::Supply(_))
-            && self
-                .selected()
+            && targets
                 .iter()
-                .any(|d| !matches!(d.port.power_policy, PowerPolicy::Supply(_)));
+                .any(|target| !matches!(target.policy, PowerPolicy::Supply(_)));
         let parent = self.window.clone();
         let editor = Rc::downgrade(&self.inspector.policy);
-        let ids = ids.to_vec();
+        let targets = targets.to_vec();
         glib::spawn_future_local(async move {
             if confirm
                 && !app
@@ -556,13 +562,19 @@ impl Window {
             {
                 return;
             }
+            if !editor
+                .upgrade()
+                .is_some_and(|e| e.is_current(&targets, policy))
+            {
+                return;
+            }
             for (hub, ports) in hubs {
                 if !app
                     .send_in(&parent, Request::SetPowerPolicy { hub, ports, policy })
                     .await
                 {
                     if let Some(editor) = editor.upgrade() {
-                        editor.rejected(&ids, policy);
+                        editor.rejected(&targets, policy);
                     }
                     break;
                 }
