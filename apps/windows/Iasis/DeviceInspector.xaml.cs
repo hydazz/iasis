@@ -59,8 +59,7 @@ public sealed partial class DeviceInspector : UserControl
         var display = device.Display;
         var note = display.Note;
         Make.Collapse(attentionRow, note is null);
-        hint.Glyph = note?.Alert == true ? Glyphs.Warning : Glyphs.Info;
-        hint.Style = Theme.Style(note?.Alert == true ? "IconCritical" : "IconSecondary");
+        Make.Collapse(warning, note?.Alert != true);
         attention.Text = note?.Text ?? "";
         Make.Collapse(windowsUpdate, !device.NeedsDriver);
 

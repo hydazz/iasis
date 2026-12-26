@@ -99,6 +99,9 @@ pub struct Fact {
     pub label: String,
     pub value: String,
     pub help: Option<String>,
+    /// Explanation offered through an info button beside the label.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub info: Option<String>,
     pub alert: bool,
     /// A reading the client keeps current while the fact is on screen. `value` holds its
     /// place until the first one.
@@ -150,6 +153,7 @@ impl Fact {
             label: label.into(),
             value: value.into(),
             help: None,
+            info: None,
             alert: false,
             live: None,
         }
@@ -157,6 +161,11 @@ impl Fact {
 
     fn help(mut self, help: Option<impl Into<String>>) -> Self {
         self.help = help.map(Into::into);
+        self
+    }
+
+    fn info(mut self, text: &str) -> Self {
+        self.info = Some(text.into());
         self
     }
 }
@@ -384,6 +393,16 @@ fn alternate_source(hub: &HubView, port: &PortView) -> Option<&'static str> {
         .flatten()
 }
 
+fn port_source(hub: &HubView, port: &PortView) -> Option<Fact> {
+    let fact = Fact::new("Power Source", alternate_source(hub, port)?);
+    if hub.supply == Supply::External && port.feed == Supply::Host {
+        return Some(fact.info(
+            "A port can stay on host power to avoid interrupting a restore or when there isn't enough external power.",
+        ));
+    }
+    Some(fact)
+}
+
 fn rating(hub: &HubView, port: &PortView) -> Option<String> {
     if let Some(source) = alternate_source(hub, port) {
         return Some(source.into());
@@ -465,15 +484,13 @@ fn connection(hub: &HubView, port: &PortView, shared: Option<&SharingPort>) -> V
     if let Some(label) = &port.label {
         facts.push(Fact::new("Label", label));
     }
-    let usb = match port.link {
-        Some(link) if port.debug_usb => {
-            Some(format!("{}, Debug USB", link_title(link, port.link_mbps)))
-        }
-        Some(link) => Some(link_title(link, port.link_mbps)),
-        None => port.debug_usb.then(|| "Debug USB".into()),
-    };
-    if let Some(usb) = usb {
-        facts.push(Fact::new("USB Link", usb));
+    if let Some(link) = port.link {
+        facts.push(Fact::new("USB Link", link_title(link, port.link_mbps)));
+    }
+    if port.debug_usb {
+        facts.push(Fact::new("Debug USB", "Detected").info(
+            "Apple uses this USB bridge to identify and restore devices. It can also appear during normal use.",
+        ));
     }
     if let Some(partner) = &port.pd_partner {
         let id = usb_id(partner);
@@ -483,7 +500,7 @@ fn connection(hub: &HubView, port: &PortView, shared: Option<&SharingPort>) -> V
         };
         facts.push(Fact::new("PD Partner", partner));
     }
-    facts.extend(alternate_source(hub, port).map(|source| Fact::new("Power Source", source)));
+    facts.extend(port_source(hub, port));
     if let Some(power) = port.power {
         if power.agreement == PowerAgreement::Supply {
             facts.push(voltage());
@@ -548,7 +565,7 @@ fn connected(device: &UsbIdentity) -> Fact {
 
 fn power(hub: &HubView, port: &PortView) -> Vec<Fact> {
     let mut facts = Vec::new();
-    facts.extend(alternate_source(hub, port).map(|source| Fact::new("Power Source", source)));
+    facts.extend(port_source(hub, port));
     facts.push(voltage());
     if hub.has_power_monitors {
         let reading = |value: Option<String>| value.unwrap_or_else(|| "—".into());
@@ -617,7 +634,7 @@ fn hub(hub: &HubView) -> HubDisplay {
         let on_host =
             hub.supply == Supply::Host || hub.ports.iter().any(|port| port.feed == Supply::Host);
         let allowance = hub.host_allowance_ma.filter(|_| on_host);
-        // A contract or a host current already says where the power comes from.
+        // A contract or host allowance already says where the power comes from.
         if hub.supply_profile.is_none() && allowance.is_none() {
             power.push(Fact::new(
                 "Power Source",
@@ -638,10 +655,12 @@ fn hub(hub: &HubView) -> HubDisplay {
             if let Some(used) = hub.measured_output_mw {
                 power.push(Fact::new("Used", of(measured_watts(used, 1))));
             }
-            power.push(Fact::new("Reserved", of(watts(pool.reserved_mw))));
+            power.push(Fact::new("Reserved", of(watts(pool.reserved_mw))).info(
+                "Reservations include power offered to devices and estimated losses. Iasis can renegotiate to make room for another device.",
+            ));
         }
         if let Some(allowance) = allowance {
-            power.push(Fact::new("Host Current", amps(allowance.into())));
+            power.push(Fact::new("Host Allowance", amps(allowance.into())));
         }
         if let Some(limit) = hub.host_limit_ma.filter(|_| on_host) {
             power.push(Fact::new("Shared by Ports", amps(limit.into())));
@@ -1036,13 +1055,21 @@ mod tests {
         assert_eq!(rating(&mut state).as_deref(), Some("12 V 500 mA"));
         row(&mut state, 1).enabled = true;
         row(&mut state, 1).feed = Supply::Host;
-        assert_eq!(rating(&mut state).as_deref(), Some("Host"));
+        let host = port(&mut state, 1);
+        assert_eq!(host.rating.as_deref(), Some("Host"));
+        let source = |facts: &[Fact]| facts.iter().find(|f| f.label == "Power Source").cloned();
+        let feed = source(&host.details.connection).unwrap();
+        assert!(feed.info.is_some());
+        assert_eq!(source(&host.details.power), Some(feed));
         state.hubs[0].supply = Supply::Host;
         row(&mut state, 1).measured_mw = None;
         row(&mut state, 1).power_policy = PowerPolicy::Automatic;
         row(&mut state, 1).power = None;
-        assert_eq!(rating(&mut state), None);
-        let mark = port(&mut state, 1).power.unwrap();
+        let host = port(&mut state, 1);
+        assert_eq!(host.rating, None);
+        assert_eq!(source(&host.details.connection), None);
+        assert_eq!(source(&host.details.power), None);
+        let mark = host.power.unwrap();
         assert_eq!(
             (mark.kind, mark.help.as_str()),
             (PowerMark::On, "Host power")
@@ -1118,12 +1145,12 @@ mod tests {
             ["PD Contract: 20 V 5 A (100 W)", "Reserved: 82.9 W of 90 W"]
         );
 
-        // A host current already says where the power comes from.
+        // A host allowance already says where the power comes from.
         let host = state.hubs[1].display.clone();
         assert_eq!(host.budget, None);
         assert_eq!(
             labels(&host.power),
-            ["Host Current: 3 A", "Shared by Ports: 1.89 A"]
+            ["Host Allowance: 3 A", "Shared by Ports: 1.89 A"]
         );
         state.hubs[1].host_allowance_ma = None;
         fill(&mut state);

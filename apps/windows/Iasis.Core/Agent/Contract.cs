@@ -248,7 +248,7 @@ public sealed record PortActivity(ActivityMark Kind, int? Percent, string Help, 
 public enum ActivityMark { Progress, Complete, Intervention, Failed, Unconfirmed }
 
 /// One labelled value in a details pane. A live reading replaces `Value` while it's shown.
-public sealed record Fact(string Label, string Value, string? Help, bool Alert, Reading? Live);
+public sealed record Fact(string Label, string Value, string? Help, string? Info, bool Alert, Reading? Live);
 
 [JsonConverter(typeof(SnakeCaseEnum<Reading>))]
 public enum Reading

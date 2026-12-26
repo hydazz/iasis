@@ -16,8 +16,9 @@
                 </Grid>
                 <Border x:Name="statusCard" Style="{StaticResource Card}">
                     <StackPanel Spacing="12">
-                        <Grid x:Name="attentionRow" ColumnDefinitions="Auto,*" ColumnSpacing="8">
-                            <FontIcon x:Name="hint" FontSize="16" VerticalAlignment="Top" Margin="0,2,0,0" />
+                        <Grid x:Name="attentionRow" ColumnDefinitions="Auto,*">
+                            <FontIcon x:Name="warning" Glyph="{x:Bind local:Glyphs.Warning}" Style="{StaticResource IconCritical}"
+                                      FontSize="16" VerticalAlignment="Top" Margin="0,2,8,0" />
                             <StackPanel Grid.Column="1" Spacing="4">
                                 <TextBlock x:Name="attention" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
                                 <Button x:Name="windowsUpdate" Content="Check Windows Update" Margin="0,6,0,0" />

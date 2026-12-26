@@ -1027,6 +1027,7 @@
             "label": "Reserved",
             "value": "82.9 W of 90 W",
             "help": null,
+            "info": "Reservations include power offered to devices and estimated losses. Iasis can renegotiate to make room for another device.",
             "alert": false,
             "live": null
           }
@@ -1814,7 +1815,7 @@
         ],
         "power": [
           {
-            "label": "Host Current",
+            "label": "Host Allowance",
             "value": "3 A",
             "help": null,
             "alert": false,
@@ -2195,8 +2196,16 @@
                 },
                 {
                   "label": "USB Link",
-                  "value": "USB 2 (480 Mb/s), Debug USB",
+                  "value": "USB 2 (480 Mb/s)",
                   "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Debug USB",
+                  "value": "Detected",
+                  "help": null,
+                  "info": "Apple uses this USB bridge to identify and restore devices. It can also appear during normal use.",
                   "alert": false,
                   "live": null
                 }
@@ -2315,8 +2324,16 @@
                 },
                 {
                   "label": "USB Link",
-                  "value": "USB 2 (480 Mb/s), Debug USB",
+                  "value": "USB 2 (480 Mb/s)",
                   "help": null,
+                  "alert": false,
+                  "live": null
+                },
+                {
+                  "label": "Debug USB",
+                  "value": "Detected",
+                  "help": null,
+                  "info": "Apple uses this USB bridge to identify and restore devices. It can also appear during normal use.",
                   "alert": false,
                   "live": null
                 }
@@ -2466,7 +2483,7 @@
         ],
         "power": [
           {
-            "label": "Host Current",
+            "label": "Host Allowance",
             "value": "3 A",
             "help": null,
             "alert": false,
@@ -2635,6 +2652,7 @@
                   "label": "Power Source",
                   "value": "Host",
                   "help": null,
+                  "info": "A port can stay on host power to avoid interrupting a restore or when there isn't enough external power.",
                   "alert": false,
                   "live": null
                 }
@@ -2646,6 +2664,7 @@
                   "label": "Power Source",
                   "value": "Host",
                   "help": null,
+                  "info": "A port can stay on host power to avoid interrupting a restore or when there isn't enough external power.",
                   "alert": false,
                   "live": null
                 },
@@ -2911,6 +2930,7 @@
                   "label": "Power Source",
                   "value": "Host",
                   "help": null,
+                  "info": "A port can stay on host power to avoid interrupting a restore or when there isn't enough external power.",
                   "alert": false,
                   "live": null
                 }
@@ -2922,6 +2942,7 @@
                   "label": "Power Source",
                   "value": "Host",
                   "help": null,
+                  "info": "A port can stay on host power to avoid interrupting a restore or when there isn't enough external power.",
                   "alert": false,
                   "live": null
                 },
@@ -3041,6 +3062,7 @@
                   "label": "Power Source",
                   "value": "Host",
                   "help": null,
+                  "info": "A port can stay on host power to avoid interrupting a restore or when there isn't enough external power.",
                   "alert": false,
                   "live": null
                 }
@@ -3052,6 +3074,7 @@
                   "label": "Power Source",
                   "value": "Host",
                   "help": null,
+                  "info": "A port can stay on host power to avoid interrupting a restore or when there isn't enough external power.",
                   "alert": false,
                   "live": null
                 },
@@ -3171,6 +3194,7 @@
                   "label": "Power Source",
                   "value": "Host",
                   "help": null,
+                  "info": "A port can stay on host power to avoid interrupting a restore or when there isn't enough external power.",
                   "alert": false,
                   "live": null
                 }
@@ -3182,6 +3206,7 @@
                   "label": "Power Source",
                   "value": "Host",
                   "help": null,
+                  "info": "A port can stay on host power to avoid interrupting a restore or when there isn't enough external power.",
                   "alert": false,
                   "live": null
                 },
@@ -3211,7 +3236,7 @@
         ],
         "power": [
           {
-            "label": "Host Current",
+            "label": "Host Allowance",
             "value": "3 A",
             "help": null,
             "alert": false,

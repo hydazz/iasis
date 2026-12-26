@@ -200,6 +200,7 @@ nonisolated struct AgentState: Codable, Equatable {
         var label: String
         var value: String
         var help: String?
+        var info: String?
         var alert: Bool
         /// The app keeps this reading current while the fact is on screen.
         var live: Reading?

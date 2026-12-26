@@ -249,8 +249,15 @@ pub struct Facts {
     parent: Parent,
     /// The label leads, as a device's name does. Otherwise the value does.
     titled: bool,
-    rows: RefCell<Vec<(String, bool, adw::ActionRow)>>,
+    rows: RefCell<Vec<FactRow>>,
     voltage: Rc<Voltage>,
+}
+
+struct FactRow {
+    label: String,
+    live: bool,
+    info: Option<String>,
+    row: adw::ActionRow,
 }
 
 enum Parent {
@@ -278,11 +285,13 @@ impl Facts {
         let kept = rows
             .iter()
             .zip(facts)
-            .take_while(|((label, live, _), fact)| {
-                *label == fact.label && *live == fact.live.is_some()
+            .take_while(|(item, fact)| {
+                item.label == fact.label
+                    && item.live == fact.live.is_some()
+                    && item.info == fact.info
             })
             .count();
-        for (_, _, row) in rows.drain(kept..) {
+        for FactRow { row, .. } in rows.drain(kept..) {
             match &self.parent {
                 Parent::Group(group) => group.remove(&row),
                 Parent::Expander(expander) => expander.remove(&row),
@@ -302,13 +311,40 @@ impl Facts {
             } else {
                 property(&fact.label)
             };
+            if let Some(info) = &fact.info {
+                let text = gtk::Label::builder()
+                    .label(info)
+                    .wrap(true)
+                    .max_width_chars(34)
+                    .margin_top(8)
+                    .margin_bottom(8)
+                    .margin_start(8)
+                    .margin_end(8)
+                    .build();
+                let button = gtk::MenuButton::builder()
+                    .icon_name(INFO_ICON)
+                    .has_frame(false)
+                    .valign(gtk::Align::Center)
+                    .popover(&gtk::Popover::builder().child(&text).build())
+                    .build();
+                button.update_property(&[gtk::accessible::Property::Label(&format!(
+                    "About {}",
+                    fact.label
+                ))]);
+                row.add_suffix(&button);
+            }
             match &self.parent {
                 Parent::Group(group) => group.add(&row),
                 Parent::Expander(expander) => expander.add_row(&row),
             }
-            rows.push((fact.label.clone(), fact.live.is_some(), row));
+            rows.push(FactRow {
+                label: fact.label.clone(),
+                live: fact.live.is_some(),
+                info: fact.info.clone(),
+                row,
+            });
         }
-        for ((_, _, row), fact) in rows.iter().zip(facts) {
+        for (FactRow { row, .. }, fact) in rows.iter().zip(facts) {
             if fact.live.is_none() {
                 row.set_subtitle(&fact.value);
             }
@@ -545,11 +581,12 @@ impl Inspector {
         let mut rows: Vec<gtk::Widget> = Vec::new();
         if let Some(note) = &status.attention {
             let row = row_content();
-            let icon =
-                gtk::Image::from_icon_name(if note.alert { WARNING_ICON } else { INFO_ICON });
-            icon.set_valign(gtk::Align::Start);
-            set_class(&icon, "error", note.alert);
-            row.append(&icon);
+            if note.alert {
+                let icon = gtk::Image::from_icon_name(WARNING_ICON);
+                icon.set_valign(gtk::Align::Start);
+                icon.add_css_class("error");
+                row.append(&icon);
+            }
             let label = message(&note.text);
             label.remove_css_class("caption");
             row.append(&label);

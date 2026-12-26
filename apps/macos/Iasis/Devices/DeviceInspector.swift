@@ -24,7 +24,11 @@ struct DeviceInspector: View {
             if device.display.note != nil || hasActivity {
                 Section {
                     if let note = device.display.note {
-                        Label(note.text, systemImage: note.alert ? "exclamationmark.triangle" : "info.circle")
+                        if note.alert {
+                            Label(note.text, systemImage: "exclamationmark.triangle")
+                        } else {
+                            Text(note.text)
+                        }
                     }
                     if hasActivity { activity }
                 }

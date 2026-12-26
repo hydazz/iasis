@@ -56,12 +56,40 @@ struct Facts: View {
         ForEach(Array(facts.enumerated()), id: \.offset) { _, fact in
             if fact.live == .voltage, let live {
                 VoltageRow(label: fact.label, device: live.device, model: live.model)
+            } else if let info = fact.info {
+                LabeledContent {
+                    Text(fact.value)
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(fact.label)
+                        FactInfo(label: fact.label, text: info)
+                    }
+                }
             } else if fact.alert {
                 LabeledContent(fact.label) { Text(fact.value).foregroundStyle(.red) }
             } else {
                 LabeledContent(fact.label, value: fact.value).help(fact.help ?? "")
             }
         }
+    }
+}
+
+private struct FactInfo: View {
+    let label: String
+    let text: String
+    @State private var showing = false
+
+    var body: some View {
+        Button("About \(label)", systemImage: "info.circle") { showing.toggle() }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .popover(isPresented: $showing) {
+                Text(text)
+                    .frame(width: 250, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding()
+            }
     }
 }
 

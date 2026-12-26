@@ -119,7 +119,7 @@ Each port and hub also carries a `display`: the words the Iasis apps show, in th
 | `note`                     | The fault, or how to resolve a limitation of the connection.                                                  |
 | `details`                  | Labelled facts by group: `identity`, `connection`, `cable`, `connected` and `power`. Skip an empty group.     |
 
-A fact has a `label`, a `value`, optional `help` and an `alert` flag. While a fact with `live` set to `voltage` is on screen, show the [timeline](#timeline)'s `average_mv` in place of its value.
+A fact has a `label`, a `value` and an `alert` flag. Optional `help` supplies a tooltip and `info` supplies an explanation behind an info button. While a fact with `live` set to `voltage` is on screen, show the [timeline](#timeline)'s `average_mv` in place of its value.
 
 A hub's `display` gives the header's `message`, `link` and `budget`, its `power` and `about` facts, and each port's policy in `policies`. The budget counts measured use on a hub with power monitors and reservations on the others.
 

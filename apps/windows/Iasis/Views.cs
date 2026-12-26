@@ -192,13 +192,31 @@ public partial class FactRow : Grid
         TextAlignment = TextAlignment.Right,
     };
 
-    public FactRow(string label)
+    public FactRow(string label, string? info = null)
     {
         ColumnSpacing = 12;
         ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         Label = Make.Text(label, "Secondary");
-        Children.Add(Label);
+        if (info is null)
+        {
+            Children.Add(Label);
+        }
+        else
+        {
+            var text = Make.Text(info, wrap: true);
+            text.MaxWidth = 260;
+            var button = new Button
+            {
+                Style = Theme.Style("IconButton"),
+                Padding = new Thickness(4),
+                Content = Make.Icon(Glyphs.Info, 14),
+                Flyout = new Flyout { Content = text },
+            };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, $"About {label}");
+            Label.VerticalAlignment = value.VerticalAlignment = VerticalAlignment.Center;
+            Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Children = { Label, button } });
+        }
         SetColumn(value, 1);
         Children.Add(value);
     }
@@ -230,7 +248,7 @@ public sealed partial class FactList : StackPanel
     public void Show(IReadOnlyList<Fact> facts, FactRow? live = null)
     {
         var sameRows = shown.Count == facts.Count && shown.Zip(facts).All(pair =>
-            pair.First.Label == pair.Second.Label && pair.First.Live == pair.Second.Live);
+            pair.First.Label == pair.Second.Label && pair.First.Live == pair.Second.Live && pair.First.Info == pair.Second.Info);
         if (!sameRows)
         {
             Children.Clear();
@@ -247,7 +265,7 @@ public sealed partial class FactList : StackPanel
                 }
                 else
                 {
-                    Children.Add(new FactRow(fact.Label));
+                    Children.Add(new FactRow(fact.Label, fact.Info));
                 }
             }
             else if (shown[i] == fact)

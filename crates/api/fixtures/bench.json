@@ -222,8 +222,16 @@
                   },
                   {
                     "label": "USB Link",
-                    "value": "USB 2, Debug USB",
+                    "value": "USB 2",
                     "help": null,
+                    "alert": false,
+                    "live": null
+                  },
+                  {
+                    "label": "Debug USB",
+                    "value": "Detected",
+                    "help": null,
+                    "info": "Apple uses this USB bridge to identify and restore devices. It can also appear during normal use.",
                     "alert": false,
                     "live": null
                   },
@@ -705,6 +713,7 @@
               "label": "Reserved",
               "value": "69.7 W of 70.4 W",
               "help": null,
+              "info": "Reservations include power offered to devices and estimated losses. Iasis can renegotiate to make room for another device.",
               "alert": false,
               "live": null
             }
