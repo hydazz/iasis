@@ -138,9 +138,9 @@ public sealed class AgentModel(IAgent agent)
 
     public IAsyncEnumerable<Timeline> Timeline(string hub, int port, CancellationToken token) => agent.Timeline(hub, port, token);
 
-    public Task<List<CatalogModel>> Catalog() => agent.Catalog();
+    public Task<List<CatalogModel>> Catalog(CancellationToken token) => agent.Catalog(token);
 
-    public Task<List<Release>> Releases(string model) => agent.Releases(model);
+    public Task<List<Release>> Releases(string model, CancellationToken token) => agent.Releases(model, token);
 
     public Task<Reply> Plan(List<Selection> hubs, Operation operation, Action<string> instruction, CancellationToken token) =>
         agent.Ask(new PlanRequest(hubs, operation), token, instruction);

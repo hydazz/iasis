@@ -34,89 +34,49 @@ public sealed partial class ImagesWindow : Window
     }
 }
 
-public sealed partial class ImagesPage : Grid
+public sealed partial class ImagesPage : UserControl
 {
     private readonly Window owner;
     private readonly AgentModel model;
-    private readonly StackPanel list = new() { Spacing = 4 };
     private readonly Dictionary<string, ImageCard> cards = [];
     private readonly SettingsCard importing = new() { HeaderIcon = Make.Icon(Glyphs.Archive, 16, null) };
     private readonly MarkView importMark = new();
     private readonly TextBlock stored = Make.Text("Stored", "BodyStrongTextBlockStyle");
     private readonly TextBlock transfers = Make.Text("Transfers", "BodyStrongTextBlockStyle");
-    private readonly StackPanel empty = new()
-    {
-        HorizontalAlignment = HorizontalAlignment.Center,
-        VerticalAlignment = VerticalAlignment.Center,
-        Spacing = 8,
-        Children =
-        {
-            Make.Icon(Glyphs.Drive, 36, "IconTertiary"),
-            new TextBlock { Text = "No Restore Images", Style = Theme.Style("SubtitleTextBlockStyle"), TextAlignment = TextAlignment.Center },
-            Make.Text("Drop IPSW files here or use + to download or import an image.", "Secondary", wrap: true),
-        },
-    };
-    private readonly SettingsCard unavailable = new();
-    private readonly TextBlock summary = Make.Text("", "Secondary");
-    private readonly MenuFlyoutItem fromFile = new() { Text = "Import…" };
-    private readonly AppBarButton add = new() { Label = "Add Image", Icon = new SymbolIcon(Symbol.Add) };
 
     public ImagesPage(Window owner, AgentModel model)
     {
         this.owner = owner;
         this.model = model;
+        InitializeComponent();
         importing.Content = importMark;
-        var download = new MenuFlyoutItem { Text = "Download…" };
-        download.Click += (_, _) => ReleasePicker.Show(owner, model);
-        fromFile.Click += async (_, _) =>
-        {
-            if (await Pickers.OpenImage(owner) is { } file)
-            {
-                await model.ImportImage(file);
-            }
-        };
-        add.Flyout = new MenuFlyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight, Items = { download, fromFile } };
-        ToolTipService.SetToolTip(add, "Add Image");
-        var commands = new CommandBar
-        {
-            DefaultLabelPosition = CommandBarDefaultLabelPosition.Collapsed,
-            Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
-            OverflowButtonVisibility = CommandBarOverflowButtonVisibility.Collapsed,
-            PrimaryCommands = { add },
-            Margin = new Thickness(0, 0, 12, 0),
-        };
-        var content = new StackPanel
-        {
-            Spacing = 12,
-            Padding = new Thickness(16, 4, 16, 16),
-            Children = { unavailable, list, summary },
-        };
-        var scroll = new ScrollViewer { Content = content };
-        RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        RowDefinitions.Add(new RowDefinition());
-        SetRow(scroll, 1);
-        SetRow(empty, 1);
-        Children.Add(commands);
-        Children.Add(scroll);
-        Children.Add(empty);
         stored.Margin = new Thickness(0, 16, 0, 4);
         transfers.Margin = new Thickness(0, 0, 0, 4);
-        AllowDrop = true;
-        Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        DragOver += (_, args) =>
+    }
+
+    private async void Download(object sender, RoutedEventArgs args) =>
+        await Dialogs.Show(new ReleasePicker(model), owner);
+
+    private async void ChooseFile(object sender, RoutedEventArgs args)
+    {
+        if (await Pickers.OpenImage(owner) is { } file)
         {
-            if (fromFile.IsEnabled && args.DataView.Contains(StandardDataFormats.StorageItems))
-            {
-                args.AcceptedOperation = DataPackageOperation.Copy;
-                args.DragUIOverride.Caption = "Import IPSW files";
-            }
-        };
-        Drop += ImportFiles;
+            await model.ImportImage(file);
+        }
+    }
+
+    private void AcceptImages(object sender, DragEventArgs args)
+    {
+        if (FromFile.IsEnabled && args.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            args.AcceptedOperation = DataPackageOperation.Copy;
+            args.DragUIOverride.Caption = "Import IPSW files";
+        }
     }
 
     private async void ImportFiles(object sender, DragEventArgs args)
     {
-        if (!fromFile.IsEnabled || !args.DataView.Contains(StandardDataFormats.StorageItems))
+        if (!FromFile.IsEnabled || !args.DataView.Contains(StandardDataFormats.StorageItems))
         {
             return;
         }
@@ -150,13 +110,13 @@ public sealed partial class ImagesPage : Grid
     {
         var store = model.State?.Images;
         var available = store is { Error: null };
-        unavailable.Header = store?.Error ?? "Agent Not Running";
-        Make.Collapse(unavailable, available);
-        Make.Collapse(list, !available);
-        add.IsEnabled = available;
-        fromFile.IsEnabled = available && model.Importing is null;
-        Make.Collapse(summary, !available || store?.Images.Any(image => image.Ready) != true);
-        Make.Collapse(empty, !available || store?.Images.Count != 0 || model.Importing is not null);
+        Unavailable.Header = store?.Error ?? "Agent Not Running";
+        Make.Collapse(Unavailable, available);
+        Make.Collapse(Cards, !available);
+        AddImage.IsEnabled = available;
+        FromFile.IsEnabled = available && model.Importing is null;
+        Make.Collapse(Summary, !available || store?.Images.Any(image => image.Ready) != true);
+        Make.Collapse(Empty, !available || store?.Images.Count != 0 || model.Importing is not null);
         if (store is null || !available)
         {
             return;
@@ -196,15 +156,15 @@ public sealed partial class ImagesPage : Grid
             }
         }
         shown.AddRange(ready);
-        if (!list.Children.SequenceEqual(shown))
+        if (!Cards.Children.SequenceEqual(shown))
         {
-            list.Children.Clear();
+            Cards.Children.Clear();
             foreach (var element in shown)
             {
-                list.Children.Add(element);
+                Cards.Children.Add(element);
             }
         }
-        summary.Text = ImageTitles.Summary(store.Images);
+        Summary.Text = ImageTitles.Summary(store.Images);
         Tick();
     }
 
@@ -226,11 +186,11 @@ public sealed partial class ImagesPage : Grid
 
     internal async void Inspect(Image image)
     {
-        var models = new StackPanel { Spacing = 4 };
-        foreach (var entry in image.Models)
+        var models = new ItemsControl
         {
-            models.Children.Add(ModelLabel(entry));
-        }
+            ItemsSource = image.Models,
+            ItemTemplate = (DataTemplate)Application.Current.Resources["ModelLabel"],
+        };
         var content = new StackPanel { Spacing = 12 };
         content.Children.Add(Make.Text(Bytes.Format(image.Bytes), "Secondary"));
         if (image.InUse)
@@ -248,16 +208,7 @@ public sealed partial class ImagesPage : Grid
             content.Children.Add(reveal);
         }
         var search = new TextBox { PlaceholderText = "Search by name or model identifier" };
-        search.TextChanged += (_, _) =>
-        {
-            foreach (var label in models.Children.OfType<FrameworkElement>())
-            {
-                if (label.Tag is CatalogModel entry)
-                {
-                    Make.Collapse(label, !entry.Matches(search.Text));
-                }
-            }
-        };
+        search.TextChanged += (_, _) => models.ItemsSource = image.Models.Where(entry => entry.Matches(search.Text.Trim())).ToList();
         content.Children.Add(new TextBlock { Text = "Supported Models", Style = Theme.Style("BodyStrongTextBlockStyle"), Margin = new Thickness(0, 8, 0, 0) });
         content.Children.Add(search);
         content.Children.Add(new ScrollViewer { Content = models, MaxHeight = 245 });
@@ -281,22 +232,6 @@ public sealed partial class ImagesPage : Grid
             Remove(image);
         }
     }
-
-    internal static FrameworkElement ModelLabel(CatalogModel entry)
-    {
-        var row = new Grid { Tag = entry, ColumnSpacing = 8 };
-        row.ColumnDefinitions.Add(new ColumnDefinition());
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.Children.Add(Make.Text(entry.Name, wrap: true));
-        if (entry.Ambiguous)
-        {
-            var id = Make.Text(entry.Identifier, "CaptionSecondary");
-            Grid.SetColumn(id, 1);
-            row.Children.Add(id);
-        }
-        ToolTipService.SetToolTip(row, entry.Identifier);
-        return row;
-    }
 }
 
 /// One action slot in the picker and library.
@@ -309,14 +244,7 @@ internal sealed class DownloadControl
     private Request? action;
     private bool transferring;
 
-    private readonly Button button = IconButton();
-
-    internal static Button IconButton() => new()
-    {
-        Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
-        BorderThickness = new Thickness(0),
-        Padding = new Thickness(6),
-    };
+    private readonly Button button = new() { Style = Theme.Style("IconButton") };
 
     public Grid View { get; }
 
@@ -396,7 +324,7 @@ internal sealed class ImageCard
 {
     private readonly ImagesPage page;
     private readonly FontIcon icon = new();
-    private readonly Button info = DownloadControl.IconButton();
+    private readonly Button info = new() { Style = Theme.Style("IconButton") };
     private readonly DownloadControl download;
     private readonly TextBlock title = new();
     private readonly TextBlock build = new() { Style = Theme.Style("Secondary") };
@@ -477,195 +405,5 @@ internal sealed class ImageCard
         remove.Click += (_, _) => page.Remove(image);
         menu.Items.Add(remove);
         return menu;
-    }
-}
-
-/// Chooses a model from the catalog and one of its signed releases to download.
-internal static class ReleasePicker
-{
-    public static async void Show(Window owner, AgentModel model)
-    {
-        List<CatalogModel>? catalog = null;
-        var search = new AutoSuggestBox
-        {
-            PlaceholderText = "Search by name or model identifier",
-            QueryIcon = new SymbolIcon(Symbol.Find),
-        };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(search, "Search Models");
-        var models = new ListView { SelectionMode = ListViewSelectionMode.Single };
-        var releases = new StackPanel { Spacing = 10, Padding = new Thickness(12) };
-        var modelsState = Placeholder();
-        var releasesState = Placeholder();
-        var left = new Grid { Children = { models, modelsState.Panel } };
-        var right = new Grid { Children = { new ScrollViewer { Content = releases }, releasesState.Panel } };
-        var columns = new Grid { ColumnSpacing = 12, Height = 380 };
-        columns.ColumnDefinitions.Add(new ColumnDefinition());
-        columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(250) });
-        var rightCard = new Border { Style = Theme.Style("Card"), Padding = new Thickness(0, 4, 0, 4), Child = right };
-        Grid.SetColumn(rightCard, 1);
-        columns.Children.Add(new Border { Style = Theme.Style("Card"), Padding = new Thickness(0, 4, 0, 4), Child = left });
-        columns.Children.Add(rightCard);
-        var dialog = new ContentDialog
-        {
-            Title = "Download Image",
-            Content = new StackPanel { Spacing = 12, Children = { search, columns } },
-            CloseButtonText = "Done",
-            DefaultButton = ContentDialogButton.Close,
-        };
-        dialog.Resources["ContentDialogMaxWidth"] = 760.0;
-        List<CatalogModel> matches = [];
-        var controls = new List<(Release Release, DownloadControl Control)>();
-        var asking = 0;
-
-        void ShowModels()
-        {
-            var text = search.Text.Trim();
-            matches = catalog?.Where(entry => entry.Matches(text)).ToList() ?? [];
-            models.ItemsSource = matches.Select(entry =>
-            {
-                var row = new Grid { ColumnSpacing = 10 };
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                row.ColumnDefinitions.Add(new ColumnDefinition());
-                row.Children.Add(Make.Icon(Glyphs.Kind(entry.Kind), 16));
-                var label = ImagesPage.ModelLabel(entry);
-                Grid.SetColumn(label, 1);
-                row.Children.Add(label);
-                return row;
-            }).ToList();
-            if (catalog is not null)
-            {
-                modelsState.Show(matches.Count == 0 ? ("No Results", $"No models match “{text}”.") : null);
-            }
-        }
-
-        string? identifier = null;
-        void UpdateDownloads()
-        {
-            var store = model.State?.Images;
-            foreach (var (release, control) in controls)
-            {
-                var file = store?.Images.Find(i => i.Id == release.Image);
-                control.Show(file, store?.Fetch, identifier is not null && store is { Error: null }
-                    ? new DownloadRequest(identifier, release.Build) : null);
-            }
-        }
-
-        async void ShowReleases()
-        {
-            var ask = ++asking;
-            controls.Clear();
-            releases.Children.Clear();
-            if (models.SelectedIndex < 0 || models.SelectedIndex >= matches.Count)
-            {
-                releasesState.Show(("Select a Model", ""));
-                return;
-            }
-            identifier = matches[models.SelectedIndex].Identifier;
-            releasesState.Busy();
-            try
-            {
-                var found = await model.Releases(identifier);
-                if (ask != asking)
-                {
-                    return;
-                }
-                foreach (var release in found)
-                {
-                    var control = new DownloadControl(model);
-                    controls.Add((release, control));
-                    var row = new Grid { ColumnSpacing = 6 };
-                    row.ColumnDefinitions.Add(new ColumnDefinition());
-                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                    row.Children.Add(new StackPanel
-                    {
-                        Spacing = 2,
-                        Children = { Make.Text(release.Title()), Make.Text($"{release.Build} · {Bytes.Format(release.Bytes)}", "CaptionSecondary") },
-                    });
-                    Grid.SetColumn(control.View, 1);
-                    row.Children.Add(control.View);
-                    releases.Children.Add(row);
-                }
-                UpdateDownloads();
-                releasesState.Show(null);
-            }
-            catch (Exception error)
-            {
-                if (ask == asking)
-                {
-                    releasesState.Show(("Releases Unavailable", error.Message));
-                }
-            }
-        }
-
-        search.TextChanged += (_, _) => ShowModels();
-        models.SelectionChanged += (_, _) => ShowReleases();
-        dialog.Opened += async (_, _) =>
-        {
-            modelsState.Busy();
-            releasesState.Show(("Select a Model", ""));
-            try
-            {
-                var connected = model.State?.Hubs.SelectMany(hub => hub.Ports).Select(port => port.Model).ToHashSet();
-                catalog = (await model.Catalog()).OrderByDescending(entry => connected?.Contains(entry.Identifier) == true)
-                    .ThenBy(entry => entry.Name, Comparer<string>.Create(Numeric.Compare)).ToList();
-                ShowModels();
-            }
-            catch (Exception error)
-            {
-                modelsState.Show(("Catalog Unavailable", error.Message));
-            }
-        };
-        model.ImagesChanged += UpdateDownloads;
-        try
-        {
-            await Dialogs.Show(dialog, owner);
-        }
-        finally
-        {
-            model.ImagesChanged -= UpdateDownloads;
-            asking++;
-        }
-    }
-
-    private static Status Placeholder() => new();
-
-    /// The empty, busy or failed state over a list.
-    private sealed class Status
-    {
-        private readonly TextBlock title = new() { Style = Theme.Style("BodyStrongTextBlockStyle"), HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center };
-        private readonly TextBlock message = new() { Style = Theme.Style("Secondary"), TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center };
-        private readonly ProgressRing ring = new() { IsActive = true };
-
-        public Status()
-        {
-            Panel = new StackPanel
-            {
-                Spacing = 6,
-                Padding = new Thickness(16),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                Children = { ring, title, message },
-            };
-        }
-
-        public StackPanel Panel { get; }
-
-        public void Busy()
-        {
-            Make.Collapse(Panel, false);
-            Make.Collapse(ring, false);
-            Make.Collapse(title, true);
-            Make.Collapse(message, true);
-        }
-
-        public void Show((string Title, string Message)? state)
-        {
-            Make.Collapse(Panel, state is null);
-            Make.Collapse(ring, true);
-            title.Text = state?.Title ?? "";
-            message.Text = state?.Message ?? "";
-            Make.Collapse(title, false);
-            Make.Collapse(message, string.IsNullOrEmpty(state?.Message));
-        }
     }
 }

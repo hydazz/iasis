@@ -103,8 +103,7 @@
                           SelectionChanged="Ports_SelectionChanged" ContextRequested="Ports_ContextRequested"
                           AutomationProperties.Name="Ports">
                     <ListView.ItemContainerStyle>
-                        <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
-                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        <Style TargetType="ListViewItem" BasedOn="{StaticResource StretchItem}">
                             <Setter Property="MinHeight" Value="36" />
                         </Style>
                     </ListView.ItemContainerStyle>

@@ -221,42 +221,48 @@ public partial class FactRow : Grid
 /// value keeps its selection.
 public sealed partial class FactList : StackPanel
 {
-    private readonly FactRow? live;
-    private List<(string Label, bool Live)> shown = [];
+    private IReadOnlyList<Fact> shown = [];
 
-    /// `live` is the row that keeps a reading current, placed where the agent lists it.
-    public FactList(FactRow? live = null)
-    {
-        Spacing = 8;
-        this.live = live;
-    }
+    public FactList() => Spacing = 8;
 
-    public void Show(IReadOnlyList<Fact> facts)
+    /// Only the live row gets its value from the timeline. Keep other text selectable
+    /// through updates to neighbouring readings.
+    public void Show(IReadOnlyList<Fact> facts, FactRow? live = null)
     {
-        var next = facts.Select(fact => (fact.Label, fact.Live is not null && live is not null)).ToList();
-        if (!shown.SequenceEqual(next))
+        var sameRows = shown.Count == facts.Count && shown.Zip(facts).All(pair =>
+            pair.First.Label == pair.Second.Label && pair.First.Live == pair.Second.Live);
+        if (!sameRows)
         {
-            shown = next;
             Children.Clear();
-            foreach (var (label, reading) in next)
-            {
-                if (reading)
-                {
-                    live!.Label.Text = label;
-                }
-                Children.Add(reading ? live : new FactRow(label));
-            }
         }
         for (var i = 0; i < facts.Count; i++)
         {
+            var fact = facts[i];
+            if (!sameRows)
+            {
+                if (fact.Live is not null && live is not null)
+                {
+                    live.Label.Text = fact.Label;
+                    Children.Add(live);
+                }
+                else
+                {
+                    Children.Add(new FactRow(fact.Label));
+                }
+            }
+            else if (shown[i] == fact)
+            {
+                continue;
+            }
             var row = (FactRow)Children[i];
             if (row != live)
             {
-                row.Value = facts[i].Value;
+                row.Value = fact.Value;
             }
-            row.Alert = facts[i].Alert;
-            ToolTipService.SetToolTip(row, facts[i].Help);
+            row.Alert = fact.Alert;
+            ToolTipService.SetToolTip(row, fact.Help);
         }
+        shown = facts;
     }
 }
 

@@ -490,6 +490,9 @@ public sealed record Release(string Os, string Version, string Build, long Bytes
 
 public sealed record CatalogModel(string Identifier, string Name, DeviceKind? Kind, bool Ambiguous)
 {
+    // ListView uses the item's string as its accessible name.
+    public override string ToString() => Ambiguous ? $"{Name} ({Identifier})" : Name;
+
     public bool Matches(string text) => Name.Contains(text, StringComparison.CurrentCultureIgnoreCase)
         || Identifier.Contains(text, StringComparison.OrdinalIgnoreCase);
 }

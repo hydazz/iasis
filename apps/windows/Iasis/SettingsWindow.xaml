@@ -1,0 +1,97 @@
+<Window
+    x:Class="Iasis.SettingsWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:devices="using:Iasis.Devices"
+    xmlns:local="using:Iasis"
+    xmlns:toolkit="using:CommunityToolkit.WinUI.Controls"
+    Title="Settings">
+    <Grid RowDefinitions="Auto,*">
+        <Grid.Resources>
+            <Style x:Key="Footer" TargetType="TextBlock" BasedOn="{StaticResource CaptionSecondary}">
+                <Setter Property="TextWrapping" Value="Wrap" />
+                <Setter Property="Margin" Value="1,4,0,0" />
+            </Style>
+        </Grid.Resources>
+        <TitleBar x:Name="AppTitleBar" Title="Settings">
+            <TitleBar.IconSource>
+                <ImageIconSource ImageSource="ms-appx:///Assets/Iasis.ico" />
+            </TitleBar.IconSource>
+        </TitleBar>
+        <NavigationView x:Name="Navigation" Grid.Row="1" PaneDisplayMode="Left" OpenPaneLength="220"
+                        IsSettingsVisible="False" IsBackButtonVisible="Collapsed" IsPaneToggleButtonVisible="False">
+            <NavigationView.MenuItems>
+                <NavigationViewItem x:Name="General" Content="General">
+                    <NavigationViewItem.Icon><FontIcon Glyph="{x:Bind local:Glyphs.Settings}" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="Restore" Content="Restore">
+                    <NavigationViewItem.Icon><FontIcon Glyph="{x:Bind local:Glyphs.Restore}" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+            </NavigationView.MenuItems>
+            <ScrollViewer x:Name="Scroller">
+                <StackPanel Padding="32,8,32,32" MaxWidth="1000">
+                    <TextBlock x:Name="Heading" Style="{StaticResource TitleTextBlockStyle}" Margin="0,0,0,4" />
+                    <StackPanel x:Name="GeneralSettings" Spacing="4">
+                        <TextBlock Text="Application" Style="{StaticResource SectionHeader}" />
+                        <toolkit:SettingsCard Header="Open at Sign-In"
+                                              Description="Start Iasis in the notification area when you sign in to Windows.">
+                            <ToggleSwitch x:Name="Startup" />
+                        </toolkit:SettingsCard>
+                    </StackPanel>
+                    <StackPanel x:Name="RestoreSettings" Spacing="4" Visibility="Collapsed">
+                        <TextBlock Text="After Erasing a Mac" Style="{StaticResource SectionHeader}" />
+                        <toolkit:SettingsCard Header="Shut Down">
+                            <ToggleSwitch x:Name="ShutDown" />
+                        </toolkit:SettingsCard>
+                        <TextBlock Text="iPhone &amp; iPad Setup" Style="{StaticResource SectionHeader}" />
+                        <toolkit:SettingsCard Header="Advance Setup After Erase">
+                            <ToggleSwitch x:Name="Advance" />
+                        </toolkit:SettingsCard>
+                        <toolkit:SettingsCard Header="Language">
+                            <ComboBox x:Name="Languages" MinWidth="220" AutomationProperties.Name="Language">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate x:DataType="devices:SetupLanguageChoice">
+                                        <TextBlock Text="{x:Bind Name}" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                        </toolkit:SettingsCard>
+                        <toolkit:SettingsCard Header="Region">
+                            <ComboBox x:Name="Regions" MinWidth="220" AutomationProperties.Name="Region">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate x:DataType="devices:SetupRegionChoice">
+                                        <TextBlock Text="{x:Bind Name}" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                        </toolkit:SettingsCard>
+                        <toolkit:SettingsCard Header="Request Enrollment">
+                            <ToggleSwitch x:Name="Enroll" />
+                        </toolkit:SettingsCard>
+                        <TextBlock Style="{StaticResource Footer}"
+                                   Text="These settings apply to restores started from the app, the CLI or the hub." />
+                        <TextBlock Text="Supervision" Style="{StaticResource SectionHeader}" />
+                        <toolkit:SettingsCard x:Name="Identity" Header="Identity">
+                            <DropDownButton x:Name="IdentityActions" ToolTipService.ToolTip="Identity Actions"
+                                            AutomationProperties.Name="Identity Actions">
+                                <FontIcon Glyph="{x:Bind local:Glyphs.More}" FontSize="14" />
+                                <DropDownButton.Flyout>
+                                    <MenuFlyout>
+                                        <MenuFlyoutItem x:Name="CreateIdentity" Text="Create Identity" />
+                                        <MenuFlyoutItem x:Name="ExportIdentity" Text="Export…" />
+                                        <MenuFlyoutItem x:Name="ImportIdentity" Text="Import…" />
+                                        <MenuFlyoutSeparator />
+                                        <MenuFlyoutItem x:Name="CopyFingerprint" Text="Copy Fingerprint" />
+                                    </MenuFlyout>
+                                </DropDownButton.Flyout>
+                            </DropDownButton>
+                        </toolkit:SettingsCard>
+                        <TextBlock x:Name="Problem" TextWrapping="Wrap" IsTextSelectionEnabled="True" Margin="1,4,0,0" />
+                        <TextBlock Style="{StaticResource Footer}"
+                                   Text="Add this certificate to an enrollment profile to let supervised devices pair without a Trust prompt." />
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+        </NavigationView>
+    </Grid>
+</Window>

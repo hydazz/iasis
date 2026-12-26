@@ -57,7 +57,7 @@ public sealed partial class ActivityWindow : Window
         // Lines up with the list items' margin and padding.
         header.Padding = new Thickness(20, 4, 16, 4);
         list.ItemsSource = rows;
-        list.ItemContainerStyle = ItemStyle();
+        list.ItemContainerStyle = Theme.Style("StretchItem");
         list.SelectionChanged += (_, _) => RenderDetails();
         list.ContextRequested += CopySerial;
         table.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -215,13 +215,6 @@ public sealed partial class ActivityWindow : Window
         {
             menu.ShowAt(row);
         }
-    }
-
-    internal static Style ItemStyle()
-    {
-        var style = new Style(typeof(ListViewItem)) { BasedOn = (Style)Application.Current.Resources["DefaultListViewItemStyle"] };
-        style.Setters.Add(new Setter(Control.HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch));
-        return style;
     }
 
     internal static Grid Row(params FrameworkElement[] cells)

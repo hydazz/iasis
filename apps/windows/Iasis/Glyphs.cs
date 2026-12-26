@@ -17,8 +17,6 @@ internal static class Glyphs
     public const string AdvanceSetup = "\uE774";
     public const string More = "\uE712";
     public const string Activity = "\uE81C";
-    public const string Add = "\uE710";
-    public const string Remove = "\uE738";
     public const string Check = "\uE73E";
     public const string Settings = "\uE713";
     public const string Lights = "\uEA80";
@@ -42,7 +40,6 @@ internal static class Glyphs
     public const string Skipped = "\uE07E";
     public const string Unknown = "\uE9CE";
     public const string Archive = "\uE30D";
-    public const string Drive = "\uE0ED";
     /// Not a Segoe glyph: <see cref="KindIcon"/> draws the app's own mark for another hub.
     public const string Iasis = "iasis";
 

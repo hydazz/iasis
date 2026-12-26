@@ -11,20 +11,12 @@ using Hub = Iasis.Agent.Hub;
 namespace Iasis;
 
 /// Every port's power policy, saved under a name to apply later or to start the hub with.
-public sealed partial class HubPresets : StackPanel
+public sealed partial class HubPresets : UserControl
 {
     private readonly AgentModel model;
     private readonly Window owner;
     private readonly string serial;
-    /// A row for each preset in `shown`, then one for a preset being added.
-    private readonly ListView names = new() { SelectionMode = ListViewSelectionMode.Single, Padding = new Thickness(0, 4, 0, 4) };
-    /// What the selected preset gives each port, by port number.
-    private readonly StackPanel preview = new() { Spacing = 8, Margin = new Thickness(12, 14, 12, 14) };
     private List<string> previewed = [];
-    private readonly Button add = DownloadControl.IconButton();
-    private readonly Button remove = DownloadControl.IconButton();
-    private readonly Button apply = new() { Content = "Apply", HorizontalAlignment = HorizontalAlignment.Right };
-    private readonly ComboBox boot = new() { Header = "Boot Preset", HorizontalAlignment = HorizontalAlignment.Stretch };
     private List<Preset> shown = [];
     private Hub? hub;
     /// The preset on show. It stays while a new one is named, for cancelling to return to.
@@ -38,42 +30,9 @@ public sealed partial class HubPresets : StackPanel
         this.owner = owner;
         this.model = model;
         this.serial = serial;
-        Spacing = 8;
-
-        add.Content = Make.Icon(Glyphs.Add);
-        AutomationProperties.SetName(add, "Add");
-        ToolTipService.SetToolTip(add, "Add");
-        remove.Content = Make.Icon(Glyphs.Remove);
-        AutomationProperties.SetName(remove, "Remove");
-        ToolTipService.SetToolTip(remove, "Remove");
-        AutomationProperties.SetName(names, "Presets");
-        names.ItemContainerStyle = ActivityWindow.ItemStyle();
-
-        var panes = new Grid { MinHeight = 168 };
-        panes.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(112) });
-        panes.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        panes.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var bar = new Grid { Padding = new Thickness(6), ColumnSpacing = 2 };
-        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var box = new Grid();
-        box.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        box.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        box.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        Place(panes, names, column: 0);
-        Place(panes, new Border { Width = 1, Style = Theme.Style("Divider") }, column: 1);
-        Place(panes, preview, column: 2);
-        Place(bar, add, column: 0);
-        Place(bar, remove, column: 1);
-        Place(bar, apply, column: 2);
-        Place(box, panes, row: 0);
-        Place(box, new Border { Height = 1, Style = Theme.Style("Divider") }, row: 1);
-        Place(box, bar, row: 2);
-        Children.Add(new Border { Style = Theme.Style("Card"), Padding = new Thickness(0), Child = box });
-        Children.Add(boot);
-
-        names.SelectionChanged += (_, _) =>
+        InitializeComponent();
+        Make.Collapse(Boot, true);
+        Names.SelectionChanged += (_, _) =>
         {
             if (placing)
             {
@@ -85,22 +44,10 @@ public sealed partial class HubPresets : StackPanel
             }
             Preview();
         };
-        // The list keeps Enter for itself, so take the keys on the way down to a row. The name
-        // editor inside a row has its own.
-        names.PreviewKeyDown += (_, args) =>
-        {
-            if (args.Key is VirtualKey.Enter or VirtualKey.F2 && args.OriginalSource is ListViewItem && names.SelectedItem is PresetRow row)
-            {
-                args.Handled = true;
-                Rename(row);
-            }
-        };
-        names.DoubleTapped += (_, args) => Rename(Row(args.OriginalSource));
-        names.ContextRequested += Menu;
-        add.Click += (_, _) => Add();
-        remove.Click += (_, _) => Remove(Selected);
-        apply.Click += (_, _) => Apply(Selected);
-        boot.SelectionChanged += (_, _) =>
+        AddButton.Click += (_, _) => Add();
+        RemoveButton.Click += (_, _) => Remove(Selected);
+        ApplyButton.Click += (_, _) => Apply(Selected);
+        Boot.SelectionChanged += (_, _) =>
         {
             if (!placing)
             {
@@ -109,13 +56,15 @@ public sealed partial class HubPresets : StackPanel
         };
     }
 
-    private Preset? Selected => names.SelectedItem is PresetRow { Preset: { } name } ? shown.Find(preset => preset.Name == name) : null;
+    private Preset? Selected => Names.SelectedItem is PresetRow { Preset: { } name } ? shown.Find(preset => preset.Name == name) : null;
 
-    private static void Place(Grid grid, FrameworkElement element, int column = 0, int row = 0)
+    private void RenameSelection(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        Grid.SetColumn(element, column);
-        Grid.SetRow(element, row);
-        grid.Children.Add(element);
+        if (Names.SelectedItem is PresetRow row)
+        {
+            args.Handled = true;
+            Rename(row);
+        }
     }
 
     private static PresetRow? Row(object source) => source as PresetRow ?? (source as FrameworkElement)?.FindAscendant<PresetRow>();
@@ -123,29 +72,37 @@ public sealed partial class HubPresets : StackPanel
     public void Show(Hub current)
     {
         hub = current;
-        add.IsEnabled = !current.PresetsFull;
-        var same = shown.Count == current.Presets.Count && shown.Zip(current.Presets).All(pair =>
-            pair.First.Name == pair.Second.Name && pair.First.Boot == pair.Second.Boot &&
-            pair.First.Active == pair.Second.Active && pair.First.Display.SequenceEqual(pair.Second.Display));
+        AddButton.IsEnabled = !current.PresetsFull;
+        var before = shown;
         shown = current.Presets;
-        if (same)
-        {
-            Preview();
-        }
-        else
+        if (!before.Select(p => p.Name).SequenceEqual(shown.Select(p => p.Name)))
         {
             List();
+            return;
         }
+        // Changes to the applied or boot preset leave the name editor in place.
+        for (var i = 0; i < shown.Count; i++)
+        {
+            if (shown[i].Active != before[i].Active)
+            {
+                ((PresetRow)Names.Items[i]).SetApplied(shown[i].Active);
+            }
+        }
+        if (before.FindIndex(p => p.Boot) != shown.FindIndex(p => p.Boot))
+        {
+            PlaceBoot();
+        }
+        Preview();
     }
 
     /// Lists the presets again, which also ends any naming.
     private void List()
     {
         placing = true;
-        names.Items.Clear();
+        Names.Items.Clear();
         foreach (var preset in shown)
         {
-            names.Items.Add(new PresetRow(preset.Name, preset.Active));
+            Names.Items.Add(new PresetRow(preset.Name, preset.Active));
         }
         var index = shown.FindIndex(preset => preset.Name == saved);
         if (index >= 0)
@@ -160,7 +117,7 @@ public sealed partial class HubPresets : StackPanel
             index = index >= 0 ? index : Math.Min(shown.Count - 1, 0);
         }
         selection = shown.ElementAtOrDefault(index)?.Name;
-        names.SelectedIndex = index;
+        Names.SelectedIndex = index;
         placing = false;
         Preview();
         PlaceBoot();
@@ -171,32 +128,32 @@ public sealed partial class HubPresets : StackPanel
     {
         var preset = Selected;
         // A new preset stores the policies in effect.
-        var adding = names.SelectedItem is PresetRow { Preset: null };
+        var adding = Names.SelectedItem is PresetRow { Preset: null };
         var policies = preset?.Display ?? (adding ? hub?.Display.Policies : null) ?? [];
         if (!previewed.SequenceEqual(policies))
         {
             previewed = policies;
-            preview.Children.Clear();
+            PreviewRows.Children.Clear();
             foreach (var (policy, index) in policies.Select((policy, index) => (policy, index)))
             {
                 var row = new FactRow($"{index + 1}") { Value = policy };
                 AutomationProperties.SetName(row.Label, $"Port {index + 1}");
-                preview.Children.Add(row);
+                PreviewRows.Children.Add(row);
             }
         }
-        remove.IsEnabled = preset is not null;
-        apply.IsEnabled = preset is { Active: false };
+        RemoveButton.IsEnabled = preset is not null;
+        ApplyButton.IsEnabled = preset is { Active: false };
     }
 
     private void Add()
     {
-        if (names.Items.OfType<PresetRow>().Any(row => row.Preset is null))
+        if (Names.Items.OfType<PresetRow>().Any(row => row.Preset is null))
         {
             return;
         }
         var row = new PresetRow(null, false);
-        names.Items.Add(row);
-        names.SelectedItem = row;
+        Names.Items.Add(row);
+        Names.SelectedItem = row;
         Rename(row);
     }
 
@@ -215,7 +172,11 @@ public sealed partial class HubPresets : StackPanel
             }
         }
         List();
-        names.Focus(FocusState.Programmatic);
+        if (Names.SelectedItem is { } selected)
+        {
+            Names.UpdateLayout();
+            (Names.ContainerFromItem(selected) as ListViewItem)?.Focus(FocusState.Keyboard);
+        }
     }
 
     /// Stores the policies in effect under a name. Saving over the boot preset changes what the
@@ -235,8 +196,8 @@ public sealed partial class HubPresets : StackPanel
             return;
         }
         args.Handled = true;
-        names.SelectedItem = row;
-        var rename = new MenuFlyoutItem { Text = "Rename" };
+        Names.SelectedItem = row;
+        var rename = new MenuFlyoutItem { Text = "Rename", KeyboardAcceleratorTextOverride = "F2" };
         rename.Click += (_, _) => Rename(row);
         var overwrite = new MenuFlyoutItem
         {
@@ -267,9 +228,9 @@ public sealed partial class HubPresets : StackPanel
     private void PlaceBoot()
     {
         placing = true;
-        boot.ItemsSource = shown.Select(preset => preset.Name).Prepend("None").ToList();
-        boot.SelectedIndex = shown.FindIndex(preset => preset.Boot) + 1;
-        Make.Collapse(boot, shown.Count == 0);
+        Boot.ItemsSource = shown.Select(preset => preset.Name).Prepend("None").ToList();
+        Boot.SelectedIndex = shown.FindIndex(preset => preset.Boot) + 1;
+        Make.Collapse(Boot, shown.Count == 0);
         placing = false;
     }
 
@@ -292,7 +253,7 @@ public sealed partial class HubPresets : StackPanel
 
     private async void SetBoot()
     {
-        var preset = shown.ElementAtOrDefault(boot.SelectedIndex - 1);
+        var preset = shown.ElementAtOrDefault(Boot.SelectedIndex - 1);
         var confirmed = preset?.Supplies() != true ||
             await Dialogs.Confirm(owner, model, Hazard.BootPreset, $"Boot With {preset.Name}?", "Boot With Preset");
         if (!confirmed || !await model.Send(new SetBootPresetRequest(serial, preset?.Name)))
@@ -306,6 +267,7 @@ public sealed partial class HubPresets : StackPanel
 internal sealed partial class PresetRow : Grid
 {
     private readonly TextBlock name;
+    private readonly FontIcon applied = Make.Icon(Glyphs.Check);
     private TextBox? field;
 
     public PresetRow(string? preset, bool active)
@@ -318,14 +280,13 @@ internal sealed partial class PresetRow : Grid
         ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Children.Add(name);
-        if (active)
-        {
-            var applied = Make.Icon(Glyphs.Check);
-            AutomationProperties.SetName(applied, "Applied");
-            SetColumn(applied, 1);
-            Children.Add(applied);
-        }
+        AutomationProperties.SetName(applied, "Applied");
+        SetColumn(applied, 1);
+        Children.Add(applied);
+        SetApplied(active);
     }
+
+    public void SetApplied(bool active) => Make.Collapse(applied, !active);
 
     /// Null for the preset being added.
     public string? Preset { get; }

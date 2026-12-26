@@ -8,127 +8,14 @@ namespace Iasis;
 /// The selected device: what it is, what is happening to it and how it is connected.
 public sealed partial class DeviceInspector : UserControl
 {
-    private readonly ScrollViewer scroller = new() { HorizontalScrollMode = ScrollMode.Disabled };
-    private readonly StackPanel device = new() { Spacing = 12, Padding = new Thickness(16, 12, 16, 16) };
-    private readonly StackPanel empty = new()
-    {
-        HorizontalAlignment = HorizontalAlignment.Center,
-        VerticalAlignment = VerticalAlignment.Center,
-        Spacing = 4,
-        Padding = new Thickness(16),
-    };
-    private readonly TextBlock emptyTitle = Make.Text("No Selection", "Secondary");
-    public Button TurnOn { get; } = new()
-    {
-        HorizontalAlignment = HorizontalAlignment.Center,
-        Margin = new Thickness(0, 6, 0, 0),
-    };
-    public Button PowerOn { get; } = new();
-    public Button PowerOff { get; } = new();
-
-    private readonly Grid header = new() { ColumnSpacing = 10, Margin = new Thickness(0, 4, 0, 4) };
-    private readonly KindIcon kind = new() { Glyph = Glyphs.Unknown, Size = 28 };
-    private readonly TextBlock name = Make.Text("", "BodyStrongTextBlockStyle");
-    private readonly TextBlock model = Make.Text("", "Secondary");
-    private readonly TextBlock selectionSummary = Make.Text("", "BodyStrongTextBlockStyle", wrap: true);
-
-    private readonly Border statusCard = Card();
-    private readonly FontIcon hint = Make.Icon(Glyphs.Info);
-    private readonly TextBlock attention = new() { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
-    private readonly Grid attentionRow;
-    private readonly Button windowsUpdate = new() { Content = "Check Windows Update" };
-    private readonly StackPanel operations = new() { Spacing = 8 };
-    private readonly MarkView activityMark = new();
-    private readonly TextBlock activity = Make.Text();
-    private readonly StackPanel activityRow;
-
-    private readonly Border identityCard = Card();
-    private readonly FactList identity = new();
-
-    public VoltageRow Voltage { get; } = new();
-    /// Whether the facts shown include the live voltage.
-    public bool ShowsVoltage { get; private set; }
-    /// The connection, or the port's power while the window shows power.
-    private readonly FactList connection;
-    private readonly Border connectionCard = Card();
-
-    private readonly FactList cable = new();
-    private readonly Expander cableCard = new()
-    {
-        Header = "Cable Details",
-        HorizontalAlignment = HorizontalAlignment.Stretch,
-        HorizontalContentAlignment = HorizontalAlignment.Stretch,
-    };
-
-    private readonly Border policyCard = Card();
-    public PolicyEditor Policy { get; } = new();
-    public Button Timeline { get; } = new() { Content = "Power Timeline" };
-
-    private readonly Border connectedCard = Card();
-    private readonly FactList connected = new();
-
     private DeviceId? shown;
+    public VoltageRow Voltage { get; } = new();
+    public bool ShowsVoltage { get; private set; }
 
     public DeviceInspector()
     {
-        connection = new FactList(Voltage);
-        empty.Children.Add(emptyTitle);
-        empty.Children.Add(TurnOn);
-        emptyTitle.HorizontalAlignment = HorizontalAlignment.Center;
-
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(36) });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        name.TextWrapping = TextWrapping.Wrap;
-        var titles = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { name, model } };
-        Grid.SetColumn(titles, 1);
-        header.Children.Add(kind);
-        header.Children.Add(titles);
-        device.Children.Add(selectionSummary);
-        device.Children.Add(header);
-
-        activityRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { activityMark, activity } };
+        InitializeComponent();
         windowsUpdate.Click += async (_, _) => await Windows.System.Launcher.LaunchUriAsync(new Uri("ms-settings:windowsupdate"));
-        hint.VerticalAlignment = VerticalAlignment.Top;
-        hint.Margin = new Thickness(0, 2, 0, 0);
-        attentionRow = new Grid
-        {
-            ColumnSpacing = 8,
-            ColumnDefinitions = { new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition() },
-            Children = { hint, Column(new StackPanel { Spacing = 4, Children = { attention, windowsUpdate } }, 1) },
-        };
-        statusCard.Child = new StackPanel
-        {
-            Spacing = 12,
-            Children =
-            {
-                attentionRow,
-                operations,
-                activityRow,
-            },
-        };
-        windowsUpdate.Margin = new Thickness(0, 6, 0, 0);
-        device.Children.Add(statusCard);
-
-        identityCard.Child = identity;
-        device.Children.Add(identityCard);
-
-        device.Children.Add(PowerOn);
-        device.Children.Add(PowerOff);
-        policyCard.Child = Policy;
-        device.Children.Add(policyCard);
-        device.Children.Add(Timeline);
-
-        connectionCard.Child = connection;
-        device.Children.Add(connectionCard);
-
-        cableCard.Content = cable;
-        device.Children.Add(cableCard);
-
-        connectedCard.Child = new StackPanel { Spacing = 8, Children = { Make.Text("Connected Devices", "BodyStrongTextBlockStyle"), connected } };
-        device.Children.Add(connectedCard);
-
-        scroller.Content = device;
-        Content = new Grid { Children = { scroller, empty } };
         Show([], false);
     }
 
@@ -208,7 +95,7 @@ public sealed partial class DeviceInspector : UserControl
         }
         Show(identityCard, identity, details.Identity);
         var port = showsPower ? details.Power : details.Connection;
-        connection.Show(port);
+        connection.Show(port, Voltage);
         ShowsVoltage = port.Any(fact => fact.Live is not null);
         Show(cableCard, cable, details.Cable);
         Show(connectedCard, connected, details.Connected);
@@ -236,14 +123,6 @@ public sealed partial class DeviceInspector : UserControl
         {
             operation.Tick(now);
         }
-    }
-
-    private static Border Card() => new() { Style = Theme.Style("Card") };
-
-    private static FrameworkElement Column(FrameworkElement element, int column)
-    {
-        Grid.SetColumn(element, column);
-        return element;
     }
 }
 
