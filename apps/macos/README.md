@@ -2,7 +2,7 @@
 
 The [Mac app](../README.md) bundles the agent and CLI.
 
-<img src="screenshot.webp" alt="Iasis macOS app" width="680">
+<img src="screenshot.webp" alt="Iasis on macOS showing 2 hubs and the MacBook Air on port 2 of Repair Bench" width="1000">
 
 ## Install
 

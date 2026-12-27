@@ -1,28 +1,30 @@
 # Using Iasis
 
-**Devices** shows what's connected. **Power** controls what each port supplies. Both views keep the same ports selected when devices disconnect or restart.
+**Devices** and **Power** share the same port selection. It survives device restarts and disconnects.
 
-For multiple ports, **Actions** shows the target count for each command. Device commands skip empty ports and manual supplies. **Enter DFU** and **Advance Setup** also skip devices already in the requested state. All remaining targets must support the command.
+**Actions** shows how many devices each command targets. Device commands skip empty ports and manual supplies. **Enter DFU** and **Advance Setup** also skip devices already in the requested state. All remaining targets must support the command.
 
 ## Install
 
-| Host                                 | Install                                                                  |
-| ------------------------------------ | ------------------------------------------------------------------------ |
-| Apple silicon Mac, macOS 26 or later | [Mac app and command-line tools](macos/README.md#install)                |
-| Debian 13 or Ubuntu 26.04            | [Linux app, command-line tools and service](linux/README.md#install)     |
-| Windows                              | [Windows app, command-line tools and service](windows/README.md#install) |
+Each app includes the [CLI and agent](../crates/iasis/README.md).
+
+| Host                                 | App                          |
+| ------------------------------------ | ---------------------------- |
+| Apple silicon Mac, macOS 26 or later | [macOS](macos/README.md)     |
+| Debian 13 or Ubuntu 26.04            | [Linux](linux/README.md)     |
+| Windows x64                          | [Windows](windows/README.md) |
 
 On Linux, **Settings** is called **Preferences**.
 
 ## Hub Details and Port Labels
 
-The hub's **Details** show its power budget, [presets](#presets) and firmware updates. The hub remembers its name, LED brightness and port labels. Labels stay with the port when you swap devices.
+The hub stores its name, LED brightness and port labels. Labels stay with the port when you swap devices and appear on the [hub screen](../hardware/boards/iasis/README.md#screen).
 
 **Update IasisOS…** disconnects all ports, including downstream hubs. Device jobs on this hub or downstream Iasis hubs block updates. All ports restart enabled with the boot preset or, by default, **Automatic**.
 
 ## Port Power
 
-A bolt means power is on. A circled bolt marks a manual supply and a slashed bolt means power is off. A clock means the port is enabled and waiting for power. A triangle marks a fault. Check **Details** before using **Retry Power**.
+A bolt means power is on, a slashed bolt means off and a circled bolt marks a manual supply. A clock means the port is enabled but waiting for power. A triangle marks a fault. Check **Details** before using **Retry Power**.
 
 **Cycle Power** interrupts port power, which can disconnect USB devices or wake a Mac. **Restart** asks a supported Apple device to reboot. Switching off a bus-powered hub disconnects everything behind it.
 
@@ -30,15 +32,15 @@ A self-powered device can stay on USB with port power off. **Residual VBUS** mea
 
 ### Reading the Budget
 
-Rev A shows reserved power against the hub's budget. Reservations include outstanding offers and estimated conversion losses. Even at full reservation, the hub can make room for another device by lowering offers or renegotiating contracts.
+On Rev A, `86 / 86 W` means the full budget is allocated, including outstanding offers and estimated conversion losses. The hub can still make room for another device by lowering offers or renegotiating contracts.
 
-In **Power**, Rev A shows the PD contract, USB-C advertisement or manual setting for each port. **Details** shows measured voltage. Hubs with current monitors show measured power in the rows and total port usage against the budget.
+Rev A shows the PD contract, USB-C advertisement or manual setting in **Power** and measured voltage in **Details**. Hubs with current monitors show measured power in the rows and total port usage against the budget.
 
 **USB Link** is the current connection. In **Cable Details**, **USB Rating** is the signalling rate per lane reported by the cable marker. **Rated Current** is the cable's capacity.
 
 ### Power Policies
 
-Set a policy for one or more ports in **Power**. Each port keeps its policy through disconnects and power cycles until the hub restarts.
+Policies set in **Power** survive disconnects and port power cycles until the hub restarts.
 
 - **Automatic** shares power according to demand.
 - **Limit** caps the power on offer.
@@ -51,17 +53,17 @@ Set a policy for one or more ports in **Power**. Each port keeps its policy thro
 
 **Power Supply** drives the connector without checking what the device accepts. An incorrect voltage can damage equipment. The app and [CLI](../crates/iasis/README.md#port-power) share the confirmation preference.
 
-The range is 4.2-20 V and 0.05-4 A. You can enter voltages in 0.02 V steps.
+Set 4.2-20 V in 0.02 V steps and 0.05-4 A in 0.05 A steps.
 
 For outputs up to 9 V, use a 9, 12, 15 or 20 V PD IN profile. Higher outputs require 15 or 20 V in. Other devices may charge more slowly to make room. If the hub can't cover the change, the previous setting stays in effect.
 
-**Apply** changes the setting even when the port is off. Turning the port off releases its reservation. Turning it on or cycling power resumes the applied setting. If a running supply loses input power, it stays off until you turn it on again.
+**Apply** works with the output off. Switching off releases the reservation but keeps the setting. After input loss, turn the output back on manually.
 
-Cyan indicates a running supply. A voltage below the setpoint can indicate current limiting. Rev A doesn't measure current. A sustained drop below 3.5 V after startup trips the port. Check the load before retrying.
+A voltage below the setpoint can indicate current limiting. Rev A doesn't measure current. A sustained drop below 3.5 V after startup trips the port. Check the load before retrying.
 
 ### Presets
 
-A hub stores up to 4 presets. Each captures the policies of all 5 ports, excluding their on/off state. You can preview, rename or remove presets in hub **Details**.
+Save up to 4 presets in hub **Details**. Each stores all 5 power policies, excluding the on/off state.
 
 - **Overwrite** replaces a preset with the current policies.
 - **Apply** changes all 5 policies together. If the hub can't supply them, none change. A checkmark means the current policies match.
@@ -69,11 +71,11 @@ A hub stores up to 4 presets. Each captures the policies of all 5 ports, excludi
 
 ### Power Timeline
 
-The hub samples port voltage at about 100 Hz. **Power Timeline** also plots current on hubs with current monitors. **Events** shows individual timestamps for grouped annotations.
+The timeline plots voltage at about 100 Hz, plus current where supported. **Details** averages up to 250 ms of voltage samples and refreshes at about 1 Hz or immediately on output changes and faults.
 
-The hub timestamps output changes alongside voltage samples. USB and setting changes use the time the agent first saw them. The live voltage averages up to 250 ms of samples. In **Details** it refreshes at about 1 Hz and immediately on output changes or faults.
+**Events** lists exact times for grouped annotations. The hub timestamps output changes. USB and setting changes use the time the agent first saw them.
 
-**Stop** keeps the recording. **Start** clears it. **Export CSV…** saves up to an hour of samples from the last start. Closing the window discards the recording.
+**Export CSV…** saves up to 1 hour of samples. Stopping preserves the recording. Starting again or closing the window clears it.
 
 ## Restore or Revive
 

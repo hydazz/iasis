@@ -2,6 +2,8 @@
 
 The x64 MSI includes the [desktop app](../README.md), CLI and Windows service.
 
+<img src="screenshot.webp" alt="Iasis on Windows showing 2 hubs and the MacBook Air on port 2 of Repair Bench" width="1000">
+
 ## Install
 
 Install or update with `Iasis-<version>-x64.msi`. The installer adds `iasis` to PATH. The `iasisd` service starts at boot. Administrators and the user signed in at the computer can control the hubs.

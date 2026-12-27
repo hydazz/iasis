@@ -2,6 +2,8 @@
 
 The Debian package includes the [desktop app](../README.md), CLI and system service.
 
+<img src="screenshot.webp" alt="Iasis on Linux showing 2 hubs and the MacBook Air on port 2 of Repair Bench" width="1000">
+
 ## Install
 
 On Debian 13 or Ubuntu 26.04, install the downloaded `.deb` for your architecture (amd64 or arm64).

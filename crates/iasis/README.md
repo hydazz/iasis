@@ -8,7 +8,7 @@ The [macOS](../../apps/macos/README.md#install), [Linux](../../apps/linux/README
 
 ## CLI
 
-Run `iasis` for a snapshot of all hubs or `iasis status --watch` for changes. When several hubs are connected, changes require a hub name or serial from `iasis hub list`. Names are case-insensitive. Use the serial if names match.
+Run `iasis` for a snapshot or `iasis status --watch` for changes. With multiple hubs, target changes by name or serial from `iasis hub list`. Names are case-insensitive. Use the serial if names match.
 
 ```sh
 iasis hub rename 0123456789ABCDEF "Bench A"
@@ -21,9 +21,9 @@ iasis port show 2 --hub "Bench A" --watch
 
 ### Port Power
 
-`iasis status` shows reserved power on Rev A, including outstanding offers and estimated conversion losses. Hubs with current monitors show measured usage, with each port's share under `USED`. Check `iasis port show` for the power available to the device.
+On Rev A, `iasis status` shows [allocated power](../../apps/README.md#reading-the-budget). Hubs with current monitors show measured power under `USED`. Check `iasis port show 1` for the power offered to port 1.
 
-[Limit and Priority](../../apps/README.md#power-policies) take 5-80 W per port and apply on external power. This example caps ports 1 and 2 at 10 W each, favours port 3 up to 30 W, then restores automatic allocation.
+[Limit and Priority](../../apps/README.md#power-policies) take 5-80 W per port on external power.
 
 ```sh
 iasis port policy 1,2 --limit 10
@@ -31,21 +31,19 @@ iasis port policy 3 --priority 30
 iasis port policy 1,2,3 --auto
 ```
 
-`iasis port cycle 1` interrupts power and holds the port's reservation for restart while power allows. Success means power returned. USB enumeration can take longer or fail.
+`iasis port cycle 1` holds the reservation through the interruption while power allows. Success means power returned. USB enumeration can take longer or fail.
 
 A self-powered device can stay on USB with port power off. Use `iasis port show 1 -v` to compare USB, CC and VBUS.
 
 #### Power Supply
 
-`iasis port policy 4 --supply 12 1.5` sets port 4 to 12 V with a 1.5 A limit. **The hub drives the port without negotiation.** An incorrect voltage can damage equipment. [Check the input requirements](../../apps/README.md#power-supply) before applying a setting.
-
-The range is 4.2-20 V in 0.02 V steps and 0.05-4 A in 0.05 A steps. If the hub can't fund a change, the previous setting stays in effect.
+`iasis port policy 4 --supply 12 1.5` sets port 4 to 12 V with a 1.5 A limit. **The hub drives the port without negotiation.** An incorrect voltage can damage equipment. Check the [supported range and input requirements](../../apps/README.md#power-supply).
 
 `iasis port off 4` releases the reservation and retains the setting. `iasis port on 4` resumes it. After a loss of input power, a running supply stays off until explicitly enabled. Use `iasis port policy 4 --auto` to return to USB negotiation.
 
 #### Presets
 
-A hub holds 4 named sets of port policies. `save` captures all 5 policies, replacing any preset of the same name. `apply` changes them together or leaves them all unchanged. `boot` selects the policies for future starts, even without a host.
+Each hub stores up to 4 [presets](../../apps/README.md#presets). `save` captures all 5 policies, replacing any preset of the same name. `apply` changes them together or leaves them unchanged.
 
 ```sh
 iasis presets save Bench
@@ -55,9 +53,11 @@ iasis presets boot Bench
 iasis presets boot --none
 ```
 
-`iasis presets` lists the policies and marks matching and boot presets. With no boot preset, every port starts on Automatic. A supply in the boot preset starts as soon as sufficient input power is available.
+`iasis presets` marks the matching and boot presets. With no boot preset, every port starts on Automatic. A supply in the boot preset starts as soon as sufficient input power is available, even without a host.
 
-`--supply` and applying a preset with a manual supply share a confirmation preference. Choosing or overwriting a boot preset with a supply has a separate one. Use `--yes` for one command or answer `always` to stop both CLI and app prompts for that choice. Without a terminal, a command that would prompt needs `--yes`. To restore both prompts, run `iasis settings --confirm-supply on --confirm-boot-preset on`.
+The app and CLI share confirmation settings for manual supplies. Choosing or overwriting a boot preset has a separate prompt from applying a supply now.
+
+Answer `always` to turn off that prompt. Use `--yes` to skip it once or run unattended. Restore both prompts with `iasis settings --confirm-supply on --confirm-boot-preset on`.
 
 ### Apple Devices
 
@@ -85,7 +85,7 @@ iasis jobs follow 12 13
 iasis jobs show 12
 ```
 
-`iasis jobs cancel 12` withdraws job 12 while it waits for an image. Other jobs sharing the download continue. Once the worker takes the image, cancellation is refused.
+`iasis jobs cancel 12` works only while job 12 waits for an image. Other jobs sharing the download continue.
 
 Iasis can retry the initial handoff and individual transfers during installation. After an agent restart, check the same job IDs. The interrupted step is unconfirmed and remaining steps are skipped.
 
@@ -124,7 +124,7 @@ iasis settings --advance-setup on --language en-AU --locale en_AU
 
 ## Save a Diagnostic Report
 
-Run `iasis report` to save a dated log in the current folder. Use `iasis report <file>` to choose a path or `iasis report -` to write to stdout.
+`iasis report` saves a dated log in the current folder. Pass a filename or `-` for stdout.
 
 A report lists software versions, connected hubs and their devices, and a recent event log. It may include ECIDs and serial numbers.
 
