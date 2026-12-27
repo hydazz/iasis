@@ -1,9 +1,13 @@
 //! Follow 1 port's voltage and events through the hub's short sample buffer.
 
+use std::time::{Duration, Instant};
+
 use anyhow::{Result, ensure};
 use chrono::{DateTime, Utc};
 use iasis_api::{Timeline, TimelineEvent, TimelineSample};
-use iasis_protocol::{Link, Port, PortPower, PortStatus, PowerAgreement, PowerPolicy, Supply, Usb};
+use iasis_protocol::{
+    Link, Port, PortPower, PortStatus, PowerAgreement, PowerPolicy, Status, Supply, Usb,
+};
 
 use crate::{host::TimelineBatch, text::words::milli};
 
@@ -12,26 +16,65 @@ const GAP_MS: u64 = 30;
 
 pub(crate) struct Cursor {
     port: Port,
+    record: bool,
+    pub next: Instant,
     /// The hub's boot, when that was, and the last sample sent.
     from: Option<(u32, DateTime<Utc>, u64)>,
     power: Option<PortPower>,
+    /// Last sample at a change seen in status, including a switch to or from host power.
+    changed_at: Option<u64>,
     status: Option<PortStatus>,
     supply: Option<(Supply, u32)>,
 }
 
 impl Cursor {
-    pub fn new(port: Port) -> Self {
+    pub fn new(port: Port, record: bool) -> Self {
         Self {
             port,
+            record,
+            next: Instant::now(),
             from: None,
             power: None,
+            changed_at: None,
             status: None,
             supply: None,
         }
     }
 
+    /// An output change warrants a new reading before the next regular update.
+    fn changed(&self, status: Option<&Status>) -> bool {
+        let output = |port: &PortStatus| {
+            (
+                port.generation,
+                port.enabled,
+                port.supply,
+                port.power(),
+                port.vbus_ok,
+                crate::view::fault(port),
+            )
+        };
+        self.status.as_ref().map(output) != status.map(|s| output(&s.ports[self.port.index()]))
+    }
+
+    /// Status notifications are shared by every hub. Only read USB early for
+    /// an electrical change on the port this inspector is following.
+    pub fn poll(&mut self, link: &crate::host::Link) -> Result<Option<Timeline>> {
+        let early = Instant::now() < self.next;
+        if early && !self.changed(link.status().as_ref()) {
+            return Ok(None);
+        }
+        let batch = link.timeline()?;
+        if early && !self.changed(batch.status.as_ref()) {
+            // A concurrent recording still has the pre-change window cached.
+            self.next = batch.next;
+            return Ok(None);
+        }
+        self.read(&batch, Utc::now())
+    }
+
     /// Use the first window for the live reading. Record only samples that follow it.
     pub fn read(&mut self, batch: &TimelineBatch, now: DateTime<Utc>) -> Result<Option<Timeline>> {
+        self.next = batch.next;
         let index = self.port.index();
         let Some(latest) = batch.trace.samples.last() else {
             return Ok(None);
@@ -51,6 +94,40 @@ impl Cursor {
             (batch.trace.boot, started, newest)
         };
         ensure!(boot == batch.trace.boot, "The hub restarted");
+
+        // Host power and Off both have no agreement in the trace. Show the
+        // latest conversion at a switch, then average only the new output.
+        let changed = self.changed(batch.status.as_ref());
+        if changed {
+            self.changed_at = Some(newest);
+        }
+        let mut until = newest;
+        let readings = batch.trace.samples.iter().rev().map_while(|sample| {
+            if sample.power[index] != latest.power[index]
+                || until - sample.ms > GAP_MS
+                || sample.ms != newest && self.changed_at.is_some_and(|at| sample.ms <= at)
+            {
+                return None;
+            }
+            until = sample.ms;
+            sample.mv[index]
+        });
+        let (sum, count) =
+            readings.fold((0, 0), |(sum, count), mv| (sum + u32::from(mv), count + 1));
+        let average_mv = sum.checked_div(count);
+        if !self.record {
+            // Take one fresh window after a switch. The first sample can
+            // still be on the ramp.
+            if !changed {
+                self.next = Instant::now() + Duration::from_secs(1);
+            }
+            self.status = status;
+            self.from = Some((boot, started, newest));
+            return Ok(Some(Timeline {
+                average_mv,
+                samples: Vec::new(),
+            }));
+        }
 
         let mut samples = Vec::new();
         let mut last = from;
@@ -106,20 +183,8 @@ impl Cursor {
             return Ok(None);
         }
         self.from = Some((boot, started, last));
-        // Mixing samples on either side of a renegotiation can show a voltage
-        // the port never supplied. Start fresh after a gap or a change of output.
-        let mut until = newest;
-        let readings = batch.trace.samples.iter().rev().map_while(|sample| {
-            if sample.power[index] != self.power || until - sample.ms > GAP_MS {
-                return None;
-            }
-            until = sample.ms;
-            sample.mv[index]
-        });
-        let (sum, count) =
-            readings.fold((0, 0), |(sum, count), mv| (sum + u32::from(mv), count + 1));
         Ok(Some(Timeline {
-            average_mv: sum.checked_div(count),
+            average_mv,
             samples,
         }))
     }
@@ -223,8 +288,69 @@ fn changes(old: &PortStatus, new: &PortStatus, events: &mut Vec<TimelineEvent>) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iasis_protocol::{Orientation, PowerSample, Setpoint, Status};
-    use std::time::Instant;
+    use iasis_protocol::{Orientation, PowerSample, Setpoint};
+
+    #[test]
+    fn the_inspector_follows_its_output_without_streaming_samples() {
+        let port = Port::ALL[1];
+        let mut cursor = Cursor::new(port, false);
+        let now = Utc::now();
+        let mut status = Status::default();
+        let sample = |ms, mv| PowerSample {
+            ms,
+            mv: [Some(mv); iasis_protocol::PORT_COUNT],
+            power: [None; iasis_protocol::PORT_COUNT],
+            current: None,
+        };
+        let mut batch = TimelineBatch {
+            next: Instant::now(),
+            status: Some(status),
+            trace: iasis_protocol::Timeline {
+                boot: 7,
+                samples: vec![sample(10, 5010), sample(20, 4990)],
+            },
+        };
+        let first = cursor.read(&batch, now).unwrap().unwrap();
+        assert_eq!(first.average_mv, Some(5000));
+        assert!(first.samples.is_empty());
+
+        status.ports[0].enabled = !status.ports[0].enabled;
+        status.ports[1].vbus_mv = Some(4991);
+        status.ports[1].link = Some(Link::Usb2);
+        assert!(!cursor.changed(Some(&status)));
+        status.ports[1].state = iasis_protocol::PortState::Fault;
+        assert!(cursor.changed(Some(&status)));
+        status.ports[1] = PortStatus::default();
+        status.ports[1].enabled = !status.ports[1].enabled;
+        assert!(cursor.changed(Some(&status)));
+
+        // Neither side of a host-power switch has a PD agreement.
+        status.ports[1].supply = Supply::HostPresence;
+        batch.status = Some(status);
+        batch.trace.samples = vec![sample(1000, 79), sample(1010, 497)];
+        let next = cursor.read(&batch, now).unwrap().unwrap();
+        assert!(next.samples.is_empty());
+        assert_eq!(next.average_mv, Some(497));
+        assert_eq!(cursor.next, batch.next);
+        assert!(!cursor.changed(Some(&status)));
+        batch
+            .trace
+            .samples
+            .extend([sample(1020, 5210), sample(1030, 5230)]);
+        let steady = cursor.read(&batch, now).unwrap().unwrap();
+        assert_eq!(steady.average_mv, Some(5220));
+        assert!(cursor.next > batch.next);
+
+        status.ports[1].supply = Supply::Off;
+        batch.status = Some(status);
+        batch.trace.samples.push(sample(1040, 81));
+        assert_eq!(
+            cursor.read(&batch, now).unwrap().unwrap().average_mv,
+            Some(81)
+        );
+        batch.trace.boot = 8;
+        assert!(cursor.read(&batch, now).is_err());
+    }
 
     #[test]
     fn a_fault_without_an_error_code_still_marks_the_trace() {
@@ -269,7 +395,7 @@ mod tests {
             status: None,
         };
         let now = DateTime::from_timestamp_millis(1_800_000_001_000).unwrap();
-        let mut cursor = Cursor::new(Port::ALL[1]);
+        let mut cursor = Cursor::new(Port::ALL[1], true);
         cursor.read(&batch, now).unwrap();
         batch
             .trace
@@ -319,7 +445,7 @@ mod tests {
             status: Some(status),
         };
         let now = DateTime::from_timestamp_millis(1_800_000_001_000).unwrap();
-        let mut cursor = Cursor::new(port);
+        let mut cursor = Cursor::new(port, true);
         let initial = cursor.read(&batch, now).unwrap().unwrap();
         assert_eq!(initial.average_mv, Some(4990));
         assert!(initial.samples.is_empty());
@@ -423,7 +549,7 @@ mod tests {
 
         // A contract present on opening isn't a transition. The first change can be
         // several observations at the same instant, including a fault.
-        let mut fresh = Cursor::new(port);
+        let mut fresh = Cursor::new(port, true);
         batch.trace.samples = vec![sample(1200, Some(5000), Some(pd(5000, 3000)))];
         assert!(fresh.read(&batch, now).unwrap().unwrap().samples.is_empty());
         status.ports[1].observed = Some(iasis_protocol::Observed {

@@ -285,7 +285,14 @@
   {
     "op": "timeline",
     "hub": "80000000A515000F",
-    "port": 1
+    "port": 1,
+    "samples": true
+  },
+  {
+    "op": "timeline",
+    "hub": "80000000A515000F",
+    "port": 1,
+    "samples": false
   },
   {
     "op": "report"

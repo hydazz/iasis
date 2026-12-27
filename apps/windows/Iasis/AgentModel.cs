@@ -136,7 +136,7 @@ public sealed class AgentModel(IAgent agent)
         }
     }
 
-    public IAsyncEnumerable<Timeline> Timeline(string hub, int port, CancellationToken token) => agent.Timeline(hub, port, token);
+    public IAsyncEnumerable<Timeline> Timeline(string hub, int port, bool samples, CancellationToken token) => agent.Timeline(hub, port, samples, token);
 
     public Task<List<CatalogModel>> Catalog(CancellationToken token) => agent.Catalog(token);
 

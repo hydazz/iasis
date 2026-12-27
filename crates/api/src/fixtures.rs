@@ -937,6 +937,12 @@ fn requests() -> Vec<Request> {
         Request::Timeline {
             hub: hub(),
             port: Port::ALL[0],
+            samples: true,
+        },
+        Request::Timeline {
+            hub: hub(),
+            port: Port::ALL[0],
+            samples: false,
         },
         Request::Report,
         Request::CancelJob { id: 7 },

@@ -18,7 +18,7 @@ nonisolated protocol AgentService: Sendable {
     func exportSupervision(password: String) async throws -> String
 
     func report() async throws -> String
-    func timeline(hub: String, port: Int) -> AsyncThrowingStream<Timeline, any Error>
+    func timeline(hub: String, port: Int, samples: Bool) -> AsyncThrowingStream<Timeline, any Error>
 
     /// Reports cumulative bytes sent. The agent validates the archive before returning.
     func importImage(_ file: URL, progress: @escaping @Sendable (Int64) -> Void) async throws
@@ -55,9 +55,9 @@ nonisolated struct AgentClient: AgentService {
         }
     }
 
-    func timeline(hub: String, port: Int) -> AsyncThrowingStream<Timeline, any Error> {
+    func timeline(hub: String, port: Int, samples: Bool) -> AsyncThrowingStream<Timeline, any Error> {
         // 10 seconds at 20 batches per second.
-        subscribe(.timeline(hub: hub, port: port), buffering: .bufferingNewest(200)) { reply in
+        subscribe(.timeline(hub: hub, port: port, samples: samples), buffering: .bufferingNewest(samples ? 200 : 1)) { reply in
             guard case let .timeline(batch) = reply else {
                 throw AgentError.refused("The agent sent an unexpected timeline.")
             }

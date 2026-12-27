@@ -117,7 +117,7 @@ struct PowerTimeline: View {
             guard isRecording else { return }
             error = nil
             do {
-                for try await batch in model.timeline(hub: port.hub, port: port.port) {
+                for try await batch in model.timeline(hub: port.hub, port: port.port, samples: true) {
                     recording.append(batch)
                 }
             } catch {
@@ -309,7 +309,7 @@ struct VoltageRow: View {
                 millivolts = nil
                 guard source.session != nil else { return }
                 await Self.watch {
-                    model.timeline(hub: source.port.hub, port: source.port.port)
+                    model.timeline(hub: source.port.hub, port: source.port.port, samples: false)
                 } update: { millivolts = $0 }
             }
     }
@@ -318,16 +318,9 @@ struct VoltageRow: View {
     static func watch(_ stream: () -> AsyncThrowingStream<Timeline, any Error>, update: (Int?) -> Void) async {
         while !Task.isCancelled {
             var batches = stream().makeAsyncIterator()
-            var next = ContinuousClock.now
             while let batch = try? await batches.next() {
                 guard !Task.isCancelled else { return }
-                let now = ContinuousClock.now
-                let changed = batch.samples.contains { sample in
-                    sample.events?.contains { !$0.observed || $0.fault } == true
-                }
-                guard batch.averageMv == nil || changed || now >= next else { continue }
                 update(batch.averageMv)
-                next = batch.averageMv == nil ? now : now + .seconds(1)
             }
             guard !Task.isCancelled else { return }
             update(nil)

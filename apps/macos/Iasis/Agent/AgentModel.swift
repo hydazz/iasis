@@ -175,8 +175,8 @@ final class AgentModel {
         }
     }
 
-    func timeline(hub: String, port: Int) -> AsyncThrowingStream<Timeline, any Error> {
-        agent.timeline(hub: hub, port: port)
+    func timeline(hub: String, port: Int, samples: Bool) -> AsyncThrowingStream<Timeline, any Error> {
+        agent.timeline(hub: hub, port: port, samples: samples)
     }
 
     func catalog() async throws -> [AgentState.CatalogModel] {

@@ -27,13 +27,13 @@ public sealed partial class PowerTimeline : Window
     private readonly ComboBox range = new() { ItemsSource = Recording.Ranges.Select(s => $"{s} s").ToList(), SelectedIndex = 2 };
     private readonly Canvas chart = new() { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
     private readonly TextBlock voltageTitle = Make.Text("Voltage");
-    private readonly TextBlock reading = new() { Foreground = Theme.Hue(Hue.Blue), Margin = new Thickness(8, 0, 20, 0) };
+    private readonly TextBlock reading = new() { Foreground = Theme.Brush("HueBlue"), Margin = new Thickness(8, 0, 20, 0) };
     private readonly TextBlock currentTitle = Make.Text("Current");
-    private readonly TextBlock current = new() { Foreground = Theme.Hue(Hue.Amber), Margin = new Thickness(8, 0, 0, 0) };
+    private readonly TextBlock current = new() { Foreground = Theme.Brush("HueAmber"), Margin = new Thickness(8, 0, 0, 0) };
     private readonly StackPanel legend = new() { Orientation = Orientation.Horizontal };
     private readonly TextBlock offset = Make.Text(style: "Secondary");
-    private readonly Ellipse hover = new() { Width = 7, Height = 7, Fill = Theme.Hue(Hue.Blue) };
-    private readonly Ellipse scanHover = new() { Width = 7, Height = 7, Fill = Theme.Hue(Hue.Amber) };
+    private readonly Ellipse hover = new() { Width = 7, Height = 7, Fill = Theme.Brush("HueBlue") };
+    private readonly Ellipse scanHover = new() { Width = 7, Height = 7, Fill = Theme.Brush("HueAmber") };
     private readonly Canvas strip = new() { Height = 36, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 32, 0, 0) };
     private readonly ToggleButton toggle = new() { Content = "Events" };
     private readonly ListView list = new() { Width = 224, SelectionMode = ListViewSelectionMode.Single, Visibility = Visibility.Collapsed };
@@ -149,7 +149,7 @@ public sealed partial class PowerTimeline : Window
             var drawQueued = false;
             try
             {
-                await foreach (var batch in model.Timeline(device.Serial, device.Port.Number, token))
+                await foreach (var batch in model.Timeline(device.Serial, device.Port.Number, samples: true, token))
                 {
                     token.ThrowIfCancellationRequested();
                     recording.Append(batch);
@@ -453,17 +453,10 @@ public sealed partial class VoltageRow() : FactRow("Voltage")
             {
                 try
                 {
-                    long nextReading = 0;
-                    await foreach (var batch in model.Timeline(device.Serial, device.Port.Number, token))
+                    await foreach (var batch in model.Timeline(device.Serial, device.Port.Number, samples: false, token))
                     {
                         token.ThrowIfCancellationRequested();
-                        var now = Environment.TickCount64;
-                        if (batch.AverageMv is null || now >= nextReading ||
-                            batch.Samples.Any(sample => sample.Events?.Any(e => !e.Observed || e.Fault) == true))
-                        {
-                            Value = PowerReadings.Volts(batch.AverageMv);
-                            nextReading = batch.AverageMv is null ? 0 : now + 1000;
-                        }
+                        Value = PowerReadings.Volts(batch.AverageMv);
                     }
                 }
                 catch (Exception error) when (error is AgentUnavailableException or AgentRefusedException or IOException or SocketException)

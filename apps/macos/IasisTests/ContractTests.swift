@@ -67,7 +67,8 @@ struct ContractTests {
             .remove(image: "233e85a09887579d47d0b195e7db72be7f204261059c6946f719acf6b300814f"),
             .catalog,
             .diagnostics(hub: hub),
-            .timeline(hub: hub, port: 1),
+            .timeline(hub: hub, port: 1, samples: true),
+            .timeline(hub: hub, port: 1, samples: false),
             .report,
             .cancelJob(id: 7),
         ]

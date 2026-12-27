@@ -2674,7 +2674,7 @@ impl Preparation<'_> {
 
 mod socket {
     use super::*;
-    use crate::host::TimelineBatch;
+    use crate::timeline::Cursor;
     use std::{
         fs,
         io::{BufRead, BufReader, Read, Write},
@@ -2769,7 +2769,7 @@ mod socket {
                                 agent.plan(hubs, operation, options, prep)
                             },
                             || agent.state(),
-                            |hub| agent.hub(hub)?.1.timeline(),
+                            |hub, cursor| cursor.poll(&agent.hub(hub)?.1),
                         );
                     });
                 }
@@ -2804,7 +2804,7 @@ mod socket {
         plan: impl FnOnce(Vec<Selection>, Operation, RestoreOptions, &Preparation) -> Result<Reply>
         + Send,
         state: impl Fn() -> State + Sync,
-        read: impl Fn(&str) -> Result<Arc<TimelineBatch>> + Sync,
+        read: impl Fn(&str, &mut Cursor) -> Result<Option<iasis_api::Timeline>> + Sync,
     ) -> Result<()> {
         let mut reader = BufReader::new(stream.try_clone()?);
         // A request line can carry a password.
@@ -2840,8 +2840,10 @@ mod socket {
             let writer = scope.spawn(|| {
                 let result = match subscription {
                     Request::Watch => watch(&mut stream, changes, &gone, &state),
-                    Request::Timeline { hub, port } => {
-                        timeline(&mut stream, &gone, port, || read(&hub))
+                    Request::Timeline { hub, port, samples } => {
+                        timeline(&mut stream, changes, &gone, port, samples, |cursor| {
+                            read(&hub, cursor)
+                        })
                     }
                     Request::Plan {
                         hubs,
@@ -2884,22 +2886,25 @@ mod socket {
 
     fn timeline(
         stream: &mut UnixStream,
+        changes: &Watch,
         gone: &AtomicBool,
         port: Port,
-        read: impl Fn() -> Result<Arc<TimelineBatch>>,
+        samples: bool,
+        read: impl Fn(&mut Cursor) -> Result<Option<iasis_api::Timeline>>,
     ) -> Result<()> {
-        let mut cursor = crate::timeline::Cursor::new(port);
+        let mut cursor = Cursor::new(port, samples);
+        let mut seen = changes.count();
         while !gone.load(Ordering::Relaxed) {
-            let read =
-                read().and_then(|batch| Ok((cursor.read(&batch, chrono::Utc::now())?, batch.next)));
-            let (update, next) = match read {
-                Ok(read) => read,
+            match read(&mut cursor) {
+                Ok(Some(update)) => send(stream, &Reply::Timeline(update))?,
+                Ok(None) => {}
                 Err(error) => return send(stream, &Reply::Error(format!("{error:#}"))),
-            };
-            if let Some(update) = update {
-                send(stream, &Reply::Timeline(update))?;
             }
-            thread::sleep(next.saturating_duration_since(Instant::now()));
+            if samples {
+                thread::sleep(cursor.next.saturating_duration_since(Instant::now()));
+            } else {
+                seen = changes.wait(seen, Some(cursor.next));
+            }
         }
         Ok(())
     }
@@ -3071,26 +3076,29 @@ mod socket {
                     |_, _| unreachable!(),
                     |_, _, _, _| unreachable!(),
                     || unreachable!(),
-                    |hub| {
+                    |hub, cursor| {
                         assert_eq!(hub, "test");
                         let (boot, times) =
                             windows.lock().unwrap().next().context("disconnected")?;
-                        Ok(Arc::new(TimelineBatch {
-                            next: Instant::now(),
-                            status: None,
-                            trace: Timeline {
-                                boot,
-                                samples: times
-                                    .into_iter()
-                                    .map(|ms| PowerSample {
-                                        ms,
-                                        mv: [None; PORT_COUNT],
-                                        power: [None; PORT_COUNT],
-                                        current: None,
-                                    })
-                                    .collect(),
+                        cursor.read(
+                            &crate::host::TimelineBatch {
+                                next: Instant::now(),
+                                status: None,
+                                trace: Timeline {
+                                    boot,
+                                    samples: times
+                                        .into_iter()
+                                        .map(|ms| PowerSample {
+                                            ms,
+                                            mv: [None; PORT_COUNT],
+                                            power: [None; PORT_COUNT],
+                                            current: None,
+                                        })
+                                        .collect(),
+                                },
                             },
-                        }))
+                            chrono::Utc::now(),
+                        )
                     },
                 )
             });
@@ -3101,6 +3109,7 @@ mod socket {
                 .ask(&Request::Timeline {
                     hub: "test".into(),
                     port: Port::ALL[1],
+                    samples: true,
                 })
                 .unwrap();
             let Reply::Timeline(initial) = reply else {
@@ -3152,7 +3161,7 @@ mod socket {
                         bail!("cancelled")
                     },
                     State::default,
-                    |_| unreachable!(),
+                    |_, _| unreachable!(),
                 );
             });
             let mut client = Client {
@@ -3198,7 +3207,7 @@ mod socket {
                 },
                 |_, _, _, _| unreachable!(),
                 State::default,
-                |_| unreachable!(),
+                |_, _| unreachable!(),
             )
             .unwrap();
         });
@@ -3244,7 +3253,7 @@ mod socket {
                     },
                     |_, _, _, _| unreachable!(),
                     State::default,
-                    |_| unreachable!(),
+                    |_, _| unreachable!(),
                 )
             });
             let mut client = Client {
@@ -3278,7 +3287,7 @@ mod socket {
                         }),
                         ..State::default()
                     },
-                    |_| unreachable!(),
+                    |_, _| unreachable!(),
                 )
                 .unwrap()
             });
@@ -3310,7 +3319,7 @@ mod socket {
                     |_, _| Reply::Ok,
                     |_, _, _, _| unreachable!(),
                     State::default,
-                    |_| unreachable!(),
+                    |_, _| unreachable!(),
                 );
                 let _ = ended.send(());
                 result

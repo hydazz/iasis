@@ -11,13 +11,7 @@ use chrono::{DateTime, SecondsFormat};
 use events::{Annotation, EventId, EventList, annotations};
 use gtk::{cairo, gio, glib};
 use iasis_api::{CurrentSample, Timeline, TimelineSample};
-use std::{
-    cell::RefCell,
-    collections::VecDeque,
-    fmt::Write,
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use std::{cell::RefCell, collections::VecDeque, fmt::Write, rc::Rc};
 
 const SECONDS: [u64; 5] = [1, 5, 10, 30, 60];
 /// About an hour.
@@ -265,7 +259,7 @@ pub fn open(parent: &adw::ApplicationWindow, device: &Device) {
             error.clone(),
         );
         task.replace(Some(glib::spawn_future_local(async move {
-            let message = agent::timeline(&hub, port, |batch| {
+            let message = agent::timeline(&hub, port, true, |batch| {
                 recording.borrow_mut().extend(batch);
                 if events.list.is_mapped() {
                     events.show(&recording.borrow());
@@ -569,21 +563,10 @@ impl Voltage {
         self.reader
             .replace(Some(glib::spawn_future_local(async move {
                 loop {
-                    let mut last = None::<Instant>;
-                    let show = |batch: Timeline| {
-                        if last.is_none_or(|at| at.elapsed() >= Duration::from_secs(1))
-                            || batch.average_mv.is_none()
-                            || batch
-                                .samples
-                                .iter()
-                                .flat_map(|sample| &sample.events)
-                                .any(|event| !event.observed || event.fault)
-                        {
-                            row.set_subtitle(&volts(batch.average_mv));
-                            last = batch.average_mv.map(|_| Instant::now());
-                        }
-                    };
-                    agent::timeline(&hub, port, show).await;
+                    agent::timeline(&hub, port, false, |batch| {
+                        row.set_subtitle(&volts(batch.average_mv));
+                    })
+                    .await;
                     row.set_subtitle(&volts(None));
                     glib::timeout_future_seconds(1).await;
                 }

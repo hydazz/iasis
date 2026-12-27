@@ -7,14 +7,9 @@ struct DeviceTests {
         failed.continuation.yield(.init(averageMv: 5043, samples: []))
         failed.continuation.finish(throwing: AgentError.unavailable)
         let live = AsyncThrowingStream.makeStream(of: Timeline.self)
-        // Voltage noise can wait a second. Losing the reading and getting it back cannot.
-        for value in [5100, 5103, 5099] {
+        for value in [5100, 14880, 501] {
             live.continuation.yield(.init(averageMv: value, samples: []))
         }
-        let contract = Timeline.Event(label: "15 V 3 A contract", contractMv: 15000, fault: false, observed: false)
-        let fault = Timeline.Event(label: "Overcurrent", contractMv: nil, fault: true, observed: true)
-        live.continuation.yield(.init(averageMv: 14880, samples: [.init(ms: 10, mv: 14880, events: [contract])]))
-        live.continuation.yield(.init(averageMv: 501, samples: [.init(ms: 20, mv: 501, events: [fault])]))
         live.continuation.yield(.init(averageMv: nil, samples: []))
         live.continuation.yield(.init(averageMv: 9014, samples: []))
         var attempts = 0

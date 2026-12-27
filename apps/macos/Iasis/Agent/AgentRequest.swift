@@ -53,7 +53,7 @@ nonisolated enum AgentRequest: Encodable, Equatable {
     case remove(image: String)
     case catalog
     case diagnostics(hub: String)
-    case timeline(hub: String, port: Int)
+    case timeline(hub: String, port: Int, samples: Bool)
     case report
 
     /// An action that can damage what's connected.
@@ -74,7 +74,7 @@ nonisolated enum AgentRequest: Encodable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case op, operation, hub, hubs, devices, port, ports, policy, label, name, on, supply, percent, bytes, model, build, enabled, image, latest, pkcs12, password, options, id, hazard, ask, to
+        case op, operation, hub, hubs, devices, port, ports, policy, label, name, on, supply, percent, bytes, model, build, enabled, image, latest, pkcs12, password, options, id, hazard, ask, to, samples
     }
 
     func line() throws -> Data {
@@ -215,8 +215,9 @@ nonisolated enum AgentRequest: Encodable, Equatable {
             try fields.encode(image, forKey: .image)
         case .catalog:
             try fields.encode("catalog", forKey: .op)
-        case let .timeline(hub, port):
+        case let .timeline(hub, port, samples):
             try fields.encode("timeline", forKey: .op)
+            try fields.encode(samples, forKey: .samples)
             try fields.encode(hub, forKey: .hub)
             try fields.encode(port, forKey: .port)
         case let .diagnostics(hub):

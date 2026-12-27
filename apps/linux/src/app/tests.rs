@@ -117,7 +117,10 @@ fn actions_use_their_own_window() {
     // A transient error retries the inline reader without another state change.
     let (timeline, stream) = next();
     let hub = "A0000000A5150012";
-    assert_eq!(timeline, json!({"op":"timeline", "hub":hub, "port":2}));
+    assert_eq!(
+        timeline,
+        json!({"op":"timeline", "hub":hub, "port":2, "samples":false})
+    );
     reply(&stream, json!({"error":"Temporary failure"}));
     let (retry, live) = next();
     assert_eq!(retry, timeline);

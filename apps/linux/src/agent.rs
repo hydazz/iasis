@@ -143,11 +143,13 @@ pub async fn plan(request: Request, instruction: impl Fn(&str)) -> Result<Reply,
 pub async fn timeline(
     hub: &str,
     port: iasis_api::Port,
+    samples: bool,
     mut update: impl FnMut(Timeline),
 ) -> String {
     let request = Request::Timeline {
         hub: hub.to_owned(),
         port,
+        samples,
     };
     match stream(request, |reply| match reply {
         Reply::Timeline(batch) => {

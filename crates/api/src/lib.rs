@@ -231,10 +231,11 @@ pub enum Request {
     Diagnostics {
         hub: String,
     },
-    /// Stream a port's voltage and events until the client disconnects.
+    /// Follow the live voltage, optionally recording the waveform and events.
     Timeline {
         hub: String,
         port: Port,
+        samples: bool,
     },
     /// Current hub state and recent host and firmware events as plain text.
     Report,

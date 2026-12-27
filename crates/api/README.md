@@ -162,7 +162,7 @@ A hub stores up to 4 presets. Each entry in `presets` gives its `name`, 5 `polic
 
 ### Timeline
 
-Send `{"op":"timeline","hub":"0123456789ABCDEF","port":1}` on a dedicated connection. The first reply gives the current average with an empty `samples` array. Recording starts with the next sample. Subscribers on the same hub share USB reads. Closing the last connection stops those reads.
+Send `{"op":"timeline","hub":"0123456789ABCDEF","port":1,"samples":true}` on a dedicated connection. The first reply gives the current average with an empty `samples` array. Recording starts with the next sample. For a live voltage field, set `samples` to `false`. The agent sends the average once per second and on output changes, leaving the array empty. Subscribers on the same hub share USB reads. Closing the last connection stops those reads.
 
 ```json
 {
@@ -183,6 +183,6 @@ Send `{"op":"timeline","hub":"0123456789ABCDEF","port":1}` on a dedicated connec
 }
 ```
 
-`average_mv` covers the last 250 ms. Samples are about 10 ms apart, timed in Unix milliseconds. Break the trace where `mv` is null. The optional `events` array lists changes at that sample. USB agreements and active manual settings come from the trace. A status observation (`observed: true`) can arrive later or miss a brief change. Editing a disabled supply produces no output event. The stream ends with an error if the hub disconnects or restarts.
+`average_mv` covers up to 250 ms of continuous readings since the last output change. Samples are about 10 ms apart, timed in Unix milliseconds. Break the trace where `mv` is null. The optional `events` array lists changes at that sample. USB agreements and active manual settings come from the trace. A status observation (`observed: true`) can arrive later or miss a brief change. Editing a disabled supply produces no output event. The stream ends with an error if the hub disconnects or restarts.
 
 On hubs with current monitors, each new scan appears once in `current`. `current.ms` is the scan's own start time and `ua` is in microamps, positive toward the device. A null `ua` means the port had no reading.

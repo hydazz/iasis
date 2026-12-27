@@ -58,7 +58,7 @@ private nonisolated struct PreviewAgent: AgentService {
         throw AgentError.unavailable
     }
 
-    nonisolated func timeline(hub _: String, port _: Int) -> AsyncThrowingStream<Timeline, any Error> {
+    nonisolated func timeline(hub _: String, port _: Int, samples _: Bool) -> AsyncThrowingStream<Timeline, any Error> {
         AsyncThrowingStream { _ in }
     }
 

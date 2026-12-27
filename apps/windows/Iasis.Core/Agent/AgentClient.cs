@@ -11,7 +11,7 @@ public interface IAgent
     /// Yields the current state immediately, then each change until the connection closes.
     IAsyncEnumerable<AgentState> States(CancellationToken token);
 
-    IAsyncEnumerable<Timeline> Timeline(string hub, int port, CancellationToken token);
+    IAsyncEnumerable<Timeline> Timeline(string hub, int port, bool samples, CancellationToken token);
 
     Task<Reply> Ask(Request request, CancellationToken token = default, Action<string>? instruction = null);
 
@@ -67,8 +67,8 @@ public sealed class AgentClient(string socket) : IAgent
         Subscribe(new WatchRequest(), reply => reply is StateReply state ? state.State
             : throw new AgentRefusedException("The agent sent an unexpected state."), token);
 
-    public IAsyncEnumerable<Timeline> Timeline(string hub, int port, CancellationToken token) =>
-        Subscribe(new TimelineRequest(hub, port), reply => reply is TimelineReply timeline ? timeline.Timeline
+    public IAsyncEnumerable<Timeline> Timeline(string hub, int port, bool samples, CancellationToken token) =>
+        Subscribe(new TimelineRequest(hub, port, samples), reply => reply is TimelineReply timeline ? timeline.Timeline
             : throw new AgentRefusedException("The agent sent an unexpected timeline."), token);
 
     private async IAsyncEnumerable<T> Subscribe<T>(Request request, Func<Reply, T> select, [EnumeratorCancellation] CancellationToken token)

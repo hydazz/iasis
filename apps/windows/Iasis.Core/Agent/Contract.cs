@@ -801,7 +801,7 @@ public sealed record CatalogRequest : Request;
 
 public sealed record DiagnosticsRequest(string Hub) : Request;
 
-public sealed record TimelineRequest(string Hub, int Port) : Request;
+public sealed record TimelineRequest(string Hub, int Port, bool Samples) : Request;
 
 public sealed record ReportRequest : Request;
 
