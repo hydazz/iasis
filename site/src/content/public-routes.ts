@@ -2,7 +2,7 @@ import { siteSettings } from "./site";
 
 type SitemapChangeFrequency = "weekly" | "monthly" | "yearly";
 
-export type PublicRoute = {
+type PublicRoute = {
   pathname: string;
   sitemap: { priority: number; changefreq: SitemapChangeFrequency };
 };

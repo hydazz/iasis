@@ -82,7 +82,7 @@ function roundedRect(w: number, h: number, r: number) {
 }
 
 // Screen UVs cover the front face (+Z).
-export function panel(w: number, h: number, r: number) {
+function panel(w: number, h: number, r: number) {
   const geometry = new ShapeGeometry(roundedRect(w, h, r), 10);
   const position = geometry.getAttribute("position");
   const uv = geometry.getAttribute("uv");
@@ -93,7 +93,7 @@ export function panel(w: number, h: number, r: number) {
 }
 
 // Width and height lie in XY. Depth runs along Z.
-export function slab(w: number, h: number, d: number, r: number, edge: number) {
+function slab(w: number, h: number, d: number, r: number, edge: number) {
   const depth = 1e-5;
   const geometry = new ExtrudeGeometry(roundedRect(w - edge * 2, h - edge * 2, r - edge), {
     depth,
