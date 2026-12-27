@@ -14,6 +14,9 @@
                         <TextBlock x:Name="model" Style="{StaticResource Secondary}" TextTrimming="CharacterEllipsis" />
                     </StackPanel>
                 </Grid>
+                <Border x:Name="policyCard" Style="{StaticResource Card}">
+                    <local:PolicyEditor x:Name="Policy" x:FieldModifier="public" />
+                </Border>
                 <Border x:Name="statusCard" Style="{StaticResource Card}">
                     <StackPanel Spacing="12">
                         <Grid x:Name="attentionRow" ColumnDefinitions="Auto,*">
@@ -34,15 +37,17 @@
                 <Border x:Name="identityCard" Style="{StaticResource Card}">
                     <local:FactList x:Name="identity" />
                 </Border>
-                <Button x:Name="PowerOn" x:FieldModifier="public" />
-                <Button x:Name="PowerOff" x:FieldModifier="public" />
-                <Border x:Name="policyCard" Style="{StaticResource Card}">
-                    <local:PolicyEditor x:Name="Policy" x:FieldModifier="public" />
-                </Border>
-                <Button x:Name="Timeline" x:FieldModifier="public" Content="Power Timeline" />
                 <Border x:Name="connectionCard" Style="{StaticResource Card}">
-                    <local:FactList x:Name="connection" />
+                    <StackPanel Spacing="12">
+                        <local:FactList x:Name="connection" />
+                        <Button x:Name="Timeline" x:FieldModifier="public" Content="Power Timeline" />
+                    </StackPanel>
                 </Border>
+                <StackPanel x:Name="powerActions" Orientation="Horizontal" Spacing="8">
+                    <Button x:Name="PowerOn" x:FieldModifier="public" />
+                    <Button x:Name="PowerCycle" x:FieldModifier="public" Content="Cycle Power" />
+                    <Button x:Name="PowerOff" x:FieldModifier="public" />
+                </StackPanel>
                 <Expander x:Name="cableCard" Header="Cable Details" HorizontalAlignment="Stretch"
                           HorizontalContentAlignment="Stretch">
                     <local:FactList x:Name="cable" />

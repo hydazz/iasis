@@ -391,8 +391,8 @@ pub struct Inspector {
     cable: Facts,
     cable_group: adw::PreferencesGroup,
     pub policy: Rc<PolicyEditor>,
-    controls: adw::PreferencesGroup,
-    power_actions: [adw::ButtonRow; 2],
+    controls: adw::WrapBox,
+    power_actions: [gtk::Button; 3],
     pub timeline: gtk::Button,
     connected: Facts,
 }
@@ -429,8 +429,9 @@ impl Inspector {
             cable: Facts::within(Parent::Expander(ui.object("cable").unwrap()), false),
             cable_group: group("cable-group"),
             policy: PolicyEditor::new(group("policy")),
-            controls: group("controls"),
-            power_actions: ["power-on", "power-off"].map(|id| ui.object(id).unwrap()),
+            controls: ui.object("controls").unwrap(),
+            power_actions: ["power-on", "power-cycle", "power-off"]
+                .map(|id| ui.object(id).unwrap()),
             timeline: ui.object("timeline").unwrap(),
             connected: Facts::within(Parent::Group(group("connected")), true),
         }
@@ -441,14 +442,14 @@ impl Inspector {
     }
 
     pub fn show(&self, selected: &[Device], power: bool, actions: &DeviceActions) {
-        let [mut on, mut off, _] = actions.power_labels();
+        let [mut on, mut off, cycle] = actions.power_labels();
         self.policy.widget.set_visible(power);
         self.policy.show(if power { selected } else { &[] });
         let single = match selected {
             [device] => Some(device),
             _ => None,
         };
-        let controls = single.is_some_and(|d| d.port.fault.is_some() || !d.port.enabled);
+        let recover = single.is_some_and(|d| d.port.fault.is_some() || !d.port.enabled);
         // The switch can briefly be busy during negotiation. Keep its place
         // and let the same window action control its sensitivity.
         if power && let Some(device) = single {
@@ -458,28 +459,28 @@ impl Inspector {
                 on.get_or_insert("Turn Power On");
             }
         }
+        let labels = [on, cycle, off];
         self.controls
-            .set_visible((power || controls) && (on.is_some() || off.is_some()));
-        for (button, label) in self.power_actions.iter().zip([on, off]) {
+            .set_visible((power || recover) && labels.iter().any(Option::is_some));
+        for (button, label) in self.power_actions.iter().zip(labels) {
             button.set_visible(label.is_some());
             if let Some(label) = label {
-                button.set_title(label);
+                button.set_label(label);
             }
         }
         self.timeline.set_visible(power && single.is_some());
 
-        if let Some(device) = single {
-            if power {
-                self.show_power(device);
-                return;
-            }
-            if device.port.fault.is_some()
+        if let Some(device) = single
+            && (power
+                || device.port.fault.is_some()
                 || device.is_present()
-                || (device.port.enabled && device.port.status != PortStatus::Empty)
-            {
-                self.show_device(device);
-                return;
-            }
+                || (device.port.enabled && device.port.status != PortStatus::Empty))
+        {
+            self.widget.set_visible_child_name("device");
+            self.show_header(device);
+            self.show_status(device, power);
+            self.show_details(Some(device), power);
+            return;
         }
         self.shown_status.take();
         self.progress.take();
@@ -487,7 +488,7 @@ impl Inspector {
             self.widget.set_visible_child_name("device");
             self.header.set_visible(false);
             self.status.set_visible(false);
-            self.show_details(None, &[], None);
+            self.show_details(None, power);
             return;
         }
         match selected {
@@ -505,14 +506,6 @@ impl Inspector {
         self.widget.set_visible_child_name("empty");
     }
 
-    fn show_power(&self, device: &Device) {
-        self.widget.set_visible_child_name("device");
-        // USB discovery doesn't change which port the controls operate.
-        self.header.set_visible(false);
-        self.show_status(device, true);
-        self.show_details(None, &device.port.display.details.power, Some(device));
-    }
-
     fn show_header(&self, device: &Device) {
         self.icon
             .set_icon_name(Some(device.kind().unwrap_or(model::UNKNOWN_ICON)));
@@ -525,28 +518,19 @@ impl Inspector {
         self.model.set_visible(device.port.model.is_some());
     }
 
-    fn show_device(&self, device: &Device) {
-        self.widget.set_visible_child_name("device");
-        self.show_header(device);
-        self.show_status(device, false);
-        let details = &device.port.display.details;
-        self.show_details(Some(details), &details.connection, Some(device));
-    }
-
-    /// The device's own facts are left out while the port is the subject.
-    fn show_details(
-        &self,
-        device: Option<&PortDetails>,
-        connection: &[Fact],
-        live: Option<&Device>,
-    ) {
-        let facts = |facts: fn(&PortDetails) -> &Vec<Fact>| device.map_or(&[][..], |d| facts(d));
-        self.identity.show(facts(|d| &d.identity), None);
-        self.connection.show(connection, live);
-        let cable = facts(|d| &d.cable);
-        self.cable_group.set_visible(!cable.is_empty());
-        self.cable.show(cable, None);
-        self.connected.show(facts(|d| &d.connected), None);
+    fn show_details(&self, device: Option<&Device>, power: bool) {
+        let empty = PortDetails::default();
+        let details = device.map_or(&empty, |d| &d.port.display.details);
+        let (device_facts, port_facts) = if power {
+            (&empty, &details.power)
+        } else {
+            (details, &details.connection)
+        };
+        self.identity.show(&device_facts.identity, None);
+        self.connection.show(port_facts, device);
+        self.cable_group.set_visible(!device_facts.cable.is_empty());
+        self.cable.show(&device_facts.cable, None);
+        self.connected.show(&device_facts.connected, None);
     }
 
     fn show_status(&self, device: &Device, power: bool) {

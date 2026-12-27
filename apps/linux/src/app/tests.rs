@@ -71,7 +71,10 @@ fn actions_use_their_own_window() {
     thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let mut line = String::new();
-            BufReader::new(&stream).read_line(&mut line).unwrap();
+            // Switching ports can cancel a voltage subscription before it writes a request.
+            if BufReader::new(&stream).read_line(&mut line).unwrap() == 0 {
+                continue;
+            }
             let request: Value = serde_json::from_str(&line).unwrap();
             tx.send((request, stream)).unwrap();
         }
@@ -103,6 +106,7 @@ fn actions_use_their_own_window() {
         .find(|hub| hub.serial == "A0000000A5150012")
         .unwrap();
     state.hubs.push(hub);
+    state.hubs[1].ports[1].power_cycle = true;
     let list = model::devices(&state);
     reply(&watch, json!({"state":state}));
     wait(|| app.state().as_ref().map(|_| ()));
@@ -134,6 +138,20 @@ fn actions_use_their_own_window() {
     mode.set_active(1);
     let voltage = find(window, &|row: &adw::SpinRow| row.title() == "Voltage (V)").unwrap();
     let button = |title: &str| find(window, &|row: &adw::ButtonRow| row.title() == title).unwrap();
+    let power_button = |title: &str| {
+        find(window, &|button: &gtk::Button| {
+            button.is_visible() && button.label().as_deref() == Some(title)
+        })
+    };
+    power_button("Cycle Power").unwrap().emit_clicked();
+    let (cycle, stream) = next();
+    assert_eq!(
+        cycle,
+        json!({"op":"power_cycle","hubs":[{
+            "hub":hub, "session":1, "targets":[{"port":2,"generation":7}]
+        }]})
+    );
+    reply(&stream, json!("ok"));
     assert_eq!(voltage.value(), 12.0);
     assert_eq!(voltage.adjustment().step_increment(), 0.1);
     voltage.set_value(20.0);
@@ -162,17 +180,15 @@ fn actions_use_their_own_window() {
     assert!(!app.window.window.is_visible());
     let off = &mut state.hubs[1].ports[1];
     off.enabled = false;
+    off.power_cycle = false;
     off.feed = Supply::Off;
     off.occupied = false;
     off.status = PortStatus::Off;
     off.power = None;
     off.reserved_mw = 0;
     reply(&watch, json!({"state":state}));
-    wait(|| {
-        find(window, &|row: &adw::ButtonRow| {
-            row.title() == "Turn Power On"
-        })
-    });
+    let turn_on = wait(|| power_button("Turn Power On"));
+    assert!(power_button("Cycle Power").is_none());
     voltage.set_value(19.0);
     button("Apply").emit_activate();
     let (edit, stream) = next();
@@ -189,7 +205,7 @@ fn actions_use_their_own_window() {
         milliamps: 1500,
     });
     app.receive(Event::State(Box::new(state.clone())));
-    button("Turn Power On").emit_activate();
+    turn_on.emit_clicked();
     let (on, stream) = next();
     assert_eq!(
         on,

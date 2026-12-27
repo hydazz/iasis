@@ -8,8 +8,8 @@ struct SelectionInspector: View {
     var body: some View {
         if showsPower {
             Form {
-                PowerButtons(devices: devices, model: model)
                 PowerPolicyEditor(devices: devices, model: model)
+                PowerButtons(devices: devices, model: model)
             }
             .formStyle(.grouped)
         } else {

@@ -69,29 +69,41 @@
             </child>
           </object>
         </child>
+        <child><object class="AdwPreferencesGroup" id="policy"/></child>
         <child><object class="AdwPreferencesGroup" id="status"/></child>
+        <child><object class="AdwPreferencesGroup" id="identity"/></child>
         <child>
-          <object class="AdwPreferencesGroup" id="controls">
+          <object class="AdwPreferencesGroup" id="connection">
             <child>
-              <object class="AdwButtonRow" id="power-on">
+              <object class="GtkButton" id="timeline">
+                <property name="label">Power Timeline</property>
+                <property name="margin-top">12</property>
+              </object>
+            </child>
+          </object>
+        </child>
+        <child>
+          <object class="AdwWrapBox" id="controls">
+            <property name="align">1</property>
+            <property name="child-spacing">6</property>
+            <property name="line-spacing">6</property>
+            <child>
+              <object class="GtkButton" id="power-on">
                 <property name="action-name">win.power-on</property>
               </object>
             </child>
             <child>
-              <object class="AdwButtonRow" id="power-off">
+              <object class="GtkButton" id="power-cycle">
+                <property name="action-name">win.power-cycle</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkButton" id="power-off">
                 <property name="action-name">win.power-off</property>
               </object>
             </child>
           </object>
         </child>
-        <child><object class="AdwPreferencesGroup" id="identity"/></child>
-        <child><object class="AdwPreferencesGroup" id="policy"/></child>
-        <child>
-          <object class="GtkButton" id="timeline">
-            <property name="label">Power Timeline</property>
-          </object>
-        </child>
-        <child><object class="AdwPreferencesGroup" id="connection"/></child>
         <child>
           <object class="AdwPreferencesGroup" id="cable-group">
             <child>

@@ -15,17 +15,30 @@ public sealed partial class DeviceInspector : UserControl
     public DeviceInspector()
     {
         InitializeComponent();
+        if (new Windows.UI.ViewManagement.UISettings().TextScaleFactor > 1)
+        {
+            powerActions.Orientation = Orientation.Vertical;
+        }
         windowsUpdate.Click += async (_, _) => await Windows.System.Launcher.LaunchUriAsync(new Uri("ms-settings:windowsupdate"));
-        Show([], false);
+        Show([], false, new([]));
     }
 
-    public void Show(IReadOnlyList<Device> selected, bool showsPower)
+    public void Show(IReadOnlyList<Device> selected, bool showsPower, DeviceActions actions)
     {
         Make.Collapse(policyCard, !showsPower);
         Make.Collapse(Timeline, !showsPower || selected.Count != 1);
+        var recover = selected is [{ Port.Fault: not null } or { Port.Enabled: false, IsPresent: true }];
+        Make.Collapse(powerActions, !showsPower && !recover);
+        Make.Collapse(PowerOn, !recover && selected.All(d => d.Port.Enabled));
+        Make.Collapse(PowerCycle, actions.PowerCycle is null);
+        Make.Collapse(PowerOff, selected.All(d => !d.Port.Enabled));
+        TurnOn.IsEnabled = PowerOn.IsEnabled = actions.PowerOn.Count > 0;
+        TurnOn.Content = PowerOn.Content = actions.PowerOnTitle;
+        PowerOff.IsEnabled = actions.PowerOff.Count > 0;
+        PowerOff.Content = actions.PowerOffTitle;
         ShowsVoltage = false;
         Policy.Show(showsPower ? selected : []);
-        Make.Collapse(selectionSummary, selected.Count < 2);
+        Make.Collapse(selectionSummary, showsPower || selected.Count < 2);
         if (selected.Count > 1)
         {
             ShowSelection(selected.Count);
@@ -49,7 +62,7 @@ public sealed partial class DeviceInspector : UserControl
             scroller.ChangeView(null, 0, null, true);
         }
 
-        Make.Collapse(header, showsPower || device.Name is null);
+        Make.Collapse(header, device.Name is null);
         kind.Glyph = Glyphs.Kind(device.Port.Kind);
         name.Text = device.Name ?? "";
         ToolTipService.SetToolTip(name, device.Name);
@@ -85,7 +98,6 @@ public sealed partial class DeviceInspector : UserControl
 
         Make.Collapse(statusCard, note is null && (showsPower || (results.Count == 0 && working is null)));
 
-        // USB discovery doesn't change which port the power controls operate.
         var details = display.Details;
         void Show(UIElement card, FactList list, List<Fact> facts)
         {

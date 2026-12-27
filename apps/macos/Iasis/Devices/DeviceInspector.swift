@@ -9,16 +9,13 @@ struct DeviceInspector: View {
 
     var body: some View {
         Form {
-            if showsPower {
-                PowerButtons(devices: [device], model: model)
-                PowerPolicyEditor(devices: [device], model: model)
-                Section {
-                    Button("Power Timeline") { openWindow(value: device.id) }
-                }
-            } else if let name = device.name {
+            if let name = device.name {
                 Section {} header: {
                     DeviceHeader(device: device, name: name)
                 }
+            }
+            if showsPower {
+                PowerPolicyEditor(devices: [device], model: model)
             }
             // A section with no rows still takes its spacing.
             if device.display.note != nil || hasActivity {
@@ -34,7 +31,12 @@ struct DeviceInspector: View {
                 }
             }
             if showsPower {
-                Section { Facts(facts: details.power, live: (device, model)) }
+                Section {
+                    Facts(facts: details.power, live: (device, model))
+                    Button("Power Timeline") { openWindow(value: device.id) }
+                } footer: {
+                    PowerButtons(devices: [device], model: model)
+                }
             } else {
                 if device.port.fault != nil || !device.port.enabled {
                     PowerButtons(devices: [device], model: model)

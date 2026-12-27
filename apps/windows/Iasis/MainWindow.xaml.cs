@@ -34,6 +34,13 @@ public sealed partial class MainWindow : Window
         Inspector.TurnOn.Click += PowerOn_Click;
         Inspector.PowerOn.Click += PowerOn_Click;
         Inspector.PowerOff.Click += PowerOff_Click;
+        Inspector.PowerCycle.Click += (_, _) =>
+        {
+            if (actions.PowerCycle is { } cycle)
+            {
+                model.Perform(cycle);
+            }
+        };
         Inspector.Policy.Apply = model.SetPowerPolicy;
         Inspector.Policy.ConfirmSupply = () => Dialogs.Confirm(this, model, Hazard.PowerSupply, "Switch to Power Supply?", "Apply");
         Inspector.Timeline.Click += (_, _) => ShowTimeline();
@@ -447,20 +454,9 @@ public sealed partial class MainWindow : Window
     {
         var selected = Selected;
         actions = new DeviceActions(selected);
-        var on = actions.PowerOn.Count > 0;
-        var off = actions.PowerOff.Count > 0;
-        Inspector.TurnOn.IsEnabled = on;
-        Inspector.TurnOn.Content = actions.PowerOnTitle;
-        Inspector.PowerOn.Content = actions.PowerOnTitle;
-        Inspector.PowerOff.Content = actions.PowerOffTitle;
-        Inspector.PowerOn.IsEnabled = on;
-        Inspector.PowerOff.IsEnabled = off;
-        var showOn = selected is [{ Port.Fault: not null } or { Port.Enabled: false, IsPresent: true }];
-        Make.Collapse(Inspector.PowerOn, !showOn && (!ShowsPower || selected.All(d => d.Port.Enabled)));
-        Make.Collapse(Inspector.PowerOff, !ShowsPower || selected.All(d => !d.Port.Enabled));
         Make.Collapse(Inspector, selectedHub is not null);
         Make.Collapse(HubInspector, selectedHub is null);
-        Inspector.Show(selected, ShowsPower);
+        Inspector.Show(selected, ShowsPower, actions);
         FollowVoltage();
     }
 

@@ -60,7 +60,7 @@ struct DeviceActionButtons: View {
             }
         }
         if let browser {
-            PowerButtons(devices: devices, model: browser.model, menu: true)
+            Section { PowerCommands(devices: devices, model: browser.model) }
         }
         Section {
             if fullMenu || devices.count == 1 {
@@ -88,30 +88,41 @@ struct DeviceActionButtons: View {
 struct PowerButtons: View {
     let devices: [Device]
     let model: AgentModel
-    var menu = false
+
+    var body: some View {
+        HStack {
+            Spacer(minLength: 0)
+            PowerCommands(devices: devices, model: model)
+        }
+        .labelStyle(.titleOnly)
+        .controlSize(.small)
+    }
+}
+
+private struct PowerCommands: View {
+    let devices: [Device]
+    let model: AgentModel
 
     var body: some View {
         let turnOn = devices.powerRequests(on: true)
         let turnOff = devices.powerRequests(on: false)
         let enabled = devices.filter(\.port.enabled)
-        Section {
-            if !devices.powerOnTargets.isEmpty {
-                Button(devices.powerOnTitle, systemImage: "bolt.fill") {
-                    model.perform(turnOn)
-                }
-                .disabled(turnOn.isEmpty)
+        if !devices.powerOnTargets.isEmpty {
+            Button(devices.powerOnTitle, systemImage: "bolt.fill") {
+                model.perform(turnOn)
             }
-            if menu, let powerCycle = devices.powerCycle {
-                Button("Cycle Power", systemImage: "arrow.trianglehead.clockwise") {
-                    model.perform([powerCycle])
-                }
+            .disabled(turnOn.isEmpty)
+        }
+        if let powerCycle = devices.powerCycle {
+            Button("Cycle Power", systemImage: "arrow.trianglehead.clockwise") {
+                model.perform([powerCycle])
             }
-            if !enabled.isEmpty {
-                Button(devices.count > 1 ? "Turn \(enabled.portCount) Off" : "Turn Power Off", systemImage: "bolt.slash") {
-                    model.perform(turnOff)
-                }
-                .disabled(turnOff.isEmpty)
+        }
+        if !enabled.isEmpty {
+            Button(devices.count > 1 ? "Turn \(enabled.portCount) Off" : "Turn Power Off", systemImage: "bolt.slash") {
+                model.perform(turnOff)
             }
+            .disabled(turnOff.isEmpty)
         }
     }
 }
