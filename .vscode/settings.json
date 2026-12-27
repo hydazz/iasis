@@ -1,5 +1,7 @@
 {
   "diffEditor.maxFileSize": 5,
   "python.useEnvironmentsExtension": true,
-  "python.defaultInterpreterPath": "${workspaceFolder}/.venv"
+  "python.defaultInterpreterPath": "${workspaceFolder}/.venv",
+  "oxc.configPath": "site/oxlint.config.ts",
+  "oxc.path.tsgolint": "./site/node_modules/.bin/tsgolint"
 }
