@@ -1,49 +1,46 @@
 //! What the hub's lights mean, port by port and for the status light.
 
 use adw::prelude::*;
-use iasis_api::Hue;
 
-use crate::row::light_sample;
-
-const PORTS: &[(Hue, Option<&str>, &str, &str)] = &[
-    (Hue::White, None, "White", "Device connected"),
-    (Hue::Green, None, "Green", "Ready for hub actions"),
-    (Hue::Amber, None, "Amber", "Waiting for power"),
-    (Hue::Cyan, None, "Cyan", "Supplying power"),
-    (Hue::Purple, None, "Purple", "Awaiting host report"),
+const PORTS: &[(&str, Option<&str>, &str, &str)] = &[
+    ("white", None, "White", "Connected"),
+    ("green", None, "Green", "Job complete"),
+    ("amber", None, "Amber", "Waiting for power"),
+    ("cyan", None, "Cyan", "Supplying power"),
+    ("purple", None, "Purple", "Awaiting host report"),
     (
-        Hue::White,
+        "white",
         Some("pulse"),
         "Pulsing White",
         "DFU or restart requested",
     ),
     (
-        Hue::Amber,
+        "amber",
         Some("pulse"),
         "Pulsing Amber",
         "Job needs attention",
     ),
     (
-        Hue::Purple,
+        "purple",
         Some("pulse"),
         "Pulsing Purple",
         "Operation in progress",
     ),
-    (Hue::Red, None, "Red", "Port fault"),
+    ("red", None, "Red", "Port fault"),
 ];
 
-const HUB: &[(Hue, Option<&str>, &str, &str)] = &[
-    (Hue::White, None, "White", "Host agent disconnected"),
-    (Hue::Green, None, "Green", "Host agent connected"),
-    (Hue::Red, None, "Red", "Power or I²C fault"),
+const HUB: &[(&str, Option<&str>, &str, &str)] = &[
+    ("white", None, "White", "Host agent disconnected"),
+    ("green", None, "Green", "Host agent connected"),
+    ("red", None, "Red", "Power or I²C fault"),
 ];
 
-const ACTIONS: &[(Hue, Option<&str>, &str, &str)] = &[
-    (Hue::Blue, None, "Blue", "DFU"),
-    (Hue::Amber, None, "Amber", "Restart"),
-    (Hue::Purple, None, "Purple", "Restore"),
+const ACTIONS: &[(&str, Option<&str>, &str, &str)] = &[
+    ("blue", None, "Blue", "DFU"),
+    ("amber", None, "Amber", "Restart"),
+    ("purple", None, "Purple", "Restore"),
     (
-        Hue::Purple,
+        "purple",
         Some("blink"),
         "Blinking Purple",
         "Erase confirmation",
@@ -63,7 +60,7 @@ pub fn window(application: &adw::Application) -> adw::Window {
     for (title, footer, lights) in [
         (
             "Port Lights",
-            Some("Unselected ports dim. Faults stay bright."),
+            Some("Action targets light up white. Faults stay red."),
             PORTS,
         ),
         ("Hub Status", None, HUB),
@@ -78,7 +75,14 @@ pub fn window(application: &adw::Application) -> adw::Window {
                 .margin_top(3)
                 .margin_bottom(3)
                 .build();
-            content.append(&light_sample(hue, pattern));
+            let sample = gtk::Box::builder()
+                .css_classes(["light", hue])
+                .valign(gtk::Align::Center)
+                .build();
+            if let Some(pattern) = pattern {
+                sample.add_css_class(pattern);
+            }
+            content.append(&sample);
             let label = gtk::Label::builder().label(name).xalign(0.0).build();
             names.add_widget(&label);
             content.append(&label);

@@ -9,7 +9,7 @@
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
                 <local:ImageTemplates />
             </ResourceDictionary.MergedDictionaries>
-            <!-- Port light hues keep white numbers legible in light and dark themes. -->
+            <!-- Colours shared by the light guide, port icons and timeline. -->
             <SolidColorBrush x:Key="HueRed" Color="#D13438" />
             <SolidColorBrush x:Key="HueGreen" Color="#107C10" />
             <SolidColorBrush x:Key="HueBlue" Color="#0078D4" />

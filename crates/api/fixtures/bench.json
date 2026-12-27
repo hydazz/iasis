@@ -53,11 +53,6 @@
             "ecid": null,
             "usb": null,
             "mode": null,
-            "light": {
-              "hue": "off",
-              "pulse": false,
-              "dim": false
-            },
             "link": null,
             "link_mbps": null,
             "debug_usb": false,
@@ -138,11 +133,6 @@
             "ecid": "00100000a5150007",
             "usb": "apple",
             "mode": "dfu",
-            "light": {
-              "hue": "green",
-              "pulse": false,
-              "dim": false
-            },
             "link": "usb2",
             "link_mbps": null,
             "debug_usb": true,
@@ -297,11 +287,6 @@
             "ecid": null,
             "usb": "apple",
             "mode": "restore",
-            "light": {
-              "hue": "purple",
-              "pulse": true,
-              "dim": false
-            },
             "link": "usb2",
             "link_mbps": null,
             "debug_usb": false,
@@ -453,11 +438,6 @@
             "ecid": "00020000a5150009",
             "usb": "apple",
             "mode": null,
-            "light": {
-              "hue": "green",
-              "pulse": false,
-              "dim": false
-            },
             "link": "usb3",
             "link_mbps": null,
             "debug_usb": false,
@@ -608,11 +588,6 @@
             "ecid": null,
             "usb": null,
             "mode": null,
-            "light": {
-              "hue": "red",
-              "pulse": false,
-              "dim": false
-            },
             "link": null,
             "link_mbps": null,
             "debug_usb": false,

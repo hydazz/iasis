@@ -174,11 +174,6 @@
           "ecid": "00100000a5150007",
           "usb": "apple",
           "mode": "restore",
-          "light": {
-            "hue": "purple",
-            "pulse": true,
-            "dim": true
-          },
           "link": "usb2",
           "link_mbps": 480,
           "debug_usb": false,
@@ -385,11 +380,6 @@
           "ecid": null,
           "usb": "other",
           "mode": null,
-          "light": {
-            "hue": "white",
-            "pulse": false,
-            "dim": true
-          },
           "link": "usb3",
           "link_mbps": 5000,
           "debug_usb": false,
@@ -593,11 +583,6 @@
           "ecid": "00100000a5150003",
           "usb": "ambiguous",
           "mode": null,
-          "light": {
-            "hue": "red",
-            "pulse": true,
-            "dim": false
-          },
           "link": "usb",
           "link_mbps": null,
           "debug_usb": false,
@@ -737,11 +722,6 @@
           "ecid": null,
           "usb": "absent",
           "mode": null,
-          "light": {
-            "hue": "white",
-            "pulse": false,
-            "dim": true
-          },
           "link": null,
           "link_mbps": null,
           "debug_usb": false,
@@ -889,11 +869,6 @@
           "ecid": null,
           "usb": null,
           "mode": null,
-          "light": {
-            "hue": "off",
-            "pulse": false,
-            "dim": false
-          },
           "link": null,
           "link_mbps": null,
           "debug_usb": false,
@@ -1106,11 +1081,6 @@
           "ecid": null,
           "usb": "apple",
           "mode": "port_dfu",
-          "light": {
-            "hue": "purple",
-            "pulse": true,
-            "dim": false
-          },
           "link": "usb2",
           "link_mbps": 480,
           "debug_usb": false,
@@ -1248,11 +1218,6 @@
           "ecid": null,
           "usb": "apple",
           "mode": "restore",
-          "light": {
-            "hue": "purple",
-            "pulse": true,
-            "dim": false
-          },
           "link": "usb2",
           "link_mbps": 480,
           "debug_usb": false,
@@ -1383,11 +1348,6 @@
           "ecid": null,
           "usb": "apple",
           "mode": "port_dfu",
-          "light": {
-            "hue": "purple",
-            "pulse": true,
-            "dim": false
-          },
           "link": "usb2",
           "link_mbps": 480,
           "debug_usb": false,
@@ -1518,11 +1478,6 @@
           "ecid": null,
           "usb": "apple",
           "mode": "port_dfu",
-          "light": {
-            "hue": "purple",
-            "pulse": true,
-            "dim": false
-          },
           "link": "usb2",
           "link_mbps": 480,
           "debug_usb": false,
@@ -1660,11 +1615,6 @@
           "ecid": null,
           "usb": "apple",
           "mode": "booted",
-          "light": {
-            "hue": "purple",
-            "pulse": true,
-            "dim": false
-          },
           "link": "usb2",
           "link_mbps": 480,
           "debug_usb": false,
@@ -1902,11 +1852,6 @@
           "ecid": null,
           "usb": null,
           "mode": null,
-          "light": {
-            "hue": "purple",
-            "pulse": true,
-            "dim": false
-          },
           "link": null,
           "link_mbps": null,
           "debug_usb": false,
@@ -1994,11 +1939,6 @@
           "ecid": null,
           "usb": "apple",
           "mode": "port_dfu",
-          "light": {
-            "hue": "purple",
-            "pulse": true,
-            "dim": false
-          },
           "link": "usb2",
           "link_mbps": 480,
           "debug_usb": false,
@@ -2119,11 +2059,6 @@
           "ecid": null,
           "usb": "apple",
           "mode": null,
-          "light": {
-            "hue": "purple",
-            "pulse": true,
-            "dim": false
-          },
           "link": "usb2",
           "link_mbps": 480,
           "debug_usb": true,
@@ -2247,11 +2182,6 @@
           "ecid": null,
           "usb": "apple",
           "mode": null,
-          "light": {
-            "hue": "purple",
-            "pulse": true,
-            "dim": false
-          },
           "link": "usb2",
           "link_mbps": 480,
           "debug_usb": true,
@@ -2375,11 +2305,6 @@
           "ecid": null,
           "usb": "apple",
           "mode": "recovery",
-          "light": {
-            "hue": "purple",
-            "pulse": true,
-            "dim": false
-          },
           "link": "usb2",
           "link_mbps": 480,
           "debug_usb": false,
@@ -2570,11 +2495,6 @@
           "ecid": null,
           "usb": "apple",
           "mode": "booted",
-          "light": {
-            "hue": "purple",
-            "pulse": true,
-            "dim": false
-          },
           "link": "usb2",
           "link_mbps": 480,
           "debug_usb": false,
@@ -2703,11 +2623,6 @@
           "ecid": null,
           "usb": null,
           "mode": null,
-          "light": {
-            "hue": "cyan",
-            "pulse": false,
-            "dim": false
-          },
           "link": null,
           "link_mbps": null,
           "debug_usb": false,
@@ -2845,11 +2760,6 @@
           "ecid": null,
           "usb": "apple",
           "mode": "booted",
-          "light": {
-            "hue": "purple",
-            "pulse": true,
-            "dim": false
-          },
           "link": "usb2",
           "link_mbps": 480,
           "debug_usb": false,
@@ -2977,11 +2887,6 @@
           "ecid": null,
           "usb": "apple",
           "mode": "booted",
-          "light": {
-            "hue": "purple",
-            "pulse": true,
-            "dim": false
-          },
           "link": "usb2",
           "link_mbps": 480,
           "debug_usb": false,
@@ -3109,11 +3014,6 @@
           "ecid": null,
           "usb": "other",
           "mode": null,
-          "light": {
-            "hue": "white",
-            "pulse": false,
-            "dim": false
-          },
           "link": "usb3",
           "link_mbps": 10000,
           "debug_usb": false,

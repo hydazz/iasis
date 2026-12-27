@@ -1,4 +1,3 @@
-using Iasis.Agent;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
@@ -19,31 +18,31 @@ public sealed partial class LightsWindow : Window
     {
         var page = new StackPanel { Padding = new Thickness(16, 0, 16, 16), MaxWidth = 560 };
         page.Children.Add(Section("Port Lights",
-            Light(Hue.White, "White", "Device connected"),
-            Light(Hue.Green, "Green", "Ready for hub actions"),
-            Light(Hue.Amber, "Amber", "Waiting for power"),
-            Light(Hue.Cyan, "Cyan", "Supplying power"),
-            Light(Hue.Purple, "Purple", "Awaiting host report"),
-            Light(Hue.White, "Pulsing White", "DFU or restart requested", Pattern.Pulse),
-            Light(Hue.Amber, "Pulsing Amber", "Job needs attention", Pattern.Pulse),
-            Light(Hue.Purple, "Pulsing Purple", "Operation in progress", Pattern.Pulse),
-            Light(Hue.Red, "Red", "Port fault")));
+            Light("HueWhite", "White", "Connected"),
+            Light("HueGreen", "Green", "Job complete"),
+            Light("HueAmber", "Amber", "Waiting for power"),
+            Light("HueCyan", "Cyan", "Supplying power"),
+            Light("HuePurple", "Purple", "Awaiting host report"),
+            Light("HueWhite", "Pulsing White", "DFU or restart requested", Pattern.Pulse),
+            Light("HueAmber", "Pulsing Amber", "Job needs attention", Pattern.Pulse),
+            Light("HuePurple", "Pulsing Purple", "Operation in progress", Pattern.Pulse),
+            Light("HueRed", "Red", "Port fault")));
         page.Children.Add(new TextBlock
         {
-            Text = "Unselected ports dim. Faults stay bright.",
+            Text = "Action targets light up white. Faults stay red.",
             Style = Theme.Style("CaptionSecondary"),
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(1, 6, 0, 0),
         });
         page.Children.Add(Section("Hub Status",
-            Light(Hue.White, "White", "Host agent disconnected"),
-            Light(Hue.Green, "Green", "Host agent connected"),
-            Light(Hue.Red, "Red", "Power or I²C fault")));
+            Light("HueWhite", "White", "Host agent disconnected"),
+            Light("HueGreen", "Green", "Host agent connected"),
+            Light("HueRed", "Red", "Power or I²C fault")));
         page.Children.Add(Section("Action Selection",
-            Light(Hue.Blue, "Blue", "DFU"),
-            Light(Hue.Amber, "Amber", "Restart"),
-            Light(Hue.Purple, "Purple", "Restore"),
-            Light(Hue.Purple, "Blinking Purple", "Erase confirmation", Pattern.Blink)));
+            Light("HueBlue", "Blue", "DFU"),
+            Light("HueAmber", "Amber", "Restart"),
+            Light("HuePurple", "Purple", "Restore"),
+            Light("HuePurple", "Blinking Purple", "Erase confirmation", Pattern.Blink)));
         Chrome.Frame(this, "Indicator Lights", new ScrollViewer { Content = page });
         WindowLayout.Place(this, 460, 640, 360, 320);
         Closed += (_, _) => animations.ForEach(animation => animation.Stop());
@@ -62,9 +61,9 @@ public sealed partial class LightsWindow : Window
         return new StackPanel { Children = { header, new Border { Style = Theme.Style("Card"), Child = list } } };
     }
 
-    private Grid Light(Hue hue, string label, string meaning, Pattern pattern = Pattern.Steady)
+    private Grid Light(string color, string label, string meaning, Pattern pattern = Pattern.Steady)
     {
-        var sample = new Ellipse { Width = 16, Height = 16, Fill = Theme.Hue(hue), VerticalAlignment = VerticalAlignment.Center };
+        var sample = new Ellipse { Width = 16, Height = 16, Fill = Theme.Brush(color), VerticalAlignment = VerticalAlignment.Center };
         if (pattern != Pattern.Steady && Make.Animates)
         {
             var animation = pattern == Pattern.Pulse ? Make.Pulse(sample, 0.35, TimeSpan.FromSeconds(0.9)) : Blink(sample);

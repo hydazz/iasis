@@ -268,7 +268,6 @@ nonisolated struct AgentState: Codable, Equatable {
         var ecid: String?
         var usb: USB?
         var mode: DeviceMode?
-        var light: Light
         var link: USBLink?
         /// The link's signalling rate, when the host enumerated the device on it.
         var linkMbps: Int?
@@ -539,16 +538,6 @@ nonisolated struct AgentState: Codable, Equatable {
     struct Progress: Codable, Equatable {
         var name: String
         var percent: UInt8
-    }
-
-    struct Light: Codable, Equatable {
-        var hue: Hue
-        var pulse: Bool
-        var dim: Bool
-    }
-
-    enum Hue: String, Codable {
-        case off, red, green, blue, cyan, amber, purple, white
     }
 
     /// One active or recent job. Its ID survives agent restarts.

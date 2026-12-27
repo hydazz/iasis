@@ -170,7 +170,6 @@ public sealed class Port
     public string? Ecid { get; set; }
     public Usb? Usb { get; set; }
     public DeviceMode? Mode { get; set; }
-    public Light Light { get; set; } = new(Hue.Off, false, false);
     public UsbLink? Link { get; set; }
     /// The link's signalling rate, when the host enumerated the device on it.
     public int? LinkMbps { get; set; }
@@ -288,8 +287,6 @@ public sealed record Budget(string Text, string Help);
 public enum OperationState { Running, Complete, Intervention, Failed, Unconfirmed }
 
 public sealed record OperationSummary(JobKind Kind, OperationState State, string Status, string? Detail = null);
-
-public sealed record Light(Hue Hue, bool Pulse, bool Dim);
 
 /// One summary of a port for lists and icons.
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "state")]
@@ -603,9 +600,6 @@ public enum DeviceKind
     /// Another hub, wired to this port by its host port.
     Iasis,
 }
-
-[JsonConverter(typeof(SnakeCaseEnum<Hue>))]
-public enum Hue { Off, Red, Green, White, Blue, Cyan, Amber, Purple }
 
 [JsonConverter(typeof(SnakeCaseEnum<UsbLink>))]
 public enum UsbLink { Usb, Usb2, Usb3 }

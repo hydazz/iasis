@@ -4,8 +4,8 @@
 use std::{env, fs, path::Path};
 
 use iasis_protocol::{
-    AppleMode, CommandResult, DebugActions, HostSession, Hue, Light, Orientation, Port, PortState,
-    Status, Thermistor, ThermistorLocation,
+    AppleMode, CommandResult, DebugActions, HostSession, Orientation, Port, PortState, Status,
+    Thermistor, ThermistorLocation,
 };
 use serde::Serialize;
 
@@ -41,10 +41,6 @@ fn at(secs: i64) -> DateTime<Utc> {
     DateTime::from_timestamp_secs(secs).unwrap()
 }
 
-const fn light(hue: Hue, pulse: bool, dim: bool) -> Light {
-    Light { hue, pulse, dim }
-}
-
 fn port(number: u8) -> PortView {
     PortView {
         number: Port::ALL[usize::from(number) - 1],
@@ -72,7 +68,6 @@ fn port(number: u8) -> PortView {
         ecid: Some("00100000a5150007".into()),
         usb: Some(Usb::Apple),
         mode: Some(DeviceMode::Dfu),
-        light: light(Hue::Green, false, false),
         link: Some(UsbLink::Usb2),
         link_mbps: Some(480),
         debug_usb: false,
@@ -154,7 +149,6 @@ pub(crate) fn state() -> State {
             reserved_mw: 46_440,
             measured_ua: Some(1_176_400),
             measured_mw: Some(17_640),
-            light: light(Hue::Purple, true, true),
             ..port(1)
         },
         PortView {
@@ -197,7 +191,6 @@ pub(crate) fn state() -> State {
             power_policy: PowerPolicy::Limit(10),
             restart: false,
             restore: false,
-            light: light(Hue::White, false, true),
             ..port(2)
         },
         PortView {
@@ -214,7 +207,6 @@ pub(crate) fn state() -> State {
             restart: false,
             restore: false,
             fault: Some("Overcurrent".into()),
-            light: light(Hue::Red, true, false),
             ..port(3)
         },
         PortView {
@@ -238,7 +230,6 @@ pub(crate) fn state() -> State {
             measured_mw: Some(24_810),
             power_policy: PowerPolicy::Priority(30),
             needs: Some("apple-devices".into()),
-            light: light(Hue::White, false, true),
             ..port(4)
         },
         PortView {
@@ -260,7 +251,6 @@ pub(crate) fn state() -> State {
             reserved_mw: 0,
             restart: false,
             restore: false,
-            light: light(Hue::Off, false, false),
             measured_ua: Some(0),
             measured_mw: Some(0),
             ..port(5)
@@ -387,7 +377,6 @@ pub(crate) fn state() -> State {
             } else {
                 Vec::new()
             },
-            light: light(Hue::Purple, true, false),
             ..port(1)
         }
     });
@@ -418,7 +407,6 @@ pub(crate) fn state() -> State {
             milliamps: 1_500,
         }),
         power_cycle: false,
-        light: light(Hue::Cyan, false, false),
         ..ports[11].clone()
     };
     // Bench B, wired to this hub by its host port.
@@ -434,7 +422,6 @@ pub(crate) fn state() -> State {
         restart: false,
         restore: false,
         advance_setup: None,
-        light: light(Hue::White, false, false),
         ..ports[14].clone()
     };
     let hub = |serial: &str, name: &str, title: &str, ports: &mut [PortView]| {

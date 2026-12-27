@@ -146,7 +146,6 @@ pub fn hub(serial: u64, info: &Info, status: &Status) -> HubView {
                         iasis_protocol::Usb::Apple(mode) => device_mode(mode),
                         _ => None,
                     }),
-                    light: status.light(port),
                     // A link sample can outlive detach. Only use it on its own while occupied.
                     link: match state.link.filter(|_| state.enabled && state.occupied()) {
                         Some(Link::Usb2) => Some(UsbLink::Usb2),
@@ -442,7 +441,7 @@ pub(crate) fn status(row: &PortView, port: &PortStatus, context: &Context) -> ap
         return S::WaitingForImage;
     }
     let working = matches!(row.status, S::Working { .. } | S::Restarting) || context.job.is_some();
-    if !working && let Some(request) = port.request {
+    if !working && let Some(request) = port.mode_request() {
         return match request.action {
             PortAction::Restart => S::Restarting,
             _ if request.pending(context.uptime_ms) => S::EnteringDfu,

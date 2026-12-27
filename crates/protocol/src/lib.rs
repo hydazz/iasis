@@ -464,27 +464,6 @@ pub enum DebugActions {
     Listed([u16; MAX_ACTIONS]),
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-#[serde(rename_all = "snake_case")]
-pub enum Hue {
-    Off,
-    Red,
-    Green,
-    White,
-    Blue,
-    Amber,
-    Purple,
-    Cyan,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct Light {
-    pub hue: Hue,
-    pub pulse: bool,
-    /// Dim while waiting for power, independently of button selection.
-    pub dim: bool,
-}
-
 pub const IDENTIFY_MS: u32 = 3000;
 
 /// The power available at the connector.
@@ -556,66 +535,10 @@ impl PortStatus {
         }
     }
 
-    /// Capabilities of this attachment persist while a live PD contract changes.
-    pub fn operable(&self, restore_ready: bool) -> bool {
-        self.offers(PortAction::Dfu)
-            || self.offers(PortAction::Restart)
-            || (restore_ready && self.supports_restore())
-    }
-
     pub fn mode_request(&self) -> Option<Request> {
         self.request.filter(|request| {
             request.action != PortAction::Dfu || !self.observed.is_some_and(|seen| seen.dfu())
         })
-    }
-
-    pub fn light(&self, now: u64, restore_ready: bool) -> Light {
-        let light = |hue, pulse| Light {
-            hue,
-            pulse,
-            dim: false,
-        };
-        if self.error.is_some() || self.state == PortState::Fault {
-            return light(Hue::Red, false);
-        }
-        if self.state == PortState::Supplying {
-            return light(Hue::Cyan, false);
-        }
-        if !self.occupied() {
-            return light(Hue::Off, false);
-        }
-        if self.operating() && !self.live_operation() {
-            return light(Hue::Purple, false);
-        }
-        if self.state == PortState::WaitingPower {
-            return Light {
-                hue: Hue::Amber,
-                pulse: false,
-                dim: true,
-            };
-        }
-        let ready = matches!(self.state, PortState::Ready | PortState::Contract);
-        if ready
-            && !self.operating()
-            && self
-                .mode_request()
-                .is_some_and(|request| request.pending(now))
-        {
-            return light(Hue::White, true);
-        }
-        if self
-            .operation
-            .is_some_and(|job| job.phase.needs_attention())
-        {
-            return light(Hue::Amber, true);
-        }
-        if self.operating() {
-            return light(Hue::Purple, true);
-        }
-        if ready && self.operable(restore_ready) {
-            return light(Hue::Green, false);
-        }
-        light(Hue::White, false)
     }
 
     /// Include a disconnected port while its fault remains latched.
@@ -1401,18 +1324,6 @@ impl Status {
             .map(|host| host.id)
     }
 
-    pub fn light(&self, port: Port) -> Light {
-        self.ports[port.index()].light(self.uptime_ms, self.restore_session().is_some())
-    }
-
-    pub fn occupied_mask(&self) -> u8 {
-        let mut mask = 0;
-        for (i, port) in self.ports.iter().enumerate() {
-            mask |= u8::from(port.occupied()) << i;
-        }
-        mask
-    }
-
     /// Eligible attachments stay selected through a PD transition or a pending command.
     fn targets(&self, supports: impl Fn(&PortStatus) -> bool) -> u8 {
         let mut mask = self.held_mask();
@@ -1960,181 +1871,6 @@ mod tests {
         assert_eq!(status.restore_mask(), 1);
         status.ports[0].restore_access = RestoreAccess::EnterRecovery;
         assert_eq!(status.restore_mask(), 0);
-    }
-
-    #[test]
-    fn each_port_light_means_what_the_board_readme_says() {
-        use Hue::*;
-        use OperationPhase::*;
-        let light = |hue, pulse| Light {
-            hue,
-            pulse,
-            dim: false,
-        };
-        // DFU over USB, DFU and restart, as a Mac's DFU port lists them.
-        let ready = PortStatus {
-            state: PortState::Contract,
-            debug_actions: DebugActions::Listed([
-                0x0606, 0x0106, 0x0105, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-            ]),
-            ..PortStatus::default()
-        };
-        let empty = |state| PortStatus {
-            state,
-            ..PortStatus::default()
-        };
-        let ready_in = |state| PortStatus { state, ..ready };
-        let listing = |debug_actions| PortStatus {
-            debug_actions,
-            ..ready
-        };
-        let seeing = |usb| PortStatus {
-            observed: Some(Observed { usb, ecid: Some(1) }),
-            ..ready
-        };
-        let asked = |action, port| PortStatus {
-            request: Some(Request { action, at_ms: 0 }),
-            ..port
-        };
-        let job = |phase, port| PortStatus {
-            operation: Some(OperationStatus {
-                kind: JobKind::Restore,
-                ecid: 1,
-                phase,
-                progress: 42,
-            }),
-            ..port
-        };
-        let faulted = |port| PortStatus {
-            error: Some(PortError::Voltage),
-            ..port
-        };
-        let (dfu, booted) = (Usb::Apple(AppleMode::Dfu), Usb::Apple(AppleMode::Booted));
-        // A Lightning iPad that answers no Apple debug but can enter recovery through its
-        // host.
-        let paired = PortStatus {
-            debug_actions: DebugActions::Silent,
-            restore_access: RestoreAccess::EnterRecovery,
-            ecid: Some(1),
-            ..seeing(booted)
-        };
-        // Details left over from the last device.
-        let stale = PortStatus {
-            state: PortState::Unattached,
-            ..asked(PortAction::Dfu, job(Complete, seeing(dfu)))
-        };
-        let waiting = PortStatus {
-            orientation: Some(Orientation::Cc1),
-            ..empty(PortState::WaitingPower)
-        };
-        let amber = Light {
-            hue: Amber,
-            pulse: false,
-            dim: true,
-        };
-        for (index, (port, restore_ready, shown)) in [
-            (stale, true, light(Off, false)),
-            (empty(PortState::Disabled), false, light(Off, false)),
-            (empty(PortState::Supplying), false, light(Cyan, false)),
-            (empty(PortState::Discharging), false, light(Off, false)),
-            (empty(PortState::WaitingPower), false, light(Off, false)),
-            (waiting, false, amber),
-            (
-                faulted(empty(PortState::Unattached)),
-                false,
-                light(Red, false),
-            ),
-            (empty(PortState::Fault), false, light(Red, false)),
-            (
-                faulted(job(Running, seeing(Usb::Absent))),
-                true,
-                light(Red, false),
-            ),
-            (listing(DebugActions::Pending), false, light(White, false)),
-            (ready_in(PortState::Ready), false, light(White, false)),
-            (ready, false, light(Green, false)),
-            (paired, true, light(Green, false)),
-            (paired, false, light(White, false)),
-            // Only DFU enumeration confirms a DFU request.
-            (asked(PortAction::Dfu, ready), false, light(White, true)),
-            (
-                asked(PortAction::Dfu, seeing(booted)),
-                false,
-                light(White, true),
-            ),
-            (
-                asked(PortAction::Dfu, seeing(Usb::Apple(AppleMode::PortDfu))),
-                false,
-                light(White, true),
-            ),
-            (
-                asked(PortAction::Dfu, seeing(Usb::Apple(AppleMode::Kis))),
-                false,
-                light(White, true),
-            ),
-            (
-                asked(PortAction::Dfu, seeing(Usb::Apple(AppleMode::KisDfu))),
-                false,
-                light(Green, false),
-            ),
-            (
-                asked(PortAction::Restart, seeing(dfu)),
-                false,
-                light(White, true),
-            ),
-            (job(Preparing, seeing(dfu)), true, light(Purple, true)),
-            (job(Running, seeing(Usb::Absent)), true, light(Purple, true)),
-            // The host's report is missing. The job still owns the port.
-            (job(Running, ready), false, light(Purple, false)),
-            (
-                job(Complete, seeing(Usb::Absent)),
-                true,
-                light(Green, false),
-            ),
-            (
-                job(Failed(StepKind::Restore), seeing(Usb::Absent)),
-                true,
-                light(Amber, true),
-            ),
-            (job(Trust, seeing(booted)), true, light(Amber, true)),
-            (job(Unlock, seeing(booted)), true, light(Amber, true)),
-            (job(Unlock, ready), false, light(Purple, false)),
-            (
-                job(OnDevice(StepKind::Activate), seeing(booted)),
-                true,
-                light(Amber, true),
-            ),
-            (
-                job(Unconfirmed(StepKind::Restore), ready),
-                true,
-                light(Amber, true),
-            ),
-            (
-                job(Failed(StepKind::RequestEnrollment), ready),
-                true,
-                light(Amber, true),
-            ),
-            (
-                asked(PortAction::Dfu, job(NotStarted, ready)),
-                true,
-                light(White, true),
-            ),
-            (
-                faulted(job(Unlock, seeing(booted))),
-                true,
-                light(Red, false),
-            ),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            assert_eq!(port.light(0, restore_ready), shown, "case {index}");
-        }
-        assert!(job(Running, ready).operating());
-        assert_eq!(
-            asked(PortAction::Dfu, ready).light(REQUEST_MS, false),
-            light(Green, false)
-        );
     }
 
     #[test]

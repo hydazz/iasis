@@ -6,63 +6,52 @@ The board uses a Microchip USB7206C for the 5-port USB-C hub and an RP2354 for p
 
 ## Controls
 
-The dot on the case marks port 1. Tap the button to cycle through **All** and each occupied port. Unselected port lights dim.
+The dot marks port 1. Tap the button to cycle through **All** and the occupied ports. The other port lights dim.
 
-Hold to open Actions. Tap to highlight the next action, or tap past the last one to return to your port selection. Hold to run the highlighted action. Only ports that can take that action stay bright. Faults always stay red.
+Hold to open **Actions**. Tap to change the action, hold to run it or tap past the last action to go back. The status light on the right shows the action. Its targets light up white.
 
-| Status Light | Action                                                     |
-| ------------ | ---------------------------------------------------------- |
-| Blue         | Enter DFU on the selected devices.                         |
-| Amber        | Restart the selected devices.                              |
-| Purple       | Ask the host to identify the selected devices for restore. |
+| Status Light | Action  |
+| ------------ | ------- |
+| Blue         | DFU     |
+| Amber        | Restart |
+| Purple       | Restore |
 
-DFU and restart work without a host or screen. A Mac can also accept a restart outside its DFU port. Restore requires the [host agent](../../../apps/README.md), which can use recovery for paired mobile devices, including over Lightning.
+DFU and restart work without a host or screen. A Mac can accept a restart outside its DFU port.
 
-Restore may restart a device into DFU or recovery during identification. If preparation fails, check the app for the reason. When the status light blinks purple, the screen shows the identified count. **Hold for 3 seconds to erase and restore, or tap to cancel.** Confirmation follows the identified devices if they move ports. The host skips absent devices and replacements.
+**Restore** asks the [host agent](../../../apps/README.md#restore-or-revive) to identify the devices. This can restart them into DFU or recovery. Paired iPhones and iPads can enter recovery over Lightning.
 
-After 2 minutes without a press, the hub closes Actions and the erase prompt and returns to **All**.
+When the status light blinks purple, the screen shows the device count. **Hold for 3 seconds to erase and restore, or tap to cancel.** Confirmation follows the devices if they move ports. The host skips missing devices and replacements.
 
-At rest, the status light is green when the host agent is connected and white when the hub is on its own. Red means a fault at the power input or on the controller bus. It can flash red briefly as the power supply disconnects.
+After 2 minutes without a press, the hub closes the menu or prompt and returns to **All**.
 
-| Port Light     | Meaning                  |
-| -------------- | ------------------------ |
-| Off            | Empty or switched off    |
-| White          | Device connected         |
-| Green          | Ready for hub actions    |
-| Pulsing White  | DFU or restart requested |
-| Amber          | Waiting for power        |
-| Cyan           | Supplying power          |
-| Purple         | Awaiting host report     |
-| Pulsing Purple | Operation in progress    |
-| Pulsing Amber  | Job needs attention      |
-| Red            | Port fault               |
+### Lights
 
-Leave the device connected while its port light is purple. A successful job flashes green. Pulsing amber means a device needs input or a job failed or ended without confirmation. Check the screen, app or `iasis status`. The light follows that job until it clears or the device is replaced. Opening Actions shows the eligible ports.
+At rest, the status light is green with a host agent and white without one. Red means a power input or controller bus fault. It can flash briefly when you disconnect power.
 
-Some cables keep the light white after you unplug the device. Check `iasis port show` for what the host sees. Set all 6 lights with `iasis hub brightness 35` (10–100%, default 50%). The hub remembers the setting.
+| Port Light | Steady               | Pulsing                  |
+| ---------- | -------------------- | ------------------------ |
+| White      | Connected            | DFU or restart requested |
+| Green      | Job complete         |                          |
+| Amber      | Waiting for power    | Job needs attention      |
+| Purple     | Awaiting host report | Operation in progress    |
+| Cyan       | Manual supply on     |                          |
+| Red        | Port fault           |                          |
+
+Leave purple ports connected. For pulsing amber, check the [screen](#screen), app or `iasis status` for a prompt, failure or unconfirmed result.
+
+A result stays until you start another job, connect a different device or unplug at the hub. Some cables still register when you unplug the far end.
+
+Set brightness with `iasis hub brightness 35` (10-100%, default 50%). The hub remembers it.
 
 ### Screen
 
-<img src="../../../crates/firmware/screen.svg" alt="Annotated hub screen" width="560">
+**All** shows port voltages and the power budget. On host power, the bottom line shows the voltage reaching the ports and their shared current limit.
 
-Tap to select a port and read its current step, instruction or result. Otherwise the screen shows the PD contract, advertised USB-C current, shared host supply or manual setpoint. With **All** selected, the screen shows the power reserved for ports against the budget. On host power it shows the voltage reaching the ports and the current limit they share. During installation it shows the time remaining instead.
+<img src="../../../crates/firmware/screen.svg" alt="The overview outlines connected ports. The top icons show internet sharing, the host agent and external power. 1 bar means USB 2 and 2 bars mean USB 3. Below, port 1 is selected and needs unlocking, port 2 has finished and port 5 is restoring." width="624">
 
-The screen turns off after 2 minutes idle, unless an operation is running. A press, attaching or removing a device, a job changing stage, a fault, or connecting or disconnecting the host or power supply wakes it. The press that wakes it does nothing else. The lights keep showing each port's state.
+Tap to see a port's label and power details. If a port shows `ACT!`, select it to see what to do on the device. Filled numbers also mark action targets.
 
-| Port Label     | Meaning                               |
-| -------------- | ------------------------------------- |
-| `--`, `OFF`    | Empty or switched off                 |
-| `CONN`, `RDY`  | Connected or ready for a hub action   |
-| `BUSY`, `WAIT` | Action requested or waiting for power |
-| `PSU`          | Supplying a set voltage               |
-| `DFU`, `REC`   | DFU or recovery confirmed by the host |
-| `REST`         | Restore or revive in progress         |
-| `SET`          | Setup in progress                     |
-| `USER`         | Action needed on the device           |
-| `SYNC`         | Awaiting host report                  |
-| `DONE`         | Operation complete                    |
-| `UNKN`         | Outcome unconfirmed                   |
-| `FAIL`         | Port fault or failed operation        |
+The screen sleeps after 2 idle minutes. The first press only wakes it.
 
 ## Power
 

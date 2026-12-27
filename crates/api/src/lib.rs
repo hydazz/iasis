@@ -5,8 +5,7 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
 pub use iasis_protocol::{
-    AppleMode, Hue, JobKind, Light, Port, PortPower, PowerAgreement, PowerPolicy, Setpoint, Status,
-    StepKind,
+    AppleMode, JobKind, Port, PortPower, PowerAgreement, PowerPolicy, Setpoint, Status, StepKind,
 };
 use serde::{Deserialize, Serialize};
 
@@ -931,7 +930,6 @@ pub struct PortView {
     pub usb: Option<Usb>,
     /// The Apple device's mode, when it shows one on USB.
     pub mode: Option<DeviceMode>,
-    pub light: Light,
     pub link: Option<UsbLink>,
     /// The link's signalling rate in Mb/s, when the host enumerated the device on it.
     pub link_mbps: Option<u16>,

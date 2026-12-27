@@ -86,14 +86,5 @@ internal static class Theme
     /// A style from App.xaml. Its theme resources follow light and dark theme changes.
     public static Style Style(string key) => (Style)Application.Current.Resources[key];
 
-    public static Brush Hue(Hue hue) => (Brush)Application.Current.Resources[hue switch
-    {
-        Agent.Hue.Red => "HueRed",
-        Agent.Hue.Green => "HueGreen",
-        Agent.Hue.Blue => "HueBlue",
-        Agent.Hue.Cyan => "HueCyan",
-        Agent.Hue.Amber => "HueAmber",
-        Agent.Hue.Purple => "HuePurple",
-        _ => "HueWhite",
-    }];
+    public static Brush Brush(string key) => (Brush)Application.Current.Resources[key];
 }

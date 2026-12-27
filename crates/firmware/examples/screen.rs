@@ -1,7 +1,7 @@
 //! Export firmware frames: an annotated SVG for the README, the site's picture of a selected
 //! port, and a bitmap texture for the 3D model.
 
-use std::{fmt::Display, fs, io, path::Path};
+use std::{fs, io, path::Path};
 
 use embedded_graphics::{
     framebuffer::Framebuffer,
@@ -14,7 +14,10 @@ use embedded_graphics::{
 };
 use iasis_firmware::{button::Button, display};
 use iasis_pd::{Contract, power::power_budget_mw};
-use iasis_protocol::{DebugActions, HostSession, Link, Port, PortState, Status, Supply};
+use iasis_protocol::{
+    AppleMode, HostSession, JobKind, Label, Link, Observed, OperationPhase, OperationStatus, Port,
+    PortState, Status, Supply, Usb,
+};
 
 const WIDTH: u32 = 128;
 const HEIGHT: u32 = 64;
@@ -28,8 +31,6 @@ const CONTRACTS: [(u16, u16); 5] = [
     (15_000, 1_000),
     (20_000, 600),
 ];
-/// Action codes for DFU over USB, DFU and restart.
-const READY: [u16; 12] = [0x0606, 0x0106, 0x0105, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 /// Simulated VBUS offset above each contract voltage, in mV.
 const OVER: [u16; 5] = [20, 80, 30, 30, 20];
 const LINKS: [Link; 5] = [Link::Usb2, Link::Usb2, Link::Usb2, Link::Usb3, Link::Usb3];
@@ -38,19 +39,21 @@ const LINKS: [Link; 5] = [Link::Usb2, Link::Usb2, Link::Usb2, Link::Usb3, Link::
 const CHARGER_MV: u16 = 19_400;
 const CHARGER_50MA: u8 = 94;
 
-/// The site's callouts point at this port's box and readings.
-const SITE_PORT: Port = Port::ALL[0];
+/// The callouts in the guide and on the site point at port 1.
+const SELECTED: Port = Port::ALL[0];
 
 fn main() -> io::Result<()> {
-    let status = status();
+    let mut status = status();
     let frame = draw(&status, None);
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    fs::write(root.join("screen.svg"), diagram(&frame))?;
-    let site = draw(&status, Some(SITE_PORT));
+    status.settings.port_labels[SELECTED.index()] = Label::new("Intake").unwrap();
+    let site = draw(&status, Some(SELECTED));
     fs::write(
         root.join("../../site/src/assets/screen-port.svg"),
         bare(&site),
     )?;
+    let jobs = batch(status);
+    fs::write(root.join("screen.svg"), diagram(&frame, &jobs))?;
     let renders = root.join("../../build/renders");
     fs::create_dir_all(&renders)?;
     fs::write(renders.join("screen.bmp"), bitmap(&frame))
@@ -76,7 +79,6 @@ fn status() -> Status {
         port.generation = 1;
         port.state = PortState::Contract;
         port.supply = Supply::External;
-        port.debug_actions = DebugActions::Listed(READY);
         port.contract_mv = millivolts;
         port.contract_ma = milliamps;
         port.reserved_mw = Contract::usb(millivolts, milliamps).cost_mw();
@@ -84,6 +86,30 @@ fn status() -> Status {
         port.link = Some(LINKS[i]);
     }
     status
+}
+
+/// The operator has selected the device that needs attention.
+fn batch(mut status: Status) -> Frame {
+    use OperationPhase::{Complete, Running, Unlock};
+    for (index, phase, progress, mode) in [
+        (0, Unlock, 0, AppleMode::Booted),
+        (1, Complete, 100, AppleMode::Booted),
+        (4, Running, 60, AppleMode::Restore),
+    ] {
+        let port = &mut status.ports[index];
+        let ecid = index as u64 + 1;
+        port.observed = Some(Observed {
+            usb: Usb::Apple(mode),
+            ecid: Some(ecid),
+        });
+        port.operation = Some(OperationStatus {
+            ecid,
+            kind: JobKind::Restore,
+            phase,
+            progress,
+        });
+    }
+    draw(&status, Some(SELECTED))
 }
 
 fn draw(status: &Status, selected: Option<Port>) -> Frame {
@@ -116,99 +142,12 @@ fn bitmap(frame: &Frame) -> Vec<u8> {
     bmp
 }
 
-const PIXEL: f64 = 5.0;
-const CANVAS: f64 = 1120.0;
-const BEZEL: f64 = 14.0;
-const FONT: f64 = 26.0;
-const LEFT: f64 = (CANVAS - WIDTH as f64 * PIXEL) / 2.0;
-const TOP: f64 = 114.0;
-const FRAME_LEFT: f64 = LEFT - BEZEL;
-const FRAME_TOP: f64 = TOP - BEZEL;
-const FRAME_RIGHT: f64 = CANVAS - FRAME_LEFT;
-const FRAME_BOTTOM: f64 = TOP + HEIGHT as f64 * PIXEL + BEZEL;
-
-fn x(column: f64) -> f64 {
-    LEFT + column * PIXEL
-}
-
-fn y(row: f64) -> f64 {
-    TOP + row * PIXEL
-}
-
-fn n(value: f64) -> impl Display {
-    (value * 10.0).round() / 10.0
-}
-
 fn lit(frame: &Frame, column: u32, row: u32) -> bool {
     frame.pixel(Point::new(column as i32, row as i32)) == Some(BinaryColor::On)
 }
 
-/// Centre the callout between the first and last matching columns.
-fn middle(
-    frame: &Frame,
-    columns: std::ops::Range<u32>,
-    rows: std::ops::Range<u32>,
-    on: bool,
-) -> f64 {
-    let found = || {
-        columns
-            .clone()
-            .filter(|&column| rows.clone().any(|row| lit(frame, column, row) == on))
-    };
-    let (first, last) = (found().min().unwrap(), found().max().unwrap());
-    f64::from(first + last + 1) / 2.0
-}
-
-#[derive(Default)]
-struct Callouts {
-    leaders: Vec<String>,
-    dots: String,
-    labels: String,
-}
-
-impl Callouts {
-    fn line(&mut self, (dot_x, dot_y): (f64, f64), (end_x, end_y): (f64, f64)) {
-        let (dot_x, dot_y) = (n(dot_x), n(dot_y));
-        self.leaders
-            .push(format!("M{dot_x} {dot_y} L{} {}", n(end_x), n(end_y)));
-        self.dots += &format!(r#"<circle cx="{dot_x}" cy="{dot_y}" r="4"/>"#);
-    }
-
-    fn label(&mut self, at: f64, base: f64, anchor: &str, text: &str) {
-        let (at, base) = (n(at), n(base));
-        self.labels +=
-            &format!(r#"<text x="{at}" y="{base}" text-anchor="{anchor}">{text}</text>"#);
-    }
-
-    fn vertical(&mut self, column: f64, tier: f64, anchor: &str, text: &str, above: bool) {
-        let column = x(column);
-        let (dot, base, end) = if above {
-            let base = FRAME_TOP - 30.0 - (tier - 1.0) * 42.0;
-            (TOP, base, base + 8.0)
-        } else {
-            let base = FRAME_BOTTOM + 48.0 + (tier - 1.0) * 42.0;
-            (y(61.0), base, base - 20.0)
-        };
-        let shift = match anchor {
-            "end" => 8.0,
-            "start" => -8.0,
-            _ => 0.0,
-        };
-        self.line((column, dot), (column, end));
-        self.label(column + shift, base, anchor, text);
-    }
-
-    fn left(&mut self, dot: (f64, f64), text: &str) {
-        let (dot_x, dot_y) = dot;
-        let row = dot_y.floor();
-        let at = FRAME_LEFT - 40.0;
-        self.line((x(dot_x), y(dot_y)), (at + 12.0, y(row) + PIXEL / 2.0));
-        self.label(at, y(row) + PIXEL / 2.0 + FONT * 0.35, "end", text);
-    }
-}
-
 /// Lit pixels as one path, a rectangle per run along each row.
-fn pixel_path(frame: &Frame, left: f64, top: f64, size: f64) -> String {
+fn pixel_path(frame: &Frame) -> String {
     let mut path = String::new();
     for row in 0..HEIGHT {
         let mut column = 0;
@@ -221,13 +160,8 @@ fn pixel_path(frame: &Frame, left: f64, top: f64, size: f64) -> String {
                 column += 1;
                 continue;
             }
-            let run = f64::from(column - start) * size;
-            path += &format!(
-                "M{} {}h{run}v{size}h{}z",
-                left + f64::from(start) * size,
-                top + f64::from(row) * size,
-                -run
-            );
+            let run = column - start;
+            path += &format!("M{start} {row}h{run}v1h-{run}z");
         }
     }
     path
@@ -241,70 +175,61 @@ fn bare(frame: &Frame) -> String {
 <path fill="#fff" d="{}"/>
 </svg>
 "##,
-        pixel_path(frame, 0.0, 0.0, 1.0)
+        pixel_path(frame)
     )
 }
 
-fn diagram(frame: &Frame) -> String {
-    let pixels = pixel_path(frame, LEFT, TOP, PIXEL);
-
-    // The columns and rows come from the layout in `display.rs`.
-    let mut callouts = Callouts::default();
-    let name = middle(frame, 18..95, 1..10, false);
-    callouts.vertical(name, 1.0, "middle", "Hub Name", true);
-    callouts.vertical(104.5, 2.0, "end", "Internet Sharing", true);
-    callouts.vertical(115.5, 1.0, "middle", "Host", true);
-    callouts.vertical(124.5, 2.0, "start", "PD IN", true);
-    callouts.left((0.0, 18.5), "Selected Ports");
-    callouts.left((1.0, 45.5), "Port Voltage");
-    let supply = middle(frame, 0..64, 54..61, true);
-    callouts.vertical(supply, 1.0, "end", "Bus Voltage", false);
-    let watts = middle(frame, 64..128, 54..61, true);
-    let text = "Reserved/Budget (W)";
-    callouts.vertical(watts, 1.0, "start", text, false);
-
-    // Keep the callout clear of port 5's link bars.
-    const BAR: f64 = 4.0;
-    let (key_x, key_y) = (FRAME_RIGHT + 40.0, y(19.0));
-    callouts.line((x(126.5), key_y), (key_x - 12.0, key_y));
-    for (row, bars, text) in [(-1.0, 1, "USB2"), (1.0, 2, "USB3")] {
-        let base = key_y + 9.0 + row * 18.0;
-        for bar in 0..bars {
-            let height = 3.0 * f64::from(bar + 1) * BAR;
-            callouts.labels += &format!(
-                r#"<rect x="{}" y="{}" width="{}" height="{height}" stroke="none"/>"#,
-                n(key_x + 3.0 * f64::from(bar) * BAR),
-                n(base - height),
-                2.0 * BAR,
-            );
-        }
-        let at = n(key_x + 5.0 * BAR + 9.0);
-        callouts.labels += &format!(r#"<text x="{at}" y="{}">{text}</text>"#, n(base));
-    }
-
-    let height = FRAME_BOTTOM + 64.0;
-    let (frame_width, frame_height) = (FRAME_RIGHT - FRAME_LEFT, FRAME_BOTTOM - FRAME_TOP);
-    let Callouts {
-        leaders,
-        dots,
-        labels,
-    } = callouts;
-    let leaders = leaders.join(" ");
+/// Leaders point to the fixed rows and glyphs in `display::draw`. Both frames use
+/// 3 SVG units per screen pixel so the text and bar indicators stay sharp.
+fn diagram(overview: &Frame, selected: &Frame) -> String {
     format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{CANVAS}" height="{height}" viewBox="0 0 {CANVAS} {height}">
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="624" height="528" viewBox="0 0 624 528">
 <style>
-.c{{fill:#59636e;stroke:#59636e}}
-text{{font:{FONT}px -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif;stroke:none}}
-@media (prefers-color-scheme:dark){{.c{{fill:#9198a1;stroke:#9198a1}}}}
+text{{font:14px -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif}}
+.key{{fill:#495562}}
+.leaders{{fill:none;stroke:#748496;stroke-width:1.5}}
+@media (prefers-color-scheme:dark){{.key{{fill:#b5c1ce}}.leaders{{stroke:#899aab}}}}
 </style>
-<rect x="{FRAME_LEFT}" y="{FRAME_TOP}" width="{frame_width}" height="{frame_height}" rx="10" fill="#000"/>
-<path fill="#fff" d="{pixels}"/>
-<g class="c">
-<path fill="none" stroke-width="2" d="{leaders}"/>
-{dots}
-{labels}
+<g fill="#08090a">
+<rect x="111" y="48" width="402" height="210" rx="8"/>
+<rect x="111" y="312" width="402" height="210" rx="8"/>
+</g>
+<g fill="white">
+<path transform="translate(120 57) scale(3)" d="{overview}"/>
+<path transform="translate(120 321) scale(3)" d="{selected}"/>
+</g>
+<defs>
+<marker id="dot" markerWidth="6" markerHeight="6" refX="3" refY="3" markerUnits="userSpaceOnUse">
+<circle cx="3" cy="3" r="2.5" fill="#8194aa"/>
+</marker>
+</defs>
+<g class="leaders" marker-start="url(#dot)">
+<path d="M433 57V38L402 16"/><path d="M466 57V27"/><path d="M493 57V38L525 16"/>
+<path d="M120 113H99"/><path d="M121 194H99"/><path d="M499 113H528"/>
+<path d="M257 244V269"/><path d="M377 244V269"/>
+<path d="M128 377H99"/><path d="M118 411H99"/><path d="M120 460H99"/><path d="M477 432H527"/>
+</g>
+<g class="key">
+<text x="395" y="21" text-anchor="end">Internet sharing</text>
+<text x="466" y="21" text-anchor="middle">Host agent</text>
+<text x="532" y="21">PD IN</text>
+<g text-anchor="end">
+<text x="92" y="118">Connected</text>
+<text x="92" y="199">Port voltage</text>
+<text x="92" y="382">Selected</text>
+<text x="92" y="416">Check device</text>
+<text x="92" y="465">Port label</text>
+</g>
+<path d="M535 102h4v6h-4z M535 123h4v6h-4z M541 117h4v12h-4z"/>
+<text x="552" y="108">USB 2</text>
+<text x="552" y="129">USB 3</text>
+<text x="257" y="285" text-anchor="middle">Input voltage</text>
+<text x="377" y="285" text-anchor="middle">Allocated / budget</text>
+<text x="533" y="437">Progress</text>
 </g>
 </svg>
-"##
+"##,
+        overview = pixel_path(overview),
+        selected = pixel_path(selected)
     )
 }

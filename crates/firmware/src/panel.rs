@@ -2,8 +2,8 @@
 
 use crate::{button::Button, egg};
 use iasis_protocol::{
-    BRIGHTNESS_MAX, BRIGHTNESS_MIN, CommandResult, Gesture, Hue, OperationStatus, PORT_COUNT, Port,
-    PortState, Status,
+    BRIGHTNESS_MAX, BRIGHTNESS_MIN, CommandResult, Gesture, Link, PORT_COUNT, Port, PortAction,
+    PortState, PortStatus, Status,
 };
 
 const OFF: [u8; 3] = [0; 3];
@@ -19,24 +19,64 @@ const PULSE_MS: u64 = 1200;
 /// for all channels so dim white and purple keep their hue.
 const DITHER: [u8; 4] = [0, 2, 1, 3];
 
-fn port(status: &Status, index: Port, now: u64) -> ([u8; 3], bool) {
-    let light = status.ports[index.index()].light(now, status.restore_session().is_some());
-    let color = match light.hue {
-        Hue::Off => OFF,
-        Hue::Red => RED,
-        Hue::Green => GREEN,
-        Hue::White => WHITE,
-        Hue::Blue => BLUE,
-        Hue::Cyan => CYAN,
-        Hue::Amber => AMBER,
-        Hue::Purple => PURPLE,
-    };
-    let color = if light.dim {
-        color.map(|value| value.div_ceil(2))
-    } else {
-        color
-    };
-    (color, !light.pulse)
+/// A self-powered USB device can have a link without a CC attachment. It
+/// belongs on the panel even though it has no power allocation or actions.
+pub(crate) fn present(port: &PortStatus) -> bool {
+    port.occupied()
+        || (port.enabled
+            && port.state != PortState::Disabled
+            && matches!(port.link, Some(Link::Usb2 | Link::Usb3)))
+}
+
+pub(crate) fn mask(status: &Status) -> u8 {
+    let mut mask = 0;
+    for (i, port) in status.ports.iter().enumerate() {
+        mask |= u8::from(present(port)) << i;
+    }
+    mask
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Light {
+    Steady([u8; 3]),
+    Pulse([u8; 3]),
+}
+
+use Light::{Pulse, Steady};
+
+fn light(port: &PortStatus, now: u64) -> Light {
+    if port.error.is_some() || port.state == PortState::Fault {
+        return Steady(RED);
+    }
+    if port.state == PortState::Supplying {
+        return Steady(CYAN);
+    }
+    if !port.occupied() {
+        return Steady(if present(port) { WHITE } else { OFF });
+    }
+    if port.operating() && !port.live_operation() {
+        return Steady(PURPLE);
+    }
+    if port.state == PortState::WaitingPower {
+        return Steady(AMBER.map(|value| value.div_ceil(2)));
+    }
+    if matches!(port.state, PortState::Ready | PortState::Contract)
+        && !port.operating()
+        && let Some(request) = port.mode_request()
+    {
+        if request.pending(now) {
+            return Pulse(WHITE);
+        }
+        if request.action == PortAction::Dfu {
+            return Steady(WHITE);
+        }
+    }
+    match port.operation.map(|job| job.phase) {
+        Some(phase) if phase.needs_attention() => Pulse(AMBER),
+        Some(phase) if phase.active() => Pulse(PURPLE),
+        Some(phase) if phase.succeeded() => Steady(GREEN),
+        _ => Steady(WHITE),
+    }
 }
 
 fn pulse(color: [u8; 3], now: u64, threshold: u8) -> [u8; 3] {
@@ -77,8 +117,7 @@ fn indicators(status: &Status, control: &Button, now: u64, threshold: u8) -> [[u
     if let Some(played) = control.egg(now) {
         let mut pixels = egg::lights(played / egg::FRAME_MS);
         for index in Port::ALL {
-            let (color, _) = port(status, index, now);
-            if matches!(color, RED | CYAN) {
+            if let Steady(color @ (RED | CYAN)) = light(&status.ports[index.index()], now) {
                 pixels[5 - index.index()] = color;
             }
         }
@@ -106,96 +145,66 @@ fn indicators(status: &Status, control: &Button, now: u64, threshold: u8) -> [[u
     };
     pixels[0] = scale(pixels[0]);
     let marked = control.marked(status);
+    let targeting = control.showing_targets();
     for index in Port::ALL {
-        let (mut color, steady) = port(status, index, now);
         let selected = marked & (1 << index.index()) != 0;
-        // Show which ports the gesture will reach, even over a previous job result.
-        if selected && control.action().is_some() && color == AMBER && !steady {
-            pixels[5 - index.index()] = scale(GREEN);
-            continue;
-        }
-        if !matches!(color, RED | CYAN) && !selected {
-            color = color.map(|value| value.div_ceil(4));
-        }
-        let peak = scale(color);
-        pixels[5 - index.index()] = if steady {
-            peak
-        } else {
-            pulse(peak, now, threshold)
+        let level = |color: [u8; 3]| {
+            if selected || matches!(color, RED | CYAN) {
+                scale(color)
+            } else {
+                scale(color.map(|value| value.div_ceil(4)))
+            }
+        };
+        pixels[5 - index.index()] = match light(&status.ports[index.index()], now) {
+            // A target can still carry the result of its previous job.
+            Steady(GREEN) | Pulse(AMBER) if targeting && selected => scale(WHITE),
+            Steady(color) => level(color),
+            Pulse(color) => pulse(level(color), now, threshold),
         };
     }
     pixels
 }
 
-/// Each on or off step of an outcome flicker.
+/// Each on or off step of a failed command.
 const FLICKER_MS: u64 = 200;
 const FLICKERS: u64 = 3;
 
 #[derive(Default)]
-struct Outcome {
-    generation: u32,
-    active: Option<u64>,
-    failed_command: u32,
-    /// Start time and restore result. A failed command has no restore result.
-    flicker: Option<(u64, Option<OperationStatus>)>,
+struct Failure {
+    command_id: u32,
+    started: Option<u64>,
 }
 
 #[derive(Default)]
 pub struct Lights {
     step: usize,
-    outcomes: [Outcome; PORT_COUNT],
+    failures: [Failure; PORT_COUNT],
 }
 
 impl Lights {
     pub fn show(&mut self, status: &Status, button: &Button, now: u64) -> [[u8; 3]; 6] {
         let mut pixels = indicators(status, button, now, DITHER[self.step]);
         self.step = (self.step + 1) % DITHER.len();
-        // Show a result once, on the attachment that produced it.
-        for (i, (last, port)) in self.outcomes.iter_mut().zip(&status.ports).enumerate() {
-            if last.generation != port.generation {
-                *last = Outcome {
-                    generation: port.generation,
-                    ..Default::default()
-                };
-            }
-            let failed = matches!(port.attachment_result(), CommandResult::Failed(_))
-                && last.failed_command != port.command_id;
-            if failed {
-                last.failed_command = port.command_id;
-            }
-            let active = port
-                .operation
-                .filter(|_| port.operating())
-                .map(|job| job.ecid);
-            let previous = core::mem::replace(&mut last.active, active);
-            if port.error.is_some()
-                || !matches!(port.state, PortState::Ready | PortState::Contract)
-                || active.is_some()
-            {
-                last.flicker = None;
+        for (i, (last, port)) in self.failures.iter_mut().zip(&status.ports).enumerate() {
+            if !matches!(port.attachment_result(), CommandResult::Failed(_)) {
+                *last = Failure::default();
                 continue;
             }
-            let result = port
-                .operation
-                .filter(|job| previous == Some(job.ecid) && job.phase.succeeded());
-            if result.is_some() || failed {
-                last.flicker = Some((now, result));
+            if last.command_id != port.command_id {
+                last.command_id = port.command_id;
+                last.started = Some(now);
             }
-            if let Some((start, result)) = last.flicker {
-                let step = now.saturating_sub(start) / FLICKER_MS;
-                if step >= 2 * FLICKERS || (result.is_some() && result != port.operation) {
-                    last.flicker = None;
-                    continue;
-                }
-                let color = if !step.is_multiple_of(2) {
-                    OFF
-                } else if result.is_some() {
-                    GREEN
-                } else {
-                    RED
-                };
-                pixels[5 - i] = dim(color, status.settings.brightness);
+            let Some(start) = last.started else { continue };
+            let step = now.saturating_sub(start) / FLICKER_MS;
+            if step >= 2 * FLICKERS || !port.powered_attachment() || port.operating() {
+                last.started = None;
+                continue;
             }
+            pixels[5 - i] = if step.is_multiple_of(2) {
+                dim(RED, status.settings.brightness)
+            } else {
+                OFF
+            };
         }
         pixels
     }
@@ -206,8 +215,8 @@ mod tests {
     use super::*;
     use iasis_protocol::{
         AppleMode, BRIGHTNESS_DEFAULT, DebugActions, HostSession, JobKind, Observed,
-        OperationPhase, OperationStatus, PortAction, PortState, PortStatus, Request, RestoreAccess,
-        RestoreSelection, StepKind, Usb,
+        OperationPhase, OperationStatus, Orientation, PortError, REQUEST_MS, Request,
+        RestoreAccess, RestoreSelection, StepKind, Usb,
     };
 
     fn indicators(status: &Status, button: &Button, now: u64) -> [[u8; 3]; 6] {
@@ -262,6 +271,154 @@ mod tests {
     }
 
     #[test]
+    fn each_port_light_means_what_the_board_readme_says() {
+        use OperationPhase::*;
+        // DFU over USB, DFU and restart, as a Mac's DFU port lists them.
+        let ready = PortStatus {
+            state: PortState::Contract,
+            debug_actions: DebugActions::Listed([
+                0x0606, 0x0106, 0x0105, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            ]),
+            ..PortStatus::default()
+        };
+        let empty = |state| PortStatus {
+            state,
+            ..PortStatus::default()
+        };
+        let ready_in = |state| PortStatus { state, ..ready };
+        let listing = |debug_actions| PortStatus {
+            debug_actions,
+            ..ready
+        };
+        let seeing = |usb| PortStatus {
+            observed: Some(Observed { usb, ecid: Some(1) }),
+            ..ready
+        };
+        let asked = |action, port| PortStatus {
+            request: Some(Request { action, at_ms: 0 }),
+            ..port
+        };
+        let job = |phase, port| PortStatus {
+            operation: Some(OperationStatus {
+                kind: JobKind::Restore,
+                ecid: 1,
+                phase,
+                progress: 42,
+            }),
+            ..port
+        };
+        let faulted = |port| PortStatus {
+            error: Some(PortError::Voltage),
+            ..port
+        };
+        let (dfu, booted) = (Usb::Apple(AppleMode::Dfu), Usb::Apple(AppleMode::Booted));
+        // A Lightning iPad that answers no Apple debug but can enter recovery through its
+        // host.
+        let paired = PortStatus {
+            debug_actions: DebugActions::Silent,
+            restore_access: RestoreAccess::EnterRecovery,
+            ecid: Some(1),
+            ..seeing(booted)
+        };
+        // Details left over from the last device.
+        let stale = PortStatus {
+            state: PortState::Unattached,
+            ..asked(PortAction::Dfu, job(Complete, seeing(dfu)))
+        };
+        let link = PortStatus {
+            enabled: true,
+            link: Some(Link::Usb2),
+            ..stale
+        };
+        let waiting = PortStatus {
+            orientation: Some(Orientation::Cc1),
+            ..empty(PortState::WaitingPower)
+        };
+        let amber = Steady([12, 5, 0]);
+        for (index, (port, shown)) in [
+            (stale, Steady(OFF)),
+            (link, Steady(WHITE)),
+            (
+                PortStatus {
+                    enabled: false,
+                    ..link
+                },
+                Steady(OFF),
+            ),
+            (
+                PortStatus {
+                    link: Some(Link::Down),
+                    ..link
+                },
+                Steady(OFF),
+            ),
+            (empty(PortState::Disabled), Steady(OFF)),
+            (empty(PortState::Supplying), Steady(CYAN)),
+            (empty(PortState::Discharging), Steady(OFF)),
+            (empty(PortState::WaitingPower), Steady(OFF)),
+            (waiting, amber),
+            (faulted(empty(PortState::Unattached)), Steady(RED)),
+            (empty(PortState::Fault), Steady(RED)),
+            (faulted(job(Running, seeing(Usb::Absent))), Steady(RED)),
+            (listing(DebugActions::Pending), Steady(WHITE)),
+            (ready_in(PortState::Ready), Steady(WHITE)),
+            (ready, Steady(WHITE)),
+            (paired, Steady(WHITE)),
+            (job(Complete, paired), Steady(GREEN)),
+            (job(ShuttingDown, ready), Steady(GREEN)),
+            // Only DFU enumeration confirms a DFU request.
+            (asked(PortAction::Dfu, ready), Pulse(WHITE)),
+            (asked(PortAction::Dfu, seeing(booted)), Pulse(WHITE)),
+            (
+                asked(PortAction::Dfu, seeing(Usb::Apple(AppleMode::PortDfu))),
+                Pulse(WHITE),
+            ),
+            (
+                asked(PortAction::Dfu, seeing(Usb::Apple(AppleMode::Kis))),
+                Pulse(WHITE),
+            ),
+            (
+                asked(PortAction::Dfu, seeing(Usb::Apple(AppleMode::KisDfu))),
+                Steady(WHITE),
+            ),
+            (asked(PortAction::Restart, seeing(dfu)), Pulse(WHITE)),
+            (job(Preparing, seeing(dfu)), Pulse(PURPLE)),
+            (job(Running, seeing(Usb::Absent)), Pulse(PURPLE)),
+            // The host's report is missing. The job still owns the port.
+            (job(Running, ready), Steady(PURPLE)),
+            (job(Complete, seeing(Usb::Absent)), Steady(GREEN)),
+            (
+                job(Failed(StepKind::Restore), seeing(Usb::Absent)),
+                Pulse(AMBER),
+            ),
+            (job(Trust, seeing(booted)), Pulse(AMBER)),
+            (job(Unlock, seeing(booted)), Pulse(AMBER)),
+            (job(Unlock, ready), Steady(PURPLE)),
+            (
+                job(OnDevice(StepKind::Activate), seeing(booted)),
+                Pulse(AMBER),
+            ),
+            (job(Unconfirmed(StepKind::Restore), ready), Pulse(AMBER)),
+            (
+                job(Failed(StepKind::RequestEnrollment), ready),
+                Pulse(AMBER),
+            ),
+            (asked(PortAction::Dfu, job(NotStarted, ready)), Pulse(WHITE)),
+            (faulted(job(Unlock, seeing(booted))), Steady(RED)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(light(&port, 0), shown, "case {index}");
+        }
+        assert!(job(Running, ready).operating());
+        assert_eq!(
+            light(&asked(PortAction::Dfu, ready), REQUEST_MS),
+            Steady(WHITE)
+        );
+    }
+
+    #[test]
     fn unselected_ports_dim_and_faults_and_supplies_stay_bright() {
         let mut status = ready();
         status.ports[2].state = PortState::Supplying;
@@ -269,7 +426,7 @@ mod tests {
         status.ports[4].state = PortState::Unattached;
         let mut button = Button::default();
         let all = steady(&status);
-        assert_eq!(all[1..], [OFF, RED, CYAN, GREEN, GREEN]);
+        assert_eq!(all[1..], [OFF, RED, CYAN, WHITE, WHITE]);
         for now in (0..3600).step_by(30) {
             assert_eq!(indicators(&status, &button, now), all);
         }
@@ -277,9 +434,13 @@ mod tests {
         let pixels = indicators(&status, &button, 0);
         assert_eq!(pixels[0], all[0]);
         assert_eq!(pixels[1..3], [OFF, RED]);
-        assert_eq!(pixels[4], GREEN);
+        assert_eq!(pixels[4], WHITE);
         assert_eq!(pixels[3], CYAN);
-        assert!(dimmed(pixels[5], GREEN));
+        assert!(dimmed(pixels[5], WHITE));
+
+        status.settings.brightness = BRIGHTNESS_MIN;
+        let pixels = indicators(&status, &button, 0);
+        assert!(dimmed(pixels[5], pixels[4]));
     }
 
     #[test]
@@ -291,6 +452,8 @@ mod tests {
         assert_ne!(connected, WHITE);
         status.host = host(true);
         status.ports[0].restore_access = RestoreAccess::EnterDfu;
+        status.ports[0].operation = job(OperationPhase::Complete);
+        status.ports[2].operation = job(OperationPhase::Failed(StepKind::Restore));
         let mut button = Button::default();
         let mut now = 0;
         let mut sample = |button: &mut Button, status: &Status, selection, down, elapsed| {
@@ -302,11 +465,12 @@ mod tests {
         sample(&mut button, &status, None, true, 10);
         let pressed = sample(&mut button, &status, None, true, 40);
         assert_eq!(indicators(&status, &button, pressed)[0], connected);
+        assert_eq!(indicators(&status, &button, pressed)[5], GREEN);
         let opened = sample(&mut button, &status, None, true, 500);
-        assert_eq!(indicators(&status, &button, opened)[0], BLUE);
-        status.ports[0].operation = job(OperationPhase::Failed(StepKind::Restore));
-        assert_eq!(indicators(&status, &button, opened)[5], GREEN);
-        status.ports[0].operation = None;
+        let targets = indicators(&status, &button, opened);
+        assert_eq!(targets[0], BLUE);
+        assert_eq!(targets[5], WHITE);
+        assert_eq!(targets[3], WHITE);
         sample(&mut button, &status, None, false, 10);
         let released = sample(&mut button, &status, None, false, 40);
         assert_eq!(indicators(&status, &button, released)[0], BLUE);
@@ -334,9 +498,18 @@ mod tests {
         sample(&mut button, &status, Some(selected), false, 10);
         let pixels = indicators(&status, &button, 8000);
         assert_eq!(pixels[0], PURPLE);
-        assert_eq!(pixels[5], GREEN);
-        assert!(dimmed(pixels[4], GREEN));
+        assert_eq!(pixels[5], WHITE);
+        assert!(dimmed(pixels[4], WHITE));
         assert!(dimmed(indicators(&status, &button, 8400)[0], PURPLE));
+        // Cancelling the prompt restores the results without consuming them.
+        for down in [true, false] {
+            sample(&mut button, &status, None, down, 10);
+            sample(&mut button, &status, None, down, 40);
+        }
+        let cancelled = indicators(&status, &button, PULSE_MS / 2);
+        assert_eq!(cancelled[0], connected);
+        assert_eq!(cancelled[5], GREEN);
+        assert_eq!(cancelled[3], AMBER);
         status.input_fault = true;
         assert_eq!(indicators(&status, &button, 8000)[0], RED);
     }
@@ -381,10 +554,10 @@ mod tests {
         status.ports[3].operation.as_mut().unwrap().phase = OperationPhase::Preparing;
         let pixels = lights.show(&status, &Button::default(), 300);
         assert_eq!(pixels[5], RED);
-        assert_eq!(pixels[4], GREEN);
+        assert_eq!(pixels[4], WHITE);
         assert_eq!(pixels[3], OFF);
         assert_eq!(pixels[2], PURPLE);
-        assert_eq!(pixels[1], OFF);
+        assert_eq!(pixels[1], GREEN);
         // An active cable can stay attached when a different target arrives.
         status.ports[4].operation = None;
         status.ports[4].debug_actions = DebugActions::Silent;
@@ -394,7 +567,7 @@ mod tests {
     }
 
     #[test]
-    fn success_flashes_and_attention_lasts_until_the_job_or_attachment_changes() {
+    fn success_and_attention_last_until_the_job_or_attachment_changes() {
         let mut status = ready();
         let button = Button::default();
         let mut lights = Lights::default();
@@ -413,7 +586,7 @@ mod tests {
             status.ports[0].operation = job(outcome);
             if outcome == OperationPhase::Complete {
                 assert_eq!(frame(&status, start), GREEN);
-                assert_eq!(frame(&status, start + FLICKER_MS), OFF);
+                assert_eq!(frame(&status, start + FLICKER_MS), GREEN);
                 assert_eq!(frame(&status, start + done), GREEN);
             } else {
                 assert!(dimmed(frame(&status, start), AMBER));
@@ -433,15 +606,17 @@ mod tests {
         };
         assert_eq!(frame(&status, 13_100), OFF);
 
-        // A job that had already ended before the panel saw it doesn't flicker.
+        // The first report can arrive after the job ended.
         let mut lights = Lights::default();
         status.ports[0] = PortStatus {
             operation: job(OperationPhase::Failed(StepKind::Restore)),
             ..attached
         };
-        assert_eq!(lights.show(&status, &Button::default(), 120_600)[5], AMBER);
+        assert_eq!(lights.show(&status, &button, 120_600)[5], AMBER);
+        status.ports[0].operation = job(OperationPhase::Complete);
+        assert_eq!(lights.show(&status, &button, 120_650)[5], GREEN);
         status.ports[0].operation = None;
-        assert_eq!(lights.show(&status, &Button::default(), 120_700)[5], GREEN);
+        assert_eq!(lights.show(&status, &button, 120_700)[5], WHITE);
     }
 
     #[test]
@@ -452,13 +627,13 @@ mod tests {
         let mut frame = |status: &Status, now| lights.show(status, &button, now)[5];
         status.ports[0].command_id = 1;
         status.ports[0].command_result = CommandResult::Pending;
-        assert_eq!(frame(&status, 0), GREEN);
+        assert_eq!(frame(&status, 0), WHITE);
         status.ports[0].command_result =
             CommandResult::Failed(iasis_protocol::CommandError::Transmission);
         assert_eq!(frame(&status, 100), RED);
         assert_eq!(frame(&status, 300), OFF);
-        assert_eq!(frame(&status, 1300), GREEN);
-        assert_eq!(frame(&status, 1500), GREEN);
+        assert_eq!(frame(&status, 1300), WHITE);
+        assert_eq!(frame(&status, 1500), WHITE);
         status.ports[0].command_id = 2;
         assert_eq!(frame(&status, 2000), RED);
     }

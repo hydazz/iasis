@@ -9,7 +9,7 @@ use std::{
 use adw::prelude::*;
 use gtk::cairo;
 use iasis_api::{
-    HubView, Hue, PortStatus, Sharing, UsbLink,
+    HubView, PortStatus, Sharing, UsbLink,
     display::{self, PowerMark, SharingMark},
 };
 
@@ -649,27 +649,4 @@ pub fn popup(
         }
     });
     popover
-}
-
-pub fn light_sample(hue: Hue, pattern: Option<&str>) -> gtk::Box {
-    let sample = gtk::Box::builder()
-        .css_classes(["light", hue_class(hue)])
-        .valign(gtk::Align::Center)
-        .build();
-    if let Some(pattern) = pattern {
-        sample.add_css_class(pattern);
-    }
-    sample
-}
-pub fn hue_class(hue: Hue) -> &'static str {
-    match hue {
-        Hue::Off => "off",
-        Hue::Red => "red",
-        Hue::Green => "green",
-        Hue::White => "white",
-        Hue::Blue => "blue",
-        Hue::Cyan => "cyan",
-        Hue::Amber => "amber",
-        Hue::Purple => "purple",
-    }
 }

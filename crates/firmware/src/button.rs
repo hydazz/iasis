@@ -3,6 +3,8 @@
 use heapless::{Deque, Vec};
 use iasis_protocol::{ButtonEvent, Gesture, Port, PortAction, RestoreSelection, Status};
 
+use crate::panel;
+
 /// DFU and restart run on the board. Restore asks the host to identify the devices first.
 pub fn command(gesture: Gesture) -> Option<PortAction> {
     match gesture {
@@ -119,14 +121,12 @@ impl Button {
         } else if let Some(gesture) = self.action {
             self.targets[gesture as usize]
         } else {
-            self.selected_mask() & status.occupied_mask()
+            self.selected_mask() & panel::mask(status)
         }
     }
 
-    pub fn reach(&self) -> u8 {
-        self.targets
-            .into_iter()
-            .fold(0, |all, targets| all | targets)
+    pub fn showing_targets(&self) -> bool {
+        self.action.is_some() || self.confirmation().is_some()
     }
 
     pub fn notice(&self, now: u64) -> Option<&'static str> {
@@ -186,7 +186,7 @@ impl Button {
         let mut decision = None;
         // An open action keeps its port, so the next hold can't reach ports it never showed.
         if let Some(port) = self.selected
-            && !status.ports[port.index()].occupied()
+            && !panel::present(&status.ports[port.index()])
             && !busy
             && self.action.is_none()
             && matches!(self.restore, RestorePrompt::Closed)
@@ -202,7 +202,7 @@ impl Button {
         });
         let fault = status.i2c_root_fault || status.input_fault;
         if fault {
-            if busy && (self.action.is_some() || self.confirmation().is_some()) {
+            if busy && self.showing_targets() {
                 self.press = Press::Consumed;
             }
             self.action = None;
@@ -322,12 +322,11 @@ impl Button {
             self.action = self.next_action();
             return;
         }
-        let occupied = status.occupied_mask();
         let after = self.selected.map_or(0, |port| port.index() + 1);
         self.selected = Port::ALL[after..]
             .iter()
             .copied()
-            .find(|port| occupied & (1 << port.index()) != 0);
+            .find(|port| panel::present(&status.ports[port.index()]));
     }
 
     fn run(&mut self, gesture: Gesture, status: &Status, now: u64) -> Event {
@@ -523,6 +522,25 @@ mod tests {
     }
 
     #[test]
+    fn a_self_powered_usb_link_can_be_selected_without_becoming_an_action_target() {
+        use iasis_protocol::{Link, PortAction};
+
+        let mut r = Rig::new(0b01000);
+        r.status.ports[1].enabled = true;
+        r.status.ports[1].link = Some(Link::Usb2);
+        assert_eq!(r.button.marked(&r.status), 0b01010);
+        assert_eq!(r.status.ready_mask(), 0b01000);
+        assert_eq!(r.status.signal_targets(PortAction::Restart), 0b01000);
+        assert_eq!(r.tap(), None);
+        assert_eq!(r.selected(), Some(2));
+        assert_eq!(r.hold(), None);
+        assert_eq!(r.button.action(), None);
+        r.status.ports[1].link = Some(Link::Down);
+        r.sample(false, 10);
+        assert_eq!(r.selected(), None);
+    }
+
+    #[test]
     fn a_command_needs_the_action_its_message_performs() {
         use iasis_pd::apple;
         use iasis_protocol::PortAction;
@@ -547,7 +565,7 @@ mod tests {
         r.status.ports[3].debug_actions =
             DebugActions::Listed([0x0105, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         r.sample(false, 10);
-        assert_eq!(r.button.reach(), 0b01001);
+        assert_eq!(r.button.marked(&r.status), 0b01111);
         assert!(action(Gesture::Dfu, 0b00001, None)(r.run(Gesture::Dfu)));
         assert!(action(Gesture::Restart, 0b01001, None)(
             r.run(Gesture::Restart)

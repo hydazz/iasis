@@ -6,25 +6,25 @@ struct IndicatorLightsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                section("Port Lights", footer: "Unselected ports dim. Faults stay bright.") {
-                    light(.white, "White", "Device connected")
-                    light(.green, "Green", "Ready for hub actions")
-                    light(.amber, "Amber", "Waiting for power")
+                section("Port Lights", footer: "Action targets light up white. Faults stay red.") {
+                    light(.secondary, "White", "Connected")
+                    light(.green, "Green", "Job complete")
+                    light(.orange, "Amber", "Waiting for power")
                     light(.cyan, "Cyan", "Supplying power")
                     light(.purple, "Purple", "Awaiting host report")
-                    light(.white, "Pulsing White", "DFU or restart requested", .pulse)
-                    light(.amber, "Pulsing Amber", "Job needs attention", .pulse)
+                    light(.secondary, "Pulsing White", "DFU or restart requested", .pulse)
+                    light(.orange, "Pulsing Amber", "Job needs attention", .pulse)
                     light(.purple, "Pulsing Purple", "Operation in progress", .pulse)
                     light(.red, "Red", "Port fault")
                 }
                 section("Hub Status") {
-                    light(.white, "White", "Host agent disconnected")
+                    light(.secondary, "White", "Host agent disconnected")
                     light(.green, "Green", "Host agent connected")
                     light(.red, "Red", "Power or I²C fault")
                 }
                 section("Action Selection") {
                     light(.blue, "Blue", "DFU")
-                    light(.amber, "Amber", "Restart")
+                    light(.orange, "Amber", "Restart")
                     light(.purple, "Purple", "Restore")
                     light(.purple, "Blinking Purple", "Erase confirmation", .blink)
                 }
@@ -63,9 +63,9 @@ struct IndicatorLightsView: View {
         }
     }
 
-    private func light(_ hue: AgentState.Hue, _ label: LocalizedStringKey, _ meaning: LocalizedStringKey, _ pattern: LightSample.Pattern = .steady) -> some View {
+    private func light(_ color: Color, _ label: LocalizedStringKey, _ meaning: LocalizedStringKey, _ pattern: LightSample.Pattern = .steady) -> some View {
         HStack(spacing: 11) {
-            LightSample(hue: hue, pattern: pattern)
+            LightSample(color: color, pattern: pattern)
                 .frame(width: 20)
                 .accessibilityHidden(true)
             Text(label)
@@ -81,14 +81,14 @@ struct IndicatorLightsView: View {
 private struct LightSample: View {
     enum Pattern { case steady, pulse, blink }
 
-    let hue: AgentState.Hue
+    let color: Color
     let pattern: Pattern
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let light = Image(systemName: "circle.fill")
             .imageScale(.large)
-            .foregroundStyle(Color(nsColor: hue.color))
+            .foregroundStyle(color)
         if pattern == .blink, !reduceMotion {
             // Match the blink timing and low brightness level on the hub.
             TimelineView(.periodic(from: .now, by: 0.4)) { context in
@@ -97,21 +97,6 @@ private struct LightSample: View {
             }
         } else {
             light.symbolEffect(.pulse, options: .repeating, isActive: pattern == .pulse && !reduceMotion)
-        }
-    }
-}
-
-private extension AgentState.Hue {
-    var color: NSColor {
-        switch self {
-        case .red: .systemRed
-        case .green: .systemGreen
-        case .blue: .systemBlue
-        case .cyan: .systemCyan
-        case .amber: .systemOrange
-        case .purple: .systemPurple
-        case .white: .secondaryLabelColor
-        case .off: .tertiaryLabelColor
         }
     }
 }
