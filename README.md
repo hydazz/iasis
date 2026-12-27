@@ -1,8 +1,10 @@
 # iasis
 
-Iasis is an open-source, programmable USB-C hub. Its 5 ports share a 10 Gbps upstream link and negotiate USB Power Delivery independently. Manage power from the [desktop apps](apps/README.md), [CLI](crates/iasis/README.md) or [local API](crates/api/README.md).
+Iasis is an open-source, programmable USB-C hub for test benches and Apple device deployment. Its 5 ports share a 10 Gbps upstream link and negotiate USB Power Delivery independently.
 
-For Apple deployment, Iasis can put devices into DFU mode and restore up to 5 at a time.
+Cycle power, set limits and monitor voltage on each port from the [desktop apps](apps/README.md), [CLI](crates/iasis/README.md) or [local API](crates/api/README.md).
+
+Iasis can put Apple devices into DFU mode and restore up to 5 at a time.
 
 <img src="hardware/renders/hub.webp" alt="Iasis hub" width="560">
 
@@ -35,7 +37,3 @@ For Apple deployment, Iasis can put devices into DFU mode and restore up to 5 at
 - [IPSW Downloads](https://ipsw.me/) - Signed firmware catalog
 - [Embassy](https://embassy.dev/) - USB stack and RP2354 drivers
 - [Raspberry Pi](https://pip-assets.raspberrypi.com/categories/1214-rp2350/documents/RP-010329-CA-1-RP2350B%20Minimal%20KiCAD.zip) - RP2350B reference layout
-
-## Licence
-
-Iasis is licensed under [Apache-2.0](LICENSE). Third-party files carry their own licences and notices.
