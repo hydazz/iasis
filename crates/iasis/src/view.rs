@@ -592,22 +592,26 @@ pub(crate) fn describe_run(row: &mut PortView, run: &OperationRun, unsaved: bool
     }
 }
 
+/// Allow CC debounce and the 500 ms discharge interval to finish. Starting can
+/// already be driving VBUS, and WaitingPower has its own reason.
+pub(crate) fn residual_vbus(port: &PortStatus, identifying_ms: u64) -> bool {
+    port.state == PortState::Debouncing
+        && identifying_ms >= 1000
+        && port.orientation.is_some()
+        && port.supply == iasis_protocol::Supply::Off
+        && port.vbus_mv.is_some_and(|mv| mv >= 800)
+}
+
 /// Set the port's status and the device's kind. An Apple device that nothing names takes a
 /// generic name only once it's no longer identifying: the hub reads debug actions about a
 /// second before USB names the device.
 pub(crate) fn present(row: &mut PortView, port: &PortStatus, context: &Context, unnamed: bool) {
     row.status = status(row, port, context);
-    // Allow the normal CC debounce and 500 ms discharge interval to finish.
-    // Starting can already be driving VBUS, and WaitingPower has its own reason.
     row.hint = if matches!(
         row.status,
         api::PortStatus::Identifying | api::PortStatus::Idle
-    ) && port.state == PortState::Debouncing
-        && context.identifying_ms >= 1000
-        && port.orientation.is_some()
-        && context.supply != Supply::Off
-        && row.feed == Supply::Off
-        && port.vbus_mv.is_some_and(|mv| mv >= 800)
+    ) && context.supply != Supply::Off
+        && residual_vbus(port, context.identifying_ms)
     {
         row.status = api::PortStatus::Idle;
         Some(api::Hint {

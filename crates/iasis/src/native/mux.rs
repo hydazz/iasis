@@ -19,11 +19,8 @@ use windows as platform;
 pub use linux::serve;
 pub(crate) use platform::{lease, missing, missing_for};
 
-/// Probe away from client request threads.
-pub(crate) fn probe() {
-    #[cfg(windows)]
-    platform::probe();
-}
+#[cfg(windows)]
+pub(crate) use windows::apple_devices;
 
 pub(crate) struct Lease {
     #[cfg(windows)]

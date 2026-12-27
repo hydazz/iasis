@@ -1295,10 +1295,13 @@ pub struct Status {
 }
 
 impl Status {
-    /// Strip continuous measurements and timestamps for change detection.
+    /// Ignore continuous readings and the host countdown when announcing changes.
     pub fn state(mut self) -> Self {
         self.uptime_ms = 0;
         self.revision = 0;
+        if let Some(host) = &mut self.host {
+            host.restore_remaining_secs = None;
+        }
         self.bus_mv = None;
         for thermistor in &mut self.thermistors {
             thermistor.mc = None;
@@ -1503,6 +1506,26 @@ mod tests {
         status.ports[3].monitor_mv = Some(9);
         assert_eq!(status.state(), state);
         status.ports[3].generation = 1;
+        assert_ne!(status.state(), state);
+    }
+
+    #[test]
+    fn the_countdown_does_not_echo_each_heartbeat_as_a_status_change() {
+        let mut status = Status {
+            host: Some(HostSession {
+                id: 1,
+                restore_ready: true,
+                internet_sharing: false,
+                restore_remaining_secs: Some(120),
+            }),
+            ..Status::default()
+        };
+        let state = status.state();
+        status.host.as_mut().unwrap().restore_remaining_secs = Some(119);
+        assert_eq!(status.state(), state);
+        status.host.as_mut().unwrap().restore_ready = false;
+        assert_ne!(status.state(), state);
+        status.host = None;
         assert_ne!(status.state(), state);
     }
 

@@ -246,11 +246,12 @@ impl Work {
         }
     }
 
-    pub(crate) fn restoring(&self, port: Port) -> bool {
-        self.ports.lock().unwrap()[port.index()]
-            .worker
-            .as_ref()
-            .is_some_and(|job| job.status.phase == OperationPhase::Running)
+    fn restoring(&self) -> [bool; PORT_COUNT] {
+        self.ports.lock().unwrap().each_ref().map(|slot| {
+            slot.worker
+                .as_ref()
+                .is_some_and(|job| job.status.phase == OperationPhase::Running)
+        })
     }
 
     fn restore_remaining_secs(&self, now: DateTime<Utc>) -> Option<u32> {
@@ -408,6 +409,22 @@ fn unidentified_usb(snapshot: &Snapshot, port: Port) -> Option<&UsbDevice> {
     })
 }
 
+/// A retry belongs to one USB enumeration. Other devices changing must neither
+/// bring it forward nor postpone it.
+fn probe_due(
+    retry: &mut Option<(Attachment, Instant)>,
+    target: Option<&Attachment>,
+    now: Instant,
+) -> bool {
+    let Some(target) = target else {
+        *retry = None;
+        return false;
+    };
+    !retry
+        .as_ref()
+        .is_some_and(|(seen, at)| seen == target && now < *at)
+}
+
 /// Try Debug USB once per idle attachment that may need it for identification.
 fn presentable(
     state: &PortStatus,
@@ -534,11 +551,22 @@ impl View {
     }
 }
 
-/// Identification timeouts need a refresh even if the hub hasn't changed.
-fn ages(status: &Status, identify_from_ms: &[u64; PORT_COUNT]) -> bool {
-    let recent = crate::view::IDENTIFYING_MS + HEALTH.as_millis() as u64;
-    status.ports.iter().zip(identify_from_ms).any(|(port, at)| {
-        port.request.is_some() || (port.occupied() && status.uptime_ms.saturating_sub(*at) < recent)
+/// Health reads advance the hub clock without changing its revision. Wake
+/// subscribers when a decision changes, not every second a request is retained.
+fn aged(before: &Status, now: &Status, from: &[u64; PORT_COUNT]) -> bool {
+    Port::ALL.into_iter().any(|port| {
+        let i = port.index();
+        let state = &now.ports[i];
+        let was = before.uptime_ms.saturating_sub(from[i]);
+        let age = now.uptime_ms.saturating_sub(from[i]);
+        let crossed = |at| was < at && age >= at;
+        state
+            .request
+            .is_some_and(|r| r.pending(before.uptime_ms) != r.pending(now.uptime_ms))
+            || state.occupied()
+                && (crossed(u64::from(IDENTIFY_MS)) || crossed(crate::view::IDENTIFYING_MS))
+            || crate::view::residual_vbus(&before.ports[i], was)
+                != crate::view::residual_vbus(state, age)
     })
 }
 
@@ -731,7 +759,10 @@ impl Shared {
         });
         let report = (seen, access);
         let unreported = std::mem::replace(&mut *self.reported.lock().unwrap(), report) != report;
-        let aged = read.is_some() && ages(&status, &view.observer.identify_from_ms);
+        let aged = read.is_some()
+            && was
+                .as_ref()
+                .is_some_and(|old| aged(old, &status, &view.observer.identify_from_ms));
         let power_changed = read.is_some() && view.power_changed(was.as_ref(), &status, now);
         view.sample = Some((status, snapshot));
         drop(view);
@@ -951,9 +982,12 @@ impl Shared {
         false
     }
 
-    /// Accept probe results only for the same enumeration. Return whether an unidentified
-    /// target remains.
-    fn identify(&self, status: &Status) -> Result<bool> {
+    /// Accept probe results only for the same enumeration.
+    fn identify(
+        &self,
+        restoring: [bool; PORT_COUNT],
+        retry: &mut [Option<(Attachment, Instant)>; PORT_COUNT],
+    ) -> Result<()> {
         // Identities already given must not hide the modes they were asked in.
         let mut snapshot = self.present(self.inventory.locate(self.hub.topology())?);
         let known = self.identified.lock().unwrap().clone();
@@ -975,11 +1009,10 @@ impl Shared {
                     device.is_debug_usb() || self.tunnels.session(device).is_some()
                 });
             // Probing a target during a restore can interrupt its worker.
-            if enumeration.is_some()
-                && !settled
-                && !self.work.restoring(port)
-                && !status.ports[index].restoring()
-            {
+            let candidate = enumeration
+                .as_ref()
+                .filter(|_| !settled && !restoring[index]);
+            if probe_due(&mut retry[index], candidate, Instant::now()) {
                 mask |= 1 << index;
             }
             asked[index] = enumeration;
@@ -987,7 +1020,7 @@ impl Shared {
         if mask != 0 {
             snapshot.query_port_identities(mask);
         }
-        let mut unnamed = false;
+        let again = Instant::now() + IDENTIFY_INTERVAL;
         let mut identified = self.identified.lock().unwrap();
         let before = identified.clone();
         for port in Port::ALL {
@@ -999,22 +1032,21 @@ impl Shared {
             if mask & (1 << index) == 0 {
                 continue;
             }
-            match snapshot
+            let apple = snapshot
                 .target(port)
-                .and_then(|device| device.apple.clone())
-            {
-                Some(apple) => {
-                    unnamed |= apple.ecid().is_none();
-                    identified[index] = Some((enumeration, apple));
-                }
-                None => unnamed = true,
-            }
+                .and_then(|device| device.apple.clone());
+            retry[index] = apple
+                .as_ref()
+                .and_then(AppleDevice::ecid)
+                .is_none()
+                .then(|| (enumeration.clone(), again));
+            identified[index] = apple.map(|apple| (enumeration, apple));
         }
         if *identified != before {
             drop(identified);
             self.identity_changed();
         }
-        Ok(unnamed)
+        Ok(())
     }
 
     /// Read paired devices on a separate thread so a slow one can't delay identification.
@@ -1119,21 +1151,32 @@ impl Shared {
 
     fn identify_until_stopped(&self) {
         let mut asked = None;
-        let mut again = None;
+        let mut retry = [const { None }; PORT_COUNT];
+        let mut next = None;
         let mut seen = self.changes.count();
         while !self.stop.load(Ordering::Relaxed) {
-            let status = self.view.lock().unwrap().sample.as_ref().map(|(s, _)| *s);
-            if let Some(status) = status {
-                let now = (self.inventory.version(), status.revision);
-                if asked != Some(now) || again.is_some_and(|at| Instant::now() >= at) {
-                    asked = Some(now);
-                    again = match self.identify(&status) {
-                        Ok(false) => None,
-                        Ok(true) | Err(_) => Some(Instant::now() + IDENTIFY_INTERVAL),
+            // Only USB changes and port ownership affect identity probes.
+            let held = self
+                .view
+                .lock()
+                .unwrap()
+                .sample
+                .as_ref()
+                .map(|(status, _)| {
+                    let busy = self.work.restoring();
+                    std::array::from_fn(|i| busy[i] || status.ports[i].restoring())
+                });
+            if let Some(held) = held {
+                let key = (self.usb_version(), held);
+                if asked != Some(key) || next.is_some_and(|at| Instant::now() >= at) {
+                    asked = Some(key);
+                    next = match self.identify(held, &mut retry) {
+                        Ok(()) => retry.iter().flatten().map(|(_, at)| *at).min(),
+                        Err(_) => Some(Instant::now() + IDENTIFY_INTERVAL),
                     };
                 }
             }
-            seen = self.changes.wait(seen, status.and(again));
+            seen = self.changes.wait(seen, next);
         }
     }
 }
@@ -1355,6 +1398,7 @@ impl Link {
     }
 
     /// Recompute available actions when the host's restore dependencies change.
+    #[cfg(windows)]
     pub(crate) fn reassess(&self) {
         let _ = self.shared.refresh(None, None);
     }
@@ -1621,6 +1665,59 @@ mod tests {
         topology::{Companion, PortDevices, Speed},
     };
     use iasis_protocol::Orientation;
+
+    #[test]
+    fn steady_health_reads_wake_subscribers_only_at_decision_boundaries() {
+        use iasis_protocol::{REQUEST_MS, Request};
+        let from = [500; PORT_COUNT];
+        let mut state = Status::default();
+        state.ports[0].state = PortState::Contract;
+        state.ports[0].request = Some(Request {
+            action: PortAction::Dfu,
+            at_ms: 500,
+        });
+        let at = |elapsed| Status {
+            uptime_ms: elapsed + 500,
+            ..state
+        };
+        for deadline in [
+            u64::from(IDENTIFY_MS),
+            crate::view::IDENTIFYING_MS,
+            REQUEST_MS,
+        ] {
+            assert!(!aged(&at(deadline - 1000), &at(deadline - 1), &from));
+            assert!(aged(&at(deadline - 1), &at(deadline), &from));
+            assert!(!aged(&at(deadline), &at(deadline + 1000), &from));
+        }
+        let mut waiting = at(600);
+        waiting.ports[0] = PortStatus {
+            state: PortState::Debouncing,
+            orientation: Some(Orientation::Cc1),
+            vbus_mv: Some(3500),
+            ..Default::default()
+        };
+        let mut residual = waiting;
+        residual.uptime_ms += 500;
+        assert!(aged(&waiting, &residual, &from));
+        let mut drained = residual;
+        drained.ports[0].vbus_mv = Some(775);
+        assert!(aged(&residual, &drained, &from));
+    }
+
+    #[test]
+    fn an_unresolved_device_waits_for_its_own_retry_unless_released() {
+        let current = Attachment::default();
+        let now = Instant::now();
+        let mut retry = Some((current.clone(), now + IDENTIFY_INTERVAL));
+        assert!(!probe_due(&mut retry, Some(&current), now));
+        assert!(probe_due(
+            &mut retry,
+            Some(&current),
+            now + IDENTIFY_INTERVAL
+        ));
+        assert!(!probe_due(&mut retry, None, now));
+        assert!(probe_due(&mut retry, Some(&current), now));
+    }
 
     #[cfg(target_os = "linux")]
     #[test]
@@ -2820,7 +2917,7 @@ mod tests {
             }),
         );
         work.job(&old, None);
-        assert!(work.restoring(port));
+        assert!(work.restoring()[port.index()]);
 
         // A refresh can retire a completed run before its worker sends the final clear.
         new.stop(iasis_api::StepState::Failed, "Disconnected".into());
@@ -2831,7 +2928,7 @@ mod tests {
             Instant::now(),
         );
         work.job(&new, None);
-        assert!(!work.restoring(port));
+        assert!(!work.restoring()[port.index()]);
         let slots = work.ports.lock().unwrap();
         assert!(slots[0].run.is_none() && slots[0].worker.is_none());
     }

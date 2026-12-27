@@ -48,6 +48,7 @@ use crate::{
 
 /// Retry interval for a hub claimed by another session.
 const RETRY: Duration = Duration::from_secs(2);
+#[cfg(windows)]
 const PREREQUISITES: Duration = Duration::from_secs(5);
 /// Each 512-byte UF2 block carries 256 bytes of the 2 MB flash image.
 const UF2_BYTES: u64 = 4 << 20;
@@ -2308,28 +2309,32 @@ impl Agent {
     }
 
     /// A newly available host service can enable actions on an existing attachment.
+    #[cfg(windows)]
     fn follow_prerequisites(&self) {
-        crate::native::mux::probe();
-        let mut missing = crate::native::mux::missing();
+        let mut available = None;
         loop {
+            let now = crate::native::mux::apple_devices();
+            let before = available.replace(now);
+            if before != Some(now) {
+                log::info!(
+                    "Apple's usbmuxd {}",
+                    if now { "found" } else { "not found" }
+                );
+            }
+            if before.is_some_and(|was| was != now) {
+                let links: Vec<Arc<Link>> = self
+                    .hubs
+                    .lock()
+                    .unwrap()
+                    .values()
+                    .filter_map(|hub| hub.link.lock().unwrap().clone())
+                    .collect();
+                for link in links {
+                    link.reassess();
+                }
+                self.changes.changed();
+            }
             thread::sleep(PREREQUISITES);
-            crate::native::mux::probe();
-            let now = crate::native::mux::missing();
-            if now == missing {
-                continue;
-            }
-            missing = now;
-            let links: Vec<Arc<Link>> = self
-                .hubs
-                .lock()
-                .unwrap()
-                .values()
-                .filter_map(|hub| hub.link.lock().unwrap().clone())
-                .collect();
-            for link in links {
-                link.reassess();
-            }
-            self.changes.changed();
         }
     }
 
@@ -2363,6 +2368,7 @@ impl Agent {
                 .name("debug-usb".into())
                 .spawn(move || agent.present())?;
         }
+        #[cfg(windows)]
         {
             let agent = self.clone();
             thread::Builder::new()
