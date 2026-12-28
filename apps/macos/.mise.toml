@@ -14,7 +14,7 @@ run = """
 xcodebuild build \
   -project Iasis.xcodeproj \
   -scheme Iasis \
-  -destination 'generic/platform=macOS' \
+  -destination generic/platform=macOS \
   CODE_SIGNING_ALLOWED=NO
 """
 
@@ -28,7 +28,7 @@ periphery scan \
   --disable-update-check \
   --relative-results \
   -- \
-  -destination 'platform=macOS' \
+  -destination platform=macOS \
   CODE_SIGNING_ALLOWED=NO
 """
 
@@ -43,6 +43,6 @@ run = """
 xcodebuild test \
   -project Iasis.xcodeproj \
   -scheme Iasis \
-  -destination 'platform=macOS' \
+  -destination platform=macOS \
   CODE_SIGNING_ALLOWED=NO
 """

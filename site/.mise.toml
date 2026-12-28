@@ -63,4 +63,4 @@ run = "python scripts/chips.py"
 
 # iOS rounds the corners itself and shows transparent pixels as black.
 [tasks.touch-icon]
-run = "resvg -w 180 -h 180 --background '#ededed' src/assets/icon.svg public/apple-touch-icon.png"
+run = 'resvg -w 180 -h 180 --background "#ededed" src/assets/icon.svg public/apple-touch-icon.png'
