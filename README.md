@@ -1,4 +1,4 @@
-# Iasis
+# iasis
 
 Iasis is an open-source, programmable USB-C hub. Its 5 ports share a 10 Gbps upstream link and negotiate USB Power Delivery independently. Manage power from the [desktop apps](apps/README.md), [CLI](crates/iasis/README.md) or [local API](crates/api/README.md).
 
