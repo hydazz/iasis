@@ -41,30 +41,30 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up mise
+      - name: Setup Mise
         uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           working_directory: site
           install_args: --locked node pnpm github:oxc-project/oxc ruff
 
-      - name: Resolve pnpm store
+      - name: pnpm Store Path
         id: pnpm
         run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
 
-      - name: Cache pnpm store
+      - name: Cache pnpm Store
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.pnpm.outputs.path }}
           key: ${{ runner.os }}-${{ runner.arch }}-pnpm-${{ hashFiles('site/pnpm-lock.yaml') }}
           restore-keys: ${{ runner.os }}-${{ runner.arch }}-pnpm-
 
-      - name: Check formatting
+      - name: Check Formatting
         run: mise run fmt-check
 
-      - name: Build and check website
+      - name: Check Website
         run: mise run check
 
-      - name: Check generated routes
+      - name: Check Generated Routes
         run: git diff --exit-code -- src/routeTree.gen.ts
 
       - name: Deploy Worker

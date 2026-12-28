@@ -52,7 +52,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Filter changes
+      - name: Filter Changes
         id: filter
         if: github.event_name != 'workflow_dispatch'
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
@@ -144,25 +144,25 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up mise
+      - name: Setup Mise
         uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           install: false
 
-      - name: Install system packages
+      - name: Install System Packages
         run: mise bootstrap packages apply --yes --update
 
-      - name: Install tools
+      - name: Install Rust
         run: mise install --locked rust
 
-      - name: Cache Rust dependencies
+      - name: Cache Rust Dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       # The host tests also exercise the firmware library and shared crates.
-      - name: Lint host software
+      - name: Lint Host Software
         run: mise run host:lint
 
-      - name: Test host software
+      - name: Test Host Software
         run: mise run host:test
 
   linux:
@@ -179,24 +179,24 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up mise
+      - name: Setup Mise
         uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           install: false
 
-      - name: Install system packages
+      - name: Install System Packages
         run: mise -C apps/linux bootstrap packages apply --yes --update
 
-      - name: Install tools
+      - name: Install Rust
         run: mise install --locked rust
 
-      - name: Cache Rust dependencies
+      - name: Cache Rust Dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-      - name: Lint Linux app
+      - name: Lint Linux App
         run: mise run //apps/linux:lint
 
-      - name: Test Linux app
+      - name: Test Linux App
         run: mise run //apps/linux:test
 
   macos:
@@ -213,39 +213,39 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up mise
+      - name: Setup Mise
         uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           install: false
 
-      - name: Install system packages
+      - name: Install System Packages
         if: needs.changes.outputs.host == 'true'
         run: mise bootstrap packages apply --yes
 
-      - name: Install tools
+      - name: Install Tools
         run: mise -C apps/macos install --locked rust periphery swiftformat
 
-      - name: Cache Rust dependencies
+      - name: Cache Rust Dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-      - name: Show Xcode version
+      - name: Xcode Version
         run: xcodebuild -version
 
-      - name: Lint host software
+      - name: Lint Host Software
         if: needs.changes.outputs.host == 'true'
         run: mise run host:lint -- -p iasis
 
-      - name: Test host software
+      - name: Test Host Software
         if: needs.changes.outputs.host == 'true'
         run: mise run host:test -- -p iasis
 
-      - name: Check macOS app formatting
+      - name: Check macOS Formatting
         run: mise run //apps/macos:fmt-check
 
-      - name: Lint macOS app
+      - name: Lint macOS App
         run: mise run //apps/macos:lint
 
-      - name: Test macOS app
+      - name: Test macOS App
         run: mise run //apps/macos:test
 
   windows:
@@ -268,15 +268,15 @@ jobs:
       - name: Select LLVM-MinGW
         run: rustup set default-host x86_64-pc-windows-gnullvm
 
-      - name: Set up mise
+      - name: Setup Mise
         uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           install: false
 
-      - name: Install tools
+      - name: Install Tools
         run: mise -C apps/windows install --locked rust dotnet
 
-      - name: Set up MSYS2
+      - name: Setup MSYS2
         if: needs.changes.outputs.host == 'true'
         uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
         with:
@@ -285,30 +285,30 @@ jobs:
           update: true
           path-type: inherit
 
-      - name: Install MSYS2 packages
+      - name: Install MSYS2 Packages
         if: needs.changes.outputs.host == 'true'
         run: mise run bootstrap
 
-      - name: Cache Rust dependencies
+      - name: Cache Rust Dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-      - name: Lint host software
+      - name: Lint Host Software
         if: needs.changes.outputs.host == 'true'
         shell: msys2 {0}
         run: mise run host:lint -- -p iasis
 
-      - name: Test host software
+      - name: Test Host Software
         if: needs.changes.outputs.host == 'true'
         shell: msys2 {0}
         run: mise run host:test -- -p iasis
 
-      - name: Lint Windows app
+      - name: Lint Windows App
         run: mise run //apps/windows:lint
 
-      - name: Test Windows app
+      - name: Test Windows App
         run: mise run //apps/windows:test
 
-      - name: Build Windows app
+      - name: Build Windows App
         run: mise run //apps/windows:build
 
   firmware:
@@ -325,18 +325,18 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up mise
+      - name: Setup Mise
         uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           install_args: --locked rust github:raspberrypi/pico-sdk-tools
 
-      - name: Cache Rust dependencies
+      - name: Cache Rust Dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-      - name: Lint firmware
+      - name: Lint Firmware
         run: mise run firmware:lint
 
-      - name: Test firmware
+      - name: Test Firmware
         run: mise run firmware:test
 
       - name: Build IasisOS
@@ -370,12 +370,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up mise
+      - name: Setup Mise
         uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           install_args: --locked rust ruff github:oxc-project/oxc
 
-      - name: Check formatting
+      - name: Check Formatting
         run: mise run fmt-check
 
   workflow-lint:
@@ -390,12 +390,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up mise
+      - name: Setup Mise
         uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           install_args: --locked arbitre
 
-      - name: Lint workflows
+      - name: Lint Workflows
         env:
           GH_TOKEN: ${{ github.token }}
         run: arbitre --online --shellcheck= --format github
@@ -419,7 +419,7 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     steps:
-      - name: Check results
+      - name: Check Results
         env:
           RESULTS: ${{ toJSON(needs) }}
         run: |
