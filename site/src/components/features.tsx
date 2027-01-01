@@ -129,7 +129,7 @@ export function PortsSection() {
                 options={options}
               />
             ))}
-          <p role="status" className="absolute inset-x-0 top-[4%] text-center md:top-[12%]">
+          <p role="status" className="absolute top-1/2 left-[10%]">
             {broken && (
               <span className="inline-block -rotate-6 text-4xl font-semibold tracking-tight transition duration-300 starting:scale-50 starting:opacity-0">
                 Oops!

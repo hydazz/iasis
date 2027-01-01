@@ -135,16 +135,13 @@ def panel_lights():
     )
     pixels = np.zeros((height, width, 4), dtype=np.float32)
     pixels[..., 3] = 1
-    # Approximate the glow through the printed case with a soft 7 x 4.5 mm oval.
+    # A 4 x 3 mm Gaussian matches the glow in the Hub render after the site's tone mapping.
     for name, colour in (("port-lights", (1, 1, 1)), ("status-light", (0, 1, 0.2))):
         rows = (ASSETS / f"{name}.ply").read_text().split("end_header\n")[1]
         for row in rows.splitlines():
             led_x, _, led_z = map(float, row.split())
-            r2 = ((x - led_x) / 3.5) ** 2 + ((z - led_z) / 2.25) ** 2
-            glow = 0.5 ** (r2**2.5)
-            core = 0.3 * np.exp(-r2 / 0.45**2)
-            tint = (glow - core)[..., None] * colour + core[..., None]
-            pixels[..., :3] += 0.9 * tint
+            glow = np.exp(-(((x - led_x) / 4) ** 2) - ((z - led_z) / 3) ** 2)
+            pixels[..., :3] += glow[..., None] * colour
     write_image("panel-lights.png", pixels)
 
 
