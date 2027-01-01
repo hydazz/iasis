@@ -37,6 +37,28 @@ def board_surface(scene):
     return source, ink
 
 
+def strip_text(path):
+    """Drop the render times and paths Blender embeds, so identical bakes give identical files."""
+    data = path.read_bytes()
+    png = path.suffix == ".png"
+    at = 8 if png else 2
+    kept = [data[:at]]
+    while at < len(data):
+        if png:
+            size = int.from_bytes(data[at : at + 4]) + 12
+            text = data[at + 4 : at + 8] == b"tEXt"
+        elif data[at + 1] == 0xDA:
+            # The rest of a JPEG is image data.
+            size, text = len(data) - at, False
+        else:
+            size = int.from_bytes(data[at + 2 : at + 4]) + 2
+            text = data[at + 1] == 0xFE
+        if not text:
+            kept.append(data[at : at + size])
+        at += size
+    path.write_bytes(b"".join(kept))
+
+
 def bake_board(out):
     previous = bpy.context.scene
     scene = bpy.data.scenes.new("Board artwork")
@@ -77,11 +99,11 @@ def bake_board(out):
             colour = channel == "colour"
             scene.view_settings.view_transform = "Standard" if colour else "Raw"
             scene.render.image_settings.file_format = "JPEG" if colour else "PNG"
-            scene.render.filepath = str(
-                out / f"board-{name}-{channel}.{'jpg' if colour else 'png'}"
-            )
+            path = out / f"board-{name}-{channel}.{'jpg' if colour else 'png'}"
+            scene.render.filepath = str(path)
             tree.links.new(data, flat.inputs["Color"])
             bpy.ops.render.render(write_still=True)
+            strip_text(path)
 
     bpy.context.window.scene = previous
     bpy.data.objects.remove(camera, do_unlink=True)
